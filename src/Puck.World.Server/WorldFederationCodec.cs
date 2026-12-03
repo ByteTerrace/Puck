@@ -459,10 +459,7 @@ public static partial class WorldFederationCodec {
         writer.WriteInt32(value: members.Count);
 
         foreach (var member in members) {
-            WorldWireLeaves.WriteCommitMember(
-                member: member,
-                writer: writer
-            );
+            WorldTransferCommitMember.Write(writer: writer, value: member);
         }
 
         return writer.ToArray();
@@ -1302,7 +1299,7 @@ public static partial class WorldFederationCodec {
         members = new WorldTransferCommitMember[count];
 
         for (var index = 0; (index < count); index++) {
-            members[index] = WorldWireLeaves.ReadCommitMember(reader: ref reader);
+            members[index] = WorldTransferCommitMember.Read(reader: ref reader);
         }
 
         return Finish(

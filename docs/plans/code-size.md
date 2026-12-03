@@ -597,7 +597,10 @@ checkpoint form re-records what it invalidates in the same change.
    plan splits this in two: [its first step](replication.md#the-build-order),
    built, made the generator with exact deltas in the definition and converted
    the body's continuation sections, the entry and the population checkpoint,
-   and its second converts the rest of the checkpoint.
+   and its second converts the rest of the checkpoint, of which the grants,
+   escrow, crossings and host row sections and the commit, peer and grant
+   leaves are done ([its step 2](replication.md#the-build-order) lists what
+   remains).
    *Check:* the count of field reads and writes in `Puck.World.Server`, taken
    as this page took it, falls by at least half; the converted files lose at
    least 3,500 lines; a checkpoint taken and restored on the debug world gives

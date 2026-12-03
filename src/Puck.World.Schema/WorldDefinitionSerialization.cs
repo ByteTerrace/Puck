@@ -1434,25 +1434,13 @@ public static partial class WorldDefinitionSerialization {
             );
         }
 
-        if (!WorldDefinitionFileSource.TryPeekBasis(
+        if (!WorldDefinitionFileSource.TryPeekComposition(
             basisPath: out var peekedBasis,
-            path: path,
-            reason: out var peekBasisReason
-        )) {
-            note = $"saved flat: {peekBasisReason}";
-
-            return Save(
-                definition: definition,
-                path: path
-            );
-        }
-
-        if (!WorldDefinitionFileSource.TryPeekImports(
             imports: out var peekedImports,
             path: path,
-            reason: out var peekImportsReason
+            reason: out var peekReason
         )) {
-            note = $"saved flat: {peekImportsReason}";
+            note = $"saved flat: {peekReason}";
 
             return Save(
                 definition: definition,
@@ -1518,7 +1506,7 @@ public static partial class WorldDefinitionSerialization {
         if (peekedImports.Count > 0) {
             var importsArray = new JsonArray();
 
-            foreach (var (importPath, alias) in peekedImports) {
+            foreach (var (importPath, alias, defaults) in peekedImports) {
                 var entry = new JsonObject {
                     [propertyName: WorldImport.DocumentMemberName] = WorldDocumentName.OfDocumentFile(path: Puck.Abstractions.PuckPaths.Relative(
                     path: importPath,
@@ -1529,6 +1517,7 @@ public static partial class WorldDefinitionSerialization {
                 if (alias is not null) {
                     entry[propertyName: WorldImport.AsMemberName] = alias;
                 }
+                if (defaults) { entry[WorldImport.DefaultsMemberName] = true; }
 
                 importsArray.Add(value: entry);
             }
@@ -1565,7 +1554,7 @@ public static partial class WorldDefinitionSerialization {
             path: path
         );
         basisPath = peekedBasis;
-        imports = [.. peekedImports.Select(selector: static import => import.Path)];
+        imports = [.. peekedImports.Select(selector: static import => import.Document)];
 
         return bytes.LongLength;
     }

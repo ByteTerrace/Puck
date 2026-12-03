@@ -270,10 +270,11 @@ resolvers), composing on the raw JSON trees BEFORE the strict parse — a partia
 model-parse (required members), so the model only ever sees the finished composition, and the consumed `basis`/
 `imports` members are stripped: a LIVE document always carries `Basis == null` and `Imports == null`, the
 validator refuses anything else, and every wire egress (replica, replay embed) is self-contained by construction.
-Composition order is the basis chain first (each ancestor's own `basis`/`imports` resolved recursively through the
-same mechanism), then each import fully resolved and folded left to right in list order, then the file's own body
-last — each step an ordinary refine (basis, then the folded import layer, then the file's own body, each one
-overriding the layer before it, per the merge rules below).
+Composition applies the basis, defaults imports, ordinary imports, and the file's own body in order. Each import
+resolves its own graph first. Each import tier folds its peers in list order, then refines the layer below it.
+Use `import "name" defaults` to put a document import in the lower tier. The corresponding import entry carries
+`"defaults": true`. The importer chooses the tier, as described in the
+[DSL reference](../../../../docs/reference/dsl.md#composing-document-imports).
 
 Merge rules: objects merge member-wise (recursive), omitted inherits, authored `null` clears, a `$type`-changed
 union object replaces wholesale, and a row list whose rows all carry the settled identity vocabulary (first of
@@ -303,11 +304,9 @@ position in the composed list). A document that composes nothing is whole, and i
 (`WorldDocumentBasis.MaxChainDepth`, 8, shared across both edge types on any one resolution path) and cycles
 refuse by name.
 
-**Collision policy — basis refines, imports collide.** Within the basis chain a derived row REFINES its same-key
-basis row (the rule above, unchanged: basis is a single-parent relationship, so there is never an ambiguity about
-which side wins). Imports are the opposite: siblings with no priority order between them, so a same-name member of
-an object or of a same-key row, or the same unkeyed list, authored by TWO imports is a refusal by name (naming the
-two colliding import files) UNLESS the importing file's own body ALSO declares that same path. A same-key row two
+**Collision policy.** Peers within each import tier have equal precedence. If two peers disagree on a member
+of an object or keyed row or on an unkeyed list, the diagnostic names the path and both imports. The importing
+file can settle the disagreement by writing that path in its own body. A same-key row two
 imports author merges member-wise as an object does, so the Moth's `walker` kit takes its `dash` action from
 `moth-dash.puck` and its jetpack holds and `flight` action from `moth-jetpack.puck`, and `moth.puck`'s own `walker`
 row refines the union — the explicit resolution, since
@@ -329,7 +328,9 @@ world's own `hero` never silently loses to the basis's `stage`. `puck reach` che
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
 **Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
-places only world-simulated bodies. Its `spawns` are anchors cycled by arrival ordinal (how many
+places only world-simulated bodies. Its `bodies` are the body indices a visitor takes, in order and held for visitors
+alone (absent: the lowest free peer body; [session lifecycle](session-lifecycle.md) holds the contract). Its `spawns`
+are anchors cycled by arrival ordinal (how many
 remote players already stand in the world, never the body slot the arrival takes, so the body choice cannot move where
 it lands). Without them, `withoutSpawns` says
 where an arrival anchors: `Seats` (the default, and what a world with no `arrivals` block gets) takes the seats' spawns

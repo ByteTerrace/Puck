@@ -19,6 +19,21 @@ public sealed partial class FederationTransferLawTests {
         VerticalVelocity: default,
         TravelTurn: travelTurn
     );
+    // A turn inside [-pi, pi] whose raw bits occur nowhere else in an encoded commit, so a law can encode a valid leaf
+    // and then patch it to carry a turn no writer emits.
+    private static readonly FixedQ4816 SentinelTurn = FixedQ4816.FromRawBits(value: 0x1_2D5AL);
+
+    // Encodes with the sentinel turn, then replaces its raw bits with an unreduced turn the generated writer refuses.
+    private static byte[] WithTurn(byte[] encoded, FixedQ4816 turn) {
+        Span<byte> sentinel = stackalloc byte[sizeof(long)];
+
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(destination: sentinel, value: SentinelTurn.Value);
+        var at = encoded.AsSpan().IndexOf(value: sentinel);
+
+        Assert.True(condition: (at >= 0), userMessage: "the sentinel turn is in the encoding");
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(destination: encoded.AsSpan(start: at), value: turn.Value);
+        return encoded;
+    }
     private static WorldAuthorityRouteDescription Route(FixedQ4816 travelTurn) => new(
         BodyColor: Vector3.Zero,
         Definition: Fixtures.BuildDocument(),
@@ -223,12 +238,13 @@ public sealed partial class FederationTransferLawTests {
         var beyond = FixedQ4816.FromRawBits(value: (pi.Value + 1L));
 
         foreach (var turn in new[] { beyond, -beyond, FixedQ4816.FromInteger(value: 4), -FixedQ4816.FromInteger(value: 4) }) {
+            Assert.Throws<InvalidOperationException>(testCode: () => WorldFederationCodec.EncodeCommit(members: [Turned(travelTurn: turn)], sourceAuthority: "machine-b/boot", transferId: 51));
             Assert.False(condition: WorldFederationCodec.TryDecodeCommit(
-                body: WorldFederationCodec.EncodeCommit(
-                    members: [Turned(travelTurn: turn)],
+                body: WithTurn(encoded: WorldFederationCodec.EncodeCommit(
+                    members: [Turned(travelTurn: SentinelTurn)],
                     sourceAuthority: "machine-b/boot",
                     transferId: 51
-                ),
+                ), turn: turn),
                 failure: out var commitFailure,
                 members: out _,
                 sourceAuthority: out _,
@@ -241,7 +257,7 @@ public sealed partial class FederationTransferLawTests {
             Assert.Contains(
                 actualString: commitFailure.Detail,
                 comparisonType: StringComparison.Ordinal,
-                expectedSubstring: "travel turn"
+                expectedSubstring: "TravelTurn"
             );
 
             var route = Route(travelTurn: turn);

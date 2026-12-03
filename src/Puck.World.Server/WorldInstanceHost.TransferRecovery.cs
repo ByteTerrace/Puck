@@ -142,12 +142,12 @@ public sealed partial class WorldInstanceHost {
                 pending.CommitConfirmed
             ) { Refuse(reason: "commit and rollback cannot both be confirmed"); }
             if (
-                (pending.MemberCount <= 0) ||
-                (pending.MemberCount > WorldBodiesLimits.IndexLimit) ||
+                (pending.CohortSize <= 0) ||
+                (pending.CohortSize > WorldBodiesLimits.IndexLimit) ||
                 (pending.CommitMembers.Count != pending.Landed.Count) ||
                 (pending.RollbackOnly
-                ? (pending.Landed.Count > pending.MemberCount)
-                : (pending.Landed.Count != pending.MemberCount))
+                ? (pending.Landed.Count > pending.CohortSize)
+                : (pending.Landed.Count != pending.CohortSize))
             ) {
                 Refuse(reason: "commit member count does not match the retained cohort");
             }
@@ -244,7 +244,7 @@ public sealed partial class WorldInstanceHost {
                     ) { Refuse(reason: "continuation cohort is invalid"); }
                 }
                 if (
-                    (cohort.Count != pending.MemberCount) ||
+                    (cohort.Count != pending.CohortSize) ||
                     !sourceSlots.IsSubsetOf(other: cohort) ||
                     (((uint)continuation.SourceSlot) >= ((uint)row.Server.Population.Capacity)) ||
                     ((continuation.AdjacencyCounterpart is not null) && (continuation.SourceFrame is null)) ||
@@ -259,7 +259,7 @@ public sealed partial class WorldInstanceHost {
             restored.Add(item: new(
                 RollbackOnly: pending.RollbackOnly, CommitMembers: [.. pending.CommitMembers], Landed: landed,
                 CommitConfirmed: pending.CommitConfirmed, RestoreOnly: pending.RestoreOnly,
-                MemberCount: pending.MemberCount, SourceAuthority: row.Server.AuthorityIdentity,
+                MemberCount: pending.CohortSize, SourceAuthority: row.Server.AuthorityIdentity,
                 SourceDeadlineTick: pending.SourceDeadlineTick, Spawned: pending.Spawned,
                 TargetAuthority: ((target is null)
                 ? null

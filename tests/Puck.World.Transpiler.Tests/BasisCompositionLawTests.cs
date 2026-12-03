@@ -55,17 +55,21 @@ public sealed class BasisCompositionLawTests {
         return (compilation.Diagnostics, source);
     }
 
-    // A slot, a table and a record's default and seed may each name a member of an enum only the basis declares; the
-    // basis carries the enum into the composed `state.enums`, and the child's own document does not repeat it.
-    [Fact]
-    public void AChildWritesAMemberOfAnEnumItsBasisDeclares() {
+    // The source that declares the enum carries it into the composed state. The child can name its members in
+    // slots, tables, record defaults and pool seeds without emitting a second enum definition.
+    [InlineData("basis: \"base\"")]
+    [InlineData("import \"base\"")]
+    [InlineData("import \"bundle\"")]
+    [Theory]
+    public void AChildWritesAMemberOfAnInheritedEnum(string header) {
         using var files = new TemporaryDirectory();
 
         _ = files.WriteText(name: "base.puck", text: Basis(enums: (Element + Suit)));
+        _ = files.WriteText(name: "bundle.puck", text: "import \"base\"");
 
         var child = files.WriteText(
             name: "child.puck",
-            text: "basis: \"base\"\n\nstate {\n    record Card {\n        suit: Suit = Hearts\n    }\n    pool cards of Card capacity(1) = [\n        { suit: Suit.Clubs }\n    ]\n    world {\n        slot left: Element = Air\n        table recipe: Element {\n            a = Fire\n        }\n    }\n}\n"
+            text: header + "\n\nstate {\n    record Card {\n        suit: Suit = Hearts\n    }\n    pool cards of Card capacity(1) = [\n        { suit: Suit.Clubs }\n    ]\n    world {\n        slot left: Element = Air\n        table recipe: Element {\n            a = Fire\n        }\n    }\n}\n"
         );
 
         var (diagnostics, source) = Diagnose(path: child);

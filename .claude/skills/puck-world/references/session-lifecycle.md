@@ -42,6 +42,22 @@ admits (`TryAdmitRemotePeerAt`: a connection or a human's transfer) is a remote
 human and checks `CountRemoteHumans() >= m_remoteCap`; a parked human still
 counts.
 
+**Which body a visitor takes is authored (`bodies.arrivals.bodies`, beside the
+arrivals' `spawns` and `spacing`, which say where it stands).** A visitor,
+by connection or by crossing, takes the first free body of
+`WorldPopulation.ArrivalOrder(remoteHuman: true)`: the declared list in its
+order, or with none declared every peer body ascending (the neutral default:
+the next body past the seats, the order the census fills in). A declared body
+holds only a visitor: the census (`IsCensusSlot`), inhabitants
+(`HighestFreeSlot`), companions and autonomous travelers
+(`WorldTransferEscrow.ArrivalSlot`) take from `ArrivalOrder(remoteHuman: false)`,
+and `TryAdmitTransferredEntityAtCore`, the door every peer admission passes,
+refuses a visitor on any other body and anything else on a visitor's
+(`HoldsFor`). The validator requires distinct peer indices within the capacity,
+at least `networkPlayers` of them. A pool keyed by the bodies players hold (the
+standard's `playerBodies` and `visitorBodies`, `worlds/standard/visitors.puck`)
+serves a visitor only in a world that declares them. A live edit moves no body.
+
 The receiving instance decides who is a human from what it hands out, never from
 a sender's claim (a federation sender's signature proves who speaks, not that it
 is honest). A traveler lands as a human
@@ -106,7 +122,7 @@ connection, and a park ends when the grace the author set ends.
 
 | Option | Values | Default |
 |---|---|---|
-| `resume` | `Body`: the parked body, pose and state kept; grants are the door's verdict for the new connection. `Grants`: the same body plus every row the generation held at its disconnect (`Entry.ParkedGrants`), granted again through the grant door. `Fresh`: the parked body is removed and the reconnect is admitted as a new arrival (a seat at its spawn through `ActivateSeat`, a network player through `TryAdmitRemotePeer`'s slot and `TryChooseArrival`). | `Body` |
+| `resume` | `Body`: the parked body, pose and state kept; grants are the door's verdict for the new connection. `Grants`: the same body plus every row the generation held at its disconnect (`Entry.ParkedGrants`), granted again through the grant door. `Fresh`: the parked body is removed and the reconnect is admitted as a new arrival (a seat at its spawn through `ActivateSeat`, a network player through `TryAdmitRemotePeer`, which takes the first free body of `ArrivalOrder(remoteHuman: true)`, so `bodies.arrivals.bodies` decides it, and places it through `TryChooseArrival`). | `Body` |
 | `expiry` | `Remove`: retire the entry (its transfer credential goes too). `Stand`: the body stays parked with no deadline (`Entry.ParkStands`; `$parked:` reads forever). `Arrival`: move the body to an arrival (`TryChooseArrival` for a network player, its spawn for a seat), then stand; removed when the arrivals policy refuses. | `Remove` |
 
 Whatever `resume` says, a grant revoked from a generation while it was
@@ -185,7 +201,7 @@ templates — which is also what unparks and re-mints a replayed resume
 (`ApplyPeerAdmitted`'s generation-guarded unpark). A traveller handed over by
 another authority is never matched this way; its credential resumes it. An unverified or
 non-matching reconnect claims a fresh slot via `TryAdmitRemotePeer`'s
-`HighestFreeSlot`, which SKIPS a still-parked slot (its `Active` stays true)
+`FirstFreeVisitorBody`, which SKIPS a still-parked slot (its `Active` stays true)
 without ever reusing it.
 
 ## The `$parked:<bodyRef>` reserved rule channel

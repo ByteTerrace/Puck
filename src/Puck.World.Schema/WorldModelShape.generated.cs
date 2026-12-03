@@ -2948,6 +2948,7 @@ public static partial class WorldModelShape {
                 M("ground", typeof(global::System.Boolean), typeof(global::Puck.World.WorldArrivals), "Ground", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Ground),
                 M("fallback", typeof(global::Puck.World.WorldArrivalFallback), typeof(global::Puck.World.WorldArrivals), "Fallback", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Fallback),
                 M("withoutSpawns", typeof(global::Puck.World.WorldArrivalAnchors), typeof(global::Puck.World.WorldArrivals), "WithoutSpawns", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).WithoutSpawns),
+                M("bodies", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.World.WorldArrivals), "Bodies", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Bodies),
             ],
             []),
         T(typeof(global::Puck.World.WorldAudioCue), true, JsonTypeInfoKind.Object, null,
@@ -4802,6 +4803,7 @@ public static partial class WorldModelShape {
             [
                 M("document", typeof(global::System.String), typeof(global::Puck.World.WorldImport), "Document", Read | Write | Required, static value => ((global::Puck.World.WorldImport)value).Document, text: "a path or document locator"),
                 M("as", typeof(global::System.String), typeof(global::Puck.World.WorldImport), "As", Read | Write, static value => ((global::Puck.World.WorldImport)value).As, text: "a module alias"),
+                M("defaults", typeof(global::System.Boolean), typeof(global::Puck.World.WorldImport), "Defaults", Read | Write, static value => ((global::Puck.World.WorldImport)value).Defaults),
             ],
             []),
         T(typeof(global::Puck.World.WorldInputConditionalKeep), true, JsonTypeInfoKind.Object, null,

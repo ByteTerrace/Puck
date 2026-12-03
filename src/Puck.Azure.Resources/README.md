@@ -71,10 +71,11 @@ Use the provided [📋checklist](./CHECKLIST.md) to help track your progress.
 The current monorepo entry point is the
 [Azure GitHub Actions workflow](../../docs/development/ci.md#azure-production-deployment).
 It pins Bicep (`az bicep install --version` in `.github/workflows/azure.yml`)
-and authenticates with the CI managed identity before
-restoring the published, versioned `ts/bvm` Template Specs. The `bvm` alias in
-`bicepconfig.json` selects their subscription and resource group; the local
-`avm` sources do not replace those published deployment dependencies. The
+and authenticates with the CI managed identity before checking that the
+published, versioned Template Specs match the local `avm` sources. The `bvm`
+alias in `bicepconfig.json` selects their subscription and resource group; the
+templates themselves import the `avm` pattern modules from this directory, so
+compiling them restores nothing from Azure. The
 `main.bicep` template owns the existing production platform. Supply `actorsImage` as an immutable registry digest
 when updating the shared platform with a new actor release.
 
@@ -233,8 +234,9 @@ Sources group top-level declarations under `Imports`, `Types`, `Functions`,
 
 Public AVM references pin the latest published versions. Nothing refreshes them
 automatically, so check a module's registry tags when touching it.
-Reusable platform patterns are deployed Template Specs under `ts/bvm`; the alias
-continues to select the existing `byteterrace` registry. Their source paths,
+Reusable platform patterns live under `avm/ptn` and are imported by relative path.
+They are also published as Template Specs, and the `bvm` alias selects the
+`byteterrace` registry that holds them. Their source paths,
 versions and dependency order are recorded in [template-specs.json](./template-specs.json).
 Publish changed patterns before updating application deployments:
 
@@ -248,12 +250,11 @@ The publisher compiles sources in dependency order, skips identical published
 versions and republishes changed content under an existing version in place (a published version is greenfield: this repository's deployments are its only clients). The comparison
 ignores the compiler's `_generator` stamp, so a Bicep upgrade alone needs no new
 version. Bump the manifest
-version and consuming Bicep references together; existing published versions are
-preserved. Application CI consumes these pins without bootstrapping identities:
-`puck azure build-infrastructure` runs the same comparison without publishing,
-and refuses a pattern whose pinned version is unpublished or differs from its
-source, because a deployment reads the published version and would otherwise
-deploy the old content silently.
+version when a pattern's contract changes. Application CI checks the pins without
+bootstrapping identities: `puck azure check-template-specs` runs the same
+comparison without publishing and refuses a pattern whose pinned version is
+unpublished or differs from its source. `puck azure build-infrastructure` reads
+none of them.
 
 ## Documentation
 

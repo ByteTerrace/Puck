@@ -700,8 +700,11 @@ public sealed partial class WorldPopulation {
 
         return clamped;
     }
-    // A slot the census may occupy: no inhabitant, human, transferred authority or held body owns it.
+    // A slot the census may occupy: no inhabitant, human, transferred authority or held body owns it, and it is not held
+    // for visitors unless a stand-in already stands there (a live edit of bodies.arrivals.bodies moves no body; the census
+    // retires that stand-in as it would any other, and the slot then stays a visitor's).
     private bool IsCensusSlot<TSlots>(TSlots slots, int index) where TSlots : struct, ISlots => (
+        (HoldsFor(index: index, remoteHuman: false) || slots.IsActive(index: index)) &&
         (slots.PlacementOf(index: index) is null) &&
         !slots.IsRemoteHuman(index: index) &&
         !slots.IsTransferred(index: index) &&
@@ -749,25 +752,40 @@ public sealed partial class WorldPopulation {
 
         return count;
     }
-    // The highest slot (capacity minus one downward) not currently claimed by an active seat/census peer or an inhabited
-    // peer — where a new inhabited body lands, so inhabitants cluster at the top and never renumber an existing peer. A
-    // free slot is one that holds no placement back-reference, no active body and no held body.
+    // The highest free slot an inhabitant may hold (capacity minus one downward, skipping the bodies held for visitors) —
+    // where a new inhabited body lands, so inhabitants cluster at the top and never renumber an existing peer.
     private int HighestFreeSlot<TSlots>(TSlots slots) where TSlots : struct, ISlots {
-        for (var index = (Capacity - 1); (index >= LocalSeatCount); index--) {
-            if (
-                (slots.PlacementOf(index: index) is null) &&
-                !slots.IsActive(index: index) &&
-                (HeldPlacement(
-                index: index,
-                slots: slots
-            ) is null)
-            ) {
+        var order = ArrivalOrder(remoteHuman: false);
+
+        for (var position = (order.Length - 1); (position >= 0); position--) {
+            if (IsFree(index: order[position], slots: slots)) {
+                return order[position];
+            }
+        }
+
+        return -1;
+    }
+    // The first free body of the visitor order: where a remote human admitted by connection lands.
+    private int FirstFreeVisitorBody() {
+        var slots = Live();
+
+        foreach (var index in ArrivalOrder(remoteHuman: true)) {
+            if (IsFree(index: index, slots: slots)) {
                 return index;
             }
         }
 
         return -1;
     }
+    // A free slot holds no placement back-reference, no active body and no held body.
+    private bool IsFree<TSlots>(TSlots slots, int index) where TSlots : struct, ISlots => (
+        (slots.PlacementOf(index: index) is null) &&
+        !slots.IsActive(index: index) &&
+        (HeldPlacement(
+            index: index,
+            slots: slots
+        ) is null)
+    );
     // The shrink's retire order: the lowest-index inhabitant of the placement that is not a seat's own claimed body,
     // so a possessed inhabitant is never retired out from under its player.
     private int LowestRetirableInhabitant<TSlots>(TSlots slots, string placementId) where TSlots : struct, ISlots {
@@ -792,5 +810,4 @@ public sealed partial class WorldPopulation {
         population: this
     );
     private int AvailableCensusSlots() => AvailableCensusSlots(slots: Live());
-    private int HighestFreeSlot() => HighestFreeSlot(slots: Live());
 }

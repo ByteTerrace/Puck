@@ -348,8 +348,8 @@ public sealed class TravelerObservationHandoffLawTests {
         AssertOneObservation(authorities: [entry.AuthorityIdentity, far.AuthorityIdentity, entry.AuthorityIdentity], bound: bound, reader: reader);
     }
     // THE LAW: a traveler whose kept body index was taken while it was away still comes back on one observation. A
-    // second traveler takes the next index while the first is away; a connection admission, which takes the highest free
-    // index, then takes the index kept for the first. The second walks away too, and the first returns to the index
+    // second traveler takes the next index while the first is away; a connection admission, which takes the lowest free
+    // peer index, then takes the index kept for the first. The second walks away too, and the first returns to the index
     // kept for the second, the only free one, as a new peer: allowed, and its stream goes on all the same.
     [Fact]
     public void ATravelerWhoseKeptIndexWasTakenReturnsAsANewPeerOnOneObservation() {
@@ -374,7 +374,7 @@ public sealed class TravelerObservationHandoffLawTests {
         Enter(hosts: hosts, slot: 1);
         Assert.Equal(expected: [(body + 1)], actual: TravelerSlots(server: entry));
 
-        // A connection admission takes the highest free index: the one kept for the first traveler.
+        // A connection admission takes the lowest free peer index: the one kept for the first traveler.
         var verdict = WorldAdmissionVerdict.Restore(identityDomain: "connection.test", identitySubject: "kept-index-taker", templates: [], tier: WorldDisclosureTier.Replica, trustIdentity: null);
         var connection = entry.ExecuteAuthorityOperation(operation: () => {
             Assert.True(condition: entry.TryAdmitPeerConnection(verdict: verdict, expectedAdmissionEntries: entry.Definition.Admission, admitted: out var peer, refusal: out var refusal), userMessage: refusal);

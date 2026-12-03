@@ -14,8 +14,8 @@ import {
 
 import {
   subnetType
-} from 'ts/bvm:ptn_network_basic-topology:0.0.4'
-import { worldSiloConfigType, worldSiloActionGroupConfigType } from 'ts/bvm:ptn_platform_world-silo:0.0.8'
+} from './avm/ptn/network/basic-topology/main.bicep'
+import { worldSiloConfigType, worldSiloActionGroupConfigType } from './avm/ptn/platform/world-silo/main.bicep'
 
 import {
   groupType
@@ -712,7 +712,7 @@ resource frontDoor_bootstrap 'Microsoft.Cdn/profiles@2025-06-01' = {
   }
 }
 
-module basicNetworkTopology 'ts/bvm:ptn_network_basic-topology:0.0.4' = {
+module basicNetworkTopology './avm/ptn/network/basic-topology/main.bicep' = {
   params: {
     devOpsInfrastructureServicePrincipalId: devOpsInfrastructure_servicePrincipal.id
     enableTelemetry: enableTelemetry
@@ -1823,7 +1823,7 @@ module monitorPrivateLinkScope 'br/public:avm/res/insights/private-link-scope:0.
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // DevOps Resources
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-module devOpsAgents 'ts/bvm:ptn_dev-ops_cicd-agents-and-runners:0.0.2' = {
+module devOpsAgents './avm/ptn/dev-ops/cicd-agents-and-runners/main.bicep' = {
   dependsOn: [basicNetworkTopology]
   params: {
     devCenter: {
@@ -2637,7 +2637,7 @@ module postgreSql 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.1' 
     version: resources.postgresFlexibleServer!.version
   }
 }
-module publicFlexApi 'ts/bvm:ptn_platform_public-flex-api:0.0.6' = {
+module publicFlexApi './avm/ptn/platform/public-flex-api/main.bicep' = {
   params: {
     customerManagedKey: defaultCustomerManagedKeySettings
     enableTelemetry: enableTelemetry
@@ -3348,7 +3348,7 @@ module worldSiloIdentity 'br/public:avm/res/managed-identity/user-assigned-ident
     tags: union(tags, resources.worldSilo.userAssignedIdentity.?tags ?? {})
   }
 }
-module worldSilo 'ts/bvm:ptn_platform_world-silo:0.0.8' = {
+module worldSilo './avm/ptn/platform/world-silo/main.bicep' = {
   dependsOn: [publicFlexApi, containerRegistry]
   params: {
     configuration: resources.worldSilo

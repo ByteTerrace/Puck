@@ -228,6 +228,17 @@
             "Seats": "At the seats\u0027 spawns, the author\u0027s own word on where players start. The default.",
             "Refuse": "Nowhere: every remote join is refused by name, since the world admits no visitors."
           }
+        },
+        "bodies": {
+          "description": "The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
         }
       },
       "additionalProperties": false,
@@ -251,7 +262,7 @@
           "x-enumDescriptions": {
             "Body": "The parked body as it stands, its pose and state kept, with the grants the admission door decides for the new connection. The default: the engine neither discards the body the author asked it to keep nor carries a grant past the connection that held it.",
             "Grants": "The parked body as Body does, and every grant its generation held when it disconnected, runtime acquisitions included, each granted again through the grant door (one a rival took meanwhile is refused by name). A local seat\u0027s grants survive its park whatever this says.",
-            "Fresh": "A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at its spawn, a network player wherever bodies.arrivals places it, in whichever slot admission takes). A traveller handed over by another authority has no arrival here, since its credential names the parked body, so it resumes as Body does."
+            "Fresh": "A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at its spawn, a network player in the body bodies.arrivals.bodies gives it and wherever bodies.arrivals places it). A traveller handed over by another authority has no arrival here, since its credential names the parked body, so it resumes as Body does."
           }
         },
         "expiry": {

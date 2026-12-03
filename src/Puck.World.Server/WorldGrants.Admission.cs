@@ -275,7 +275,7 @@ public sealed partial class WorldGrants {
     /// admitted with a default seed: an ingress that cannot say who it admitted has nothing to authorize.</remarks>
     /// <param name="verdict">The door's decision.</param>
     /// <param name="reservedSlot">The body index a destination escrow already reserved, or <see langword="null"/> to
-    /// take the lowest free peer index.</param>
+    /// take the first free visitor body (<see cref="WorldPopulation.ArrivalOrder"/>).</param>
     /// <param name="source">The admitted body's intent source.</param>
     /// <param name="authorityTransferred">Whether this admission commits a transfer rather than opening a
     /// connection.</param>

@@ -15,4 +15,16 @@ public static partial class WorldWireCodec {
 
         return new(channels: names, registers: registers);
     }
+    /// <summary>Returns the bytes <see cref="WriteChannelSelection"/> writes for a selection.</summary>
+    /// <param name="selection">The selection.</param>
+    /// <returns>The byte count.</returns>
+    public static int ChannelSelectionSize(WorldChannelSelection selection) {
+        var bytes = ChannelSelectionMinimumBytes;
+
+        foreach (var name in selection.Channels) { bytes += WireRecordSupport.StringSize(value: name); }
+        return bytes;
+    }
+    /// <summary>The bytes <see cref="WriteChannelSelection"/> writes for a selection that names no channel: the count
+    /// and the register bank.</summary>
+    public const int ChannelSelectionMinimumBytes = (sizeof(int) + sizeof(ulong));
 }
