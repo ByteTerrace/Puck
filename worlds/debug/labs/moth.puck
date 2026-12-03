@@ -1,6 +1,6 @@
-// The Moth's lab (README.md): where her look, her motion and her camera are judged, on a plain floor under a held midday.
-// Seven stations stand apart on one floor, each course running north (-Z, the way she faces at yaw 0) from its spawn
-// point, which is also its place name:
+// The Moth's lab (README.md): where her look, her motion and her camera are judged, on a plain floor under a held
+// midday. Eight stations stand apart on one floor, each course running north (-Z, the way she faces at yaw 0) from its
+// spawn point, which is also its place name:
 //
 //   look-stage   a closed grey room round the origin lit by its own lamps (a key, a fill, two rim lights behind her and a
 //                wash on the walls, so no sky tints the card): its own cameras frame her there, `moth.look` poses her
@@ -30,6 +30,8 @@ documentId: "lab-moth"
 import "../still-noon"
 import "lab-standard"
 import "../../standard/camera"
+import "../../standard/paths"
+import "../../standard/skies"
 import "lab-kit"
 import "../../standard/pad-kit"
 import "../../standard/contact-course"
@@ -46,20 +48,14 @@ bodies {
   seatSpawns [hero]
 }
 
-// The lanes and the shaft reach past the basis's 80 m draw distance.
+// The lanes and the shaft reach past the basis's 80 m draw distance. A measuring ground needs air a mark can be read
+// through at 40 m: the set's studio fog (../set.puck, `render.atmosphere`, 0.012 a metre) leaves under two thirds of a
+// surface's light at that range and washes everything past it into the sky's grey-blue, where a clear day's air (the
+// standard's `clearDayAir`) takes under three parts in a hundred.
 render {
   farDistance: 220
-}
-
-// A measuring ground needs air a mark can be read through at 40 m: the set's studio fog (../set.puck,
-// `render.atmosphere`, 0.012 a metre) leaves under two thirds of a surface's light at that range and washes everything
-// past it into the sky's grey-blue. The lab's air is the clear day's density instead (the standard's `clearDayAir`, as
-// light.puck and the debug world's air state it), thinner still with no height profile: about one part in a hundred at 40 m.
-render {
   atmosphere {
-    fog {
-      density: 0.0002
-    }
+    clearDayAir()
   }
 }
 
@@ -81,6 +77,8 @@ let mothStations = [
   { id: "camera-pillar", at [148, 0, -49] }
   { id: "suits", at [20, 0, 40] }
 ]
+// Where the station `id` starts.
+function mothStation(id) = find(mothStations, s => (s.id == id)).at
 
 // The fixed overview camera of each station that has one: `eye` looking at `target`, `fov` radians tall. The terrain's
 // four are 14 to 20 m from the boards they read, at a height that looks down on the floor lettering, with its group's
@@ -227,8 +225,6 @@ placements {
 
 // ---- Shared looks and marks ----
 
-function mothRadians(degrees) = (degrees * 0.017453292519943295)
-
 // The palette every course shares: stone for what she stands on and walks into, then two accents that tell a below-limit
 // piece from an at-or-past-limit one, the lane's dark track and the marking ivory.
 let mothPalette = [
@@ -271,8 +267,8 @@ template floorLabels(name, line, half, runs) {
 }
 
 // A board `width` by `height` metres, its middle `y` above the floor at `x`, `z` and its face toward +Z, the way each
-// overview camera looks, on two posts to the floor; `lines` is how many lines its text runs to. Its text is `em` metres tall.
-function mothBoard(text, x, z, y, width = 2, height = 0.8, em = 0.4, lines = 1) = {
+// overview camera looks, on two posts to the floor. Its text is `em` metres tall, a line to each `\n`.
+function mothBoard(text, x, z, y, width = 2, height = 0.8, em = 0.42) = {
   text: text
   x: x
   z: z
@@ -280,7 +276,7 @@ function mothBoard(text, x, z, y, width = 2, height = 0.8, em = 0.4, lines = 1) 
   width: width
   height: height
   em: em
-  lines: lines
+  lines: (count(scalars(text), c => (c == 10)) + 1)
 }
 
 // A creation of boards on posts. The text sits on the face, centred on the board with its first baseline half a line's
@@ -376,9 +372,7 @@ let mothStageLamps = [
   { id: "rim-right", at [3.2, 5.6, 5], aim [-0.2, 1.5, 0], lux: 20000, cone: 18, core: 9 }
 ]
 
-function stageToward(from, to) = let d = (to - from) in (d * (1 / sqrt(dot(d, d))))
-
-function stageSpot(lamp) = let toward = stageToward(lamp.at, lamp.aim) in
+function stageSpot(lamp) = let toward = vectorUnit(lamp.aim - lamp.at) in
 spot(
   name: lamp.id,
   position: (lamp.at + (toward * 0.35)),
@@ -389,14 +383,14 @@ spot(
   intensity: round(lamp.lux * dot(lamp.aim - lamp.at, lamp.aim - lamp.at))
 )
 
-// Six washers hang at the roof's middle, each aimed 22.7 degrees down toward the wall at azimuth `60 k + 30`, in a 45 degree
-// cone: a cone's lower edge meets the floor 3 m out, so they light the wall and the floor beyond the turntable and never
-// the figure on it, and two neighbours overlap round each wall's azimuth. Each lays about 7,000 lux on the wall.
-function stageWash(k) = let a = ((60 * k) + 30) in
-spot(
+// Six washers hang at the roof's middle, each aimed 22.7 degrees down toward the wall at azimuth `60 k + 30`, in a cone
+// 45 degrees from its axis: a cone's lower edge meets the floor 3 m out, so they light the wall and the floor beyond the
+// turntable and never the figure on it, and two neighbours overlap round each wall's azimuth. Each lays about 7,000 lux
+// on the wall.
+function stageWash(k) = spot(
   name: $"wash-{k}",
   position: [0, 7.7, 0],
-  direction: [(0.9225 * cosine(mothRadians(a))), -0.386, (0.9225 * sine(mothRadians(a)))],
+  direction: polarPoint(0.9225, ((60 * k) + 30), -0.386),
   angle: 45deg,
   innerAngle: 20deg,
   temperature: 6500K,
@@ -585,7 +579,7 @@ prototypes {
 }
 
 // The slalom's posts, 8 m apart at 2.5 m either side of its line, then 4 m apart at 1.5 m, each side's own colour.
-function slalomSide(k) = ((fraction((k / 2)) == 0) ? -1 : 1)
+function slalomSide(k) = (((k % 2) == 0) ? -1 : 1)
 let mothSlalomPosts = concat(
   map(range(0, 6), k => [(slalomSide(k) * 2.5), (22 - (8 * k))]),
   map(range(0, 8), k => [(slalomSide(k) * 1.5), (-28 - (4 * k))])
@@ -639,7 +633,7 @@ placements {
 // north. The step-ups stand 0.1 to 0.5 m high in a row (her step height is 0.3 m), the ramps beside them rise at their
 // angle over 3 m of slope (her limit is 60 degrees: the 62 and 70 degree ones, in orange, are past it), and two stairs
 // of eight treads 0.4 m deep, one with 0.25 m risers she steps up and one with 0.35 m risers she cannot.
-let mothTerrainAt = [36, 0, -14]
+let mothTerrainAt = (mothStation("terrain") + [0, 0, -6])
 let mothStepHeights = [0.1, 0.2, 0.3, 0.4, 0.5]
 let mothSlopeAngles = [10, 20, 30, 40, 50, 58, 62, 70]
 let mothSlopeLength = 3
@@ -712,53 +706,56 @@ prototypes {
 // above the tallest.
 function mothSlopeBoard(k) = let a = mothSlopeAngles[k] in
 mothBoard(
-  $"{a} deg",
-  (4 + (3 * k)),
-  (0 - (slopeRun(a, mothSlopeLength) + 0.6)),
-  (slopeTop(a, mothSlopeLength) + 0.95),
-  2,
-  0.8,
-  0.42
+  text: $"{a} deg",
+  x: (4 + (3 * k)),
+  z: (0 - (slopeRun(a, mothSlopeLength) + 0.6)),
+  y: (slopeTop(a, mothSlopeLength) + 0.95)
 )
 let mothTerrainGroups = [
   {
     id: "steps"
     boards: concat(
-      map(mothStepHeights, (h, k) => mothBoard($"{h} m", (-16 + (3 * k)), -3.6, (h + 0.95), 2, 0.8, 0.42)),
-      [mothBoard("STEP-UPS\nHER STEP HEIGHT IS 0.3 M", -10, -4.8, 3.9, 9, 1.6, 0.6, 2)]
+      map(mothStepHeights, (h, k) => mothBoard(text: $"{h} m", x: (-16 + (3 * k)), z: -3.6, y: (h + 0.95))),
+      [mothBoard(text: "STEP-UPS\nHER STEP HEIGHT IS 0.3 M", x: -10, z: -4.8, y: 3.9, width: 9, height: 1.6, em: 0.6)]
     )
   }
   {
     id: "ramps-low"
     boards: concat(
       map(range(0, 4), k => mothSlopeBoard(k)),
-      [mothBoard("SLOPES\n10 TO 40 DEG", 8.5, -4.8, 5.2, 8, 1.6, 0.6, 2)]
+      [mothBoard(text: "SLOPES\n10 TO 40 DEG", x: 8.5, z: -4.8, y: 5.2, width: 8, height: 1.6, em: 0.6)]
     )
   }
   {
     id: "ramps-steep"
     boards: concat(
       map(range(4, 8), k => mothSlopeBoard(k)),
-      [mothBoard("SLOPES\n50 TO 70 DEG: WALKABLE TO 60", 20.5, -4.8, 6.5, 11, 1.6, 0.52, 2)]
+      [
+        mothBoard(
+          text: "SLOPES\n50 TO 70 DEG: WALKABLE TO 60",
+          x: 20.5,
+          z: -4.8,
+          y: 6.5,
+          width: 11,
+          height: 1.6,
+          em: 0.52
+        )
+      ]
     )
   }
   {
     id: "stairs"
     boards: concat(
-      map(
-        mothStairs,
-        (flight, f) => mothBoard(
-          $"{flight.riser} m\nrisers",
-          flight.x,
-          -6,
-          ((flight.riser * mothTreads) + 1.15),
-          2.2,
-          1.1,
-          0.4,
-          2
-        )
-      ),
-      [mothBoard("STAIRS\nA STEP OF 0.25 M OR 0.35 M", 34, -6.8, 6.3, 7, 1.6, 0.5, 2)]
+      map(mothStairs, flight => mothBoard(
+        text: $"{flight.riser} m\nrisers",
+        x: flight.x,
+        z: -6,
+        y: ((flight.riser * mothTreads) + 1.15),
+        width: 2.2,
+        height: 1.1,
+        em: 0.4
+      )),
+      [mothBoard(text: "STAIRS\nA STEP OF 0.25 M OR 0.35 M", x: 34, z: -6.8, y: 6.3, width: 7, height: 1.6, em: 0.5)]
     )
   }
 ]
@@ -797,21 +794,22 @@ placements {
 
 // ---- Jump, dash and gap ----
 
-// The station's origin is 6 m north of its spawn point. Gaps: eight treads of 0.25 m up to a run-up 6 m long and 2 m high,
-// then raised platforms 4 m long (the last 6) with gaps of 1, 2, 3, 4, 6 and 8 m between, 3 m wide; she falls back to the
-// floor 2 m below. Ledges: blocks 0.6 to 2.6 m high, 2.4 m wide and 3 m deep, plain and not holdable, 3.2 m apart beside
+// The station's origin is 6 m north and 4 m west of its spawn point, which stands her between the gaps and the ledges.
+// Gaps: eight treads of 0.25 m up to a run-up 6 m long and 2 m high, then raised platforms 4 m long (the last 6) with
+// gaps of 1, 2, 3, 4, 6 and 8 m between, 3 m wide; she falls back to the floor 2 m below. Ledges: blocks 0.6 to 2.6 m high, 2.4 m wide and 3 m deep, plain and not holdable, 3.2 m apart beside
 // the gaps. In the mech suit the mantle (../avatars/moth/contract.puck) takes a top 1.9 m above her feet: she runs up the
 // 0.6 to 1.8 m ones with the run held, and jumps for the 2.2 and 2.6 m ones, catching their tops on the way up or down.
-let mothJumpAt = [80, 0, -14]
+let mothJumpAt = (mothStation("jump") + [-4, 0, -6])
 let mothGapWidths = [1, 2, 3, 4, 6, 8]
 let mothPlatformHeight = 2
 let mothPlatformLength = 4
 let mothRunUp = 6
 let mothLedgeHeights = [0.6, 1, 1.4, 1.8, 2.2, 2.6]
-// Where platform `i` (0 the run-up) begins, in metres north of the origin; the stairs take the first 3.2 m.
-function mothPlatformStart(i) = ((i == 0) ? (mothTreadDepth * mothTreads) : ((((mothTreadDepth * mothTreads) +
-  mothRunUp) +
-  scan(mothGapWidths)[i]) +
+// Where platform `i` (0 the run-up) begins, in metres north of the origin, past the stairs' 3.2 m.
+let mothStairsRun = (mothTreadDepth * mothTreads)
+function mothPlatformStart(i) = ((i == 0) ? mothStairsRun : (mothStairsRun +
+  mothRunUp +
+  scan(mothGapWidths)[i] +
   (mothPlatformLength * (i - 1))))
 function mothPlatformSpan(i) = (((i == 0) or (i == length(mothGapWidths))) ? mothRunUp : mothPlatformLength)
 
@@ -830,7 +828,7 @@ prototypes {
       }
       for i in range(0, (length(mothGapWidths) + 1)) {
         shape Box $"platform-{i}" {
-          material: ((i == 0) ? mothStone : (((i - (2 * floor((i / 2)))) == 0) ? mothTeal : mothOrange))
+          material: ((i == 0) ? mothStone : (((i % 2) == 0) ? mothTeal : mothOrange))
           position [0, (mothPlatformHeight / 2), (0 - (mothPlatformStart(i) + (mothPlatformSpan(i) / 2)))]
           scale [1.5, (mothPlatformHeight / 2), (mothPlatformSpan(i) / 2)]
         }
@@ -878,16 +876,15 @@ prototypes {
       mothBoards(
         boards: concat(
           map(range(1, (length(mothGapWidths) + 1)), i => mothBoard(
-            $"{mothGapWidths[(i - 1)]} m\ngap",
-            -2.7,
-            (0 - (mothPlatformStart(i) - (mothGapWidths[(i - 1)] / 2))),
-            3.2,
-            2.2,
-            1.1,
-            0.45,
-            2
+            text: $"{mothGapWidths[(i - 1)]} m\ngap",
+            x: -2.7,
+            z: (0 - (mothPlatformStart(i) - (mothGapWidths[(i - 1)] / 2))),
+            y: 3.2,
+            width: 2.2,
+            height: 1.1,
+            em: 0.45
           )),
-          map(mothLedgeHeights, (h, k) => mothBoard($"{h} m", (8 + (3.2 * k)), -3.6, (h + 0.95), 2, 0.8, 0.42))
+          map(mothLedgeHeights, (h, k) => mothBoard(text: $"{h} m", x: (8 + (3.2 * k)), z: -3.6, y: (h + 0.95)))
         )
       )
     }
@@ -918,9 +915,10 @@ placements {
 
 // ---- Climb: a short face ----
 
-// A holdable face 3.5 m tall, 4 m wide, over a block whose top is floor: the climb's mantle takes a top her hands can reach
-// (2.3 m above her feet), so she climbs this one before she tops out.
-let mothClimbAt = [114, 0, -14]
+// A holdable face 3.5 m tall and 4 m wide, its origin 6 m north of the spawn point, on the front of a block whose top she
+// stands on: the climb's mantle takes a top her hands can reach (2.3 m above her feet), so she climbs this one before
+// she tops out.
+let mothClimbAt = (mothStation("climb") + [0, 0, -6])
 let mothClimbHeight = 3.5
 
 prototypes {
@@ -970,7 +968,7 @@ placements {
 
 // The shaft's origin is its middle: pylons 6 m either way, 32 m tall, bands every 5 m, and decks across the north pair
 // at 10, 20 and 30 m. Her spawn point is inside it, 6 m south of the middle between the south pair.
-let mothShaftAt = [130, 0, -14]
+let mothShaftAt = (mothStation("flight") + [0, 0, -6])
 let mothPylonHalf = 6
 let mothPylonHeight = 32
 let mothDeckHeights = [10, 20, 30]
@@ -1054,7 +1052,7 @@ placements {
 // tall and 14 m long; the low-ceiling one is 3 m wide under a ceiling 2.4 m up (she is 2.06 m tall) and 14 m long; then
 // open floor with a pillar 1.8 m across and 6 m tall, which the `camera-pillar` spawn point stands her in front of, and two
 // slimmer ones to walk round. Her chase camera sits 4.2 m behind her by default.
-let mothCorridorAt = [148, 0, -14]
+let mothCorridorAt = (mothStation("camera") + [0, 0, -6])
 
 prototypes {
   prototype "moth-corridor" {
@@ -1126,16 +1124,17 @@ placements {
 
 // ---- Suits: her four forms side by side ----
 
-// The station's origin is its spawn point. Three pads 4 m north of it, 4 m apart, one for each form she owns, each with
-// a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none holdable: her own body mantles the
-// lower from a run, the mech suit the lower from a run and the higher from a jump, the scout suit both from a run
-// (../avatars/moth/contract.puck). The suit press (T, `moth.suit`) steps her through the forms where she stands.
-let mothSuitsAt = [20, 0, 40]
+// The station's origin is its spawn point. Four pads 4 m north of it, 4 m apart either side of her, one for each form she
+// owns, each with a board of what it grants; behind them two plain ledges, 1.4 m and 2 m high, none holdable: her own
+// body mantles the lower from a run, the mech and bell suits the lower from a run and the higher from a jump, the scout
+// suit both from a run (../avatars/moth/contract.puck). The suit press (the pad's right trigger with West, or
+// `moth.suit`) steps her through the forms where she stands.
+let mothSuitsAt = mothStation("suits")
 let mothSuitForms = [
-  { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -4, material: mothStone }
-  { label: "MECH SUIT\nmantle 1.9 m, air jump\ndash, jetpack", x: 0, material: mothOrange }
-  { label: "SCOUT SUIT\nmantle 2.2 m, 6 m/s jump\ndash, quick climb", x: 4, material: mothTeal }
-  { label: "BELL SUIT\nmantle 1.9 m, air jump\ndash, central jetpack", x: 8, material: mothOrange }
+  { label: "HER BODY\nmantle 1.5 m\nclimb, swim", x: -6, material: mothStone }
+  { label: "MECH SUIT\nmantle 1.9 m, air jump\ndash, jetpack", x: -2, material: mothOrange }
+  { label: "SCOUT SUIT\nmantle 2.2 m, 6 m/s jump\ndash, quick climb", x: 2, material: mothTeal }
+  { label: "BELL SUIT\nmantle 1.9 m, air jump\ndash, central jetpack", x: 6, material: mothOrange }
 ]
 let mothSuitLedges = [1.4, 2]
 
@@ -1167,8 +1166,16 @@ prototypes {
       schema: "puck.creation.v2"
       mothBoards(
         boards: concat(
-          map(mothSuitForms, form => mothBoard(form.label, form.x, -5.2, 1.9, 2.6, 1.2, 0.28, 3)),
-          map(mothSuitLedges, (h, k) => mothBoard($"{h} m", ((k * 6) - 3), -12, (h + 0.9), 2, 0.8, 0.42))
+          map(mothSuitForms, form => mothBoard(
+            text: form.label,
+            x: form.x,
+            z: -5.2,
+            y: 1.9,
+            width: 2.6,
+            height: 1.2,
+            em: 0.28
+          )),
+          map(mothSuitLedges, (h, k) => mothBoard(text: $"{h} m", x: ((k * 6) - 3), z: -12, y: (h + 0.9)))
         )
       )
     }
