@@ -196,7 +196,7 @@ is the mechanism and its neutral default, never the value.
 | Bloom, sharpening, the cel style and the atmosphere | `render.bloom`, `render.upscaleSharpness`, `render.toon` with the materials' styles, and `render.atmosphere` | Exist. Omitted atmosphere gives clear air | Off or absent |
 | What a fixed-refresh display shows when the loop cannot hold its rate | A presentation setting beside the quality presets, which a player's option overrides | To build with decision 15, over `PresentPacingPolicy` | Frames as they arrive |
 | The back of a portal's glass | A property of the portal | To build. Decision 14's fitted window culls by facing where the authored back shows no image | No image |
-| How much of its own exposure a window's world applies before the viewer applies the rest | A member beside the exposure settings | To build with decision 5, replacing the constant `SdfPhotometry.WindowAdaptation`. The standard package authors today's three quarters | None of its own: the viewer's exposure alone |
+| How much of its own exposure a window's world applies before the viewer applies the rest | `screens[].source.windowAdaptation` (`SdfViewSnapshot.WindowAdaptation`) | Exists. The standard package authors three quarters (`worlds/standard/portal.puck`) | None of its own (`0`): the viewer's exposure alone |
 | The share of the display at which a nested view's update rate steps down | Members of the quality presets | Authored by `WorldNestedViewQuality.RefreshHertz` | Every view at the display's rate |
 
 No step of the build order waits for a look to be chosen. A mechanism lands

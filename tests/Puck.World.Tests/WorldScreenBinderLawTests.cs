@@ -298,7 +298,7 @@ public sealed class WorldScreenBinderLawTests {
         // The live bind shows the source over the row whether or not the session then resolves.
         _ = binder.ApplyNonMachineSource(
             index: BinderScene.Session,
-            source: new WorldScreenSource.Session(Destination: "garden", Projection: WorldScreenProjection.Window, Ripple: true)
+            source: new WorldScreenSource.Session(Destination: "garden", Projection: WorldScreenProjection.Window, Ripple: new WorldOpeningRipple(IdleAmplitude: 0.022f))
         );
         Assert.True(condition: binder.TryRippleOf(
             ripple: out var ripple,

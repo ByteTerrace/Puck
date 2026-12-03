@@ -659,15 +659,16 @@ meter reading, the `EV100` it aims for, whether the band is `holding` or
 one rendered after a cut, `initial` before any) and its camera sample's source
 (`camera=probes`, `camera-trace`, `held` or `none`, with `wait=` naming what a
 `held` or `none` sample waits for). A view onto another world through a window, or a sky layer's
-view, publishes its luminance raised by its own exposure to the window share
+view, publishes its luminance raised by its own exposure to the authored window share
 (`SdfViewSnapshot.Unexposed`, the pass block's `exposeShare`,
-`SdfPhotometry.WindowAdaptation`), and the view looking through it applies the
+`SdfViewSnapshot.WindowAdaptation`, neutral 0, standard 0.75 on `screens[].source.windowAdaptation`), and the view looking through it applies the
 rest of its own to the opening, so the window shows the world beyond at an
 exposure between the two. The editor grid and an unbound screen's glass are
 display-referred: they apply to the exposed colour. The curvature terms apply
 to the exposed colour too, at the strength of the surface's exposed
 illumination against a white surface lit as the meter aims for
-(`SdfExposure.ReferenceWhite`, about a quarter of display white): the ridge
+(`SdfExposure.ReferenceWhiteOf(localReflectance)` from `render.exposure.localReflectance`,
+neutral 0.18, standard 0.4): the ridge
 light and the ink colour scale by it, so a lit room keeps its edge highlights
 and ink while a dim room's edges stay as dim as its walls. The lit
 images store half floats, so a view holds its luminance below

@@ -3594,7 +3594,7 @@ Still to build, in order:
   (`SdfWorldResidency.Park`, decided once a frame by
   `SdfWorldPasses.ParkUnobserved`: after `SdfWorldResidency.PressedParkAfter`
   while the device's pool stands past its limit, `SdfResidencySelector.Excess`,
-  and after `SdfWorldResidency.IdleParkSeconds` otherwise), and a reader wakes
+  and after `SdfResidencyParking.IdleSeconds` otherwise), and a reader wakes
   it, its views keeping their last images while its lighting republishes
   (`SdfWorldResidency.Waking`). A reader is any view the frame could render or
   reads as a screen, so a world whose glass the main view samples is never
@@ -3623,7 +3623,7 @@ Still to build, in order:
 The irradiance volume stores the levels its frame measures alone
 (`SdfFrame.IndirectLevels`): a world behind a glass that reads its far level
 holds a quarter of the medium tier's slots, in its volume, its device tables and
-its hit cache. A residency parked for `SdfWorldResidency.ForgetLightingSeconds`
+its hit cache. A residency parked for `SdfResidencyParking.ForgetLightingSeconds`
 gives its measured volume back too (its probe cache, volume words and trace
 scene, all host memory), and a wake after that lights the world from nothing.
 A bake group's admission promises what its sampled lattice and its refinement's
