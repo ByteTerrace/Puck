@@ -85,10 +85,16 @@ public sealed class MeshCommandTests {
 
         return path;
     }
-    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) =>
-        groups.Single(predicate: group =>
+    private static SdfMeshBakeGroup Group(RestScene scene, List<SdfMeshBakeGroup> groups, string shape, string? prototype = null) {
+        var matches = groups.Where(predicate: group =>
             (((prototype is null) || string.Equals(a: scene.Prototype(group: group), b: prototype, comparisonType: StringComparison.Ordinal)) &&
-            scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}")));
+            scene.Label(group: group, owner: scene.Owner(group: group)).EndsWith(comparisonType: StringComparison.Ordinal, value: $" {shape}"))).ToList();
+
+        // More than one match names each, so a law that cannot tell its group apart says which groups it saw.
+        Assert.True(condition: (matches.Count == 1), userMessage: $"{matches.Count} groups of {prototype ?? "any prototype"} end with '{shape}': {string.Join(separator: "; ", values: matches.Select(group => $"{scene.Label(group: group, owner: scene.Owner(group: group))} (slot {group.Slot}, dynamic {group.Dynamic}, instances {group.Instances})"))}");
+
+        return matches[0];
+    }
 
     [Fact]
     public void ARigidLookNamesItsSharedTemplateAndMapsItsLocalGeometryToTheBody() {
