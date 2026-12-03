@@ -186,7 +186,11 @@ public static partial class WorldDecompiler {
                 );
                 continue;
             }
+            // The lowering gives a row's members no model context except its scatter block (LowerBlock's placement-row
+            // case), so only that block prints typed: its program's value enums are bare words there, where the row's
+            // other members stay in the spelling a context-free position reads.
             EmitField(
+                holder: ((k == "scatter") ? typeof(WorldPlacement) : null),
                 indentLevel: (indentLevel + 1),
                 key: k,
                 sb: sb,

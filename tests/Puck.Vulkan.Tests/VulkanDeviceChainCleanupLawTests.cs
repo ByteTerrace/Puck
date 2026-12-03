@@ -173,6 +173,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
     private static List<string> Record(Action run) {
         NativeLog = [];
 
+        using var observation = NativeTraps.Observe(observer: static (_, _, _) => NativeLog!.Add(item: "unexpected native call"));
+
         try {
             run();
             return NativeLog;
@@ -243,13 +245,7 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
             return 0;
         }
 
-        return ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
-    }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) {
-        NativeLog!.Add(item: "unexpected native call");
-
-        return 0;
+        return NativeTraps.Inert;
     }
 
     /// <summary>The injected failure; a link fails by throwing it before it creates anything.</summary>

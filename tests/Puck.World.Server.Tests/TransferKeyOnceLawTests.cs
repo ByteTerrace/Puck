@@ -86,7 +86,6 @@ public sealed partial class TransferKeyOnceLawTests {
             Identity: null,
             Source: default,
             BodyColor: default,
-
             Mobility: new WorldMobilityIdentity(
                 DepartedFrom: Incarnation(index: traveller),
                 Epoch: transferId,

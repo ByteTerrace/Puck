@@ -1,6 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-
 using Puck.Abstractions.Gpu;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
@@ -101,21 +98,13 @@ public sealed unsafe class VulkanDeviceOwnershipLawTests {
             device: new VulkanDeviceCommands(
                 deviceHandle: handle,
                 memory: memory,
-                procedures: new VulkanProcResolver(
-                    getDeviceProcAddr: &ResolveTrap,
-                    getInstanceProcAddr: &ResolveTrap
-                )
+                procedures: NativeTraps.InertProcedures()
             ),
             graphicsQueue: default,
             logicalDeviceApi: api,
             physicalDevice: default,
             presentQueue: default
         );
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint ResolveTrap(nint handle, byte* name) =>
-        ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
 
     // Records each table whose device it destroys, in order, as the native destroy would reach it.
     private sealed class DestroyRecordingDeviceApi : IVulkanLogicalDeviceApi {

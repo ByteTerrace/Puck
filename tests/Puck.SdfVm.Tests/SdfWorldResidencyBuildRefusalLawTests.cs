@@ -229,7 +229,7 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
 
         // The other owner's release is the change a heap refusal waits for: the next frame retries once, and it fits.
         bindings.DestroyPool(poolHandle: other);
-        rig.ProduceUnchanged(frames: Frames);
+        rig.ProduceUntilReady();
         Assert.True(condition: rig.Node.IsReady);
         Assert.Null(@object: rig.Node.NotReadyReason);
         // Nothing is left: the engine created exactly the pools its admission declared, every region's copy sets and the
@@ -462,6 +462,18 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
                     expected: Node.IsReady
                 );
             }
+        }
+        // Produces frames until the node is ready: its pipelines build on the thread pool, so how many frames that takes
+        // is the pool's timing, which the liveness bound waits out.
+        public void ProduceUntilReady() {
+            var context = m_context;
+            var node = Node;
+
+            TestLiveness.Until(step: () => {
+                _ = node.Produce(context: in context);
+
+                return node.IsReady;
+            }, reason: () => node.NotReadyReason);
         }
         // Produces frames until the node refuses its engine build, and returns whether that frame was submitted. A refusal
         // never throws out of the frame.

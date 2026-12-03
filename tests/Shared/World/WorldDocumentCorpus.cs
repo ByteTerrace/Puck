@@ -64,7 +64,7 @@ internal static class WorldDocumentCorpus {
                 var resolved = RepositoryPaths.Resolve(relativePath: world);
 
                 // A manifest also names the documents a leg writes during its run; only an unquarantined checked-in world boots.
-                if (File.Exists(path: resolved) && !ShippedWorldDocuments.IsQuarantined(path: resolved)) {
+                if (File.Exists(path: resolved) && !ShippedWorldDocuments.ReachesQuarantined(path: resolved)) {
                     yield return world;
                 }
             }

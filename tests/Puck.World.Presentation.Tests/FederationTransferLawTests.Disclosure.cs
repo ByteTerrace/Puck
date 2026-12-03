@@ -255,7 +255,6 @@ public sealed partial class FederationTransferLawTests {
                 Identity: null,
                 Source: IntentSource.Live,
                 BodyColor: default,
-
                 Mobility: Mobility(index: index)
             )).ToArray(),
         };

@@ -527,7 +527,6 @@ public sealed class InPlacePortalCrossingLawTests {
             DeadlineSourceTick: 600,
             Members: [new WorldTransferReservationMember(
                 BodyColor: default,
-
                 Identity: null,
                 Mobility: new WorldMobilityIdentity(DepartedFrom: minted, Epoch: 0, Incarnation: minted),
                 PreferredSlot: Peer,

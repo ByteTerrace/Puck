@@ -1,6 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Windowing;
 using Puck.Vulkan.Bindings;
@@ -70,16 +67,7 @@ public sealed unsafe class VulkanSurfaceTransferLawTests {
             physicalDevice: default,
             presentQueue: default
         );
-    private static VulkanProcResolver Procedures() =>
-        new(
-            getDeviceProcAddr: &ResolveTrap,
-            getInstanceProcAddr: &ResolveTrap
-        );
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint ResolveTrap(nint handle, byte* name) =>
-        ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint, nint>)&Trap));
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static nint Trap(nint first, nint second, nint third, nint fourth) => 0;
+    private static VulkanProcResolver Procedures() => NativeTraps.InertProcedures();
 
     private sealed class SwitchableDeviceContext(VulkanLogicalDevice device) : IVulkanDeviceContext {
         public VulkanInstance Instance { get; } = new(

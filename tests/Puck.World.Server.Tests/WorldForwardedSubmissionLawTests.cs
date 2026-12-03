@@ -74,7 +74,6 @@ public sealed class WorldForwardedSubmissionLawTests {
             DeadlineSourceTick: 60,
             Members: [new WorldTransferReservationMember(
                 BodyColor: default,
-
                 Identity: null,
                 Mobility: Traveler,
                 PreferredSlot: 4,

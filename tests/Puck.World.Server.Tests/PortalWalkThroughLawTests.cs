@@ -83,7 +83,6 @@ public sealed class PortalWalkThroughLawTests {
             DeadlineSourceTick: 60,
             Members: [new WorldTransferReservationMember(
                 BodyColor: default,
-
                 Identity: null,
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: origin,

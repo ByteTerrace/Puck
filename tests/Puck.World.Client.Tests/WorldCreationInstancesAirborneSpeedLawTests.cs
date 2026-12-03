@@ -66,7 +66,6 @@ public sealed class WorldCreationInstancesAirborneSpeedLawTests {
             Entries: new[] { new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,
-
                 Continuity: EntityContinuity.Continuous,
                 Facts: facts,
                 Generation: 1,

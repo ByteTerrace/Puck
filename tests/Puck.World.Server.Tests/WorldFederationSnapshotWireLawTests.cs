@@ -19,7 +19,6 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
     private static EntitySnapshot Entity(int index, EntityContinuity continuity, ReadOnlyMemory<long> state = default) => new(
         Active: true,
         BodyColor: Vector3.One,
-
         Continuity: continuity,
         Generation: 7,
         Heading: 0.25f,

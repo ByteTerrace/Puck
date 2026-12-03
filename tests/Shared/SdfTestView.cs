@@ -127,6 +127,18 @@ internal sealed class SdfTestView : IDisposable {
             reason: () => $"The irradiance volume never settled within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
         );
     }
+    // Produces frames until the irradiance volume is at rest (SdfMeshIrradiance.MeasurementPending): settled, and its
+    // history fill, which runs once nothing is owed, ended, so no buffer it allocates lands in a later frame.
+    public void SettleToRest(in FrameContext context) {
+        var frameContext = context;
+
+        TestLiveness.Within(
+            frames: SettleFrames,
+            step: () => (Produce(context: in frameContext) && (Residency.MeshIrradiance.MeasurementPending() is null)),
+            building: () => Residency.MeshIrradiance.HostWorking,
+            reason: () => $"The irradiance volume never came to rest within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
+        );
+    }
     // Produces frames until the view has stood a converged period in a row and its irradiance volume has settled
     // (modeled on TemporalRig.StandConverged).
     public void StandConverged(in FrameContext context) {

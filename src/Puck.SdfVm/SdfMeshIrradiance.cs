@@ -967,11 +967,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
     /// while its probe service waits on no answer from the device. A frame driven while this holds advances nothing the
-    /// work waits for, so a device-free driver waits this out before its next frame. Safe to read from any thread.</summary>
+    /// work waits for, so a device-free driver waits this out before its next frame. A built scene held back until the
+    /// trace unit running on the installed scene ends computes nothing, and the unit waits on the device, so it is not
+    /// host work. Safe to read from any thread.</summary>
     public bool HostWorking {
         get {
             lock (m_gate) {
-                return ((m_volumeBuild is { IsCompleted: false }) || (m_build is { IsCompleted: false }) || ((m_worker is { IsCompleted: false }) && !(m_gpuTrace?.AwaitsDevice ?? false)));
+                return ((m_volumeBuild is { IsCompleted: false }) || ((m_build is { IsCompleted: false }) && (m_pendingInstall is null)) || ((m_worker is { IsCompleted: false }) && !(m_gpuTrace?.AwaitsDevice ?? false)));
             }
         }
     }

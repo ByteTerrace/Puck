@@ -21,7 +21,6 @@ public sealed partial class FederationTransferLawTests {
             Identity: null,
             Source: IntentSource.Idle,
             BodyColor: Vector3.One,
-
             Mobility: Mobility(index: slot)
         ))],
     });
@@ -300,7 +299,6 @@ public sealed partial class FederationTransferLawTests {
                     ? IntentSource.Live
                     : IntentSource.Idle),
                     BodyColor: Vector3.One,
-
                     Mobility: Mobility(index: 4)
                 )],
             };

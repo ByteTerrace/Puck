@@ -211,10 +211,8 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         "vkCreateSemaphore" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, nint*, VkResult>)&CreateSemaphore)),
         "vkDestroySemaphore" => ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroySemaphore)),
         "vkQueueWaitIdle" => ((nint)((delegate* unmanaged[Cdecl]<nint, VkResult>)&QueueIdle)),
-        _ => ((nint)((delegate* unmanaged[Cdecl]<void>)&Trap)),
+        _ => NativeTraps.Fatal,
     });
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Trap() => Environment.FailFast(message: "The batch law reached an unwired native entry point.");
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static VkResult Submit(nint queue, uint count, VkSubmitInfo* submits, nint fence) {
         var infos = new List<string>();

@@ -351,7 +351,6 @@ public sealed class CompanionCustodyRefinementLawTests(Xunit.ITestOutputHelper o
                 DeadlineSourceTick: (tick + 60UL),
                 Members: [new WorldTransferReservationMember(
                     BodyColor: default,
-
                     Companion: new WorldTransferCompanion(Driver: null, FollowsMember: null, Home: incarnation.Authority, Role: "companion", Ticket: new WorldCustodyTicket(Epoch: (epoch + 1UL), Home: incarnation.Authority, Hop: engineKey, Incarnation: incarnation)),
                     Identity: null,
                     MemberId: 0,
