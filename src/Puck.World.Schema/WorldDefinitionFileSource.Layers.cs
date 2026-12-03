@@ -259,6 +259,9 @@ public static partial class WorldDefinitionFileSource {
 
         // The tree as it composes: the one shaped afresh, or the reused layer's, parsed from its bytes.
         public JsonObject ShapedTree() => (Tree ??= Reused!.Tree());
+        // One root member's value, from the tree shaped afresh or sliced from the reused layer's bytes, never parsing
+        // the whole layer.
+        public JsonNode? Member(string name) => ((Tree is { } tree) ? tree[propertyName: name] : MemberTree(json: Reused!.Json, name: name));
         // The walk, from the reused layer when it holds one (its sites dropped), else walked from the tree.
         public WorldModuleExports.Layer WalkOf(IMachineValidationCatalog? catalog, bool live) {
             if ((Walk is null) && !live && (Reused?.Walk is { } held)) { return held; }
@@ -587,6 +590,18 @@ public static partial class WorldDefinitionFileSource {
 
                 return false;
             }
+        }
+
+        if ((basis is not null) && !WorldSeatSpawnComposition.TryCheck(
+            basisBodies: basis.Member(name: "bodies"),
+            basisSpawnPoints: basis.Member(name: "spawnPoints"),
+            layers: [("this document", own.Member(name: "bodies"), own.Member(name: "spawnPoints")),
+                .. imports.Select(selector: static slot => (slot.Description, slot.Member(name: "bodies"), slot.Member(name: "spawnPoints")))],
+            reason: out var seatReason
+        )) {
+            reason = $"{WorldDocumentLabel.Of(path: resolvedPath)}: {seatReason}";
+
+            return false;
         }
 
         // Each layer shaped afresh is held before the merge, which merges into the basis's tree.

@@ -34,6 +34,11 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     public (int Baked, int Declared) Domains => (m_runtime.BakedDomainCount, m_runtime.Count);
     /// <inheritdoc/>
     public bool Ready => m_runtime.IsBaked;
+    /// <summary>Gets the navigation runtime over the document's domains, baked on first need.</summary>
+    internal NavigationRuntime Runtime => m_runtime;
+    /// <summary>Gets the static geometry the domains are proved against, with the wall behind each portal opened, or
+    /// <see langword="null"/> when the document's solids compile to no field.</summary>
+    internal IContactField? Field => m_field;
 
     /// <summary>Compiles a document's navigation.</summary>
     /// <param name="definition">The document.</param>

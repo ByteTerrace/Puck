@@ -103,7 +103,9 @@ let wonderSizes = [{ key: "full", value: 1 }, { key: "small", value: lookWonderS
 // seats' and visitors' bodies hold a cell each.
 let wonderAskBodies = map(range(0, (seatPopulation + visitorPopulation)), body => $"{body}")
 
-template galleryWonder(frame) {
+// `aisle` says level 1's south aisle stands, which the toybox's spawn point stands on: a world that stands the size field
+// without level 1's floor (the tree's lab) leaves it out.
+template galleryWonder(frame, aisle = true) {
   // The pass's mailbox (`wonderpass`) is the door every grant of the pass goes through: the shortcut writes it, and so
   // does a puzzle that grants the pass (mouse-house.puck's cake).
   state {
@@ -174,9 +176,11 @@ template galleryWonder(frame) {
   ]
 
   // In the south aisle's middle rest bay, two tiles in from the wall, facing the void across the toybox.
-  spawnPoints [
-    { id: "toybox", parent: gallery, position [bayX(6), galleryFloor[toyboxLevel], tileZ(2)], yawDegrees: 180 }
-  ]
+  if aisle {
+    spawnPoints [
+      { id: "toybox", parent: gallery, position [bayX(6), galleryFloor[toyboxLevel], tileZ(2)], yawDegrees: 180 }
+    ]
+  }
 }
 
 // The wonder passes' registers: the full-size pass a puzzle grants and the carried key's. Level 1's tree barriers

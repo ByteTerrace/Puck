@@ -23,7 +23,7 @@
 // `--world worlds/debug/labs/physics.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-physics"
 
 import "../still-noon"

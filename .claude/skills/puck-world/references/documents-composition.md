@@ -221,7 +221,9 @@ Engine facts those worlds exercised, which hold for any world:
   is `Edge` mode: a `Level` trigger re-fires its `setState` every tick the
   co-occurrence holds, a mutation, a journal line and a client delivery per
   tick. `body.pose spawn:<id> [body]` is the console mirror of a rule's `pose`
-  effect naming a spawn point.
+  effect naming a spawn point; `body.pose home [body]` names the point the home
+  world's `bodies.seatSpawns` boots that seat at (the debug set's play-wheel
+  Respawn sector, `worlds/debug/pad-kit.puck`).
 - **Expressions.** `src/Puck.State/Expressions/ExpressionOperators.cs` owns
   context-free operator spelling, arity, type signature and cost; keep
   payload-bearing literal, state and board lowering specialized. The compiler
@@ -318,6 +320,13 @@ An ordinary overlay supplies the complete mapping when it authors `cases`, since
 An empty list an import authors holds no row to collide with, so
 it merges with a sibling's rows rather than refusing (the debug world's `devices.puck` authors `hud { panels [] }`
 beside the addons' panels). See `WorldDocumentBasis.TryMergeImports`'s remarks for the exact recursive algorithm.
+
+**Seats over a basis that places them.** When the basis names `bodies.seatSpawns` and a layer above it (the
+document's own body or an import) declares a spawn point, that layer must also say where the seats boot: its own
+`bodies.seatSpawns` or `seatPose`, or a restatement of the seat's spawn id. Otherwise composition refuses by name
+(`WorldSeatSpawnComposition.TryCheck`, called from `WorldDefinitionFileSource.Layers.cs` after the exports check), so a
+world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
+([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

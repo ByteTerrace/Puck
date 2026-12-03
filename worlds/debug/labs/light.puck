@@ -15,7 +15,7 @@
 // Boot it with `--world worlds/debug/labs/light.puck`.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "lab-light"
 
 import "light-noon"

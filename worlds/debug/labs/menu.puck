@@ -22,7 +22,7 @@
 // from the stage facing it.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "menu"
 
 import "lab-standard"
@@ -35,10 +35,14 @@ metadata {
   description: "The Moth's menu on its worn screen, its companions page and her companion, on a small floor."
 }
 
-// The hook's arrival, facing the stage.
+// The hook's arrival, facing the stage (yaw 0 faces -Z). The seats boot on the stage itself.
 spawnPoints [
-  { id: "menu", position [0, 0, 4], yawDegrees: 180 }
+  { id: "menu", position [0, 0, 4], yawDegrees: 0 }
 ]
+
+bodies {
+  seatSpawns [stage]
+}
 
 // The companion inhabits the population's top slot, the only inhabitant here.
 let menuLabCompanionBody = 7

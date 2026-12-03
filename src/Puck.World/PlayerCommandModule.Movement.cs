@@ -410,15 +410,17 @@ internal sealed partial class PlayerCommandModule {
 
         // The spawn-point form — body.pose spawn:<id> [body] — is the console mirror of the rule-side pose effect's
         // spawnPoint branch (WorldServer.Step), read against the LIVE definition so a mutated spawns section is honored.
+        // The home form — body.pose home [body] — is the spawn form naming the spawn point the home world's
+        // bodies.seatSpawns boots that seat at.
+        var homeForm = ((args.Count is 1 or 2) && args[0].Equals(other: HomeForm, comparisonType: StringComparison.Ordinal));
+
         if (
             (args.Count is 1 or 2) &&
-            args[0].StartsWith(
-            comparisonType: StringComparison.Ordinal,
-            value: SpawnPrefix
-        )
+            (homeForm || args[0].StartsWith(
+                comparisonType: StringComparison.Ordinal,
+                value: SpawnPrefix
+            ))
         ) {
-            var spawnId = args[0][SpawnPrefix.Length..].ToString();
-
             if (!WorldArgs.TryParseIndex(
                 args: in args,
                 at: 1,
@@ -428,6 +430,18 @@ internal sealed partial class PlayerCommandModule {
                 value: out var requestedSpawnIndex
             )) {
                 return CommandResult.Error(output: $"[body.pose: body index must be an integer 0..{(Population.Capacity - 1)}]");
+            }
+
+            var homeSeats = m_client.Definition.Population;
+            var spawnId = (!homeForm
+                ? args[0][SpawnPrefix.Length..].ToString()
+                : ((homeSeats.SeatPose is null) && IsSeat(index: requestedSpawnIndex) && (requestedSpawnIndex < homeSeats.SeatSpawns.Count))
+                    ? homeSeats.SeatSpawns[requestedSpawnIndex]
+                    : null
+            );
+
+            if (spawnId is null) {
+                return CommandResult.Error(output: $"[body.pose: body:{requestedSpawnIndex} has no home spawn point: only a seat whose world boots it at a bodies.seatSpawns point has one]");
             }
 
             if (IsSeat(index: requestedSpawnIndex)) {
@@ -994,6 +1008,7 @@ internal sealed partial class PlayerCommandModule {
     // anything else must parse as a finite float, exactly like every other drive-a-player float argument.
     private const string SpawnPrefix = "spawn:";
     private const string SizeForm = "size";
+    private const string HomeForm = "home";
 
     private static bool TryFloatOrHold(in WireArgs args, int index, float current, out float value) {
         if (args.Is(
