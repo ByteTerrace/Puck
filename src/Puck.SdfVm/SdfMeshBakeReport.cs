@@ -541,8 +541,9 @@ internal static class SdfMeshBakeReport {
     /// <param name="baking">The groups begun as a bake since the bake's start line, the added ones included.</param>
     /// <param name="added">The groups the joining work began as a bake.</param>
     /// <param name="cause">What began the joining work: resample, operand, rung or promote.</param>
-    public static void Grow(string residency, string residencyId, int groups, int baking, int added, string cause) =>
-        Say(line: $"[sdf.mesh-bake] grow residency={residency} residency-id={residencyId} groups={groups} baking={baking} added={added} cause={cause}");
+    public static void Grow(string residency, string residencyId, int groups, int baking, int added, string cause) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] grow residency={residency} residency-id={residencyId} groups={groups} baking={baking} added={added} cause={cause}"); }
+    }
     /// <summary>Writes the done line of a bake whose last group finished.</summary>
     /// <param name="residency">The residency's name.</param>
     /// <param name="residencyId">The bake's own identifier.</param>

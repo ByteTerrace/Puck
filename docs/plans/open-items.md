@@ -57,9 +57,38 @@ anything else:
    delivered whole to a client, generated replication records,
    [a multi-seat client](#a-multi-seat-client), the bot-crowd verb, and the
    [security review](#security-review)'s withdrawal door before the hosted
-   world admits anyone.
+   world admits anyone. The seat counts are the owner's ruling. A world
+   takes one to four local players in split screen on one machine, and one
+   to many networked players. Each server has its own limit, not yet known.
+   A packed capital city in a large MMO is the aspiration for that limit,
+   so it is a scaling target, not a fixed number. The two combine fully:
+   split screen works in networked play, so one to four seats on one machine
+   join a hosted authority together, each with its own pane, alongside
+   everyone else on that server. The official world meets all of it.
 3. **Cross-world composition:** avatar modules that travel (item 16),
    transfers and federation, and the mechanisms under the portal-reached labs.
+
+**What the three machines are proving (the owner's ruling):** the worlds
+concept, for real. Modules are flexible and reusable by different authors,
+engine flaws met along the way are fixed at their cause with no workaround,
+and long-term performance and scalability are weighed in every change. The
+proof of a module is two worlds by different authors composing it
+differently: the official world and a fresh debug world both import the
+gallery package, each changing it as it needs.
+
+**The old debug world moves to `experimental/`** (the owner's ruling): it is
+kept only as reference, and the fresh debug world takes its place in
+`worlds/debug`. In order:
+1. Everything the gallery, the labs or the standard reach moves out of
+   `worlds/debug` to the package that owns it (`lane/official-world` has
+   begun this with `worlds/gallery`).
+2. The old `debug.puck`, every world with `basis: "debug"`, and every
+   document only they reach move to `experimental/`.
+3. A fresh `worlds/debug` package is written: a debug world that imports
+   the gallery and the standard and reaches the labs.
+4. The release, CI and every verb default or test corpus that named the
+   old world is retargeted in the same change, and AGENTS.md's quarantine
+   text is rewritten to describe the new layout.
 
 Memory and state handling ([Next](#next) item 8,
 [residency](#residency-and-streaming), the scratch context) run beside the
@@ -76,18 +105,28 @@ lead checks it against this list. The newest report doesn't set the order.
 2. Check in on the areas in flight. Each machine owns its areas through to
    their done line:
    - **Client/server play** (the Steam Machine partner,
-     [the partners](#the-partners)): [Next](#next) item 4, with the Linux and
-     RADV bring-up (item 13) beside it.
-   - **Memory and streaming** (the RTX 2060 partner): item 8.
-   - **On the lead machine:** the rules engine (item 15) and physics and
-     contact ([rigid bodies](#rigid-bodies-and-physics)) as Claude lanes; the
-     `.puck` language ([language and authoring](#language-and-authoring)) and
-     the shade edit loop ([edit to running](#edit-to-running-hot-reload-and-boot))
-     as Codex lanes; the avatar modules and state solvers (item 16) when a
-     lane frees.
+     [the partners](#the-partners)): [Next](#next) item 4.
+   - **The consumer leg of M1** (the RTX 2060 partner): a player build of
+     the official world, joined to a hosted authority.
+   - **On the lead machine:** the official world, the failing suites, and the
+     stopped lanes' work below, in the goal's order.
    - Ask each partner for its state with `SendMessage`, and merge what they
-     have pushed. Codex lanes wait for Codex's quota to return rather than
-     routing its work elsewhere (the owner's call for this batch).
+     have pushed.
+   - **Stopped at the owner's reset**, each pushed and waiting on a brief:
+     `lane/official-world`; multi-seat (a design only, with no branch; its
+     step 2 design is the member proof in
+     [a multi-seat client](#a-multi-seat-client), and the four-seat test must use the official world's admission,
+     not a benchmark-staged row), `lane/withdrawal-door` (the scene-proof
+     generation fix is done; the withdrawal reset is unbuilt),
+     `lane/memory-floor` (priority placement in the mesh region; its laws
+     have not run), `lane/quiet-readings` (unbuilt past one project),
+     `lane/dsl-defects` (the transpiler suite down to 9 failures, each
+     needing a language decision), and `lane/sdfvm-red` (the shared fake
+     GPU's handle fix; its render-grid and memory-budget test changes need
+     checking for workarounds). The remaining red suites are Abstractions,
+     DirectX, Shaders, SignedDistance, World.Client, World.Games,
+     World.Presentation and World.Silo, plus the CLI and World test projects
+     the earlier compile error kept from building.
 3. Run the [verification debts](#verification-debts) that run now, in one
    windowed pass of the labs and the gallery root, and send each failure to a
    lane.
@@ -95,12 +134,6 @@ lead checks it against this list. The newest report doesn't set the order.
    start [Next](#next) from the top as lane slots free. Use the
    [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
    motion.
-5. Delete the remote branch `partner/station-text`. Its one commit, the shape
-   stations' plain-words copy, never applied (it stood more than a thousand
-   commits behind); the stations' copy has since been redone on the current
-   files, so compare the branch's wording with
-   `worlds/debug/shapes.puck` and `worlds/debug/shape-station.puck`, carry over
-   any line still better, then delete it.
 
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
@@ -110,9 +143,9 @@ small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), whi
 puts proof on the gallery root and the labs. The
 [gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
-**Lanes.** AGENTS.md sets the limits (two Claude and two non-Claude lanes on
-the lead machine, the non-Claude lanes alternating between Codex and
-Antigravity), and orchestration holds the
+**Lanes.** AGENTS.md sets the limit: four lanes on each machine, five with
+its lead, Codex and Antigravity counted with Claude. The non-Claude lanes
+alternate between Codex and Antigravity, and orchestration holds the
 [Codex](../../.claude/skills/orchestration/SKILL.md#codex-lanes) and
 [Antigravity](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes)
 launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the-main-checkout)'s
@@ -197,6 +230,67 @@ Hand a partner a pushed branch and a brief with the exact checks and
 conditions, and have it report before and after under the same conditions,
 with the clock, the render scale and the settled state recorded. A partner
 cannot see the text of the owner's permission prompts.
+
+**How every partner session works** (the owner's rulings; AGENTS.md holds
+the full text):
+- **Proper fixes only, with no rush.** A partner takes no workaround,
+  stopgap, scratch copy of the tree, by-hand substitute for a refused tool,
+  or loosened test. When the proper mechanism is missing, the partner builds
+  it or waits for it. When a workaround looks warranted, it asks the lead
+  first and does nothing until the lead answers. A partner once packaged the
+  gallery by copying `worlds/` with the debug world deleted, and booted an
+  authority by hand when its MCP start was refused. Both were reversed.
+- **Work only on the current goal** (Start here, above). Before acting on a
+  finding, check it against the three items; frame, bake and look work wait.
+- **Timing only under a quiet lease.** A reading taken without one is marked
+  "no verdict".
+- **Never compile, validate, boot or test `worlds/debug/debug.puck`**, or any
+  world with `basis: "debug"`.
+- **Edit tracked files with the edit tool**, never with shell writes.
+- **Lanes:** the RTX 2060 runs one coding lane at a time and the Steam Machine
+  two, within AGENTS.md's cap of four.
+- **Answer the owner's questions** before acting on them.
+- **The working branch:** each partner keeps the integration branch
+  `lead/winter` checked out and builds its own work on `p2060/*` or
+  `steam/*` branches, which it pushes only when the lead asks.
+
+**Where each partner stands:**
+- **RTX 2060:** the M1 consumer leg. Its player build waits for the official
+  world package (below); it then joins a hosted authority and reports every
+  red step on the join path. Its `puck` MCP server runs an old build that
+  speaks lease protocol 7, so `puck_world_start` is refused there. Keeping
+  each machine's CLI and MCP installs current as the code changes is the
+  agents' job, never the owner's (the owner's ruling). The front is meant to
+  follow each new Release build of `src/Puck.Cli` by itself (the puck-world
+  skill, "Changing the adapter"), so a front still answering protocol 7
+  after a fresh build is a tooling defect to fix at its cause, not an
+  approval to ask for. Its
+  openings change (level-3 painting openings feed the irradiance volume)
+  is merged; its before and after timings were taken outside a quiet window
+  and wait for a quiet re-reading.
+- **Steam Machine:** client/server play. `lane/remote-seat` adds
+  `--authority-namespace` and waits to merge. `lane/wire-records` (generated
+  wire codecs for the 22 body and entry sections) is work in progress with
+  seven workarounds listed in its commit, the first being that an
+  unclassified member is sent rather than refused. A loopback join of
+  gallery-root shows four red steps: the visitor spawns at the world origin,
+  driving moves the remote body almost nowhere, the client draws no gallery
+  geometry (the capture was partial, while baking), and a plain `--connect`
+  without the namespace is refused. The self-admit work is merged; the
+  workarounds it left (the bake's guessed admission price, the suppressed
+  repeat of "bakes: settled", filtered mesh runs composing before admission,
+  a tier rebake never admitted, and a `lease quiet` that cannot hold an
+  MCP-started World) are proper-fix work.
+
+**What waits on the official world.** A dedicated official world imports only
+the gallery, and the gallery becomes a package any world can import
+(`worlds/gallery`). Its work in progress is `lane/official-world`, which does
+not validate yet. The official world takes one to four split-screen seats,
+locally and joined to a hosted authority, and admits networked visitors by a
+proper admission row. Engagement must accept a named screen or machine as a
+Control subject, because screens are addressed today only by their
+position. `puck world player` must compile and copy only the packages the
+entry reads, not all of `worlds/`.
 
 ### The gallery's per-pixel cost and its leads
 
@@ -1498,12 +1592,19 @@ Steps 1–7 have landed (step 7 for own-world mirrors, `$self relayed`); what
 remains in this packet is remote interaction admission, prediction and clock
 parity across machines, and the unbuilt steps above.
 
-- [high, M1] **Gallery visitor admission grants no station or machine
-  control.** Remote players must interact with every feature against the CPU or
-  another player, so gallery admission (`worlds/debug/gallery/root.puck`) needs
-  `visitorAdmissionRow(..., controls: ...)` granting `Control` over its
-  stations (`gameStationControls`), tables, terminals and machines, matching
-  `worlds/debug/labs/board-games.puck`.
+- [high, M1] **The gallery admits no visitor.** Its roots' only admission row
+  (`galleryRoot` in `worlds/debug/gallery/root.puck`) admits sessions, so a
+  `--connect` seat's body is refused, and they declare no
+  `host.authorityNamespace` (a hand pair names one with `--authority-namespace`
+  on both runs). The official world that imports the gallery as a module
+  authors both: `visitorAdmissionRow(..., controls: ...)` from
+  `worlds/standard/visitors.puck`, whose controls a visitor needs to work what a
+  local seat works. Each of these is checked by `Control` on the authority: the
+  toybox's deck screens (`toyboxScreen` onward, `screenControls`), the rental
+  handhelds' screens (`rentalScreenOf`, `screenControls`), the shape displays'
+  consoles (`placement:display-<id>-screen`, which their contact sweeps read),
+  the portals' panels once the library is wired (`panelControls`), and the game
+  stations' tables (`gameStationControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
   On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
   authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every

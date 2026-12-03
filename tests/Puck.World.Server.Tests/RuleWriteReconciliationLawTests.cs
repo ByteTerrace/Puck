@@ -100,7 +100,8 @@ public sealed class RuleWriteReconciliationLawTests {
         }]);
         var definition = basis with {
             ChannelsRaw = [.. basis.Channels, new("gateHold", ChannelShape.Binary, Composition: true), new("gateOther", ChannelShape.Binary, Composition: true)],
-            InputPatterns = [new("gateChord", [new("gateHold", WorldInputEventKind.Press), new("gateOther", WorldInputEventKind.Press)])],
+            InputPatterns = [new("gateChord", [new("gateHold", WorldInputEventKind.Press), new("gateOther", WorldInputEventKind.Press)],
+                MaximumDurationSeconds: 1m, MaximumGapSeconds: 1m)],
             InputHistory = new(EventCapacity: 16, MaximumEventsPerStep: 16),
         };
         using var fixture = Fixtures.FreshServer(definition: definition);

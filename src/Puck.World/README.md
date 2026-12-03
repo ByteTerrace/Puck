@@ -320,12 +320,14 @@ for scope and binding-layout limits; `world.reload` remains the world-document v
 the QUIC peer endpoint (`WorldPeerHost`) so a remote peer can join the same
 ordered domain a local script drives; `--connect <ip:port>` keeps the normal
 world/presentation composition while its local seats are authorized and driven
-by that remote authority. `--connect-authority <namespace>` names the authority
-namespace that remote must prove at its handshake (its
-`host.authorityNamespace`); it requires `--connect`, and without it the run
-expects the namespace the `--world` document declares. A remote that proves
-another namespace is refused, and a run that names none either way refuses the
-join by name. Listening and connecting may coexist on the shared
+by that remote authority. `--authority-namespace <namespace>` names the
+authority namespace of the world the run plays, in place of the `--world`
+document's `host.authorityNamespace`: beside `--connect` it is the namespace
+that remote must prove at its handshake, and on any other run it is the run's
+own, which its identity and federation signing subject take. So one document
+that declares no namespace boots both halves of a pair, each run naming the
+same one. A remote that proves another namespace is refused, and a client that
+names none either way refuses the join by name. Listening and connecting may coexist on the shared
 `Puck.Networking.Peers.Peer`; neither is enabled by default. The listener binds
 while the host starts and narrates `[world.listen: bound <ip:port> …]`; port 0
 binds any free port, and that line names the one bound. An endpoint that is not
@@ -1033,8 +1035,11 @@ Facts a script needs:
   residencies still baking. A World that renders prints the same facts on its
   own (`WorldReadinessAnnouncer`): `[engine: ready at tick T]` once, when the
   engine first reads ready, and `[bakes: settled at tick T]` at the boot's
-  settle and again at every later settle, by the predicate `world.wait bakes`
-  waits on; only a wait's answer carries `world.wait released`. `world.wait captures
+  settle and again at every later settle that follows bake work (a group begun
+  to bake or load, a tier's replacement included), by the predicate `world.wait bakes` waits on. Detail moving
+  between tiers the library already holds can flip that predicate without
+  baking anything, and prints no line. Only a wait's answer carries
+  `world.wait released`. `world.wait captures
   <seconds>` holds until every capture `world.screenshot` armed on the render
   graph's root has written its file or been refused, and reports
   `[captures: settled at tick T]` on standard error. A script that takes one

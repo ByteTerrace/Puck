@@ -199,7 +199,11 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
     [InlineData(1f, true, false)]
     [InlineData(1f, false, true)]
     public void NeighbourSupportLandingPassesTheDoor(float depth, bool honest, bool floorFace) {
-        var document = Document();
+        // The kit authors the snap that follows the dropped floor; the engine follows no surface unasked.
+        var basis = Document();
+        var document = basis with {
+            KitRowsRaw = [.. basis.Kits.Select(selector: static kit => kit with { Motion = kit.Motion! with { GroundSnap = 0.3f } })],
+        };
         if (floorFace) {
             var adjacency = document.Adjacencies![0];
             var boundary = adjacency.Boundary with { OutwardPitchDegrees = -90f };

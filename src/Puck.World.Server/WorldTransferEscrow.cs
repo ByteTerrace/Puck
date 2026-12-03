@@ -358,7 +358,11 @@ public sealed partial class WorldTransferEscrow {
         m_server = server;
         m_landingRefusal = landingRefusal;
         Custody = new WorldCompanionCustody(authority: () => m_server.AuthorityIdentity);
+        PeerRetired = RetireDepartedPeer;
     }
+
+    // RetireDepartedPeer as the one delegate every tick's park sweep hands the population, made once rather than per tick.
+    internal Action<Principal> PeerRetired { get; }
 
     /// <summary>Gets this authority's custody reducer: the titles it holds as home and the custody facts it holds as a
     /// custodian, folded from its durable custody records.</summary>

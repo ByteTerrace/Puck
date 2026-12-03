@@ -54,7 +54,8 @@ public sealed class DocumentBasisLawTests {
                 ["id"] = "extra", ["$before"] = first, ["position"] = new JsonArray(5, 0, 5)
             })
         }.ToJsonString());
-        var path = files.WriteText("child.world.json", """{"basis":"basis","imports":[{"document":"fragment"}]}""");
+        // A document whose layers declare a spawn point names where its seats boot (WorldSeatSpawnComposition).
+        var path = files.WriteText("child.world.json", """{"basis":"basis","imports":[{"document":"fragment"}],"bodies":{"seatSpawns":["seat-1","seat-2","seat-3","seat-4"]}}""");
         Assert.True(Fixtures.TryLoadDrawn(path, out var loaded, out _, out var reason), reason);
         Assert.Equal("extra", loaded!.SpawnPoints[0].Id);
     }
@@ -482,7 +483,7 @@ public sealed class DocumentBasisLawTests {
         var rootPath = files.WriteText(
             name: "root.world.json",
             text: /*lang=json*/ """
-            { "basis": "basis", "imports": [{ "document": "importA" }, { "document": "importB" }] }
+            { "basis": "basis", "imports": [{ "document": "importA" }, { "document": "importB" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }
             """
         );
 
@@ -654,7 +655,7 @@ public sealed class DocumentBasisLawTests {
 
         var rootPath = files.WriteText(
             name: "root.world.json",
-            text: /*lang=json*/ """{ "basis": "basis", "imports": [{ "document": "importA" }] }"""
+            text: /*lang=json*/ """{ "basis": "basis", "imports": [{ "document": "importA" }], "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] } }"""
         );
 
         Assert.True(
@@ -804,6 +805,7 @@ public sealed class DocumentBasisLawTests {
             text: /*lang=json*/ """
             {
               "basis": "basis",
+              "bodies": { "seatSpawns": ["seat-1", "seat-2", "seat-3", "seat-4"] },
               "spawnPoints": [ { "id": "extra", "position": [5, 0, 5] } ]
             }
             """

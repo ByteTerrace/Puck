@@ -52,7 +52,12 @@ world.budget
   it, `pass <label>` keeps one pass (`sdf.world$mesh`) in every node that has
   it, and `counter <prefix>` keeps the counts under a name prefix (`vertices`,
   `draws`). The options combine, and a text reading past 131,072 characters
-  prints the summary form under a note that says so. `puck counters` runs an authored workload offscreen on both
+  prints the summary form under a note that says so. A text reading also folds
+  the nodes with no completed submission, the passes that did not run or counted
+  only zeros and the all-zero detail rows into one closing
+  `idle: <reason> <n> <family>s, … (… use 'all' to list)` line, so a world's
+  idle machine screens and unrendered nested views do not bury its own passes;
+  `all` lists everything, naming a node lists it whole, and `--json` never folds. `puck counters` runs an authored workload offscreen on both
   backends and checks these counts agree, and `puck counters compare` holds a
   report from before a change to one from after it, pass by pass; see the
   [CLI reference](../../../reference/cli.md#puck-counterswork-counter-collector).

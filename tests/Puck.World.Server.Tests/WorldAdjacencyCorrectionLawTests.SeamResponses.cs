@@ -41,6 +41,8 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             var server = localRow.Server;
             server.Adjacencies = fields;
             firstRow.Server.Advance(1680);
+            // Neighbours resolve at a host boundary, where no authority holds a tick.
+            server.ResolveAdjacencyNeighbours();
             server.PrepareAdjacencyContacts();
             using var published = fields.Visuals();
             var prepared = Assert.Single(published.Projections);
@@ -63,6 +65,7 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             var replacement = FileBackedRows.Build("remote-second", remotePath, changed);
             try {
                 host.Admit(replacement.Instance);
+                server.ResolveAdjacencyNeighbours();
                 using var advanced = fields.Prepare();
                 var fresh = Assert.Single(advanced.Projections);
                 Assert.Equal("first-authority", fresh.Neighbour.Authority);
@@ -110,7 +113,8 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
                 position -= FixedVector3.UnitX * FixedQ4816.Epsilon;
                 return new(false, -FixedVector3.UnitX);
             }
-            if (position.Y < Height) {
+            // A body resting on the riser's top is in contact with it, as a solved field answers at its skin.
+            if (position.Y <= Height) {
                 position = position with { Y = Height };
                 return new(true, FixedVector3.Zero, GroundNormal: FixedVector3.UnitY);
             }

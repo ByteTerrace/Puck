@@ -15,7 +15,9 @@ namespace Puck.World.Server.Tests;
 public sealed class BoundWriteValidationNoninterferenceLawTests {
     private static readonly Principal Writer = Principal.Seat(slot: 1);
 
-    // A public text row a placement binds, and a row withheld from the writer that another placement binds.
+    // A public text row a placement binds, and a row withheld from the writer that another placement's mirror binds.
+    // The withheld binding is a mirror's normal, which only the unit's own checks read: a bound position is read by
+    // every tick's placement frames, which hold a bound cell admissible because every write door checks its holders.
     private static WorldDefinition Document() {
         var rows = new List<WorldStateRow> {
             new(CellName.Parse(candidate: "spot"), CellKind.Text, Cells: [new StateCell(StateRow.SlotKey, CellValue.Text(value: "[0,0,0]"))]),
@@ -26,7 +28,7 @@ public sealed class BoundWriteValidationNoninterferenceLawTests {
             CreationsRaw = [CreationFixtures.Sphere(id: "piece", scale: 0.2f)],
             PlacementsRaw = new WorldPlacementsSection([
                 new WorldPlacement("marker", "piece", Bound("state.spot"), 0, 1),
-                new WorldPlacement("ghost", "piece", Bound("state.vault"), 0, 1),
+                new WorldPlacement("ghost", "piece", new DocumentVector3(Vector3.UnitZ), 0, 1, Mirror: new WorldPlacementMirror(Bound("state.vault"), 0f)),
             ], Policy: Fixtures.StandardAuthoring),
         };
         Assert.True(WorldStateDocumentValues.TryResolve(document, out document, out var reason), reason);

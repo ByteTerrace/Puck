@@ -583,11 +583,11 @@ public sealed class DriveLawTests {
             (motion => motion with { Shaping = [motion.Shaping![0], motion.Shaping[1] with { Along = motion.Shaping[1].Along! with { BackwardSpeed = -1f } }] }, "along.backwardSpeed"),
             (motion => motion with { Turn = motion.Turn with { PitchRate = -1f } }, "turn.pitchRate"),
             (motion => motion with { Turn = motion.Turn with { MaxPitch = 0f } }, "turn.maxPitch"),
-            (motion => motion with { UpTurnRaw = (motion.UpTurn with { Field = 0f }) }, "upTurn.field"),
+            (motion => motion with { UpTurnRaw = (motion.UpTurn with { Field = -1f }) }, "upTurn.field"),
             (motion => motion with { UpTurnRaw = (motion.UpTurn with { Contact = -1f }) }, "upTurn.contact"),
-            (motion => motion with { ObstructionRaw = (motion.Obstruction with { Displacement = 0f }) }, "obstruction.displacement"),
+            (motion => motion with { ObstructionRaw = (motion.Obstruction with { Displacement = -1f }) }, "obstruction.displacement"),
             (motion => motion with { ObstructionRaw = (motion.Obstruction with { IdleThreshold = -1f }) }, "obstruction.idleThreshold"),
-            (motion => motion with { ObstructionRaw = (motion.Obstruction with { GraceSeconds = 0m }) }, "obstruction.graceSeconds"),
+            (motion => motion with { ObstructionRaw = (motion.Obstruction with { GraceSeconds = -1m }) }, "obstruction.graceSeconds"),
             (motion => motion with { GroundSnap = -1f }, "groundSnap"),
             (motion => motion with { StepHeight = -0.1f }, "stepHeight"),
             (motion => motion with { StepHeight = float.Epsilon }, "stepHeight"),
@@ -630,12 +630,12 @@ public sealed class DriveLawTests {
             );
         }
     }
-    // The default kit (no maxPitch authored) climbs to exactly 1.2 radians — the engine's old hardcoded clamp, bit
-    // for bit. A kit authoring a tighter ceiling climbs to its OWN bound instead, never the engine default.
+    // The default kit (no maxPitch authored) climbs to the engine's neutral clamp, just short of vertical. A kit
+    // authoring a tighter ceiling climbs to its OWN bound instead, never the engine default.
     [Fact]
     public void MaxPitchClampsTheDriveFrameAtItsAuthoredCeilingNotAHardcodedOne() {
         Assert.Equal(
-            expected: FixedQ4816.FromDouble(value: 1.2),
+            expected: FixedQ4816.FromDouble(value: WorldTurn.DefaultMaxPitch),
             actual: SaturatedDrivePitch(definition: BuildDriveDocument(rateHz: Fixtures.DefaultRateHz))
         );
 

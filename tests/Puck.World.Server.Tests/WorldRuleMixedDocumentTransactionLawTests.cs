@@ -8,7 +8,7 @@ namespace Puck.World.Server.Tests;
 /// one preflighted firing, and a later document leaf refusal rolls the whole firing back — the writes the rule made
 /// before the transaction included, since a firing is one scope.</summary>
 public sealed class WorldRuleMixedDocumentTransactionLawTests {
-    private const string PlacementId = "camera-seat-0";
+    private const string PlacementId = Fixtures.CameraPlacementId;
 
     private static WorldPlacement Placement(WorldDefinition definition, string id) =>
         definition.Placements.Single(predicate: placement => (placement.Id == id));

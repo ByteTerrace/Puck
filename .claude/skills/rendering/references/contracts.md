@@ -1237,11 +1237,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   the half segment, and the irradiance volume traces it as a point at its
   midpoint carrying its whole intensity (`SdfMeshIrradiance`'s capture), so a
   long tube is a chain of segments cut where walls or slabs close it off.
-  A bound screen is a light of its own, a face light of the lights table
+  A bound display is a light of its own, a face light of the lights table
   (`SdfLight.Face`: centre, unit facing in `SpotAxis`, area over π in `Weight`,
-  range in `Param`, slot in `SpotOffset`): its colour is its face's mean
+  range in `Param`, slot in `SpotOffset`). An opening is not: its slot holds a
+  record that lights nothing, and its light reaches the room only through the
+  irradiance volume as an emitting patch (`SdfWorldTables.OpeningLights`; see
+  [mesh GI](mesh-gi.md)). A display's colour is its face's mean
   luminance, which `passes/sdf-screen-emission.comp.hlsl` reduces from the
-  picture on the GPU with no readback (`sdfFaceLight`), a static one is traced
+  picture on the GPU (`sdfFaceLight`), a static one is traced
   by the irradiance volume for its visibility alone (no bounce; its place joins
   the volume's local key, so a face coming or moving relights the probes'
   bits without starting an epoch, and a slot a new screen claims reads the

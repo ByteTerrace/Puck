@@ -21,7 +21,7 @@ public sealed class WorldSeatModeLawTests {
     private const string RestingGroup = "resting";
 
     // A document authoring the family plus the two things a camera-targeting state couples to — a views.cameraRig
-    // program and an inhabited camera-seat-0 body — and a contexts row mapping (camera, free) -> the free-cam group,
+    // program and the fixture's inhabited camera body — and a contexts row mapping (camera, free) -> the free-cam group,
     // with a resting-group chord page too.
     private static WorldDefinition DocumentWithFamily(WorldSeatModeFamily family) => Fixtures.BuildCameraBodyDocument() with {
         SeatModesRaw = [family],

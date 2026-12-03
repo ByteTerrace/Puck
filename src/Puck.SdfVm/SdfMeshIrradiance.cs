@@ -1057,7 +1057,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         tables.SettleMeshIrradiance();
 
         var (heldTier, heldLevels) = Reserve(frame: frame, hold: tables.Lighting, tier: tier);
-        var parameters = Stage(bakePending: bakePending, frame: frame, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
+        m_openingTables = tables;
+        SdfMeshIrradianceParameters parameters;
+
+        try {
+            parameters = Stage(bakePending: bakePending, frame: frame, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
+        } finally {
+            m_openingTables = null;
+        }
 
         // The views read the volume only through a bound table, which none is while a relayout replaces the feedback.
         return (tables.BindsMeshIrradiance ? parameters : (parameters with { Enabled = false }));
@@ -2470,6 +2477,35 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance independently of history. A sky capture is kept or replaced by the sky texels the relight reads
     // (Lighting.SkyMatches), exactly under a converged frame or a grid.
     private readonly SdfLights m_captureLights = new();
+    // The openings the residency's tables found this frame (SdfWorldTables.OpeningLights), set while Prepare stages; none
+    // for a stage no tables drive.
+    private SdfWorldTables? m_openingTables;
+    // The openings' patches the latest refresh keyed, which its capture holds (Lighting.Capture).
+    private readonly List<TracedEmitter> m_openingEmitters = [];
+
+    // Fills m_openingEmitters with each opening that lights the room under the screens source, its picture's mean snapped
+    // on the authored openings grid (SdfIndirectLightingGrid.SnapOpening) so a playing picture recaptures the lighting only
+    // where its mean crosses a line, times the screens gain, its range sized as an emitting patch's at the world's
+    // brightest exposure; and returns their digest, which joins the local key: an opening that brightens, dims, comes or
+    // goes relights the probes it reaches without starting an epoch, as a scene's emitting patch does.
+    private ulong OpeningEmitters(SdfFrame frame, SdfIndirectLightingGrid grid) {
+        var hash = ProbeHash.Create();
+        var gain = frame.IndirectGains.Screens;
+
+        m_openingEmitters.Clear();
+        if ((m_openingTables is null) || ((frame.IndirectSources & SdfIndirectSources.Screens) == 0) || !(gain > 0f)) { return hash.Value; }
+        foreach (var opening in m_openingTables.OpeningLights) {
+            var radiance = (grid.SnapOpening(value: opening.Radiance) * gain);
+            var range = SdfPhotometry.RangeOf(exposure: frame.Exposure.BrightestGain, weight: ((SdfPhotometry.LuminanceOf(color: radiance) * opening.Patch.MostProjectedArea) / MathF.PI));
+
+            if (!(range > 0f)) { continue; }
+            m_openingEmitters.Add(item: new TracedEmitter(Patch: opening.Patch, Radiance: radiance, Range: range));
+            hash.AddBits(value: opening.Patch.Centroid.X); hash.AddBits(value: opening.Patch.Centroid.Y); hash.AddBits(value: opening.Patch.Centroid.Z);
+            hash.AddBits(value: opening.Patch.Normal.X); hash.AddBits(value: opening.Patch.Normal.Y); hash.AddBits(value: opening.Patch.Normal.Z);
+            hash.AddBits(value: radiance.X); hash.AddBits(value: radiance.Y); hash.AddBits(value: radiance.Z);
+        }
+        return hash.Value;
+    }
 
     private void RefreshLighting(SdfFrame frame, Layout layout, SdfLights lights) {
         var grid = frame.IndirectLightingGrid;
@@ -2531,6 +2567,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         local.Add(value: (m_scene?.EmitterDigest ?? 0UL));
         local.AddBits(value: frame.Exposure.BrightestGain);
         local.Add(value: faces.Value);
+        local.Add(value: OpeningEmitters(frame: frame, grid: grid));
         var localKey = local.Value;
         var whole = ProbeHash.Create();
 
@@ -2575,7 +2612,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_lightsVersion++;
         }
 
-        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []));
+        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters));
 
         if ((frame.IndirectSources & SdfIndirectSources.Sky) != 0) { Counters.Count(kind: SkyCaptures); }
         // Exposure reads the current capture's bound even when its irradiance stays in the same grid cell.
@@ -4988,10 +5025,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public required int[] LightIndices { get; init; }
         public required SdfMaterial[] Materials { get; init; }
         public required TracedLight[] Points { get; init; }
-        // The emitting patches of the scene installed at the capture (SdfMeshIrradianceScene.Emitters) that emit under it,
-        // which every relight samples from the probe's centre (AddEmitters); none with the emission source off.
+        // The emitting patches every relight samples from the probe's centre (AddEmitters): the scene's that emit under the
+        // capture (MaterialEmitters), then the openings' (SdfWorldTables.OpeningLights) under the screens source.
         public required TracedEmitter[] Emitters { get; init; }
-        // What Emitters were made from, which a capture of equal inputs reads Emitters again as.
+        // The emitting patches of the scene installed at the capture (SdfMeshIrradianceScene.Emitters) that emit under it;
+        // none with the emission source off.
+        public required TracedEmitter[] MaterialEmitters { get; init; }
+        // What MaterialEmitters were made from, which a capture of equal inputs reads MaterialEmitters again as.
         public required EmitterInputs EmitterInputs { get; init; }
         // The appearance the materials were copied from, which a later capture of the same appearance reuses. Never the
         // program: a capture outlives it in pending reads (a camera sample's), and would keep its words alive.
@@ -5042,8 +5082,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return (Directionals: ((delta.DirectionSquared > JumpChordSquared) || (delta.EnergyShare > JumpShare)), Sky: (delta.SkyShare > JumpShare));
         }
         // Captures a frame's lighting; the materials are the previous capture's while the program is the same one.
-        // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds.
-        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches) {
+        // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds. `openings`
+        // are the openings' patches as RefreshLighting keyed them (OpeningEmitters).
+        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches, ReadOnlySpan<TracedEmitter> openings) {
             var lights = scratch.Lights;
             var indices = scratch.Indices;
             var points = scratch.Points;
@@ -5104,7 +5145,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             TracedEmitter[] emitters;
 
             if ((previous is not null) && (previous.EmitterInputs == emitted)) {
-                emitters = previous.Emitters;
+                emitters = previous.MaterialEmitters;
             } else {
                 var traced = scratch.Emitters;
 
@@ -5148,7 +5189,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 Appearance = frame.Program.Appearance,
                 Materials = materials,
                 Points = [.. points],
-                Emitters = emitters,
+                Emitters = (openings.IsEmpty ? emitters : [.. emitters, .. openings]),
+                MaterialEmitters = emitters,
                 EmitterInputs = emitted,
                 Sky = ((sources & SdfIndirectSources.Sky) != 0),
             };

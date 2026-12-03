@@ -287,14 +287,15 @@ public sealed class CertifiedFieldContactLawTests {
     }
 
     // A snap lowers an uncertain body only onto support that adds no uncertainty of its own. A unit sphere starts
-    // unproved against one field (A, a symmetric pair it cannot measure past) and clear of another (B, below its box);
+    // unproved against one field (A, a symmetric pair it cannot measure past, just clear of it yet inside the vertical
+    // slab a clear answer is proved over) and clear of another (B, below its box);
     // lowered onto a floor half a metre down, it would overlap B's pair, which its symmetry also hides, while the floor
     // grounds it. The landing's uncertainty is B's, which the start did not carry, so the snap refuses it.
     [Fact]
     public void ASnapRefusesALandingThatOverlapsAFieldClearAtItsStart() {
         var solver = new FixedStaticContactSolver(ContactSkin: FixedQ4816.Zero, GroundedThreshold: Q(value: 0.7d), MaxIterations: 4);
         var colliders = new[] {
-            SpherePair(x: 0.75d, y: 0.8125d),
+            SpherePair(x: 0.6d, y: 0.85d),
             SpherePair(x: 0.5d, y: -1.125d),
             FixedStaticCollider.HalfSpace(normal: FixedVector3.UnitY, point: V(x: 0d, y: -1.25d, z: 0d)),
         };

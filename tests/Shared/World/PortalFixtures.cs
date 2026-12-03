@@ -20,12 +20,13 @@ internal static class PortalFixtures {
         faceShapeType: SdfSolidPrimitive.Box
     );
     internal static WorldPrototype BuildDoorCreation(SdfSolidPrimitive faceShapeType, bool faceNamesShape) {
+        // A shape's face is its local +Z, so an exact half turn about up faces the door the creation's front, -Z.
         var shape = new ShapeDocument(
             Id: 0,
             Name: null,
             Type: faceShapeType,
             Position: Vector3.Zero,
-            Rotation: Quaternion.Identity,
+            Rotation: new Quaternion(x: 0f, y: 1f, z: 0f, w: 0f),
             Scale: Vector3.One,
             Material: 0,
             Blend: SdfBlendOp.Union,

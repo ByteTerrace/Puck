@@ -283,9 +283,14 @@ public sealed class WorldMediumLawTests {
     );
     // Declares bodies.scale over a register born at the value, matching BodyScaleLawTests' own pattern, so every body's
     // live Scale reads it.
+    // The kit's medium terms follow the body's admitted size, which the scale register sets.
     private static WorldDefinition WithScaleRegister(WorldDefinition document, FixedQ4816 cellValue) => Fixtures.WithBodyScale(
         initial: cellValue,
-        source: document
+        source: document with {
+            KitRowsRaw = document.Kits.Select(selector: kit => kit with {
+                Motion = kit.Motion! with { Factors = new WorldMotionFactors(Medium: "$size") },
+            }).ToArray(),
+        }
     );
 
     [Fact]

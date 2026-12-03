@@ -19,7 +19,9 @@
 // Wiring portal 3 to the garden:
 //
 //   let library = [portalEntry(destination: "garden", document: "garden", title: "THE GARDEN", note: "A sunset plot.")]
-//   let portals = [portalOf(id: "portal-3", x: 0, z: 0, yaw: 180, look: portalStanding(color: "#245F5C"), library: library, route: 0)]
+//   let portals = [
+//     portalOf(id: "portal-3", x: 0, z: 0, yaw: 180, look: portalStanding(color: "#245F5C"), library: library, route: 0)
+//   ]
 //   portalsPlaced(portals: portals, library: library)
 //
 // which writes the library's rows, the portals' creations and placements and their route cells (each piece is also a

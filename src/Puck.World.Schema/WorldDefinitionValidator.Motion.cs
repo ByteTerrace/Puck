@@ -434,7 +434,7 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.maxPitch {turn.MaxPitch} is positive but quantizes to zero in Q48.16.");
         }
     }
-    // A kit's up-axis steering ceilings: both positive, finite half-angle rates.
+    // A kit's up-axis steering ceilings: both non-negative, finite half-angle rates.
     private static void ValidateUpTurn(WorldUpTurnRates upTurn, string path, List<string> errors) {
         RequireNonNegativeFixed(
             value: upTurn.Field,
@@ -447,7 +447,8 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
     }
-    // A kit's obstruction-witness latch: a positive displacement and grace window, a non-negative idle threshold.
+    // A kit's obstruction-witness latch: a non-negative displacement, idle threshold and grace window, each positive
+    // displacement or grace surviving its Q48.16 or whole-tick conversion.
     private static void ValidateObstructionLatch(WorldObstructionLatch obstruction, string path, List<string> errors) {
         RequireNonNegativeFixed(
             value: obstruction.Displacement,

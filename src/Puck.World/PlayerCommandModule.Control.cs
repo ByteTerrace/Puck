@@ -242,6 +242,7 @@ internal sealed partial class PlayerCommandModule {
             args: in args,
             context: context,
             error: out var error,
+            typed: out var typed,
             value: out var value,
             forms: forms
         )) {
@@ -254,7 +255,48 @@ internal sealed partial class PlayerCommandModule {
             actingPrincipal: context.Principal
         );
 
-        return CommandResult.None;
+        return HoldTyped(
+            args: in args,
+            context: context,
+            forms: forms,
+            held: typed,
+            value: value
+        );
+    }
+    // A typed stick pair is held the way a typed pointer ray is (PointerRouter): the seat's lane carries it on every
+    // later snapshot (InputRouter.Sustain, the one host-held path) until a pair of zeros ends it, so a scripted walk or
+    // orbit is one line to start and one to stop, never a line a tick. A bound stick re-dispatches every tick itself, so
+    // a bound dispatch (no typed pair) answers nothing and holds nothing.
+    private CommandResult HoldTyped(in WireArgs args, CommandContext context, CommandForms forms, Vector2 held, FixedVector2 value) {
+        if (args.Count == 0) {
+            return CommandResult.None;
+        }
+
+        var verb = forms.Verb;
+        var slot = context.Slot;
+
+        if ((value.X == FixedQ4816.Zero) && (value.Y == FixedQ4816.Zero)) {
+            var released = router().EndSustain(
+                command: verb,
+                slot: slot
+            );
+
+            return Echoed(
+                args: in args,
+                handler: $"[{verb}: p{PlayerRoster.DisplayNumber(slot: slot)} {(released ? "released" : "neutral")}]"
+            );
+        }
+
+        _ = router().Sustain(
+            command: verb,
+            slot: slot,
+            value: CommandValue.Axis(value: held)
+        );
+
+        return Echoed(
+            args: in args,
+            handler: $"[{verb}: p{PlayerRoster.DisplayNumber(slot: slot)} ({value.X}, {value.Y}) held until {verb} 0 0]"
+        );
     }
     // The quantization door (see CommandValueQuantization's own remarks) — the router seam where a physical stick
     // float first becomes command state. Everything below this call is fixed point; nothing downstream re-derives
@@ -264,6 +306,7 @@ internal sealed partial class PlayerCommandModule {
             args: in args,
             context: context,
             error: out var error,
+            typed: out var typed,
             value: out var value,
             forms: forms
         )) {
@@ -279,7 +322,13 @@ internal sealed partial class PlayerCommandModule {
             input.ObserveMove(value, context, route.Endpoint.NextInputTick);
         }
 
-        return CommandResult.None;
+        return HoldTyped(
+            args: in args,
+            context: context,
+            forms: forms,
+            held: typed,
+            value: value
+        );
     }
     // The pointer ray's quantization door: a bound Axis3D value or a typed <x> <y> <z> triple becomes fixed point
     // once, through CommandValueQuantization.QuantizeAxis3D, and an already-seated player keeps it for this tick. A
@@ -604,7 +653,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: MoveCommand,
             forms: PlayerMoveForms,
-            description: $"{PlayerMoveForms.Spelling} — The left stick's movement pair (Axis2D, +Y forward / +X strafe right), CAMERA-framed and facing the way it moves — the seat rotates it by the rendered camera yaw and writes its direction to the FaceX/FaceZ roles before it reaches the wire, whatever frame the world declared on its channel rows (channels[].frame). Routed to the owning device's player each frame. A typed player.move <x> <y> injects one exact tick through this same router for automation and accessibility surfaces.",
+            description: $"{PlayerMoveForms.Spelling} — The left stick's movement pair (Axis2D, +Y forward / +X strafe right), CAMERA-framed and facing the way it moves — the seat rotates it by the rendered camera yaw and writes its direction to the FaceX/FaceZ roles before it reaches the wire, whatever frame the world declared on its channel rows (channels[].frame). Routed to the owning device's player each frame. A typed player.move <x> <y> goes through this same router for automation and accessibility surfaces and is held on the seat's lane, as a typed pointer ray is, until player.move 0 0 releases it, so a scripted walk is player.move 0 1, a world.wait and player.move 0 0.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => MoveRouter(
                 args: args,
@@ -618,7 +667,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: MoveStrafeCommand,
             forms: PlayerMoveStrafeForms,
-            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) that preserves body heading and follows live camera yaw every tick, so lateral input is a true strafe and holding forward while looking turns the trajectory. A world's binding profile binds the left gamepad stick here; player.move remains available for latched movement-facing control.",
+            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) that preserves body heading and follows live camera yaw every tick, so lateral input is a true strafe and holding forward while looking turns the trajectory. A world's binding profile binds the left gamepad stick here; player.move remains available for movement-facing control. A typed pair is held until 0 0, as player.move's is.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => MoveRouter(
                 args: args,
@@ -632,7 +681,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: LookCommand,
             forms: PlayerLookForms,
-            description: $"{PlayerLookForms.Spelling} — A free-orbit look channel (Axis2D, +X looks right / +Y looks up) — camera only, routed to the owning device's player each frame. A typed player.look <x> <y> injects one exact tick through this same router.",
+            description: $"{PlayerLookForms.Spelling} — A free-orbit look channel (Axis2D, +X looks right / +Y looks up) — camera only, routed to the owning device's player each frame. A typed player.look <x> <y> goes through this same router and is held until player.look 0 0 releases it.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => LookRouter(
                 args: args,
@@ -646,7 +695,7 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: LookSteerCommand,
             forms: PlayerLookSteerForms,
-            description: $"{PlayerLookSteerForms.Spelling} — An action look channel (Axis2D, +X turns/looks right / +Y looks up): orbits the camera and, while deflected, writes its planar yaw into FaceX/FaceZ so horizontal look turns the upright body. A world's binding profile binds the right gamepad stick here; player.look remains available for authored free orbit.",
+            description: $"{PlayerLookSteerForms.Spelling} — An action look channel (Axis2D, +X turns/looks right / +Y looks up): orbits the camera and, while deflected, writes its planar yaw into FaceX/FaceZ so horizontal look turns the upright body. A world's binding profile binds the right gamepad stick here; player.look remains available for authored free orbit. A typed pair is held until 0 0, as player.look's is.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => LookRouter(
                 args: args,
@@ -853,7 +902,10 @@ internal sealed partial class PlayerCommandModule {
 
         return false;
     }
-    private static bool TryStickValue(CommandContext context, in WireArgs args, CommandForms forms, out FixedVector2 value, out CommandResult error) {
+    // A bound dispatch carries its value on the context; a typed pair is clamped to the unit square and also returned
+    // unquantized as the value a hold sustains (the handler quantizes it again at dispatch).
+    private static bool TryStickValue(CommandContext context, in WireArgs args, CommandForms forms, out Vector2 typed, out FixedVector2 value, out CommandResult error) {
+        typed = default;
         if (args.Count == 0) {
             value = CommandValueQuantization.QuantizeAxis(value: context.Value.AsAxis2D);
             error = default;
@@ -877,7 +929,7 @@ internal sealed partial class PlayerCommandModule {
             return false;
         }
 
-        value = CommandValueQuantization.QuantizeAxis(value: new Vector2(
+        typed = new Vector2(
             x: Math.Clamp(
                 max: 1f,
                 min: -1f,
@@ -888,7 +940,8 @@ internal sealed partial class PlayerCommandModule {
                 min: -1f,
                 value: y
             )
-        ));
+        );
+        value = CommandValueQuantization.QuantizeAxis(value: typed);
         error = default;
         return true;
     }

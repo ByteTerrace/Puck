@@ -318,6 +318,6 @@ public sealed class TabletopEngagementLawTests {
         Assert.False(condition: WorldDefinitionValidator.TryValidate(definition: Document(engageable: false), neighbours: null, reason: out var unseatable));
         Assert.Contains(actualString: unseatable, expectedSubstring: "whose topology 'strip' no placement's board facet anchors with an engage block");
         Assert.False(condition: WorldDefinitionValidator.TryValidate(definition: Document(seat: 9), neighbours: null, reason: out var unseated));
-        Assert.Contains(actualString: unseated, expectedSubstring: "does not spell '$board:engaged|pointer|side:<row>:<seat>'");
+        Assert.Contains(actualString: unseated, expectedSubstring: "does not spell '$board:engaged|pointer|side:<row>:<seat>|<bodyRef>' with seat in 1..");
     }
 }

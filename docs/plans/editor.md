@@ -46,8 +46,6 @@ Several pieces exist with nothing using them:
   including [evidence-preserving diagnostics](../reference/commands.md#scene-diagnostics).
   Raw-term modes set the mode on the main world residency only: its camera
   views show it, but a session screen's residency and a routed scene's never do.
-- One shading lever reaches the pass block with no producer:
-  `DisableScreenLights`.
 - Sampled fields (`SdfSampledField`) carry data-driven surfaces beside the
   program without rebuilding it; height fields (`SdfHeightField`, published by
   `WorldFieldEmitter`) are their one producer.
@@ -622,9 +620,7 @@ feel values and bindings are authored in `worlds/standard/editor.puck`.
   `world.selection`, the highlight and verbs on a selection are open.
 - [E3](#e3--undo-redo-duplicate-delete-and-measure) undo, redo, duplicate,
   delete and measure.
-- [E4](#e4--debug-views-everywhere) debug views everywhere (startable today),
-  which also wires the `DisableScreenLights` lever: it reaches the pass block
-  and the kernels, and no World setting or verb sets it.
+- [E4](#e4--debug-views-everywhere) debug views everywhere (startable today).
 - [E6](#e6--why-is-this-dark-or-invisible): extend the existing renderer-backed
   explain pick with light, shadow, probe, and material contributions and explicit
   unavailable diagnostics; absorb findings, pins, goto, and annotate through one

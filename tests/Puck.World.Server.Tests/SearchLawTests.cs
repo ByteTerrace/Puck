@@ -197,10 +197,10 @@ public sealed partial class SearchLawTests {
         var alone = Plans(definition: one)[0].Work;
         var shared = Plans(definition: two);
 
-        // The job folds four cells, and bounds two audience checks over those cells and their three rows; a second job
-        // takes nothing from it.
+        // The job folds four cells, and bounds two audience checks over its three rows, each of which no zone or cell
+        // policy restricts, so each costs one comparison; a second job takes nothing from it.
         Assert.Equal(
-            (SearchCapacity.MaxWorkUnitsPerStep - (4L + (2L * (4L + 3L)))),
+            (SearchCapacity.MaxWorkUnitsPerStep - (4L + (2L * 3L))),
             alone.Allowance
         );
         Assert.True(condition: (alone.Allowance >= alone.Minimum));

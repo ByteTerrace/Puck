@@ -9,7 +9,8 @@
 // In the visit the walker arrives as itself, its kit and look installed under the module's hash and its walk held to the
 // visit's 3 m/s, which its run doubles as it does at home (`body.where` names the kit and look a body wears, and
 // `identity.show`'s moveEffective the walk it moves at). Its way back is the visit's own door. A character claiming
-// nothing, or the Moth (whose looks read rows no module carries yet), wears the visit's own avatar instead.
+// nothing wears the visit's own Moth. One claiming the Moth is seated here as the walker, since her looks read rows no
+// module carries yet and this world declares none of them.
 //
 // The home is built on the set (../set.puck), not the labs' stage, since the stage seats the Moth. Boot it with
 // `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.

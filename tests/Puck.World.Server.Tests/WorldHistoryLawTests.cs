@@ -470,7 +470,7 @@ public sealed class WorldHistoryLawTests {
         ));
         Assert.Contains(
             actualString: pushReason,
-            expectedSubstring: "requires a history row"
+            expectedSubstring: "requires a history or window row"
         );
     }
 }

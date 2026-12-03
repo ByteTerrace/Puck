@@ -104,7 +104,7 @@ public sealed class AvatarInstallLawTests {
     }
 
     [Fact]
-    public void TheAvatarLabsVisitAcceptsTheHomesWalkerUnderItsEnvelope_AndTheHomeAcceptsTheMoth() {
+    public void TheAvatarLabsVisitAcceptsTheHomesWalkerUnderItsEnvelope_AndTheHomeSubstitutesTheMoth() {
         var home = Load(relativePath: "worlds/debug/labs/avatars.puck");
         var visit = Load(relativePath: "worlds/debug/labs/avatars-visit.puck");
         var walker = Export(definition: home, name: "walker");
@@ -115,12 +115,13 @@ public sealed class AvatarInstallLawTests {
         Assert.True(condition: WorldAvatarInstall.IsInstalled(definition: arrived.Definition, key: WorldAvatarModule.Key(module: walker)));
         Assert.Contains(collection: WorldAvatarModule.Exported(definition: home).Keys, expected: arrived.Key);
 
-        // The home stands on the set and imports the labs' standard, which declares the rows the Moth's creations read, so
-        // she arrives as herself; a world without them seats her as its own (TheMothExports_AndAWorldLackingTheRowsHerLooksRead…).
+        // The home stands on the set, which seats no character, so it declares none of the rows the Moth's creations read
+        // and her module carries none: the home seats a character claiming her as its own walker.
         var moth = Export(definition: visit, name: "moth");
         var visited = WorldAvatarInstall.Install(current: home, module: moth);
 
-        Assert.True(condition: (visited.Policy == WorldAvatarPolicy.Accept), userMessage: string.Join(separator: " | ", values: visited.Refusals));
+        Assert.Equal(expected: WorldAvatarPolicy.Substitute, actual: visited.Policy);
+        Assert.Contains(collection: visited.Refusals, filter: static refusal => refusal.Contains(value: "names no declared", comparisonType: StringComparison.Ordinal));
     }
 
     [Fact]

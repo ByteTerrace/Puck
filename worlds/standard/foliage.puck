@@ -226,7 +226,7 @@ function leafClusterAt(centre, radius, height, count, i, turn = 0, wander = 0.7)
   (radius * leafClusterShare(count, i)),
   ((i * 137.50776) + turn),
   ((height * (1 - (leafClusterShare(count, i) * leafClusterShare(count, i)))) +
-    ((weylShare((i + 1), 0.7548776662) - 0.5) * wander))
+    ((weylShare((i + 1), weylRatios.plastic) - 0.5) * wander))
 ))
 // The turn that lays a flat Prism leaf (long along local +Y, thin along local Z) out along yaw `phi` at `a` radians off
 // vertical, its face looking up and its width horizontal: yaw(-phi) * roll about Z(-a) * yaw(pi/2).
@@ -300,12 +300,12 @@ template leafyClump(id, tones, inner, radii = leafyRadii, count = 120, leaf = [0
       for i in range(0, count) {
         // The spacing between leaves on a unit sphere, as an angle: the spiral gives each an equal share of its area.
         let pitch = squareRoot((4 * pi) / count)
-        let polar = (leafPolar(count, i, low) + ((weylShare((i + 1), 0.4142135624) - 0.5) * wander * pitch))
-        let place = (leafBearing(i) + ((weylShare((i + 1), 0.7320508076) - 0.5) * wander * pitch))
-        let bearing = (place + ((weylShare((i + 1), 0.7548776662) - 0.5) * spin))
+        let polar = (leafPolar(count, i, low) + ((weylShare((i + 1), weylRatios.silver) - 0.5) * wander * pitch))
+        let place = (leafBearing(i) + ((weylShare((i + 1), weylRatios.rootThree) - 0.5) * wander * pitch))
+        let bearing = (place + ((weylShare((i + 1), weylRatios.plastic) - 0.5) * spin))
         let tilt = (((i % fringeEvery) == 0) ? fringe : lift)
-        let droop = (polar + tilt[0] + ((tilt[1] - tilt[0]) * weylShare((i + 1), 0.5698402910)))
-        let grow = (0.75 + (0.5 * weylShare((i + 1), 0.3819660113)))
+        let droop = (polar + tilt[0] + ((tilt[1] - tilt[0]) * weylShare((i + 1), weylRatios.plasticSquared)))
+        let grow = (0.75 + (0.5 * weylShare((i + 1), weylRatios.goldenSquared)))
         shape Prism $"leaf-{i}" {
           profile {
             kind: "Convex"
@@ -315,7 +315,7 @@ template leafyClump(id, tones, inner, radii = leafyRadii, count = 120, leaf = [0
             [-1, 1, -1])
           scale: (leaf * grow)
           rotation: compose(rotate([0, 1, 0], 180), leafTurn(bearing, droop))
-          material: floor((weylShare((i + 1), 0.2360679775) * length(tones)))
+          material: floor((weylShare((i + 1), weylRatios.goldenCubed) * length(tones)))
         }
       }
     }
@@ -335,8 +335,8 @@ template leafyClumps(label, prototype, origin, centre, radius, height, count, si
       prototype: prototype
       parent: parent
       position [(origin[0] - at[0]), (origin[1] + at[1]), (origin[2] - at[2])]
-      scale: ((size[0] / unit) * ((1.15 - (0.4 * t)) * (0.8 + (0.4 * weylShare((i + 1), 0.7548776662)))))
-      yawDegrees: (360 * weylShare((i + 1), 0.4142135624))
+      scale: ((size[0] / unit) * ((1.15 - (0.4 * t)) * (0.8 + (0.4 * weylShare((i + 1), weylRatios.plastic)))))
+      yawDegrees: (360 * weylShare((i + 1), weylRatios.silver))
     }
   }
 }

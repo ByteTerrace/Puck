@@ -171,7 +171,7 @@ public static partial class FrameBenchmarks {
                         // A pass mean must contain a full window from this stop, never timestamps from the previous view.
                         Dictionary<string, double>? gpu = null;
                         for (var attempt = 0; attempt < 64; attempt++) {
-                            gpu = ReadGpu(Ask("world.gpu-timing"), passes);
+                            gpu = ReadGpu(Ask("world.gpu-timing all"), passes);
                             if (gpu is not null) { break; }
                             Ask("world.wait 8");
                         }

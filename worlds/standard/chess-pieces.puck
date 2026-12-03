@@ -139,8 +139,8 @@ template chessPieceShapes(kind) {
       position [-0.008, 0.091, 0]
       scale [0.004, 0.005, 0.004]
     }
-    for z in [-0.0098, 0.0098] {
-      shape Sphere $"eye-{z}" {
+    for (z, k) in [-0.0098, 0.0098] {
+      shape Sphere $"eye-{k}" {
         material: 1
         position [0.007, 0.077, z]
         scale [0.0022, 0.0022, 0.0022]

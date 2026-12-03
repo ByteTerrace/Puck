@@ -191,7 +191,7 @@ template galleryTimePuzzles(frame) {
   // The button: held while a body stands on it; let go, its rise starts, ending `timeButtonWindow` of its local seconds on.
   rule "time-button-hold" {
     local on = ((region("time-button-reach") >= 1) ? 1 : 0)
-    local now = timeLocalOf("time-button")
+    local now = timeLocal("time-button")
     when timeButtonHeld != on
     mode: Level
     if on == 0 {
@@ -205,7 +205,7 @@ template galleryTimePuzzles(frame) {
   }
   // The net is told to open while the button is held or still rising.
   rule "time-button-net" {
-    local open = (((timeButtonHeld == 1) or (timeLocalOf("time-button") < timeButtonDue)) ? 1 : 0)
+    local open = (((timeButtonHeld == 1) or (timeLocal("time-button") < timeButtonDue)) ? 1 : 0)
     when timeNetOpen != open
     mode: Level
     timeNetOpen = open
@@ -213,7 +213,7 @@ template galleryTimePuzzles(frame) {
   // The tile gives under a foot at once and settles down over the net's opening time while held (`timeButtonSink`, easing
   // out), and once let go rises evenly from wherever it had sunk to (`timeButtonFrom`), in the button's local time.
   rule "time-button-sink" {
-    local now = timeLocalOf("time-button")
+    local now = timeLocal("time-button")
     local pressed = ((now - timeButtonPressed) / timeButtonSink)
     local sunk = ((pressed >= 1) ? 1 : pressed)
     local sinking = (timeButtonDepth * (1 - ((1 - sunk) * (1 - sunk))))
@@ -242,7 +242,7 @@ template galleryTimePuzzles(frame) {
     mode: Edge
     for s in timeUnlockStations {
       timeUnlocked[s.id] = 1
-      timeUnlockDue[s.id] = timeLocalOf(s.id) + timeTease
+      timeUnlockDue[s.id] = timeLocal(s.id) + timeTease
     }
   }
   // An unlocked station runs Moth Valley (toybox.puck's `toyboxTitle`, its deck's `contentBy`), over any cartridge put in
@@ -250,12 +250,12 @@ template galleryTimePuzzles(frame) {
   // own pick (toybox.puck's deal) with none in.
   for s in timeUnlockStations {
     rule $"time-unlock-{s.id}" {
-      when timeUnlocked[s.id] == 1 and timeLocalOf(s.id) < timeUnlockDue[s.id] and toyboxTitle[s.id] != toyboxMothValley
+      when timeUnlocked[s.id] == 1 and timeLocal(s.id) < timeUnlockDue[s.id] and toyboxTitle[s.id] != toyboxMothValley
       mode: Level
       toyboxTitle[s.id] = toyboxMothValley
     }
     rule $"time-unlock-end-{s.id}" {
-      when timeUnlocked[s.id] == 1 and timeLocalOf(s.id) >= timeUnlockDue[s.id]
+      when timeUnlocked[s.id] == 1 and timeLocal(s.id) >= timeUnlockDue[s.id]
       mode: Level
       timeUnlocked[s.id] = 0
       toyboxTitle[s.id] = ((toyboxCartridge[s.id] > 0) ? rentalCartridgeTitle[toyboxCartridge[s.id]] : 0)

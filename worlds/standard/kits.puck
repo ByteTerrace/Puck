@@ -60,8 +60,12 @@ let stillShaping = [{ along {} }]
 let stillSpeed = { value: 0.001 }
 let stillTurn = { rate: 0.001 }
 
-// A body the rules pose: held where they put it, with no gait. A piece derives its own from it (its hold, a facing
-// snap, a pitch limit).
+// What every body's motion shares. Its speeds, launch, gravity, caps, medium and reach scale with the body's admitted
+// size, so a small body moves as a large one does in proportion. Its up axis follows a gravity field at up to half a
+// turn a second and a contact's normal at up to two (the half-angle rates WorldUpTurnRates reads), so an attractor's
+// pull rolls a body over smoothly while ordinary running keeps to the surface. A push it cannot walk up is remembered as
+// an obstruction until the body moves 2 m from where it met it or stops driving (its move channels under 0.05), and
+// outlasts half a second of solver passes that report no push.
 let relativeMotion = {
   speed: "$size"
   launch: "$size"
@@ -70,8 +74,11 @@ let relativeMotion = {
   medium: "$size"
   reach: "$size"
 }
-let contactTurn = { field: 1.5707963, contact: 6.2831853 }
+let contactTurn = { field: pi / 2, contact: 2 * pi }
 let contactLatch = { displacement: 2, idleThreshold: 0.05, graceSeconds: 0.5 }
+
+// A body the rules pose: held where they put it, with no gait. A piece derives its own from it (its hold, a facing
+// snap, a pitch limit).
 let stillMotion = {
   factors: relativeMotion
   upTurn: contactTurn

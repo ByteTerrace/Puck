@@ -34,41 +34,41 @@ function shadeOctaveFade(pixel, filterScale, octave, lacunarity) = shadeFade(
 )
 // A faded octave of a noise whose mean is not zero fades to that mean, not to zero.
 function shadeBandLimited(value, mean, fade) = mean + fade * (value - mean)
-// Fractal noise: `octaves` (a whole number fixed when the document compiles) of the lattice, each at `lacunarity` times
-// the frequency and `gain` times the amplitude of the one before, normalised to about [-1, 1] and faded by its footprint.
-function shadeFbm(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum +
-    pow(gain, i) *
-      shadeOctaveFade(pixel, filterScale, i, lacunarity) *
-      lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
-) /
+// The weighted mean of `term` over `octaves` octaves (a whole number fixed when the document compiles), octave i
+// weighted `gain` to the i, and octave i's lattice: `q` at `lacunarity` to the i times the frequency, offset and
+// reseeded so the octaves decorrelate.
+function shadeOctaves(octaves, gain, term) = reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i) * term(i)) /
   reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+function shadeOctave(q, seed, lacunarity, i) = lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))
+// Fractal noise: `octaves` of the lattice, each at `lacunarity` times the frequency and `gain` times the amplitude of the
+// one before, normalised to about [-1, 1] and faded by its footprint.
+function shadeFbm(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeOctaveFade(pixel, filterScale, i, lacunarity) * shadeOctave(q, seed, lacunarity, i)
+)
 // Ridged noise in [0, 1]: sharp crests where the lattice crosses zero, the look of veins, ridges and creases. A faded
 // octave takes the mean of the ridge term, about 0.54, so the pattern flattens to its average level.
-function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum + pow(gain, i) * shadeBandLimited(
-    pow(1 - abs(lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))), 2),
+function shadeRidged(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeBandLimited(
+    pow(1 - abs(shadeOctave(q, seed, lacunarity, i)), 2),
     0.54,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) /
-  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+)
 // Turbulence in [0, 1]: the summed magnitude of the octaves, billowing like smoke or marble's swirl. A faded octave takes
 // the mean magnitude of the lattice, about 0.31.
-function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = reduce(
-  range(0, octaves),
-  0,
-  (sum, i) => sum + pow(gain, i) * shadeBandLimited(
-    abs(lattice(q * pow(lacunarity, i) + 17 * i, seed + uint(i))),
+function shadeTurbulence(q, seed, octaves = 4, gain = 0.5, lacunarity = 2, pixel = surface.footprint, filterScale = 1) = shadeOctaves(
+  octaves,
+  gain,
+  i => shadeBandLimited(
+    abs(shadeOctave(q, seed, lacunarity, i)),
     0.31,
     shadeOctaveFade(pixel, filterScale, i, lacunarity)
   )
-) /
-  reduce(range(0, octaves), 0, (sum, i) => sum + pow(gain, i))
+)
 // Domain warp: `q` pushed by `amount` along three decorrelated lattices, so any pattern read at the result flows and
 // swirls (feed it to fBm, cells or a ramp).
 function shadeWarp(q, seed, amount) = q + amount * [
@@ -141,11 +141,11 @@ shade template paint(color) {
 // `relief(q => 0.01 * shadeFbm(q * 4, uint(7), pixel: surface.footprint * 4), 1)` roughens a face, its octaves fading
 // with distance. Only slope makes relief: a hard step (floor, step, a cell's id) is flat on both sides of its jump and
 // gives none, so an edge carves a groove only where it ramps (the bevel of shadeCellBorder and shadeBrick). The height
-// stands in the world (`world` 1) or, with `world` 0, in the draw's own frame (`surface.objectPosition`), so every copy of a creation carries the same relief; that frame's slope is
-// turned to the world without its scale, which a uniformly scaled copy's relief keeps. The normal tilts at most
-// `steepest` radians, which bounds the shadow cascades it can ask for. It writes the normal only: placed after a row's
-// own program in its `shade` list (`row with { shade [row.shade, relief(q => ..., 1)] }`), it tilts that program's
-// normal.
+// stands in the world (`world` 1) or, with `world` 0, in the draw's own frame (`surface.objectPosition`), so every copy
+// of a creation carries the same relief; that frame's slope is turned to the world without its scale, which a
+// uniformly scaled copy's relief keeps. The normal tilts at most `steepest` radians, which bounds the shadow cascades
+// it can ask for. It writes the normal only: placed after a row's own program in its `shade` list
+// (`row with { shade [row.shade, relief(q => ..., 1)] }`), it tilts that program's normal.
 shade template relief(height, amount = 1, structural steepest = 1.2, structural world = 1) {
   surface {
     let slope = world ? gradient(surface.position, height) : gradient(surface.objectPosition, height)
@@ -193,17 +193,17 @@ function celBand(cosine, visibility, threshold, softness, combined, bands = 1) =
 )
 // The cel response, the one implementation of banding. Each light's cosine (wrapped by the material) steps at
 // `threshold` over `softness`, in `bands` equal steps up to full light, its visibility multiplying after the band;
-// `combined` (0 to 1) blends toward banding the cosine and the visibility together, the harder look in which a penumbra snaps to the band. The lit paint is flat
-// (metals included) less `form` (0 to 1), the share of the cosine's falloff it keeps so a lit mass still reads round, and
-// the highlight is a bounded disc of `specularSize`.
+// `combined` (0 to 1) blends toward banding the cosine and the visibility together, the harder look in which a
+// penumbra snaps to the band. The lit paint is flat (metals included) less `form` (0 to 1), the share of the cosine's
+// falloff it keeps so a lit mass still reads round, and the highlight is a bounded disc of `specularSize`.
+//
 // The shade is a painted colour rather than whatever light happens to fill it: `restore` (0 to 1) gives a light's shade
-// side that share of the light back, over the half-cosine so a face turned away still reads its form, as far as the light
-// reaches the surface's surroundings (`light.probeShare`, the share of the probes about it that see the light), so a
-// closed room's walls take back none of the sun outside them; and `bleed` (0 to 1)
-// is how much of the bounce's own hue the sky and bounce keep, the rest their luminance alone; both then take
-// `shadowTint`. So a lawn's green bounce does not turn every shade olive, and a sunlit scene's shade holds a value near
-// `restore × shadowTint` of its lit side. The result is scene light: the view's display pass tones it, so a cel pixel
-// passes one tone curve.
+// side that share of the light back, over the half-cosine so a face turned away still reads its form, as far as the
+// light reaches the surface's surroundings (`light.probeShare`, the share of the probes about it that see the light),
+// so a closed room's walls take back none of the sun outside them; and `bleed` (0 to 1) is how much of the bounce's own
+// hue the sky and bounce keep, the rest their luminance alone; both then take `shadowTint`. So a lawn's green bounce
+// does not turn every shade olive, and a sunlit scene's shade holds a value near `restore × shadowTint` of its lit side.
+// The result is scene light: the view's display pass tones it, so a cel pixel passes one tone curve.
 shade template cel(threshold, softness, shadowTint, specularSize, combined = 0, restore = 0, bleed = 1, form = 0, bands = 1) {
   light {
     // Kinds (SdfLightKind): 0 a directional, 2 a point or spot, 4 a line (tube), 5 a screen's or an emitter face's area

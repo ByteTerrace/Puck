@@ -1,6 +1,7 @@
 // Compile-time paths: a quadratic Bezier's point, closed polylines (their segments, the rounded curve a sweep follows,
 // where they cross a height, and their stretches), open polylines walked by distance, and the path masks authored
 // paving and scenery placement share.
+
 // A quadratic Bezier's point at t in [0, 1], for controls of any dimension (arrays add element-wise).
 function quadraticPoint(a, b, c, t) = ((a * ((1 - t) * (1 - t))) + (b * ((2 * t) * (1 - t))) + (c * (t * t)))
 // The cubic Bernstein weights at t: what each of a cubic Bezier's four control points contributes to its point there.
@@ -30,7 +31,7 @@ let determinant = (m11 * m22) - (m12 * m12) in
 // The item of a list at index i read round the list as a loop, so -1 is the last and the length is the first.
 function loopItem(items, i) = items[floorModulo(i, length(items))]
 // A list's items, each with its place in the list as `index`.
-function indexed(items) = map(range(0, length(items)), k => (items[k] with { index: k }))
+function indexed(items) = map(items, (item, k) => (item with { index: k }))
 // Vectors of any dimension: the length and the unit vector (the zero vector stays zero).
 function vectorLength(v) = squareRoot(dot(v, v))
 function vectorUnit(v) = (v * (1 / maximum(vectorLength(v), 0.000000001)))
@@ -44,9 +45,21 @@ function directionTurn(d) = compose(rotate([0, 1, 0], directionYaw(d)), rotate([
 // radius meets its two sides.
 function halfAngleTangent(c) = squareRoot(((1 - c) / (1 + c)))
 // A share in [0, 1) for item `i` of a scatter that never repeats: the fractional part of `i * ratio + salt`, a Weyl
-// sequence. The golden ratio's conjugate (the default) spreads the first items most evenly; the plastic number's
-// reciprocal, 0.7548776662, gives a second sequence that does not line up with the first or with a golden-angle spiral.
-function weylShare(i, ratio = 0.6180339887, salt = 0) = fraction((i * ratio) + salt)
+// sequence. The golden ratio's conjugate (the default) spreads the first items most evenly. Two scatters of one item,
+// such as a position's two axes, take two of `weylRatios` so their shares never line up: the plastic number's
+// reciprocal and its square are the R2 sequence's two axes, which line up neither with each other nor with a
+// golden-angle spiral. The others are the golden ratio's conjugate squared and cubed, and the silver ratio's and the
+// square root of three's fractional parts (√2 − 1, √3 − 1).
+let weylRatios = {
+  golden: 0.6180339887
+  goldenSquared: 0.3819660113
+  goldenCubed: 0.2360679775
+  plastic: 0.7548776662
+  plasticSquared: 0.5698402910
+  silver: 0.4142135624
+  rootThree: 0.7320508076
+}
+function weylShare(i, ratio = weylRatios.golden, salt = 0) = fraction((i * ratio) + salt)
 
 // A closed polyline: its corners `points` read round as a loop. Segment i runs from corner i to corner i + 1; the
 // distance along the loop is measured from corner 0.
@@ -120,10 +133,7 @@ function roundedPieces(points, corners) = flatMap(range(0, (length(points) - 1))
   ],
   (((k < (length(points) - 2)) and corners[k].turns) ? [roundedArc(corners[k])] : [])
 ))
-function roundedStarted(pieces) = map(
-  range(0, length(pieces)),
-  j => (pieces[j] with { start: scan(map(pieces, p => p.length))[j] })
-)
+function roundedStarted(pieces) = map(pieces, (piece, j) => (piece with { start: scan(map(pieces, p => p.length))[j] }))
 function roundedPath(points, radii) = roundedStarted(roundedPieces(
   points,
   map(range(1, (length(points) - 1)), i => roundedCorner(points, radii, i))
@@ -266,7 +276,9 @@ function loopStretches(points, heights, longest) = indexed(flatMap(range(0, leng
     loopCutsOf(points, heights, i)[(k + 1)]
   )
 )))
-// A path has a/b/c [x, z] controls. Segment distance plus the chord-error bound conservatively excludes its corridor.
+// The path masks. A path is a quadratic with [x, z] controls `a`, `b` and `c`, walked as the chords of a polyline. A
+// point is clear of a path when it stands farther than its radius from every chord, widened by the chords' greatest
+// deviation from the curve, so the test never clears a point the curve itself would reach.
 function quadraticPathPoint(path, t) = {
   x: quadraticPoint(path.a, path.b, path.c, t)[0]
   z: quadraticPoint(path.a, path.b, path.c, t)[1]
@@ -306,16 +318,14 @@ function pathSegmentProjectionDistanceSquared(x, z, segment, fraction) = pathPoi
   x: segment.a.x + fraction * (segment.b.x - segment.a.x)
   z: segment.a.z + fraction * (segment.b.z - segment.a.z)
 })
-function pathSegmentClear(x, z, radius, segment) = (x < minimum(segment.a.x, segment.b.x) - radius or x > maximum(
-  segment.a.x,
-  segment.b.x
-) + radius or z < minimum(segment.a.z, segment.b.z) - radius or z > maximum(segment.a.z, segment.b.z) + radius or pathSegmentProjectionDistanceSquared(
-  x,
-  z,
-  segment,
-  pathSegmentFraction(x, z, segment)
-) >
-  radius * radius)
+function pathSegmentBounds(segment) = {
+  minX: minimum(segment.a.x, segment.b.x)
+  maxX: maximum(segment.a.x, segment.b.x)
+  minZ: minimum(segment.a.z, segment.b.z)
+  maxZ: maximum(segment.a.z, segment.b.z)
+}
+function pathSegmentClear(x, z, radius, segment) = pathBoundsClear(x, z, radius, pathSegmentBounds(segment)) or
+  pathSegmentProjectionDistanceSquared(x, z, segment, pathSegmentFraction(x, z, segment)) > radius * radius
 function pathCorridorClear(x, z, radius, corridor) = (pathBoundsClear(x, z, radius + corridor.error, corridor) or
   all(corridor.segments, segment => pathSegmentClear(x, z, radius + corridor.error, segment)))
 function pathCorridorsClear(x, z, radius, corridors) = all(

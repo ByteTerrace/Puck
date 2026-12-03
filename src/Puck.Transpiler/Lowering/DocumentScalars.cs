@@ -101,10 +101,21 @@ public static class DocumentScalars {
             var argument = DocumentLowering.EvaluateValue(call.Arguments[0].Value, scope, fieldKey);
             var inputKind = CellKind.Int;
             if (!DocumentNumbers.TryInteger(argument, out var raw)) {
-                if (!DocumentNumbers.TryExact(argument, out var exact) || !NumericLiteral.TryToFixed(exact, out var fixedValue)) {
+                if (DocumentNumbers.TryExact(argument, out var exact) && NumericLiteral.TryToFixed(exact, out var fixedValue)) {
+                    raw = fixedValue.Value;
+                }
+                // A computed value (a rotated point, a cosine) is a double, which rounds to the nearest fixed-point
+                // value as a Fixed row's cell written from it does.
+                else if (
+                    (argument is JsonValue computed) &&
+                    computed.TryGetValue<double>(out var real) &&
+                    (Math.Abs(real) < (double)Puck.Maths.FixedQ4816.MaxValue)
+                ) {
+                    raw = Puck.Maths.FixedQ4816.FromDouble(real).Value;
+                }
+                else {
                     return Refuse(scope, call, $"{call.Name} requires a representable numeric value");
                 }
-                raw = fixedValue.Value;
                 inputKind = CellKind.Fixed;
             }
             if (!ExpressionArithmetic.TryUnary(function.Operation, inputKind, raw, out var converted)) {

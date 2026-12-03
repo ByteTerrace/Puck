@@ -75,17 +75,22 @@ template cinematicShot(name, command, keys, hold = 1, move = 2, settle = 2, stif
   }
 
   state {
-    world [
-      {
+    world {
+      // A row, not a slot: a declaration's rate is read from a decimal, which holds a turn every `span` seconds exactly
+      // only when 1 / span terminates, and the row's fraction holds any span in whole milliseconds.
+      row {
         name: $"{name}Time"
         kind: "Fixed"
         value: "0.999"
         min: "0"
         max: "0.999"
-        advance { perSecondNumerator: 1000, perSecondDenominator: round(span * 1000) }
+        advance {
+          perSecondNumerator: 1000
+          perSecondDenominator: round(span * 1000)
+        }
       }
-      { name: $"{name}Shown", kind: "Int", value: 0, min: 0, max: 1 }
-    ]
+      slot $"{name}Shown" = 0 bounds(0..1)
+    }
   }
 
   commands [

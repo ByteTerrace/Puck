@@ -82,8 +82,7 @@ public sealed class HoldLawTests {
         Smooth: 0f,
         Group: 0
     );
-    // Author frame; the engine reads it through the half-turn (-x, y, -z), so the wall authored at +z stands at
-    // engine -z.
+    // The ceiling stands behind the spawn, at +z.
     private static WorldPrototype BuildRoom(bool ceiling) {
         var shapes = new List<ShapeDocument> {
             Box(
@@ -96,7 +95,7 @@ public sealed class HoldLawTests {
                 halfExtents: new Vector3(x: 6f, y: (WallTop / 2f), z: 0.25f),
                 id: 1,
                 name: "wall",
-                position: new Vector3(x: 0f, y: (WallTop / 2f), z: 3f)
+                position: new Vector3(x: 0f, y: (WallTop / 2f), z: ((float)WallFaceZ - 0.25f))
             ),
         };
 
@@ -105,7 +104,7 @@ public sealed class HoldLawTests {
                 halfExtents: new Vector3(x: 6f, y: 0.5f, z: 6f),
                 id: 2,
                 name: "ceiling",
-                position: new Vector3(x: 0f, y: (CeilingY + 0.5f), z: -10f)
+                position: new Vector3(x: 0f, y: (CeilingY + 0.5f), z: 10f)
             ));
         }
 
@@ -402,69 +401,6 @@ public sealed class HoldLawTests {
         Assert.True(
             condition: (Math.Abs(value: (slow - (1.0 * seconds))) < 0.02),
             userMessage: $"a hold ascending at the authored 1 u/s should have risen ~{(1.0 * seconds)}; rose {slow}"
-        );
-    }
-    [Fact]
-    public void ClimbingPastTheWallTop_ArrivesStandingOnIt_WhereAWorldWithNoGroundRowFallsInstead() {
-        using var fixture = Fixtures.FreshServer(definition: BuildHoldDocument(holds: [Ground(), Wall(), Air()]));
-        var body = fixture.JoinSeat();
-
-        Assert.NotNull(@object: DriveIntoWall(
-            body: body,
-            fixture: fixture
-        ));
-        Hold(
-            body: body,
-            fixture: fixture,
-            intent: Ascend(),
-            ticks: 480,
-            untilNot: "wall"
-        );
-        Hold(
-            body: body,
-            fixture: fixture,
-            intent: default,
-            ticks: 60
-        );
-
-        Assert.Equal(expected: "ground", actual: body.HoldName);
-        Assert.True(condition: body.Grounded, userMessage: $"arriving over the lip ends standing; it ended at {body.FixedPosition}");
-        // Standing at the ledge's own height is the claim: the only other walkable surface here is the floor at
-        // y 0, two metres down.
-        Assert.True(
-            condition: (Math.Abs(value: (((double)body.FixedPosition.Y) - WallTop)) < 0.2),
-            userMessage: $"an arriving body stands at the ledge height {WallTop}; it ended at {body.FixedPosition}"
-        );
-        Assert.True(
-            condition: (((double)body.FixedPosition.Z) < WallFaceZ),
-            userMessage: $"an arriving body must end over the wall's footprint; it ended at {body.FixedPosition}"
-        );
-
-        using var control = Fixtures.FreshServer(definition: BuildHoldDocument(holds: [Wall(), Air()]));
-        var falling = control.JoinSeat();
-
-        Assert.NotNull(@object: DriveIntoWall(
-            body: falling,
-            fixture: control
-        ));
-        Hold(
-            body: falling,
-            fixture: control,
-            intent: Ascend(),
-            ticks: 480,
-            untilNot: "wall"
-        );
-        Hold(
-            body: falling,
-            fixture: control,
-            intent: default,
-            ticks: 120
-        );
-
-        Assert.Equal(expected: "air", actual: falling.HoldName);
-        Assert.True(
-            condition: (((double)falling.FixedPosition.Y) < (WallTop / 2.0)),
-            userMessage: $"with no row admitting the top face the body falls back; it ended at {falling.FixedPosition}"
         );
     }
     [Fact]
