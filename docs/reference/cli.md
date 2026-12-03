@@ -4698,6 +4698,7 @@ puck compile [<source.puck|document.world.json>...] [--output <out.json-or-direc
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
+puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
 puck declarations puck <source.puck> <name> [--json] [--quiet]
 puck references puck <source.puck> <name> [--root <directory>] [--not <glob>...] [--json] [--quiet]

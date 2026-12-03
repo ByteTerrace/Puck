@@ -55,20 +55,31 @@ public static class SignedByteVectorFunctions {
             throw new ArgumentException(message: "Vector lengths must match.", paramName: nameof(right));
         }
 
-        var dot = Dot(left: left, right: right);
-        var sumA = SumOfSquares(components: left);
-        var sumB = SumOfSquares(components: right);
+        return CosineFromProductsQ16(
+            dot: Dot(left: left, right: right),
+            sumA: SumOfSquares(components: left),
+            sumB: SumOfSquares(components: right)
+        );
+    }
+    /// <summary>Scores equal-length signed-byte vectors from their exact dot product and squared norms.</summary>
+    /// <remarks>All three arguments must be computed from the same two vectors. Like <see cref="CosineQ16"/>,
+    /// this rounds against the Q16 integer square root, not a floating-point approximation of the cosine.</remarks>
+    public static long CosineFromProductsQ16(long dot, long sumA, long sumB) {
 
         if ((sumA == 0L) || (sumB == 0L)) {
             return 0L;
         }
 
-        if (left.SequenceEqual(other: right) || ((sumA == sumB) && (dot == sumA))) {
+        // Squared difference is zero exactly when these vectors are equal.
+        if ((sumA == sumB) && (dot == sumA)) {
             return 65536L;
         }
 
-        var product = (((UInt128)((ulong)sumA)) * ((UInt128)((ulong)sumB)));
-        var r = ((ulong)(product << 32).SquareRoot());
+        // Admitted StateVector norms fit in UInt64; loose longer spans may need UInt128.
+        var product = ((UInt128)(ulong)sumA * (ulong)sumB);
+        var r = (product <= uint.MaxValue)
+            ? (((ulong)product) << 32).SquareRoot()
+            : (ulong)(product << 32).SquareRoot();
 
         if (r == 0UL) {
             return 0L;
@@ -76,8 +87,7 @@ public static class SignedByteVectorFunctions {
 
         var absDot = ((ulong)Math.Abs(value: dot));
         var numerator = (absDot << 32);
-        var quotient = (numerator / r);
-        var remainder = (numerator % r);
+        var (quotient, remainder) = Math.DivRem(left: numerator, right: r);
         var distanceToNext = (r - remainder);
         var rounded = FixedPointRounding.RoundToNearestTiesToEven(distanceToNext: distanceToNext, distanceToTruncated: remainder, truncated: quotient);
         var raw = ((dot < 0L) ? -((long)rounded) : (long)rounded);
