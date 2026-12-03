@@ -91,18 +91,17 @@ state {
     part: Int bounds(0..255) = 0
     outcome: Int bounds(0..3) = 0
   }
-
-  pool notes of Note capacity(512)
-  pool tags of Tag capacity(64)
-  pairPool noteTags record Join left notes right tags maxLive 1024 directed true allowSelf false
-  pairPool noteLinks record Join left notes right notes maxLive 1024 directed true allowSelf false
-  // A companion the character keeps in its roster (companion-roster.puck): which kind it is, by the kind's number, and the
-  // name the player gave it, empty for the kind's own.
+  // A companion the character keeps in its roster (companion-roster.puck): which kind it is, by the kind's number, and
+  // the name the player gave it, empty for the kind's own.
   record Companion {
     kind: Int bounds(0..255) = 0
     name: Text = ""
   }
 
+  pool notes of Note capacity(512)
+  pool tags of Tag capacity(64)
+  pairPool noteTags record Join left notes right tags maxLive 1024 directed true allowSelf false
+  pairPool noteLinks record Join left notes right notes maxLive 1024 directed true allowSelf false
   pool marks of Mark capacity(256)
   pool items of Item capacity(128)
   pool quests of Quest capacity(64)

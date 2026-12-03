@@ -184,8 +184,8 @@ function sunDirection(h, heading, noonElevation) = [
 // the day's phase, advancing one day every `daySeconds`. The template authors the sun itself, the directional light
 // named `key` (the standard's name for a world's sun, which it restyles where a basis authors one): a star
 // (`stars.puck`'s `star`, or the caller's own as `daystar`) on a day's turn (`dayTurn`), so the light comes from where
-// the star stands and the disc is as wide as the star looks. The sun rises due east of `heading` at six, culminates at `noonElevation` degrees at noon and sets at
-// eighteen, `sunDistance` metres away; it gives `peak` lux times the cosine of its hour angle, and none below the
+// the star stands and the disc is as wide as the star looks. The sun rises due east of `heading` at six, culminates at
+// `noonElevation` degrees at noon and sets at eighteen, `sunDistance` metres away; it gives `peak` lux times the cosine of its hour angle, and none below the
 // horizon, at that distance, and more nearer the star (a viewer who climbs toward it). It is `horizonColor` until
 // seven and from seventeen, and `noonColor` between; its shadows' edge is `softness` radians soft. The day starts at
 // `start` hours. A world that keys the sun's strength itself (a horizon that falls away with the viewer's height)
@@ -195,8 +195,8 @@ function sunDirection(h, heading, noonElevation) = [
 // `shadow: auto` lets it take a shadow slot once the sun has set; a world restyles it with `moonPeak`, `moonColor`
 // and `moonAngularRadius` (the soft edge of its shadows, in radians: a light with no size is a point source), or
 // overrides the row by its name. It
-// stands opposite the sun, at `moonPeak` lux times the cosine of its hour angle, in `moonColor`. The night sky's gradient shows at `nightLuminance` nits and its stars
-// at `starLuminance`, `starDensity` cells to an axis, `starBrightness` at their peak, hashed from `starSeed`; their
+// stands opposite the sun, at `moonPeak` lux times the cosine of its hour angle, in `moonColor`. The night sky's
+// gradient shows at `nightLuminance` nits and its stars at `starLuminance`, `starDensity` cells to an axis, `starBrightness` at their peak, hashed from `starSeed`; their
 // opacity follows the hour (`nightStars`), and a world that keys `starOpacity` itself replaces the hour's with its own
 // keys, nesting `nightStars(clock)` as a key's value where the night should still show, so one star field answers both
 // the night and the viewer's height. Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is

@@ -31,8 +31,8 @@
 // `passes` names body registers (state.body): a body holding any of them nonzero is given the `passSize` size inside
 // every zone instead, so a pass a puzzle grants keeps a body its full size where the field would shrink it.
 //
-// `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape hatch such as a debug noclip: 2 while a source holds
-// the body (the source writes it), when every field gives it `passSize` wherever it stands, inside a zone or not; 1 once
+// `sizeHold` is a body register (size-hold.puck, which a world imports beside this) every field reads, for an escape
+// hatch such as a debug noclip: 2 while a source holds the body (the source writes it), when every field gives it `passSize` wherever it stands, inside a zone or not; 1 once
 // the source lets go, when it keeps that size inside the zones until it stands outside every zone of the field, which
 // clears it to 0. So turning the hatch off inside a small place changes nothing until the body walks out.
 //

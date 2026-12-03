@@ -28,7 +28,8 @@
 // cast, since it stays where it was cast and its targets stand still.
 //
 // The caster keeps normal time: a target owned by a body (`timeOwner`, -1 for none, which a world may write: a body's own
-// timer, a machine its body operates) is never slowed by that body's own field. Bodies sample the fields at their current positions. The same caster exemption applies to them.
+// timer, a machine its body operates) is never slowed by that body's own field. Bodies sample the fields at their
+// current positions, and the same caster exemption applies to them.
 //
 // The rows:
 //

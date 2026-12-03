@@ -54,8 +54,8 @@
 //   // in a world with input modes: families [menuFamily(), ...] and `menu` among a family's channels
 //
 // The state also holds `wornScreenSideAsk`, the due tick of a hold (`menuHoldDue`) and the marks the screen's texts are
-// copied by (`menuShownPage`, `menuShownLines`, `menuCompanionCode<i>`, `menuCompanionShown<i>`). Every rule sweeps `$players`, and each carries as
-// few effects as it can: a rule is priced by its effects times the players it may fire for.
+// copied by (`menuShownPage`, `menuShownLines`, `menuCompanionCode<i>`, `menuCompanionShown<i>`). Every rule sweeps
+// `$players`, and each carries as few effects as it can: a rule is priced by its effects times the players it may fire for.
 import "displays"
 
 // The screen's look: a deep plum field the interface glows on, a mint for the companion with you, an amber for the mark,
@@ -395,8 +395,8 @@ template menuPlay(kinds, pages = menuPages, glance = 0.55, moving = 0.2, hold = 
     }
   }
 
-  // The read: what the arms aim at, which the cover and the camera follow, from whether the menu is open, whether the body moves and which
-  // forearm carries the worn screen. Written only when an aim changes.
+  // The read: what the arms aim at, which the cover and the camera follow, from whether the menu is open, whether the
+  // body moves and which forearm carries the worn screen. Written only when an aim changes.
   rule "menu-read" {
     forEach: $players
     local open = menuOpen[$each] ?? 0

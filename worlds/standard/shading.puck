@@ -140,8 +140,8 @@ shade template paint(color) {
 // `relief(q => -0.004 * shadeCellBorder(q * 3, uint(5), 0.06, pixel: surface.footprint * 3), 1)` carves cracks, and
 // `relief(q => 0.01 * shadeFbm(q * 4, uint(7), pixel: surface.footprint * 4), 1)` roughens a face, its octaves fading
 // with distance. Only slope makes relief: a hard step (floor, step, a cell's id) is flat on both sides of its jump and
-// gives none, so an edge carves a groove only where it ramps (the bevel of shadeCellBorder and shadeBrick). The height stands in the world (`world` 1) or, with `world` 0, in the
-// draw's own frame (`surface.objectPosition`), so every copy of a creation carries the same relief; that frame's slope is
+// gives none, so an edge carves a groove only where it ramps (the bevel of shadeCellBorder and shadeBrick). The height
+// stands in the world (`world` 1) or, with `world` 0, in the draw's own frame (`surface.objectPosition`), so every copy of a creation carries the same relief; that frame's slope is
 // turned to the world without its scale, which a uniformly scaled copy's relief keeps. The normal tilts at most
 // `steepest` radians, which bounds the shadow cascades it can ask for. It writes the normal only: placed after a row's
 // own program in its `shade` list (`row with { shade [row.shade, relief(q => ..., 1)] }`), it tilts that program's
@@ -192,8 +192,8 @@ function celBand(cosine, visibility, threshold, softness, combined, bands = 1) =
   combined
 )
 // The cel response, the one implementation of banding. Each light's cosine (wrapped by the material) steps at
-// `threshold` over `softness`, in `bands` equal steps up to full light, its visibility multiplying after the band; `combined` (0 to 1) blends toward banding the
-// cosine and the visibility together, the harder look in which a penumbra snaps to the band. The lit paint is flat
+// `threshold` over `softness`, in `bands` equal steps up to full light, its visibility multiplying after the band;
+// `combined` (0 to 1) blends toward banding the cosine and the visibility together, the harder look in which a penumbra snaps to the band. The lit paint is flat
 // (metals included) less `form` (0 to 1), the share of the cosine's falloff it keeps so a lit mass still reads round, and
 // the highlight is a bounded disc of `specularSize`.
 // The shade is a painted colour rather than whatever light happens to fill it: `restore` (0 to 1) gives a light's shade

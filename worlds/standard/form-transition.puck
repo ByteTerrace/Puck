@@ -62,25 +62,15 @@ function formDissolve(seconds = 0.8, delay = 0, color = formTransitionColor, mot
 }
 
 // The incoming form building from the feet up behind an edge, motes settling onto it as the edge reaches them.
+// The same edge and motes as the dissolve, the motes falling onto the surface instead of rising off it.
 function formMaterialize(seconds = 0.9, delay = 0.15, color = formTransitionColor, motes = 1400, size = 0.012, direction = [
   0, 1, 0
-]) = {
-  seconds: seconds
-  delay: delay
-  direction: direction
-  edgeColor: color
-  edgeLuminance: 5000
-  edgeWidth: 0.06
-  roughness: 0.04
-  roughnessScale: 0.07
-  motes: motes
-  moteLuminance: 9000
-  moteSize: size
+]) = (formDissolve(seconds: seconds, delay: delay, color: color, motes: motes, size: size, direction: direction) with {
   moteSeconds: 0.6
   moteSpeed: 0.45
   moteRise: -0.4
   moteSwirl: 3
-}
+})
 
 // The outgoing form's moving parts blown off: each launched out and up from the body, tumbling, bouncing off what it
 // strikes, and dissolving into motes once it has flown.

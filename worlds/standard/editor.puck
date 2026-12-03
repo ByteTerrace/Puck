@@ -5,7 +5,8 @@
 // imports it; a world refines any row by id (`editor { snap { angleStepDegrees: 45 } }`) or replaces the page.
 
 // The build page's sources in page order, one row of plates per device family on the bar: the keyboard's above the
-// gamepad's, each row centred on the bar's anchor. The keyboard's are the movement keys, which nudge the placement. The left mouse button scrubs the history row and has no plate.
+// gamepad's, each row centred on the bar's anchor. The keyboard's are the movement keys, which nudge the placement.
+// The left mouse button scrubs the history row and has no plate.
 let buildKeys = ["keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d"]
 let buildPads = [
   "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.dpadLeft",
