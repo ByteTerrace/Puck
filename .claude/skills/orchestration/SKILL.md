@@ -54,6 +54,10 @@ based on them. `puck benchmark` takes `--world` and a `--route` that world carri
 since the gallery root and fresh debug world carry none yet). Where a procedure below names a batch's
 sweep or route, it runs on those worlds.
 
+**Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
+lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges
+each one as it hands back (the owner's ruling, after a lead messaged its lanes to stop early).
+
 **Owner questions.** When the owner asks what the lead thinks (a direction, a priority, a plan), the
 lead answers and waits; it launches lanes on that direction only when the owner says to. A standing
 mandate to keep velocity covers the plan the owner already agreed, not a direction offered for
@@ -244,8 +248,9 @@ tool (the CLI, the `puck` MCP server, the benchmark) to work better improves it.
 and measures on its own hardware without waiting for a lane or a direct command, as the lead does on
 its machine, and it stays responsive to the lead and the owner while its lanes work: a long run goes
 in the background. Its GPU legs take `puck lease gpu`, so its own run and a lane's never hold the GPU
-at once. Beside its own runs, the RTX 2060 partner runs one coding lane at a time and the Steam
-Machine partner two (the owner's ruling), plus any research and documentation lanes. The lead
+at once. Beside its own runs, each partner runs up to AGENTS.md's partner cap of lanes, research and
+documentation lanes included. Each lane branches from the integration tip, never from another
+unmerged lane's branch, so no lane carries another's unreviewed work into a merge. The lead
 briefs a fresh partner session with the current state, the channel protocol and these limits, and
 launches no partner work until the owner has agreed it.
 

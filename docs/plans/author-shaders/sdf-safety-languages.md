@@ -17,7 +17,7 @@ that text.
   table, a paint table (`SDF_MAX_PAINTS_PER_MATERIAL`), flow control words and
   screen surfaces into a program's word stream. The shading includes under
   `shade/` (about 2,900 lines, e.g. `sdf-material.hlsli`, `shade-layers.hlsli`,
-  `shade-weathering.hlsli`, `shade-flow.hlsli`, `sdf-toon.hlsli`) read those rows.
+  `shade-weathering.hlsli`, `shade-flow.hlsli`, `sdf-style.hlsli`) read those rows.
   That makes it an ubershader with a material table.
 - Puck has just lived through a GPU hang caused by its own work size:
   the commit that cut relight jobs. One 384-probe relight batch carried about 4.4 million

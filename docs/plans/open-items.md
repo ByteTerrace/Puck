@@ -245,8 +245,12 @@ the full text):
 - **Never compile, validate, boot or test `experimental/debug-world/`** or any
   other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
-- **Lanes:** the RTX 2060 runs one coding lane at a time and the Steam Machine
-  two, within AGENTS.md's cap of four.
+- **Lanes:** each partner runs up to AGENTS.md's cap of four. Every lane
+  branches from the integration tip, never from another unmerged lane's
+  branch. Stacked branches carry unreviewed work into whichever one merges
+  first: an always-on arrival ground test reached the tip that way, through a
+  tooling branch built on the arrivals branch. A lane that needs another
+  lane's work waits for it to merge.
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
   `lead/winter` checked out and builds its own work on `p2060/*` or
@@ -3566,7 +3570,7 @@ migrated to standard programs.
 Owner: rendering, one lane a step · ordinary · Next:
 [the plan](ink.md#build-order)'s step 1, the presented bursts that say whether
 a searched line and the hatching hold in motion, then step 2, which deletes
-the toon and curvature built-ins the standard package no longer reads; no
+the style mark and curvature built-ins the standard package no longer needs; no
 other lane renames that vocabulary meanwhile. The ink phase, the edge search
 and the standard's ink are built ([what is built](ink.md#what-is-built)).
 
@@ -3587,7 +3591,7 @@ and the standard's ink are built ([what is built](ink.md#what-is-built)).
   at since; capture one material seam there.
 - [low] An unbuilt idea: a cel style keeps the
   continuous diffuse on its shade side and steps only the lit side's light on
-  the form, so shading reads as a form and not as a flat band. `world.toon off`
+  the form, so shading reads as a form and not as a flat band. `world.styled off`
   should also turn off a material's own cel style. Judge both against the
   current ink and cel shading before building either.
 

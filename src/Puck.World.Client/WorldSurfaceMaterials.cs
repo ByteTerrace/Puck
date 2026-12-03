@@ -9,8 +9,8 @@ internal static class WorldSurfaceMaterials {
     // Shared palette lowering for creations and lattice surfaces. Callers resolve parented paint frames.
     internal static SdfMaterial Resolve(PaletteEntryDocument? entry, Vector3 albedo, WorldBakedColors colors, float scale = 1f, SdfPaint[]? paints = null) {
         // A selected look replaces the slot's style and program together; a value naming no case keeps the slot's own.
-        var look = ((entry?.ToonSelect is { } select) ? select.CaseOf(value: colors.ResolveWhole(token: select.State)) : null);
-        var toon = ((look is null) ? entry?.Toon : look.Toon);
+        var look = ((entry?.StyleSelect is { } select) ? select.CaseOf(value: colors.ResolveWhole(token: select.State)) : null);
+        var styled = ((look is null) ? entry?.Styled : look.Styled);
         var shade = ((look is null) ? entry?.Shade : look.Shade);
 
         return new(
@@ -34,7 +34,7 @@ internal static class WorldSurfaceMaterials {
                 Paints: paints,
                 EmissiveLane: entry?.EmissiveLane,
                 Glass: entry?.Glass?.ToGlass(resolve: colors.LayerColor, scale: scale),
-                Toon: toon?.ToToon(),
+                Styled: styled?.ToStyle(),
                 Flow: entry?.Flow?.ToFlow(resolve: colors.LayerColor, scale: scale),
                 Shade: ((shade is null) ? null : SdfShadeProgram.Compile(definition: shade.Definition)),
                 CastsNoShadow: (entry?.CastsShadow == false),

@@ -37,7 +37,7 @@ is corrected in the same change.
 | Drive a seat's controls from a program each tick, as a player at a pad would (a benchmark route) | `seatPrograms` rows (`WorldSeatProgram`: `move`, `turn`, `hold`, `pulse`, `tap`) evaluated by `WorldSeatDriver` in the tick-complete hook (`WorldTickScript.Ticked`) and submitted through the seat's ingress (`WorldTickScript.SubmitSeat`); `routes` rows say where to go. The driver is the seat's client: it reads only what the seat's authority delivered (`WorldSeatSenses`), in process or remote | [the benchmark plan](../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4) |
 | Map a key or button to an action or command; pages, chords, autorun toggles, wheels | `bindingOverlays` → `WorldBindingComposer.Compose` → `BindingProfile.Compile` → `PagedInputBindings` inside `InputRouter`, composed per seat by `WorldSeatBindings`; the standard's rows in `worlds/standard/controls.puck` |
 | Give a seat different controls by context (on foot, piloting a craft, swimming, at a tabletop, at a terminal) and switch between them | one binding group a context, selected by a binding overlay's `contexts` rows (`BindingContextDefinition`: a family, a state, a group; the first matching row wins), over a family the engine publishes (`WorldContextFamilies`: `engagement` reads `tabletop` at a board and `body` while the seat drives another body), a `state:<row>` family keyed by the seat's body, or a seat mode; the standard's sets are `worlds/standard/contexts/` (`onFootControls`, `pilotControls`, `swimPlay`, `tabletopControls`, `terminalPlay`), listed by `controls.puck` | [bindings.md](references/bindings.md), [the standard's contexts](../../../worlds/standard/README.md#contexts), [commands: bindings](../../../docs/reference/commands.md#bindings) |
-| A control no page or overlay can take (the console key) | `IAlwaysActiveInputBindings`, implemented by `TerminalInputBindings` (`Puck.Launcher`) | [below](#the-always-active-plane-and-reserved-gestures) |
+| A console toggle that works across pages | `IAlwaysActiveInputBindings`, implemented by `TerminalInputBindings` (`Puck.Launcher`) | [below](#the-always-active-plane-and-reserved-gestures) |
 | Read a controller, keyboard or mouse; rumble, lights, adaptive triggers | `Puck.Input` (`GamepadManager`, `InputArbiter`, `GamepadCaptureSource`, `WindowInputMapper`, `InputSources`, `IGamepadOutput`); OS transports in `Puck.Platform.Windows` | [device input](../../../docs/reference/input.md) |
 | A machine's buttons while a seat is engaged | the route's kit `pad` map (`WorldKit`, `WorldPadElement`) | [engagement](../puck-world/references/engagement.md) (`puck-world`) |
 | Tap and drag on a diegetic surface (a console's glass, a screen's face): where the pointer lands, which named region and row, and the press | the seat's pointer ray (`PlayerIntent.SourceRay`, cast from the mouse by `WorldPointerRayCapture`; a seat whose view draws from its own first-person eye casts it and its mouse contacts through the view's centre, the reticle, `WorldSeatView.AimsByEye`, which the frame presenter publishes with the camera; a view a framing row, a screen or a board took over casts from the cursor even in first person) mapped through a placement's `pointer` surface or a `Simulation` screen, hit-tested against its `regions`, read by `pointer(<seat>\|any, <surface>, x\|y\|on\|region\|row\|press, …)`; the press is the standard's `tap` channel | [engagement](../puck-world/references/engagement.md#worldscreenrouteinput--where-a-pointer-hit-on-the-screen-goes) |
@@ -209,7 +209,7 @@ The pattern contract (`WorldInputPattern.cs`, `WorldInputOwner.Patterns.cs`):
 ## The standard's controls are a minimal base
 
 The standard's binds are the owner's blank slate ([the decision](../../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
-the keyboard binds the backtick (the always-active plane's console key), WASD, Left Shift and Space; the pad binds
+the keyboard binds WASD, Left Shift and Space, and the standard sets `seatDefaults.consoleToggle` to backtick; the pad binds
 each context's neutral page; every modifier page (`pad-lt`, `pad-rt`, the debug world's `pad-lt-rt` and `pad-rt-lt`, the
 instrument's) is defined with no entries; the play wheel is one ring on LB. A feature without a bind is pressed from
 the console: `body.press <channel>` presses any channel, and each bound command is a verb. A new bind goes into the
@@ -218,8 +218,8 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
 ## The always-active plane and reserved gestures
 
 - `InputRouter` asks `IAlwaysActiveInputBindings` for a source the seat's
-  active page leaves unbound. Today `TerminalInputBindings.Resolve` answers only
-  `keyboard.backtick` (the `console` command), so a context whose page binds
+  active page leaves unbound. `TerminalInputBindings.Resolve` reads the source
+  named by the routed world's `seatDefaults.consoleToggle`. A context whose page binds
   the backtick takes it while it holds: the standard's terminal console
   (`worlds/standard/contexts/terminal-console.puck`) opens on it at an engaged
   terminal, and the developer console opens everywhere else. While the console
@@ -244,6 +244,11 @@ standard's data (`worlds/standard/`), never into a world's own overlay for a sta
 
 ## Devices and haptics
 
+- Physical sticks pass from driver calibration through the routed definition's
+  `seatDefaults.leftStick` and `seatDefaults.rightStick` at capture. The neutral
+  response adds no deadzone or curve. The standard chooses a radial response.
+  Device assignment is controlled by `seatDefaults.deviceSeating`; the standard
+  binds the picker with a normal `player.profile.step` axis, separate from move.
 - Acquisition feeds `GamepadManager`; `InputArbiter` drains it once per host
   frame; `GamepadCaptureSource` appends timestamped `InputSignal`s to the
   router; `WindowInputMapper` maps keys, text and mouse. Source ids come from

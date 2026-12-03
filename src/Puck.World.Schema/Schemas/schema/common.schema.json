@@ -2971,15 +2971,15 @@
       "additionalProperties": false,
       "title": "WorldRenderAirHeight"
     },
-    "ToonStyleDocument": {
-      "description": "A style mark on the wire (SdfToon): the world\u0027s default (render.toon) and a palette row\u0027s own (Toon) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material\u0027s shade program (the standard\u0027s celMaterial writes both), and the live world.toon off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.",
+    "ShadeStyleDocument": {
+      "description": "A style mark on the wire (SdfShadeStyle): the world\u0027s default (render.styled) and a palette row\u0027s own (Styled) are this one shape. A style marks its material styled and carries no look: the banding and the ink are the material\u0027s shade program (the standard\u0027s celMaterial writes both), and the live world.styled off shades every styled material continuously and uninked. Presentation only; no field enters simulation state or the bake.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "enabled": {
-          "description": "Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world\u0027s default is; false on render.toon leaves the world\u0027s default off.",
+          "description": "Whether the style is on; absent is on. False on a palette row keeps that material unstyled whatever the world\u0027s default is; false on render.styled leaves the world\u0027s default off.",
           "type": [
             "boolean",
             "null"
@@ -2988,7 +2988,7 @@
         }
       },
       "additionalProperties": false,
-      "title": "ToonStyleDocument"
+      "title": "ShadeStyleDocument"
     },
     "CameraBloom": {
       "type": [
@@ -5691,6 +5691,29 @@
       },
       "additionalProperties": false,
       "title": "MotionScalarEnvelope"
+    },
+    "WorldStickResponse": {
+      "description": "Shapes a calibrated stick in physical input routing before it reaches a binding.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "deadzone": {
+          "type": "number",
+          "default": 0
+        },
+        "exponent": {
+          "type": "number",
+          "default": 1
+        },
+        "axial": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldStickResponse"
     },
     "ShapeNonNullable9": {
       "enum": [
@@ -9235,6 +9258,53 @@
       "additionalProperties": false,
       "title": "WorldHudFrameCandidate"
     },
+    "WorldSpeechSound": {
+      "description": "Pronunciation or pause for a group of Unicode scalars. An omitted group supplies the voiced fallback.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "characters": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "slots": {
+          "type": "integer",
+          "default": 1
+        },
+        "rest": {
+          "type": "boolean",
+          "default": false
+        },
+        "firstHz": {
+          "type": "integer",
+          "default": 0
+        },
+        "secondHz": {
+          "type": "integer",
+          "default": 0
+        },
+        "onsetHz": {
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldSpeechSound"
+    },
+    "WorldSpeechSoundList": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/WorldSpeechSound"
+      }
+    },
     "WorldVoiceProfile": {
       "description": "A character voice over an existing synth patch or an authored syllable sample set. HUD Text elements speak their resolved text on visible arrival or change. Pitch and formant scales distinguish speakers; cadence and pace determine the integer audio-frame schedule. Identity babble also uses the patch and cadence selectors; absent selectors mean no identity babble.",
       "type": [
@@ -9287,6 +9357,11 @@
             "string",
             "null"
           ],
+          "default": null
+        },
+        "sounds": {
+          "$ref": "#/$defs/WorldSpeechSoundList",
+          "description": "The optional pronunciation and pause groups.",
           "default": null
         }
       },

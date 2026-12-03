@@ -32,7 +32,7 @@ the mechanism as it stands; this is the list a later step builds on.
   ice are painted without one (`celPaint`).
 - **The engine's outline is gone.** The fixed detector, its four style values
   and their pass members and material rows are deleted: a style row is the
-  styled mark alone (`SdfToon`, `ToonStyleDocument`).
+  styled mark alone (`SdfShadeStyle`, `ShadeStyleDocument`).
 
 What authors still cannot do: ink the seam of a smooth blend or a part boundary
 inside one bake group; draw a level line at a true constant width on a form
@@ -40,9 +40,9 @@ whose curvature differs along and across the view (the stamp holds the mean
 alone); read a stroke's direction; ink glass or water; draw a line wider than
 the reach from a jump.
 
-The cel and toon vocabulary that remains in engine contracts
-(`ToonStyleDocument`, `PaletteToonSelectDocument`, `render.toon`, `SdfToon`,
-the pass member `ToonMode`, `sdf-toon.hlsli`, the `world.toon` verb and its
+The style mark that remains in engine contracts
+(`ShadeStyleDocument`, `PaletteStyleSelectDocument`, `render.styled`, `SdfShadeStyle`,
+the pass member `StyleMode`, `sdf-style.hlsli`, the `world.styled` verb and its
 lever) is a leak under [the engine is generic](../decisions/engine-design.md#the-engine-is-generic):
 what it names is a shade-case selection by state and a diagnostic over
 authored phases. The engine's second built-in line, `applyCurvatureShading`
@@ -108,7 +108,7 @@ program in the standard package.
 | `edge.creaseAngle`, `edge.depthGap`, `edge.direction` | `edge.creaseCosine` and `edge.depthGap` | Programs needed both the fold's turn and the occlusion's clearance to taper shallow steps and creases smoothly without binary class pops; `edge.direction` waits for a look that asks |
 | On a rounded form `edge.depth` reports the nearer of the search's distance and the outline rule's | The search's alone | It needs `curvatureAlong` ([per-pixel scalars](#per-pixel-scalars)) |
 | An `edges` debug view | Not built | The check world's far row shows each class under the standard ink; the view is still wanted for a critic |
-| `world.shade phases` beside `world.toon` | Not built | It lands with the vocabulary's removal |
+| `world.shade phases` beside `world.styled` | Not built | It lands with the style mark's removal |
 | The standard's styles carry their ink as template arguments | An ink is a record of the template's values (`standardInk`), laid on by `inked` or `hatched` | A world restyles one with `with`, and a style with no ink names none (`celPaint`) |
 
 ### The edge signals
@@ -361,9 +361,9 @@ What remains:
 
 | To remove | What replaces it |
 |---|---|
-| `ToonStyleDocument`, a palette row's `toon`, `render.toon`, `SdfToon`, `SdfMaterial.Toon`, `SdfFrame.Toon`, the mode `SdfAppearance.Pack` writes in row 22, the pass member `SdfWorldPackage.ToonMode`, `shade/sdf-toon.hlsli` | Nothing: there is no styled mark. A material inks when its program has an ink phase, and the comparison lever below turns phases off |
-| `PaletteToonSelectDocument`, `PaletteToonCaseDocument`, a palette row's `toonSelect` | A shade-case selection, `shadeSelect`: a state cell and a list of programs, the case's program replacing the row's. It is the author-shaders plan's selection with the style row gone, and that plan's [style switch](author-shaders.md#the-remaining-steps) entry is rewritten with it. The Moth's `mothStyles` becomes two programs |
-| `world.toon`, `WorldSessionLevers.Toon`, `WorldRenderSettings.Toon`, the `unstyled` mark in `sdfShadeBinding` | `world.shade phases <all or a list>`: which authored phases run, for every program. A phase that is off takes the engine's default, so `world.shade phases surface` is today's comparison of continuous against styled, and leaving out `ink` shows a view without its lines |
+| `ShadeStyleDocument`, a palette row's `styled`, `render.styled`, `SdfShadeStyle`, `SdfMaterial.Styled`, `SdfFrame.Styled`, the mode `SdfAppearance.Pack` writes in row 22, the pass member `SdfWorldPackage.StyleMode`, `shade/sdf-style.hlsli` | Nothing: there is no styled mark. A material inks when its program has an ink phase, and the comparison lever below turns phases off |
+| `PaletteStyleSelectDocument`, `PaletteStyleCaseDocument`, a palette row's `styleSelect` | A shade-case selection, `shadeSelect`: a state cell and a list of programs, the case's program replacing the row's. It is the author-shaders plan's selection with the style row gone, and that plan's [style switch](author-shaders.md#the-remaining-steps) entry is rewritten with it. The Moth's `mothStyles` becomes two programs |
+| `world.styled`, `WorldSessionLevers.Styled`, `WorldRenderSettings.Styled`, the `unstyled` mark in `sdfShadeBinding` | `world.shade phases <all or a list>`: which authored phases run, for every program. A phase that is off takes the engine's default, so `world.shade phases surface` is today's comparison of continuous against styled, and leaving out `ink` shows a view without its lines |
 | `SdfCurvature`, `SdfLights.Curvature`, `applyCurvatureShading`, `worldCurvatureShadingEnabled`, `render.lighting.curvature` (`WorldRenderCurvature`), its pass members and its value fields | A standard program, below |
 
 **The second built-in line folds into programs.** The curvature shading is a
@@ -477,8 +477,8 @@ scale asks of it.
 | The share of each owner at a vertex | `SdfMeshSkin.Build`, `SdfMeshInfluence` | Already resident for skinned groups. Its per-vertex CPU walk is too costly for every static vertex, so the margin rides the bake's sample |
 | The display size of a nested view | `SdfViewSnapshot.DemandHeight`, `SdfViewSnapshot.RenderGrid` | Reused as the width unit's source |
 | A coarse shading rate that must not smear a line | `sdfRateCell` (`sdf-views-rate.hlsli`), which asked the old detector pixel by pixel | Kept: its one-surface test over the tile and a border is already what "no seed near" means, so the border widens to the reach in a view that searches |
-| A look swapped by state | `PaletteToonSelectDocument` | Kept as a mechanism, to rename for what it is |
-| Suppressing authored phases for comparison | `world.toon` and `sdfShadeHas` | To generalize to a mask over phases |
+| A look swapped by state | `PaletteStyleSelectDocument` | Kept as a mechanism, to rename for what it is |
+| Suppressing authored phases for comparison | `world.styled` and `sdfShadeHas` | To generalize to a mask over phases |
 | A crisp authored line on a surface | `sdfApplyPaints`, the `shape` and `lines` ops | Used as they are, in any phase |
 | Strokes that ride a surface | The `lines` op (`sdfLineCoverage`), the weathering's scratches | Set aside for hatching: it draws one randomly turned scratch a cell. The standard's hatching is stripe arithmetic over `surface.layerPosition` (`inkStroke`), which needs no op |
 
@@ -501,18 +501,18 @@ describes, unless a step says a presented burst.
      ([motion](#motion-and-dynamic-resolution)). If it scallops, a step joins
      crossings into segments. The same burst sets the smallest width the
      standard's styles offer.
-2. **The toon and curvature built-ins go.** Everything under
+2. **The style mark and curvature built-ins go.** Everything under
    [what is deleted](#what-is-deleted) is removed with its tests, schema rows
-   and documents, `toonSelect` becomes `shadeSelect`, `world.shade phases`
-   replaces `world.toon`, and `curvatureAccents` lands in the standard package
+   and documents, `styleSelect` becomes `shadeSelect`, `world.shade phases`
+   replaces `world.styled`, and `curvatureAccents` lands in the standard package
    with a gallery exhibit. The decision register, the handbook's curvature
    shading section, the authored-shading reference and the author-shaders
    plan's style switch entry are rewritten in the same change.
-   - *Check:* `puck search` finds no `toon` identifier under `src/`, and the
+   - *Check:* the render schema carries no style mark, and the
      schema, the console verb table and the kernel sources name no member for
      cel or toon. `puck schema --check` and `puck shaders generate --check`
      pass. `puck compile --validate` refuses a
-     row that spells `toon`, `toonSelect` or `render.lighting.curvature`, each
+     row that spells `styled`, `styleSelect` or `render.lighting.curvature`, each
      by name. `moth.style Plain` then `Cel` swaps the Moth with
      `world.counters sdf.shade` showing no compile and the bake counters no
      bake. The exhibit's capture shows cavity, ridge and line as its plaque

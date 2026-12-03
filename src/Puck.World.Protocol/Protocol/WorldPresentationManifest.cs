@@ -679,7 +679,7 @@ public sealed class WorldPresentationManifest {
                     AddColor(token: entry.Color);
                     AddColor(token: entry.Fill);
                     AddColor(token: entry.Bleed);
-                    if (entry.ToonSelect is { } select) {
+                    if (entry.StyleSelect is { } select) {
                         Add(
                             binding: StateBinding.Parse(token: select.State),
                             conversion: WorldStateConversion.Number

@@ -76,7 +76,7 @@ public sealed class ShadeReference : IEquatable<ShadeReference> {
     public static bool HoldsEvery(IReadOnlyList<PaletteEntryDocument>? palette) {
         foreach (var entry in (palette ?? [])) {
             if (entry.Shade is { IsResolved: false }) { return false; }
-            foreach (var look in (entry.ToonSelect?.Cases ?? [])) {
+            foreach (var look in (entry.StyleSelect?.Cases ?? [])) {
                 if (look?.Shade is { IsResolved: false }) { return false; }
             }
         }

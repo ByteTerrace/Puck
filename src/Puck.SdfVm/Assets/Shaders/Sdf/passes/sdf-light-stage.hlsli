@@ -360,7 +360,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if !defined(SDF_VIEWS_OMIT_INK)
             color = sdfShadeInkPhase(shadeBinding, shadeStamp, color, linework, edges);
 #endif
-            if (!sdfToonStyled(shadeMaterial) && curvatureShading) {
+            if (!sdfStyleEnabled(shadeMaterial) && curvatureShading) {
                 float lit = saturate(((incoming * localGain) * passGroup.exposure) / SDF_REFERENCE_WHITE);
 
                 color = (applyCurvatureShading((color * passGroup.exposure), s.curvature, lit) / max(passGroup.exposure, 1.0e-12));

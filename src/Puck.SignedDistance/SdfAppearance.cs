@@ -386,7 +386,7 @@ public sealed class SdfAppearance {
     // uint bits; 21 the glass: (absorption per world unit, index of refraction), zero for an opaque material, so a positive
     // index says glass; 31 the glass's medium: (scatter colour, scattering per world unit), zero for none (KEEP IN SYNC
     // with sdfGlassContact and the medium in passes/sdf-glass.comp.hlsl); 22.x the material's own style mode (KEEP IN SYNC with
-    // sdfToonStyled in shade/sdf-toon.hlsli and sdfShadeBinding's suppression), zero to inherit the world's default,
+    // sdfStyleEnabled in shade/sdf-style.hlsli and sdfShadeBinding's suppression), zero to inherit the world's default,
     // 1 for a styled material and -1 for one kept unstyled; 22.y the emissive adaptation (KEEP IN SYNC with
     // sdfMaterialEmissiveAdaptation in shade/sdf-material.hlsli); 23 and 24 are free. Row 25.w carries glass shadow
     // extinction per world unit.
@@ -455,10 +455,10 @@ public sealed class SdfAppearance {
                 tableCursor += PaintSideVectors(paint: paint);
                 paintCursor += PaintVectorsPerEntry;
             }
-            if ((m.Toon is not null) || (m.EmissiveAdaptation != 0f)) {
-                var toonMode = ((m.Toon is { } toon) ? (toon.Enabled ? 1f : -1f) : 0f);
+            if ((m.Styled is not null) || (m.EmissiveAdaptation != 0f)) {
+                var styleMode = ((m.Styled is { } styled) ? (styled.Enabled ? 1f : -1f) : 0f);
 
-                Row(words: section, row: 22, value: new Vector4(toonMode, m.EmissiveAdaptation, 0f, 0f));
+                Row(words: section, row: 22, value: new Vector4(styleMode, m.EmissiveAdaptation, 0f, 0f));
             }
             if (m.Flow is { } flow) {
                 var revealed = (flow.Surface ?? default);

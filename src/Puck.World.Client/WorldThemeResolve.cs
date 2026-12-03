@@ -1,3 +1,4 @@
+using Puck.Maths;
 using Puck.Overlays;
 
 namespace Puck.World.Client;
@@ -257,7 +258,10 @@ public sealed class WorldThemeResolve {
                 Toast: new OverlayThemeValues.ToastStyle(
                     IconSize: styles.Toast.IconSize,
                     MinHeight: styles.Toast.MinHeight,
-                    RailWidth: styles.Toast.RailWidth
+                    RailWidth: styles.Toast.RailWidth,
+                    HoldTicks: FixedTickConversion.DurationEngineTicks(seconds: styles.Toast.HoldMs / 1000m),
+                    OkLabel: styles.Toast.OkLabel,
+                    ErrorLabel: styles.Toast.ErrorLabel
                 ),
                 Wheel: new OverlayThemeValues.WheelStyle(
                     ActiveRingAlpha: styles.Wheel.ActiveRingAlpha,
