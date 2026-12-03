@@ -48,6 +48,25 @@ public class FormatterTests {
             NotPrinted: [],
             Printed: ["local ownBefore = turn == 0 ? a : b"]
         ),
+        // A call on the line after a declaration is the next statement (a template call), never the declaration's
+        // modifier, so the print keeps it on its own line.
+        ["a template call after a declaration keeps its own line"] = new(
+            Input: "state {\n  world {\n    slot a = 0\n    rows(name: \"x\")\n    slot b = 0 bounds(0..10)\n    rows(name: \"z\")\n  }\n}\n",
+            NotPrinted: ["0 rows(", ") rows("],
+            Printed: ["slot a = 0\n    rows(name: \"x\")", "slot b = 0 bounds(0..10)\n    rows(name: \"z\")"]
+        ),
+        // A lambda's arrow is one token: a long body breaks after its own operators, never between '-' and '>'.
+        ["a lambda's arrow never splits"] = new(
+            Input: "rule \"r\" {\n  when any(hand, cardValueWithAVeryLongName -> cardValueWithAVeryLongName + someOtherOperandWithALongName + yetAnotherOperandWithALongName + oneMore)\n}\n",
+            NotPrinted: ["-\n", "- >"],
+            Printed: ["cardValueWithAVeryLongName -> cardValueWithAVeryLongName +\n"]
+        ),
+        // A long let chain prints one binding a line, as a document's does, and never breaks inside a binding that fits.
+        ["a let chain prints one binding a line"] = new(
+            Input: "rule \"r\" {\n  b = let first = a + 1 in let second = first * 2 in let third = second * 3 in let fourth = third + first in fourth + second + 1\n}\n",
+            NotPrinted: ["+\n"],
+            Printed: ["    let first = a + 1 in\n    let second = first * 2 in\n    let third = second * 3 in\n    let fourth = third + first in\n    fourth + second + 1\n"]
+        ),
     };
 
     public static TheoryData<string> PrintNames() => new(values: Prints.Keys);
@@ -67,6 +86,32 @@ public class FormatterTests {
             actual: PuckFormat.Format(source: formatted),
             expected: formatted
         );
+    }
+    // Format refuses output whose tree is not the source's (PUCK141), and that comparison sees meaning, never layout:
+    // comments, line breaks and the parentheses around a whole operand are layout, while a call that moves from its
+    // own line onto a declaration's (becoming a modifier) changes the document.
+    [Fact]
+    public void SameDocumentTellsLayoutFromMeaning() {
+        static Puck.Transpiler.Ast.DocumentNode Parse(string source) =>
+            Puck.Transpiler.Parsing.PuckParser.ParseDocumentWithDiagnostics(source: source, vocabulary: Lowering.WorldDocumentVocabulary.Instance).Value!;
+
+        Assert.True(condition: Puck.Transpiler.Formatting.PuckPrinter.SameDocument(
+            left: Parse(source: "rule \"r\" {\n  // why\n  b = a + 1\n}\n"),
+            right: Parse(source: "rule \"r\" {\n  b = (\n    a +\n      1\n  )\n}\n")
+        ));
+        // A gate's comparison operand printed in parentheses is the same operand.
+        Assert.True(condition: Puck.Transpiler.Formatting.PuckPrinter.SameDocument(
+            left: Parse(source: "rule \"r\" {\n  when not (1 / a > 0)\n  b = 1\n}\n"),
+            right: Parse(source: "rule \"r\" {\n  when not (1 / a) > 0\n  b = 1\n}\n")
+        ));
+        Assert.False(condition: Puck.Transpiler.Formatting.PuckPrinter.SameDocument(
+            left: Parse(source: "state {\n  world {\n    slot a = 0\n    rows(name: \"x\")\n  }\n}\n"),
+            right: Parse(source: "state {\n  world {\n    slot a = 0 rows(name: \"x\")\n  }\n}\n")
+        ));
+        Assert.False(condition: Puck.Transpiler.Formatting.PuckPrinter.SameDocument(
+            left: Parse(source: "rule \"r\" {\n  b = a - 1\n}\n"),
+            right: Parse(source: "rule \"r\" {\n  b = a + 1\n}\n")
+        ));
     }
     // The decompiler's one-time-import header must still be readable as a header after formatting, not folded into
     // whatever follows it.

@@ -91,6 +91,35 @@ public sealed class ConstantFoldingLawTests {
             program[3].Constant
         );
     }
+    [InlineData("$tick << 0", CellKind.Int)]
+    [InlineData("$tick >> 0", CellKind.Int)]
+    [InlineData("$tick / 1", CellKind.Int)]
+    [InlineData("$tick * 1", CellKind.Int)]
+    [InlineData("1 * $tick", CellKind.Int)]
+    [InlineData("$tick + 0", CellKind.Int)]
+    [InlineData("0 + $tick", CellKind.Int)]
+    [InlineData("$tick - 0", CellKind.Int)]
+    [InlineData("0 | $tick", CellKind.Int)]
+    [InlineData("$tick ^ 0", CellKind.Int)]
+    [InlineData("($tick + 0) * (2 - 1)", CellKind.Int)]
+    [InlineData("$tick / 1", CellKind.Fixed)]
+    [InlineData("$tick * 1.0", CellKind.Fixed)]
+    [Theory]
+    public void AnOperationByItsIdentityIsItsLiveOperand(string text, CellKind kind) {
+        var program = Compile(kind: kind, text: text);
+
+        // A Fixed destination may widen the Int read after it; no constant and no operator by one remains.
+        Assert.IsType<Rules.TickOperand>(@object: program[0].Operand);
+        Assert.DoesNotContain(collection: program, filter: static token => ((token.Operation == ExpressionOp.Constant) || (Rules.RuleExpressions.Arity(token: in token) == 2)));
+    }
+    [InlineData("0 - $tick")]
+    [InlineData("1 / $tick")]
+    [InlineData("0 << $tick")]
+    [InlineData("$tick * 0")]
+    [Theory]
+    public void AnOperationThatIsNotAnIdentityKeepsItsOperator(string text) {
+        Assert.True(condition: (Compile(text).Length > 1));
+    }
     [InlineData("replicationMask(8)", 0x0101010101010101L)]
     [InlineData("repeatBits(128, 8)", unchecked((long)0x8080808080808080UL))]
     [InlineData("byteSwap(0x5000)", 22517998136852480L)]

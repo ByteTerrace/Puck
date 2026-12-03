@@ -88,7 +88,7 @@ keys (`$"…" = v`, `[expr] = v`, its `KeyExpression`), and `let`/`for`/`if` pro
 settles a computed name.
 
 A schema-agnostic grammar shape (`Ast/StateDeclarationNodes.cs`, `Parsing/PuckParser.StateDeclarations.cs`): a name,
-an optional `: Enum` (the node's `Enum`; a cell-kind word there is PUCK107, since the kind is inferred), an optional
+an optional `: Type` (a cell-kind word is the node's `Kind`, kept over inference; any other word is its `Enum`), an optional
 bare-identifier reference (`pile`'s `of tokenRow`), zero or more
 `name(args)` modifier calls, and an optional `{ }` body of `key = value` cell entries (`table`/`grid`) or bare
 `token` entries (`pile`). The core parses the shape only; which kind names, modifier names, and locations are legal
@@ -122,20 +122,15 @@ What the import brings in is the named file's to say, never the spelling's
 A library imports only libraries: a document imported from a library would
 compose into nothing, so the import walk refuses it by name (PUCK017).
 
-A template expands rules, rows and whole sections, but an `enum` it emits does
-not bind its members as constants: the emitter indexes enum declarations from
-the source's own statements before templates expand
-(`WorldDocumentEmitter.IndexTypesAndDerivedState`), so a template body reading
-`MoveKind.Castle` folds only when the expanding source declares that enum itself
-(`worlds/games/chess.puck`'s header shows the pattern). An `enum` block inside a
-template body is not carried into the document at all, so a row naming it is
-refused (PUCK119); a template declares its enum as a `state { enums [ { name:
-"…", members ["…"] } ] }` row instead (`chaseCamera` in
-`worlds/standard/camera.puck`). Two blocks of one
-section in one source (a template's `views { }` beside another) do not merge
-deeply: a later block's member replaces the same member of an earlier one (a
-second `seatControl` drops the first's `boom`), so a template carries the whole
-member it writes.
+A template expands rules, rows and whole sections, and an `enum` it declares
+(in its body, its `state { }` or a `world { }` block it is called in) reaches
+`state.enums` and binds its members as constants for the expansion: each
+invocation indexes its body's types (`WorldDocumentEmitter.InitializeInvocation`,
+`EnsureEnumRegistered`), so a member of the enum folds in a row's value, a table
+cell or key, a choice, a rule's gate, effect or local, a `for` range and a
+view's value alike (`chaseCamera`'s clearance enum in
+`worlds/standard/camera.puck`). Two blocks of one section compose as the skill's
+"a section written twice composes" says.
 
 Each `let`'s unit conversion is checked separately per destination field.
 Duplicate declarations, missing/duplicate template arguments, unknown

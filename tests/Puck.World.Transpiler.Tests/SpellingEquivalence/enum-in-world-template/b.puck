@@ -1,0 +1,13 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  enum Mood {
+    Calm
+    Wild
+  }
+
+  world {
+    slot mood: Mood = 1
+  }
+}

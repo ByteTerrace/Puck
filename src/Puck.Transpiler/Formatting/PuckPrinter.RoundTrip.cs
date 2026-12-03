@@ -39,6 +39,7 @@ public static partial class PuckPrinter {
             mapped = (mapped switch {
                 LiteralExpressionNode { RawText: not null } literal => (literal with { RawText = null }),
                 OperandExpressionNode { Syntax: { } syntax } operand => (operand with {
+                    Syntax = Syntax.Ungrouped(node: syntax),
                     Text = Syntax.PrintSyntax(atom: index => PrintExpression(expression: operand.Atoms[index].Value), syntax: Syntax.Ungrouped(node: syntax)),
                 }),
                 _ => mapped,

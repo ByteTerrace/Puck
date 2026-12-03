@@ -75,9 +75,10 @@ A document's `schema:` field selects its vocabulary, never the filename.
 - **A template body's block, rule or row-declaration name is a parameter
   reference only when bare.** `shape Box base { }` takes the value bound to `base`;
   `shape Box "base" { }` is the literal name, whatever the template's parameters
-  are called. Only a statement directly in the template body is renamed
-  (`DocumentLowering.Rename`); a `table`/`slot`/`pile`/`grid` renames only to a
-  text binding.
+  are called. A statement is renamed at any depth of the body (`prototypes {
+  prototype id { } }` as directly), by a parameter or one of the body's own lets,
+  unless a loop or `let` between them binds the name (`DocumentLowering.Rename`);
+  every rename is to a text binding.
 - **A row declaration's name may be computed, and its body may loop.**
   `table`/`slot`/`pile`/`grid` take an interpolated name (`pile $"down{z}Of"[n] of
   cards capacity(z - 1)` in a `for`), a family bracket takes `as i` binding each
@@ -380,6 +381,10 @@ puck references puck <file> <name>    # declaration and uses, including importer
   rows of several elements keep the author's lines; the language server and `puck
   decompile` print through the same printer. Formatting is a fixed point and
   never moves a compiled document; reformat sources after a printer change.
+  `PuckPrinter.Format` reparses any print that differs from its source and
+  refuses it with PUCK141 (a printer defect) unless the tree is the source's
+  (`PuckPrinter.SameDocument`: trivia, literal digits and an operand's outer
+  parentheses aside), so a print that would change the parse is never written.
 - `puck lsp` serves completion, hover, go-to-definition, code actions, symbols,
   formatting and diagnostics (grouping findings by the file that authored them
   with the use site as related information).
