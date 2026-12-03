@@ -871,10 +871,27 @@ read again is refilled and republished whole.
   that resolves a scene (`RefreshScene`), as a faulted worker or meter fails
   `Stage`.
 - A record is `SdfMeshIrradianceProbe.ProbeWords` words: the key, sky shares,
-  radiance cube, light bits, origin and sky-light cube before
+  radiance cube, origin and sky-light cube before
   `SdfMeshIrradianceProbe.DepthWord`, then the packed first-hit surface words and
   packed normal-gradient words; `world.budget` and `world.probe` print the
-  table's bytes per tier. The GPU runtime releases its trace payload once the batch is relit.
+  table's bytes per tier. A probe's traced-light list is no part of its record:
+  the feedback table holds every slot's list in a plane after the records
+  (`SdfMeshIrradianceProbe.ListPlaneWord`, `TableWords`), which a batch's commit
+  scatters, `ReadRecords` copies back and the CPU's `Lights` keep. The readers
+  read occluded-light masks instead (`SdfMeshProbeLightMasks`, the World table
+  `sdfMeshIrradianceLights`): each level keys a sorted table of every light a
+  probe of its window can trace and a receiver it answers can be lit by
+  (`SdfMeshIrradiance.LightTablesOf`), with a reverse map from light index to
+  rank, and a slot's mask sets rank r's bit when the probe traced that light and
+  found it occluded; an unkeyed or untraced light reads visible. A mask is read
+  only under the map it was written with: a batch whose tables differ from the
+  keyed ones uploads the keyed words and rebuilds every slot's mask from the list
+  plane (`sdfProbeLightsKey`, `passes/sdf-probe-lights.hlsli`) in the commit's submission, before any later
+  reader. A grown mask buffer is bound only when the job that keyed it
+  completes; until then each commit writes its slots into the bound one too, and
+  no background job is taken between that bind and its upload
+  (`BindsBackgroundWork`), so a view never reads a mask keyed under another map
+  than the records it reads. The GPU runtime releases its trace payload once the batch is relit.
   Its retained `LightBlock` holds only visibility metadata and captured input identity;
   previous light remains in the GPU hit cache. The CPU reference keeps complete blocks.
   `world.budget` reports actual CPU key/block bytes, the bounded query limit and the added device history.

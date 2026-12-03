@@ -23,8 +23,13 @@ namespace Puck.World.Tests;
 /// floors, ceilings and walls blend the storey level's share with another stage's, including walls under the roof slab
 /// a coarse corner reaches across. Each receiver must answer from the same sixteen slots (the chosen and remainder stages' levels and cells), each
 /// slot's weight within <see cref="WeightTolerance"/> of the CPU's, with the same share and each stage measured or not
-/// alike, and the same visibility of the sun, which a view with no cascade reads from the probes: shaded under the hall's
-/// slabs, sunlit outside.</summary>
+/// alike.
+/// <para>THE LAW, for light visibility: the occluded-light masks the probe service keys from the probes' traced-light
+/// lists (<c>sdfProbeLightsKey</c>, <c>passes/sdf-probe-lights.hlsli</c>) and the views' reader of them
+/// (<c>sdfMeshLightVisibility</c>) answer what <see cref="SdfMeshIrradianceProbe.SeesLight"/> answers over the CPU gather:
+/// at each receiver, the weight of the measured slots whose list leaves the light visible, or whose level's table does
+/// not key it. Seeded lists over the hall's probes and tables of two mask units, one unit and none
+/// (<see cref="SdfMeshProbeLightTables"/>) cover ranks in each word, lights a table leaves out and lights past every map.</para></summary>
 [SupportedOSPlatform("windows10.0.15063")]
 [Trait("Category", "Gpu")]
 public sealed class SdfMeshIrradianceGatherDeviceLawTests {
@@ -46,7 +51,132 @@ public sealed class SdfMeshIrradianceGatherDeviceLawTests {
         Verify(services: device.Services, extension: ".dxil");
     }
 
+    [Fact]
+    public void VulkanReadsTheMasksAsTheCpuReadsTheLists() {
+        using var device = HeadlessVulkanDevice.Create(applicationName: nameof(SdfMeshIrradianceGatherDeviceLawTests));
+
+        VerifyMasks(services: device.Services, extension: ".spv");
+    }
+    [Fact]
+    public void DirectXReadsTheMasksAsTheCpuReadsTheLists() {
+        using var device = DirectXTestDevices.Hardware();
+
+        VerifyMasks(services: device.Services, extension: ".dxil");
+    }
+
     private readonly record struct Receiver(Vector3 Point, Vector3 Normal);
+
+    // The lights the mask law's lists name, indices below this.
+    private const int MaskLightCount = 200;
+    // The lights the mask law reads: ranks in both units of level zero's table, lights a table leaves out (multiples of
+    // seven at level zero), one past every table's map, and the lowest and highest listed indices.
+    private static readonly uint[] MaskLights = [0u, 5u, 7u, 31u, 32u, 64u, 127u, 128u, 129u, 150u, 160u, 199u, 250u];
+
+    private static void VerifyMasks(GpuDeviceServices services, string extension) {
+        using var volume = new SdfMeshIrradiance();
+        var (parameters, records) = Trace(volume: volume, frame: Hall());
+        var slots = (records.Length / SdfMeshIrradianceProbe.ProbeWords);
+        var counts = new int[SdfMeshIrradianceProbe.Levels];
+        var first = new int[SdfMeshIrradianceProbe.Levels];
+        var tables = new List<int>[SdfMeshIrradianceProbe.Levels];
+
+        // Level zero keys every light but the multiples of seven (two mask units), level one every third light below 150
+        // (one unit), level two none.
+        for (var level = 0; (level < counts.Length); level++) {
+            var keyed = level;
+
+            counts[level] = parameters.Window(level: level).Count;
+            first[level] = ((level == 0) ? 0 : (first[(level - 1)] + counts[(level - 1)]));
+            tables[level] = [.. Enumerable.Range(start: 0, count: MaskLightCount).Where(predicate: light => keyed switch {
+                0 => ((light % 7) != 0),
+                1 => ((light < 150) && ((light % 3) == 0)),
+                _ => false,
+            })];
+        }
+        Assert.Equal(expected: slots, actual: counts.Sum());
+
+        var keys = SdfMeshProbeLightTables.Of(counts: counts, tables: tables);
+        var words = new uint[SdfMeshIrradianceProbe.TableWords(slots: slots)];
+        var plane = SdfMeshIrradianceProbe.ListPlaneWord(slots: slots);
+        var masks = new uint[keys.TotalWords];
+
+        records.CopyTo(array: words, index: 0);
+        for (var slot = 0; (slot < slots); slot++) { ListOf(slot: slot).CopyTo(array: words, index: (plane + (slot * SdfMeshIrradianceProbe.LightWords))); }
+        keys.Words.CopyTo(array: masks, index: 0);
+        // Every mask word set before keying, so a word the conversion fails to clear reads occluded.
+        masks.AsSpan(start: keys.Words.Length).Fill(value: uint.MaxValue);
+
+        var receivers = Receivers();
+
+        using var table = Upload<uint>(services: services, data: words);
+        using var keyedWords = Upload<uint>(services: services, data: masks);
+        // The kernel writes the masks, which Direct3D 12 allows only in device-local memory: they are copied there first.
+        using var lights = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: keyedWords.SizeBytes, usage: GpuBufferUsage.Storage);
+        using (var commands = services.CommandPoolFactory.Create(name: default)) {
+            var command = commands.CommandBufferHandle;
+
+            services.Recorder.BeginCommandBuffer(commandBufferHandle: command);
+            services.Recorder.CopyBuffer(commandBufferHandle: command, destinationBufferHandle: lights.BufferHandle, sizeBytes: keyedWords.SizeBytes, sourceBufferHandle: keyedWords.BufferHandle);
+            services.Recorder.EndCommandBuffer(commandBufferHandle: command);
+            services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);
+        }
+        using var input = Upload<Vector4>(services: services, data: Points(receivers: receivers));
+        using var levels = Upload<uint>(services: services, data: PackedParameters(parameters: parameters));
+        using var asked = Upload<uint>(services: services, data: MaskLights);
+
+        _ = Dispatch(buffers: [(table, 4, false), (lights, 4, true)], extension: extension, groups: (uint)((slots + 63) / 64),
+            image: null, kernel: "sdf-mesh-light-keys.comp", services: services);
+
+        var results = Dispatch(buffers: [(table, 4, false), (input, 16, false), (levels, 16, false), (lights, 4, false), (asked, 4, false)],
+            extension: extension, groups: (uint)receivers.Length, image: (Binding: 3, Height: (uint)MaskLights.Length), kernel: "sdf-mesh-light-masks.comp", services: services);
+        var cells = new (int X, int Y, int Z)[SdfMeshIrradiance.GatherSlots];
+        var weights = new float[SdfMeshIrradiance.GatherSlots];
+        var occluded = 0;
+        var unkeyed = 0;
+
+        for (var index = 0; (index < receivers.Length); index++) {
+            var receiver = receivers[index];
+
+            Assert.True(condition: volume.TryGather(cells: cells, normal: receiver.Normal, point: receiver.Point, reports: default, selection: out var selection, weights: weights));
+            for (var row = 0; (row < MaskLights.Length); row++) {
+                var light = (int)MaskLights[row];
+                var expected = 0f;
+
+                for (var corner = 0; (corner < SdfMeshIrradiance.GatherSlots); corner++) {
+                    if ((weights[corner] <= 0f) || !((corner < 8) ? selection.Measured : selection.RemainderMeasured)) { continue; }
+
+                    var level = ((corner < 8) ? selection.Level : selection.RemainderLevel);
+                    var cell = cells[corner];
+                    var slot = (first[level] + SdfMeshIrradiance.SlotOf(dims: parameters.Window(level: level).Dims, x: cell.X, y: cell.Y, z: cell.Z));
+                    var listed = SdfMeshIrradianceProbe.SeesLight(probeLights: ListOf(slot: slot), lightIndex: light);
+                    var keyed = (tables[level].BinarySearch(item: light) >= 0);
+
+                    if (!listed) {
+                        if (keyed) { occluded++; } else { unkeyed++; }
+                    }
+                    if (listed || !keyed) { expected += weights[corner]; }
+                }
+
+                var gpu = results[((row * receivers.Length) + index)].X;
+
+                Assert.True(condition: (MathF.Abs(x: (gpu - expected)) <= (SdfMeshIrradiance.GatherSlots * WeightTolerance)),
+                    userMessage: $"receiver {index} at {receiver.Point} facing {receiver.Normal}: light {light} reads {gpu} on the GPU and {expected} on the CPU");
+            }
+        }
+        Assert.True(condition: (occluded > 0), userMessage: "no measured slot reads a keyed light occluded");
+        Assert.True(condition: (unkeyed > 0), userMessage: "no measured slot lists a light its table leaves out");
+    }
+    // A slot's traced-light list for the mask law, a function of the slot alone: up to sixteen distinct lights below
+    // MaskLightCount (thirteen apart, which no sixteen steps wrap onto), a third of them visible.
+    private static uint[] ListOf(int slot) {
+        var list = new uint[SdfMeshIrradianceProbe.LightWords];
+        var start = ((slot * 37) % MaskLightCount);
+
+        for (var entry = 0; (entry < (slot % (SdfMeshIrradianceProbe.LightWords + 1))); entry++) {
+            list[entry] = SdfMeshIrradianceProbe.PackLight(lightIndex: ((start + (entry * 13)) % MaskLightCount), visible: (((slot + entry) % 3) == 0));
+        }
+        return list;
+    }
 
     private static void Verify(GpuDeviceServices services, string extension) {
         using var volume = new SdfMeshIrradiance();
@@ -57,8 +187,6 @@ public sealed class SdfMeshIrradianceGatherDeviceLawTests {
         var weights = new float[SdfMeshIrradiance.GatherSlots];
         var levels = new int[SdfMeshIrradianceProbe.Levels];
         var blended = 0;
-        var shaded = 0;
-        var sunlit = 0;
 
         Assert.True(condition: parameters.Window(level: 0).Present && parameters.Middle.Present && parameters.Far.Present);
         for (var level = 1; (level < levels.Length); level++) { levels[level] = (levels[(level - 1)] + parameters.Window(level: (level - 1)).Count); }
@@ -87,15 +215,8 @@ public sealed class SdfMeshIrradianceGatherDeviceLawTests {
             Assert.True(condition: (MathF.Abs(x: (flags.X - selection.Share)) <= WeightTolerance), userMessage: $"{label}: share {flags.X} on the GPU");
             Assert.True(condition: ((flags.Y == 1f) == selection.Measured), userMessage: $"{label}: measured differs");
             Assert.True(condition: ((flags.Z == 1f) == selection.RemainderMeasured), userMessage: $"{label}: remainder measured differs");
-
-            var sun = volume.LightVisibility(lightIndex: 0, normal: receiver.Normal, point: receiver.Point);
-
-            Assert.True(condition: (MathF.Abs(x: (flags.W - sun)) <= WeightTolerance), userMessage: $"{label}: the sun's visibility is {flags.W} on the GPU and {sun} on the CPU");
-            if (sun <= 0f) { shaded++; }
-            if (sun >= 0.99f) { sunlit++; }
         }
         Assert.True(condition: (blended > 0), userMessage: "no receiver blends two stages");
-        Assert.True(condition: ((shaded > 0) && (sunlit > 0)), userMessage: $"the sun reads shaded at {shaded} receivers and sunlit at {sunlit}");
     }
     // Receivers over the hall's surfaces, an exhibit, the end wall just past the finest window, and floors past each window.
     private static Receiver[] Receivers() {
@@ -239,6 +360,19 @@ public sealed class SdfMeshIrradianceGatherDeviceLawTests {
         return (parameters, words);
     }
     private static Vector4[] Run(GpuDeviceServices services, string extension, SdfMeshIrradianceParameters parameters, Receiver[] receivers, uint[] words) {
+        var packed = PackedParameters(parameters: parameters);
+        var points = Points(receivers: receivers);
+
+        using var table = Upload<uint>(services: services, data: words);
+        using var input = Upload<Vector4>(services: services, data: points);
+        using var levels = Upload<uint>(services: services, data: packed);
+
+        return Dispatch(buffers: [(table, 4, false), (input, 16, false), (levels, 16, false)], extension: extension,
+            groups: (uint)receivers.Length, image: (Binding: 3, Height: Rows), kernel: Kernel, services: services);
+    }
+    // The pass-block parameters the gather reads, as SdfFrameBlock packs them: a header row, each level's window, then each
+    // level's spacing.
+    private static uint[] PackedParameters(SdfMeshIrradianceParameters parameters) {
         var block = new byte[SdfFrameBlock.SizeBytes];
 
         SdfFrameBlock.WriteMeshIrradiance(block: block, volume: in parameters);
@@ -249,60 +383,81 @@ public sealed class SdfMeshIrradianceGatherDeviceLawTests {
 
         MemoryMarshal.Cast<byte, uint>(span: block.AsSpan(length: (16 * SdfMeshIrradianceProbe.Levels), start: levelsOffset)).CopyTo(destination: packed.AsSpan(start: 4));
         MemoryMarshal.Cast<byte, uint>(span: block.AsSpan(length: (16 * SdfMeshIrradianceProbe.Levels), start: spacingsOffset)).CopyTo(destination: packed.AsSpan(start: (4 * (1 + SdfMeshIrradianceProbe.Levels))));
-
+        return packed;
+    }
+    // Each receiver's point, then its normal.
+    private static Vector4[] Points(Receiver[] receivers) {
         var points = new Vector4[(2 * receivers.Length)];
 
         for (var index = 0; (index < receivers.Length); index++) {
             points[(2 * index)] = new Vector4(value: receivers[index].Point, w: 0f);
             points[((2 * index) + 1)] = new Vector4(value: receivers[index].Normal, w: 0f);
         }
+        return points;
+    }
+    private static IGpuStorageBuffer Upload<T>(GpuDeviceServices services, ReadOnlySpan<T> data) where T : unmanaged {
+        var buffer = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: (ulong)(data.Length * Marshal.SizeOf<T>()), usage: GpuBufferUsage.Storage);
 
-        var width = ((uint)receivers.Length);
-        var description = new GpuComputePipelineDescription(Bindings: [], Name: Kernel, PushConstantBinding: null,
-            Layout: new GpuPipelineLayoutDescription(groups: [new GpuGroupLayoutDescription(ordinal: 3, bindings: [
-                new GpuGroupBinding(binding: 0, kind: GpuBindingKind.ReadOnlyBuffer),
-                new GpuGroupBinding(binding: 1, kind: GpuBindingKind.ReadOnlyBuffer),
-                new GpuGroupBinding(binding: 2, kind: GpuBindingKind.ReadOnlyBuffer),
-                new GpuGroupBinding(binding: 3, kind: GpuBindingKind.StorageImage),
-            ])], pushesIndex: false, stages: GpuShaderStage.Compute));
+        buffer.Write<T>(data: data);
+        return buffer;
+    }
+    // Dispatches a law kernel's `groups` groups and waits for it: its group 3 binds `buffers` in order, read-only or
+    // read-write, at every binding but the results image's, which `image` names with its height (its width is `groups`).
+    // Returns the image's texels, or none without an image.
+    private static Vector4[] Dispatch(GpuDeviceServices services, string kernel, string extension, uint groups,
+        (IGpuBuffer Buffer, uint Stride, bool Writes)[] buffers, (uint Binding, uint Height)? image) {
+        var bindings = new List<GpuGroupBinding>();
+        var at = 0u;
+
+        foreach (var (_, _, writes) in buffers) {
+            if (at == image?.Binding) { bindings.Add(item: new GpuGroupBinding(binding: at++, kind: GpuBindingKind.StorageImage)); }
+            bindings.Add(item: new GpuGroupBinding(binding: at++, kind: (writes ? GpuBindingKind.ReadWriteBuffer : GpuBindingKind.ReadOnlyBuffer)));
+        }
+        if (at == image?.Binding) { bindings.Add(item: new GpuGroupBinding(binding: at, kind: GpuBindingKind.StorageImage)); }
+
+        var description = new GpuComputePipelineDescription(Bindings: [], Name: kernel, PushConstantBinding: null,
+            Layout: new GpuPipelineLayoutDescription(groups: [new GpuGroupLayoutDescription(ordinal: 3, bindings: [.. bindings])], pushesIndex: false, stages: GpuShaderStage.Compute));
         using var module = services.ShaderModuleFactory.Create(stage: GpuShaderStage.Compute,
-            bytecode: File.ReadAllBytes(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Assets", path3: "Shaders", path4: (Kernel + extension))));
+            bytecode: File.ReadAllBytes(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Assets", path3: "Shaders", path4: (kernel + extension))));
         using var pipeline = services.PipelineFactory.Create(computeShaderModule: module, description: description, name: default);
-        using var table = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: (((ulong)words.Length) * 4UL), usage: GpuBufferUsage.Storage);
-        using var input = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: (((ulong)points.Length) * 16UL), usage: GpuBufferUsage.Storage);
-        using var levels = services.BufferFactory.CreateHostVisible(name: default, sizeBytes: (((ulong)packed.Length) * 4UL), usage: GpuBufferUsage.Storage);
-        using var output = services.ImageFactory.Create(format: GpuPixelFormat.R32G32B32A32Float, height: Rows, name: default,
-            usage: GpuImageUsage.Storage, width: width);
+        using var output = ((image is { } results) ? services.ImageFactory.Create(format: GpuPixelFormat.R32G32B32A32Float, height: results.Height, name: default,
+            usage: GpuImageUsage.Storage, width: groups) : null);
         using var readback = services.SurfaceTransferFactory.CreateReadback();
         using var commands = services.CommandPoolFactory.Create(name: default);
         var pool = services.Bindings.CreatePool(name: default, sizes: GpuDescriptorPoolSizes.ForGroups(groups: description.Layout!.Groups));
 
         try {
-            table.Write<uint>(data: words);
-            input.Write<Vector4>(data: points);
-            levels.Write<uint>(data: packed);
             var set = services.Bindings.AllocateSet(descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[3], name: default, poolHandle: pool);
 
-            services.Bindings.WriteBuffer(binding: 0, bufferHandle: table.BufferHandle, bufferSize: table.SizeBytes,
-                descriptorSetHandle: set, elementStride: 4, kind: GpuBindingKind.ReadOnlyBuffer);
-            services.Bindings.WriteBuffer(binding: 1, bufferHandle: input.BufferHandle, bufferSize: input.SizeBytes,
-                descriptorSetHandle: set, elementStride: 16, kind: GpuBindingKind.ReadOnlyBuffer);
-            services.Bindings.WriteBuffer(binding: 2, bufferHandle: levels.BufferHandle, bufferSize: levels.SizeBytes,
-                descriptorSetHandle: set, elementStride: 16, kind: GpuBindingKind.ReadOnlyBuffer);
-            services.Bindings.WriteStorageImage(arrayElement: 0, binding: 3, descriptorSetHandle: set, imageViewHandle: output.ImageViewHandle);
+            foreach (var binding in bindings) {
+                if (binding.Kind == GpuBindingKind.StorageImage) {
+                    services.Bindings.WriteStorageImage(arrayElement: 0, binding: binding.Binding, descriptorSetHandle: set, imageViewHandle: output!.ImageViewHandle);
+                    continue;
+                }
+
+                var (buffer, stride, _) = buffers[(int)(binding.Binding - (((image is { } named) && (binding.Binding > named.Binding)) ? 1u : 0u))];
+
+                services.Bindings.WriteBuffer(binding: binding.Binding, bufferHandle: buffer.BufferHandle, bufferSize: buffer.SizeBytes,
+                    descriptorSetHandle: set, elementStride: stride, kind: binding.Kind);
+            }
+
             var recorder = services.Recorder;
             var command = commands.CommandBufferHandle;
 
             recorder.BeginCommandBuffer(commandBufferHandle: command);
-            recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: output.ImageHandle,
-                sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, oldLayout: GpuImageLayout.Undefined,
-                destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader, newLayout: GpuImageLayout.General);
+            if (output is not null) {
+                recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: output.ImageHandle,
+                    sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, oldLayout: GpuImageLayout.Undefined,
+                    destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader, newLayout: GpuImageLayout.General);
+            }
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: 3, pipelineLayoutHandle: pipeline.LayoutHandle);
-            recorder.Dispatch(commandBufferHandle: command, groupCountX: width, groupCountY: 1, groupCountZ: 1);
+            recorder.Dispatch(commandBufferHandle: command, groupCountX: groups, groupCountY: 1, groupCountZ: 1);
             recorder.EndCommandBuffer(commandBufferHandle: command);
             services.QueueSubmitter.SubmitAndWait(commandBufferHandles: [command]);
-            var result = readback.Read(format: GpuPixelFormat.R32G32B32A32Float, height: Rows, width: width,
+            if (output is null) { return []; }
+
+            var result = readback.Read(format: GpuPixelFormat.R32G32B32A32Float, height: image!.Value.Height, width: groups,
                 sourceImageHandle: output.ImageHandle, sourceLayout: GpuImageLayout.General);
 
             return MemoryMarshal.Cast<byte, Vector4>(span: result.Span).ToArray();

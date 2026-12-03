@@ -35,7 +35,7 @@ public sealed partial class SdfMeshIrradiance {
         for (at = 0; (at < count); at++) {
             var layout = Layout.Of(bounces: frame.IndirectBounces, levels: rungs[at].Levels, reach: 1f, tier: rungs[at].Tier);
 
-            layouts[at] = (Table: (((long)layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords) * sizeof(uint)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + shared));
+            layouts[at] = (Table: (long)SdfMeshProbeGpuWork.FeedbackBytes(volumeWords: (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + shared));
         }
         return rungs[hold.Reserve(layouts: layouts, traceBytes: (m_traceEstimate.Update(draws: frame.DrawRows) * sizeof(uint)))];
     }

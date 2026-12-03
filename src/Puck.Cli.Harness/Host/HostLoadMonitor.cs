@@ -158,6 +158,10 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// <summary>The commit, in gigabytes, a replica of a <c>puck test</c> batch is expected to reach (a reproduce run read
     /// about 8 GB).</summary>
     public const double ReproduceReplicaPeakGb = 9;
+    /// <summary>The commit, in gigabytes, an offline mesh bake or audit of a whole world is expected to reach (a CPU audit of
+    /// a gallery root grew to about 8 GB resident on a 15 GB machine). Holds are not observed into a window, so this
+    /// figure, held to the machine, is what such a verb is judged by.</summary>
+    public const double OfflineBakePeakGb = 10;
     /// <summary>The commit, in gigabytes, an ordinary step (a build, a verb that boots no World) is expected to reach.</summary>
     public const double StepPeakGb = 2;
 
@@ -180,6 +184,7 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
             { Kind: HostStartKind.HeadlessWorld } => HeadlessWorldPeakGb,
             { Kind: HostStartKind.HeavySuite } => HeavySuitePeakGb,
             { Kind: HostStartKind.ReproduceReplica } => ReproduceReplicaPeakGb,
+            { Kind: HostStartKind.OfflineBake } => OfflineBakePeakGb,
             _ => StepPeakGb,
         };
 

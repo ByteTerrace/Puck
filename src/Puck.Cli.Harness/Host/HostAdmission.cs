@@ -48,6 +48,7 @@ public static class HostAdmission {
             HostStartKind.HeadlessWorld => "headless World",
             HostStartKind.HeavySuite => "heavy suite",
             HostStartKind.ReproduceReplica => "test-batch replica",
+            HostStartKind.OfflineBake => "offline bake",
             _ => "step",
         };
     }
@@ -175,7 +176,15 @@ public static class HostAdmission {
 
             if (!held && demand.Covered) {
                 if (demand.Held is { } reservation) { reserved?.Invoke(obj: reservation); }
-                if (peak.Kind != HostStartKind.Step && double.IsFinite(demand.HeadroomGb)) { error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"gate: admitted {step}: commit headroom {demand.HeadroomGb:0.0}GB covers {demand.NeedGb:0.0}GB ({demand.OwnGb:0.0}GB expected peak plus {demand.GrowthGb:0.0}GB growth in {demand.Growing} start(s)){(demand.Measured ? string.Empty : $"; this machine has not measured a {KindName(profile: peak)}, so this start teaches it")}.")); }
+                if (peak.Kind != HostStartKind.Step) {
+                    // A platform that enforces no commit limit (Linux without strict overcommit) is judged by free memory alone.
+                    var covered = (double.IsFinite(demand.HeadroomGb)
+                        ? string.Create(CultureInfo.InvariantCulture, $"commit headroom {demand.HeadroomGb:0.0}GB covers {demand.NeedGb:0.0}GB ({demand.OwnGb:0.0}GB expected peak plus {demand.GrowthGb:0.0}GB growth in {demand.Growing} start(s))")
+                        : string.Create(CultureInfo.InvariantCulture, $"free memory {demand.FreeRamGb:0.0}GB covers {demand.ResidentNeedGb:0.0}GB ({demand.ResidentOwnGb:0.0}GB expected private working set plus {demand.ResidentGrowthGb:0.0}GB growth in {demand.Growing} start(s)), and no commit limit is enforced"));
+
+                    // An offline bake runs under a lease hold, which no window observes, so it never teaches its profile.
+                    error.WriteLine(value: $"gate: admitted {step}: {covered}{((demand.Measured || (peak.Kind == HostStartKind.OfflineBake)) ? string.Empty : $"; this machine has not measured a {KindName(profile: peak)}, so this start teaches it")}.");
+                }
                 if (reason is not null) { error.WriteLine(value: $"gate: capacity returned for {step}."); }
                 if (reading.CpuPercent >= (thresholds.CapacityCpuPercent ?? 100)) {
                     error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"gate: {step} runs under cpu={reading.CpuPercent:0}% (over {thresholds.CapacityCpuPercent}%; CPU load is advisory and only slows the step)."));

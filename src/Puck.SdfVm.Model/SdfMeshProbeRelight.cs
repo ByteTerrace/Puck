@@ -107,8 +107,11 @@ public static class SdfMeshProbeRelight {
     /// <summary>The first word of a relight output's six RGB radiance corrections, which six RGB sky-light corrections
     /// follow (<see cref="HistoryLimit"/>).</summary>
     public const int CorrectionWord = SkyOutputWord + 18;
+    /// <summary>The first word of a relight output's traced-light list, <see cref="SdfMeshIrradianceProbe.LightWords"/>
+    /// entries after the six RGB radiance and six RGB local values.</summary>
+    public const int LightsOutputWord = 36;
     /// <summary>The first word of a relight output's six RGB sky-light values.</summary>
-    public const int SkyOutputWord = 36 + SdfMeshIrradianceProbe.LightWords;
+    public const int SkyOutputWord = LightsOutputWord + SdfMeshIrradianceProbe.LightWords;
     /// <summary>Flags, allocation token, cache slot, the previous output, the geometric record, the selected light rows,
     /// then the kept-light mask (<see cref="KeptInputWord"/>).</summary>
     public const int InputWords = RevisionInputWord + 1;

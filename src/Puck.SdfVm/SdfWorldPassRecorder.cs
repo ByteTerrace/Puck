@@ -819,13 +819,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsFilter);
                     var cleared = Math.Min(val1: bins.SizeBytes, val2: (SdfWorldPackage.ShadeTileHeaderWords * (ulong)sizeof(uint)));
 
-                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
-                        sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                        destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-                    recorder.ClearStorageBuffer(commandBuffer, bins.BufferHandle, cleared);
-                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
-                        sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                        destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                    recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle, sizeBytes: cleared);
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     m_shadePlan!.Record(pipeline: pipeline, recording: in recording);
                     return;
@@ -842,26 +836,16 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 0u,
-                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                    recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: recording.FrameWidth.CeilingDivide(divisor: block),
-                        groupCountY: recording.FrameHeight.CeilingDivide(divisor: block), groupCountZ: 1);
-                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: colour.BufferHandle,
-                        sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                        destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 1u,
-                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                    recorder.Dispatch(commandBufferHandle: commandBuffer,
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u,
+                        groupCountX: recording.FrameWidth.CeilingDivide(divisor: block), groupCountY: recording.FrameHeight.CeilingDivide(divisor: block));
+                    recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: colour.BufferHandle);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u,
                         groupCountX: recording.Width.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
-                        groupCountY: recording.Height.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), groupCountZ: 1);
-                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle,
-                        sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                        destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 2u,
-                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                    recorder.Dispatch(commandBufferHandle: commandBuffer,
+                        groupCountY: recording.Height.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
+                    recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 2u,
                         groupCountX: recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
-                        groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels), groupCountZ: 1);
+                        groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
@@ -872,15 +856,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsBins);
                     var tiles = (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels) * recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 0u,
-                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                    recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: 1, groupCountY: 1, groupCountZ: 1);
-                    recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
-                        sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                        destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
-                    recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: 1u,
-                        pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                    recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: Math.Clamp(tiles.CeilingDivide(divisor: 64u), 1u, 65535u), groupCountY: 1, groupCountZ: 1);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u, groupCountX: 1u);
+                    recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u,
+                        groupCountX: Math.Clamp(tiles.CeilingDivide(divisor: 64u), 1u, 65535u));
                     return;
                 }
             default: {
@@ -908,13 +887,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         var depth = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionDepthWritten)].Buffer!;
                         var (first, end) = SdfWorldPackage.ReflectionDepthGathered(width: recording.Width, height: recording.Height);
 
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: depth.BufferHandle,
-                            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                            destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-                        recorder.ClearStorageBuffer(commandBuffer, depth.BufferHandle, ((end - first) * sizeof(uint)), (first * sizeof(uint)));
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: depth.BufferHandle,
-                            sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: depth.BufferHandle, sizeBytes: ((end - first) * sizeof(uint)), offsetBytes: (first * sizeof(uint)));
                     }
                     if (m_part is SdfWorldPackage.Parts.ViewsProbes or SdfWorldPackage.Parts.GlassProbes) {
                         // The pool's count of extra slots starts from zero before any group takes one; it follows the
@@ -922,13 +895,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsProbeRecordsWritten)].Buffer!;
                         var count = (((records.SizeBytes / sizeof(uint)) / SdfWorldPackage.ViewsProbeWords) * SdfWorldPackage.ViewsProbeRecordWords);
 
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle,
-                            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                            destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-                        recorder.ClearStorageBuffer(commandBuffer, records.BufferHandle, sizeof(uint), (count * sizeof(uint)));
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle,
-                            sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: (count * sizeof(uint)));
                     }
                     if (m_fieldBands is not null) {
                         // The band's evaluation count starts from zero, and the whole of the colours with it on the band
@@ -938,21 +905,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         var counterBytes = (ulong)(SdfWorldPackage.FieldCounterWords * sizeof(uint));
 
                         if (band.Tiles == 0) { return; }
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: colours.BufferHandle,
-                            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
-                            destinationAccessMask: GpuAccess.TransferWrite, destinationStageMask: GpuStage.Transfer);
-                        if (band.Clear) {
-                            recorder.ClearStorageBuffer(commandBuffer, colours.BufferHandle, colours.SizeBytes, 0UL);
-                        } else {
-                            recorder.ClearStorageBuffer(commandBuffer, colours.BufferHandle, counterBytes, (colours.SizeBytes - counterBytes));
-                        }
-                        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: colours.BufferHandle,
-                            sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+                        recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: colours.BufferHandle,
+                            sizeBytes: (band.Clear ? colours.SizeBytes : counterBytes), offsetBytes: (band.Clear ? 0UL : (colours.SizeBytes - counterBytes)));
                         BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                        recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: band.First,
-                            pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-                        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: band.Tiles, groupCountY: 1, groupCountZ: 1);
+                        recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: band.First, groupCountX: band.Tiles);
                         return;
                     }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
@@ -1258,7 +1214,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixels,
         SdfWorldPackage.Parts.ReflectionDepth => SdfWorldPackage.ReflectionDepth,
         SdfWorldPackage.Parts.ShadeTiles or SdfWorldPackage.Parts.ShadeBinned => SdfWorldPackage.ShadeTiles,
-        SdfWorldPackage.Parts.GlassSums => SdfWorldPackage.GlassSums,
+        SdfWorldPackage.Parts.GlassSumsResolved => SdfWorldPackage.GlassSums,
         _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         _ => null,
     };

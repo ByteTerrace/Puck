@@ -32,13 +32,15 @@ public static class MeshSceneCommand {
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build whose bake stored the meshes; absent uses this tool's own build." };
         var identityOption = new Option<string?>(name: "--identity") { Description = "The bake identity the meshes are stored under (32 hex digits), in place of --build." };
         var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend the World baked on: directx or vulkan." };
+        var waitOption = HeavyLease.WaitOption();
         var command = new Command(
             description: "Times the irradiance volume's CPU trace scene over a world's stored static meshes: a full build, a trace of probe rays, and the update for a change of one draw (new geometry, a move, the original back, a move again), with the geometries each update built and reused, the bytes each build allocated, and the GPU export's words and tree hash. Reads the store; never writes it.",
             name: "scene"
-        ) { worldOption, changeOption, cacheOption, buildOption, identityOption, backendOption };
+        ) { worldOption, changeOption, cacheOption, buildOption, identityOption, backendOption, waitOption };
 
         command.SetAction(action: parseResult => Run(
             backend: parseResult.GetValue(option: backendOption)!,
+            wait: parseResult.GetValue(option: waitOption),
             build: parseResult.GetValue(option: buildOption),
             cacheRoot: parseResult.GetValue(option: cacheOption),
             change: parseResult.GetValue(option: changeOption),
@@ -49,7 +51,7 @@ public static class MeshSceneCommand {
         return command;
     }
 
-    private static int Run(string world, string? change, string? cacheRoot, string? build, string? identityText, string backend) {
+    private static int Run(string world, string? change, string? cacheRoot, string? build, string? identityText, string backend, int wait) {
         if (!CliWorldDocuments.TryExtension(backend: backend, extension: out var extension, verb: Verb)) {
             return 2;
         }
@@ -66,6 +68,7 @@ public static class MeshSceneCommand {
         var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
         var groups = scene.Plan(farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render));
         var store = new SdfMeshStore(directory: meshes);
+        using var heavy = WorldAdmission.HoldHeavy(kind: MeshCommand.PeakOf(selected: groups), verb: Verb, waitSeconds: wait);
         var draws = new List<SdfMeshDraw>();
         var labels = new List<string>();
         var missing = 0;

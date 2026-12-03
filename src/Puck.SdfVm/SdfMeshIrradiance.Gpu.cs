@@ -420,7 +420,8 @@ public sealed partial class SdfMeshIrradiance {
         var service = (batch.Service = GpuTrace!);
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
             volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
-            geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer);
+            geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
+            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows));
         return true;
     }
     // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when the snapshot no longer stands
@@ -443,7 +444,7 @@ public sealed partial class SdfMeshIrradiance {
         // hold scheduling metadata and cannot retain either batch block.
         for (var i = 0; i < batch.Count; i++) {
             if (probes[i].Geometry == 0) { continue; }
-            words.Slice(i * SdfMeshProbeRelight.ResultWords + 36, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(i));
+            words.Slice(i * SdfMeshProbeRelight.ResultWords + SdfMeshProbeRelight.LightsOutputWord, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(i));
             probes[i] = probes[i] with { HitsBlock = 0,
                 Moved = words[i * SdfMeshProbeRelight.ResultWords + SdfMeshProbeRelight.MovedWord] != 0 };
         }
