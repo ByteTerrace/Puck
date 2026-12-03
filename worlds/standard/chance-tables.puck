@@ -168,7 +168,9 @@ template diceOddsTallyRules(prefix, maxTrials = 2400, lanes = 8) {
 }
 
 // State rows for a live bag/deck without-replacement odds table (`odds` over `deckGenerator` + live `bagOdds` over a
-// keyed bag row + seeded without-replacement 2-card draws).
+// keyed bag row + seeded without-replacement 2-card draws). The live bag declares the card values' range (1 to 10, as
+// `valueDeckGenerator` deals them): `bagOdds` prices a rebuild by the bag's value span, and a bag with no declared range
+// is priced at the engine's rebuild ceiling for every read.
 template bagDrawTableState(prefix, deckGenerator, targetDefault = 18) {
   row {
     name: $"{prefix}DeckExact"
@@ -194,6 +196,8 @@ template bagDrawTableState(prefix, deckGenerator, targetDefault = 18) {
   row {
     name: $"{prefix}LiveBag"
     kind: "Int"
+    min: 1
+    max: 10
     capacity: 8
     cells [
       { key: "a", value: 1 }

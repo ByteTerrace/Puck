@@ -47,6 +47,8 @@ public sealed partial class SdfWorldResidency {
         internal bool Started;
         internal bool Boot = boot;
         internal uint Need = request.Ready;
+        // The last ShadeUnitsNow walk that listed the unit.
+        internal long Walk;
 
         // Whether the published unit holds every kernel the program's uses need.
         internal bool Whole => ((Ready is { } ready) && ((ready.Ready & Need) == Need));
@@ -60,6 +62,8 @@ public sealed partial class SdfWorldResidency {
 
     // Each wanted program's unit, by program identity; the boot unit's programs share one entry.
     private readonly Dictionary<string, ShadeBuild> m_shadeBuilds = new(StringComparer.Ordinal);
+    private readonly List<ShadeBuild> m_shadeUnitsNow = [];
+    private long m_shadeUnitWalk;
     // Whether the residency planned its boot unit since its kernels last changed.
     private bool m_shadeBooted;
     private readonly ContentAddressedLruCache<string, SdfShadePipelines> m_shadeParked;
@@ -171,7 +175,7 @@ public sealed partial class SdfWorldResidency {
                 }
             }
             if (!m_shadeBooted && (fresh.Count > 1)) {
-                var need = fresh.Aggregate(0u, (bits, program) => (bits | needs(program.Identity)));
+                var need = NeedOf(programs: fresh, needs: needs);
                 var request = new SdfShadeKernels(fresh, m_kernels, ready: need);
                 var unit = TakeParked(request) ?? new ShadeBuild(request, boot: true);
 
@@ -181,7 +185,7 @@ public sealed partial class SdfWorldResidency {
             }
             m_shadeBooted |= (wanted.Length != 0);
         }
-        foreach (var entry in ShadeUnits().ToArray()) {
+        foreach (var entry in ShadeUnitsNow()) {
             if (!entry.Build.TryTake(result: out var ready, error: out var error)) { continue; }
             changed = true;
             if (error is DeviceLostException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error); }
@@ -201,7 +205,8 @@ public sealed partial class SdfWorldResidency {
                 var held = ready.Request.Programs.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
                 var needs = ShadeNeeds(frame: frame, bins: levers.Bins);
 
-                foreach (var program in entry.Request.Programs.Where(p => !held.Contains(p.Identity))) {
+                foreach (var program in entry.Request.Programs) {
+                    if (held.Contains(program.Identity)) { continue; }
                     if (m_shadeBuilds.TryGetValue(program.Identity, out var owner) && ReferenceEquals(owner, entry)) {
                         m_shadeBuilds[program.Identity] = new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity)));
                     }
@@ -214,7 +219,7 @@ public sealed partial class SdfWorldResidency {
         if (changed || (levers.Bins != m_shadeLevers.Bins)) {
             var needs = ShadeNeeds(frame: frame, bins: levers.Bins);
             foreach (var entry in ShadeUnits()) {
-                entry.Need = entry.Request.Programs.Aggregate(0u, (bits, program) => (bits | needs(program.Identity)));
+                entry.Need = NeedOf(programs: entry.Request.Programs, needs: needs);
                 if (!entry.Started) {
                     if (entry.Request.Ready != entry.Need) { entry.Request = new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Need); }
                     continue;
@@ -231,18 +236,20 @@ public sealed partial class SdfWorldResidency {
         // cores idle while the interpreter shades. Unused declarations, which only warm the cache, start once no active
         // program's build is queued or pending; demand is reconsidered meanwhile, so a declaration the camera turns to
         // joins the active set.
-        if (changed && ShadeUnits().Any(e => !e.Started)) {
-            var visible = m_tables!.VisibleShadePrograms(frame);
-            int Priority(ShadeBuild entry) => entry.Request.Programs.Any(p => visible.Contains(p.Identity)) ? 0 : entry.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity)) ? 1 : 2;
-            var queued = ShadeUnits().Where(e => !e.Started).OrderBy(Priority).ToArray();
-            var activeWaits = queued.Any(e => Priority(e) < 2) || ShadeUnits().Any(e => e.Build.IsPending && Priority(e) < 2);
-            foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
-                entry.Started = true;
-                StartShadeBuild(device, entry);
-                changed = true;
-            }
-        }
+        // The queueing's closures live in their own method: the compiler may allocate a method's closure environment at its
+        // entry, which would charge every frame, changed or not.
+        if (changed && ShadeUnits().Any(e => !e.Started)) { StartQueuedShadeBuilds(device: device, frame: frame); }
         return changed;
+    }
+    private void StartQueuedShadeBuilds(IGpuDeviceContext device, SdfFrame frame) {
+        var visible = m_tables!.VisibleShadePrograms(frame);
+        int Priority(ShadeBuild entry) => entry.Request.Programs.Any(p => visible.Contains(p.Identity)) ? 0 : entry.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity)) ? 1 : 2;
+        var queued = ShadeUnits().Where(e => !e.Started).OrderBy(Priority).ToArray();
+        var activeWaits = queued.Any(e => Priority(e) < 2) || ShadeUnits().Any(e => e.Build.IsPending && Priority(e) < 2);
+        foreach (var entry in queued.Where(e => (Priority(e) < 2) || !activeWaits)) {
+            entry.Started = true;
+            StartShadeBuild(device, entry);
+        }
     }
 
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
@@ -273,8 +280,27 @@ public sealed partial class SdfWorldResidency {
         return false;
     }
 
+    // The readiness bits a unit's programs' uses need together.
+    private static uint NeedOf(IReadOnlyList<SdfShadeProgram> programs, Func<string, uint> needs) {
+        var need = 0u;
+
+        foreach (var program in programs) { need |= needs(program.Identity); }
+        return need;
+    }
     // The residency's distinct units: the boot unit once, however many programs it holds.
     private IEnumerable<ShadeBuild> ShadeUnits() => m_shadeBuilds.Values.Distinct();
+    // The distinct units for the walk every frame makes, refilled in place so a steady frame allocates nothing; a unit
+    // stamped with the walk's number is already listed. Not reentrant: the list is the walk's until the next call.
+    private List<ShadeBuild> ShadeUnitsNow() {
+        m_shadeUnitWalk++;
+        m_shadeUnitsNow.Clear();
+        foreach (var entry in m_shadeBuilds.Values) {
+            if (entry.Walk == m_shadeUnitWalk) { continue; }
+            entry.Walk = m_shadeUnitWalk;
+            m_shadeUnitsNow.Add(item: entry);
+        }
+        return m_shadeUnitsNow;
+    }
     // The identities of the wanted programs a unit holds.
     private string[] OwnedBy(ShadeBuild entry) => [.. m_shadeBuilds.Where(pair => ReferenceEquals(pair.Value, entry)).Select(pair => pair.Key)];
     // A parked unit for a request, taken back when it holds every kernel the request specializes.

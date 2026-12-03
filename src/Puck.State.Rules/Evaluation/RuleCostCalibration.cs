@@ -97,16 +97,18 @@ public sealed record RuleCostCalibration(
     /// every binding of every line, are reported beside it.</summary>
     /// <param name="lines">The sheet's lines, priced in units.</param>
     /// <param name="writers">Per cell, the firings that can write it and their places (<see cref="RuleWorkBudget.CountWriters"/>).</param>
-    /// <param name="hostUnits">The units of the passes the host runs beside the rules.</param>
+    /// <param name="hostUnits">The units one tick of play spends in the passes the host runs beside the rules.</param>
+    /// <param name="worstHostUnits">The units those passes spend when all of their work falls in one tick, which the
+    /// worst case reads; <see langword="null"/> when that is <paramref name="hostUnits"/>.</param>
     /// <returns>The price.</returns>
-    public RuleTickPrice Price(IReadOnlyList<RuleWorkContributor> lines, IReadOnlyDictionary<(int RowOrdinal, CellKey Key), RuleCellWriters> writers, RuleWork hostUnits) {
+    public RuleTickPrice Price(IReadOnlyList<RuleWorkContributor> lines, IReadOnlyDictionary<(int RowOrdinal, CellKey Key), RuleCellWriters> writers, RuleWork hostUnits, RuleWork? worstHostUnits = null) {
         ArgumentNullException.ThrowIfNull(argument: lines);
         ArgumentNullException.ThrowIfNull(argument: writers);
 
         var timed = new RuleWorkContributor[lines.Count];
         var recurring = new RuleWorkContributor[lines.Count];
         var host = (hostUnits * Host);
-        var worst = host;
+        var worst = ((worstHostUnits ?? hostUnits) * Host);
         var dearest = RuleWork.Zero;
         var dearestName = string.Empty;
         var recurringChecks = host;

@@ -76,7 +76,7 @@ public sealed class FixedWorldFlockProfile {
         Range = FixedQ4816.FromDouble(value: source.Range);
         ArrivalDistance = FixedQ4816.FromDouble(value: source.ArrivalDistance);
         MinimumDot = FixedQ4816.Cos(angle: FixedQ4816.FromDegrees(degrees: source.HalfAngleDegrees));
-        PeriodEngineTicks = FixedTickConversion.DurationEngineTicks(seconds: ((decimal)source.UpdateSeconds));
+        PeriodEngineTicks = PeriodOf(source: source);
         Weights = new FixedFlockWeights(
             FixedQ4816.FromDouble(value: source.SeparationRadius),
             FixedQ4816.FromDouble(value: source.Separation),
@@ -87,6 +87,14 @@ public sealed class FixedWorldFlockProfile {
         );
     }
 
+    /// <summary>Returns an authored profile's sensing period on the engine's exact clock.</summary>
+    /// <param name="source">The authored profile.</param>
+    /// <returns>The period in engine ticks, zero for every step.</returns>
+    public static ulong PeriodOf(WorldFlockProfile source) {
+        ArgumentNullException.ThrowIfNull(argument: source);
+
+        return FixedTickConversion.DurationEngineTicks(seconds: ((decimal)source.UpdateSeconds));
+    }
     /// <summary>Gets the goal stopping radius.</summary>
     public FixedQ4816 ArrivalDistance { get; }
     /// <summary>Gets the sensing cone's minimum forward dot product.</summary>

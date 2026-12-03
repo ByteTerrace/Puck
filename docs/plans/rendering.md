@@ -294,18 +294,27 @@ shallow angle, so the air between them thins below the fine cell along a line.
 The heel housing sits in the clearance pocket off the pocket's axis
 (`bootJetClearance` and `heelHousing` in `legs-c.puck` share the nozzle's 14°
 turn but are placed apart in creation Z, which puts their axes 2.9 mm apart),
-so the 2 mm clearance closes to nothing round each end of the stadium. The
-light and core plates stand 1.5 mm and 5 mm proud of the bore's filleted floor.
-The contour draws each closing line as a row of teeth one fine cell apart, with
-flipped triangles and non-manifold edges, and the boots are the Moth's worst
-groups by far; the torso's worst cluster, where the spine lies against the
-torso's back, is the same case. A minimal unturned world reproduces it: a
-block cut by a stadium pocket, with a stadium housing unioned into it 2.9 mm
-off the pocket's axis, and, more mildly, a ball resting on a slab. Closing such
-a gap in the lattice, as `SdfSampledLattice.CloseSheets` closes a thin sheet,
-does not fix it: the closing line still contours as teeth, because the
-crossings beside it keep the field's planes, and a ball on a slab regresses to
-uncovered crossings and non-manifold edges. The step belongs in the contour.
+so the 2 mm clearance closes to nothing round each end of the stadium. A
+minimal world reproduces it: a block cut by a stadium pocket, with a stadium
+housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
+axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
+now keeps such a gap manifold and closes it where the lattice catches it on a
+face diagonal ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#contouring)),
+and places a cell's vertex between two walls that close in it (`Closes`).
+What remains of the case:
+- The closing line still turns triangles against the field, about half as
+  many as before. On the unturned wedge most of them lie where the finished
+  contour's weld (`SdfContour.Weld`) joins the two walls' vertices across air
+  thinner than its reach; welding nothing there leaves fewer flips but a worse
+  score. A rule that places a closing line's vertices on the line itself, as
+  a crease's are, is the step left.
+- The boots' worst cluster is now where the light and core plates stand 1.5
+  mm and 5 mm proud of the bore's filleted floor (`heelBore`, `heelCore`):
+  vertices off the surface, not the gap.
+- Closing in the lattice, as `SdfSampledLattice.CloseSheets` closes a thin
+  sheet, was measured and does not help: the closing line still contours as
+  teeth, because the crossings beside it keep the field's planes, and a ball
+  on a slab regresses to uncovered crossings and non-manifold edges.
 - *Whole-world stored-mesh audit check:* audit every stored mesh of the
   world at the tier each group was stored at on both backends (fixing the
   tier-0 audit gap the packet records). Count groups the audit cannot judge

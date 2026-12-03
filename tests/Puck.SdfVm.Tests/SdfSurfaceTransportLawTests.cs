@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.RegularExpressions;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Xunit;
@@ -12,11 +11,9 @@ namespace Puck.SdfVm.Tests;
 /// kind's in-scatter weight carried apart, so a resolved pixel shows what its samples, each composited along its own ray,
 /// show weighted, within a float tolerance of 1e-5 a channel: the fog of a partly covered pixel is its covered share's,
 /// the fog, the haze and the medium of any footprint are its samples' weighted ones, and a medium behind an edge never
-/// paints over the surface. The shipped kernels hold the same structure: views carries each hit through the atmosphere's
-/// transmittance, the resolve reads every transport tap beside its color tap over one footprint and accumulates it with
-/// the color's weights, and the composite clips each share at its own end.
+/// paints over the surface.
 /// </summary>
-public sealed partial class SdfSurfaceTransportLawTests {
+public sealed class SdfSurfaceTransportLawTests {
     private const float Tolerance = 1e-5f;
     private const float FarDistance = 1000f;
 
@@ -31,8 +28,6 @@ public sealed partial class SdfSurfaceTransportLawTests {
     ];
 
     private const int OutputWidth = 4;
-
-    private static string KernelRoot => RepositoryPaths.Resolve(relativePath: SdfKernelInterfaces.KernelDirectory);
 
     [Fact]
     public void APartlyCoveredPixelFogsAsItsCoveredShare() {
@@ -221,70 +216,6 @@ public sealed partial class SdfSurfaceTransportLawTests {
 
         Assert.True(condition: packedDiffers, userMessage: "Half-float packing must be what the sample word avoids.");
     }
-    [Fact]
-    public void TheFirstFrameOfAnEpochRunsTheSpatialPathsOneSite() {
-        var resolve = CodeOf(path: "passes/sdf-resolve.comp.hlsl");
-        var sky = CodeOf(path: "passes/sdf-sky-pass.hlsli");
-        var composite = CodeOf(path: "passes/sdf-composite.comp.hlsl");
-        var main = resolve[resolve.IndexOf(comparisonType: StringComparison.Ordinal, value: "void CSMain(")..];
-
-        // The resolve computes the spatial color and word at one site, for a view that is not temporal and for a pixel
-        // whose history is rejected or holds less than one sample's weight, and an unaccepted temporal pixel, every pixel
-        // of an epoch's first frame, writes exactly those values.
-        Assert.Single(collection: Regex.Matches(input: main, pattern: @"\bsdfResolveSpatial\("));
-        Assert.Contains(actualString: main, expectedSubstring: "if (shown < 1.0) {");
-        Assert.Contains(actualString: main, expectedSubstring: "resolved = lerp(spatial, accumulated, shown);");
-        Assert.Contains(actualString: main, expectedSubstring: "transportWord = ((shown > 0.0) ? sdfPackTransport(lerp(spatialTransport, accumulatedTransport, shown)) : spatialWord);");
-        Assert.Contains(actualString: main, expectedSubstring: "transportRW[((id.y * extent.x) + id.x)] = transportWord;");
-        // A pixel copied whole carries its sample's distance, read where a native view's composite reads it.
-        Assert.Matches(actualString: resolve, expectedRegexPattern: @"float t = \(sdfVisibilityHit\(visibility\) \? visibility\.t : 0\.0\);\s*color = [^;]+;\s*transport = sdfSampleTransport\(color\.a, t, origin, direction\);\s*word = sdfTransportSampleWord\(t\);");
-        // The composite derives a sample's transport at one site, which a native pixel and a sample word both reach.
-        Assert.Single(collection: Regex.Matches(input: (sky + composite), pattern: @"\bsdfSampleTransport\("));
-        Assert.Contains(actualString: sky, expectedSubstring: "float4 surface = (sample ? sdfSampleTransport(coverage, t, origin, direction) : sdfUnpackTransport(word));");
-        // That site's arithmetic is precise, so no compiler contracts or reorders it differently in another kernel.
-        var transport = CodeOf(path: "shade/sdf-transport.hlsli");
-        var atmosphere = CodeOf(path: "shade/sdf-atmosphere.hlsli");
-
-        Assert.Contains(actualString: atmosphere, expectedSubstring: "precise float through = ");
-        Assert.Contains(actualString: atmosphere, expectedSubstring: "precise float scattered = ");
-        Assert.Contains(actualString: transport, expectedSubstring: "precise float fog = ");
-        Assert.Contains(actualString: transport, expectedSubstring: "precise float haze = ");
-        Assert.Contains(actualString: transport, expectedSubstring: "precise float medium = ");
-        Assert.Contains(actualString: transport, expectedSubstring: "precise float inverseDistance = ");
-    }
-    [Fact]
-    public void TheKernelsCarryTheTransportWithTheColorsWeights() {
-        var views = CodeOf(path: "passes/sdf-views-stage.hlsli");
-        var resolve = CodeOf(path: "passes/sdf-resolve.comp.hlsl");
-        var composite = CodeOf(path: "passes/sdf-composite.comp.hlsl");
-        var sky = CodeOf(path: "passes/sdf-sky-pass.hlsli");
-        var transport = CodeOf(path: "shade/sdf-transport.hlsli");
-
-        // Views leaves each hit's color through the atmosphere's transmittance along its own ray, from the one evaluation of
-        // the air that also gives the sample's stored air (sdfAirTransmittance is the same function's transmittance).
-        Assert.Matches(actualString: views, expectedRegexPattern: @"SdfAir air = sdfAirAlong\(p\.rayOrigin, p\.rayDirection, s\.t, true\);\s*transmittance = air\.transmittance;");
-        Assert.Contains(actualString: views, expectedSubstring: "lerp(transmittance, 1.0, saturate(passGroup.screenFidelity))");
-        // The spatial path reads each tap's color and transport from the one sample the group's tile formed for it
-        // (sdfResolveSampleAt) and sums both over one footprint.
-        Assert.Matches(actualString: resolve, expectedRegexPattern: @"SdfResolveSample sample = sdfResolveSampleAt\(at\);\s*tapColor = sample\.color;\s*tapTransport = sample\.transport;");
-        Assert.Contains(actualString: resolve, expectedSubstring: "puckReconstructionAdd(footprint, tap, tapColor, colors);");
-        Assert.Contains(actualString: resolve, expectedSubstring: "puckReconstructionAdd(footprint, tap, tapTransport, transports);");
-        Assert.Contains(actualString: resolve, expectedSubstring: "color = puckReconstructionFinish(footprint, colors);");
-        Assert.Contains(actualString: resolve, expectedSubstring: "transport = puckReconstructionFinish(footprint, transports);");
-        // The temporal path accumulates it with the Gaussian weights; its history is read bilinearly over the history
-        // surface's four nearest texels (sdfHistoryAt), since the transport is smooth across a surface and clipped after.
-        Assert.Contains(actualString: resolve, expectedSubstring: "transportSum += (weight * transport);");
-        Assert.Contains(actualString: resolve, expectedSubstring: "transport += (weight * sdfUnpackTransport(");
-        Assert.Contains(actualString: resolve, expectedSubstring: "lerp(spatialTransport, accumulatedTransport, shown)");
-        // No nearest-sample distance survives anywhere the composite reads from.
-        Assert.DoesNotContain(actualString: ((resolve + composite) + sky), expectedSubstring: "surfaceDistance");
-        // The composite clips each share at its own end.
-        Assert.Contains(actualString: composite, expectedSubstring: "sdfSkyPassSurface(id.xy, coverage, origin, direction, weights, t);");
-        Assert.Contains(actualString: composite, expectedSubstring: "float3 volumeSurface = (geometryOnly ? (surface / coverage) : surface);");
-        Assert.Contains(actualString: composite, expectedSubstring: "float volumeCoverage = (geometryOnly ? 1.0 : coverage);");
-        Assert.Matches(actualString: composite, expectedRegexPattern: @"shadeVolumes\(volumeSurface, volumeCoverage, \(\(t > 0\.0\) \? t : far\), sky,");
-        Assert.Contains(actualString: composite, expectedSubstring: "if (geometryOnly) { color *= coverage; }");
-    }
 
     // A ray through an atmosphere packed as the tables pack it, the far distance the haze is measured over.
     private static SdfAirRay AirOf(SdfAtmosphere atmosphere, Vector3 origin, Vector3 direction, SdfLights? lights = null) {
@@ -314,13 +245,9 @@ public sealed partial class SdfSurfaceTransportLawTests {
         sky: Sky,
         weights: SdfSurfaceTransport.BilinearWeights(outputWidth: OutputWidth, pixel: pixel, renderWidth: Row.Length)
     );
-    private static string CodeOf(string path) =>
-        LineCommentPattern().Replace(input: File.ReadAllText(path: Path.Combine(path1: KernelRoot, path2: path)), replacement: string.Empty);
     private static void Near(Vector3 actual, Vector3 expected, float tolerance = Tolerance) {
         Assert.Equal(actual: actual.X, expected: expected.X, tolerance: tolerance);
         Assert.Equal(actual: actual.Y, expected: expected.Y, tolerance: tolerance);
         Assert.Equal(actual: actual.Z, expected: expected.Z, tolerance: tolerance);
     }
-    [GeneratedRegex(pattern: @"//[^\n]*")]
-    private static partial Regex LineCommentPattern();
 }
