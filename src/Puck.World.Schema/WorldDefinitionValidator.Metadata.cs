@@ -1442,6 +1442,25 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
+    private static void ValidateArrivals(WorldArrivals? arrivals, HashSet<string> spawnPointIds, List<string> errors) {
+        if (arrivals is null) {
+            return;
+        }
+        if ((arrivals.Spacing is { } spacing) && (!float.IsFinite(f: spacing) || (spacing <= 0f))) {
+            errors.Add(item: $"bodies.arrivals.spacing {spacing} must be a finite distance greater than zero.");
+        }
+        if (arrivals.Spawns is not { } spawns) {
+            return;
+        }
+        if (spawns.Count == 0) {
+            errors.Add(item: "bodies.arrivals.spawns names no spawn point; leave it out to arrive at the seats' spawns.");
+        }
+        for (var index = 0; (index < spawns.Count); index++) {
+            if (string.IsNullOrWhiteSpace(value: spawns[index]) || !spawnPointIds.Contains(item: spawns[index])) {
+                errors.Add(item: $"bodies.arrivals.spawns[{index}] '{spawns[index]}' names no spawn point.");
+            }
+        }
+    }
     // An authored simulation rate must be exactly 0 (resident, non-stepping — see WorldSimulationDefaults.RateHz) or
     // a positive divisor of the fixed 50400 engine-tick base (FixedTickConversion.TicksPerSecond), so FixedTickConversion.PerRate always
     // derives a whole engine-tick step width. A negative rate is refused outright; the divisor check applies only to

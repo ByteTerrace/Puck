@@ -1,14 +1,14 @@
-using Puck.Confinement;
 using System.CommandLine;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
+using Puck.Abstractions.Documents;
 using Puck.Cli.Canary;
 using Puck.Cli.Sweep;
 using Puck.World;
 using Puck.World.Protocol;
+using Puck.World.Transpiler.Composition;
 using Puck.World.Transpiler.Decompiler;
 
 namespace Puck.Cli.Bench;
@@ -41,13 +41,16 @@ public static partial class BenchmarkCommand {
         }
     }
 
-    /// <summary>A world staged for a leg: a delta over the world's entry. For a remote authority and its client on one
-    /// machine it names the pair's namespace, admits one remote player for each seat and pins the authority's and the
+    /// <summary>A world staged for a leg: a delta over the world's entry, composed with the world's entry and every
+    /// document its references reach into the run's own directory (<see cref="WorldStaging.TryStageReaching"/>), so
+    /// nothing is written beside the entry. For a remote authority and its client on one
+    /// machine the delta names the pair's namespace, admits one remote player for each seat and pins the authority's and the
     /// client's own federation keys under their own subjects, each process booting with its own key file; the authority
     /// listens on a free loopback port. For a leg on
-    /// several seats it seats that many local players at boot. The delta stands beside the entry, since a delta resolves
-    /// the documents its basis references (adjacencies, references) beside itself, and disposal removes it.</summary>
-    /// <param name="Document">The staged delta the leg's processes boot.</param>
+    /// several seats it seats that many local players at boot.</summary>
+    /// <param name="Document">The staged world the leg's processes boot: the delta composed over the entry.</param>
+    /// <param name="Delta">The delta as authored, a JSON document naming the entry as its basis, which a client on another
+    /// machine stages over its own copy of the world (<see cref="Join"/>).</param>
     /// <param name="KeyFile">The federation key a pair's authority signs with, or empty for a leg with no pair.</param>
     /// <param name="ClientKeyFile">The federation key a pair's client signs with, which the authority's admission pins
     /// under <paramref name="ClientSubject"/>, or empty when the client signs in through an issuer or the leg has no
@@ -61,16 +64,9 @@ public static partial class BenchmarkCommand {
     /// names beside the endpoint, or empty for a leg with no pair.</param>
     /// <param name="ClientSubject">The subject a pair's client signs under, which the authority's admission names and
     /// is never <paramref name="Namespace"/>, or empty for a leg with no pair.</param>
-    private sealed record RemotePair(string Document, string KeyFile, string Endpoint, string IssuerFile = "", string AuthenticationFile = "", string Namespace = "", string ClientSubject = "", string ClientKeyFile = "") : IDisposable {
-        /// <summary>Removes the staged delta.</summary>
-        public void Dispose() {
-            if (!FileRemoval.TryDelete(failure: out var failure, path: Document)) {
-                Console.Error.WriteLine(value: $"{Verb}: the remote pair's staged document {PuckPaths.Normalize(path: Document)} could not be removed: {failure.Message}");
-            }
-        }
-
+    private sealed record RemotePair(string Document, string Delta, string KeyFile, string Endpoint, string IssuerFile = "", string AuthenticationFile = "", string Namespace = "", string ClientSubject = "", string ClientKeyFile = "") {
         /// <summary>Stages a leg's world from a world: its package folder, <c>.puck</c> source or document.</summary>
-        /// <param name="directory">The directory the key is written to.</param>
+        /// <param name="directory">The directory the keys, the delta and the staged world are written to.</param>
         /// <param name="world">The world.</param>
         /// <param name="seats">The local seats the staged world seats at boot; one stages none beyond the world's
         /// own.</param>
@@ -80,8 +76,9 @@ public static partial class BenchmarkCommand {
         /// sign-in, and the staged document pins no client key, so only the issuer's vouching admits the client.</param>
         /// <param name="listen">The endpoint the pair's authority binds, such as <c>0.0.0.0:7825</c> for a pair across a
         /// network; null picks a free loopback port.</param>
-        /// <returns>The staged world, whose disposal removes the delta it wrote beside the world's entry.</returns>
-        /// <exception cref="InvalidOperationException">The world's package names no entry this verb can stage over.</exception>
+        /// <returns>The staged world.</returns>
+        /// <exception cref="InvalidOperationException">The world's package names no entry this verb can stage over, or the
+        /// delta does not compose over it.</exception>
         public static RemotePair Stage(string directory, string world, int seats = 1, bool pair = true, bool issued = false, string? listen = null) {
             _ = Directory.CreateDirectory(path: directory);
 
@@ -95,7 +92,6 @@ public static partial class BenchmarkCommand {
             var key = Path.Combine(path1: directory, path2: "federation.key");
             var clientKey = Path.Combine(path1: directory, path2: "client.key");
             var basis = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: full));
-            var document = Path.Combine(path1: Path.GetDirectoryName(path: full)!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
             var localSeats = Math.Max(val1: basisDefinition.Population.LocalSeats, val2: seats);
             var networkPlayers = (pair ? Math.Max(val1: basisDefinition.Population.NetworkPlayers, val2: seats) : basisDefinition.Population.NetworkPlayers);
             var delta = new JsonObject {
@@ -188,26 +184,31 @@ public static partial class BenchmarkCommand {
             } else if (bodies.Count > 0) {
                 delta["bodies"] = bodies;
             }
-            var comment = string.Create(provider: CultureInfo.InvariantCulture, handler: $"// The benchmark's staged world: {(pair ? "the world as its authority and a client on one machine" : "the world")}{((seats > 1) ? $", with {seats} seats" : string.Empty)}.\n");
-            var printed = WorldDecompiler.Decompile(root: (JsonObject)WorldDecompiler.WithoutNulls(node: delta)!);
+            var authored = (JsonObject)WorldDecompiler.WithoutNulls(node: delta)!;
+            var deltaFile = Path.Combine(path1: directory, path2: BundleDelta);
 
-            File.WriteAllText(path: document, contents: (comment + printed), encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.WriteAllBytes(path: deltaFile, bytes: CanonicalJsonDocument.Serialize(node: authored));
+
+            var document = StageDelta(delta: authored, directory: directory, entry: full);
 
             if (pair && issued) {
                 var (issuerFile, authenticationFile) = StageIssuer(directory: directory, transportKey: identity.PublicKeyBase64);
 
-                return new RemotePair(Document: document, Endpoint: endpoint, KeyFile: key, IssuerFile: issuerFile, AuthenticationFile: authenticationFile, Namespace: proved, ClientSubject: clientSubject);
+                return new RemotePair(Document: document, Delta: deltaFile, Endpoint: endpoint, KeyFile: key, IssuerFile: issuerFile, AuthenticationFile: authenticationFile, Namespace: proved, ClientSubject: clientSubject);
             }
-            return new RemotePair(Document: document, Endpoint: (pair ? endpoint : string.Empty), KeyFile: (pair ? key : string.Empty), Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: (pair ? clientKey : string.Empty));
+            return new RemotePair(Document: document, Delta: deltaFile, Endpoint: (pair ? endpoint : string.Empty), KeyFile: (pair ? key : string.Empty), Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: (pair ? clientKey : string.Empty));
         }
 
         /// <summary>Stages the client half of a pair an authority on another machine serves (`serve`): the
-        /// bundle's delta beside this machine's copy of the world, which it names as its basis, with the client's own key
-        /// from the bundle.</summary>
+        /// bundle's delta over this machine's copy of the world, which it names as its basis, composed into
+        /// <paramref name="directory"/> with the client's own key from the bundle.</summary>
         /// <param name="bundle">The directory `serve` wrote, copied to this machine.</param>
         /// <param name="world">This machine's copy of the world the authority serves.</param>
+        /// <param name="directory">The directory the staged world is written to.</param>
         /// <returns>The staged pair, with no endpoint: the caller names where the authority is reached.</returns>
-        public static RemotePair Join(string bundle, string world) {
+        /// <exception cref="InvalidOperationException">The bundle is not a pair bundle, the world did not load or the
+        /// delta does not compose over it.</exception>
+        public static RemotePair Join(string bundle, string world, string directory) {
             var key = Path.Combine(path1: bundle, path2: BundleClientKey);
             var source = Path.Combine(path1: bundle, path2: BundleDelta);
             var manifest = Path.Combine(path1: bundle, path2: BundleManifest);
@@ -215,15 +216,37 @@ public static partial class BenchmarkCommand {
             if (!File.Exists(path: key) || !File.Exists(path: source) || !File.Exists(path: manifest)) {
                 throw new InvalidOperationException(message: $"{PuckPaths.Normalize(path: bundle)} is not a pair bundle: it needs {BundleManifest}, {BundleDelta} and {BundleClientKey}, as `{Verb} serve` writes them");
             }
+            if (!CliWorldDocuments.TryLoad(path: world, definition: out _, fullPath: out var full, reason: out var reason)) {
+                throw new InvalidOperationException(message: $"the pair's delta stages over the world's entry, and {PuckPaths.Normalize(path: world)} did not load: {reason}");
+            }
 
             var named = (JsonNode.Parse(json: File.ReadAllText(path: manifest)) as JsonObject);
             var proved = (named?["namespace"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no namespace");
             var clientSubject = (named!["client"]?.GetValue<string>()) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: manifest)} names no client subject");
-            var document = Path.Combine(path1: Path.GetDirectoryName(path: Path.GetFullPath(path: world))!, path2: $".benchmark-pair-{Guid.NewGuid():N}{WorldDocumentName.SourceSuffix}");
+            var delta = (JsonNode.Parse(utf8Json: File.ReadAllBytes(path: source)) as JsonObject) ?? throw new InvalidDataException(message: $"{PuckPaths.Normalize(path: source)} is not a JSON object");
 
-            File.Copy(sourceFileName: source, destFileName: document);
+            return new RemotePair(Document: StageDelta(delta: delta, directory: directory, entry: full), Delta: source, Endpoint: string.Empty, KeyFile: string.Empty, Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: key);
+        }
 
-            return new RemotePair(Document: document, Endpoint: string.Empty, KeyFile: string.Empty, Namespace: proved, ClientSubject: clientSubject, ClientKeyFile: key);
+        // Composes a delta over the entry it names as its basis and stages the result, with every document its references
+        // reach, under the directory's own subdirectory. The delta resolves its basis from the entry's directory, so the
+        // staged world needs nothing beside the entry and nothing is written there.
+        private static string StageDelta(JsonObject delta, string directory, string entry) {
+            var name = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: entry));
+
+            if (!WorldStaging.TryStageReaching(
+                catalog: CliWorldVocabulary.EnsureInstalled(),
+                directory: Path.Combine(path1: directory, path2: StagedWorlds),
+                name: name,
+                path: out var staged,
+                reason: out var reason,
+                sourceDirectory: Path.GetDirectoryName(path: entry)!,
+                world: delta
+            )) {
+                throw new InvalidOperationException(message: $"the pair's delta does not compose over {PuckPaths.Normalize(path: entry)}: {reason}");
+            }
+
+            return staged;
         }
 
         // Writes the issuing pair's two configurations: the authority's issuer (a fresh root and one account the engine's
@@ -255,7 +278,10 @@ public static partial class BenchmarkCommand {
         }
     }
 
-    private const string BundleDelta = "pair.puck";
+    // The delta's file in the run directory and in a serve bundle, and the run directory's subdirectory the delta is
+    // composed and staged into with the documents its references reach.
+    private const string BundleDelta = "pair.delta.json";
+    private const string StagedWorlds = "world";
     private const string BundleManifest = "pair.json";
     private const string BundleClientKey = "client.key";
 
@@ -273,7 +299,7 @@ public static partial class BenchmarkCommand {
             return CliExit.Refuse($"{Verb} serve", "--listen", $"'{listen}' is not an ip:port.");
         }
 
-        var directory = Path.GetFullPath(path: Path.Combine(path1: "artifacts/benchmark", path2: Guid.NewGuid().ToString(format: "N")));
+        var directory = RunDirectory(output: null);
 
         _ = Directory.CreateDirectory(path: directory);
 
@@ -282,10 +308,10 @@ public static partial class BenchmarkCommand {
         }
 
         using var held = build;
-        using var pair = RemotePair.Stage(directory: directory, world: world, seats: parse.GetValue(seatsOption), listen: listen);
+        var pair = RemotePair.Stage(directory: directory, world: world, seats: parse.GetValue(seatsOption), listen: listen);
 
         _ = Directory.CreateDirectory(path: bundle);
-        File.Copy(sourceFileName: pair.Document, destFileName: Path.Combine(path1: bundle, path2: BundleDelta), overwrite: true);
+        File.Copy(sourceFileName: pair.Delta, destFileName: Path.Combine(path1: bundle, path2: BundleDelta), overwrite: true);
         // The bundle carries only the client's key: the authority's stays with the authority.
         File.Copy(sourceFileName: pair.ClientKeyFile, destFileName: Path.Combine(path1: bundle, path2: BundleClientKey), overwrite: true);
         CliFiles.WriteJson(path: Path.Combine(path1: bundle, path2: BundleManifest), value: new JsonObject { ["namespace"] = pair.Namespace, ["client"] = pair.ClientSubject, ["listen"] = listen });

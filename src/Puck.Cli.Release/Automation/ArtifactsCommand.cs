@@ -51,8 +51,22 @@ public static class ArtifactsCommand {
         return shards;
     }
 
-    private const string Archive = "artifacts/compiled-windows.zip";
+    // The captured outputs and the results of running them, below the checkout's artifacts directory. Capture and restore
+    // share the archive, capture and the world tests share the copied test assemblies, and each test run and its
+    // coverage verdict share a results directory, so each is named once here.
+    private static string Archive => RepositoryPaths.Artifact(relativePath: "compiled-windows.zip");
+    private static string WorldTestAssemblies => RepositoryPaths.Artifact(relativePath: "world-tests");
+    private static string TestResults => RepositoryPaths.Artifact(relativePath: "test-results");
+    private static string WorldTestResults => RepositoryPaths.Artifact(relativePath: "world-test-results");
     private const string Identity = "source.json";
+    // The classes `test-world` runs, and with them the test projects `capture` copies for it.
+    private static readonly (string Project, string Class)[] WorldTests = [
+        ("Puck.World.Azure.Tests", "EntraSignInTests"),
+        ("Puck.World.Schema.Tests", "WorldSiloDefinitionLawTests"),
+        ("Puck.World.Silo.Tests", "WorldSiloLifecycleLawTests"),
+        ("Puck.World.Silo.Tests", "WorldReleaseCutoverLawTests"),
+        ("Puck.World.Silo.Tests", "WorldSiloDocumentDirectoryLawTests"),
+    ];
 
     private static async Task<int> CaptureAsync() {
         if (!OperatingSystem.IsWindows()) { throw new InvalidOperationException(message: "The solution artifact is produced on Windows."); }
@@ -69,25 +83,25 @@ public static class ArtifactsCommand {
         var source = new JsonObject { ["commit"] = commit, ["configuration"] = "Release", ["platform"] = "windows", ["architecture"] = RuntimeInformation.ProcessArchitecture.ToString() };
 
         CliFiles.WriteJson(
-            path: "artifacts/runtime/source.json",
+            path: RepositoryPaths.Artifact(relativePath: "runtime/source.json"),
             value: source
         );
         CliFiles.CopyDirectory(
-            destination: "artifacts/batteries/hgb",
-            source: "src/Puck.HumbleGamingBrick.Post/bin/Release/net11.0"
+            destination: RepositoryPaths.Artifact(relativePath: "batteries/hgb"),
+            source: Path.Combine(path1: root, path2: "src/Puck.HumbleGamingBrick.Post/bin/Release/net11.0")
         );
         CliFiles.CopyDirectory(
-            destination: "artifacts/batteries/agb",
-            source: "src/Puck.AdvancedGamingBrick.Post/bin/Release/net11.0"
+            destination: RepositoryPaths.Artifact(relativePath: "batteries/agb"),
+            source: Path.Combine(path1: root, path2: "src/Puck.AdvancedGamingBrick.Post/bin/Release/net11.0")
         );
         CliFiles.CopyDirectory(
-            destination: "artifacts/batteries/hgd",
-            source: "src/Puck.HumbleGamingDeck.Post/bin/Release/net11.0"
+            destination: RepositoryPaths.Artifact(relativePath: "batteries/hgd"),
+            source: Path.Combine(path1: root, path2: "src/Puck.HumbleGamingDeck.Post/bin/Release/net11.0")
         );
-        foreach (var project in new[] { "Puck.World.Azure.Tests", "Puck.World.Schema.Tests", "Puck.World.Silo.Tests" }) {
+        foreach (var project in WorldTests.Select(selector: static test => test.Project).Distinct()) {
             CliFiles.CopyDirectory(
-                destination: $"artifacts/world-tests/{project}",
-                source: $"tests/{project}/bin/Release/net11.0"
+                destination: Path.Combine(path1: WorldTestAssemblies, path2: project),
+                source: Path.Combine(path1: root, path2: $"tests/{project}/bin/Release/net11.0")
             );
         }
         using var stream = new FileStream(
@@ -313,10 +327,10 @@ public static class ArtifactsCommand {
             }
         }
         if (selected.Count == 0) { throw new InvalidDataException(message: "No test assemblies selected."); }
-        const string Results = "artifacts/test-results";
+        var results = TestResults;
 
-        if (Directory.Exists(path: Results)) { throw new IOException(message: $"Use a fresh test result directory: {Results}"); }
-        Directory.CreateDirectory(path: Results);
+        if (Directory.Exists(path: results)) { throw new IOException(message: $"Use a fresh test result directory: {results}"); }
+        Directory.CreateDirectory(path: results);
         // The manifest's ordinal order numbers the reports, so a report's name is the same whichever shard runs it.
         var manifest = selected.Order(comparer: StringComparer.Ordinal).ToArray();
         var assemblies = Partition(assemblies: manifest, count: shards)[shard];
@@ -338,13 +352,13 @@ public static class ArtifactsCommand {
                 // The results directory is passed whole: a test host resolves a relative one from where it stands, which
                 // for some assemblies is their own output directory, and their reports would miss the upload.
                 var run = await CliProcess.RunAsync(
-                    arguments: TestWindowsArguments(assembly: assembly, report: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.trx", results: Path.Combine(path1: root, path2: Results), settings: Path.Combine(path1: root, path2: "build/CodeCoverage.config")),
+                    arguments: TestWindowsArguments(assembly: assembly, report: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.trx", results: results, settings: Path.Combine(path1: root, path2: "build/CodeCoverage.config")),
                     cancellationToken: cancellationToken,
                     capture: true,
                     fileName: "dotnet",
                     workingDirectory: root
                 );
-                var coverage = Path.Combine(path1: root, path2: Results, path3: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.cobertura.xml");
+                var coverage = Path.Combine(path1: results, path2: $"{Array.IndexOf(array: manifest, value: assembly):D3}-{name}.cobertura.xml");
 
                 // The shard uploads its results; the compact form is what `coverage` needs, at a fraction of the size.
                 if (File.Exists(path: coverage)) { CoverageReport.Compact(report: coverage); }
@@ -369,7 +383,7 @@ public static class ArtifactsCommand {
     // A live project is a src/ project the solution builds; the verdict also refuses one that no run loaded.
     private static int Coverage(string results) {
         var root = RepositoryPaths.RequireRoot();
-        var directory = Path.GetFullPath(path: Path.Combine(path1: root, path2: results));
+        var directory = Path.GetFullPath(path: results);
         var reports = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*.*")
             .Where(predicate: static path => (path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".cobertura.xml") || path.EndsWith(comparisonType: StringComparison.Ordinal, value: CoverageReport.CompactExtension)))
             .Order(comparer: StringComparer.Ordinal)
@@ -393,24 +407,18 @@ public static class ArtifactsCommand {
         return (complete ? 0 : 1);
     }
     private static async Task<int> TestWorldAsync() {
-        const string Results = "artifacts/world-test-results";
+        var results = WorldTestResults;
         var root = RepositoryPaths.RequireRoot();
 
-        Directory.CreateDirectory(path: Results);
-        foreach (var (project, testClass) in new[] {
-            ("Puck.World.Azure.Tests", "EntraSignInTests"),
-            ("Puck.World.Schema.Tests", "WorldSiloDefinitionLawTests"),
-            ("Puck.World.Silo.Tests", "WorldSiloLifecycleLawTests"),
-            ("Puck.World.Silo.Tests", "WorldReleaseCutoverLawTests"),
-            ("Puck.World.Silo.Tests", "WorldSiloDocumentDirectoryLawTests"),
-        }) {
+        Directory.CreateDirectory(path: results);
+        foreach (var (project, testClass) in WorldTests) {
             var report = $"{project}.{testClass}.trx";
 
-            if (File.Exists(path: Path.Combine(path1: Results, path2: report))) { throw new IOException(message: $"Use a fresh test report: {report}"); }
+            if (File.Exists(path: Path.Combine(path1: results, path2: report))) { throw new IOException(message: $"Use a fresh test report: {report}"); }
             // The test assembly is portable: dotnet runs the Windows build's dll here without its apphost. A run in
             // which every selected test skipped exits nonzero, so a passing run executed the class.
             await CliProcess.RunCheckedAsync(
-                arguments: [$"artifacts/world-tests/{project}/{project}.dll", .. CliTestRun.Class(fullName: $"{project}.{testClass}"), .. CliTestRun.SomeTestExecutes(), .. CliTestRun.Report(directory: Results, fileName: report)],
+                arguments: [Path.Combine(path1: WorldTestAssemblies, path2: project, path3: $"{project}.dll"), .. CliTestRun.Class(fullName: $"{project}.{testClass}"), .. CliTestRun.SomeTestExecutes(), .. CliTestRun.Report(directory: results, fileName: report)],
                 fileName: "dotnet",
                 workingDirectory: root
             );
@@ -437,7 +445,7 @@ public static class ArtifactsCommand {
             description: "Run the compiled world authentication and recovery tests (Linux).",
             name: "test-world"
         );
-        var resultsOption = new Option<string>(name: "--results") { DefaultValueFactory = static _ => "artifacts/test-results", Description = "The directory holding every shard's Cobertura reports." };
+        var resultsOption = new Option<string>(name: "--results") { DefaultValueFactory = static _ => TestResults, Description = "The directory holding every shard's Cobertura reports." };
         var coverage = new Command(
             description: "Merge the test runs' coverage reports; fail unless every live line outside the hardware-only list is covered.",
             name: "coverage"
