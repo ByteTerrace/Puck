@@ -304,9 +304,9 @@ template riverChannel(id, region, points, ground, top = 0, bed = -0.9, bedHalf =
       for (stone, i) in stones {
         shape Ellipsoid $"stone-{i}" {
           material: 1
-          position [stone.position[0], stone.position[1], stone.position[2]]
+          position: stone.position
           scale: stone.radii
-          rotation [0, sine(stone.yaw * 0.008726646259971648), 0, cosine(stone.yaw * 0.008726646259971648)]
+          rotation: rotate([0, 1, 0], stone.yaw)
         }
       }
     }
