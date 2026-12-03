@@ -43,6 +43,14 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
+**The current goal (the owner's ruling):** clear the red items so that
+networked worlds can be tested properly. That means
+[failing tests to route](#failing-tests-to-route) green, then the Azure
+release ([the release](#the-release)), then M1 and M2 ([Next](#next)). Frame
+time, bake time and look work wait unless they block that path. Before a
+finding or a partner's report becomes a lane, the lead checks it against
+this goal; it does not let the newest report set the order.
+
 **To continue where the last lead stopped**, in order:
 
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
