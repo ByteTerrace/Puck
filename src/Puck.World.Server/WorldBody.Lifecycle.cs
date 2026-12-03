@@ -279,12 +279,12 @@ public sealed partial class WorldBody {
     public void EnqueueRun(PlayerIntent intent, float seconds, Principal actor) {
         var duration = FixedQ4816.FromDouble(value: seconds);
 
-        if (duration <= FixedQ4816.Zero) {
+        if ((duration <= FixedQ4816.Zero) || (m_tapeCount >= MaxTapeSegments)) {
             return;
         }
 
-        // Grow the ring (doubling) before writing when it is full, so a burst never drops a segment; steady-state this
-        // branch never fires, so the enqueue allocates nothing.
+        // Grow the ring (doubling) before writing when it is full; steady-state this branch never fires, so the enqueue
+        // allocates nothing. MaxTapeSegments is a power of two, so the last doubling lands on it exactly.
         if (m_tapeCount == m_tape.Length) {
             GrowTape();
         }

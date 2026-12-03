@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -25,20 +26,36 @@ namespace Puck.World.Server;
 /// <param name="Guests">The source namespaces the door admitted as guests' sessions of a closed rewind group and that
 /// still hold a row, in ordinal order. The restored ledger drops a session's rows when it holds nothing live by this
 /// mark, whether or not the world that restores it has a boundary.</param>
-public sealed record WorldTransferEscrowCheckpoint(
-    IReadOnlyList<WorldTransferLeaseCheckpoint> Leases,
-    IReadOnlyList<WorldTransferCommittedCheckpoint> Committed,
-    IReadOnlyList<(WorldEntityAddress Incarnation, WorldTransferKey Transfer)> LatestCommittedTransfer,
-    IReadOnlyList<(WorldEntityAddress Incarnation, WorldTransferKey Transfer, ulong ExpectedEpoch)> MobilityLeases,
-    IReadOnlyList<(string SourceAuthority, WorldEntityAddress Incarnation, ulong Epoch, Principal Principal)> MobilityAdmissions,
-    IReadOnlyList<(int Slot, string Border)> BorderAdmissions,
-    ulong CrossingSequence,
-    IReadOnlyList<(WorldTransferKey Key, bool Committed, bool Durable)> SpentKeys,
-    IReadOnlyList<(string SourceAuthority, ulong Floor)> Floors,
-    IReadOnlyList<WorldCrossingRecord>? Custody = null,
-    IReadOnlyList<string>? RewindBaseline = null,
-    IReadOnlyList<string>? Guests = null
+[WireRecord(Check = nameof(CheckCustody))]
+public sealed partial record WorldTransferEscrowCheckpoint(
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<WorldTransferLeaseCheckpoint> Leases,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<WorldTransferCommittedCheckpoint> Committed,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<(WorldEntityAddress Incarnation, WorldTransferKey Transfer)> LatestCommittedTransfer,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<(WorldEntityAddress Incarnation, WorldTransferKey Transfer, ulong ExpectedEpoch)> MobilityLeases,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string SourceAuthority, WorldEntityAddress Incarnation, ulong Epoch, Principal Principal)> MobilityAdmissions,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(int Slot, string Border)> BorderAdmissions,
+    [WireSent] ulong CrossingSequence,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<(WorldTransferKey Key, bool Committed, bool Durable)> SpentKeys,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string SourceAuthority, ulong Floor)> Floors,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<WorldCrossingRecord>? Custody = null,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string>? RewindBaseline = null,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string>? Guests = null
 ) {
+    /// <summary>The most rows one escrow table holds. Every row is keyed by a body index, a traveler incarnation or a
+    /// source this authority admitted a traveler from, or by a transfer key whose cohort holds one, so no table outgrows
+    /// the body index space (<see cref="WorldBodiesLimits.IndexLimit"/>).</summary>
+    public const int MaxRows = WorldBodiesLimits.IndexLimit;
+
+    // A restore folds the custody history again through the same reducer, so it holds only records the reducer folds.
+    private static void CheckCustody(ref WireReader reader, in WorldTransferEscrowCheckpoint escrow) {
+        foreach (var record in escrow.Custody) {
+            if ((record is null) || !WorldCompanionCustody.Folds(record: record)) {
+                reader.Fail(detail: "escrow custody history carries a record the custody reducer does not fold", refusal: WireRefusal.PayloadMalformed);
+                return;
+            }
+        }
+    }
+
     /// <summary>Gets the source namespaces admitted as guests' sessions that still hold a row.</summary>
     public IReadOnlyList<string> Guests { get; init; } = (Guests ?? []);
     /// <summary>Gets every custody record the authority folded, in fold order.</summary>

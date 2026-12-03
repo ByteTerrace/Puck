@@ -76,41 +76,34 @@ module any world imports and changes. A world never bases on another world: it
 composes the modules and makes its own world-level choices (namespace, seats,
 bodies, admission, sky, metadata), and a piece it cannot reach is a missing
 module export. Only a variant or test of one world bases on it
-(`time-field-tests.puck` and `gallery-tests.puck` on `gallery.puck`). The debug world, the package `worlds/debug/` (entry
-`debug.puck`, basis `stage`), is retiring to `experimental/`. Its painting wing
-(`paintings.puck` over `painting-room.puck`, in the gallery hall) opens portals
-onto the garden (`garden.puck`) and the night field (`night.puck`); `debug.md` and
-`paintings.md` describe the portal demo and its inspection verbs. Every other
-world (the island `puck.world.json`, its districts, the games) and their
-canary, parity and verdict fixtures are quarantined under `experimental/`: do
-not boot, repair or retarget them, and read the references' mentions of them as
-prior art
+(`time-field-tests.puck` and `gallery-tests.puck` on `gallery.puck`). The fresh
+debug world, `worlds/debug/` (entry `debug.puck`, standing alone on
+`../gallery/set`), is a second author's world composing the gallery's modules
+and the standard with its own seats, bodies, still-midday sky, exposure and
+debug tooling; `worlds/debug/labs/` holds the focused feature labs. The old
+debug world and its `basis: "debug"` fixtures (including its painting wing,
+garden and night field) sit in `experimental/debug-world/` as reference beside
+every other prior-art world under `experimental/`: do not compile, boot, repair
+or retarget them, and read the references' mentions of them as prior art
 ([decision](../../../docs/decisions/engine-design.md#one-live-world-while-the-campaign-runs)).
 
-**Proof runs on the gallery root and the labs, never the debug world.** Until
-the owner lifts the ruling (AGENTS.md, "Puck's purpose"), no agent compiles,
-validates, boots, benchmarks or tests `worlds/debug/debug.puck` or a test world
-with `basis: "debug"`. Proof runs on the gallery package `worlds/gallery` (its
-entry `gallery.puck` and variant roots `gallery-shell.puck`, `gallery-half.puck`,
-`gallery-double.puck`), the official world `worlds/official` (which composes
-the gallery's modules and is the world the release hosts), the labs
-(`worlds/debug/labs/`) and test worlds based on those. A new rule or feature is
-authored in the package that owns it (the standard, the gallery, a lab), in the
-place that uses it, and proved in its lab or a gallery root. A new test fixture
+**Where proof runs.** Proof runs on the fresh debug world
+(`worlds/debug/debug.puck`), the gallery package `worlds/gallery` (its entry
+`gallery.puck` and variant roots `gallery-shell.puck`, `gallery-half.puck`,
+`gallery-double.puck`), the official world `worlds/official`, the labs
+(`worlds/debug/labs/`) and test worlds based on those. Nothing in `src/`,
+`tests/` or `worlds/` imports from or references `experimental/` (including
+`experimental/debug-world/`). A new rule or feature is authored in the package
+that owns it (the standard, the gallery, a lab), in the place that uses it, and
+proved in its lab, a gallery root or the fresh debug world. A new test fixture
 takes the smallest basis its subject needs: the bare `stage`, a lab, or a
-gallery root. The boundary is enforced: `build/HeldWorlds.txt` lists
-`debug.puck`, and `puck compile --validate` refuses any root other than the
-debug world itself whose references reach it, directly or through a document it
-reaches, naming the reference and the chain
-(`WorldSemanticValidator.ValidateReachedDocuments`). So the gallery roots and
-labs reference none of the debug world's showcase places (each one's way back
-is the debug world), and a lab links to no world unless crossing is its subject
-(the avatar lab, `labs/avatars.puck` and `labs/avatars-visit.puck`). This file
-calls the fixtures and tools that need the debug world "held"; they wait for
-the ruling to lift. A held fixture keeps
-`documentId: "debug"` when it expects the debug world's same-world portals to
-stay in its boot instance: another identity can open a second `debug` instance
-through a return portal, whose machines the fixture's overrides do not stop.
+gallery root. `build/HeldWorlds.txt` is available whenever a root must be held
+out of validation (`WorldSemanticValidator.ValidateReachedDocuments` refuses any
+root whose references reach a held document), and is currently empty. Under the
+gallery isolation ruling, gallery roots and the fresh debug world link to no
+other world for now (level-3 portals stay mirrors), and a lab links to no world
+unless crossing is its subject (the avatar lab, `labs/avatars.puck` and
+`labs/avatars-visit.puck`).
 
 **Who boots a World.** A delegated lane boots no World, headless or windowed
 (AGENTS.md, "Code first, verification after"): it builds what it touched, runs

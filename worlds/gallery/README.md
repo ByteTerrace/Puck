@@ -154,7 +154,7 @@ of headroom over every tread.
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
 
 [shapes.md](shapes.md) lists the displays and what each exhibit shows,
-[paintings.md](../debug/paintings.md) the wing, and the tables' own pages their games.
+[prior-art paintings.md](../../experimental/debug-world/paintings.md) the old painting wing, and the tables' own pages their games.
 
 ## Benchmark routes
 
@@ -216,8 +216,8 @@ floor reaches 4 m past the building's south wall from the lift's bay east), the
 north ones against the north wall, each `portalStandOff` in from its wall. A
 portal is the standard's portal module
 ([worlds/standard/portal.puck](../standard/portal.puck)) in a teal frame over
-a brass lip. Every portal of the building is the same module: the painting
-wing's canvases hang it on a wall ([paintings.md](../debug/paintings.md)), and these stand
+a brass lip. Every portal of the building is the same module: the prior-art painting
+wing's canvases hung it on a wall ([prior-art paintings.md](../../experimental/debug-world/paintings.md)), and these stand
 it free.
 
 Each of the twelve is a mirror: its glass shows the gallery reflected, and
@@ -316,8 +316,8 @@ station stands across the void from its south twin. A station stands with no
 yaw, so its near chair (the menu's) is at its south edge: the wall's side on the
 south gallery, where the player faces the void, and the balcony's on the north.
 
-The gallery booted alone stands all twelve ([gallery/games.puck](building/games.puck), on a floor set that enables `gameStations`);
-the debug world stands only `a1` ([game-station-deck.puck](../debug/game-station-deck.puck)),
+The gallery booted alone, the official world and the fresh debug world stand all twelve ([gallery/games.puck](building/games.puck), on a floor set that enables `gameStations`);
+the prior-art debug world stood only `a1` ([prior-art game-station-deck.puck](../../experimental/debug-world/game-station-deck.puck)),
 beside its own older tables. The stations play one set of rules, each station's
 game its own ([game-station.md](game-station.md#how-a-station-is-built)).
 `debug.go boardroom` stands a body at the room's west end; `gallery.shot
@@ -386,7 +386,7 @@ Each screen is a deck's video in its station's dark bezel, at the
 largest size the bezel frames, through the standard's CRT material. Walk up to
 a station and press the context button (E, or RB on a pad) to play it, through
 the same device route and `devicePad` kit as a Wonderland device
-([devices.md](../debug/devices.md)). Every station seats two players: the first seat to
+([prior-art devices guide](../../experimental/debug-world/devices.md)). Every station seats two players: the first seat to
 engage it plays the deck's first controller port, and a second seat that
 engages while the first still plays takes the second, all on the station's one
 screen, whose route names both ports (the standard's `deckRoute`); leaving frees
@@ -505,7 +505,8 @@ two puzzles on the play floor use the time field, the standard's personal abilit
 ([time-field.puck](../standard/time-field.puck)): T, or the pad's West with the
 left trigger held, casts a field round the body that stands where it was cast for
 twelve seconds and slows the local time of what it covers to a tenth. Its caster
-keeps normal time. [gallery/time-puzzles.puck](building/time-puzzles.puck) holds
+keeps normal time. Any player casts, one field at a time, and at most the
+standard's `timeFieldsStanding` fields stand at once. [gallery/time-puzzles.puck](building/time-puzzles.puck) holds
 both, in bay 4, which the toybox leaves clear on both galleries (layout.puck's
 `timeButtonBay`); the gallery booted alone has them too. Both are for a body at
 full size: at Alice's size a body slips through any net, and a station's screen
@@ -586,8 +587,9 @@ context button before the counter's outer corner (the returns tray) returns it,
 and leaving level 1 returns it too. `rentalLoan` (keyed by ordinal, 1 to 48)
 holds 0 for a device on the counter and N + 1 while body N holds it;
 `rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each device.
-No device on the counter runs a machine: each seat's body has a pool brick and
-a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
+No device on the counter runs a machine: each body a player holds (the
+standard's `playerBodies` for the world's players, seats and visitors) has a
+pool brick and a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
 `runsWhen` advances it only while that body holds a device of its model, so at
 most one handheld runs per player. `machine.state rental-hgb-0` reads
 `running`. Each pool machine has a screen (40 and up, two a body: its brick
@@ -1022,8 +1024,8 @@ the building stands in:
 | `flaw` | [`gallery/flaw.puck`](building/flaw.puck) | none while the owner has it tabled |
 
 [`gallery/layout.puck`](building/layout.puck) holds the floor sets: `galleryFloorsAll`
-(everything, as the owner laid it out), `galleryFloorsDebug` (everything but the
-game stations, since the debug world stands its own station) and
+(everything, as the owner laid it out), `galleryFloorsScalable` (everything but the
+game stations, for scaled gallery roots) and
 `galleryFloorsShell` (four empty floors). `galleryModulesOf` reads a floor set
 into one flag a module, and brings with a module what it rests on: the toybox's
 decks with the rentals or the time puzzles, the size field with the little house,
@@ -1032,21 +1034,24 @@ flags where a module changes it. A level-1 edge with no nets is railed, a lift
 shaft fills its opening in the east wall and guards its landing, and a branch
 landing with no tree is netted or railed.
 
-[`gallery-debug.puck`](../debug/gallery-debug.puck) is the debug world's composition:
-the building at `galleryFrame` with `galleryFloorsDebug`, imported by
-[`debug.puck`](../debug/debug.puck). [`building/root.puck`](building/root.puck) is the
-module a world standing the gallery as its own site imports:
-`galleryStand(frame, floors, seats, players, home)` stands the building with
+[`building/root.puck`](building/root.puck) is the
+module a world standing the gallery as its own site imports (`worlds/official/official.puck`,
+the fresh [`worlds/debug/debug.puck`](../debug/debug.puck), and the gallery's own roots):
+`galleryStand(frame, floors, seats, players, home, portalLibrary, portalWiring)` stands the building with
 the places, the lawn it stands on (reaching 12 m past both forecourts and the
 north and east walls), the size register, the placement envelope and the font it
 needs, and three functions give the values a world's own choices read from it:
 `galleryForecourtSpawn(frame)` (the spawn `forecourt` on the west forecourt
 facing the entrance, where the play wheel's Respawn returns),
-`galleryStandBodies(floors)` (the bodies the building stands on its own, which a
-world adds to its players' in `bodies.capacity`) and
-`galleryVisitorControls(floors)` (what a visitor needs Control over to work what
-a local seat works). Every world-level choice stays with the world: its
-namespace, admission, body capacity, seats, sky and metadata. `gallery.puck`,
+`galleryStandBodies(floors)` (the bodies the building stands on its own — lift cars
+and game stations — which a world adds to its players' in `bodies.capacity`) and
+`galleryVisitorControls(floors, seats, players)` (what a visitor needs Control
+over to work what a local seat works, its handhelds' screens included). The
+building lends each player's body a handheld, keyed by the standard's
+`playerBodies(players)`, so a world that admits visitors declares the standard's
+`visitorBodies(seats, players)` as its `bodies.arrivals.bodies`. Every
+world-level choice stays with the world: its namespace, admission, body
+capacity, seats, sky and metadata. `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand
 `galleryStand` with their own frame and floors over the gallery set's settings
 ([`set.puck`](set.puck)), and take the gallery's own world-level choices: its
@@ -1190,7 +1195,7 @@ own materials `exhibitSubjects` in [`shapes.puck`](shapes.puck). Edit a value,
 | Console line | What it does |
 |---|---|
 | `gallery.shot <name>` | Films the gallery from a bookmarked viewpoint; `view.override camera auto` returns to the chase camera. (`gallery.view` is the exhibits' debug-view command, [shapes.md](shapes.md)) |
-| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [debug.md](../debug/debug.md#time-of-day) gives it |
+| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [prior-art debug.md](../../experimental/debug-world/debug.md#time-of-day) gives it |
 | `gallery.blinds <level> Up\|Down` | Gathers or spreads a level's fan shades |
 
 | Shot | What it faces |

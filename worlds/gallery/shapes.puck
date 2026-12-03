@@ -28,24 +28,6 @@ import "../standard/architecture"
 import "../standard/contexts/terminal-console"
 import "../standard/learn-panel"
 
-let seatPopulation = 4
-let visitorPopulation = 8
-let galleryPopulation = (42 + seatPopulation + visitorPopulation)
-// The board game room's bodies: the granary board's cursor (granaries.puck), Alchemy's cursor and 31
-// element tokens (alchemy.puck), Go's cursor and 361 stones (go.puck), then Reversi's cursor and 64 discs
-// (reversi.puck), and above them the debug world's game station's deck: its cursor, 52 cards and held marker
-// (game-station-deck.puck, which stands the board game room's first station). debug.puck imports
-// the card table first and the others after it, so the cards take the population's very top slots, the granary board
-// the highest below them, and every other body keeps the index it held before the cards came.
-let granaryBodies = 1
-let alchemyBodies = 32
-let goBodies = 362
-let reversiBodies = 65
-let cardBodies = 54
-let boardRoomBodies = (granaryBodies + alchemyBodies + goBodies + reversiBodies)
-// The launch field's ship (launch.puck) takes the population's highest slot, and debug.puck's capacity is one more.
-let launchShipBody = (galleryPopulation + 2 + boardRoomBodies + cardBodies + seatPopulation + 1)
-
 let uniformRow = [
   "shape-sphere", "shape-box", "shape-torus", "shape-cylinder", "shape-capsule", "shape-ellipsoid", "shape-round-cone",
   "shape-cone", "shape-superellipsoid", "shape-plane"

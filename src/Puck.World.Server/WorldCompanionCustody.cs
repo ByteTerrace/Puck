@@ -87,7 +87,14 @@ public readonly record struct WorldCompanionBinding(int FollowsMember, int Slot,
 /// <param name="Incarnation">The companion's incarnation.</param>
 /// <param name="Epoch">The custody epoch the companion leaves at.</param>
 /// <param name="Next">The custody epoch it lands at: one above <paramref name="Epoch"/>.</param>
-public readonly record struct WorldCustodyHopMember(WorldEntityAddress Incarnation, ulong Epoch, ulong Next);
+[WireRecord(Check = nameof(CheckNext))]
+public readonly partial record struct WorldCustodyHopMember([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch, [WireSent] ulong Next) {
+    private static void CheckNext(ref WireReader reader, in WorldCustodyHopMember member) {
+        if (member.Next != (member.Epoch + 1UL)) {
+            reader.Fail(detail: $"hop member lands at epoch {member.Next}, not one above {member.Epoch}", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
+}
 /// <summary>One companion's authorized hop, as home's records index it.</summary>
 /// <param name="Key">The hop's transfer key.</param>
 /// <param name="Incarnation">The companion.</param>
@@ -102,11 +109,17 @@ public readonly record struct WorldCustodyHop(WorldTransferKey Key, WorldEntityA
 /// <param name="TransferId">The minted transfer id.</param>
 /// <param name="To">The destination authority.</param>
 /// <param name="Companions">The companions the crossing set out with.</param>
-public sealed record WorldTransferMint(ulong TransferId, string To, IReadOnlyList<WorldCustodyMintMember> Companions);
+[WireRecord]
+public sealed partial record WorldTransferMint(
+    [WireSent] ulong TransferId,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string To,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldCustodyMintMember> Companions
+);
 /// <summary>One companion a minted crossing set out with.</summary>
 /// <param name="Incarnation">The companion.</param>
 /// <param name="Home">Its title authority.</param>
-public readonly record struct WorldCustodyMintMember(WorldEntityAddress Incarnation, string Home);
+[WireRecord]
+public readonly partial record struct WorldCustodyMintMember([WireSent] WorldEntityAddress Incarnation, [WireSent(Cap = WireLimits.MaxStringBytes)] string Home);
 /// <summary>One title as its home's records say: its custody, the custodian and epoch, its pending hop, every epoch it
 /// issued, and whether it was recalled or released.</summary>
 /// <param name="Incarnation">The incarnation; its index is the held slot.</param>

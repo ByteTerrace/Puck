@@ -331,7 +331,9 @@ world's own `hero` never silently loses to the basis's `stage`. `puck reach` che
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
 **Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
-places only world-simulated bodies. Its `spawns` are anchors cycled by peer index (absent: the seats' spawns), and its
+places only world-simulated bodies. Its `bodies` are the body indices a visitor takes, in order and held for visitors
+alone (absent: the lowest free peer body; [session lifecycle](session-lifecycle.md) holds the contract). Its `spawns`
+are anchors cycled by peer index (absent: the seats' spawns), and its
 `spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
 `WorldPopulation.TryChooseArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that is clear
 of standing bodies (no foot within the spacing, through `FixedSweepGrid`) and standable. Standable is

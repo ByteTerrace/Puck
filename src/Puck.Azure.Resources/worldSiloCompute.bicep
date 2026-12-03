@@ -1,7 +1,7 @@
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Imports
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-import { worldSiloConfigType } from 'ts/bvm:ptn_platform_world-silo:0.0.8'
+import { worldSiloConfigType } from './avm/ptn/platform/world-silo/main.bicep'
 
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Types

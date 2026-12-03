@@ -1,5 +1,6 @@
 using Puck.Maths;
 using Puck.Commands;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -212,58 +213,96 @@ namespace Puck.World.Server;
 /// <param name="PendingContinuum">The already-evaluated adjacency segment awaiting ownership resolution, or
 /// <see langword="null"/> when this body may advance normally.</param>
 /// <param name="ScriptActors">The authorizing actors of timed, pending and taped scripted input.</param>
-public readonly record struct WorldBodyTransferState(
-    FixedVector3 PlanarVelocity,
-    FixedQ4816 VerticalVelocity,
-    FixedQuaternion Orientation,
-    FixedQ4816 DrivePitch,
-    FixedVector3 OverlayVelocity,
-    ulong OverlayRemainingTicks,
-    ulong[] ChannelTimerTicks,
-    FixedQ4816[] ChannelTimerValues,
-    long[] RelativeRemainders,
-    string BodyMotionProgramName,
-    IntentSource Source,
-    bool[] PreviousChannelBit,
-    PlayerIntent HeldChannelImage,
-    bool[] PendingDefaultChannelPress,
-    FixedQ4816[] PendingDefaultChannelValue,
-    ulong[] MotionRecency,
-    long PlanarRampRemainder,
-    long DriveLongRemainder,
-    long DriveLatRemainder,
-    long DriveResidualRemainder,
-    long MediumThrustRampRemainder,
-    long PlanarFollowerPositionRawX,
-    long PlanarFollowerPositionRawY,
-    long PlanarFollowerPositionRawZ,
-    long PlanarFollowerVelocityRawX,
-    long PlanarFollowerVelocityRawY,
-    long PlanarFollowerVelocityRawZ,
-    FixedVector3 PlanarFollowerPreviousTarget,
-    long VerticalFollowerPositionRaw,
-    long VerticalFollowerVelocityRaw,
-    FixedQ4816 VerticalFollowerPreviousTarget,
-    long OverlayRemainderX,
-    long OverlayRemainderY,
-    long OverlayRemainderZ,
-    ulong[] LaneLatch,
-    ulong[] LaneFactHeld,
-    ulong[]?[] LaneRecency,
-    long[] ActionState,
-    bool[] ActionStateDirty,
-    WorldDocumentWriteKind[] ActionStateDirtyKind,
-    FixedQ4816[] ActionStateDirtyOperand,
-    bool[] DurableInputPresent,
-    FixedQ4816[] DurableInputValues,
-    ulong[] DurableInputTimers,
-    string[] DurableInputWriters,
-    ulong DurableInputTick,
-    IReadOnlyList<PlayerIntent> TapeIntents,
-    IReadOnlyList<ulong> TapeRemainingTicks,
-    WorldContinuumTrajectory? PendingContinuum,
-    WorldBodyScriptActors ScriptActors,
-    WorldTimedBodyMove TimedMove = default,
-    ushort LocalTimeFraction = 0);
+/// <remarks>Its wire form refuses script actors whose counts differ from the duration stores they parallel, and a live
+/// timer, pending press or tape segment with no actor.</remarks>
+[WireRecord(Check = nameof(CheckActors))]
+public readonly partial record struct WorldBodyTransferState(
+    [WireSent] FixedVector3 PlanarVelocity,
+    [WireSent] FixedQ4816 VerticalVelocity,
+    [WireSent] FixedQuaternion Orientation,
+    [WireSent] FixedQ4816 DrivePitch,
+    [WireSent] FixedVector3 OverlayVelocity,
+    [WireSent] ulong OverlayRemainingTicks,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] ulong[] ChannelTimerTicks,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] FixedQ4816[] ChannelTimerValues,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] long[] RelativeRemainders,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string BodyMotionProgramName,
+    [WireSent] IntentSource Source,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] bool[] PreviousChannelBit,
+    [WireSent] PlayerIntent HeldChannelImage,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] bool[] PendingDefaultChannelPress,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] FixedQ4816[] PendingDefaultChannelValue,
+    [WireSent(Cap = BodyActionSpecFactory.MaxRecencySlots)] ulong[] MotionRecency,
+    [WireSent] long PlanarRampRemainder,
+    [WireSent] long DriveLongRemainder,
+    [WireSent] long DriveLatRemainder,
+    [WireSent] long DriveResidualRemainder,
+    [WireSent] long MediumThrustRampRemainder,
+    [WireSent] long PlanarFollowerPositionRawX,
+    [WireSent] long PlanarFollowerPositionRawY,
+    [WireSent] long PlanarFollowerPositionRawZ,
+    [WireSent] long PlanarFollowerVelocityRawX,
+    [WireSent] long PlanarFollowerVelocityRawY,
+    [WireSent] long PlanarFollowerVelocityRawZ,
+    [WireSent] FixedVector3 PlanarFollowerPreviousTarget,
+    [WireSent] long VerticalFollowerPositionRaw,
+    [WireSent] long VerticalFollowerVelocityRaw,
+    [WireSent] FixedQ4816 VerticalFollowerPreviousTarget,
+    [WireSent] long OverlayRemainderX,
+    [WireSent] long OverlayRemainderY,
+    [WireSent] long OverlayRemainderZ,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] ulong[] LaneLatch,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] ulong[] LaneFactHeld,
+    [WireSent(Cap = ChannelLimits.MaxChannels, ElementCap = BodyActionSpecFactory.MaxRecencySlots)] ulong[]?[] LaneRecency,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] long[] ActionState,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] bool[] ActionStateDirty,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] WorldDocumentWriteKind[] ActionStateDirtyKind,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] FixedQ4816[] ActionStateDirtyOperand,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] bool[] DurableInputPresent,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] FixedQ4816[] DurableInputValues,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] ulong[] DurableInputTimers,
+    [WireSent(Cap = StateCapacity.MaxBodySlots, StringCap = WireLimits.MaxStringBytes)] string[] DurableInputWriters,
+    [WireSent] ulong DurableInputTick,
+    [WireSent(Cap = WorldBody.MaxTapeSegments)] IReadOnlyList<PlayerIntent> TapeIntents,
+    [WireSent(Cap = WorldBody.MaxTapeSegments)] IReadOnlyList<ulong> TapeRemainingTicks,
+    [WireSent] WorldContinuumTrajectory? PendingContinuum,
+    [WireSent] WorldBodyScriptActors ScriptActors,
+    [WireSent] WorldTimedBodyMove TimedMove = default,
+    [WireSent] ushort LocalTimeFraction = 0) {
+    private static void CheckActors(ref WireReader reader, in WorldBodyTransferState state) {
+        var actors = state.ScriptActors;
+
+        if ((actors.Timers.Length != state.ChannelTimerTicks.Length) || (actors.Pending.Length != state.PendingDefaultChannelPress.Length) ||
+            (actors.Tape.Count != state.TapeIntents.Count) || (actors.Tape.Count != state.TapeRemainingTicks.Count)) {
+            reader.Fail(detail: "script actor counts must match their duration stores", refusal: WireRefusal.PayloadMalformed);
+            return;
+        }
+        for (var index = 0; (index < actors.Timers.Length); index++) {
+            if ((state.ChannelTimerTicks[index] > 0) && (actors.Timers[index] == default)) {
+                reader.Fail(detail: "live scripted timer has no actor", refusal: WireRefusal.PayloadMalformed);
+                return;
+            }
+        }
+        for (var index = 0; (index < actors.Pending.Length); index++) {
+            if (state.PendingDefaultChannelPress[index] && (actors.Pending[index] == default)) {
+                reader.Fail(detail: "pending scripted press has no actor", refusal: WireRefusal.PayloadMalformed);
+                return;
+            }
+        }
+        foreach (var actor in actors.Tape) {
+            if (actor == default) {
+                reader.Fail(detail: "scripted tape segment has no actor", refusal: WireRefusal.PayloadMalformed);
+                return;
+            }
+        }
+    }
+}
 /// <summary>Actor provenance parallel to the body's existing duration stores; no input duration is duplicated.</summary>
-public readonly record struct WorldBodyScriptActors(Principal[] Timers, Principal[] Pending, IReadOnlyList<Principal> Tape);
+/// <param name="Timers">The actor of each channel timer, parallel to the channel timer ticks.</param>
+/// <param name="Pending">The actor of each pending default-channel press.</param>
+/// <param name="Tape">The actor of each scripted tape segment, in FIFO order.</param>
+[WireRecord]
+public readonly partial record struct WorldBodyScriptActors(
+    [WireSent(Cap = ChannelLimits.MaxChannels)] Principal[] Timers,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] Principal[] Pending,
+    [WireSent(Cap = WorldBody.MaxTapeSegments)] IReadOnlyList<Principal> Tape);

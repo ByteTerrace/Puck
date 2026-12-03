@@ -162,7 +162,9 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
       - name: Install pinned Bicep
         run: az bicep install --version v0.48.1
-      - name: Restore pinned bvm Template Specs and compile infrastructure
+      - name: Check the published Template Specs match their sources
+        run: puck azure check-template-specs
+      - name: Compile infrastructure from the repository's modules
         run: puck azure build-infrastructure
       - name: Upload compiled Azure infrastructure
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

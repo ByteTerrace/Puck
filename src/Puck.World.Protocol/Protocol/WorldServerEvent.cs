@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Networking;
 
 namespace Puck.World.Protocol;
 
@@ -23,7 +24,29 @@ namespace Puck.World.Protocol;
 /// <paramref name="Source"/> cannot tell the two apart, and every occupancy rule keys on it.</param>
 /// <param name="AdmissionTrust">The exact trust policy identity that authenticated the peer.</param>
 /// <param name="Tier">The disclosure entitlement admitted with this connection.</param>
-public readonly record struct WorldPeerEventEntry(int BodyIndex, int Generation, IntentSource Source, Principal Identity, string IdentityDomain, string IdentitySubject, bool AuthorityTransferred, string? PlacementId, Puck.Maths.FixedQ4816 TravelTurn, bool RemoteHuman, WorldAdmissionTrustIdentity? AdmissionTrust = null, WorldDisclosureTier Tier = WorldDisclosureTier.Frames);
+/// <remarks>Its wire form refuses an identity that is not the peer principal of the body and generation the entry
+/// names, and a travel turn outside the reduced interval.</remarks>
+[WireRecord(Check = nameof(CheckIdentity))]
+public readonly partial record struct WorldPeerEventEntry(
+    [WireSent] int BodyIndex,
+    [WireSent] int Generation,
+    [WireSent] IntentSource Source,
+    [WireSent] Principal Identity,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
+    [WireSent] bool AuthorityTransferred,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? PlacementId,
+    [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] Puck.Maths.FixedQ4816 TravelTurn,
+    [WireSent] bool RemoteHuman,
+    [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust = null,
+    [WireSent] WorldDisclosureTier Tier = WorldDisclosureTier.Frames
+) {
+    private static void CheckIdentity(ref WireReader reader, in WorldPeerEventEntry entry) {
+        if ((entry.Identity.Kind != PrincipalKind.Peer) || (entry.Identity.Index != entry.BodyIndex) || (entry.Identity.Generation != entry.Generation)) {
+            reader.Fail(detail: $"peer event entry identity {entry.Identity.Describe()} does not match body {entry.BodyIndex}, generation {entry.Generation}", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
+}
 /// <summary>Server-authored entries in the same ordered domain as submissions. They are not submission payloads and
 /// can never arrive from a client.</summary>
 public abstract record WorldServerEvent {

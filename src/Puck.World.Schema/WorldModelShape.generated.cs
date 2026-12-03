@@ -2947,6 +2947,7 @@ public static partial class WorldModelShape {
             [
                 M("spawns", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldArrivals), "Spawns", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Spawns, kind: WorldNameKind.SpawnPoint, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("spacing", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldArrivals), "Spacing", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Spacing),
+                M("bodies", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.Int32>), typeof(global::Puck.World.WorldArrivals), "Bodies", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Bodies),
             ],
             []),
         T(typeof(global::Puck.World.WorldAudioCue), true, JsonTypeInfoKind.Object, null,
