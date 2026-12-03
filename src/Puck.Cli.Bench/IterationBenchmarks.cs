@@ -44,7 +44,7 @@ public static partial class IterationBenchmarks {
             return CliExit.Refuse("bench loops", "--edit", editError);
         }
 
-        var parent = PuckPaths.Normalize(path: Path.GetFullPath(path: (output ?? Path.Combine(path1: root, path2: "artifacts/loops"))));
+        var parent = PuckPaths.Normalize(path: Path.GetFullPath(path: (output ?? RepositoryPaths.Artifact(relativePath: "loops"))));
         var copy = PuckPaths.Normalize(path: Path.Combine(path1: parent, path2: "worlds"));
         var run = PuckPaths.Normalize(path: Path.Combine(path1: parent, path2: Guid.NewGuid().ToString(format: "N")));
 

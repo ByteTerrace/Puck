@@ -253,7 +253,7 @@ public static partial class BenchmarkCommand {
     // A fresh run directory under `output`. A named parent resolves against the working directory as every argument does;
     // the default is the checkout's artifacts/benchmark, so a run started from a subdirectory writes where every other does.
     private static string RunDirectory(string? output) => Path.GetFullPath(path: Path.Combine(
-        path1: (output ?? RepositoryPaths.Resolve(relativePath: "artifacts/benchmark")),
+        path1: (output ?? RepositoryPaths.Artifact(relativePath: "benchmark")),
         path2: Guid.NewGuid().ToString(format: "N")
     ));
 

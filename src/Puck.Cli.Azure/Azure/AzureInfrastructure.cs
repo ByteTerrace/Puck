@@ -69,7 +69,7 @@ public static partial class AzureCommand {
 
             Console.WriteLine(value: $"Front Door rule {move.Rule.Name} holds order {move.Rule.Order} that the deployment gives another rule; moving it to {move.To} until the deployment writes it.");
             CliFiles.WriteJson(
-                path: "artifacts/front-door-rule-order.json",
+                path: AzurePaths.FrontDoorRuleOrder,
                 value: new JsonObject { ["properties"] = new JsonObject { ["order"] = move.To } }
             );
             await AzAsync(
@@ -79,7 +79,7 @@ public static partial class AzureCommand {
                 "--url",
                 url,
                 "--body",
-                "@artifacts/front-door-rule-order.json",
+                ("@" + AzurePaths.FrontDoorRuleOrder),
                 "-o",
                 "none"
             );
@@ -140,24 +140,24 @@ public static partial class AzureCommand {
                 throw new InvalidOperationException(message: $"CI is missing Microsoft Graph {permission}. Complete operator identity setup before deployment.");
             }
         }
-        Directory.CreateDirectory(path: "artifacts");
+        Directory.CreateDirectory(path: RepositoryPaths.Artifact(relativePath: ""));
         if (string.IsNullOrEmpty(value: infrastructure)) {
             if (CliGitHub.IsActions) { throw new InvalidOperationException(message: "CI deployment requires its compiled infrastructure artifact."); }
             await AzAsync(
                 "bicep",
                 "build",
                 "--file",
-                "src/Puck.Azure.Resources/main.bicep",
+                AzurePaths.Resource(name: "main.bicep"),
                 "--outfile",
-                "artifacts/production-infrastructure.json"
+                AzurePaths.ProductionInfrastructure
             );
             await AzAsync(
                 "bicep",
                 "build-params",
                 "--file",
-                "src/Puck.Azure.Resources/main.bicepparam",
+                AzurePaths.Resource(name: "main.bicepparam"),
                 "--outfile",
-                "artifacts/production-parameters.json"
+                AzurePaths.ProductionParameters
             );
         } else {
             if (Text(value: CliFiles.ReadJson(path: Path.Combine(
@@ -169,7 +169,7 @@ public static partial class AzureCommand {
                 executable: "git"
             )) { throw new InvalidDataException(message: "Infrastructure artifacts belong to another commit."); }
             File.Copy(
-                destFileName: "artifacts/production-infrastructure.json",
+                destFileName: AzurePaths.ProductionInfrastructure,
                 overwrite: true,
                 sourceFileName: Path.Combine(
                     path1: infrastructure,
@@ -177,7 +177,7 @@ public static partial class AzureCommand {
                 )
             );
             File.Copy(
-                destFileName: "artifacts/production-parameters.json",
+                destFileName: AzurePaths.ProductionParameters,
                 overwrite: true,
                 sourceFileName: Path.Combine(
                     path1: infrastructure,
@@ -185,7 +185,7 @@ public static partial class AzureCommand {
                 )
             );
             File.Copy(
-                destFileName: "artifacts/production-world-compute.json",
+                destFileName: AzurePaths.ProductionWorldCompute,
                 overwrite: true,
                 sourceFileName: Path.Combine(
                     path1: infrastructure,
@@ -193,7 +193,7 @@ public static partial class AzureCommand {
                 )
             );
         }
-        var parameters = CliFiles.ReadJson(path: "artifacts/production-parameters.json");
+        var parameters = CliFiles.ReadJson(path: AzurePaths.ProductionParameters);
 
         parameters["parameters"]!["owner"]!["value"] = new JsonObject { ["objectId"] = owner, ["principalType"] = "ServicePrincipal" };
         var name = Text(value: parameters["parameters"]!["resources"]!["value"]!["actors"]!["name"]);
@@ -216,11 +216,11 @@ public static partial class AzureCommand {
         // template declares, so its outputs are reused; any change, a failed or missing deployment, one deployed by hand,
         // or an explicit full reconcile (which repairs a resource changed in Azure by hand) applies in full.
         _ = parameters["parameters"]!.AsObject().Remove(propertyName: "inputIdentity");
-        var identity = Puck.Abstractions.ContentDigest.HexOfText(text: (File.ReadAllText(path: "artifacts/production-infrastructure.json") + "\n" + parameters.ToJsonString()));
+        var identity = Puck.Abstractions.ContentDigest.HexOfText(text: (File.ReadAllText(path: AzurePaths.ProductionInfrastructure) + "\n" + parameters.ToJsonString()));
 
         parameters["parameters"]!["inputIdentity"] = new JsonObject { ["value"] = identity };
         CliFiles.WriteJson(
-            path: "artifacts/production-parameters.json",
+            path: AzurePaths.ProductionParameters,
             value: parameters
         );
         var deployed = await AzJsonAsync(
@@ -242,7 +242,7 @@ public static partial class AzureCommand {
         ) {
             Console.WriteLine(value: $"Infrastructure inputs are unchanged (identity {identity}); the deployed platform's outputs are reused without a plan or apply.");
             CliFiles.WriteJson(
-                path: OutputsPath,
+                path: AzurePaths.Outputs,
                 value: deployed["outputs"]!.DeepClone()
             );
             return;
@@ -254,14 +254,14 @@ public static partial class AzureCommand {
             "-g",
             group,
             "--template-file",
-            "artifacts/production-infrastructure.json",
+            AzurePaths.ProductionInfrastructure,
             "--parameters",
-            "artifacts/production-parameters.json",
+            AzurePaths.ProductionParameters,
             "--no-pretty-print"
         );
 
         CliFiles.WriteJson(
-            path: "artifacts/production-plan.json",
+            path: AzurePaths.ProductionPlan,
             value: plan
         );
         if (((string?)plan["status"]) != "Succeeded") { throw new InvalidOperationException(message: "Production infrastructure planning failed."); }
@@ -271,7 +271,7 @@ public static partial class AzureCommand {
             plan: plan
         );
         CliFiles.WriteJson(
-            path: OutputsPath,
+            path: AzurePaths.Outputs,
             value: await AzJsonAsync(
                 "deployment",
                 "group",
@@ -281,9 +281,9 @@ public static partial class AzureCommand {
                 "-g",
                 group,
                 "--template-file",
-                "artifacts/production-infrastructure.json",
+                AzurePaths.ProductionInfrastructure,
                 "--parameters",
-                "artifacts/production-parameters.json",
+                AzurePaths.ProductionParameters,
                 "--query",
                 "properties.outputs",
                 "-o",
@@ -294,16 +294,16 @@ public static partial class AzureCommand {
     private static async Task DeployWorldPlatformAsync(string group) {
         var owner = await SetOwnerAsync(group: group);
 
-        Directory.CreateDirectory(path: "artifacts");
+        Directory.CreateDirectory(path: RepositoryPaths.Artifact(relativePath: ""));
         await AzAsync(
             "bicep",
             "build-params",
             "--file",
-            "src/Puck.Azure.Resources/main.bicepparam",
+            AzurePaths.Resource(name: "main.bicepparam"),
             "--outfile",
-            "artifacts/world-platform-source.json"
+            AzurePaths.WorldPlatformSource
         );
-        var source = CliFiles.ReadJson(path: "artifacts/world-platform-source.json")["parameters"]!;
+        var source = CliFiles.ReadJson(path: AzurePaths.WorldPlatformSource)["parameters"]!;
         var values = new JsonObject {
             ["configuration"] = source["resources"]!["value"]!["worldSilo"]!.DeepClone(),
             ["actionGroup"] = source["resources"]!["value"]!["worldSiloActionGroup"]!.DeepClone(),
@@ -326,7 +326,7 @@ public static partial class AzureCommand {
         };
 
         WriteParameters(
-            path: "artifacts/world-platform-parameters.json",
+            path: AzurePaths.WorldPlatformParameters,
             values: values
         );
         var outputs = await AzJsonAsync(
@@ -338,9 +338,9 @@ public static partial class AzureCommand {
             "-n",
             "puck-world-platform",
             "--template-file",
-            "src/Puck.Azure.Resources/worldSiloPlatform.bicep",
+            AzurePaths.Resource(name: "worldSiloPlatform.bicep"),
             "--parameters",
-            "@artifacts/world-platform-parameters.json",
+            ("@" + AzurePaths.WorldPlatformParameters),
             "--query",
             "properties.outputs",
             "-o",
@@ -361,7 +361,7 @@ public static partial class AzureCommand {
 
         if (mcp["value"] is not null) { outputs["worldMcpConfiguration"] = mcp.DeepClone(); } else if (source["worldMcp"]?["value"] is not null) { throw new InvalidOperationException(message: "Deploy unified infrastructure or deploy-world-mcp before enabling MCP in an application release."); }
         CliFiles.WriteJson(
-            path: OutputsPath,
+            path: AzurePaths.Outputs,
             value: outputs
         );
     }
@@ -370,11 +370,11 @@ public static partial class AzureCommand {
             "bicep",
             "build-params",
             "--file",
-            "src/Puck.Azure.Resources/main.bicepparam",
+            AzurePaths.Resource(name: "main.bicepparam"),
             "--outfile",
-            "artifacts/world-mcp-source.json"
+            AzurePaths.WorldMcpSource
         );
-        var source = CliFiles.ReadJson(path: "artifacts/world-mcp-source.json")["parameters"]!;
+        var source = CliFiles.ReadJson(path: AzurePaths.WorldMcpSource)["parameters"]!;
         var settings = (source["worldMcp"]?["value"] ?? throw new InvalidOperationException(message: "Set BICEPPARAM_WORLD_MCP to the explicit participant policy."));
         var outputs = await AzJsonAsync(
             "deployment",
@@ -416,7 +416,7 @@ public static partial class AzureCommand {
         var route = resources["frontDoor"]!["routes"]!.AsArray().First(predicate: row => (Text(value: row!["originGroupName"]) == "api"))!;
 
         WriteParameters(
-            path: "artifacts/world-mcp-parameters.json",
+            path: AzurePaths.WorldMcpParameters,
             values: new JsonObject {
                 ["settings"] = settings.DeepClone(),
                 ["configuration"] = configuration.DeepClone(),
@@ -450,14 +450,14 @@ public static partial class AzureCommand {
             "-g",
             group,
             "--template-file",
-            "src/Puck.Azure.Resources/worldMcp.bicep",
+            AzurePaths.Resource(name: "worldMcp.bicep"),
             "--parameters",
-            "@artifacts/world-mcp-parameters.json",
+            ("@" + AzurePaths.WorldMcpParameters),
             "--no-pretty-print"
         );
 
         CliFiles.WriteJson(
-            path: "artifacts/world-mcp-plan.json",
+            path: AzurePaths.WorldMcpPlan,
             value: plan
         );
         if (
@@ -476,9 +476,9 @@ public static partial class AzureCommand {
             "-n",
             "puck-world-mcp",
             "--template-file",
-            "src/Puck.Azure.Resources/worldMcp.bicep",
+            AzurePaths.Resource(name: "worldMcp.bicep"),
             "--parameters",
-            "@artifacts/world-mcp-parameters.json",
+            ("@" + AzurePaths.WorldMcpParameters),
             "--query",
             "properties.outputs",
             "-o",
@@ -487,7 +487,7 @@ public static partial class AzureCommand {
 
         outputs["worldMcpConfiguration"] = deployed["worldMcpConfiguration"]!.DeepClone();
         CliFiles.WriteJson(
-            path: OutputsPath,
+            path: AzurePaths.Outputs,
             value: outputs
         );
     }
@@ -505,17 +505,17 @@ public static partial class AzureCommand {
     // old version deploys the old content without a word. With publish, a version not yet published is created; without
     // it, the build refuses, since nothing that consumes the pin could restore it.
     private static async Task PublishTemplateSpecsAsync(bool publish) {
-        const string Sources = "src/Puck.Azure.Resources";
-        const string Destination = "artifacts/template-specs";
+        var sources = AzurePaths.Resources;
+        var destination = AzurePaths.TemplateSpecs;
         // bicepconfig.json is JSON with comments.
         var alias = JsonNode.Parse(
             documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip },
-            json: File.ReadAllText(path: $"{Sources}/bicepconfig.json")
+            json: File.ReadAllText(path: AzurePaths.Resource(name: "bicepconfig.json"))
         )!["moduleAliases"]!["ts"]!["bvm"]!;
         var subscription = Text(value: alias["subscription"]);
         var group = Text(value: alias["resourceGroup"]);
 
-        Directory.CreateDirectory(path: Destination);
+        Directory.CreateDirectory(path: destination);
         var existing = await AzJsonAsync(
             "ts",
             "list",
@@ -529,17 +529,20 @@ public static partial class AzureCommand {
             "json"
         );
 
-        foreach (var spec in CliFiles.ReadJson(path: $"{Sources}/template-specs.json").AsArray()) {
+        foreach (var spec in CliFiles.ReadJson(path: AzurePaths.Resource(name: "template-specs.json")).AsArray()) {
             var name = Text(value: spec!["name"]);
             var version = Text(value: spec["version"]);
-            var template = $"{Destination}/{name}.json";
+            var template = Path.Combine(
+                path1: destination,
+                path2: $"{name}.json"
+            );
 
             await AzAsync(
                 "bicep",
                 "build",
                 "--file",
                 Path.Combine(
-                    path1: Sources,
+                    path1: sources,
                     path2: Text(value: spec["path"])
                 ),
                 "--outfile",
