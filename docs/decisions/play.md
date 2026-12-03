@@ -224,7 +224,7 @@ typed, its replies) is authority state of the object, keyed by the object
 rather than by the player using it, and every observer's view of that screen
 draws it; its type is sized to read from a step or two behind the one typing.
 The standard's terminal console (`worlds/standard/contexts/terminal-console.puck`)
-and the gallery displays' terminal mode (`worlds/debug/shapes.puck`'s
+and the gallery displays' terminal mode (`worlds/gallery/shapes.puck`'s
 `terminalScreenPaints`) are the worked example.
 
 **Most UI is diegetic (the owner's ruling).** Player-facing interfaces, such as
@@ -785,7 +785,7 @@ The module authors the kits, the registers the actions use (once), the `form` se
 the suit switch, the chase camera, the play layout and the companion slot. Switching suits is a register write, so a
 rule, a replay, the console and a crossing switch it alike, and a world that reads more than the suit (noclip, a craft)
 refines the `form` selectors by name. An avatar or a suit authors no world setting: light, air, floor, gravity, bodies
-and spawn points are the world's (the debug world set's settings are `worlds/debug/set.puck`, and each world of the
+and spawn points are the world's (the debug world set's settings are `worlds/gallery/set.puck`, and each world of the
 set stands its own floor and spawn points).
 
 Every action is one value of one shape (`worlds/standard/player/actions.puck`: holds, shaping, held pace, programs
@@ -827,13 +827,13 @@ The owner's rulings:
     player slipping through the nets on level 1 is not a gap in it but the
     small player's own lesson: they escape through the mesh and learn that, at
     that size, they can use the mouse holes, such as the little house's door on
-    level 1's north gallery (`worlds/debug/gallery/mouse-house.puck`). A floor button sinks
+    level 1's north gallery (`worlds/gallery/building/mouse-house.puck`). A floor button sinks
     under a player and opens a nearby net while it is held. Released, it rises
     over a window too short to sprint through before the net closes. A field
     cast over the button slows its rise enough for an average player to make it.
   - **The group puzzle** needs five players on a set of tiles at once, so a solo
     player cannot solve it. Solving it unlocks the Humble Gaming Deck cartridge
-    Moth Valley (`worlds/debug/cartridges/deck/moth-valley.hgd.puck`) on half
+    Moth Valley (`worlds/gallery/cartridges/deck/moth-valley.hgd.puck`) on half
     the gaming devices for a short tease. A field cast at a device keeps that
     device's unlock open for 15 minutes. Working out to do that is the
     puzzle's social second half.

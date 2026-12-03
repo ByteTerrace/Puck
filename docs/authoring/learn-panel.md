@@ -9,8 +9,8 @@ and the formula's numbers follow at once. The standard package authors the
 behaviour (`worlds/standard/learn-panel.puck`). A world places the panel's
 regions, draws it with its own paints and says what each subject shows. The
 debug world's shape stations are the worked use: each console's LEARN button
-opens the maths of the exhibit on its turntable (`worlds/debug/shapes.puck`'s
-`learnPaints` and `learnExhibits`, `worlds/debug/shape-station.puck`).
+opens the maths of the exhibit on its turntable (`worlds/gallery/shapes.puck`'s
+`learnPaints` and `learnExhibits`, `worlds/gallery/shape-station.puck`).
 
 ## The maths is the engine's
 

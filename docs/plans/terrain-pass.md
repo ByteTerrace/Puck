@@ -120,7 +120,7 @@ never amplify it. One mechanism covers what authors ask for:
   package's templates pair the two from one table, so the region is written
   once.
 - **Relief only in a region:** `inside: 1, outside: 0`. The gallery's
-  `shape-noise-mask` (`worlds/debug/shapes.puck`) keeps its relief on its slab
+  `shape-noise-mask` (`worlds/gallery/shapes.puck`) keeps its relief on its slab
   this way.
 
 The `.puck` form uses the same row syntax as the creation's shapes. A `mask`
@@ -438,7 +438,7 @@ dearest:
 - **Step C: the exhibit and the gallery.** The lake's mask is authored
   (`terrainCarveMask` in `worlds/standard/terrain.puck`, the sector's call in
   `worlds/debug/valley.puck`), and the gallery's RELIEF MASK exhibit
-  (`shape-noise-mask` in `worlds/debug/shapes.puck`) stands before NOISE: a
+  (`shape-noise-mask` in `worlds/gallery/shapes.puck`) stands before NOISE: a
   relieved slab with a bowl pressed into it, under one mask over the bowl and
   one that keeps the relief on the slab, so plinth and plaque stay clean in
   the same creation. The exhibit reads as its plaque says on both backends,

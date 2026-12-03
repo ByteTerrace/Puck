@@ -5,4 +5,4 @@ allowed_tools: [Read, Glob, Grep, Skill]
 tags: [regression]
 ---
 
-No checkout is mounted in this session. I edited `worlds/debug/cartridges/cgb/tetromino.cgb.puck` and typed `forge.play 0 worlds/debug/cartridges/cgb/tetromino.cgb.puck` into the running World's console, and it refuses. What is wrong, and what is the loop from editing the source to seeing it play?
+No checkout is mounted in this session. I edited `worlds/gallery/cartridges/cgb/tetromino.cgb.puck` and typed `forge.play 0 worlds/gallery/cartridges/cgb/tetromino.cgb.puck` into the running World's console, and it refuses. What is wrong, and what is the loop from editing the source to seeing it play?

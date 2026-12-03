@@ -25,7 +25,7 @@ public static partial class WorldFederationCodec {
         var writer = new WireWriter();
 
         writer.WriteString(value: request.SourceAuthority);
-        WorldWireLeaves.WriteMobility(
+        WorldMobilityIdentity.Write(
             writer,
             request.Mobility
         );
@@ -47,7 +47,7 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeTravelerObservation(ReadOnlySpan<byte> body, out WorldTravelerObservation request, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
         var source = reader.ReadRequiredString("observation source authority");
-        var mobility = WorldWireLeaves.ReadMobility(reader: ref reader);
+        var mobility = WorldMobilityIdentity.Read(reader: ref reader);
         var ceiling = ((WorldDisclosureTier)reader.ReadByte());
         var hops = reader.ReadByte();
         var continuation = (reader.ReadBoolean()

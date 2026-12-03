@@ -247,10 +247,10 @@ own first errors with their file, line and column.
 Example:
 
 ```text
-worlds/debug/gallery/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
+worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
   worlds/debug/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
   Fix the error in 'worlds/debug/shell.puck' and compile again.
-  imported from worlds/debug/gallery-root.puck(2,1): Imported 'gallery/hall' here.
+  imported from worlds/gallery/gallery.puck(2,1): Imported 'gallery/hall' here.
 ```
 
 Fix: for a missing file, check the name and that the file exists beside the importing source; an import names the file

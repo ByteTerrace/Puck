@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 using Xunit;
 
@@ -13,6 +14,12 @@ namespace Puck.SdfVm.Tests;
 /// lattice is taken again, and a new program restarts the slice.
 /// </summary>
 public sealed class SdfFieldSliceLawTests {
+    // The slice laws drive progress by answering lattices. Give each run a readback budget independent of other laws.
+    private static MeshBakeTestRun SliceRun(string residency) => new(new SdfMeshPathBake {
+        HostAccount = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30), lowMemorySignaled: static () => false),
+        Residency = residency,
+    });
+
     private static readonly Vector3 SphereCentre = new(x: 0.2f, y: 0.5f, z: -0.1f);
     private const float SphereRadius = 0.6f;
     private static readonly Vector3 GaugeRadii = new(x: 0.9f, y: 0.3f, z: 0.5f);
@@ -84,7 +91,7 @@ public sealed class SdfFieldSliceLawTests {
 
     [Fact]
     public void AnExactFieldReadsAGradientOfOneAndDrawsWhite() {
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-exact" });
+        using var bakeRun = SliceRun(residency: "slice-exact");
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
         var completions = 0;
@@ -129,7 +136,7 @@ public sealed class SdfFieldSliceLawTests {
     }
     [Fact]
     public void AGaugeReadsBelowOneAndDrawsBlueWhileTheSliceGoesBeforeAPendingGroup() {
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-gauge" });
+        using var bakeRun = SliceRun(residency: "slice-gauge");
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
         var frame = Frame(half: new Vector3(value: 0.25f));
@@ -173,7 +180,7 @@ public sealed class SdfFieldSliceLawTests {
     }
     [Fact]
     public void ANewProgramRestartsTheSliceAndItsStaleAnswersAreDropped() {
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-restart" });
+        using var bakeRun = SliceRun(residency: "slice-restart");
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
         var completions = 0;
@@ -200,7 +207,7 @@ public sealed class SdfFieldSliceLawTests {
     public void AnOverestimateDrawsRedAndAFieldWithNoSurfaceNearHasNoNearSurfaceReading() {
         var completions = 0;
         var doubled = new SdfFieldSlice(axis: SdfAxis.Z, bands: 0.1f, centre: new Vector2(x: SphereCentre.X, y: SphereCentre.Y), completed: _ => completions++, half: 1f, offset: (SphereCentre.Z + 0.4f), resolution: 32);
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-doubled" });
+        using var bakeRun = SliceRun(residency: "slice-doubled");
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
 
@@ -231,7 +238,7 @@ public sealed class SdfFieldSliceLawTests {
             return ((distance <= Ceiling) ? distance : (Ceiling + (0.02f * (distance - Ceiling))));
         }
 
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-clipped" });
+        using var bakeRun = SliceRun(residency: "slice-clipped");
 
         var bake = bakeRun.Bake;
 
@@ -263,7 +270,7 @@ public sealed class SdfFieldSliceLawTests {
     }
     [Fact]
     public void ASliceNoShapeAnswersSaysSoAndDrawsGrey() {
-        using var bakeRun = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "slice-empty" });
+        using var bakeRun = SliceRun(residency: "slice-empty");
         var bake = bakeRun.Bake;
         var dresser = bakeRun.Dresser;
         var completions = 0;

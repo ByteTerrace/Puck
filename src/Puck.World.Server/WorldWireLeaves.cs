@@ -5,15 +5,11 @@ using Puck.Physics.Motion;
 
 namespace Puck.World.Server;
 
-/// <summary>The Server-side leaves more than one codec carries: the <see cref="WorldEntityAddress"/>/
-/// <see cref="WorldMobilityIdentity"/> leaf shared by <see cref="WorldAuthorityCheckpointCodec"/> and
-/// <see cref="WorldFederationCodec"/> — a checkpoint's own body and a federation peer's cohort/route/intent leaves all
-/// carry the identical <c>[authority][index][generation]</c> address plus <c>[address][epoch]</c> mobility shape — and
-/// the <see cref="WorldPeerEventEntry"/> leaf shared by the checkpoint and the <c>.puckreplay</c> tape. <see cref="ReadEntityAddress"/> refuses a blank authority by name
-/// (<see cref="WireReader.ReadRequiredString"/>) rather than accepting one and reading a mobility credential no live
-/// address can ever hold — deliberately stricter than the checkpoint codec's own leaf used to be, since a checkpoint
-/// is trusted local state while a federation peer's bytes are not: the one shared reader applies the untrusted-input
-/// discipline everywhere. Public so a law can read and write exactly the leaf a tape or checkpoint carries.</summary>
+/// <summary>The hand-written Server-side leaves more than one codec carries: the commit member, the peer event entry,
+/// the continuum and the federated input, shared by <see cref="WorldAuthorityCheckpointCodec"/>,
+/// <see cref="WorldFederationCodec"/> and the <c>.puckreplay</c> tape. Every reader applies the untrusted-input
+/// discipline, since a federation peer's bytes are not trusted. Public so a law can read and write exactly the leaf a
+/// tape or checkpoint carries.</summary>
 public static class WorldWireLeaves {
     /// <summary>Reads the disclosure tier shared by peer and session lifecycle/checkpoint leaves.</summary>
     public static WorldDisclosureTier ReadDisclosureTier(ref WireReader reader) {
@@ -24,16 +20,6 @@ public static class WorldWireLeaves {
         }
         return tier;
     }
-    /// <summary>Writes the source authority and id that identify one crossing.</summary>
-    public static void WriteTransferKey(WireWriter writer, WorldTransferKey key) {
-        writer.WriteString(value: key.SourceAuthority);
-        writer.WriteUInt64(value: key.TransferId);
-    }
-    /// <summary>Reads one crossing key, refusing a blank source authority on both live and durable paths.</summary>
-    public static WorldTransferKey ReadTransferKey(ref WireReader reader) => new(
-        SourceAuthority: reader.ReadRequiredString(field: "transfer key source authority"),
-        TransferId: reader.ReadUInt64()
-    );
     /// <summary>Writes a complete arriving member, including its travelling identity projection.</summary>
     public static void WriteCommitMember(WireWriter writer, WorldTransferCommitMember member) {
         WorldIdentityProjectionWire.WriteOptional(projection: member.Profile, writer: writer);
@@ -48,38 +34,6 @@ public static class WorldWireLeaves {
         var (memberId, companion) = ReadMemberIdentity(reader: ref reader);
 
         return (motion with { Companion = companion, MemberId = memberId, Profile = profile });
-    }
-    /// <summary>Writes one face frame: origin, right, up and normal, then the half-width, half-height and half-depth.
-    /// <see cref="ReadFaceFrame"/> reads them back in this order by name, so the record's own parameter order never
-    /// decides the bytes.</summary>
-    public static void WriteFaceFrame(WireWriter writer, WorldFaceFrame frame) {
-        writer.WriteFixedVector(value: frame.Origin);
-        writer.WriteFixedVector(value: frame.Right);
-        writer.WriteFixedVector(value: frame.Up);
-        writer.WriteFixedVector(value: frame.Normal);
-        writer.WriteFixed(value: frame.HalfWidth);
-        writer.WriteFixed(value: frame.HalfHeight);
-        writer.WriteFixed(value: frame.HalfDepth);
-    }
-    /// <summary>Reads one face frame written by <see cref="WriteFaceFrame"/>.</summary>
-    public static WorldFaceFrame ReadFaceFrame(ref WireReader reader) {
-        var origin = reader.ReadFixedVector();
-        var right = reader.ReadFixedVector();
-        var up = reader.ReadFixedVector();
-        var normal = reader.ReadFixedVector();
-        var halfWidth = reader.ReadFixed();
-        var halfHeight = reader.ReadFixed();
-        var halfDepth = reader.ReadFixed();
-
-        return new WorldFaceFrame(
-            HalfDepth: halfDepth,
-            HalfHeight: halfHeight,
-            HalfWidth: halfWidth,
-            Normal: normal,
-            Origin: origin,
-            Right: right,
-            Up: up
-        );
     }
     /// <summary>Writes the authentication provenance retained by an admission.</summary>
     public static void WriteAdmissionTrust(WireWriter writer, WorldAdmissionTrustIdentity? trust) {
@@ -144,7 +98,7 @@ public static class WorldWireLeaves {
         writer.WriteInt32(value: memberId);
         writer.WriteOptionalClass(
             value: companion,
-            writeValue: WriteTransferCompanion
+            writeValue: static (w, c) => WorldTransferCompanion.Write(writer: w, value: c)
         );
     }
     /// <summary>Reads what <see cref="WriteMemberIdentity"/> wrote, refusing an id below <c>-1</c>.</summary>
@@ -160,75 +114,8 @@ public static class WorldWireLeaves {
             );
         }
 
-        return (memberId, reader.ReadOptionalClass(readValue: static (ref WireReader r) => ReadTransferCompanion(reader: ref r)));
+        return (memberId, reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldTransferCompanion.Read(reader: ref r)));
     }
-    /// <summary>Writes what a crossing member carries as a companion: its role, followed member, title authority, driver
-    /// pin and custody ticket.</summary>
-    /// <param name="writer">The writer.</param>
-    /// <param name="companion">The companion leaf.</param>
-    public static void WriteTransferCompanion(WireWriter writer, WorldTransferCompanion companion) {
-        writer.WriteString(value: companion.Role);
-        writer.WriteOptional(
-            value: companion.FollowsMember,
-            writeValue: static (w, member) => w.WriteInt32(value: member)
-        );
-        writer.WriteString(value: companion.Home);
-        writer.WriteNullableString(value: companion.Driver);
-        writer.WriteOptional(
-            value: companion.Ticket,
-            writeValue: static (w, ticket) => {
-                w.WriteString(value: ticket.Home);
-                WriteEntityAddress(
-                    address: ticket.Incarnation,
-                    writer: w
-                );
-                WriteTransferKey(writer: w, key: ticket.Hop);
-                w.WriteUInt64(value: ticket.Epoch);
-            }
-        );
-    }
-    /// <summary>Reads a companion leaf written by <see cref="WriteTransferCompanion"/>, refusing a blank role or title
-    /// authority, and a ticket whose title authority or incarnation names another home than the companion's.</summary>
-    /// <param name="reader">The reader.</param>
-    /// <returns>The companion leaf.</returns>
-    public static WorldTransferCompanion ReadTransferCompanion(ref WireReader reader) {
-        var role = reader.ReadRequiredString(field: "companion role");
-        var follows = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadInt32());
-        var home = reader.ReadRequiredString(field: "companion home");
-        var driver = reader.ReadNullableString(field: "companion driver");
-        var ticket = reader.ReadOptional(readValue: static (ref WireReader r) => new WorldCustodyTicket(
-            Home: r.ReadRequiredString(field: "ticket home"),
-            Incarnation: ReadEntityAddress(reader: ref r),
-            Hop: ReadTransferKey(reader: ref r),
-            Epoch: r.ReadUInt64()
-        ));
-
-        if (
-            !reader.Failed &&
-            (ticket is { } carried) &&
-            (!string.Equals(a: carried.Home, b: home, comparisonType: StringComparison.Ordinal) || !string.Equals(a: carried.Incarnation.Authority, b: home, comparisonType: StringComparison.Ordinal))
-        ) {
-            reader.Fail(
-                detail: $"companion ticket names title authority '{carried.Home}' for an incarnation of '{carried.Incarnation.Authority}', not the companion's home '{home}'",
-                refusal: WireRefusal.PayloadMalformed
-            );
-        }
-
-        return new WorldTransferCompanion(
-            Driver: driver,
-            FollowsMember: follows,
-            Home: home,
-            Role: role,
-            Ticket: ticket
-        );
-    }
-    /// <summary>Reads a <see cref="WorldEntityAddress"/>, refusing a blank authority.</summary>
-    public static WorldEntityAddress ReadEntityAddress(ref WireReader reader) => new(
-        Authority: reader.ReadRequiredString(field: "entity address authority"),
-        Index: reader.ReadInt32(),
-        Generation: reader.ReadInt32(),
-        Titled: reader.ReadBoolean()
-    );
     /// <summary>Reads a traveler's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>), refusing a
     /// value outside the reduced interval <c>[-pi, pi]</c>, which no accumulation produces.</summary>
     public static Puck.Maths.FixedQ4816 ReadTravelTurn(ref WireReader reader, string field) {
@@ -246,12 +133,6 @@ public static class WorldWireLeaves {
 
         return turn;
     }
-    /// <summary>Reads a <see cref="WorldMobilityIdentity"/>.</summary>
-    public static WorldMobilityIdentity ReadMobility(ref WireReader reader) => new(
-        Incarnation: ReadEntityAddress(reader: ref reader),
-        Epoch: reader.ReadUInt64(),
-        DepartedFrom: ReadEntityAddress(reader: ref reader)
-    );
     /// <summary>Reads a <see cref="WorldPeerEventEntry"/> — the peer admission/disconnect row the authority
     /// checkpoint and the <c>.puckreplay</c> tape both carry — refusing a catalog rig outside the catalog and an
     /// identity that is not the peer principal of the body and generation the row names.</summary>
@@ -329,43 +210,12 @@ public static class WorldWireLeaves {
 
         return true;
     }
-    /// <summary>Writes a <see cref="WorldEntityAddress"/>.</summary>
-    public static void WriteEntityAddress(WireWriter writer, WorldEntityAddress address) {
-        writer.WriteString(value: address.Authority);
-        writer.WriteInt32(value: address.Index);
-        writer.WriteInt32(value: address.Generation);
-        writer.WriteBoolean(value: address.Titled);
-    }
-    /// <summary>Returns the bytes <see cref="WriteEntityAddress"/> writes for an address.</summary>
-    /// <param name="address">The address.</param>
-    /// <returns>The byte count.</returns>
-    public static int EntityAddressSize(WorldEntityAddress address) => (WireRecordSupport.StringSize(value: address.Authority) + sizeof(int) + sizeof(int) + 1);
-    /// <summary>Returns the bytes <see cref="WriteMobility"/> writes for a mobility identity.</summary>
-    /// <param name="mobility">The mobility identity.</param>
-    /// <returns>The byte count.</returns>
-    public static int MobilitySize(WorldMobilityIdentity mobility) => (EntityAddressSize(address: mobility.Incarnation) + sizeof(ulong) + EntityAddressSize(address: mobility.DepartedFrom));
-    /// <summary>The fewest bytes <see cref="WriteMobility"/> writes: two addresses with empty authorities and the epoch.</summary>
-    public const int MobilityMinimumBytes = ((2 * (sizeof(ushort) + sizeof(int) + sizeof(int) + 1)) + sizeof(ulong));
     /// <summary>Returns the bytes <see cref="WriteContinuum"/> writes: every continuum takes the same.</summary>
     /// <param name="continuum">The continuum.</param>
     /// <returns>The byte count.</returns>
     public static int ContinuumSize(WorldContinuumTrajectory continuum) => ContinuumBytes;
     /// <summary>The bytes <see cref="WriteContinuum"/> writes: the previous position, four ticks and the boundary count.</summary>
     public const int ContinuumBytes = ((3 * sizeof(long)) + (4 * sizeof(ulong)) + 1);
-    /// <summary>Writes a <see cref="WorldMobilityIdentity"/>. Kept <c>Action&lt;WireWriter, WorldMobilityIdentity&gt;</c>-shaped
-    /// (no <see langword="in"/> parameter) so it keeps serving as a bare method-group argument to the checkpoint
-    /// codec's generic <c>WriteOptional</c>/<c>WriteArray</c> helpers.</summary>
-    public static void WriteMobility(WireWriter writer, WorldMobilityIdentity mobility) {
-        WriteEntityAddress(
-            writer: writer,
-            address: mobility.Incarnation
-        );
-        writer.WriteUInt64(value: mobility.Epoch);
-        WriteEntityAddress(
-            writer: writer,
-            address: mobility.DepartedFrom
-        );
-    }
     public static void WriteContinuum(WireWriter writer, WorldContinuumTrajectory continuum) {
         writer.WriteFixedVector(value: continuum.PreviousPosition);
         writer.WriteUInt64(value: continuum.SourceTick);
@@ -472,7 +322,7 @@ public static class WorldWireLeaves {
         );
         writer.WriteOptional(
             value: member.Drives,
-            writeValue: WriteEntityAddress
+            writeValue: static (w, address) => WorldEntityAddress.Write(writer: w, value: address)
         );
     }
     /// <summary>Reads what <see cref="WriteCommitMemberMotion"/> writes, as a member with no profile.</summary>
@@ -506,7 +356,7 @@ public static class WorldWireLeaves {
             readValue: static (ref WireReader r) => ReadContinuum(reader: ref r)
         );
         var drives = reader.ReadOptional(
-            readValue: static (ref WireReader r) => ReadEntityAddress(reader: ref r)
+            readValue: static (ref WireReader r) => WorldEntityAddress.Read(reader: ref r)
         );
 
         return new WorldTransferCommitMember(

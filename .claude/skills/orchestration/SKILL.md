@@ -48,7 +48,7 @@ a new direction.
 
 While the debug world is not validated (AGENTS.md, "Puck's purpose"), every boot, `compile
 --validate`, sweep, benchmark and test the lead runs names a gallery root
-(`worlds/debug/gallery-root.puck` or a variant), a lab under `worlds/debug/labs/`, or a test world
+(`worlds/gallery/gallery.puck` or a variant), a lab under `worlds/debug/labs/`, or a test world
 based on them. `puck sweep` and `puck benchmark`, which default to `worlds/debug`, always get
 `--world`. Where a procedure below names a batch's sweep or route, it runs on those worlds.
 
@@ -357,7 +357,7 @@ what the batch changed and looks into a red result. "What the merge touched" inc
   runs it itself;
 - every batch runs `puck docs links`, because two lanes that each pass can break each other's
   citations and CI checks only `main`; a failure the batch caused is fixed before the fast-forward;
-- every batch runs `puck compile worlds/debug/gallery-root.puck --validate` on the merged head: two
+- every batch runs `puck compile worlds/gallery/gallery.puck --validate` on the merged head: two
   lanes that each fit a shared budget (the rule-work ceiling) can exceed it together;
 - every check runs from a CLI and test binaries rebuilt after the merge;
 - never merge into a tree while checks run against it: `puck test` reads `.puck` sources live, so a

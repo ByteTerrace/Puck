@@ -27,7 +27,7 @@ Three of the owner's rulings in AGENTS.md shape everything below:
   batch pass over many landed changes.
 - **The debug world is not validated now** (AGENTS.md, "Puck's purpose"). Every
   compile, boot, test, sweep and benchmark names a gallery root
-  (`worlds/debug/gallery-root.puck` or a variant), a lab under
+  (`worlds/gallery/gallery.puck` or a variant), a lab under
   `worlds/debug/labs/`, or a test world based on them. A test world whose basis
   is `"debug"` is not run, and every check below that names the debug world is
   held until the owner says otherwise.
@@ -254,7 +254,7 @@ enough. A look is judged only on a settled scene
 ([readings](#readings-and-measurement)); a capture taken before is partial and
 carries no verdict. Read the scene from the world before judging any pixel:
 
-1. `body.where` (position, facts) and the place guide (`worlds/debug/gallery.md`
+1. `body.where` (position, facts) and the place guide (`worlds/gallery/README.md`
    or `<place>.md`) for what stands there and its reference panels.
 2. `world.view.pick <x> <y>` over every region of the frame (normalized
    coordinates): it names the placement, prototype and material under a pixel.
@@ -262,7 +262,7 @@ carries no verdict. Read the scene from the world before judging any pixel:
    as clouds until picks named them. Pick does not yet report volumes, so a
    region it passes through is checked against the place guide's volume
    exhibits (`shape-volume-flow`, `shape-volume-cloud`, `motion-volume` in
-   `worlds/debug/shapes.md`) before anyone calls it a hole or a defect: the
+   `worlds/gallery/shapes.md`) before anyone calls it a hole or a defect: the
    gallery's dark volume exhibit has been reported as a "black blob" more than
    once, by partners and by the lead who routed it.
 3. The authored intent: the placement's `.puck` source and its comments, and
@@ -436,7 +436,7 @@ Device laws are the test classes marked `[Trait("Category", "Gpu")]`
 `HostProcesses.DeviceTestAssemblies`; a full run of one of those suites is GPU work
 even though most of it is CPU. Beside another GPU job, run suites with
 `--filter-not-trait Category=Gpu`. `puck docs citations` boots `Puck.World`
-over `worlds/debug/gallery-root.puck` (headless, then windowed) to read its help
+over `worlds/gallery/gallery.puck` (headless, then windowed) to read its help
 vocabulary, so it is GPU work, run by the lead, unless given `--enumeration <file>`; `puck docs links` only reads files and runs at any
 time. A World run with effective `host.presentation: none` uses no GPU.
 

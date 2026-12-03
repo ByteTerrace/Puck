@@ -62,7 +62,7 @@ public sealed class ColourIdleEquivalenceLawTests {
     [InlineData("tetromino.cgb", ConsoleModel.DmgC, false)]
     [Theory]
     public void TheColourMachineIdlesExactlyAsTheReferenceClockSteps(string cartridge, ConsoleModel model, bool rastered) {
-        var document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: RepositoryPaths.Resolve(relativePath: $"worlds/debug/cartridges/cgb/{cartridge}.puck"));
+        var document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: $"{cartridge}.puck"));
 
         if (rastered) {
             document = (document with {

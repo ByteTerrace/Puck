@@ -27,7 +27,7 @@ file is corrected in the same change.
 | Cartridge vocabulary | `src/Puck.GamingBricks.Transpiler` |
 | Expression vocabulary (operators, named functions) | `Puck.State.ExpressionOperators`, `Puck.State.ExpressionVocabulary` |
 | CLI verbs | `src/Puck.Cli.Worlds` (`Transpiler/`: compile, decompile, lint, lsp, migrate, embed; `Test/`; `Vocabulary/`), `src/Puck.Cli.Format` (format) |
-| Shipped sources | the world packages, `worlds/<id>/` (the debug world: `worlds/debug/**/*.puck`, cartridges under `worlds/debug/cartridges/`), `src/Puck.World.Transpiler/Samples/`; the quarantined worlds under `experimental/` are prior art |
+| Shipped sources | the world packages, `worlds/<id>/` (the gallery package `worlds/gallery/`, the official world `worlds/official/`, the debug world `worlds/debug/`; each package's cartridges under its own `cartridges/`), `src/Puck.World.Transpiler/Samples/`; the quarantined worlds under `experimental/` are prior art |
 
 A document's `schema:` field selects its vocabulary, never the filename.
 

@@ -13,7 +13,7 @@ namespace Puck.GamingBricks.Transpiler.Tests;
 public class CartridgeRoundTripTests {
     // The shipped tetromino cartridge, which exercises every action kind, both condition kinds, all eight arithmetic
     // operations and nested control flow.
-    private static readonly string TetrominoPath = RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/cgb/tetromino.cgb.puck");
+    private static readonly string TetrominoPath = Puck.Testing.CommittedCartridges.Find(fileName: "tetromino.cgb.puck");
 
     // Both sides go through the emitter's own canonicalizer, so the comparison is about content rather than about
     // which order the two producers happened to write their keys in.
@@ -46,14 +46,7 @@ public class CartridgeRoundTripTests {
         return lowered.Value;
     }
 
-    // Every target folder's sources; shared/ holds the modules they import, which are no document of their own.
-    public static IEnumerable<object[]> CommittedSources() => Directory.EnumerateFiles(
-        RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges"),
-        "*.puck",
-        SearchOption.AllDirectories
-    )
-        .Where(predicate: static path => (Path.GetFileName(path: Path.GetDirectoryName(path: path)) != "shared"))
-        .Order(comparer: StringComparer.Ordinal).Select(selector: path => new object[] { path });
+    public static IEnumerable<object[]> CommittedSources() => Puck.Testing.CommittedCartridges.Sources().Select(selector: path => new object[] { path });
     [Fact]
     public void TestACartridgeRuleBodyReadsAColonBeforeAContainerAsTheContainer() {
         const string Source = """

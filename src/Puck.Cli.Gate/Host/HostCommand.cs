@@ -231,7 +231,9 @@ public static class HostCommand {
         return CliExit.Success;
     }
     private static Command CreateHeap() {
-        var pidOption = new Option<int>(name: "--pid") { Description = "The .NET process to walk, such as a World's process id from puck_world_start.", Required = true };
+        var pidOption = CliOptions.Count(description: "The .NET process to walk, such as a World's process id from puck_world_start.", minimum: 1, name: "--pid");
+
+        pidOption.Required = true;
         var minimumOption = CliOptions.Count(defaultValue: 4, description: "The smallest large-object-heap tenant to name, in MiB; smaller large objects count only in the totals.", minimum: 0, name: "--min-mib");
         var depthOption = CliOptions.Count(defaultValue: 1, description: "How many first referrers to name above each tenant: 1 names its holder, 2 the holder's holder too, and so on.", minimum: 1, name: "--depth");
         var pathOption = new Option<string?>(name: "--path") { Description = "The full name of a type (such as Puck.World.Server.WorldServer) whose every live object is traced back to the root that keeps it." };
@@ -275,11 +277,11 @@ public static class HostCommand {
 
     // The options both trace verbs take: a process to record or a trace already taken, and the window and thread read.
     private sealed class TraceOptions(string traceKinds, int seconds, string threadUnit, string focusDescription, string fromDescription) {
-        public Option<int?> Pid { get; } = new(name: "--pid") { Description = "The .NET process to record, such as a World's process id from puck_world_start." };
+        public Option<int?> Pid { get; } = CliOptions.OptionalCount(description: "The .NET process to record, such as a World's process id from puck_world_start.", minimum: 1, name: "--pid");
         public Option<string?> Trace { get; } = new(name: "--trace") { Description = FormattableString.Invariant($"Read this .nettrace instead of recording one (a dotnet-trace {traceKinds} trace, or one --output kept).") };
         public Option<int> Seconds { get; } = CliOptions.Count(defaultValue: seconds, description: "Seconds to record with --pid.", minimum: 1, name: "--seconds");
         public Option<string?> Output { get; } = new(name: "--output") { Description = "Where to keep the recorded .nettrace; a temporary file by default." };
-        public Option<int?> Thread { get; } = new(name: "--thread") { Description = FormattableString.Invariant($"Read only this thread's {threadUnit} (an id the report's thread lines name).") };
+        public Option<int?> Thread { get; } = CliOptions.OptionalCount(description: FormattableString.Invariant($"Read only this thread's {threadUnit} (an id the report's thread lines name)."), minimum: 0, name: "--thread");
         public Option<string?> Focus { get; } = new(name: "--focus") { Description = focusDescription };
         public Option<double?> From { get; } = CliOptions.Amount(defaultValue: 0, description: fromDescription, minimum: 0, name: "--from");
         public Option<double?> To { get; } = CliOptions.Amount(defaultValue: double.MaxValue, description: "Read the trace up to this second.", minimum: 0, name: "--to");

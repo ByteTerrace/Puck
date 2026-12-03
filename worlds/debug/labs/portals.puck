@@ -18,6 +18,7 @@ import "lab-standard"
 import "../../standard/portal"
 import "../../standard/panel"
 import "lab-kit"
+import "../../standard/inter"
 
 metadata {
   title: "Portal lab"
@@ -25,7 +26,7 @@ metadata {
 }
 
 labFloor(halfX: 12, halfZ: 12)
-labText()
+interText()
 
 // The library: where the portal may lead, each a `portalEntry` (../../standard/portal.puck). Its one entry names a world
 // that does not exist, so choosing it shows the fallback: the portal cannot reach it, and stands a mirror instead, for

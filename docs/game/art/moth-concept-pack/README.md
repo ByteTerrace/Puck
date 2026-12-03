@@ -1,8 +1,8 @@
 # Moth concept pack
 
 These images are the visual standard for the Moth, the debug world's avatar,
-built as the native SDF creation in [suits.puck](../../../../worlds/debug/avatars/moth/suits.puck)
-and its neighbours ([the studio guide](../../../../worlds/debug/avatars/moth/moth.md)).
+built as the native SDF creation in [suits.puck](../../../../worlds/gallery/avatars/moth/suits.puck)
+and its neighbours ([the studio guide](../../../../worlds/gallery/avatars/moth/moth.md)).
 They show her in two forms. Suited, she wears a mech suit of thick layered
 plates over charcoal joints, with heavy shoulders, gauntlets and boots and a
 jetpack on her back. Off-suit, she is the 1.68 m woman inside it.
@@ -70,5 +70,5 @@ The owner source and the owner's feedback take precedence over every generated
 image, which are concept interpretations rather than orthographic blueprints.
 Small perspective differences do not authorize new parts. For implementation
 priorities, see the [hero brief](../armored-chibi-hero-brief.md); the
-[studio guide](../../../../worlds/debug/avatars/moth/moth.md) covers the current
+[studio guide](../../../../worlds/gallery/avatars/moth/moth.md) covers the current
 model, its controls and live editing.

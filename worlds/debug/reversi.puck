@@ -1,7 +1,7 @@
 import "../standard/contexts/tabletop"
 import "../standard/inputs"
 import "../standard/kits"
-import "shapes"
+import "../gallery/shapes"
 import "gametable"
 import "board-cursor"
 // Physical Reversi (Othello) on an 8x8 board, played to the World Othello Federation's official rules

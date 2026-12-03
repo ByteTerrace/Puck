@@ -33,6 +33,11 @@ public sealed partial class SdfProgram {
         public int PathOffset => (SweepOffset + (SweepCurveVectorsPerEntry * SweepCurves));
         public int PartProgramOffset => checked((PathOffset + (2 * PathEdges)));
 
+        // This layout with the counts only analysis decides at their ceilings: world segments at the segments, and rigid
+        // leaves at two per shape (a leaf and its fold extension). A capacity read from it holds every emission of the
+        // same tables, however a later one's analysis falls, as the part programs' reserve below does for compilation.
+        public Layout AtAnalysisCeilings(int shapes) => (this with { RigidLeaves = checked((2 * shapes)), WorldSegments = Segments });
+
         // A probe cannot rely on shared or ineligible parts staying that way in every later emission. Each leaf needs
         // at least ResetPoint + ShapeBlend, so its shared record plus placement binding consume at most Instructions
         // vectors in total, even if no two placements share geometry. The appearance section follows the part programs.

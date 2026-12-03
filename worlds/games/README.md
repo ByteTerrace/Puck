@@ -9,7 +9,7 @@ settled-board judge (captures, promotion, castling, en passant, check, the
 75-move rule and repetition), the `chessInput` move door and a one-ply computer
 opponent. Its header lists what a table expands and what it owns. A game
 station's holodeck chess ([`chess-station.puck`](chess-station.puck), notes in
-[`game-station.md`](../debug/game-station.md)) is the worked example: it stands
+[`game-station.md`](../gallery/game-station.md)) is the worked example: it stands
 the pieces as bodies and lets the library's physical judge read where they
 settle.
 
@@ -27,7 +27,7 @@ play over them) and [`patience-station.puck`](patience-station.puck) (the
 deck's cards, a holodeck pool posed into the slots the piles name). The
 holodeck itself is the standard's
 ([`../standard/holodeck.puck`](../standard/holodeck.puck)). The debug world's
-station ([`../debug/game-station.md`](../debug/game-station.md)) is the worked
+station ([`../debug/game-station.md`](../gallery/game-station.md)) is the worked
 example.
 
 Four hidden-information games, each the debug world's table and a fixture of

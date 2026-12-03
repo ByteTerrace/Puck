@@ -1,5 +1,5 @@
 // Optional development scope. The controller bar remains the normal play UI; this panel starts hidden.
-import "shapes"
+import "../gallery/shapes"
 state {
   world {
     table scope {

@@ -381,7 +381,7 @@ public static partial class WorldFederationCodec {
         member = default;
 
         var preferred = reader.ReadInt32();
-        var mobility = WorldWireLeaves.ReadMobility(reader: ref reader);
+        var mobility = WorldMobilityIdentity.Read(reader: ref reader);
 
         if (
             !reader.Failed &&
@@ -455,7 +455,7 @@ public static partial class WorldFederationCodec {
 
         var writer = new WireWriter(capacity: 4096);
 
-        WorldWireLeaves.WriteTransferKey(writer: writer, key: new(SourceAuthority: sourceAuthority, TransferId: transferId));
+        WorldTransferKey.Write(writer: writer, value:new(SourceAuthority: sourceAuthority, TransferId: transferId));
         writer.WriteInt32(value: members.Count);
 
         foreach (var member in members) {
@@ -862,8 +862,8 @@ public static partial class WorldFederationCodec {
                 throw new InvalidOperationException(message: "federated reservation traveler has no mobility identity");
             }
 
-            WorldWireLeaves.WriteMobility(
-                mobility: mobility,
+            WorldMobilityIdentity.Write(
+                value: mobility,
                 writer: writer
             );
             WorldWireCodec.WriteIntentSource(
@@ -933,9 +933,9 @@ public static partial class WorldFederationCodec {
         var writer = new WireWriter(capacity: 4096);
 
         writer.WriteString(value: route.Endpoint);
-        WorldWireLeaves.WriteEntityAddress(
+        WorldEntityAddress.Write(
             writer: writer,
-            address: route.Entity
+            value: route.Entity
         );
         writer.WriteUInt64(value: route.Tick);
         writer.WriteFixedVector(value: route.Position);
@@ -952,14 +952,14 @@ public static partial class WorldFederationCodec {
     // The credential every routed leaf opens with: the source namespace that handed the traveler on, then the traveler.
     private static void WriteCredential(WireWriter writer, string sourceAuthority, in WorldMobilityIdentity mobility) {
         writer.WriteString(value: sourceAuthority);
-        WorldWireLeaves.WriteMobility(
-            mobility: mobility,
+        WorldMobilityIdentity.Write(
+            value: mobility,
             writer: writer
         );
     }
     private static void ReadCredential(ref WireReader reader, string field, out string sourceAuthority, out WorldMobilityIdentity mobility) {
         sourceAuthority = reader.ReadRequiredString(field: field);
-        mobility = WorldWireLeaves.ReadMobility(reader: ref reader);
+        mobility = WorldMobilityIdentity.Read(reader: ref reader);
     }
     /// <summary>Encodes a committed-transfer credential without a gameplay payload.</summary>
     /// <param name="sourceAuthority">The authenticated source namespace.</param>
@@ -1135,7 +1135,7 @@ public static partial class WorldFederationCodec {
     public static byte[] EncodeTransferKey(string sourceAuthority, ulong transferId) {
         var writer = new WireWriter();
 
-        WorldWireLeaves.WriteTransferKey(writer: writer, key: new(SourceAuthority: sourceAuthority, TransferId: transferId));
+        WorldTransferKey.Write(writer: writer, value:new(SourceAuthority: sourceAuthority, TransferId: transferId));
 
         return writer.ToArray();
     }
@@ -1280,7 +1280,7 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeCommit(ReadOnlySpan<byte> body, out string sourceAuthority, out ulong transferId, out WorldTransferCommitMember[] members, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
 
-        var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        var key = WorldTransferKey.Read(reader: ref reader);
 
         sourceAuthority = key.SourceAuthority;
         transferId = key.TransferId;
@@ -1685,7 +1685,7 @@ public static partial class WorldFederationCodec {
         route = default;
 
         var endpoint = reader.ReadRequiredString(field: "route endpoint");
-        var entity = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+        var entity = WorldEntityAddress.Read(reader: ref reader);
         var tick = reader.ReadUInt64();
         var position = reader.ReadFixedVector();
         var orientation = reader.ReadFixedQuaternion();
@@ -2004,7 +2004,7 @@ public static partial class WorldFederationCodec {
     public static bool TryDecodeTransferKey(ReadOnlySpan<byte> body, out string sourceAuthority, out ulong transferId, out WireFailure failure) {
         var reader = new WireReader(bytes: body);
 
-        var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+        var key = WorldTransferKey.Read(reader: ref reader);
 
         sourceAuthority = key.SourceAuthority;
         transferId = key.TransferId;

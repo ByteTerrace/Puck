@@ -16,11 +16,11 @@ documentId: "moon"
 
 // The debug world's chrome, so a traveller keeps its bar and wheel here, and the Moth's size; her suit toggle comes
 // with craft-form.puck below.
-import "set-controls"
-import "size"
+import "../gallery/set-controls"
+import "../standard/size"
 import "../standard/portal"
 import "../standard/place"
-import "moon-frame"
+import "../gallery/moon-frame"
 import "moon-surface"
 import "../standard/agreement"
 import "../standard/skies"

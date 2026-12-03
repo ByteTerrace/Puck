@@ -1,0 +1,26 @@
+// The Inter typeface (fonts/inter-regular.ttf beside this file, its licence fonts/Inter-LICENSE.txt), the font a world's
+// signs, plaques, labels and menus letter in. A library: it hands its importers one template and emits no document.
+//
+//   interText()                      the world's `text` block, Inter its default font over ASCII and the formula signs
+//   interText(ranges: interAscii)    the same over ASCII alone, for a world whose lettering never sets a formula
+//
+// The font's path resolves beside this file, so a world anywhere expands it as it stands.
+
+// Printable ASCII.
+let interAscii = ["U+0020-U+007E"]
+// ASCII and the signs a learn panel typesets formulas with: middle dot, minus, root, less-or-equal and greater-or-equal.
+let interFormulas = concat(interAscii, ["U+00B7", "U+2212", "U+221A", "U+2264-U+2265"])
+
+template interText(ranges = interFormulas) {
+  text {
+    defaultFont: "inter"
+    fonts [
+      {
+        name: "inter"
+        source: "fonts/inter-regular.ttf"
+        hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+        codePointRanges: ranges
+      }
+    ]
+  }
+}

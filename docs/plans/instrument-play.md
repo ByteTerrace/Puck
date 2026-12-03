@@ -198,7 +198,7 @@ the document named. The searches are listed in
 | A one-shot sound from a rule | `emitCue` publishes a named cue, and an `audio.cues` row binds the name to a synth patch, placed at the body. | `WorldEffect.EmitCue`, `WorldAudioCue` |
 | A synthesized instrument voice | A `puck.synthesizer-patch.v1` document played by `VoiceSynth`. | [World audio](../../src/Puck.World/Audio/README.md) |
 | Music in segments and layers | `MusicDirector` over a `puck.music.v1` score, with tracker tunes as layers. | [audio reference](../reference/audio.md) |
-| Limbs that swing, lean and plant | Drivers, swings, slides and effectors in the creation document, all authored on the Moth. | [the rig reference](../../.claude/skills/sdf-authoring/references/rig.md#how-the-moth-moves), [`moth.puck`](../../worlds/debug/avatars/moth/suits.puck) |
+| Limbs that swing, lean and plant | Drivers, swings, slides and effectors in the creation document, all authored on the Moth. | [the rig reference](../../.claude/skills/sdf-authoring/references/rig.md#how-the-moth-moves), [`moth.puck`](../../worlds/gallery/avatars/moth/suits.puck) |
 | A pose driven by simulation state | A driver whose signal is a state cell, eased by the cell's `dynamics` row. The dash lean works this way. | `CreationDriverDocument`; the `dash` driver in `moth.puck` |
 | A glow driven by state | Four body render lanes a look row fills with expressions, read by `emissiveLane`. | `WorldLookMotion`, `SdfLanes` |
 | A seam that holds while parts move | Two-owner skinning inside an admitted motion envelope. | [moving blends](moving-blends.md#admitted-motion-envelope-f1) |

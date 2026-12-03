@@ -1539,7 +1539,7 @@ Gallery and valley. Judge motion and light once the scene has settled.
    resolve a valid cue on arrival. [Existing driver](../../../../worlds/standard/addons/companion.wat) ·
    [Point designation](../../../../worlds/debug/point-designation-tests.puck) ·
    [Shape-mounted volumes](../../../../.claude/skills/sdf-authoring/references/surface.md#volumes) ·
-   [Gallery lighting](../../../../worlds/debug/gallery/gallery.puck)
+   [Gallery lighting](../../../../worlds/gallery/building/look.puck)
 4. Connect a short authored line to speech and its light aperture. Capture
    onset, vowel, release and a punctuation rest in a presented pass. Repeat
    while muted, on cancellation and during danger, with the triangle still

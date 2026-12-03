@@ -1154,7 +1154,7 @@ public sealed partial class WorldReplaySnapshot {
         );
         var readopted = reader.ReadArray(
             field: "arrival readopted companions",
-            readItem: static (ref WireReader r) => WorldWireLeaves.ReadEntityAddress(reader: ref r),
+            readItem: static (ref WireReader r) => WorldEntityAddress.Read(reader: ref r),
             maximum: WorldBodiesLimits.IndexLimit
         );
         var bindings = reader.ReadArray(
@@ -1239,8 +1239,8 @@ public sealed partial class WorldReplaySnapshot {
     }
     private static WorldReplayEntry ReadCrossingEntry(ref WireReader reader) {
         var slot = reader.ReadInt32();
-        var source = WorldWireLeaves.ReadFaceFrame(reader: ref reader);
-        var destination = WorldWireLeaves.ReadFaceFrame(reader: ref reader);
+        var source = WorldFaceFrame.Read(reader: ref reader);
+        var destination = WorldFaceFrame.Read(reader: ref reader);
 
         return new WorldReplayEntry.Crossing(Value: new WorldInPlaceCrossing(
             Destination: destination,
@@ -1685,7 +1685,7 @@ public sealed partial class WorldReplaySnapshot {
                 );
                 writer.WriteArray(
                     items: arrival.Outcome.Readopted,
-                    writeItem: WorldWireLeaves.WriteEntityAddress
+                    writeItem: static (w, address) => WorldEntityAddress.Write(writer: w, value: address)
                 );
                 writer.WriteArray(
                     items: arrival.Outcome.Bindings,
@@ -1715,14 +1715,8 @@ public sealed partial class WorldReplaySnapshot {
             case WorldReplayEntry.Crossing crossing:
                 writer.WriteByte(value: 23);
                 writer.WriteInt32(value: crossing.Value.Slot);
-                WorldWireLeaves.WriteFaceFrame(
-                    frame: crossing.Value.Source,
-                    writer: writer
-                );
-                WorldWireLeaves.WriteFaceFrame(
-                    frame: crossing.Value.Destination,
-                    writer: writer
-                );
+                WorldFaceFrame.Write(writer: writer, value: crossing.Value.Source);
+                WorldFaceFrame.Write(writer: writer, value: crossing.Value.Destination);
 
                 break;
             case WorldReplayEntry.FederatedIntents federated:

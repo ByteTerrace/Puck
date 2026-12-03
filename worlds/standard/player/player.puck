@@ -20,7 +20,7 @@
 //
 // What the module authors from them: the body registers every listed action uses, declared once; one kit per form; the
 // kit and look selection by the worn-suit register, so a rule, a replay or the console that writes the register moves
-// both on the same tick; the press that cycles the suits; the chase camera on the worn form's offsets; the play layout;
+// both on the same tick; the press that cycles the suits; the chase camera on the worn form's offsets; the play layouts, one pane a local seat;
 // and the default seat kit. World settings (light, air, floor, gravity, bodies, spawn points) are never a player's or
 // an avatar's: the world that seats the player authors them.
 
@@ -136,6 +136,35 @@ template playerKit(form, bodyContact = "Solid") {
     }
   ]
 }
+
+// The panes of a split screen for two, three and four local seats, each a normalized rect (x and y from the window's top
+// left): two seats side by side; three with the first across the top and the others below it; four in quarters.
+let playerSplits = [
+  {
+    seats: 2
+    panes [
+      { x: 0, y: 0, width: 0.5, height: 1 }
+      { x: 0.5, y: 0, width: 0.5, height: 1 }
+    ]
+  }
+  {
+    seats: 3
+    panes [
+      { x: 0, y: 0, width: 1, height: 0.5 }
+      { x: 0, y: 0.5, width: 0.5, height: 0.5 }
+      { x: 0.5, y: 0.5, width: 0.5, height: 0.5 }
+    ]
+  }
+  {
+    seats: 4
+    panes [
+      { x: 0, y: 0, width: 0.5, height: 0.5 }
+      { x: 0.5, y: 0, width: 0.5, height: 0.5 }
+      { x: 0, y: 0.5, width: 0.5, height: 0.5 }
+      { x: 0.5, y: 0.5, width: 0.5, height: 0.5 }
+    ]
+  }
+]
 
 // The player: everything the module authors from one avatar's contract (see the head of this file). `rig` names the
 // chase camera's rig, `wall` its framing on a wall (../camera.puck's `wallFraming`) and `focus` its framing while the
@@ -257,7 +286,10 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
     focus: focus
   )
 
-  // The seat's own camera comes first, so it is what a boot shows; a world's named inspection layouts follow it.
+  // The seat's own camera comes first, so it is what a boot shows; a world's named inspection layouts follow it. With
+  // two to four local seats joined the composer takes the layout of that seat count, one pane a seat in seat order
+  // (`playerSplits`), so split screen works in every world that seats players through this module, joined to a remote
+  // authority as well as on its own.
   views {
     layout "play" {
       seatCount: 0
@@ -269,6 +301,12 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
           y: 0
         }
       ]
+    }
+    for split in playerSplits {
+      layout $"play-{split.seats}" {
+        seatCount: split.seats
+        slots: split.panes
+      }
     }
   }
 }

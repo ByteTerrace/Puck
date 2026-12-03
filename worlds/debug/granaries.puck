@@ -1,7 +1,7 @@
 import "../standard/contexts/tabletop"
 import "../standard/displays"
 import "../standard/inputs"
-import "shapes"
+import "../gallery/shapes"
 import "gametable"
 import "board-cursor"
 

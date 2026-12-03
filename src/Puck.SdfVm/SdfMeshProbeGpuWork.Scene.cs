@@ -28,6 +28,10 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // by cancelling its head; and how many were.
     private bool m_uploadStalled;
     private long m_uploadStalls;
+    /// <summary>Gets whether the scene upload under way is still being cut on the host with nothing yet to carry, so
+    /// the queries behind it wait on host work rather than on the device or a residency's upload. A moment's state that
+    /// takes no lock, since the volume reads it under its own gate. Safe to read from any thread.</summary>
+    internal bool CutsScene => (Volatile.Read(location: ref m_sceneUpload) is { Rooted: false, Withdrawn: false, Cutting: true });
     // Serves the upload under way: publishes it once its root words have landed, the one door a scene is published
     // through, or withdraws one the volume no longer keeps or that made no progress for AdmissionWait (UploadStalled).
     // True while it is still under way, when no query is taken. Under the gate.
@@ -65,11 +69,13 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // keeps, keeping the geometry it wrote, and the take cancels its head (m_uploadStalled), so the coordinator and the
     // camera sample waiting behind it are released and the next head begins the upload again. Under the gate.
     private bool UploadStalled() {
-        if (m_sceneUpload is not { Rooted: false } || (m_sceneStore is not { } store)) { return false; }
+        if (m_sceneUpload is not { Rooted: false } upload || (m_sceneStore is not { } store)) { return false; }
 
         var progress = store.Progress;
 
-        if (progress != m_uploadProgress) {
+        // A worker still cutting with nothing handed over is progress the store cannot see yet: the end stop is for
+        // chunks no residency's upload carries, never for an upload whose own host work runs.
+        if ((progress != m_uploadProgress) || upload.Cutting) {
             (m_uploadProgress, m_uploadProgressAt) = (progress, m_volume.Time.GetTimestamp());
             return false;
         }

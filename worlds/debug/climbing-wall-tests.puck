@@ -19,7 +19,7 @@
 schema: "puck.world.definition.v1"
 basis: "labs/climbing"
 documentId: "lab-climbing"
-import "gallery/layout"
+import "../gallery/building/layout"
 import "labs/climbing-plan"
 
 // The walker's contact skin, metres (set.puck's collision.contactSkin), and the longest airborne run, seconds,

@@ -13,4 +13,7 @@
         <ProjectReference Include="../../src/Puck.HumbleGamingBrick.Forge/Puck.HumbleGamingBrick.Forge.csproj" />
         <ProjectReference Include="../../src/Puck.HumbleGamingDeck.Forge/Puck.HumbleGamingDeck.Forge.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
+    </ItemGroup>
 </Project>

@@ -3,7 +3,7 @@
 This wave cuts what an author and a player wait for between a change and a settled frame. That means a cold boot's
 shader and pipeline work, the cold bake, and how far one edit's rebake reaches. It also asks whether the field should become one canonical expression graph.
 The owner chose it as a leap across all three machines. Each track below has one owner. Proof runs on
-`worlds/debug/gallery-root.puck` and the labs only (AGENTS.md, the quarantine).
+`worlds/gallery/gallery.puck` and the labs only (AGENTS.md, the quarantine).
 
 The evidence it starts from:
 

@@ -12,7 +12,7 @@
 
 import "../standard/quests"
 import "../standard/place"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // The floor before the garden painting, in the gallery's frame: from its glass on the south wall (paintings.puck) out
 // past its own place (`spawn:portal-garden`, 3.4 m in front of the glass). A body walking -Z from there passes through

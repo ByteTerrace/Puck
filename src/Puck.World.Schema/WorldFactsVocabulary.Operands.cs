@@ -1195,10 +1195,7 @@ public static partial class WorldFactsVocabulary {
                     provider: CultureInfo.InvariantCulture,
                     result: out var screen
                 ) ||
-                    !DeclaresScreen(
-                    definition: world.Definition,
-                    index: screen
-                )
+                    (WorldScreen.Find(screens: world.Definition.ScreenFrames, index: screen) is null)
                 ) {
                     throw new RuleException(
                         detail: $"'{name}' does not spell '{WorldRuleFacts.EngagedPrefix}<bodyRef>:<screen>' ({WorldFactsCompileContext.BodyRefVocabulary}, then the index of a declared screen)",
@@ -1908,15 +1905,6 @@ public static partial class WorldFactsVocabulary {
             return (fact is not null);
         }
 
-        private static bool DeclaresScreen(WorldDefinition definition, int index) {
-            foreach (var screen in definition.ScreenFrames) {
-                if (screen.Index == index) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
         private static BoardSeatFacet? BoardSeatFacetOf(string name) {
             if (name.StartsWith(
                 comparisonType: StringComparison.Ordinal,

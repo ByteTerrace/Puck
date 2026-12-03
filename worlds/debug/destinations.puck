@@ -1,7 +1,7 @@
 // The worlds the debug world wires its painting wing to (paintings.puck), each a library entry of the standard's portal
 // module (../standard/portal.puck's `portalEntry`). A module library: it hands its importers lets and emits no document.
 // The debug world is a consumer of the module like any other world: the gallery wires none of these by itself, so the
-// gallery booted alone (gallery-root.puck) starts no destination.
+// gallery booted alone (../gallery/gallery.puck) starts no destination.
 
 import "../standard/portal"
 

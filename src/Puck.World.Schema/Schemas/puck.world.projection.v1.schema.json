@@ -1575,6 +1575,14 @@
               "null"
             ],
             "default": null
+          },
+          "name": {
+            "description": "The screen\u0027s stable name, unique among the document\u0027s screens (IsName), or null for an unnamed screen. A grant names a screen by it (screen:\u003Cname\u003E), which holds whatever Index a composition gives the screen, so a module that declares screens can hand its importers the subjects their visitors need. Omitted from the wire when null.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [

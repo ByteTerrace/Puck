@@ -9,7 +9,7 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "mantle-tests"
 
-import "set-controls"
+import "../gallery/set-controls"
 
 let mantleLedges = [0.6, 1, 1.4, 1.8, 2.2, 2.6]
 // Every ledge stands on the stage's 36 m floor, so a body posed before one stands on ground.

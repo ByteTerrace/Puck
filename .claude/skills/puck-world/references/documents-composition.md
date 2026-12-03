@@ -199,7 +199,7 @@ Engine facts those worlds exercised, which hold for any world:
   presentation-only except the shapes' contact geometry.
 - **Body scale.** `Server.WorldBody.Scale` (the body's own `state.body` Counter
   register that `bodies.scale` names, with a `range` envelope; the debug world's
-  is `size`, `worlds/debug/size.puck`, imported by every world a body can walk
+  is `size`, `worlds/standard/size.puck`, imported by every world a body can walk
   into so the size crosses with the body) scales collider volumes, move speed
   and turn rate, hold probes, standoff and reach, a hold's own gravity and
   vertical envelope, and a pull's rate; a scaled portal pair's in-place crossing
@@ -223,7 +223,7 @@ Engine facts those worlds exercised, which hold for any world:
   tick. `body.pose spawn:<id> [body]` is the console mirror of a rule's `pose`
   effect naming a spawn point; `body.pose home [body]` names the point the home
   world's `bodies.seatSpawns` boots that seat at (the debug set's play-wheel
-  Respawn sector, `worlds/debug/pad-kit.puck`).
+  Respawn sector, `worlds/gallery/pad-kit.puck`).
 - **Expressions.** `src/Puck.State/Expressions/ExpressionOperators.cs` owns
   context-free operator spelling, arity, type signature and cost; keep
   payload-bearing literal, state and board lowering specialized. The compiler

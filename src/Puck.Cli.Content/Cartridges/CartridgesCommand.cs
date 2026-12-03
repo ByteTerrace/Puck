@@ -4,6 +4,9 @@ using Puck.HumbleGamingDeck.Forge;
 namespace Puck.Cli.Cartridges;
 
 public static class CartridgesCommand {
+    // The deck folder the gallery's toybox loads its authored cartridges from.
+    private const string DefaultSource = "worlds/gallery/cartridges/deck";
+
     public static Command Create() =>
         new(
             description: "Export cartridges built by repository tooling.",
@@ -19,7 +22,7 @@ public static class CartridgesCommand {
             var images = DeckTestCartridges.All.Select(selector: cartridge => (cartridge.FileName, Bytes: provider.Prepare(
                 content: System.Text.Encoding.UTF8.GetBytes(s: Path.GetFileNameWithoutExtension(path: cartridge.FileName)), contentPath: Path.ChangeExtension(path: cartridge.FileName, extension: ".deck")).Image)).ToList();
             // The authored hgd cartridges compile through the same provider a Deck machine binds them with.
-            var folder = (source ?? (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root) ? Path.Combine(path1: root, path2: "worlds/debug/cartridges/deck") : null));
+            var folder = (source ?? (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root) ? Path.Combine(path1: root, path2: DefaultSource) : null));
 
             if ((folder is not null) && Directory.Exists(path: folder)) {
                 foreach (var path in Directory.EnumerateFiles(path: folder, searchPattern: "*.hgd.puck").Order(comparer: StringComparer.Ordinal)) {
@@ -52,7 +55,7 @@ public static class CartridgesCommand {
 
     private static Command CreateDeck() {
         var output = new Option<string>(name: "--output") { Description = "Directory to hold one .nes image per Humble Gaming Deck cartridge.", Required = true };
-        var source = new Option<string?>(name: "--source") { Description = "Directory of authored *.hgd.puck cartridges to compile; the checkout's worlds/debug/cartridges/deck when omitted." };
+        var source = new Option<string?>(name: "--source") { Description = $"Directory of authored *.hgd.puck cartridges to compile; the checkout's {DefaultSource} when omitted." };
         var command = new Command(
             description: "Build the Humble Gaming Deck cartridges: the diagnostic programs DeckProgram assembles and the authored hgd cartridges the Deck compiler builds.",
             name: "deck"

@@ -806,6 +806,12 @@ internal static class CoreSurfaceClaims {
         Assert.Equal(expected: plainEarly.Hex(), actual: Convert.ToHexStringLower(bytes: bytes));
         Assert.Equal(expected: plainEarly.Key(), actual: System.Buffers.Binary.BinaryPrimitives.ReadUInt128BigEndian(source: bytes));
 
+        // The one-call write is a builder that appended only those bytes.
+        Span<byte> once = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+
+        IdentityKeyBuilder.KeyTo(content: content, destination: once);
+        Assert.Equal(expected: whole, actual: Convert.ToHexStringLower(bytes: once));
+
         return null;
     }
     public static string? MonotonicPartitionerSurface() {

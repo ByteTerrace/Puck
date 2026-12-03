@@ -146,6 +146,9 @@ public sealed class WorldReleaseControllerLease : IAsyncDisposable {
             await Retry.RetryAsync(
                 action: RenewOnceAsync,
                 attempts: int.MaxValue,
+                // The wait before the next attempt ends with the boundary, so a loss or a disposal never waits out a
+                // delay its clock may not reach.
+                cancellationToken: Token,
                 clock: m_clock,
                 delay: RenewalRetryDelay,
                 report: static (error, attempt) => $"Release controller lease renewal attempt {attempt} failed; retrying while the lease is held: {error.Message}",

@@ -11,7 +11,8 @@ public sealed class ShippedWorldQuarantineLawTests {
     [InlineData("worlds/debug/debug.puck", true)]
     [InlineData("worlds/debug/moon.puck", true)]
     [InlineData("worlds/debug/city.puck", true)]
-    [InlineData("worlds/debug/gallery-root.puck", false)]
+    [InlineData("worlds/gallery/gallery.puck", false)]
+    [InlineData("worlds/official/official.puck", false)]
     [InlineData("worlds/debug/size-field-tests.puck", false)]
     public void AWorldWhoseReferencesReachAHeldDocumentIsNotBooted(string relativePath, bool quarantined) => Assert.Equal(
         actual: ShippedWorldDocuments.ReachesQuarantined(path: RepositoryPaths.Resolve(relativePath: relativePath)),

@@ -1,4 +1,5 @@
 using Puck.Networking;
+using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
@@ -34,7 +35,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         writer.WriteArray(
             items: arrival.Readopted,
-            writeItem: WorldWireLeaves.WriteEntityAddress
+            writeItem: static (w, address) => WorldEntityAddress.Write(writer: w, value: address)
         );
         writer.WriteArray(
             items: arrival.Generations,
@@ -60,7 +61,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         var readopted = reader.ReadArray(
             field: "arrival readopted companions",
-            readItem: static (ref WireReader r) => WorldWireLeaves.ReadEntityAddress(reader: ref r),
+            readItem: static (ref WireReader r) => WorldEntityAddress.Read(reader: ref r),
             maximum: WorldBodiesLimits.IndexLimit
         );
         var generations = reader.ReadArray(
@@ -259,15 +260,15 @@ public static partial class WorldAuthorityCheckpointCodec {
     }
 
     private static void WriteCustodyHopMember(WireWriter writer, WorldCustodyHopMember member) {
-        WorldWireLeaves.WriteEntityAddress(
-            address: member.Incarnation,
+        WorldEntityAddress.Write(
+            value:member.Incarnation,
             writer: writer
         );
         writer.WriteUInt64(value: member.Epoch);
         writer.WriteUInt64(value: member.Next);
     }
     private static WorldCustodyHopMember ReadCustodyHopMember(ref WireReader reader) {
-        var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+        var incarnation = WorldEntityAddress.Read(reader: ref reader);
         var epoch = reader.ReadUInt64();
         var next = reader.ReadUInt64();
 
@@ -318,8 +319,8 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.Lease lease:
                 writer.WriteByte(value: CrossingLeaseTag);
-                WorldWireLeaves.WriteTransferKey(
-                    key: lease.Key,
+                WorldTransferKey.Write(
+                    value:lease.Key,
                     writer: writer
                 );
                 writer.WriteUInt64(value: lease.Floor);
@@ -327,8 +328,8 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.Tombstone tombstone:
                 writer.WriteByte(value: CrossingTombstoneTag);
-                WorldWireLeaves.WriteTransferKey(
-                    key: tombstone.Key,
+                WorldTransferKey.Write(
+                    value:tombstone.Key,
                     writer: writer
                 );
                 writer.WriteArray(
@@ -348,7 +349,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                         w.WriteArray(
                             items: mint.Companions,
                             writeItem: static (m, companion) => {
-                                WorldWireLeaves.WriteEntityAddress(address: companion.Incarnation, writer: m);
+                                WorldEntityAddress.Write(value:companion.Incarnation, writer: m);
                                 m.WriteString(value: companion.Home);
                             }
                         );
@@ -357,8 +358,8 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.Hop hop:
                 writer.WriteByte(value: CrossingHopTag);
-                WorldWireLeaves.WriteTransferKey(
-                    key: hop.Key,
+                WorldTransferKey.Write(
+                    value:hop.Key,
                     writer: writer
                 );
                 writer.WriteString(value: hop.From);
@@ -370,39 +371,39 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.HopDone done:
                 writer.WriteByte(value: CrossingHopDoneTag);
-                WorldWireLeaves.WriteTransferKey(
-                    key: done.Key,
+                WorldTransferKey.Write(
+                    value:done.Key,
                     writer: writer
                 );
-                WorldWireLeaves.WriteEntityAddress(
-                    address: done.Incarnation,
+                WorldEntityAddress.Write(
+                    value:done.Incarnation,
                     writer: writer
                 );
                 writer.WriteBoolean(value: done.Arrived);
                 break;
             case WorldCrossingRecord.HopAcked acked:
                 writer.WriteByte(value: CrossingHopAckedTag);
-                WorldWireLeaves.WriteTransferKey(
-                    key: acked.Key,
+                WorldTransferKey.Write(
+                    value:acked.Key,
                     writer: writer
                 );
-                WorldWireLeaves.WriteEntityAddress(
-                    address: acked.Incarnation,
+                WorldEntityAddress.Write(
+                    value:acked.Incarnation,
                     writer: writer
                 );
                 break;
             case WorldCrossingRecord.Recall recall:
                 writer.WriteByte(value: CrossingRecallTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: recall.Incarnation,
+                WorldEntityAddress.Write(
+                    value:recall.Incarnation,
                     writer: writer
                 );
                 writer.WriteUInt64(value: recall.Epoch);
                 break;
             case WorldCrossingRecord.Noticed noticed:
                 writer.WriteByte(value: CrossingNoticedTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: noticed.Incarnation,
+                WorldEntityAddress.Write(
+                    value:noticed.Incarnation,
                     writer: writer
                 );
                 writer.WriteByte(value: (byte)noticed.What);
@@ -410,23 +411,23 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.Release release:
                 writer.WriteByte(value: CrossingReleaseTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: release.Incarnation,
+                WorldEntityAddress.Write(
+                    value:release.Incarnation,
                     writer: writer
                 );
                 break;
             case WorldCrossingRecord.Retire retire:
                 writer.WriteByte(value: CrossingRetireTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: retire.Incarnation,
+                WorldEntityAddress.Write(
+                    value:retire.Incarnation,
                     writer: writer
                 );
                 writer.WriteByte(value: (byte)retire.Cause);
                 break;
             case WorldCrossingRecord.Stranded stranded:
                 writer.WriteByte(value: CrossingStrandedTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: stranded.Incarnation,
+                WorldEntityAddress.Write(
+                    value:stranded.Incarnation,
                     writer: writer
                 );
                 writer.WriteInt32(value: stranded.Visit);
@@ -434,8 +435,8 @@ public static partial class WorldAuthorityCheckpointCodec {
                 break;
             case WorldCrossingRecord.GraceElapsed grace:
                 writer.WriteByte(value: CrossingGraceElapsedTag);
-                WorldWireLeaves.WriteEntityAddress(
-                    address: grace.Incarnation,
+                WorldEntityAddress.Write(
+                    value:grace.Incarnation,
                     writer: writer
                 );
                 writer.WriteInt32(value: grace.Visit);
@@ -483,7 +484,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingLeaseTag: {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+                var key = WorldTransferKey.Read(reader: ref reader);
                 var floor = reader.ReadUInt64();
 
                 return new WorldCrossingRecord.Lease(
@@ -493,7 +494,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingTombstoneTag: {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+                var key = WorldTransferKey.Read(reader: ref reader);
                 var burned = reader.ReadArray(
                     field: "tombstone burned slots",
                     readItem: static (ref WireReader r) => r.ReadInt32(),
@@ -518,7 +519,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                             Companions: r.ReadArray(
                                 field: "mint companions",
                                 readItem: static (ref WireReader m) => {
-                                    var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref m);
+                                    var incarnation = WorldEntityAddress.Read(reader: ref m);
 
                                     return new WorldCustodyMintMember(
                                         Home: m.ReadString(field: "mint companion home", maxBytes: MaxStringBytes),
@@ -535,7 +536,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingHopTag: {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+                var key = WorldTransferKey.Read(reader: ref reader);
                 var from = reader.ReadString(
                     field: "hop source authority",
                     maxBytes: MaxStringBytes
@@ -558,8 +559,8 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingHopDoneTag: {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var key = WorldTransferKey.Read(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
 
                 return new WorldCrossingRecord.HopDone(
                     Arrived: reader.ReadBoolean(),
@@ -568,15 +569,15 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingHopAckedTag: {
-                var key = WorldWireLeaves.ReadTransferKey(reader: ref reader);
+                var key = WorldTransferKey.Read(reader: ref reader);
 
                 return new WorldCrossingRecord.HopAcked(
-                    Incarnation: WorldWireLeaves.ReadEntityAddress(reader: ref reader),
+                    Incarnation: WorldEntityAddress.Read(reader: ref reader),
                     Key: key
                 );
             }
             case CrossingRecallTag: {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
 
                 return new WorldCrossingRecord.Recall(
                     Epoch: reader.ReadUInt64(),
@@ -584,7 +585,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingNoticedTag: {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
                 var what = reader.ReadByte();
 
                 if (!reader.Failed && !Enum.IsDefined(value: (WorldCustodyNotice)what)) {
@@ -601,9 +602,9 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingReleaseTag:
-                return new WorldCrossingRecord.Release(Incarnation: WorldWireLeaves.ReadEntityAddress(reader: ref reader));
+                return new WorldCrossingRecord.Release(Incarnation: WorldEntityAddress.Read(reader: ref reader));
             case CrossingRetireTag: {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
                 var cause = reader.ReadByte();
 
                 if (!reader.Failed && !Enum.IsDefined(value: (WorldCustodyRetireCause)cause)) {
@@ -619,7 +620,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingStrandedTag: {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
                 var visit = reader.ReadInt32();
 
                 return new WorldCrossingRecord.Stranded(
@@ -629,7 +630,7 @@ public static partial class WorldAuthorityCheckpointCodec {
                 );
             }
             case CrossingGraceElapsedTag: {
-                var incarnation = WorldWireLeaves.ReadEntityAddress(reader: ref reader);
+                var incarnation = WorldEntityAddress.Read(reader: ref reader);
 
                 return new WorldCrossingRecord.GraceElapsed(
                     Incarnation: incarnation,

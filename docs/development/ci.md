@@ -41,7 +41,7 @@ World's publish target regenerates the runtime-specific dependency manifest in
 the publish directory; the portable build's manifest must remain unchanged.
 The target hooks the pinned SDK's dependency selection, so an SDK update must
 verify a real launch of this no-build artifact, including its runtime libraries.
-CI boots the debug world headlessly from the published artifact and requires a
+CI boots the official world headlessly from the published artifact and requires a
 clean console verdict before uploading it. This checks host packaging, not GPU
 rendering: the download needs .NET 11 and suitable graphics hardware to run, and
 it is neither a signed installer nor a verified GPU rendering session.
@@ -247,7 +247,7 @@ read-only repository token.
   Linux cache, so the cache's existence under a key is the record of a passing
   comparison.
 
-While the debug world is the one live world, CI has no cross-host determinism
+While the gallery is the focus, CI has no cross-host determinism
 leg, no canary-cost check and no real-World canary run: the determinism manifest
 and the canaries are quarantined under `experimental/`
 ([quarantined gates](../plans/open-items.md#quarantined-gates)), and the
@@ -722,7 +722,7 @@ the deployment's official content at `<officialContentBaseUrl>/releases`
 Azure workflow's `player` job runs after a deploy of the same commit, on a
 hosted Windows runner, and nothing waits on it:
 
-1. `puck world player worlds/debug --no-bake --channel-url … --extension src/Puck.World.Azure --sign-in artifacts/world-authentication.json`
+1. `puck world player worlds/official --no-bake --channel-url … --extension src/Puck.World.Azure --sign-in artifacts/world-authentication.json`
    assembles the folder: the self-contained engine, the launcher (stub and
    installer), the deployment's sign-in provider and the sign-in file its deploy
    just wrote, the compiled package, the shading kernels and prepared
@@ -751,7 +751,7 @@ hosted Windows runner, and nothing waits on it:
 The cache sets come from a machine with a GPU. On the lead machine:
 
 ```sh
-puck world player worlds/debug --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440
+puck world player worlds/official --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440
 puck world caches produce <folder> --host azure
 ```
 
@@ -798,7 +798,7 @@ plans the groups the set was produced for, ships the set. A change to the bake's
 code or to a world document therefore needs a fresh `produce` before the push to
 `main` that should reach players; it uploads only the meshes whose bytes
 changed. Every Azure run says early whether one is needed: its `player-caches`
-job runs `puck world caches status worlds/debug --build artifacts/world --store
+job runs `puck world caches status worlds/official --build artifacts/world --store
 "$PLAYER_CHANNEL_URL"` over the run's own World build, which reads each
 backend's identity and the world's plan with no device and reads only the
 matching manifest. A missing or stale set is a warning on the run's page and in
@@ -839,7 +839,7 @@ scripts.
 with its documentation page, the stable official browser engine and content, and
 Linux images for Actors and World.Silo. Dashboard tests use the real engine.
 Actors must answer `/healthz`; the silo must activate the primary world
-(`debug`), checkpoint it (the smoke probe reads the authority root for that same
+(`official`), checkpoint it (the smoke probe reads the authority root for that same
 hosted name), accept a QUIC connection with the expected key, and repeat those
 checks after container replacement using the same store. The gate also executes
 Caddy as its production UID with all Linux capabilities removed. The image strips
@@ -1028,7 +1028,7 @@ World workers use the Azure Linux Marketplace image `main.bicepparam` pins
 (`imageReference`), and install their World as a player's machine does
 ([the decision](../decisions/runtime-and-delivery.md#hosting-machines)). The
 `host-release` job builds the host release on the runtime workers run
-(`puck world host build worlds/debug --tls-front` with the deployment's world
+(`puck world host build worlds/official --tls-front` with the deployment's world
 extensions), writes the `server` channel's release tree (`puck publish --app
 puck.world.host --channel server --rid linux-x64`) and uploads it unsigned as
 `azure-server-channel`. It then signs a copy with a throwaway root (`puck channel
@@ -1068,7 +1068,7 @@ and assets resolve inside the install. The release package carries the composed
 documents and no asset: the engine's release keeps the layout. Steps that
 validate the documents on the runner (`puck azure prepare-world-release` and a
 first release's bootstrap) read the checkout's copy of that layout,
-`worlds/debug` (`AzureCommand.LocalWorldsDirectory`). A local World or silo
+`worlds/official` (`AzureCommand.LocalWorldsDirectory`). A local World or silo
 listens on loopback, and the `NET001` analyzer refuses an any-address bind
 anywhere else. A distribution change requires draining and replacing the worker;
 changing only the scale-set model does not establish that its existing VM runs
@@ -1303,8 +1303,8 @@ it hosts discover beside their own assemblies, so the ordinary and MCP shapes lo
 the same installed Azure and Gaming Brick providers. `puck azure test-world-host`
 boots both shapes from an install.
 
-`puck world prepare` packages the hosted primary world, the debug world
-(`worlds/debug/debug.puck`, hosted as `debug`, the deployment's configured
+`puck world prepare` packages the hosted primary world, the official world
+(`worlds/official/official.puck`, hosted as `official`, the deployment's configured
 `worldName`), and any neighbours it references. Official release preparation pins
 the complete inventory, with a distinct retained signing key for each world and a
 matching door budget. Orleans membership is explicitly local. Checkpoints and

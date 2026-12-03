@@ -5,7 +5,7 @@ cratered sphere about its origin whose pull points at its centre. The debug
 world shows it in its sky and reaches it two ways. The plan it follows is
 [the valley and the moons](../../docs/plans/valley-and-moons.md#the-trip-to-the-moon).
 
-The two worlds share one frame up to a shift ([moon-frame.puck](moon-frame.puck)):
+The two worlds share one frame up to a shift ([moon-frame.puck](../gallery/moon-frame.puck)):
 a point at `p` on the moon is the point `p + moonCentre` of the debug world.
 The moon in the valley's sky is drawn from that frame, and the sky seam hands a
 ship across at the same point of it.
@@ -106,13 +106,13 @@ While the seat rides the ship its camera is the ship's own
 (`shipCamera` in [ship.puck](../standard/ship.puck)), on either side of the
 seam. The sky thins as it climbs: the `altitude` clock
 ([launch.puck](launch.puck)) reads how high the viewer stands, and
-[day.puck](day.puck) keys the air, the clouds and the stars of space on it.
+[day.puck](../gallery/day.puck) keys the air, the clouds and the stars of space on it.
 Past the seam the seat sees the moon's own scene.
 
 ## The planet, the sun and the seam
 
 The moon, the planet under the valley and the sun are three bodies of one small
-system ([moon-frame.puck](moon-frame.puck)), each a world of its own. The sun
+system ([moon-frame.puck](../gallery/moon-frame.puck)), each a world of its own. The sun
 is a star that circles the valley floor once a day, 15 km out: the moon lights
 itself from where the shared `day` puts that star, as the valley does, and
 [sun.md](sun.md) says how to stand beside it.

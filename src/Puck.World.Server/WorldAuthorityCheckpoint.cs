@@ -2,6 +2,7 @@ using Puck.Commands;
 using System.Numerics;
 
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -124,16 +125,17 @@ public sealed record WorldInDoubtTransferCheckpoint(
 /// <param name="DestinationName">The resolved authored destination name, or null for console travel.</param>
 /// <param name="ScopeKey">The resolver's captured scope key, or null for console travel.</param>
 /// <param name="GenerationId">The resolver's captured generation, or null for console travel.</param>
-public sealed record WorldTransferContinuationCheckpoint(
-    IReadOnlyList<int> CohortSlots,
-    int SourceSlot,
-    string Border,
-    string? AdjacencyCounterpart,
-    FixedVector3 SourceCrossingPoint,
-    WorldFaceFrame? SourceFrame,
-    string? DestinationName,
-    string? ScopeKey,
-    ulong? GenerationId
+[WireRecord]
+public sealed partial record WorldTransferContinuationCheckpoint(
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int> CohortSlots,
+    [WireSent] int SourceSlot,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Border,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? AdjacencyCounterpart,
+    [WireSent] FixedVector3 SourceCrossingPoint,
+    [WireSent] WorldFaceFrame? SourceFrame,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? DestinationName,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? ScopeKey,
+    [WireSent] ulong? GenerationId
 );
 /// <summary>One forwarded body's checkpointed state, addressed as data — the destination identity and mobility
 /// credential a restore re-materializes a fresh <see cref="IWorldForwardedAuthority"/> arm from, never the live

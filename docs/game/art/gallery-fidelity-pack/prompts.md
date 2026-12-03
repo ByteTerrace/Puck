@@ -2,7 +2,7 @@
 
 Codex used the built-in image generator for every painting and correction. Each block below is the complete submitted prompt, with its actual image inputs listed in order. The tool accepts at most five references: each call therefore selects the relevant live captures first, followed by the owner's baseline B and the relevant kit sheets. Correction calls put the painting being edited last. No CLI or alternate image service was used.
 
-The supplied live captures came from `.claude/scratch/refs/`: `nave-east-stained.png`, `toybox-barrier.png`, `arcade-cabinet.png`, `tree-branches.png`, `exterior-facade.png`, `arcade-pier.png`, `toybox-rentals-night.png`, and `holiday-fir-night.png`. All eight were inspected before painting. They are session reference inputs, not files shipped with this pack. The [gallery guide](../../../../worlds/debug/gallery.md) supplies the durable layout context.
+The supplied live captures came from `.claude/scratch/refs/`: `nave-east-stained.png`, `toybox-barrier.png`, `arcade-cabinet.png`, `tree-branches.png`, `exterior-facade.png`, `arcade-pier.png`, `toybox-rentals-night.png`, and `holiday-fir-night.png`. All eight were inspected before painting. They are session reference inputs, not files shipped with this pack. The [gallery guide](../../../../worlds/gallery/README.md) supplies the durable layout context.
 
 The rejected daylight and exterior intermediates are not shipped. Their initial prompts and exact corrective prompts remain here so the revisions are explicit. The other four paintings were accepted on their first generation. [Artist review](review.md) · [Final paintings](README.md).
 
