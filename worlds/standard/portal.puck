@@ -40,9 +40,9 @@
 //   route       the entry it starts on, or null for the mirror
 //   panel       whether it stands a panel (only with a library)
 //   plaque      `{ title, note }` lettered on a plaque beside it (a wall or a post, as its look says), or null
-//   title       the text lettered across its lintel, on the front of the look's widest ring: the given `title`, else the
-//               title of the entry a `to` portal is wired to when it has no plaque, else none (a portal with a panel or
-//               a plaque already names where it leads there)
+//   title       the text lettered on a board over its lintel, in the look's title style (`portalTitleStyle`): the given
+//               `title`, else the title of the entry a `to` portal is wired to when it has no plaque, else none (a
+//               portal with a panel or a plaque already names where it leads there)
 //
 // The portal's face routes by one cell (the engine's `WorldFaceRoutes`): its panel's `panelChoice` at the portal's id, or
 // its own `portalRoute-<id>` slot for a portal with no panel (`portalState`). The authority's door scan reads the cell and
@@ -82,12 +82,22 @@ let portalFallbackSelf = "#10141B"
 // against its own `simulation.stepsAt`, so a world nobody stands near costs its clocks alone.
 let portalAttention = { watchedWithin: 12, glimpsedWithin: 26 }
 
+// How a look letters a title: capitals `em` metres tall in the palette row `ink`, on a board of the row `board` that
+// stands on the frame's head, as wide as the frame and tall enough for one line with a margin. A look without a `title`
+// member letters in the default, pale capitals a quarter of a metre tall on a dark board, which read across a room from
+// the door's front.
+let portalTitleBoardRow = { color: "#1C2326", roughness: 0.6, specular: 0.05 }
+let portalTitleInkRow = { color: "#F4ECD6", roughness: 0.5, specular: 0.1 }
+function portalTitleStyle(em = 0.26, board = portalTitleBoardRow, ink = portalTitleInkRow) = { em: em, board: board, ink: ink }
+function portalTitleOf(look) = ((look.title == null) ? portalTitleStyle() : look.title)
+
 // A freestanding look: posts and a lintel `post` metres thick round the canvas in one palette row, standing as far behind
-// the glass as before it, and a plaque on a post at the right.
-function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08) = {
+// the glass as before it, a plaque on a post at the right, and titles lettered in `title`.
+function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, title = portalTitleStyle()) = {
   proud: 0
   rings [{ width: (2 * post), front: 0.08, back: 0.08, row { color: color, roughness: roughness, specular: specular } }]
   plaque: "post"
+  title: title
 }
 
 // A library entry: the destination `destination` names, opening the world document `document` (named from the root
@@ -143,17 +153,23 @@ template portalRing(label, inset, ring, slot) {
 
 // A portal's creation, named `label`: face 0, the canvas's rim, names the glass, which shows through the opening carved
 // out of it and stands `look.proud` before the creation's plane; then the look's rings, and the plaque, lettered with
-// `plaque` when it is not null and across its lintel with `title` when that is not null. Its palette is the canvas's
-// black, a row a ring, then the plaque's board, ink and post.
+// `plaque` when it is not null, and the board over its lintel lettered with `title` when that is not null. Its palette is
+// the canvas's black, a row a ring, then the plaque's board, ink and post, then the title's board and ink.
 template portalCreation(label, look, plaque = null, title = null) {
   let board = (length(look.rings) + 1)
   let outer = portalOuter(look)
+  let titled = portalTitleOf(look)
   behavior {
     faces [{ name: "glass", shapeId: 0 }]
   }
   name: label
   schema: "puck.creation.v2"
-  palette: concat([portalBlackRow], map(look.rings, ring => ring.row), [portalBoardRow, portalInkRow, portalBlackRow])
+  palette: concat(
+    [portalBlackRow],
+    map(look.rings, ring => ring.row),
+    [portalBoardRow, portalInkRow, portalBlackRow],
+    ((title == null) ? [] : [titled.board, titled.ink])
+  )
   // A box's face is its local +Z, so the rim's half turn faces the glass to the creation's front (-Z): a door fires only
   // for a body passing through its glass from the side it faces.
   shape Box "rim" {
@@ -172,11 +188,11 @@ template portalCreation(label, look, plaque = null, title = null) {
     portalRing(label: $"ring-{k}", inset: portalRingInset(look, k), ring: ring, slot: (k + 1))
   }
   // A wall plaque: a cream board on the wall a hand's width right of the frame.
-  for lettering in (((plaque != null) and (look.plaque == "wall")) ? [plaque] : []) {
+  if (plaque != null) and (look.plaque == "wall") {
     boundsBox(label: "plaque", x0: (0 - (outer + 1.15)), x1: (0 - (outer + 0.15)), y0: 1.0, y1: 1.4, z0: -0.025, z1: 0, slot: board)
   }
   // A post plaque: a board on a post a step right of the frame, its face toward the door's front.
-  for lettering in (((plaque != null) and (look.plaque == "post")) ? [plaque] : []) {
+  if (plaque != null) and (look.plaque == "post") {
     shape Box "plaque-post" {
       material: (board + 2)
       position [portalPostX(look), 0.5, 0.015]
@@ -188,32 +204,41 @@ template portalCreation(label, look, plaque = null, title = null) {
       scale [0.5, 0.3, 0.015]
     }
   }
+  // The title board: on the frame's head, as wide as the frame and as deep as its outer ring, its face flush with that
+  // ring's front.
+  if title != null {
+    boundsBox(
+      label: "title-board",
+      x0: (0 - outer),
+      x1: outer,
+      y0: portalHead(look),
+      y1: (portalHead(look) + portalTitleBoardHeight(titled)),
+      z0: (0 - portalOuterRing(look).front),
+      z1: portalOuterRing(look).back,
+      slot: (board + 3)
+    )
+  }
   textRuns: concat(portalPlaqueRuns(look, plaque), portalTitleRuns(look, title))
 }
-// The ring whose lintel carries a title: the widest, the first of equals.
-function portalWidestRing(look) = reduce(
-  range(0, length(look.rings)),
-  0,
-  (widest, k) => ((look.rings[k].width > look.rings[widest].width) ? k : widest)
-)
-// A title's lettering: one line of capitals centred on that ring's lintel front, in the plaque board's colour, as wide as
-// the lintel's opening, or none without a title.
+// The frame's outer ring, and the height of its head (the top of the outer lintel) over the creation's foot.
+function portalOuterRing(look) = look.rings[(length(look.rings) - 1)]
+function portalHead(look) = ((portalCanvasCentre + portalCanvasHalf[1]) + portalRingInset(look, length(look.rings)))
+// A title board's height: its line and a margin of half the line above and below it.
+function portalTitleBoardHeight(style) = (2 * style.em)
+// A title's lettering: one line of capitals centred on the title board's face in the look's title ink, as wide as the
+// board less a line's margin at each end, or none without a title.
 function portalTitleRuns(look, title) = ((title == null) ? [] : [
   {
     text: title
-    position [
-      0,
-      (portalCanvasCentre + portalCanvasHalf[1] + portalRingInset(look, portalWidestRing(look)) + (look.rings[portalWidestRing(look)].width / 2)),
-      (0 - look.rings[portalWidestRing(look)].front)
-    ]
+    position [0, (portalHead(look) + (portalTitleBoardHeight(portalTitleOf(look)) / 2)), (0 - portalOuterRing(look).front)]
     rotation [0, 1, 0, 0]
-    emHeight: (look.rings[portalWidestRing(look)].width * 0.5)
+    emHeight: portalTitleOf(look).em
     depth: 0.004
     mode: "emboss"
-    material: (length(look.rings) + 1)
+    material: (length(look.rings) + 5)
     align: "center"
     anchor: "capMiddle"
-    maxWidth: (2 * (portalCanvasHalf[0] + portalRingInset(look, portalWidestRing(look))))
+    maxWidth: (2 * (portalOuter(look) - portalTitleOf(look).em))
   }
 ])
 // Where a post plaque stands across the creation, right of the frame.
