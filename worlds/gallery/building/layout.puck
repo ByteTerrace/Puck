@@ -627,7 +627,14 @@ function stewardSlate(s) = ([s.x, galleryFloor[0], s.z] + (stewardFacing(s) * st
 // sizedDoorway). Points in it are given in its own frame (x across its front, y up from level 1's floor, z from front
 // to back), stood in the building's plan by `mouseHousePlan` and in the world by `mouseHousePointIn` (the debug world's,
 // `mouseHousePoint`).
-let mouseHouse = { x: bayX((galleryBays - 3)), z: tileZ((wallRowNorth - 2)), width: 1.8, depth: 1.4, admits: 0.2, room: 1.4 }
+let mouseHouse = {
+  x: bayX((galleryBays - 3))
+  z: tileZ((wallRowNorth - 2))
+  width: 1.8
+  depth: 1.4
+  admits: 0.2
+  room: 1.4
+}
 function mouseHousePlan(p) = [(mouseHouse.x + p[0]), (galleryFloor[toyboxLevel] + p[1]), (mouseHouse.z + p[2])]
 function mouseHousePointIn(frame, p) = galleryAt(frame, mouseHousePlan(p))
 function mouseHousePoint(p) = mouseHousePointIn(galleryFrame, p)

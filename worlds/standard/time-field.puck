@@ -266,7 +266,9 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
         slots,
         k => (
           (
-            (timeFieldOn[k] == 1) and ((timeFieldMask[k] & timeBit[$each]) != 0) and (timeOwner[$each] != timeFieldOwner[k])
+            (timeFieldOn[k] == 1) and
+            ((timeFieldMask[k] & timeBit[$each]) != 0) and
+            (timeOwner[$each] != timeFieldOwner[k])
           ) ? timeFieldSlow[k] :
           1
         )

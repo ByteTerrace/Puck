@@ -121,7 +121,11 @@ template galleryTimePuzzles(frame, players) {
         shape Box "tile" {
           material: 0
           position [0, (0 - (timeButtonThickness / 2)), 0]
-          scale [(timeButtonHalf - (lookTileJoint / 2)), (timeButtonThickness / 2), (timeButtonHalf - (lookTileJoint / 2))]
+          scale [
+            (timeButtonHalf - (lookTileJoint / 2)),
+            (timeButtonThickness / 2),
+            (timeButtonHalf - (lookTileJoint / 2))
+          ]
         }
       }
     }
@@ -220,9 +224,7 @@ template galleryTimePuzzles(frame, players) {
     local sinking = (timeButtonDepth * (1 - ((1 - sunk) * (1 - sunk))))
     local left = (timeButtonDue - now)
     local rising = ((left > 0) ? (left * timeButtonRise) : 0)
-    local offset = (
-      0 - ((timeButtonHeld == 1) ? sinking : ((rising > timeButtonFrom) ? timeButtonFrom : rising))
-    )
+    local offset = (0 - ((timeButtonHeld == 1) ? sinking : ((rising > timeButtonFrom) ? timeButtonFrom : rising)))
     when timeButtonCap != offset
     mode: Level
     timeButtonCap = offset

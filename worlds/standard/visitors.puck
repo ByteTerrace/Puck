@@ -27,7 +27,7 @@ function sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Repl
   admits: Session
   disclosure: disclosure
   domain: domain
-  grants [ { budget: observeBudget, capability: Observe, subject: "all" } ]
+  grants [{ budget: observeBudget, capability: Observe, subject: "all" }]
   mode: FederatedAuthority
 }
 
