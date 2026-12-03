@@ -15,7 +15,7 @@ public sealed partial class WorldPopulation {
     /// does not read (a velocity, an integration remainder, a channel timer) still separates two runs. Called where
     /// <see cref="Capture"/> may be, between a completed step and the next; the authoritative hash takes it on every
     /// tick a replay records or a history captures. Each active slot's digest folds the digests of its sections
-    /// (<see cref="WorldPopulationEntryCheckpoint.VisitSections"/>), each section encoded by its own static encoder
+    /// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>), each section encoded by its own generated encoder
     /// from a view of the live slot; every slot folds into its segment of <see cref="HashSegmentSlots"/>, and the
     /// segments into the hash. What no slot digest holds is folded beside the segments, read afresh on every fold:
     /// the resting bodies' contact-field observations and each profiled slot's projection, by content. The register
@@ -205,7 +205,7 @@ public sealed partial class WorldPopulation {
             bodies.Add(item: new(
                 Body: index,
                 EngineTick: engineTick,
-                Entry: WorldAuthorityCheckpointCodec.EncodeOwnBody(attached: attached, carriers: carriers, entry: in image),
+                Entry: WorldOwnBodyContinuation.Create(image: new WorldOwnBodyImage(Attached: attached, Carriers: carriers, Entry: image)).Memory,
                 Generation: entry.Generation,
                 Owner: PeerPrincipal(index: index),
                 Tick: tick

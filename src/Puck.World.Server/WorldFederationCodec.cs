@@ -866,7 +866,7 @@ public static partial class WorldFederationCodec {
                 mobility: mobility,
                 writer: writer
             );
-            WorldWireLeaves.WriteIntentSource(
+            WorldWireCodec.WriteIntentSource(
                 writer: writer,
                 source: member.Source
             );

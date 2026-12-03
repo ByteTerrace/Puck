@@ -8,7 +8,7 @@ public sealed partial class StateArena {
     /// consecutive catalog ordinals, and a segment folds one digest per row (<see cref="RowDigest"/>).</summary>
     /// <remarks>It divides the parallel tick's 256-row snapshot partition evenly, so a partitioned fold takes whole
     /// segments.</remarks>
-    public const int HashSegmentRows = 32;
+    public const int HashSegmentRows = SegmentedDigest<ulong>.SegmentSize;
 
     // The digest cache: one digest per row, valid while the row's version is the one it was folded at, and one per
     // segment, valid until any of its rows refolds (a refold through ComputeHash or a standalone RowDigest read
@@ -16,11 +16,9 @@ public sealed partial class StateArena {
     // a restore replaces the key table, and either drops the cache. The arena is not thread-safe, and the cache
     // makes that sharper: a fold taken beside a write would store the old bytes under the new version for good, so a
     // reader that takes the cache excludes every writer (a world host hashes under its authority gate).
-    private ulong[] m_rowDigests = [];
     private ulong[] m_rowDigestVersions = [];
     private bool[] m_rowDigestKnown = [];
-    private ulong[] m_segmentDigests = [];
-    private bool[] m_segmentDigestKnown = [];
+    private SegmentedDigest<ulong> m_digests = null!;
     private (ArenaColumn Column, int Index)[] m_unownedPositions = [];
     private ArenaLayout? m_digestLayout;
     private CellKeyTable? m_digestKeys;
@@ -93,7 +91,7 @@ public sealed partial class StateArena {
 
         if (rows == 0) { return null; }
         var row = (m_checkRow % rows);
-        var segment = (m_checkSegment % m_segmentDigests.Length);
+        var segment = (m_checkSegment % m_digests.SegmentCount);
         string? fault = null;
 
         m_checkRow = (row + 1);
@@ -103,16 +101,12 @@ public sealed partial class StateArena {
 
             if (m_rowDigestVersions[row] != m_rowVersions[row]) {
                 fault = $"row '{RowName(rowOrdinal: row)}' stands at version {m_rowVersions[row]} after a fold that cached it at version {m_rowDigestVersions[row]}";
-            } else if (bytes != m_rowDigests[row]) {
-                fault = $"row '{RowName(rowOrdinal: row)}' at version {m_rowVersions[row]} caches digest {m_rowDigests[row]:x16} and its bytes fold {bytes:x16}";
+            } else if (bytes != m_digests[row]) {
+                fault = $"row '{RowName(rowOrdinal: row)}' at version {m_rowVersions[row]} caches digest {m_digests[row]:x16} and its bytes fold {bytes:x16}";
             }
         }
-        if ((fault is null) && m_segmentDigestKnown[segment]) {
-            var children = SegmentOfCachedRows(segment: segment);
-
-            if (children != m_segmentDigests[segment]) {
-                fault = $"segment {segment} caches digest {m_segmentDigests[segment]:x16} and its rows' cached digests fold {children:x16}";
-            }
+        if ((fault is null) && !m_digests.SegmentAgrees(segment)) {
+            fault = $"segment {segment} disagrees with its rows' cached digests";
         }
         if (fault is not null) { m_digestLayout = null; }
         return fault;
@@ -125,7 +119,8 @@ public sealed partial class StateArena {
         var unowned = (cached ? m_unownedPositions : UnownedPositions(layout: m_layout));
 
         hash.Add(value: ((ulong)rows));
-        for (var segment = 0; ((segment * HashSegmentRows) < rows); segment++) {
+        var segments = rows.CeilingDivide(divisor: HashSegmentRows);
+        for (var segment = 0; segment < segments; segment++) {
             hash.Add(value: (cached
                 ? CachedSegmentDigest(segment: segment)
                 : FreshSegmentDigest(segment: segment)));
@@ -148,13 +143,9 @@ public sealed partial class StateArena {
     private void PrepareDigestCache() {
         if (ReferenceEquals(objA: m_digestLayout, objB: m_layout) && ReferenceEquals(objA: m_digestKeys, objB: m_keys)) { return; }
         var rows = m_layout.RowCount;
-        var segments = rows.CeilingDivide(divisor: HashSegmentRows);
-
-        m_rowDigests = new ulong[rows];
         m_rowDigestVersions = new ulong[rows];
         m_rowDigestKnown = new bool[rows];
-        m_segmentDigests = new ulong[segments];
-        m_segmentDigestKnown = new bool[segments];
+        m_digests = new SegmentedDigest<ulong>(leafCount: rows, fold: ProbeHash.FoldValues);
         m_unownedPositions = UnownedPositions(layout: m_layout);
         m_digestLayout = m_layout;
         m_digestKeys = m_keys;
@@ -181,44 +172,26 @@ public sealed partial class StateArena {
         var version = m_rowVersions[rowOrdinal];
 
         if (m_rowDigestKnown[rowOrdinal] && (m_rowDigestVersions[rowOrdinal] == version)) {
-            return m_rowDigests[rowOrdinal];
+            return m_digests[rowOrdinal];
         }
         var digest = FreshRowDigest(rowOrdinal: rowOrdinal);
 
         RowDigestFolds++;
-        m_rowDigests[rowOrdinal] = digest;
+        m_digests.Set(index: rowOrdinal, digest: digest);
         m_rowDigestVersions[rowOrdinal] = version;
         m_rowDigestKnown[rowOrdinal] = true;
-        m_segmentDigestKnown[(rowOrdinal / HashSegmentRows)] = false;
         return digest;
     }
     private ulong CachedSegmentDigest(int segment) {
-        var first = (segment * HashSegmentRows);
-        var end = Math.Min(val1: (first + HashSegmentRows), val2: m_layout.RowCount);
-
-        for (var row = first; (row < end); row++) { _ = CachedRowDigest(rowOrdinal: row); }
-        if (m_segmentDigestKnown[segment]) { return m_segmentDigests[segment]; }
-        var digest = SegmentOfCachedRows(segment: segment);
-
-        m_segmentDigests[segment] = digest;
-        m_segmentDigestKnown[segment] = true;
-        return digest;
-    }
-    private ulong SegmentOfCachedRows(int segment) {
-        var first = (segment * HashSegmentRows);
-        var end = Math.Min(val1: (first + HashSegmentRows), val2: m_layout.RowCount);
-        var hash = ProbeHash.Create();
-
-        for (var row = first; (row < end); row++) { hash.Add(value: m_rowDigests[row]); }
-        return hash.Value;
+        var (first, count) = SegmentedDigest<ulong>.Rows(index: segment, count: m_layout.RowCount);
+        for (var row = first; row < first + count; row++) { _ = CachedRowDigest(rowOrdinal: row); }
+        return m_digests.Segment(segment);
     }
     private ulong FreshSegmentDigest(int segment) {
-        var first = (segment * HashSegmentRows);
-        var end = Math.Min(val1: (first + HashSegmentRows), val2: m_layout.RowCount);
-        var hash = ProbeHash.Create();
-
-        for (var row = first; (row < end); row++) { hash.Add(value: FreshRowDigest(rowOrdinal: row)); }
-        return hash.Value;
+        var (first, count) = SegmentedDigest<ulong>.Rows(index: segment, count: m_layout.RowCount);
+        Span<ulong> digests = stackalloc ulong[count];
+        for (var row = 0; row < count; row++) { digests[row] = FreshRowDigest(rowOrdinal: first + row); }
+        return ProbeHash.FoldValues(digests);
     }
     /// <summary>Folds one column of every lane into its own hash.</summary>
     /// <param name="column">The column to fold.</param>

@@ -71,8 +71,8 @@ citations are leads: recheck the symbol before building from one.
 
 `WorldPopulation.AppendContinuationHash` builds each active slot's checkpoint
 entry as a view (`WorldPopulation.EntryCheckpoint`, which calls
-`WorldBody.CaptureSections`), digests each section through its own static
-encoder (`WorldAuthorityCheckpointCodec.SectionDigest`) and folds the digests
+`WorldBody.CaptureSections`), digests each section through its own generated
+encoder (the section record's `Digest`) and folds the digests
 (step D1). The larger sections not yet behind a body holder (pose, motion,
 clocks, contacts, and the entry's producer, steering, cadence and navigation)
 fold through `WorldContinuationMemo`: each fold copies the slot's image of them

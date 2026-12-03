@@ -9,12 +9,10 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
     /// <summary>The permitted displacement of a quotation's first line from its cited range.</summary>
     public const int Window = 5;
 
-    [GeneratedRegex(@"(?<![\w./-])(?<path>(?:\.?\.?/|/)?[\w.-]+(?:/[\w.-]+)*\.[A-Za-z][A-Za-z0-9]*)(?:@(?<rev>[\w./~^+-]+))?(?::|#L)(?<start>\d+)(?:[-–](?:L)?(?<end>\d+))?(?!\d)")]
+    [GeneratedRegex(@"(?<![\w./-])(?<path>(?:\.?\.?/|/)?[\w.-]+(?:/[\w.-]+)*\.[A-Za-z][A-Za-z0-9]*)(?::|#L)(?<start>\d+)(?:[-–](?:L)?(?<end>\d+))?(?!\d)")]
     private static partial Regex Location();
     [GeneratedRegex(@"\[(?<label>[^\]]*)\]\((?<target>[^)]+)\)")]
     private static partial Regex Link();
-    [GeneratedRegex(@"^\s*Citation revision:\s*`?(?<rev>[\w./~^+-]+)`?\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex Revision();
     [GeneratedRegex(@"^(?<indent>\s*)(?:[-+*]|\d+[.)])\s+")]
     private static partial Regex Bullet();
     [GeneratedRegex(@"(?<![\w/#]):(?<start>\d+)(?:[-–](?<end>\d+))?(?!\d)")]
@@ -25,46 +23,47 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
     [GeneratedRegex(@"^\s*\d+(?::\s?|\t)")]
     private static partial Regex Gutter();
 
-    private readonly Dictionary<string, string[]> m_trees = new(comparer: StringComparer.Ordinal);
-    private readonly Dictionary<string, string?> m_revisions = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, (string[]? Lines, string Why)> m_blobs = new(comparer: StringComparer.Ordinal);
+    private (string? Commit, string[] Paths)? m_head;
 
     /// <summary>A checked occurrence, with the source line of the citation in the document.</summary>
     /// <param name="DocumentLine">One-based document line.</param>
     /// <param name="Citation">The cited path and range.</param>
     /// <param name="Status">verified, drifted, or not found.</param>
-    /// <param name="Detail">The revision, true quotation line, or reason for failure.</param>
+    /// <param name="Detail">The true quotation line, or the reason for failure.</param>
     public sealed record Result(int DocumentLine, string Citation, string Status, string Detail);
 
-    private sealed class Occurrence(int line, string path, string revision, int start, int end) {
+    private sealed class Occurrence(int line, string path, int start, int end) {
         public int Line { get; } = line;
         public string Path { get; } = path;
-        public string Revision { get; } = revision;
         public int Start { get; } = start;
         public int End { get; } = end;
         public List<string[]> Quotes { get; } = [];
     }
 
-    private string[] Tree(string revision) {
-        if (!m_trees.TryGetValue(key: revision, value: out var paths)) {
-            var listing = CliGit.Run(repositoryRoot, "ls-tree", "-r", "--name-only", "-z", revision, "--");
+    // HEAD's commit and tracked paths, read once per checker: every citation is evidence at the committed tree.
+    private (string? Commit, string[] Paths) Head() {
+        if (m_head is not { } head) {
+            var resolved = CliGit.Run(repositoryRoot, "rev-parse", "--verify", "HEAD^{commit}");
+            var commit = ((resolved.ExitCode == 0) ? resolved.Stdout.Trim() : null);
+            var paths = Array.Empty<string>();
 
-            paths = ((listing.ExitCode == 0) ? listing.Stdout.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\0') : []);
-            m_trees[revision] = paths;
+            if (commit is not null) {
+                var listing = CliGit.Run(repositoryRoot, "ls-tree", "-r", "--name-only", "-z", commit, "--");
+
+                paths = ((listing.ExitCode == 0) ? listing.Stdout.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\0') : []);
+            }
+            head = (commit, paths);
+            m_head = head;
         }
-        return paths;
+        return head;
     }
     private (string[]? Lines, string Why) Read(Occurrence occurrence, string document) {
-        if (!m_revisions.TryGetValue(key: occurrence.Revision, value: out var commit)) {
-            var resolved = CliGit.Run(repositoryRoot, "rev-parse", "--verify", "--end-of-options", (occurrence.Revision + "^{commit}"));
+        var (commit, paths) = Head();
 
-            commit = ((resolved.ExitCode == 0) ? resolved.Stdout.Trim() : null);
-            m_revisions[occurrence.Revision] = commit;
-        }
         if (commit is null) {
-            return (null, $"revision not found: {occurrence.Revision}");
+            return (null, "HEAD names no commit");
         }
-        var paths = Tree(revision: commit);
         var path = Puck.Abstractions.PuckPaths.Slashed(path: Uri.UnescapeDataString(stringToUnescape: occurrence.Path));
 
         if (path.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "file://")) {
@@ -72,14 +71,14 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
         }
         var relative = Puck.Abstractions.PuckPaths.Relative(repositoryRoot, Path.GetFullPath(path: Path.Combine(path1: repositoryRoot, path2: document)));
         var neighbor = Puck.Abstractions.PuckPaths.Relative(repositoryRoot, Path.GetFullPath(path: Path.Combine(path1: repositoryRoot, path2: (Path.GetDirectoryName(path: relative) ?? ""), path3: path)));
-        // A report may link to its original worktree. Only a unique suffix in this revision identifies its blob.
+        // A report may link to its original worktree. Only a unique suffix at HEAD identifies its blob.
         var candidates = paths.Where(predicate: candidate => ((candidate == neighbor) || (candidate == path))).ToArray();
 
         if (candidates.Length == 0) {
             candidates = paths.Where(predicate: candidate => (candidate.EndsWith(comparisonType: StringComparison.Ordinal, value: ('/' + path)) || candidate.EndsWith(comparisonType: StringComparison.Ordinal, value: ('.' + path)) || path.EndsWith(comparisonType: StringComparison.Ordinal, value: ('/' + candidate)))).ToArray();
         }
         if (candidates.Length != 1) {
-            return (null, ((candidates.Length == 0) ? $"file or revision not found at {occurrence.Revision}" : "path is ambiguous; cite a repository-relative path"));
+            return (null, ((candidates.Length == 0) ? "file not found at HEAD" : "path is ambiguous; cite a repository-relative path"));
         }
         var key = $"{commit}:{candidates[0]}";
 
@@ -118,7 +117,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
         return (text.ToString(), [.. origins]);
     }
     private static int Number(Group group, int fallback = 0) => (!group.Success ? fallback : (int.TryParse(group.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0));
-    private static List<Occurrence> Extract(string line, int number, string revision) {
+    private static List<Occurrence> Extract(string line, int number) {
         var occurrences = new List<Occurrence>();
         // A link's label and target describe one citation. Prefer the target's full path over a bare label.
         var text = Link().Replace(line, match => {
@@ -135,7 +134,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
                 var path = ((!targetLocation.Success || target.Contains(comparisonType: StringComparison.Ordinal, value: "://")) ? target.Split('#')[0] : location.Groups["path"].Value);
                 var start = Number(location.Groups["start"]);
 
-                occurrences.Add(item: new(number, path, (location.Groups["rev"].Success ? location.Groups["rev"].Value : revision), start, Number(location.Groups["end"], start)));
+                occurrences.Add(item: new(number, path, start, Number(location.Groups["end"], start)));
                 return new string(c: ' ', count: match.Length);
             }
             return match.Value;
@@ -145,7 +144,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
         foreach (Match location in Location().Matches(input: text)) {
             var start = Number(location.Groups["start"]);
 
-            occurrences.Add(item: new(number, location.Groups["path"].Value, (location.Groups["rev"].Success ? location.Groups["rev"].Value : revision), start, Number(location.Groups["end"], start)));
+            occurrences.Add(item: new(number, location.Groups["path"].Value, start, Number(location.Groups["end"], start)));
         }
         // Compact lists such as `file.cs:12`, `:24`, `:65` retain the preceding path.
         foreach (Match continuation in Continuation().Matches(input: text)) {
@@ -156,19 +155,17 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
             }
             var start = Number(continuation.Groups["start"]);
 
-            occurrences.Add(item: new(number, previous.Groups["path"].Value, (previous.Groups["rev"].Success ? previous.Groups["rev"].Value : revision), start, Number(continuation.Groups["end"], start)));
+            occurrences.Add(item: new(number, previous.Groups["path"].Value, start, Number(continuation.Groups["end"], start)));
         }
         return occurrences;
     }
 
     /// <summary>Checks every prose location and the fences introduced immediately above or by their owning bullet.
-    /// A document may declare <c>Citation revision: &lt;revision&gt;</c>; an individual path may use <c>path@revision:line</c>.
-    /// Unqualified locations use HEAD. Fenced examples themselves are not parsed as citations.</summary>
+    /// Every location is read at HEAD. Fenced examples themselves are not parsed as citations.</summary>
     /// <param name="document">The document path, relative to the repository or absolute.</param>
     /// <param name="lines">The document's lines.</param>
     /// <returns>One result per location occurrence; any missing quote dominates drift, which dominates verification.</returns>
     public IReadOnlyList<Result> Check(string document, IReadOnlyList<string> lines) {
-        var revision = "HEAD";
         var all = new List<Occurrence>();
         var previous = new List<Occurrence>();
         var bullets = new List<(int Indent, List<Occurrence> Citations)>();
@@ -199,10 +196,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
                 quote = [];
                 continue;
             }
-            if (Revision().Match(input: line) is { Success: true } declaration) {
-                revision = declaration.Groups["rev"].Value;
-            }
-            var found = Extract(line: line, number: (index + 1), revision: revision);
+            var found = Extract(line: line, number: (index + 1));
 
             all.AddRange(collection: found);
             if (Bullet().Match(input: line) is { Success: true } bullet) {
@@ -283,7 +277,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
     private Result Verify(Occurrence occurrence, string document) {
         var label = ($"{occurrence.Path}:{occurrence.Start}" + ((occurrence.End == occurrence.Start) ? "" : $"-{occurrence.End}"));
 
-        Result Result(string status, string detail) => new(occurrence.Line, label, status, $"{occurrence.Revision}: {detail}");
+        Result Result(string status, string detail) => new(occurrence.Line, label, status, detail);
         var (source, why) = Read(document: document, occurrence: occurrence);
         if (source is null) {
             return Result(detail: why, status: "not found");

@@ -42,5 +42,5 @@ internal abstract class SdfViewRecorder(SdfWorldPasses owner, string instance, S
 
     // Rebinds what the recorder declared for the residency its view left.
     private protected virtual void FollowedResidency() { }
-    private protected void LeaveView() => owner.Leave(view: m_view);
+    private protected void LeaveView() => owner.Leave(instance: instance, view: m_view);
 }

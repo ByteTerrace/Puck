@@ -15,6 +15,8 @@
 //   4. Fingerprint table (amber felt, [3.6, 0, -3]): Schwartz–Zippel multiset fingerprints (`fingerprint(...)`,
 //      `fingerprintAdd`, `fingerprintRemove`, `fingerprintUnion`) agreeing across forward order, reverse order,
 //      disjoint-half union, and add/remove round-trip.
+//
+// The `test` block at the end is its determinism proof: `puck test worlds/debug/labs/odds.puck --reproduce`.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -73,6 +75,14 @@ bodies {
   seatSpawns [hero]
 }
 
+// The live bag's changes, each read two ticks after it is made so the read sees the change settled: the bag loses a
+// card, gets it back, then has one card's value changed.
+let oddsBagStages = [
+  { name: "cut", readTick: 44 }
+  { name: "back", readTick: 64 }
+  { name: "swap", readTick: 84 }
+]
+
 state {
   lattices [
     {
@@ -125,6 +135,20 @@ state {
 
     // Table 4: Schwartz–Zippel multiset fingerprint agreement across order, union and add/remove.
     fingerprintTableState(prefix: "fp")
+
+    // What the live bag's odds and the forward bag's fingerprint read after each change the tests below make to them.
+    table deckChange capacity(16) {
+      for stage in oddsBagStages {
+        $"{stage.name}Total" = 0
+        $"{stage.name}Count20" = 0
+        $"{stage.name}AtLeast17" = 0
+      }
+    }
+    table fpChange capacity(8) {
+      cut = 0
+      back = 0
+      moved = 0
+    }
   }
 }
 
@@ -161,6 +185,37 @@ rule "odds-deck-exact" {
   deckLiveProb.expected = bagOdds(expected, deckLiveBag, 2)
 }
 bagDrawTallyRules(prefix: "deck", maxHands: 150)
+
+// The live bag changes while the odds over it are read again: its last card leaves at tick 40 and returns at tick 60,
+// and at tick 80 the 4 becomes a 9. Each read comes from the kept distribution, which follows only the cells that moved.
+rule "odds-deck-cut" {
+  when $tick == 40
+  mode: Level
+  remove deckLiveBag.f
+}
+rule "odds-deck-back" {
+  when $tick == 60
+  mode: Level
+  deckLiveBag.f = 10
+}
+rule "odds-deck-swap" {
+  when $tick == 80
+  mode: Level
+  deckLiveBag.b = 9
+}
+for stage in oddsBagStages {
+  let totalCell = $"{stage.name}Total"
+  let count20Cell = $"{stage.name}Count20"
+  let atLeast17Cell = $"{stage.name}AtLeast17"
+
+  rule $"odds-deck-read-{stage.name}" {
+    when $tick == stage.readTick
+    mode: Level
+    deckChange[totalCell] = bagOdds(total, deckLiveBag, 2)
+    deckChange[count20Cell] = bagOdds(count, deckLiveBag, 2, 20)
+    deckChange[atLeast17Cell] = bagOdds(atLeast, deckLiveBag, 2, 17)
+  }
+}
 
 // ---- Table 3: Expectation search choosing 4d6 (E = 14) over guaranteed 13 ----
 rule "wager-judge" {
@@ -229,6 +284,40 @@ rule "odds-fingerprint-verify" {
   fpResult.allMatch = (fwd == rev and fwd == uni and fwd == inc) ? 1 : 0
 }
 
+// The forward bag changes while its fingerprint is read again: the 17 leaves at tick 40 and returns at tick 60, and at
+// tick 80 the 1 moves to another key. The kept fingerprint must agree with the algebra after each change.
+rule "odds-fingerprint-cut" {
+  when $tick == 40
+  mode: Level
+  remove fpForward.e5
+}
+rule "odds-fingerprint-back" {
+  when $tick == 60
+  mode: Level
+  fpForward.e5 = 17
+}
+rule "odds-fingerprint-move" {
+  when $tick == 80
+  mode: Level
+  remove fpForward.e0
+  fpForward.e6 = 1
+}
+rule "odds-fingerprint-read-cut" {
+  when $tick == 44
+  mode: Level
+  fpChange.cut = fingerprint(fpForward, fpSeed)
+}
+rule "odds-fingerprint-read-back" {
+  when $tick == 64
+  mode: Level
+  fpChange.back = fingerprint(fpForward, fpSeed)
+}
+rule "odds-fingerprint-read-moved" {
+  when $tick == 84
+  mode: Level
+  fpChange.moved = fingerprint(fpForward, fpSeed)
+}
+
 commands [
   goCommand(help: "Moves to one of the odds lab's tables (hero, dice, deck, search, fingerprint).", home: "hero")
 ]
@@ -237,5 +326,50 @@ render {
   farDistance: 200
   atmosphere {
     clearDayAir()
+  }
+}
+
+// Determinism of the exact algebra and its kept readings: the seeded tallies finish, the closed-form odds are the true
+// counts, and the live bag's distribution and the forward bag's fingerprint follow a removal, a re-add and a change
+// exactly. `puck test worlds/debug/labs/odds.puck --reproduce` replays the whole run twice and compares the states.
+test "the exact odds hold, and the kept distribution and fingerprint follow a removal, a re-add and a change" {
+  when {
+    ticks 520
+  }
+  expect {
+    // 3d6 reads 14 or more in 35 of its 216 outcomes, 15 of them exactly 14; the tally of 2400 seeded trials finishes.
+    diceExact.total == 216
+    diceExact.count == 15
+    diceExact.atLeast == 35
+    diceTally.trials == 2400
+    diceTally.done == 1
+    diceTally.atLeast > 0
+    // 52 cards give 1326 pairs, 120 of them two tens; the 150 seeded hands finish.
+    deckDeckExact.total == 1326
+    deckDeckExact.count20 == 120
+    deckDeckExact.count11 == 128
+    deckTally.hands == 150
+    deckTally.done == 1
+    // The six-card bag {1, 4, 7, 10, 10, 10}: 15 pairs, 3 reaching 17 from a 7 and 3 more from two tens.
+    deckLiveExact.total == 15
+    deckLiveExact.count20 == 3
+    deckLiveExact.atLeast17 == 6
+    // Without the last 10: ten pairs, one of two tens and three reaching 17.
+    deckChange.cutTotal == 10
+    deckChange.cutCount20 == 1
+    deckChange.cutAtLeast17 == 3
+    // With it back, the readings are the first bag's.
+    deckChange.backTotal == deckLiveExact.total
+    deckChange.backCount20 == deckLiveExact.count20
+    deckChange.backAtLeast17 == deckLiveExact.atLeast17
+    // With the 4 a 9: the same fifteen pairs, now nine of them reaching 17.
+    deckChange.swapTotal == 15
+    deckChange.swapCount20 == 3
+    deckChange.swapAtLeast17 == 9
+    // The fingerprint agrees across order, union and the incremental build, and across each change to the bag.
+    fpResult.allMatch == 1
+    fpChange.cut == fingerprintRemove(fpResult.forward, 17, fpSeed)
+    fpChange.back == fpResult.forward
+    fpChange.moved == fpResult.forward
   }
 }

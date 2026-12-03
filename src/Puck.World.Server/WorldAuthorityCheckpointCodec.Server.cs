@@ -823,7 +823,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         WriteLongArray(writer: writer, values: state.RelativeRemainders);
         writer.WriteString(value: state.BodyMotionProgramName);
-        WorldWireLeaves.WriteIntentSource(
+        WorldWireCodec.WriteIntentSource(
             writer: writer,
             source: state.Source
         );

@@ -73,12 +73,12 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     private (IGpuBuffer Sums, IGpuBuffer Tiles)? m_pending;
     private bool m_disposed;
 
-    internal SdfGlassTilesRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfGlassTilesRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_owner = owner;
         m_clears = (context.Part == SdfWorldPackage.Parts.GlassClear);
         m_ports = new (SdfWorldTables?, IGpuBuffer?, IGpuBuffer?, IGpuBuffer?, IGpuBuffer?)[context.InFlightFrames];
-        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: view.Residency.Tables!.Pipeline(kernel: SdfKernel.GlassTiles).GroupLayoutHandles);
+        m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.GlassTiles).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
 

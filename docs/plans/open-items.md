@@ -74,7 +74,11 @@ engine flaws met along the way are fixed at their cause with no workaround,
 and long-term performance and scalability are weighed in every change. The
 proof of a module is two worlds by different authors composing it
 differently: the official world and a fresh debug world both import the
-gallery package, each changing it as it needs.
+gallery package, each changing it as it needs. Each stands alone: a world
+composes the gallery's exported modules by import and makes its own
+world-level choices (namespace, seats, bodies, admission, sky), and never
+bases on another world. A missing piece is a missing module export, added to
+the module. Only a variant or test of one world bases on it.
 
 **The old debug world moves to `experimental/`** (the owner's ruling): it is
 kept only as reference, and the fresh debug world takes its place in
@@ -269,21 +273,21 @@ the full text):
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
-  `lane/wire-records` (generated
-  wire codecs for the 22 body and entry sections) is work in progress with
-  seven workarounds listed in its commit, the first being that an
-  unclassified member is sent rather than refused. A loopback join of
-  gallery-root showed four red steps: the visitor spawns at the world origin,
+  `lane/wire-records` (generated wire codecs for the body and entry sections,
+  the entry, its tail and the population checkpoint, and the seat's own body
+  sent as its difference from the continuation the owner holds) waits to
+  merge; its verification runs (a headless gallery-root boot, a checkpoint
+  round-trip state hash, own-body prediction over a remote seat) are the
+  lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
   driving moves the remote body almost nowhere (both the RTX 2060's, on
   `p2060/remote-join`), the client draws no gallery geometry, and a plain
   `--connect` without the namespace is refused. The client draws the gallery
   once its routed scene has baked; what kept it from settling was its own boot
   world's residency, which no seat read but which kept baking and holding
   memory until the host residency parked like any other (`steam/host-residency`).
-  The self-admit work is merged; the workarounds it left (the suppressed
-  repeat of "bakes: settled", filtered mesh runs composing before admission,
-  and a `lease quiet` that cannot hold an MCP-started World) are proper-fix
-  work.
+  The self-admit work is merged; the workarounds it left (filtered mesh runs
+  composing before admission, and a `lease quiet` that cannot hold an
+  MCP-started World) are proper-fix work.
 
 **What waits on the official world.** A dedicated official world imports only
 the gallery, and the gallery becomes a package any world can import
@@ -4312,8 +4316,8 @@ Federation and transfers:
   withholds the step's code; a world the boot document does not reference, or
   a copy that differs from what the authority runs, needs the document resolved
   from the client's package by pin, as creations are (`WorldProjectionContent`).
-  The continuation is sent whole every
-  delivery; the digest-first form of
+  The continuation is sent every delivery, as its exact difference from the
+  one the owner holds (`WorldOwnBodyStream`); the digest-first form of
   [replication's decision 7](replication.md#decision-7-the-seats-own-body)
   cuts it to eight bytes while the client's digest matches. Other bodies and a
   moving solid's motion after the continuation's tick (a lift's car, moved by
@@ -5279,13 +5283,9 @@ State across an install:
   which allocates. A value write no longer does. Take the skeleton's digest
   from the store as the row images' is taken, and build the skeleton row only
   when `WorldDisclosureImages.Definition` is asked for.
-- [medium · scale] Every delivered snapshot hashes its audience's whole digest
-  table to identify the stream's document (`WorldDisclosureImages.DefinitionIdentity`):
-  work in the world's rows for each audience on each tick, however few rows
-  moved. Digest the table in segments, as `StateArena.ComputeHash` does, so a
-  tick rehashes the segments its moved rows fall in. A row is likewise written
-  and digested whole when one of its cells moves; a per-cell digest tree would
-  bound that for a large row.
+- [medium · scale] A disclosed row image is written and digested whole when
+  one of its cells moves (`WorldDisclosureImages.Pass`). A per-cell digest
+  tree would bound that work for a large row.
 - [medium · determinism · unconfirmed] Latches over pools may fire again after
   an edit: a `forEach` over a pool binds `LatchKey.LeftGeneration` to the pool
   handle's generation, and an edit in a pool-declaring world seeds its
