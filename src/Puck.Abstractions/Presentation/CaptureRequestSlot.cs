@@ -1,3 +1,4 @@
+
 namespace Puck.Abstractions.Presentation;
 
 /// <summary>
@@ -109,7 +110,7 @@ public sealed class CaptureRequestSlot {
                 tick: tick,
                 writer: writer
             ).Error is { } error) {
-                Console.Error.WriteLine(value: $"{failureLabel} -> {request.Path} ({error.Message})");
+                EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"{failureLabel} -> {request.Path} ({error.Message})");
             }
         } finally {
             Serving = null;

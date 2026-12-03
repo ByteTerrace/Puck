@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Confinement;
 using System.Globalization;
 using Puck.Abstractions.Presentation;
@@ -126,7 +127,7 @@ public sealed class WorldCompareCapture(WorldFrameComparison comparison, WorldSe
     private static CommandResult Refuse(string reason) => CommandResult.Error(output: $"[world.compare: {reason}]");
     private static void DeleteCapture(string path) {
         if (!FileRemoval.TryDelete(failure: out var failure, path: path)) {
-            Console.Error.WriteLine(value: $"[world.compare: cannot remove temporary capture '{path}': {failure.Message}]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.compare: cannot remove temporary capture '{path}': {failure.Message}]");
         }
     }
 

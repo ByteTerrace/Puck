@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -24,24 +25,17 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
 
     [Fact]
     public void AViewsRefusalIsPrintedOnceWhileFramesKeepArriving() {
-        var original = Console.Error;
-        using var captured = new StringWriter();
+        var captured = new RecordingEngineDiagnostics(onlySource: "Puck.SdfVm");
+        using var scope = EngineDiagnostics.Capture(sink: captured);
+        using var rig = new Rig();
 
-        Console.SetError(newError: captured);
+        rig.ProduceFrames();
+        Assert.False(condition: rig.Residency.IsReady);
+        var line = Assert.Single(collection: captured.Entries, predicate: static entry =>
+            entry.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf-world-views]")).Line;
 
-        try {
-            using var rig = new Rig();
-
-            rig.ProduceFrames();
-            Assert.False(condition: rig.Residency.IsReady);
-            var lines = captured.ToString().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n');
-            var line = Assert.Single(collection: lines, predicate: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf-world-views]"));
-
-            Assert.Contains(actualString: line, expectedSubstring: "retried on a kernel reload or a device loss");
-            Assert.Contains(actualString: line, expectedSubstring: "injected failure creating sdf-world-views");
-        } finally {
-            Console.SetError(newError: original);
-        }
+        Assert.Contains(actualString: line, expectedSubstring: "retried on a kernel reload or a device loss");
+        Assert.Contains(actualString: line, expectedSubstring: "injected failure creating sdf-world-views");
     }
     [Fact]
     public void AFailedViewsKernelIsANamedRefusal() {

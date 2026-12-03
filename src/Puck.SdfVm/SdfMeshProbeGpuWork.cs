@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -1062,7 +1063,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // A walk stopped at its step or stack bound is a scene the hierarchy cannot answer; each costs a ray its whole
         // bound, which is what makes one probe's thread group long enough to hang the device.
         if (faults != 0) {
-            Console.Error.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
         }
         if (query.Lighting is null) {
             m_volume.Counters.Add(SdfMeshIrradiance.GpuRays, query.Origins.Length * SdfMeshProbeDepth.HitCount);

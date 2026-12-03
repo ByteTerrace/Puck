@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Sources;
@@ -232,7 +233,7 @@ public sealed partial class WorldScreenBinder {
     }
     // Marks a feed's render device as unable to take its shared targets, so it keeps to the CPU route, and says why once.
     private bool RefuseGpuTargets(CaptureFeed feed, string fault) {
-        Console.Error.WriteLine(value: $"[capture] GPU transport refused for {feed.Label} ({fault}); using the CPU route.");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[capture] GPU transport refused for {feed.Label} ({fault}); using the CPU route.");
         feed.GpuRefused = true;
         feed.ReleaseGpuTargets();
 

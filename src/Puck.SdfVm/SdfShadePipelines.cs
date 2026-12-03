@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -41,7 +42,7 @@ internal sealed class SdfShadePipelines : IDisposable {
         ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
         var started = Stopwatch.GetTimestamp();
         var bytecodes = await request.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, target: target).ConfigureAwait(continueOnCapturedContext: false);
-        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
         return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).ConfigureAwait(continueOnCapturedContext: false);
     }
     // Builds a residency's boot unit: one unit holding every program it wants, so a cold boot compiles and translates one
@@ -58,13 +59,13 @@ internal sealed class SdfShadePipelines : IDisposable {
 
         if (!plans.All(predicate: plan => compiler.IsCached(plan: plan.Plan)) &&
             (Reuse(compiler: compiler, request: request, scope: scope, target: target) is var (held, reused))) {
-            Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} reused={held.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} reused={held.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held).ConfigureAwait(continueOnCapturedContext: false);
         }
 
         var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans).ConfigureAwait(continueOnCapturedContext: false);
 
-        Console.Error.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
         SdfShadeSetHints.Write(directory: compiler.CacheDirectory, hint: new SdfShadeSetHints.Hint(
             Identities: [.. request.Programs.Select(selector: static program => program.Identity)],
             Keys: [.. plans.Select(selector: static plan => (plan.Kernel, plan.Plan.Key))],
@@ -123,7 +124,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                 )));
             }
             await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).ConfigureAwait(continueOnCapturedContext: false);
-            Console.Error.WriteLine($"[world.shaders: pipelines program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: pipelines program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             cancellationToken.ThrowIfCancellationRequested();
             return new SdfShadePipelines(leases: leases, request: request);
         } catch {

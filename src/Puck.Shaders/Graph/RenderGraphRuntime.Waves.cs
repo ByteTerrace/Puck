@@ -1,5 +1,6 @@
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Memory;
 using Puck.Hosting;
@@ -78,10 +79,18 @@ public sealed partial class RenderGraphRuntime {
                         InvalidateRender(broken: broken, job: in job, rendering: ref rendering);
                     }
                 }
-            } catch {
+            } catch (Exception failure) {
                 for (var position = committed; (position < m_waveJobs.Count); position++) {
+                    var job = m_waveJobs[position];
+
                     try {
-                        AbandonRender(rendering: ref rendering, job: m_waveJobs[position]);
+                        if ((failure is not DeviceLostException) && job.Node.HandOffCarrier()) {
+                            // A host callback can throw after the leader submitted this member's head and stages.
+                            // Complete its tail and checkpoint before propagating the failure to the host.
+                            FinishRender(rendering: ref rendering, job: in job);
+                        } else {
+                            AbandonRender(rendering: ref rendering, job: in job);
+                        }
                     } catch (Exception) {
                         // The failure that ended the frame is the one that propagates (a device loss the host recovers
                         // from); a later instance's abandonment failing too changes nothing it reports.

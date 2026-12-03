@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -138,7 +139,7 @@ public sealed class SdfViewShade {
                 try {
                     composed = SdfShadeComposition.Over(over: shade.Program, under: own);
                 } catch (SdfShadeException error) {
-                    Console.Error.WriteLine($"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
                     composed = shade.Program;
                 }
             }

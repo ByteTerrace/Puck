@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.Abstractions.Recording;
 using Puck.Maths;
 using static Puck.Platform.Windows.Recording.MfEncoder;
@@ -115,7 +116,7 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
             throw;
         }
 
-        Console.Error.WriteLine(value: $"[recording] video encoder '{mftName}' ({CodecId}, {(m_isAsync
+        EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[recording] video encoder '{mftName}' ({CodecId}, {(m_isAsync
             ? "async"
             : "sync")}, {(m_providesSamples
             ? "provides-samples"
@@ -189,7 +190,7 @@ internal sealed class MediaFoundationVideoEncoder : IVideoEncoder {
 
             if (!m_fitReported) {
                 m_fitReported = true;
-                Console.Error.WriteLine(value: $"[recording] frames arrive at {width}x{height}; {(cropped
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[recording] frames arrive at {width}x{height}; {(cropped
                     ? "cropped"
                     : "fitted")} into the {m_width}x{m_height} track.");
             }

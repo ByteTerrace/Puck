@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.DirectX.Apis;
 using Puck.DirectX.Interfaces;
 using Windows.Win32;
@@ -257,8 +258,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     /// <summary>Gets where debug-layer messages are written, one <c>[d3d12-debug]</c> line each: the drain's messages
-    /// and, at teardown, every object the device still holds. <see langword="null"/> writes to the process's standard
-    /// error at the time of writing, where a run's validation checks read them.</summary>
+    /// and, at teardown, every object the device still holds. <see langword="null"/> uses the engine diagnostic sink.</summary>
     public TextWriter? DebugOutput { get; init; }
     /// <summary>Gets how much validation the device is created with. <see cref="GpuValidation.Basic"/> enables the
     /// Direct3D 12 debug layer, whose messages <see cref="DrainDebugMessages"/> surfaces and whose live-object report
@@ -407,7 +407,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         var reported = m_deviceApi.GetDeviceCapabilities(deviceHandle: m_device.Handle);
 
         m_capabilities = reported.WithOptional(reported: reported.Optional, withheld: Withheld);
-        Console.Error.WriteLine(value: $"[gpu-optional] {GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Optional)} withheld={GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Withheld)} raytracing-tier={m_capabilities.RaytracingTier}");
+        EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: $"[gpu-optional] {GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Optional)} withheld={GpuOptionalCapabilitiesSpelling.Of(capabilities: m_capabilities.Withheld)} raytracing-tier={m_capabilities.RaytracingTier}");
         EnsureShaderModelFloor(deviceHandle: m_device.Handle);
         var barriers = default(D3D12_FEATURE_DATA_D3D12_OPTIONS12);
 
@@ -430,7 +430,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         // A requested layer states whether it is live, so a validation run that prints no [d3d12-debug] line can tell a
         // clean run from one the layer never watched. The prefix is not [d3d12-debug], which a run's checks fail on.
         if (Validation != GpuValidation.Off) {
-            (DebugOutput ?? Console.Error).WriteLine(value: ((0 != m_infoQueue)
+            EngineDiagnostics.For(source: "Puck.DirectX", writer: DebugOutput)?.WriteLine(value: ((0 != m_infoQueue)
                 ? ((Validation == GpuValidation.Full)
                     ? "[d3d12] debug layer live: the device reports through its info queue (full: GPU-based validation with state tracking, synchronized queue validation)"
                     : "[d3d12] debug layer live: the device reports through its info queue (basic)")
@@ -532,7 +532,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
 
         m_removalReported = true;
 
-        var output = (DebugOutput ?? Console.Error);
+        if (EngineDiagnostics.For(source: "Puck.DirectX", writer: DebugOutput) is not { } output) { return; }
 
         foreach (var line in DirectXRemovalReport.Read(
             device: ((ID3D12Device*)device.Handle),
@@ -715,8 +715,12 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             return;
         }
 
-        var output = (DebugOutput ?? Console.Error);
         var infoQueue = ((ID3D12InfoQueue*)m_infoQueue);
+
+        if (EngineDiagnostics.For(source: "Puck.DirectX", writer: DebugOutput) is not { } output) {
+            infoQueue->ClearStoredMessages();
+            return;
+        }
         var count = infoQueue->GetNumStoredMessages();
 
         for (var index = 0UL; (index < count); index++) {
@@ -795,7 +799,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         var queried = ((IUnknown*)m_device.Handle)->QueryInterface(ppvObject: out ID3D12DebugDevice* debugDevice);
 
         if (queried.Failed) {
-            (DebugOutput ?? Console.Error).WriteLine(value: $"[d3d12-debug] live objects not reported: QueryInterface(ID3D12DebugDevice) returned 0x{queried.Value:X8}");
+            EngineDiagnostics.For(source: "Puck.DirectX", writer: DebugOutput)?.WriteLine(value: $"[d3d12-debug] live objects not reported: QueryInterface(ID3D12DebugDevice) returned 0x{queried.Value:X8}");
 
             return;
         }
@@ -803,7 +807,7 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         try {
             debugDevice->ReportLiveDeviceObjects(Flags: D3D12_RLDO_FLAGS.D3D12_RLDO_DETAIL | D3D12_RLDO_FLAGS.D3D12_RLDO_IGNORE_INTERNAL);
         } catch (Exception exception) {
-            (DebugOutput ?? Console.Error).WriteLine(value: $"[d3d12-debug] live objects not reported: ReportLiveDeviceObjects returned 0x{exception.HResult:X8}");
+            EngineDiagnostics.For(source: "Puck.DirectX", writer: DebugOutput)?.WriteLine(value: $"[d3d12-debug] live objects not reported: ReportLiveDeviceObjects returned 0x{exception.HResult:X8}");
         } finally {
             _ = ((IUnknown*)debugDevice)->Release();
         }

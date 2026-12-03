@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -162,7 +163,7 @@ public sealed class VulkanInstanceFactory : IVulkanInstanceFactory {
             // tell a clean run from one the layer never watched. The prefix is not [vulkan-debug], which a run's checks
             // fail on.
             if (validation != GpuValidation.Off) {
-                VulkanDebugOutput.Writer(userData: (output?.UserData ?? 0)).WriteLine(value: ((0 != debugMessengerHandle)
+                EngineDiagnostics.For(source: "Puck.Vulkan", writer: VulkanDebugOutput.Writer(userData: (output?.UserData ?? 0)))?.WriteLine(value: ((0 != debugMessengerHandle)
                     ? ((validation == GpuValidation.Full)
                         ? $"{VulkanInstance.ValidationLiveLine} (full: synchronization, GPU-assisted, best practices with NVIDIA's{(request.ExtensionNames.Contains(value: VulkanInstanceCreateChain.LayerSettingsExtension) ? string.Empty : " unavailable: the layer has no VK_EXT_layer_settings")})"
                         : $"{VulkanInstance.ValidationLiveLine} (basic: synchronization)")

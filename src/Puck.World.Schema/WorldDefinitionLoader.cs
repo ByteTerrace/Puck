@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Machines;
 
 namespace Puck.World;
@@ -339,9 +340,9 @@ public static partial class WorldDefinitionLoader {
             overrides: overrides,
             compiled: compiled
         )) {
-            Console.Error.WriteLine(value: $"[world] definition: {path} (--world)");
+            EngineDiagnostics.For(source: "Puck.World.Schema")?.WriteLine(value: $"[world] definition: {path} (--world)");
             if (compiled?.Resolution is { } resolution) {
-                Console.Error.WriteLine(value: resolution.Describe());
+                EngineDiagnostics.For(source: "Puck.World.Schema")?.WriteLine(value: resolution.Describe());
             }
 
             source = new WorldDefinitionSource(

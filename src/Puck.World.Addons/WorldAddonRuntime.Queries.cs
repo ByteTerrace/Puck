@@ -1,4 +1,5 @@
 using System.Text;
+using Puck.Abstractions;
 using Puck.Scripting;
 using Puck.World.Protocol;
 
@@ -23,7 +24,7 @@ public sealed partial class WorldAddonRuntime {
 
                 if (!latches.ExhaustedReported) {
                     latches.ExhaustedReported = true;
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} exceeded its {capability.ToString().ToLowerInvariant()}/{subject.Describe()} dispatch budget ({budget}/tick) — ordinal {ordinal} refused QuotaExhausted]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} exceeded its {capability.ToString().ToLowerInvariant()}/{subject.Describe()} dispatch budget ({budget}/tick) — ordinal {ordinal} refused QuotaExhausted]");
                 }
 
                 return false;
@@ -39,7 +40,7 @@ public sealed partial class WorldAddonRuntime {
 
         if (!latches.MissingBudgetReported) {
             latches.MissingBudgetReported = true;
-            Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} holds {capability.ToString().ToLowerInvariant()} over {subject.Describe()} with no recorded dispatch budget — an authority-table inconsistency (unreachable by construction); ordinal {ordinal} refused NoHold rather than dispatched unmetered]");
+            EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} holds {capability.ToString().ToLowerInvariant()} over {subject.Describe()} with no recorded dispatch budget — an authority-table inconsistency (unreachable by construction); ordinal {ordinal} refused NoHold rather than dispatched unmetered]");
         }
 
         return false;
@@ -126,7 +127,7 @@ public sealed partial class WorldAddonRuntime {
                     name: out sectionName,
                     refusal: out var copyRefusal
                 )) {
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} ask ordinal {ask.Ordinal} refused {copyRefusal} — {copyError}]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} ask ordinal {ask.Ordinal} refused {copyRefusal} — {copyError}]");
                     QueueAnswer(
                         addon: addon,
                         ordinal: ask.Ordinal,
@@ -147,7 +148,7 @@ public sealed partial class WorldAddonRuntime {
                     name: sectionName,
                     section: out var resolvedSection
                 )) {
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} ask ordinal {ask.Ordinal} refused NoSuchSubject — unknown section name '{sectionName}']");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} ask ordinal {ask.Ordinal} refused NoSuchSubject — unknown section name '{sectionName}']");
                     QueueAnswer(
                         addon: addon,
                         ordinal: ask.Ordinal,

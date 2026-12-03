@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
@@ -143,7 +144,7 @@ public sealed unsafe class VulkanGpuMappedBuffer : IGpuMappedBuffer {
             if ((requirements.Alignment == 0UL) || ((MappingBytes % requirements.Alignment) != 0UL)) {
                 commands.Destroy(destroy: commands.DestroyBuffer, handle: buffer);
                 logical.ReleaseSparseAddress(bytes: reserved);
-                Console.Error.WriteLine(value: $"[backing] sparse buffers unused: a page of {requirements.Alignment} bytes does not divide the {MappingBytes}-byte mapping");
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[backing] sparse buffers unused: a page of {requirements.Alignment} bytes does not divide the {MappingBytes}-byte mapping");
 
                 return null;
             }

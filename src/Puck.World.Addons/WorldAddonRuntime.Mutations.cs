@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Scripting;
 using Puck.World.Protocol;
 using Puck.World.Server;
@@ -149,14 +150,14 @@ public sealed partial class WorldAddonRuntime {
 
                         if (!addon.Mutate.ExhaustedReported) {
                             addon.Mutate.ExhaustedReported = true;
-                            Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} {admission.Describe()} — ordinal {query.Ordinal} refused QuotaExhausted]");
+                            EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} {admission.Describe()} — ordinal {query.Ordinal} refused QuotaExhausted]");
                         }
                     } else if (
                         (admission.Rule == WorldMutationAdmissionRule.MissingBudget) &&
                         !addon.Mutate.MissingBudgetReported
                     ) {
                         addon.Mutate.MissingBudgetReported = true;
-                        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} {admission.Describe()}; ordinal {query.Ordinal} refused NoHold rather than dispatched unmetered]");
+                        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} {admission.Describe()}; ordinal {query.Ordinal} refused NoHold rather than dispatched unmetered]");
                     }
 
                     continue;
@@ -203,7 +204,7 @@ public sealed partial class WorldAddonRuntime {
 
                     if (!addon.MutateByteBudgetExhaustedReported) {
                         addon.MutateByteBudgetExhaustedReported = true;
-                        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} exceeded its per-tick mutation-payload byte budget ({AddonAbi.MaxMutationBytesPerTickPerAddon} bytes) — ordinal {query.Ordinal} refused QuotaExhausted]");
+                        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} exceeded its per-tick mutation-payload byte budget ({AddonAbi.MaxMutationBytesPerTickPerAddon} bytes) — ordinal {query.Ordinal} refused QuotaExhausted]");
                     }
 
                     continue;
@@ -215,7 +216,7 @@ public sealed partial class WorldAddonRuntime {
                         ordinal: query.Ordinal,
                         verdict: AddonMutateRefusals.ToVerdict(reason: AddonMutateRefusal.GlobalByteBudgetExhausted)
                     );
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name}'s mutation payload ({length} bytes) would exceed the GLOBAL per-tick ceiling ({AddonAbi.MaxMutationBytesPerTickAllAddons} bytes, all addons summed) — ordinal {query.Ordinal} refused QuotaExhausted]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name}'s mutation payload ({length} bytes) would exceed the GLOBAL per-tick ceiling ({AddonAbi.MaxMutationBytesPerTickAllAddons} bytes, all addons summed) — ordinal {query.Ordinal} refused QuotaExhausted]");
 
                     continue;
                 }
@@ -237,7 +238,7 @@ public sealed partial class WorldAddonRuntime {
                         ordinal: query.Ordinal,
                         verdict: AddonMutateRefusals.ToVerdict(reason: AddonMutateRefusal.PointerOutOfBounds)
                     );
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} submit-mutation ordinal {query.Ordinal} refused MalformedPayload — {copyError}]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} submit-mutation ordinal {query.Ordinal} refused MalformedPayload — {copyError}]");
 
                     continue;
                 }
@@ -272,7 +273,7 @@ public sealed partial class WorldAddonRuntime {
                         ordinal: query.Ordinal,
                         verdict: AddonMutateRefusals.ToVerdict(reason: AddonMutateRefusal.DecodeFailed)
                     );
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} submit-mutation ordinal {query.Ordinal} refused MalformedPayload — {decodeError}]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} submit-mutation ordinal {query.Ordinal} refused MalformedPayload — {decodeError}]");
 
                     continue;
                 }

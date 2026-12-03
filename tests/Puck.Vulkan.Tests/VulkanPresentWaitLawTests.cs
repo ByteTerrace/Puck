@@ -1,4 +1,6 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Presentation;
+using Puck.Testing;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -19,6 +21,8 @@ public sealed unsafe class VulkanPresentWaitLawTests {
 
     [Fact]
     public void APresentThatNeverDisplaysCostsTheQueueWaitABoundedRunAndThenOnlyPolls() {
+        var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
+        using var capture = EngineDiagnostics.Capture(sink: diagnostics);
         var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 32), new LogicalApi());
         var sync = new SynchronizationApi();
@@ -65,6 +69,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         Frame();
         Assert.Equal(expected: ["sample 8 0"], actual: api.Waits);
         Assert.Equal(expected: 0UL, actual: api.Presented[^1]);
+        Assert.Contains(collection: diagnostics.Entries, filter: static entry => entry.Line.Contains(value: "disabling closed-loop present timing", comparisonType: StringComparison.Ordinal));
     }
 
     private static VulkanProcResolver Procedures() => NativeTraps.FatalProcedures();

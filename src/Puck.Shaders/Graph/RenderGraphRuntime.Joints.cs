@@ -34,6 +34,8 @@ public sealed partial class RenderGraphRuntime {
     // The instances of the joint being formed, and every producer they read.
     private readonly MarkedIndexSet m_jointInstances = new();
     private readonly MarkedIndexSet m_jointReads = new();
+    private readonly Dictionary<nint, bool> m_jointBuffers = [];
+    private readonly List<(nint Handle, bool Writes)> m_jobBuffers = [];
     private ShaderPipelineRenderNode[] m_jointNodes = [];
 
     // Forms the wave's joints from its recorded jobs: each job whose node left its run joins the joint being formed
@@ -51,12 +53,17 @@ public sealed partial class RenderGraphRuntime {
                 CloseJoint(first: ref first, end: job);
                 continue;
             }
-            if ((first >= 0) && SharesEdge(index: index)) {
+            m_jobBuffers.Clear();
+            m_waveJobs[job].Node.CollectJointBuffers(buffers: m_jobBuffers);
+            if ((first >= 0) && (SharesEdge(index: index) || SharesWritableBuffer())) {
                 CloseJoint(first: ref first, end: job);
             }
             if (first < 0) { first = job; }
             _ = m_jointInstances.Add(index: index);
             _ = ReadsAny(index: index, members: null);
+            foreach (var (handle, writes) in m_jobBuffers) {
+                m_jointBuffers[handle] = (writes || m_jointBuffers.GetValueOrDefault(key: handle));
+            }
         }
         CloseJoint(first: ref first, end: m_waveJobs.Count);
     }
@@ -65,6 +72,15 @@ public sealed partial class RenderGraphRuntime {
         first = -1;
         m_jointInstances.Clear();
         m_jointReads.Clear();
+        m_jointBuffers.Clear();
+    }
+    // Siblings can bind one allocation through different output names (or different producers). Its handle is the
+    // dependency: every access may overlap a reader, but a writer must keep its barriers on its side of the joint.
+    private bool SharesWritableBuffer() {
+        foreach (var (handle, writes) in m_jobBuffers) {
+            if (m_jointBuffers.TryGetValue(key: handle, value: out var otherWrites) && (writes || otherWrites)) { return true; }
+        }
+        return false;
     }
     // Whether an instance reads a member of the joint being formed, or a member reads it, at any frame.
     private bool SharesEdge(int index) => (m_jointReads.Contains(index: index) || ReadsAny(index: index, members: m_jointInstances));

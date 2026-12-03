@@ -419,7 +419,7 @@ read again is refilled and republished whole.
   the camera sample's light (`sdfMeshAnswers`, below).
   `SdfMeshIrradianceGatherDeviceLawTests` runs both gathers on one published
   volume and requires the same sixteen slots, weights, share and measured flags
-  on both backends; `SdfMeshIrradianceLawTests.FarField.cs` holds the four-storey
+  on both backends; `SdfIrradianceFarFieldLawTests` holds the four-storey
   hall's segment-test counts.
 - Each level's window centres on the box of the cameras of every view the
   residency renders when the box fits in the window's middle, and on the first
@@ -504,7 +504,7 @@ read again is refilled and republished whole.
   probe that read zero before the light reached it is relit by the next sweep,
   and a geometry change wakes every probe. Never retire a probe on its own
   small change (the baffled-rooms and red-to-green laws in
-  `SdfMeshIrradianceLawTests.Relight.cs`). A switched-off lamp's bounce decays
+  `SdfIrradianceRelightLawTests`). A switched-off lamp's bounce decays
   over the sweeps, under a thousandth of the lit value in the point-light law.
   `render.indirect.bounces` zero switches the bounce off; any other value
   switches it on.
@@ -982,7 +982,7 @@ read again is refilled and republished whole.
   final shading and `world.exposure`. Check an outdoor view and move across
   the volume boundary as well as examining stills inside it.
 
-`SdfMeshIrradianceLawTests` holds the live two-room/slab trace scene. A law makes
+`SdfIrradiancePointLightLawTests` uses the two-room trace scene with a separating slab. A law makes
 its volumes through `Volume()`, which disposes them when the law ends: a volume
 subscribes to the shared memory account's trim event until `Dispose`, which
 otherwise keeps every law's traced probes alive (the class reached 9 GB; disposed,

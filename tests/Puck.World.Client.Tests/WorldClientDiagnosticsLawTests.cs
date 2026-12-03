@@ -1,3 +1,5 @@
+using Puck.Abstractions;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.World.Client.Tests;
@@ -6,21 +8,11 @@ namespace Puck.World.Client.Tests;
 /// receives every diagnostic reported inside it, on any thread the scope's flow starts, and only those; the line a
 /// diagnostic spells is the one <c>host.log</c> filters by its leading tag.</summary>
 public sealed class WorldClientDiagnosticsLawTests {
-    private sealed class Recording : IWorldClientDiagnosticSink {
-        public List<string> Lines { get; } = [];
-
-        public void Report(in WorldClientDiagnostic diagnostic) {
-            lock (Lines) {
-                Lines.Add(item: diagnostic.Line);
-            }
-        }
-    }
-
     [Fact]
     public async Task ACapturedScopeReadsWhatTheFlowReportsAndNothingAfterIt() {
-        var recording = new Recording();
+        var recording = new RecordingEngineDiagnostics();
 
-        using (WorldClientDiagnostics.Capture(sink: recording)) {
+        using (EngineDiagnostics.Capture(sink: recording)) {
             WorldClientDiagnostics.Report(channel: "player.join", text: "denied: no seat");
             await Task.Run(
                 action: static () => WorldClientDiagnostics.Report(channel: "world.lever", text: "dropped"),
@@ -28,10 +20,10 @@ public sealed class WorldClientDiagnosticsLawTests {
             );
         }
 
-        var outer = new Recording();
+        var outer = new RecordingEngineDiagnostics();
 
-        using (WorldClientDiagnostics.Capture(sink: outer)) {
-            using (WorldClientDiagnostics.Capture(sink: recording)) {
+        using (EngineDiagnostics.Capture(sink: outer)) {
+            using (EngineDiagnostics.Capture(sink: recording)) {
                 WorldClientDiagnostics.Report(channel: "frame", text: "inner");
             }
 
@@ -39,13 +31,24 @@ public sealed class WorldClientDiagnosticsLawTests {
         }
 
         Assert.Equal(
-            actual: recording.Lines,
-            expected: ["[player.join: denied: no seat]", "[world.lever: dropped]", "[frame: inner]"]
+            actual: recording.Entries,
+            expected: [("Puck.World.Client", "[player.join: denied: no seat]"), ("Puck.World.Client", "[world.lever: dropped]"), ("Puck.World.Client", "[frame: inner]")]
         );
         Assert.Equal(
-            actual: outer.Lines,
-            expected: ["[frame: outer]"]
+            actual: outer.Entries,
+            expected: [("Puck.World.Client", "[frame: outer]")]
         );
+    }
+    [Fact]
+    public void AFilteredSourceDoesNotBuildItsMessage() {
+        var sink = new RecordingEngineDiagnostics(onlySource: "Puck.World.Client");
+        using var capture = EngineDiagnostics.Capture(sink: sink);
+        var formatted = 0;
+
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"message {++formatted}");
+
+        Assert.Equal(expected: 0, actual: formatted);
+        Assert.Empty(collection: sink.Entries);
     }
     [Fact]
     public void AFramedLineReadsBackAsTheSameDiagnostic() {

@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 using Puck.Maths;
@@ -313,7 +314,7 @@ public sealed class JobPool : IDisposable {
         }
         for (var rank = 0; (rank < m_held.Length); rank++) {
             if (Volatile.Read(ref m_held[rank]) != 0) {
-                Console.Error.WriteLine("[jobs: leaving the active fork and its handles with the retiring workers]");
+                EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine("[jobs: leaving the active fork and its handles with the retiring workers]");
                 return;
             }
         }

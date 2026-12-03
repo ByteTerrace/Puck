@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using Puck.Abstractions;
 using Puck.Abstractions.Machines;
 using Puck.Maths;
 using Puck.Scripting;
@@ -180,7 +181,7 @@ public sealed partial class WorldAddonRuntime {
                                 !WorldMachineContentFolder.TryList(declaration, m_server.Configuration.DocumentDirectory,
                                     m_server.Machines.ValidationCatalog, out _, out var entries, out var reason)) { break; }
                             if (!WorldMachineContentFolder.TryFind(entries, contentName.GetString()!, out var entry, out reason)) {
-                                Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} content refused: {reason}]");
+                                EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} content refused: {reason}]");
                                 break;
                             }
                             var tree = System.Text.Json.Nodes.JsonObject.Create(payload)!;
@@ -192,7 +193,7 @@ public sealed partial class WorldAddonRuntime {
                             state.Generation, operationId, payload), addon.Principal, 0, 0, addonDerived: true);
 
                         if (result.Status != MachineOperationStatus.Applied) {
-                            Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} operation refused: {result.Reason}]");
+                            EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} operation refused: {result.Reason}]");
                         }
                         a = ((long)result.Status);
                         verdict = ((result.Status == MachineOperationStatus.Applied) ? AddonVerdict.Applied : AddonVerdict.Rejected);
@@ -201,7 +202,7 @@ public sealed partial class WorldAddonRuntime {
             }
         } catch (Exception error) when ((error is InvalidOperationException or ArgumentException or JsonException or NotSupportedException)) {
             // Unsupported snapshots, invalid identity and provider refusals are local request results.
-            Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} request {query.Verb} refused: {error.Message}]");
+            EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} t={tick} request {query.Verb} refused: {error.Message}]");
         }
         QueuePart(addon, query.Ordinal, verdict, 0, a, b);
     }

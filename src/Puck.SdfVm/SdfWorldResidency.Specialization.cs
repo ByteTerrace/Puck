@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Assets;
 using Puck.Hosting;
@@ -191,14 +192,14 @@ public sealed partial class SdfWorldResidency {
             if (error is DeviceLostException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error); }
             if (ready is null) {
                 entry.Error = error?.Message ?? "The build produced no pipelines.";
-                Console.Error.WriteLine($"[world.shaders: failed program={entry.Request.Name} error={entry.Error}]");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: failed program={entry.Request.Name} error={entry.Error}]");
                 continue;
             }
             // A unit built again with more kernels replaces the one it grew from, which retires once no recording pins it.
             if (entry.Ready is { } grown) { m_shadeRetired.Add(grown); }
             entry.Ready = ready;
             entry.Boot = false;
-            Console.Error.WriteLine($"[world.shaders: specialized program={ready.Request.Name} identity={ready.Request.Identity[..12]} kernels={KernelsOf(ready: ready.Ready)}]");
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={ready.Request.Name} identity={ready.Request.Identity[..12]} kernels={KernelsOf(ready: ready.Ready)}]");
             // A boot unit reused from the cache's hint holds only the programs it shares with its request; each program it
             // lacks is built in a unit of its own.
             if (ready.Request.Programs.Count < entry.Request.Programs.Count) {
@@ -307,7 +308,7 @@ public sealed partial class SdfWorldResidency {
     private ShadeBuild? TakeParked(SdfShadeKernels request) {
         if (!m_shadeParked.TryPeek(hash: request.Identity, value: out var parked) || ((parked.Ready & request.Ready) != request.Ready)) { return null; }
         _ = m_shadeParked.TryTake(hash: request.Identity, value: out parked);
-        Console.Error.WriteLine($"[world.shaders: specialized program={request.Name} identity={request.Identity[..12]} kernels={KernelsOf(ready: parked.Ready)} parked=true]");
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={request.Name} identity={request.Identity[..12]} kernels={KernelsOf(ready: parked.Ready)} parked=true]");
         return new ShadeBuild(parked.Request) { Ready = parked, Started = true, Need = request.Ready };
     }
 
@@ -315,7 +316,7 @@ public sealed partial class SdfWorldResidency {
         var catalog = m_pipelines.Catalog;
         var target = LoadedTarget();
         var request = entry.Request;
-        Console.Error.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={entry.Boot} automatic-fallback=interpreted]");
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={entry.Boot} automatic-fallback=interpreted]");
         entry.Build.Start(token => entry.Boot
             ? SdfShadePipelines.BuildBootAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)
             : SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token));

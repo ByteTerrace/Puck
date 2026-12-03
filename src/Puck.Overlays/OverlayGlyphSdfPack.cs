@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Confinement;
 using System.Buffers.Binary;
 using Puck.Text;
@@ -259,7 +260,7 @@ public sealed class OverlayGlyphSdfPack {
                 path: path
             );
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[Puck.Overlays] could not persist the overlay glyph pack '{path}' ({exception.Message}); the next start decodes the full atlas again.");
+            EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[Puck.Overlays] could not persist the overlay glyph pack '{path}' ({exception.Message}); the next start decodes the full atlas again.");
         }
     }
 

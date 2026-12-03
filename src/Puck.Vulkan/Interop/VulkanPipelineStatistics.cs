@@ -1,4 +1,5 @@
 using System.Globalization;
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
@@ -145,7 +146,7 @@ public static unsafe class VulkanPipelineStatistics {
     public static void Report(string name, GpuPipelineStatistics statistics) {
         ArgumentNullException.ThrowIfNull(statistics);
 
-        Console.Error.WriteLine(value: $"[pipeline-statistics] {name} (compute, subgroup {statistics.SubgroupSize.ToString(provider: CultureInfo.InvariantCulture)}): {string.Join(separator: "; ", values: statistics.All.Select(selector: static s => $"{s.Key}={s.Value}"))}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[pipeline-statistics] {name} (compute, subgroup {statistics.SubgroupSize.ToString(provider: CultureInfo.InvariantCulture)}): {string.Join(separator: "; ", values: statistics.All.Select(selector: static s => $"{s.Key}={s.Value}"))}");
     }
 
     private static string ValueOf(uint format, ulong value) => format switch {

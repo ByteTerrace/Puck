@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.Shaders;
 
@@ -81,7 +82,7 @@ public sealed partial class SdfWorldPasses {
                 // The shrink rebuilds the view's graph at the lower ceiling: every storage it allocates anew, its history
                 // restarted. Named on stderr, outside the gate, so a frame that pays for it can be read against it.
                 if (shrunk > 0d) {
-                    Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
                         handler: $"[world.render] allocation-shrink residency={(View?.Residency.Name ?? "none")} ceiling={shrunk:0.###}->{allocated:0.###} for device pressure: the pool stands {excess}B past its limit"));
                 }
                 return allocated;

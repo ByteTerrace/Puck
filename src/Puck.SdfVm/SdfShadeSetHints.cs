@@ -40,7 +40,7 @@ internal static class SdfShadeSetHints {
             try {
                 AtomicFile.WriteAllText(path: Path.Join(path1: directory, path2: FileName), contents: text);
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                Console.Error.WriteLine(value: $"[world.shaders: boot hint not written: {exception.Message}]");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.shaders: boot hint not written: {exception.Message}]");
             }
         }
     }

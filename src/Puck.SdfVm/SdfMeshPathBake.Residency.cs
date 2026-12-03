@@ -35,6 +35,8 @@ public sealed partial class SdfMeshPathBake {
 
     // When the latest bake that baked or loaded a group started (a Stopwatch timestamp; zero before one).
     private long m_bakeStarted;
+    // The groups the latest bake began as bakes, its start line's and every joining restart's (SdfMeshBakeReport.Grow).
+    private int m_bakingBegun;
     // The store loads the latest bake queued and finished, and when its first began and last ended.
     private int m_loadsQueued;
     private int m_loadsDone;

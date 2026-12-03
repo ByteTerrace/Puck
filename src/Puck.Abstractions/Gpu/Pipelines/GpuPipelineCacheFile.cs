@@ -86,7 +86,7 @@ public sealed class GpuPipelineCacheFile {
         } catch (Exception exception) when ((exception is DirectoryNotFoundException)) {
             return;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[pipeline-cache] not pruned {PuckPaths.Slashed(path: backend.FullName)}: {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not pruned {PuckPaths.Slashed(path: backend.FullName)}: {exception.Message}");
 
             return;
         }
@@ -106,7 +106,7 @@ public sealed class GpuPipelineCacheFile {
 
                 continue;
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                Console.Error.WriteLine(value: $"[pipeline-cache] not pruned {PuckPaths.Slashed(path: devices[device].FullName)}: {exception.Message}");
+                EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not pruned {PuckPaths.Slashed(path: devices[device].FullName)}: {exception.Message}");
                 remaining[device] = -1;
 
                 continue;
@@ -142,7 +142,7 @@ public sealed class GpuPipelineCacheFile {
                 remaining[device]--;
                 work.CountPruned();
             } else {
-                Console.Error.WriteLine(value: $"[pipeline-cache] not pruned {eviction.Path}: {failure.Message}");
+                EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not pruned {eviction.Path}: {failure.Message}");
             }
         }
 
@@ -156,7 +156,7 @@ public sealed class GpuPipelineCacheFile {
             } catch (Exception exception) when ((exception is DirectoryNotFoundException)) {
                 // Another process removed it first.
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                Console.Error.WriteLine(value: $"[pipeline-cache] not removed {PuckPaths.Slashed(path: devices[device].FullName)}: {exception.Message}");
+                EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not removed {PuckPaths.Slashed(path: devices[device].FullName)}: {exception.Message}");
             }
         }
     }
@@ -171,7 +171,7 @@ public sealed class GpuPipelineCacheFile {
         } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
             // Nothing is on disk yet; the first write stamps the file.
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[pipeline-cache] not refreshed {path}: {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not refreshed {path}: {exception.Message}");
         }
     }
 
@@ -184,7 +184,7 @@ public sealed class GpuPipelineCacheFile {
 
             return true;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[pipeline-cache] not written {path}: {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] not written {path}: {exception.Message}");
 
             return false;
         }
@@ -386,5 +386,5 @@ public sealed class GpuPipelineCacheFile {
     /// replaces it.</summary>
     /// <param name="reason">Why it was discarded: a foreign device, a failed validation, a read error.</param>
     public void Refuse(string reason) =>
-        Console.Error.WriteLine(value: $"[pipeline-cache] discarded {Path}: {reason}");
+        EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[pipeline-cache] discarded {Path}: {reason}");
 }

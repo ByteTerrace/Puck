@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.Commands;
 using Puck.Maths;
@@ -98,7 +99,7 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
 
         RetireViewExportForRecreation(cameraName: registration.Row.Name);
         ReleaseView(name: name);
-        Console.Error.WriteLine(value: $"[world.camera: view '{name}' released — camera removed]");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.camera: view '{name}' released — camera removed]");
     }
     // After a slot stops filming a camera (a screen removal OR any source transition away from it), a camera no screen,
     // export or retained HUD frame names any more is released, so its instance leaves the render graph and a later
@@ -121,7 +122,7 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
             m_cameraViews.ContainsKey(key: name)
         ) {
             ReleaseView(name: name);
-            Console.Error.WriteLine(value: $"[world.screen: camera view '{name}' released — no remaining screen references it]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: camera view '{name}' released — no remaining screen references it]");
         } else {
             ReconcileViews();
         }
@@ -249,7 +250,7 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
                     camera: next,
                     seat: registration.Seat
                 );
-                Console.Error.WriteLine(value: $"[world.camera: '{name}' registered again]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.camera: '{name}' registered again]");
             } else {
                 // An exported image has the camera's extent, so an extent edit makes the export again at the new one.
                 if (
@@ -263,7 +264,7 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
                     camera: next,
                     registration: registration
                 );
-                Console.Error.WriteLine(value: $"[world.camera: '{name}' updated live]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.camera: '{name}' updated live]");
             }
         }
 
@@ -285,7 +286,7 @@ public sealed partial class WorldScreenBinder : IWorldViewScenes {
 
                 // The view the row names, not a live bind over it.
                 ShowRow(index: slot.Index);
-                Console.Error.WriteLine(value: $"[world.camera: {outcome.Message}]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.camera: {outcome.Message}]");
             }
         }
 

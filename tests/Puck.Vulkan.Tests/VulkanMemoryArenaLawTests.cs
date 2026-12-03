@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Testing;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -149,6 +151,8 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
     }
     [Fact]
     public void ALostDeviceTearsDownWithBlocksLiveFreeingEachOnceAndTouchingNothingAfterDestroy() {
+        var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
+        using var capture = EngineDiagnostics.Capture(sink: diagnostics);
         Calls = [];
         NextMemory = 1000;
         var work = new GpuDeviceMemoryWork(backend: "vulkan");
@@ -173,7 +177,8 @@ public sealed unsafe class VulkanMemoryArenaLawTests {
 
         queue.Submit(commandBufferHandles: [42], fence: fence);
         sync.Lost = true;
-        _ = Assert.Throws<DeviceLostException>(testCode: fence.Wait);
+        var loss = Assert.Throws<DeviceLostException>(testCode: fence.Wait);
+        Assert.Contains(collection: diagnostics.Entries, filter: entry => (entry.Line == loss.Message));
 
         // Recovery tears the device down with every resource still bound: each block unmapped and freed once, before the
         // device is destroyed, and the counts end with nothing held.
