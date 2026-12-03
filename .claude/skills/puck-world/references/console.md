@@ -115,6 +115,11 @@ the rules computed, which may derive from state a seat is not shown.
 `world.affordances` publishes each verb's `audience`, and `puck verbs` records
 it in the catalog authored commands are validated against.
 
+A verb that writes a file at a path its caller names is `CommandAudience.Local` (the console or a local seat), since
+the file lands on the machine the World runs on: `probe.record`, `world.sdf.dump`, `world.slice` and
+`pipeline.capture` declare it, and a verb with one such form gates that form alone through
+`CommandAudience.Local.RefuseForm` (`world.residency groups --file`, `capture.start <path>`).
+
 `CommandAudience.Host` separately names console-only access to host paths,
 connection identities/endpoints, process lifetime and resource diagnostics.
 The registry enforces it before dispatch and authored commands cannot wrap it;

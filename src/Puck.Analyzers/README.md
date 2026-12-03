@@ -156,6 +156,22 @@ a branch of the body, a `throw` or a `catch`, in an async method, or one that is
 kept, written or returned. Listing a project's sites without failing it takes
 the same flags as WAIT001 with `-p:PuckHotPathRule=true`.
 
+HOT003 reports a LINQ materialisation (`ToArray`, `ToList`, `ToHashSet`,
+`ToDictionary`, `ToLookup`, `Distinct`, `OrderBy`, `OrderByDescending`) that runs
+on every call of a method reached every frame. HOT001 and HOT002 see one
+statement; a materialisation inside a helper a frame calls is invisible to them,
+so HOT003 starts from a mark: a method that runs every frame or tick carries
+`[HotPath]` (`build/HotPathAttribute.cs`, linked into every project like the GPU
+mark, matched by name). The rule follows the calls a marked method makes on every
+call of it, to methods of the same compilation and through the calls those make,
+and reports a materialisation on every call of any of them. A call or a
+materialisation under a branch, a lambda, a `throw` or a `catch` is skipped
+(a frame that does not take the branch makes no garbage), as is an async
+method, and a virtual, interface or delegate call is not followed. The mark
+states that the method is reached every frame, which nothing checks, so a method
+reached on some frames carries none. A new frame or tick entry point is marked
+when it is written.
+
 CACHE001 refuses a field or auto-property whose type holds a raw
 `ConditionalWeakTable`, anywhere in its type arguments, outside
 `Puck.Abstractions.CodeDerivedTable`. A weak table of values derived by code

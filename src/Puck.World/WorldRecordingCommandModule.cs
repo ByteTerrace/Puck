@@ -156,7 +156,7 @@ internal sealed class WorldRecordingCommandModule(
             : CommandResult.Error(output: $"[capture.start: declined — {reason}]")
         );
     }
-    private CommandResult Start(WireArgs args) {
+    private CommandResult Start(Principal principal, WireArgs args) {
         if ((args.Count > 0) && args[0].Equals(comparisonType: StringComparison.Ordinal, other: "frames")) {
             return StartFrames(args: args);
         }
@@ -169,6 +169,9 @@ internal sealed class WorldRecordingCommandModule(
             refusal: out var refusal
         )) {
             return refusal;
+        }
+        if ((outputPath is not null) && (CommandAudience.Local.RefuseForm(principal: principal, verb: "capture.start", form: "<path> writes on the host's machine") is { } pathRefusal)) {
+            return pathRefusal;
         }
 
         if (m_capture.IsArmed) {
@@ -363,9 +366,9 @@ internal sealed class WorldRecordingCommandModule(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "capture.start",
-            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It starts from the boot recording document (or the preset or file named by document <config>), applies any output <path>, clock (wall or sim — sim clears audio rows and locks presentation to simulation ticks until capture.stop), and clean (strips audio rows and capture overlays) overrides, resolves the configured video encoder ladder and any authored audio rows against this machine, arms frame capture, and echoes the negotiated codec, active clock, and any declines. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
+            description: $"Starts a native recording (Immediate): {CaptureStartForms.Spelling}. It starts from the boot recording document (or the preset or file named by document <config>), applies any output <path> (a file on the World's machine, which only a local principal, the console or a local seat, may name), clock (wall or sim — sim clears audio rows and locks presentation to simulation ticks until capture.stop), and clean (strips audio rows and capture overlays) overrides, resolves the configured video encoder ladder and any authored audio rows against this machine, arms frame capture, and echoes the negotiated codec, active clock, and any declines. The frames form writes the next <count> presented frames (1 when omitted) as PNG images named <name> under the host's highlight directory, as a world's highlights rows do, and stops by itself.",
             forms: CaptureStartForms,
-            handler: (_, args) => Start(args: args)
+            handler: (context, args) => Start(principal: context.Principal, args: args)
         );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,

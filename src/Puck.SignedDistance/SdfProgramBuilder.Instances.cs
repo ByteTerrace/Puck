@@ -330,11 +330,13 @@ public sealed partial class SdfProgramBuilder {
     /// placement or registration it is: every instance of the object carries it mixed with its place among the object's
     /// instances (<see cref="SdfInstanceRange.Part"/>). Zero, the default, keys none.</param>
     /// <returns>This builder.</returns>
-    /// <exception cref="InvalidOperationException">An object is already open.</exception>
+    /// <exception cref="InvalidOperationException">An object is already open, or a bake union is open: a union lies
+    /// wholly within one object.</exception>
     public SdfProgramBuilder BeginObject(ulong key = 0UL) {
         if (m_objectInstances >= 0) {
             throw new InvalidOperationException(message: "BeginObject was called with an object already open (unbalanced Begin/EndObject).");
         }
+        RequireNoUnionAcrossObjects(verb: nameof(BeginObject));
         m_objectInstances = 0;
         m_objectKey = key;
         return this;
@@ -345,11 +347,12 @@ public sealed partial class SdfProgramBuilder {
         (((objectKey == 0UL) || (ordinal < 0)) ? 0UL : Puck.Maths.InvertibleBitMix.Mix64(value: unchecked(objectKey + (((ulong)(ordinal + 1)) * Puck.Maths.SplitMix64.GoldenGamma))));
     /// <summary>Closes the object <see cref="BeginObject"/> opened.</summary>
     /// <returns>This builder.</returns>
-    /// <exception cref="InvalidOperationException">No object is open.</exception>
+    /// <exception cref="InvalidOperationException">No object is open, or a bake union opened inside it is still open.</exception>
     public SdfProgramBuilder EndObject() {
         if (m_objectInstances < 0) {
             throw new InvalidOperationException(message: "EndObject was called with no open object (unbalanced Begin/EndObject).");
         }
+        RequireNoUnionAcrossObjects(verb: nameof(EndObject));
         m_objectInstances = -1;
         m_objectKey = 0UL;
         return this;
@@ -360,7 +363,8 @@ public sealed partial class SdfProgramBuilder {
     /// decides the group, and the field graph orders members that commute by their content (<see cref="SdfFieldGraph"/>).
     /// An instance declared outside any union, or apart from it (<see cref="BeginInstance"/>), bakes alone.</summary>
     /// <returns>This builder.</returns>
-    /// <exception cref="InvalidOperationException">A union or an instance is already open.</exception>
+    /// <exception cref="InvalidOperationException">A union or an instance is already open. The union must close before
+    /// the open object does (<see cref="EndObject"/>): a union lies wholly within one object.</exception>
     public SdfProgramBuilder BeginBakeUnion() {
         if ((m_bakeUnionMembers >= 0) || (m_openInstanceFirst >= 0)) {
             throw new InvalidOperationException(message: "BeginBakeUnion was called with a bake union or an instance already open.");
@@ -369,6 +373,16 @@ public sealed partial class SdfProgramBuilder {
         m_bakeUnionEnd = m_instructions.Count;
         m_bakeUnions++;
         return this;
+    }
+    // A union lies wholly within one object or wholly outside any. The field graph reorders a union's members, so the host
+    // keys what it knows of an instance (a pick's placement) by the place the object's range holds, which is safe only
+    // while a union's members all belong to one object: an emitter's objects are its placed creations, and each names one
+    // owner. BeginObject and EndObject are the only doors an object's range opens and closes through, so refusing there
+    // keeps every union inside one.
+    private void RequireNoUnionAcrossObjects(string verb) {
+        if (m_bakeUnionMembers >= 0) {
+            throw new InvalidOperationException(message: $"{verb} was called with a bake union open: a union lies wholly within one object, since the field graph reorders its members across the place its object holds.");
+        }
     }
     /// <summary>Closes the bake union <see cref="BeginBakeUnion"/> opened.</summary>
     /// <returns>This builder.</returns>

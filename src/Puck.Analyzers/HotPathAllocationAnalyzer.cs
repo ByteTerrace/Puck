@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -7,9 +8,9 @@ using static Puck.Analyzers.NamedTypes;
 namespace Puck.Analyzers;
 
 /// <summary>
-/// HOT001 and HOT002: allocations a runtime path makes on every call or every pass of a loop that the code's shape alone
-/// proves. A project is held to the rules when it sets the MSBuild property <c>PuckHotPathRule</c> to <c>true</c>; a
-/// test assembly (one that references xUnit v3) never is.
+/// HOT001, HOT002 and HOT003: allocations a runtime path makes on every call or every pass of a loop that the code's
+/// shape alone proves. A project is held to the rules when it sets the MSBuild property <c>PuckHotPathRule</c> to
+/// <c>true</c>; a test assembly (one that references xUnit v3) never is.
 /// <para>
 /// HOT001 reports a lambda passed to <c>List&lt;T&gt;.Sort</c>, <c>Array.Sort</c> or <c>MemoryExtensions.Sort</c> that
 /// captures a local, a parameter or <c>this</c> from outside it: such a lambda allocates its delegate, and with a
@@ -27,8 +28,17 @@ namespace Puck.Analyzers;
 /// side of <c>&amp;&amp;</c>, <c>||</c> or <c>??</c>), a <c>throw</c> or a <c>catch</c>; or inside a lambda or local
 /// function, which the loop does not run itself.
 /// </para>
-/// The rules read the compiler's operations, so they report only shapes that allocate on every call or pass. They
-/// cannot see an allocation behind a call, and they read a loop's body only, never its condition or increment.
+/// <para>
+/// HOT003 reports a LINQ materialisation (<c>ToArray</c>, <c>ToList</c>, <c>ToHashSet</c>, <c>ToDictionary</c>,
+/// <c>ToLookup</c>, <c>Distinct</c>, <c>OrderBy</c>, <c>OrderByDescending</c>) that runs on every call of a method a
+/// method marked <c>[HotPath]</c> reaches on every call of it. The mark (<c>build/HotPathAttribute.cs</c>) names an
+/// entry point of the work a steady frame or tick repeats; the rule follows its calls to methods of the same
+/// compilation, each made outside any branch, lambda, <c>throw</c> or <c>catch</c>, so a call or a materialisation a
+/// frame may skip never reports. A method that is not asked for every frame carries no mark and is not held.
+/// </para>
+/// The rules read the compiler's operations, so they report only shapes that allocate on every call or pass. HOT001 and
+/// HOT002 cannot see an allocation behind a call, and read a loop's body only, never its condition or increment; HOT003
+/// follows direct calls to methods of its own compilation and no virtual, interface or delegate call.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
@@ -37,6 +47,8 @@ public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
     public const string RuleProperty = "build_property.PuckHotPathRule";
 
     private const string Category = "Puck.HotPath";
+    // The mark linked into every project as source (build/HotPathAttribute.cs), matched by name.
+    private const string HotPathMark = "Puck.HotPathAttribute";
 
     /// <summary>HOT001: a capturing lambda is passed to a sort.</summary>
     public static readonly DiagnosticDescriptor Hot001CapturingSortComparison = new(
@@ -59,8 +71,21 @@ public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
         description: "A string that ToString or an interpolation makes and that is used only as a lookup key or one side of a comparison is garbage the moment the lookup returns. Keying by the value, an alternate span lookup, or a string made once outside the loop does the same work without allocating."
     );
 
+    /// <summary>HOT003: a method reached on every call of a method marked as run every frame materialises a LINQ result on
+    /// every call.</summary>
+    public static readonly DiagnosticDescriptor Hot003MaterialisedEveryFrame = new(
+        id: "HOT003",
+        title: "A method run every frame materialises a LINQ result",
+        messageFormat: "'{0}' in '{1}' builds a buffer, a set or an iterator on every call, and '{1}' runs on every call of the every-frame method '{2}'; walk the source with a foreach, or fill a list or set the owner keeps and clears",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        customTags: [WellKnownDiagnosticTags.CompilationEnd],
+        description: "A method marked [HotPath] runs every frame or tick. A LINQ ToArray, ToList, ToHashSet, ToDictionary, ToLookup, Distinct, OrderBy or OrderByDescending that it, or a method it calls on every call, makes outside any branch, lambda, throw or catch allocates on every frame. Walking the source directly, or filling a collection the owner keeps and clears, does the same work with no steady allocation."
+    );
+
     /// <inheritdoc/>
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Hot001CapturingSortComparison, Hot002StringInLoop);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Hot001CapturingSortComparison, Hot002StringInLoop, Hot003MaterialisedEveryFrame);
 
     /// <inheritdoc/>
     public override void Initialize(AnalysisContext context) {
@@ -79,8 +104,86 @@ public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
 
             start.RegisterOperationAction(action: AnalyzeInvocation, operationKinds: OperationKind.Invocation);
             start.RegisterOperationAction(action: AnalyzeInterpolation, operationKinds: OperationKind.InterpolatedString);
+            RegisterEveryFrame(start: start);
         });
     }
+
+    // HOT003 reads the compilation whole: each method's calls and materialisations that run on every call of it, and the
+    // methods marked as run every frame, then at the end the materialisations reachable from a mark through those calls.
+    private static void RegisterEveryFrame(CompilationStartAnalysisContext start) {
+        var roots = new ConcurrentBag<IMethodSymbol>();
+        var calls = new ConcurrentBag<(IMethodSymbol Caller, IMethodSymbol Callee)>();
+        var sites = new ConcurrentBag<(IMethodSymbol Method, Location Location, string Name)>();
+
+        start.RegisterSymbolAction(action: symbol => {
+            if ((symbol.Symbol is IMethodSymbol method) && Carries(symbol: method, attribute: HotPathMark)) {
+                roots.Add(item: method.OriginalDefinition);
+            }
+        }, symbolKinds: SymbolKind.Method);
+        start.RegisterOperationAction(action: operation => {
+            var invocation = ((IInvocationOperation)operation.Operation);
+
+            if (
+                (operation.ContainingSymbol is not IMethodSymbol { IsAsync: false } caller) ||
+                !RunsEveryCall(operation: invocation)
+            ) {
+                return;
+            }
+
+            var method = invocation.TargetMethod;
+
+            calls.Add(item: (caller.OriginalDefinition, method.OriginalDefinition));
+            if (Materialises(method: method)) {
+                sites.Add(item: (caller.OriginalDefinition, invocation.Syntax.GetLocation(), method.Name));
+            }
+        }, operationKinds: OperationKind.Invocation);
+        start.RegisterCompilationEndAction(action: end => {
+            if (roots.IsEmpty || sites.IsEmpty) {
+                return;
+            }
+
+            // Breadth first from every mark, naming for each method the mark it was first reached from.
+            var edges = new Dictionary<IMethodSymbol, List<IMethodSymbol>>(comparer: SymbolEqualityComparer.Default);
+            var reached = new Dictionary<IMethodSymbol, IMethodSymbol>(comparer: SymbolEqualityComparer.Default);
+            var pending = new Queue<IMethodSymbol>();
+
+            foreach (var (caller, callee) in calls) {
+                if (!edges.TryGetValue(key: caller, value: out var callees)) {
+                    edges[caller] = (callees = []);
+                }
+                callees.Add(item: callee);
+            }
+            foreach (var root in roots.OrderBy(keySelector: static root => root.ToDisplayString(), comparer: StringComparer.Ordinal)) {
+                if (!reached.ContainsKey(key: root)) {
+                    reached.Add(key: root, value: root);
+                    pending.Enqueue(item: root);
+                }
+            }
+            while (pending.Count > 0) {
+                var method = pending.Dequeue();
+
+                if (!edges.TryGetValue(key: method, value: out var callees)) {
+                    continue;
+                }
+                foreach (var callee in callees) {
+                    if (!reached.ContainsKey(key: callee)) {
+                        reached.Add(key: callee, value: reached[method]);
+                        pending.Enqueue(item: callee);
+                    }
+                }
+            }
+            foreach (var (method, location, name) in sites) {
+                if (reached.TryGetValue(key: method, value: out var root)) {
+                    end.ReportDiagnostic(diagnostic: Diagnostic.Create(descriptor: Hot003MaterialisedEveryFrame, location: location, messageArgs: [name, method.ToDisplayString(format: SymbolDisplayFormat.CSharpShortErrorMessageFormat), root.ToDisplayString(format: SymbolDisplayFormat.CSharpShortErrorMessageFormat)]));
+                }
+            }
+        });
+    }
+    // Whether a call is a LINQ operator that builds a buffer, a set or an iterator state each time it is enumerated or
+    // taken: the materialisations and the orders and sets that hold their input.
+    private static bool Materialises(IMethodSymbol method) =>
+        (method.Name is "ToArray" or "ToList" or "ToHashSet" or "ToDictionary" or "ToLookup" or "Distinct" or "OrderBy" or "OrderByDescending") &&
+        Is(type: method.ContainingType, @namespace: "System.Linq", name: "Enumerable");
 
     private static void AnalyzeInvocation(OperationAnalysisContext context) {
         var invocation = ((IInvocationOperation)context.Operation);
@@ -261,7 +364,13 @@ public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
     // with no lambda, local function, throw, catch or branch between them. A branch (an if or ?: arm, a switch case or
     // arm, the right side of && or || or ??, a ?. access) runs on some passes only, which is how a loop reports a
     // fault without making garbage while it does not.
-    private static bool InLoopBody(IOperation operation) {
+    private static bool InLoopBody(IOperation operation) => RunsEveryTime(operation: operation, loopBody: true);
+    // Whether the operation runs on every call of its method, with no lambda, local function, throw, catch or branch
+    // between it and the method's body.
+    private static bool RunsEveryCall(IOperation operation) => RunsEveryTime(operation: operation, loopBody: false);
+    // The walk both questions share, up from the operation: false at the first thing that makes it run on some passes or
+    // calls only, and at a loop either true when the operation is in its body (loopBody) or on up the loop's ancestors.
+    private static bool RunsEveryTime(IOperation operation, bool loopBody) {
         var span = operation.Syntax.Span;
         var child = operation;
 
@@ -282,10 +391,10 @@ public sealed class HotPathAllocationAnalyzer : DiagnosticAnalyzer {
                     return false;
                 case IConditionalAccessOperation access when ReferenceEquals(objA: child, objB: access.WhenNotNull):
                     return false;
-                case ILoopOperation loop:
+                case ILoopOperation loop when loopBody:
                     return loop.Body.Syntax.Span.Contains(span: span);
             }
         }
-        return false;
+        return !loopBody;
     }
 }

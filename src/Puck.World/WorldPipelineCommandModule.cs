@@ -87,9 +87,9 @@ internal sealed class WorldPipelineCommandModule(WorldServer server, IServerLink
             bindability: CommandBindability.Unbindable,
             routing: CommandRouting.Immediate
         );
-    private static CommandDefinition Immediate(CommandForms forms, string description, Func<CommandContext, WireArgs, CommandResult> handler) =>
+    private static CommandDefinition Immediate(CommandForms forms, string description, Func<CommandContext, WireArgs, CommandResult> handler, CommandAudience audience = CommandAudience.Anyone) =>
         CommandDefinition.WithWireArgs(
-            audience: CommandAudience.Anyone,
+            audience: audience,
             name: forms.Verb,
             description: description,
             forms: forms,
@@ -488,8 +488,9 @@ internal sealed class WorldPipelineCommandModule(WorldServer server, IServerLink
         );
         yield return Immediate(
             forms: PipelineCaptureForms,
-            description: $"{PipelineCaptureForms.Spelling} — capture the selected output on the next produced frame, including a paused frame.",
-            (context, args) => {
+            description: $"{PipelineCaptureForms.Spelling} — capture the selected output on the next produced frame, including a paused frame, to a file on the World's machine, so only a local principal (the console or a local seat) may run it.",
+            audience: CommandAudience.Local,
+            handler: (context, args) => {
                 if (args.Count != 2) {
                     return PipelineCaptureForms.Refuse();
                 }

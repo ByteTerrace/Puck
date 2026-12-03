@@ -114,6 +114,13 @@ public sealed partial class StateArena {
             value: image.Value, admitted: out var admitted, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
         StoreValueRaw(layout: in layout, slot: slot, value: admitted);
         if (layout.Shape is RowShape.Slot or RowShape.Keyed or RowShape.Ordered) {
+            // The key this slot held no longer names it: drop its entry, so a lookup of the replaced key finds no cell
+            // rather than the one now stored here.
+            var replaced = m_memberKeys[slot];
+
+            if ((replaced >= 0) && (replaced != key.Ordinal) && m_slotOfKey[rowOrdinal].TryGetValue(key: replaced, value: out var held) && (held == slot)) {
+                m_slotOfKey[rowOrdinal].Remove(key: replaced);
+            }
             WriteNumber(column: ArenaColumn.MemberKey, index: slot, value: key.Ordinal);
             m_slotOfKey[rowOrdinal][key.Ordinal] = slot;
         }
