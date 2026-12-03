@@ -41,7 +41,7 @@ metadata {
 let rulesContendKeys = 32
 let rulesCascadeCells = 8
 
-lapsingFlag(name: "hold", keys: range(0, 4), gatesDrive: true)
+lapsingFlag(name: "hold", keys: [0], gatesDrive: true)
 repeatingTimer(name: "bell", period: 1s, cue: "lab.rules.bell")
 
 state {

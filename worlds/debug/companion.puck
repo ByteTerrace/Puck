@@ -49,7 +49,7 @@ playerCompanion(avatar: mothAvatar, owner: 0, slot: companionBody, roster: true)
 companionSight(owner: 0)
 // It flies to whatever she locks onto, and to her group's pings (targeting.puck).
 companionLock(owner: 0)
-companionMarks(owner: 0, capacity: seatPopulation)
+companionMarks(owner: 0)
 
 state {
   world [

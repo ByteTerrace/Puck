@@ -50,7 +50,7 @@ are `../debug/learning/`). The [Field Notes design](../../docs/game/edutainment/
 holds the contract.
 
 [timers.puck](timers.puck) is state that runs out or comes round on its own:
-`lapsingFlag(name, keys)` is a flag per key a rule starts with `<name>On[k] = 1`
+`lapsingFlag(name)` is a flag per body a rule starts with `<name>On[k] = 1`
 and `schedule <name>Until[k] in <time>`, which its own rule clears on that tick
 (`gatesDrive: true` makes it a drive hold that refuses a body's drive while it
 stands), and `repeatingTimer(name, period, cue)` strikes every period, counting
@@ -87,6 +87,11 @@ identity. It carries gadgets as placements attached to its own:
 `companionCamera(owner, slot)` (a camera that rides it and films its owner, for a
 screen or a HUD frame). The debug world's faerie is one
 (`../debug/companion.puck`), and its lab is `../debug/labs/companion.puck`.
+
+[player-rows.puck](player-rows.puck) holds the one convention every per-player row follows: a row keyed by body declares
+no cell and no capacity, a rule that sweeps `$players` reads `row[$each] ?? <resting value>` and writes `row[$each]`, and
+the write gives the body its cell. A world therefore names no player count, and a body a visitor holds is served as a
+local seat's is. `table name` declares an Int row of this kind; `playerRow(name, kind)` the Fixed, Text and eased ones.
 
 [menu.puck](menu.puck) is the player's menu, made of pages: `menuPlay(kinds)` opens it on the menu key (I, Escape or the
 pad's Menu button), chooses a focused or a glance read each tick, turns its pages (companions, quests, marks, notes) and

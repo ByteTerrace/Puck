@@ -10,7 +10,7 @@ import "../standard/walker"
 import "../standard/lockon"
 import "../standard/kits"
 
-lockOn(targets: [2, 3, 4], seats: 2)
+lockOn(targets: [2, 3, 4])
 
 bodies {
   capacity: 5

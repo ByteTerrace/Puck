@@ -444,8 +444,6 @@ template galleryStewards(frame, seats, players) {
     speakers: map(stewardPlan, s => { at: galleryAt(frame, stewardSlate(s)) }),
     script: stewardScript,
     radius: frameLength(frame, stewardReach),
-    height: frameLength(frame, 2),
-    seats: seats,
-    capacity: players
+    height: frameLength(frame, 2)
   )
 }

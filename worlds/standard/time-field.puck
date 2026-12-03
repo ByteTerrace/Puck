@@ -88,7 +88,7 @@ template timeFieldControls() {
 
 // The fields of `casters` (body indices: each may cast one field at a time) over `targets` (timeTarget records), with the
 // field's quantities `field`.
-template timeFields(casters, targets = [], field = timeFieldStandard, capacity = 16) {
+template timeFields(casters, targets = [], field = timeFieldStandard) {
   let targetCount = length(targets)
   let targetCapacity = maximum(1, targetCount)
   // Each target with its reach settled: its own, or the field's radius.
@@ -104,20 +104,20 @@ template timeFields(casters, targets = [], field = timeFieldStandard, capacity =
     world {
       slot timeNow = 0.0 advance(perSecond: 1)
       for name in ["timeFieldOn", "timeFieldMask"] {
-        table $"{name}" capacity(capacity) {
+        table $"{name}" capacity(auto) {
           for m in casters {
             [m] = 0
           }
         }
       }
       for name in ["timeFieldX", "timeFieldZ", "timeFieldBoundary", "timeFieldSlow", "timeFieldUntil", "timeFieldReady"] {
-        table $"{name}" capacity(capacity) {
+        table $"{name}" capacity(auto) {
           for m in casters {
             [m] = 0.0
           }
         }
       }
-      table timeFieldY capacity(capacity) {
+      table timeFieldY capacity(auto) {
         for m in casters {
           [m] = toFixed(timeFieldPark)
         }

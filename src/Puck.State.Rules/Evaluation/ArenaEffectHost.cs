@@ -321,8 +321,9 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
             value: out var before
         );
 
-        if (!Arena.TryWriteText(
+        if (!Arena.TryWriteTextOrMint(
             key: key,
+            evicted: out _,
             reason: out var reason,
             rowOrdinal: ordinal,
             text: mutation.Text

@@ -1,0 +1,37 @@
+// Rows keyed by the bodies players hold. A module library: it hands its importers a template and emits no document.
+//
+// A player's own state (the menu a body has open, the lens it looks through, the line a terminal shows it) is one cell
+// of a world row under the body's index. The row declares no cell and no capacity: a rule that sweeps `$players`
+// reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write is what gives the body its cell, so
+// the row holds exactly the bodies that have changed it, whether a local seat holds the body or a visitor does, and no
+// document names how many players a world can hold. The row grows as cells are added, and a cell stays where it is
+// when a body is released, so a later player on that body starts from what the last one left unless a rule restores
+// its resting value on release.
+//
+//   import "../standard/player-rows"
+//   playerRow(name: "lensFov", kind: "Fixed", ease: "lens-zoom")
+//
+// An Int row is `table name` alone (an empty `table` is a keyed row of Int cells); this template spells the rows whose
+// kind or easing an empty table cannot carry.
+
+// The row `name` of cells of `kind` ("Fixed", "Text" or "Bool"), keyed by body, easing on the response row `ease`
+// (`dynamics`) when it names one and readable by `visibility` (a row visibility, null for every reader).
+template playerRow(name, kind, ease = null, visibility = null) {
+  state {
+    world {
+      row {
+        name: name
+        kind: kind
+        domain { $type: "keys" }
+        if ease != null {
+          dynamics {
+            row: ease
+          }
+        }
+        if visibility != null {
+          visibility: visibility
+        }
+      }
+    }
+  }
+}
