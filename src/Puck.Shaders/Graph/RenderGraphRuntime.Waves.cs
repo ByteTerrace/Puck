@@ -12,7 +12,8 @@ namespace Puck.Shaders;
 // node whose frame will record reserves what its commit will publish as it is prepared (RenderGraphRuntime.Reservations.cs),
 // so a consumer later in the same wave binds that reservation. The wave is recorded as one fork of the job pool's frame
 // class, its recordings' lanes emitted as a second fork (EmitWave), and committed on the frame thread in schedule order,
-// a consumer only once every reservation it bound held. Submission order is wave order, then schedule order: every
+// a consumer only once every reservation it bound held. The runs its recordings left to joints are emitted at each
+// joint's first commit (RenderGraphRuntime.Joints.cs). Submission order is wave order, then schedule order: every
 // producer reaches the queue before its same-frame readers. A read starts a later wave only where its consumer cannot take
 // a reservation: an external producer or a paused node, which submit as they are prepared, or a producer publishing
 // history, whose instance no preparation can name (PlanWaves).
@@ -65,7 +66,10 @@ public sealed partial class RenderGraphRuntime {
                     }
                 }
                 RecordWave();
+                PlanJoints();
                 while (committed < m_waveJobs.Count) {
+                    EmitJointAt(job: committed);
+
                     var job = m_waveJobs[committed++];
 
                     if (HoldsReservations(index: job.Index, broken: out var broken)) {
@@ -304,8 +308,10 @@ public sealed partial class RenderGraphRuntime {
             node: node
         );
 
-        // A node may spread its passes across as many lanes as the pool has threads (EmitWave).
+        // A node may spread its passes across as many lanes as the pool has threads (EmitWave), and leaves a run its walk
+        // queues to the wave's joints (RenderGraphRuntime.Joints.cs).
         node.EmitLaneLimit = ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1);
+        node.JoinsRun = true;
 
         // Readback may complete inline in the frame. That still counts the final rendered sample of this request.
         var job = new WaveJob(
@@ -396,9 +402,10 @@ public sealed partial class RenderGraphRuntime {
     // Emits the lanes the wave's recordings left (ShaderPipelineRenderNode.EmitLane) as one fork: every recording has
     // decided all its passes, so a lane reads nothing another lane or a recording writes, and lanes of nodes that share a
     // recording domain run side by side too. The heaviest lanes (by their last emissions) go first.
-    private void EmitWave() {
+    private void EmitWave() => ForkEmission(lanes: m_waveEmission.Collect(jobs: m_waveJobs));
+    // Forks the lanes the wave's emission collected, a partition each.
+    private void ForkEmission(int lanes) {
         var emission = m_waveEmission;
-        var lanes = emission.Collect(jobs: m_waveJobs);
 
         if (lanes == 0) {
             return;
@@ -591,30 +598,37 @@ public sealed partial class RenderGraphRuntime {
             foreach (var job in jobs) {
                 count += job.Node.EmitLanes;
             }
-            if (count == 0) {
-                return 0;
+            Reserve(count: count);
+            foreach (var job in jobs) {
+                Add(node: job.Node);
             }
+            return Order();
+        }
+        // Gathers one node's lanes (a joint's leader's), ordered heaviest first; returns the partition count.
+        public int Collect(ShaderPipelineRenderNode node) {
+            Reserve(count: node.EmitLanes);
+            Add(node: node);
+            return Order();
+        }
+        private void Reserve(int count) {
             ArrayCapacity.EnsureScratch(array: ref m_nodes, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_lanes, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_weights, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
-
-            var at = 0;
-
-            foreach (var job in jobs) {
-                var node = job.Node;
-
-                for (var lane = 0; (lane < node.EmitLanes); lane++, at++) {
-                    m_nodes[at] = node;
-                    m_lanes[at] = lane;
-                    // Heaviest first: the sort below is ascending, so the weight is negated.
-                    m_weights[at] = -node.LaneWeight(lane: lane);
-                    m_order[at] = at;
-                }
+            m_count = 0;
+        }
+        private void Add(ShaderPipelineRenderNode node) {
+            for (var lane = 0; (lane < node.EmitLanes); lane++, m_count++) {
+                m_nodes[m_count] = node;
+                m_lanes[m_count] = lane;
+                // Heaviest first: the sort below is ascending, so the weight is negated.
+                m_weights[m_count] = -node.LaneWeight(lane: lane);
+                m_order[m_count] = m_count;
             }
-            Array.Sort(keys: m_weights, items: m_order, index: 0, length: count);
-            m_count = count;
-            return count;
+        }
+        private int Order() {
+            Array.Sort(keys: m_weights, items: m_order, index: 0, length: m_count);
+            return m_count;
         }
         public void Run(int partition) {
             var at = m_order[partition];

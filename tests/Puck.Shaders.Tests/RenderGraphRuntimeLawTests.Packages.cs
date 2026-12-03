@@ -533,10 +533,13 @@ public sealed partial class RenderGraphRuntimeLawTests {
             Viewports = 1,
         };
         public IShaderPipelineStorageCounter? CounterOf(string instance) => this;
-        public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) => new Recorder(
-            owner: this,
-            part: context.Part!
-        );
+        public IRenderGraphPackageRecorder Create(RenderGraphPackageRecorderContext context, IDisposable? built, RenderGraphPackageGroups groups) => ((EmitTags is { } tags)
+            ? new Emitter(owner: this, part: context.Part!, tag: tags[context.Instance])
+            : new Recorder(owner: this, part: context.Part!));
+
+        // When set, each instance's recorders emit apart (IRenderGraphPackageEmitter), each emission one dispatch whose X is
+        // its instance's tag and whose Y is its part's place in the fragment, counting from one.
+        public Dictionary<string, uint>? EmitTags { get; set; }
 
         public Dictionary<string, List<long>> AskedUnreadBy { get; } = [];
 
@@ -581,6 +584,17 @@ public sealed partial class RenderGraphRuntimeLawTests {
 
                 return RenderGraphPackageOutcome.Drew;
             }
+        }
+        private sealed class Emitter(ViewPackage owner, string part, uint tag) : IRenderGraphPackageEmitter {
+            private readonly uint m_stage = (uint)(1 + SdfWorldPackage.NativeFragment.Passes.ToList().FindIndex(match: pass => (pass.Name == part)));
+
+            public void Dispose() { }
+            public RenderGraphPackageOutcome Decide(in RenderGraphPackageRecording recording) {
+                lock (owner.Parts) { owner.Parts.Add(item: part); }
+                return RenderGraphPackageOutcome.Drew;
+            }
+            public void Emit(in RenderGraphPackageRecording recording) =>
+                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: tag, groupCountY: m_stage, groupCountZ: 1u);
         }
     }
 }

@@ -232,13 +232,59 @@ queue sees passes in pass order. A lane reads only what the walk captured for it
 the ledger counts its calls under its pass (`GpuWorkLedger.EnterLane`). Each list
 after a slot's first takes the slot's next pool (`FrameSlot.Lists`), so every
 list in flight has its own allocator, reset only after `WaitSlot`. The walk is
-serial (one lane, every pass in order) outside a runtime with a multi-thread pool
-and on a frame that initializes storage. `SdfWorldPassRecorder` is the emitter
+serial (one lane, every pass in order) on a frame that initializes storage, and
+outside a runtime with a multi-thread pool unless the frame leaves its run to a
+joint (below). `SdfWorldPassRecorder` is the emitter
 today; `render.record` counts `lanes` and `passes.emitted`, and
 `pipeline.inspect <instance>` prints a node's `last-walk-us`, `last-lanes` and
 `last-longest-piece-us`. `gpu.faults record <n>` takes its count as each node
 prepares its frame on the frame thread (`GpuCreationFaults.TakeRecordingDue`), so
 the recording it fails is the same whatever runs side by side.
+
+**Independent instances' runs are emitted as one joint.** Barriers are
+queue-wide on both backends (a D3D12 enhanced barrier and a Vulkan pipeline
+barrier both wait on every earlier command of their sync scope), so view
+instances that each submit their own lists run in series, and a small view's
+passes, each held to its latency floor by its few groups, never overlap another
+view's. In a runtime, a recording whose walk queued exactly one run leaves it to
+a joint (`ShaderPipelineRenderNode.LeaveRunToJoint`): its head (region copies and
+serial passes before the run) and its tail are its own lists, and the run waits.
+`RenderGraphRuntime.PlanJoints` groups a wave's consecutive jobs (schedule order)
+that left a run into joints, and `EmitJointAt` emits each at its first member's
+commit, over the members whose reservations held. The joint's leader (its first
+member) cuts the members' stages into lanes of its own slot's lists, and each lane
+emits a stage at a time (`ShaderPipelineRenderNode.EmitStages`): every member's
+barriers of the stage as one barrier run, then every member's pass of the stage,
+then their readbacks. Each member's own commands keep their order; what changes
+is that no member's barrier separates another member's passes of a stage. The
+leader's submission carries every member's head, the joint's lists and its own
+tail, with every member's lease waits (`SpliceJoint`, `AddFrameWaits`); each other
+member submits its tail with its own fence, after the leader's, so its fence
+proves its head and stages and the leader's slot fence proves the joint's lists.
+
+The invariant has two halves. *What orders two instances:* a joint holds only
+consecutive jobs of one wave none of which reads another's output, at any frame,
+in either direction, by the set's declared edges (`RenderGraphInstanceSet.Reads`)
+and the reservations each frame bound (`RenderGraphRuntime.ReadsAny`). A view
+that reads another this frame comes after it in the schedule (in its wave,
+through a reservation, or a later one), so the edge closes the producer's joint
+before the reader and the reader's own joint or commit submits after it; a job
+outside a joint never sits between its members, so nothing but the members move
+past each other. *What stops a write-after-read hazard between
+interleaved instances:* the same edge rule, previous-frame edges included, so a
+member never writes what another member reads in a shared stage, and the
+members' other GPU state is their own or read-only within the frame (a
+residency's staged tables and world shadows, written by its upload before any
+view). A package that writes state two instances share without a declared edge
+breaks the invariant, and only review catches it
+([hazards](../../../../docs/development/hazards.md#silent-invariants)). A lane
+that fails fails every member (`SettleJoint`), so a joint reaches the queue whole
+or not at all; a joined run no joint claimed is emitted by its own node at
+`EndFrame` as a joint of one; and a member abandoned after its leader submitted
+waits the leader's fence before its slot's lists can be reset (`AwaitCarrier`). Because every member's opening timestamp of a
+stage precedes the stage's passes, `world.gpu-timing` shows a member's pass from
+where its stage starts, overlapping its neighbours', rather than from where the
+previous instance ended. `render.record` counts `joints` and `joints.members`.
 
 ## 2. Nothing resolves silently to nothing
 

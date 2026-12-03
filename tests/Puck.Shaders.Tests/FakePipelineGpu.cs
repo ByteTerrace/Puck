@@ -271,7 +271,30 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
     }
     private void RecordImageBarrier(nint commandBufferHandle, nint imageHandle, ShaderPipelineBarrier barrier) {
         NoteUse(commandBuffer: commandBufferHandle, handle: imageHandle, use: "barrier");
-        RecordBarrier(barrier: barrier, handle: imageHandle);
+        RecordBarrierIn(barrier: barrier, commandBufferHandle: commandBufferHandle, handle: imageHandle);
+    }
+    private void RecordBarrierIn(nint commandBufferHandle, ShaderPipelineBarrier barrier, nint handle) {
+        RecordBarrier(barrier: barrier, handle: handle);
+        TraceQueue(commandBuffer: commandBufferHandle, entry: null);
+    }
+
+    /// <summary>Gets or sets whether the fake keeps each command buffer's dispatches and barriers and appends them to
+    /// <see cref="QueueOrder"/> as submissions hand their buffers to the queue, in the order the queue runs them.</summary>
+    public bool TracksQueueOrder { get; set; }
+    /// <summary>Gets the dispatches and barriers submitted while <see cref="TracksQueueOrder"/> is on, in queue order: a
+    /// dispatch as its X and Y group counts, a barrier as <see langword="null"/>.</summary>
+    public List<(uint X, uint Y)?> QueueOrder { get; } = [];
+    private readonly Dictionary<nint, List<(uint X, uint Y)?>> m_queueTraces = [];
+
+    // Notes a dispatch or a barrier in its command buffer's trace, which its submission appends to QueueOrder.
+    private void TraceQueue(nint commandBuffer, (uint X, uint Y)? entry) {
+        if (!TracksQueueOrder) { return; }
+        lock (m_gate) {
+            if (!m_queueTraces.TryGetValue(key: commandBuffer, value: out var trace)) {
+                m_queueTraces.Add(key: commandBuffer, value: (trace = []));
+            }
+            trace.Add(item: entry);
+        }
     }
     // The object a handle names, an image's view naming its image, or null for a handle the fake did not create.
     private Created? CreatedOf(nint handle) {
@@ -340,6 +363,11 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         lock (m_gate) {
             var number = ++m_submitted;
 
+            foreach (var command in commandBufferHandles) {
+                if (m_queueTraces.TryGetValue(key: command, value: out var trace)) {
+                    QueueOrder.AddRange(collection: trace);
+                }
+            }
             if (TracksPendingReads) {
                 foreach (var command in commandBufferHandles) {
                     if (!m_commandReads.TryGetValue(key: command, value: out var reads)) {
@@ -390,6 +418,9 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         lock (m_gate) {
             if (m_commandReads.TryGetValue(key: commandBufferHandle, value: out var reads)) {
                 reads.Clear();
+            }
+            if (m_queueTraces.TryGetValue(key: commandBufferHandle, value: out var trace)) {
+                trace.Clear();
             }
 
             if (m_byHandle.TryGetValue(
@@ -704,6 +735,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         if (Recording) {
             Dispatches.Add(item: (groupCountX, groupCountY, groupCountZ));
         }
+        TraceQueue(commandBuffer: commandBufferHandle, entry: (groupCountX, groupCountY));
     }
     public void DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) { }
 
@@ -714,7 +746,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
     public void EndCommandBuffer(nint commandBufferHandle) { }
     public void EndDebugGroup(nint commandBufferHandle) { }
     public void EndRenderPass(nint commandBufferHandle) { }
-    public void MemoryBarrier(nint commandBufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordBarrier(barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Memory, NewLayout: GpuImageLayout.Undefined, OldLayout: GpuImageLayout.Undefined, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask), handle: 0);
+    public void MemoryBarrier(nint commandBufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordBarrierIn(commandBufferHandle: commandBufferHandle, barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Memory, NewLayout: GpuImageLayout.Undefined, OldLayout: GpuImageLayout.Undefined, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask), handle: 0);
     /// <summary>Starts a new <see cref="PeakLiveBytes"/> window at the current <see cref="LiveBytes"/>.</summary>
     public void ResetPeakBytes() {
         lock (m_gate) {
@@ -758,7 +790,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
 
     public void BeginBatch() { }
     public void FlushBatch() => BatchesFlushed++;
-    public void TransitionBuffer(nint commandBufferHandle, nint bufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordBarrier(barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Buffer, NewLayout: GpuImageLayout.Undefined, OldLayout: GpuImageLayout.Undefined, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask), handle: bufferHandle);
+    public void TransitionBuffer(nint commandBufferHandle, nint bufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordBarrierIn(commandBufferHandle: commandBufferHandle, barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Buffer, NewLayout: GpuImageLayout.Undefined, OldLayout: GpuImageLayout.Undefined, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask), handle: bufferHandle);
     public void TransitionImageLayout(nint commandBufferHandle, nint imageHandle, GpuImageLayout oldLayout, GpuImageLayout newLayout, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordImageBarrier(commandBufferHandle: commandBufferHandle, imageHandle: imageHandle, barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Image, NewLayout: newLayout, OldLayout: oldLayout, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask));
     public void WaitIdle() {
         WaitIdleCount++;

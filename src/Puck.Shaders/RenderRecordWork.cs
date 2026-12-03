@@ -21,7 +21,10 @@ namespace Puck.Shaders;
 /// counts the passes the lanes emitted. <c>jobs.worker</c> counts the jobs a worker thread walked rather than the frame
 /// thread, <c>passes.worker</c> the recorded passes whose commands a worker recorded, in a job's walk or a lane, and
 /// <c>lists</c> the command lists the jobs handed to the queue. <c>longest-microseconds</c> sums each frame's longest single
-/// piece of recording, a job's walk or one lane.
+/// piece of recording, a job's walk or one lane. A job whose walk queued one run leaves it to a joint, which emits the runs
+/// of consecutive jobs that read nothing of one another stage by stage into shared lists: <c>joints</c> counts the joints
+/// and <c>joints.members</c> the jobs they joined, so <c>joints.members</c> over <c>joints</c> is how many instances' passes
+/// a joint's stages run side by side.
 /// </summary>
 public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     private static readonly WorkKind Frames = Kind(name: "render.record.frames", unit: "count");
@@ -43,7 +46,9 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     private static readonly WorkKind Lists = Kind(name: "render.record.lists", unit: "count");
     private static readonly WorkKind EmitLanes = Kind(name: "render.record.lanes", unit: "count");
     private static readonly WorkKind PassesEmitted = Kind(name: "render.record.passes.emitted", unit: "count");
-    private static readonly WorkKind[] Kinds = [Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, EmitLanes, PassesEmitted];
+    private static readonly WorkKind Joints = Kind(name: "render.record.joints", unit: "count");
+    private static readonly WorkKind JointMembers = Kind(name: "render.record.joints.members", unit: "count");
+    private static readonly WorkKind[] Kinds = [Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, EmitLanes, PassesEmitted, Joints, JointMembers];
 
     private RenderRecordWork() : base(counters: new(name: "render.record", kinds: Kinds)) { }
 
@@ -95,6 +100,13 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     internal void Lane(int passes, bool worker) {
         Counters.Add(PassesEmitted, passes);
         if (worker) { Counters.Add(WorkerPasses, passes); }
+    }
+    /// <summary>Counts one joint the commit emitted: the jobs whose runs it interleaved stage by stage into shared
+    /// lists.</summary>
+    /// <param name="members">The jobs it joined; one for a run no independent neighbour joined.</param>
+    internal void Joint(int members) {
+        Counters.Count(Joints);
+        Counters.Add(JointMembers, members);
     }
     /// <summary>Counts the command lists one job handed to the queue.</summary>
     /// <param name="lists">The lists submitted.</param>
