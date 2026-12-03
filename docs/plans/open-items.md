@@ -275,8 +275,10 @@ the full text):
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
   `lane/wire-records` (generated wire codecs for the body and entry sections,
-  the entry, its tail and the population checkpoint, and the seat's own body
-  sent as its difference from the continuation the owner holds) waits to
+  the entry, its tail and the population checkpoint, the grants, escrow,
+  crossings and host row sections with the commit, peer and grant leaves, and
+  the seat's own body sent as its difference from the continuation the owner
+  holds) waits to
   merge; its verification runs (a headless gallery-root boot, a checkpoint
   round-trip state hash, own-body prediction over a remote seat) are the
   lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
