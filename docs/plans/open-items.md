@@ -291,8 +291,7 @@ not validate yet. The official world takes one to four split-screen seats,
 locally and joined to a hosted authority, and admits networked visitors by a
 proper admission row. Engagement must accept a named screen or machine as a
 Control subject, because screens are addressed today only by their
-position. `puck world player` must compile and copy only the packages the
-entry reads, not all of `worlds/`.
+position.
 
 ### The gallery's per-pixel cost and its leads
 
