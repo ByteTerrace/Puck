@@ -298,6 +298,7 @@ public static partial class CompileCommand {
         var checkOption = new Option<bool>(name: "--check") { Description = "With --tree, compile into a scratch directory and compare it with --output instead of writing there: exit 1 naming every file a fresh run writes that --output lacks or holds with other bytes, and every document, compiled world or stored package --output holds that the run does not write. Writes nothing under --output." };
         var writtenOption = new Option<string?>(name: "--written") { Description = "With --tree, write the files the run left under --output to this file once it succeeds, one output-relative path with forward slashes per line, and remove it before the run starts, so it exists only for a whole run." };
 
+        var copyOption = new Option<string[]>(name: "--copy") { Description = "With --tree, copy only these folders (every file under one) and files of the tree beside the compiled documents, instead of every other file of the tree, and check document names for collisions only in these folders. A build that ships the packages one world reads names exactly those packages, plus the loose files they need.", };
         var command = new Command(
             description: "Compile .puck source files into canonical JSON world or cartridge definitions, and each world document into its compiled world (.puckb) beside it.",
             name: "compile"
@@ -313,6 +314,7 @@ public static partial class CompileCommand {
             treeOption,
             writtenOption,
             checkOption,
+            copyOption,
         };
 
         command.Validators.Add(item: result => {
@@ -323,6 +325,8 @@ public static partial class CompileCommand {
                 if (result.GetValue(option: checkOption) && (result.GetValue(option: writtenOption) is not null)) {
                     result.AddError(errorMessage: "--check writes nothing, so it takes no --written report.");
                 }
+            } else if (result.GetValue(option: copyOption) is { Length: > 0 }) {
+                result.AddError(errorMessage: "--copy names the files a --tree run ships and requires --tree.");
             } else if (result.GetValue(option: checkOption)) {
                 result.AddError(errorMessage: "--check compares a --tree run with its --output and requires --tree.");
             } else if (result.GetValue(option: writtenOption) is not null) {
@@ -340,15 +344,15 @@ public static partial class CompileCommand {
         command.SetAction(action: parseResult => {
             using var measurement = parseResult.GetValue(measureOption) ? new CompilationMeasurement() : null;
             var paths = (parseResult.GetValue(argument: pathArgument) ?? []);
+            var copy = (parseResult.GetValue(option: copyOption) is { Length: > 0 } named ? named : null);
 
             if ((paths.Length == 0) && (parseResult.GetValue(option: treeOption) is { } sourceTree)) {
-                paths = [.. Directory.EnumerateFiles(path: sourceTree, searchOption: SearchOption.AllDirectories, searchPattern: "*")
-                    .Where(predicate: IsTreeSource)
-                    .Order(comparer: StringComparer.Ordinal)];
+                paths = [.. TreeFiles(copy: copy, root: Path.GetFullPath(path: sourceTree)).Where(predicate: IsTreeSource)];
             }
 
             if ((parseResult.GetValue(option: treeOption) is { } checkedTree) && parseResult.GetValue(option: checkOption)) {
                 return RunTreeCheck(
+                    copy: copy,
                     output: parseResult.GetRequiredValue(option: outputOption)!,
                     paths: paths,
                     strict: parseResult.GetValue(option: strictOption),
@@ -359,6 +363,7 @@ public static partial class CompileCommand {
 
             if (parseResult.GetValue(option: treeOption) is { } tree) {
                 return RunTree(
+                    copy: copy,
                     output: parseResult.GetRequiredValue(option: outputOption)!,
                     paths: paths,
                     report: parseResult.GetValue(option: writtenOption),

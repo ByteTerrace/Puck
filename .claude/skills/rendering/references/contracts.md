@@ -534,7 +534,13 @@ its placements cover), and a held limit that falls under what the region holds t
 (`RefusesAhead`). A drawn mesh and a kept floor are placed and kept whatever the held limit says, since refusing either
 leaves a hole; the bake's budget (`SdfResidencyGrant.Budget`, `SdfMeshTier.BudgetEighths` of the same share) coarsens
 the drawn meshes, so a region stands over its share until it has. `world.residency` prints `region-held-limit`, `arena-held`, `arena-placed` and
-`shed`. A mapped region's chunks come from small heaps kept for tiles (`DirectXHeapArena.TileHeapBytes`, a few chunks each), which are freed only when empty, so chunks
+`shed`. What gives way when the names do not fit lives in one order in `SdfMeshRegionArena.Plan`: floors named ahead,
+then the draws' newly named meshes (highest priority first when they pass the room, `priority-plans`), then the
+products; a draw's mesh with no free run takes placed products' words before it is refused (`displaced`), never a
+floor's. The priority is the store's one measure (`SdfMeshRegionStore.MeasureUse`), shared with the landing order:
+a residency measures only its own rows, only in its own staging, and that staging measures every mesh it newly named
+before its plan ranks, so a new caller of `SdfMeshRegionStore.Name` outside a staging would rank unmeasured meshes at
+zero. A mapped region's chunks come from small heaps kept for tiles (`DirectXHeapArena.TileHeapBytes`, a few chunks each), which are freed only when empty, so chunks
 given back leave spare memory only a mapped region can take (`IGpuMappedBuffer.SpareBytes`): the selector counts it as
 the regions' and a region grows into it without a promise. A refused mesh presses `Retier` on its own, so pressure
 raises the detail bias before it leaves a hole.
@@ -565,6 +571,15 @@ preparation that finds the residency standing parked settles nothing for the fra
 prepared it first, a render's staging builds the tables in the same frame; a new door that prepares a residency for a
 render goes through a staging, or its recording reaches `Staged` with no tables. A park while
 `OwesPreparation` would rebuild at once, so a parked residency owes nothing and has nothing arriving.
+The host residency (the boot world's) parks by the same rule. Its capture still places the cameras every frame, but its
+preparation of a parked host settles nothing. The sight judges it from construction (`SdfWorldResidency.JudgeBySight`), so
+whether it stays resident never depends on the order its seats arrived in. A seat presented in it wants it each frame before
+parking is decided (`SdfWorldPasses` `hostSeated`, from `WorldFramePresenter.SeatsHere`), a render of it is the sight's want
+(`SdfWorldPasses.PrepareRender`), and a window onto it wants it through the sight's walk, so a presentation whose every seat
+is routed into another world's scene
+(a client joined to a remote authority) lets it go, arrival included, rather than baking and lighting a world no one sees.
+Readiness and settled skip it only while `WorldScreenBinder.HostStandsAside` holds: it is parked and the last Dress
+presented no seat in it (`WorldFramePresenter.SeatsHere`).
 A view its viewer may not see now is paused (`WorldViewGraphHost.ApplyPause`) and publishes nothing; the render graph
 treats such a producer with no image as it does an absent source (`RenderGraphRuntime.NoteStandIn`), so a reader drawing
 its stand-in (a shut portal's glass) holds no frame completion, engine readiness or capture.

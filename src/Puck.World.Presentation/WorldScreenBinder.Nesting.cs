@@ -507,10 +507,11 @@ public sealed partial class WorldScreenBinder {
         return residency;
     }
     /// <inheritdoc/>
-    /// <remarks>Reads the residency the session already renders, as <see cref="ArrivingWorld"/> does; the World's own
-    /// residency is always wanted and is left as it is.</remarks>
+    /// <remarks>Reads the residency the session already renders, as <see cref="ArrivingWorld"/> does. The World's own
+    /// residency is wanted the same way: a window onto it keeps it from parking while every seat is presented in another
+    /// world.</remarks>
     public void Want(string view, string consumer, string why, float metres) {
-        if ((ResidencyOfFeed(view: view) is { } residency) && !ReferenceEquals(objA: residency, objB: ViewHost)) { residency.Want(consumer: consumer, metres: metres, why: why); }
+        if (ResidencyOfFeed(view: view) is { } residency) { residency.Want(consumer: consumer, metres: metres, why: why); }
     }
 
     // The residency a session view renders: the World's own, its endpoint scene's or its own; null for a view no feed

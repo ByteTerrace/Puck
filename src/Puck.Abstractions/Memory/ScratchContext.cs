@@ -21,7 +21,7 @@ namespace Puck.Abstractions.Memory;
 /// <para>What C# cannot enforce, and this type does not pretend to: a span read from a borrow stays usable after the
 /// borrow ends, after a list's growth and after <see cref="Reset"/>, and reads whatever the next borrow at that depth
 /// writes. A borrow is a <see langword="ref struct"/>, so it cannot be stored on the heap, captured or held across an
-/// <see langword="await"/>, and a list borrow checks that it is still open on every access; a span taken from either is
+/// <see langword="await"/>, and each borrow checks that it is still open on access. A span taken from either is
 /// the caller's to drop before the borrow ends. A result that outlives the pass is copied out (<see
 /// cref="ScratchList{T}.ToArray"/>) or built in storage its consumer owns, never kept as a borrow.</para>
 /// <para>The buffers are managed arrays, so an element may hold references; those are cleared when a borrow ends, so
@@ -48,6 +48,9 @@ public class ScratchContext {
         public int[] Counts = new int[4];
         public int[] Serials = new int[4];
         public int Depth;
+
+        public void RequireOpen(int depth, int serial) =>
+            ObjectDisposedException.ThrowIf(condition: ((depth >= Depth) || (Serials[depth] != serial)), instance: this);
 
         public T[] Open(int capacity, out int depth, out int serial) {
             if (Depth == Buffers.Length) {
@@ -115,7 +118,7 @@ public class ScratchContext {
         // A buffer that held references was cleared when its last borrow ended.
         if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>()) { span.Clear(); }
         m_leased.Add(amount: length);
-        return new Lease<T>(pool: pool, depth: depth, serial: serial, span: span);
+        return new Lease<T>(pool: pool, depth: depth, serial: serial, length: length);
     }
     /// <summary>Borrows an empty list that grows in place.</summary>
     /// <typeparam name="T">The element type.</typeparam>
@@ -155,21 +158,29 @@ public class ScratchContext {
         private readonly Pool<T>? m_pool;
         private readonly int m_depth;
         private readonly int m_serial;
+        private readonly int m_length;
 
-        internal Lease(Pool<T> pool, int depth, int serial, Span<T> span) {
+        internal Lease(Pool<T> pool, int depth, int serial, int length) {
             m_pool = pool;
             m_depth = depth;
             m_serial = serial;
-            Span = span;
+            m_length = length;
         }
 
         /// <summary>Gets the borrowed elements, every one zero when the borrow was taken.</summary>
-        public Span<T> Span { get; }
+        /// <exception cref="ObjectDisposedException">The borrow has ended.</exception>
+        public Span<T> Span {
+            get {
+                if (m_pool is not { } pool) { return default; }
+                pool.RequireOpen(depth: m_depth, serial: m_serial);
+                return pool.Buffers[m_depth].AsSpan(start: 0, length: m_length);
+            }
+        }
 
         /// <summary>Returns the buffer.</summary>
         /// <exception cref="InvalidOperationException">A borrow of the same element type taken after this one is still
         /// open, or this borrow already ended.</exception>
-        public void Dispose() => m_pool?.Close(depth: m_depth, serial: m_serial, written: Span.Length);
+        public void Dispose() => m_pool?.Close(depth: m_depth, serial: m_serial, written: m_length);
     }
 }
 
@@ -193,7 +204,12 @@ public readonly ref struct ScratchList<T> {
     /// <summary>Gets the number of elements the list holds.</summary>
     public int Count => Pool.Counts[m_depth];
     /// <summary>Gets the elements, in the order they were added: a borrow that ends at the list's next growth or end.</summary>
-    public Span<T> Span => Pool.Buffers[m_depth].AsSpan(start: 0, length: Pool.Counts[m_depth]);
+    public Span<T> Span {
+        get {
+            var pool = Pool;
+            return pool.Buffers[m_depth].AsSpan(start: 0, length: pool.Counts[m_depth]);
+        }
+    }
     /// <summary>Gets an element by reference.</summary>
     /// <param name="index">The element's index, below <see cref="Count"/>.</param>
     /// <exception cref="IndexOutOfRangeException"><paramref name="index"/> is negative or not below <see cref="Count"/>.</exception>
@@ -203,9 +219,7 @@ public readonly ref struct ScratchList<T> {
         get {
             var pool = (m_pool ?? throw new InvalidOperationException(message: "A default scratch list holds no borrow."));
 
-            if ((pool.Serials[m_depth] != m_serial) || (m_depth >= pool.Depth)) {
-                throw new ObjectDisposedException(objectName: "ScratchList", message: "The scratch borrow this list names has ended.");
-            }
+            pool.RequireOpen(depth: m_depth, serial: m_serial);
             return pool;
         }
     }
@@ -273,8 +287,8 @@ public readonly ref struct ScratchList<T> {
         if (m_pool is not { } pool) { return; }
         var written = (((pool.Serials[m_depth] == m_serial) && (m_depth < pool.Depth)) ? pool.Counts[m_depth] : 0);
 
-        m_owner!.CountLeased(elements: written);
         pool.Close(depth: m_depth, serial: m_serial, written: written);
+        m_owner!.CountLeased(elements: written);
     }
 
     private T[] Grow(ScratchContext.Pool<T> pool, int required) {
