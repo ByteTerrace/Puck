@@ -41,6 +41,19 @@ public static class CommandAudienceExtensions {
         CommandAudience.Host => principal.Kind == PrincipalKind.Console,
         _ => false,
     };
+    /// <summary>Refuses one form of a verb to a principal its audience does not admit: the gate for a verb whose
+    /// other forms any principal may run but whose one form (a file the host writes at a caller-named path) needs the
+    /// audience of <see cref="CommandAudience.Local"/>. A verb whose every form needs it declares that audience instead.</summary>
+    /// <param name="audience">The audience the form needs.</param>
+    /// <param name="principal">The acting principal.</param>
+    /// <param name="verb">The verb refusing, without brackets.</param>
+    /// <param name="form">What the form does, as the refusal's clause.</param>
+    /// <returns>The refusal, or <see langword="null"/> when the principal is admitted.</returns>
+    public static CommandResult? RefuseForm(this CommandAudience audience, Principal principal, string verb, string form) =>
+        (audience.Admits(principal: principal)
+            ? null
+            : CommandResult.Error(output: $"[{verb}: {form}, {audience.Describe()}]")
+        );
     /// <summary>Describes, for a refusal, who an audience admits.</summary>
     /// <param name="audience">The command's audience.</param>
     /// <returns>A short clause: <c>an operator verb</c>, <c>a local verb</c>, or <c>a verb</c>.</returns>

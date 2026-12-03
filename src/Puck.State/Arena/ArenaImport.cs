@@ -46,6 +46,14 @@ public sealed partial class StateArena {
 
         if (reservation is not null) { ApplyReservation(next: reservation); }
 
+        // The rows nested on a row this load replaces read its line from their own epochs, so they settle on its old line
+        // before the load moves it; a nested row the load replaces too takes the clock the load stores.
+        foreach (var (rowOrdinal, _) in admitted) {
+            if (m_layout[rowOrdinal].IsStored && !m_catalog.NestedClocks(rowOrdinal: rowOrdinal).IsEmpty) {
+                SettleNested(cells: this, loading: admitted, parentOrdinal: rowOrdinal, time: in time);
+            }
+        }
+
         // Admission proved the complete replacement. A later row may release visibility storage used by keys
         // imported into an earlier row, so intern against the final payload rather than a transient prefix.
         m_importVisibilityBytes = visibilityBytes;

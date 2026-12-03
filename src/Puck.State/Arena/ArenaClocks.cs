@@ -7,7 +7,8 @@ namespace Puck.State;
 //
 // The invariant: a nested row's epoch never stands before its parent's, so the nested value, which reads its parent's
 // line at its own epoch and at the read, reads the parent's true line at both. Every arena write that moves a row's
-// line passes SettleNested before it stores: TryWriteLive for a cell write, TrySettleRedeclared for a redeclaration.
+// line passes SettleNested before it stores: TryWriteLive for a cell write, TrySettleRedeclared for a redeclaration,
+// TryLoadCore for a load that replaces a parent row.
 // The catalog's NestedClocks names the rows each parent settles, from declarations alone.
 public sealed partial class StateArena : IStateClockCells {
     /// <inheritdoc />
@@ -70,13 +71,15 @@ public sealed partial class StateArena : IStateClockCells {
     }
     // Settles, at `time`, every row nested on `parentOrdinal`, deepest first, reading each one's parent through `cells`
     // as it stood before the write about to move it: each nested slot's value becomes its base and its engine epoch
-    // moves to `time`, so its accumulation is continuous across the parent's move.
-    private void SettleNested(int parentOrdinal, in ArenaTime time, IStateClockCells cells, int depth = 0) {
+    // moves to `time`, so its accumulation is continuous across the parent's move. A row in `loading` (the rows one load
+    // replaces) is left as it is, since the load stores its clock; the rows nested on it still settle on its old line.
+    private void SettleNested(int parentOrdinal, in ArenaTime time, IStateClockCells cells, int depth = 0, List<(int RowOrdinal, StateRow Row)>? loading = null) {
         if (depth >= StateAdvance.MaxNestingDepth) { return; }
 
         foreach (var child in m_catalog.NestedClocks(rowOrdinal: parentOrdinal)) {
-            SettleNested(cells: cells, depth: (depth + 1), parentOrdinal: child, time: in time);
+            SettleNested(cells: cells, depth: (depth + 1), loading: loading, parentOrdinal: child, time: in time);
 
+            if ((loading is not null) && loading.Exists(match: member => (member.RowOrdinal == child))) { continue; }
             if (
                 !TryClockCellAt(cell: out var cell, rowOrdinal: child) ||
                 (cell.Advance is not { } advance) ||

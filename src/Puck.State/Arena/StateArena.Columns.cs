@@ -270,71 +270,57 @@ public sealed partial class StateArena {
 
     // The one door every number column is written through: it journals what it overwrote while a scope is open,
     // settles the version immediately when none is, and moves the row's generation either way.
-    private void WriteNumber(ArenaColumn column, int index, long value) {
+    private void WriteNumber(ArenaColumn column, int index, long value) => WriteColumn<NumberColumns, long>(column: column, index: index, value: value);
+    private void WriteReference(ArenaColumn column, int index, object? value) => WriteColumn<ReferenceColumns, object?>(column: column, index: index, value: value);
+    // The one skeleton of a committed column write, for a number or a reference: refuse an undeclared column unless the
+    // write is the column's empty value, journal what it overwrites while a scope is open, write, mark the change when no
+    // scope will settle it, and move the generation.
+    private void WriteColumn<TColumns, TValue>(ArenaColumn column, int index, TValue value) where TColumns : struct, IColumnValues<TValue> {
         var row = m_layout.RowOf(column: column, index: index);
 
         if ((row >= 0) && !m_layout.HasColumn(column: column, row: row)) {
-            if (value == 0L) { return; }
+            if (TColumns.IsEmpty(value: value)) { return; }
             throw new InvalidOperationException(message: $"Row '{RowName(rowOrdinal: row)}' declares no '{column}' column.");
         }
-        var previous = ReadNumberRaw(
-            column: column,
-            index: index
-        );
+        var previous = TColumns.Read(arena: this, column: column, index: index);
 
         if (m_journal.Scopes > 0) {
-            m_journal.Record(
-                column: column,
-                index: index,
-                previous: previous
-            );
+            TColumns.Record(journal: m_journal, column: column, index: index, previous: previous);
         }
 
-        WriteNumberRaw(
-            column: column,
-            index: index,
-            value: value
-        );
-        if ((m_journal.Scopes == 0) && (previous != value)) {
-            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: previous, Reference: null));
+        TColumns.Write(arena: this, column: column, index: index, value: value);
+        if ((m_journal.Scopes == 0) && !TColumns.Equal(left: previous, right: value)) {
+            MarkOutOfScope(previous: TColumns.Entry(column: column, index: index, previous: previous));
         }
         BumpGeneration(
             column: column,
             index: index
         );
     }
-    private void WriteReference(ArenaColumn column, int index, object? value) {
-        var row = m_layout.RowOf(column: column, index: index);
-
-        if ((row >= 0) && !m_layout.HasColumn(column: column, row: row)) {
-            if (value is null) { return; }
-            throw new InvalidOperationException(message: $"Row '{RowName(rowOrdinal: row)}' declares no '{column}' column.");
-        }
-        var previous = ReadReferenceRaw(
-            column: column,
-            index: index
-        );
-
-        if (m_journal.Scopes > 0) {
-            m_journal.RecordReference(
-                column: column,
-                index: index,
-                previous: previous
-            );
-        }
-
-        WriteReferenceRaw(
-            column: column,
-            index: index,
-            value: value
-        );
-        if ((m_journal.Scopes == 0) && !Equals(objA: previous, objB: value)) {
-            MarkOutOfScope(previous: new ArenaJournalEntry(Column: column, Index: index, Number: 0L, Reference: previous));
-        }
-        BumpGeneration(
-            column: column,
-            index: index
-        );
+    // What differs between a number column and a reference column in WriteColumn.
+    private interface IColumnValues<TValue> {
+        static abstract bool IsEmpty(TValue value);
+        static abstract bool Equal(TValue left, TValue right);
+        static abstract TValue Read(StateArena arena, ArenaColumn column, int index);
+        static abstract void Write(StateArena arena, ArenaColumn column, int index, TValue value);
+        static abstract void Record(ArenaJournal journal, ArenaColumn column, int index, TValue previous);
+        static abstract ArenaJournalEntry Entry(ArenaColumn column, int index, TValue previous);
+    }
+    private readonly struct NumberColumns : IColumnValues<long> {
+        public static bool IsEmpty(long value) => (value == 0L);
+        public static bool Equal(long left, long right) => (left == right);
+        public static long Read(StateArena arena, ArenaColumn column, int index) => arena.ReadNumberRaw(column: column, index: index);
+        public static void Write(StateArena arena, ArenaColumn column, int index, long value) => arena.WriteNumberRaw(column: column, index: index, value: value);
+        public static void Record(ArenaJournal journal, ArenaColumn column, int index, long previous) => journal.Record(column: column, index: index, previous: previous);
+        public static ArenaJournalEntry Entry(ArenaColumn column, int index, long previous) => new(Column: column, Index: index, Number: previous, Reference: null);
+    }
+    private readonly struct ReferenceColumns : IColumnValues<object?> {
+        public static bool IsEmpty(object? value) => (value is null);
+        public static bool Equal(object? left, object? right) => Equals(objA: left, objB: right);
+        public static object? Read(StateArena arena, ArenaColumn column, int index) => arena.ReadReferenceRaw(column: column, index: index);
+        public static void Write(StateArena arena, ArenaColumn column, int index, object? value) => arena.WriteReferenceRaw(column: column, index: index, value: value);
+        public static void Record(ArenaJournal journal, ArenaColumn column, int index, object? previous) => journal.RecordReference(column: column, index: index, previous: previous);
+        public static ArenaJournalEntry Entry(ArenaColumn column, int index, object? previous) => new(Column: column, Index: index, Number: 0L, Reference: previous);
     }
     private bool Differs(ArenaJournalEntry entry) {
         if (entry.Column == ArenaColumn.Vector) {

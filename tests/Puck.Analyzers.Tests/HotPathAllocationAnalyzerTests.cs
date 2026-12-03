@@ -7,7 +7,9 @@ namespace Puck.Analyzers.Tests;
 /// Exercises <see cref="HotPathAllocationAnalyzer"/>: a project held to the rules is refused a sort comparison that
 /// captures and a string a loop makes on every pass only to look up or compare, while the shapes that do not allocate on
 /// every call or pass (a lambda that captures nothing, a cached spelling, a branch, a throw, an async method, a kept
-/// string) pass, and a project that does not set the property is not held at all.
+/// string) pass, and a project that does not set the property is not held at all. A method marked <c>[HotPath]</c> is
+/// refused a LINQ materialisation that it, or a method it calls on every call, makes on every call (HOT003), while one
+/// under a branch, in an unmarked or async method passes.
 /// </summary>
 public sealed class HotPathAllocationAnalyzerTests {
     private static readonly ImmutableDictionary<string, string> Held = ImmutableDictionary<string, string>.Empty.Add(key: HotPathAllocationAnalyzer.RuleProperty, value: "true");
@@ -89,6 +91,57 @@ public sealed class HotPathAllocationAnalyzerTests {
             """);
 
         Assert.Empty(collection: result.WithId(id: "HOT002"));
+    }
+    private const string Frame = """
+        using System.Linq;
+        namespace Puck { [System.AttributeUsage(System.AttributeTargets.Method)] internal sealed class HotPathAttribute : System.Attribute { } }
+        """;
+
+    [Fact]
+    public void AMaterialisationOnEveryCallOfAMethodAMarkedMethodCallsOnEveryCallIsReported() {
+        var result = Analyze(source: Frame + """
+            public sealed class Subject {
+                private readonly System.Collections.Generic.Dictionary<int, string> m_units = new();
+                [Puck.HotPath]
+                public int Step(int[] values) {
+                    var total = values.Distinct().Count();
+                    foreach (var unit in Units()) { total += unit.Length; }
+                    return total + Counted();
+                }
+                private System.Collections.Generic.List<string> Units() => m_units.Values.Where(unit => unit.Length > 0).ToList();
+                private int Counted() => m_units.Keys.ToArray().Length + Ordered().Count();
+                private System.Collections.Generic.IEnumerable<int> Ordered() => m_units.Keys.OrderBy(key => key);
+            }
+            """);
+
+        Assert.Equal(
+            expected: ["Distinct", "OrderBy", "ToArray", "ToList"],
+            actual: result.WithId(id: "HOT003").Select(selector: static diagnostic => diagnostic.GetMessage().Split('\'')[1]).Order(comparer: StringComparer.Ordinal)
+        );
+    }
+    [Fact]
+    public void AMaterialisationAFrameMaySkipOrNoMarkReachesPasses() {
+        var result = Analyze(source: Frame + """
+            public sealed class Subject {
+                [Puck.HotPath]
+                public int Step(int[] values, bool changed) {
+                    var total = 0;
+                    if (changed) { total += Branched(values); }
+                    total += (changed ? Branched(values) : 0);
+                    total += values.Count(value => value > values.ToArray().Length);
+                    return total;
+                }
+                private int Branched(int[] values) => values.ToArray().Length;
+                public int Unmarked(int[] values) => values.ToArray().Length + values.Distinct().Count();
+                [Puck.HotPath]
+                public async System.Threading.Tasks.Task<int> Cold(int[] values) {
+                    await System.Threading.Tasks.Task.Yield();
+                    return values.ToArray().Length;
+                }
+            }
+            """);
+
+        Assert.Empty(collection: result.WithId(id: "HOT003"));
     }
     [Fact]
     public void AProjectThatDoesNotSetThePropertyIsNotHeld() {

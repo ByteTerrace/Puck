@@ -103,10 +103,10 @@ internal sealed class ProbeCommandModule(Func<WorldProbeHosts> probes) : IComman
             handler: StatusHandler
         );
         yield return CommandDefinition.WithWireArgs(
-            audience: CommandAudience.Anyone,
+            audience: CommandAudience.Local,
             bindability: CommandBindability.Unbindable,
             name: "probe.record",
-            description: $"Arms a live recording of one declared probe instance to a puck.probe.track.v1 document: {ProbeRecordForms.Spelling} — every fresh reading the instance publishes over the window is captured (serviced once per host frame, so this only progresses while the world is running windowed); the document writes once the window elapses and completion narrates on stderr with the sample count. The recorded document plugs into a track-input probe (probes[].track) in place of a live device — the hardware-free proof leg. The $<seat> suffix names one instance of a seat-relative probe (required — omitting it is ambiguous and refused, naming the live instances) or, for a single-instance probe, is optional. Errors on an unknown probe, an unresolved or ambiguous instance, a non-positive or non-numeric seconds, an already-armed recording, or an unwritable path.",
+            description: $"Arms a live recording of one declared probe instance to a puck.probe.track.v1 document written on the World's machine, so only a local principal (the console or a local seat) may run it: {ProbeRecordForms.Spelling} — every fresh reading the instance publishes over the window is captured (serviced once per host frame, so this only progresses while the world is running windowed); the document writes once the window elapses and completion narrates on stderr with the sample count. The recorded document plugs into a track-input probe (probes[].track) in place of a live device — the hardware-free proof leg. The $<seat> suffix names one instance of a seat-relative probe (required — omitting it is ambiguous and refused, naming the live instances) or, for a single-instance probe, is optional. Errors on an unknown probe, an unresolved or ambiguous instance, a non-positive or non-numeric seconds, an already-armed recording, or an unwritable path.",
             forms: ProbeRecordForms,
             handler: RecordHandler
         );

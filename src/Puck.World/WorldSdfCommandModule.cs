@@ -95,10 +95,10 @@ internal sealed class WorldSdfCommandModule(WorldSdfDocumentEmitter documents, W
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return CommandDefinition.WithWireArgs(audience: CommandAudience.Anyone, bindability: CommandBindability.Unbindable, name: "world.sdf.rig", description: $"Lists live creation registrations, or reads one placement/body rig including driver phase, weight and continuation: {WorldSdfRigForms.Spelling}.", forms: WorldSdfRigForms, handler: RigHandler);
         yield return CommandDefinition.WithWireArgs(
-            audience: CommandAudience.Anyone,
+            audience: CommandAudience.Local,
             bindability: CommandBindability.Unbindable,
             name: "world.sdf.dump",
-            description: $"Writes the live packed GPU program as little-endian uint32 words: {WorldSdfDumpForms.Spelling}. Replaces the destination file. Excludes reserved capacity and dynamic transforms. Diagnostic output follows the current SdfProgram layout, not a loadable or durable asset format. Requires an initialized renderer; does not mutate the world.",
+            description: $"Writes the live packed GPU program, on the World's machine and so only for a local principal (the console or a local seat), as little-endian uint32 words:{WorldSdfDumpForms.Spelling}. Replaces the destination file. Excludes reserved capacity and dynamic transforms. Diagnostic output follows the current SdfProgram layout, not a loadable or durable asset format. Requires an initialized renderer; does not mutate the world.",
             forms: WorldSdfDumpForms,
             handler: DumpHandler
         );

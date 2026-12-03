@@ -142,6 +142,8 @@
         <Compile Include="$(MSBuildThisFileDirectory)build/ReplacementAttributes.cs" Link="Properties/ReplacementAttributes.cs" />
         <!-- A raw weak table that is not a product of code, matched by name by CodeDerivedCacheAnalyzer (CACHE001). -->
         <Compile Include="$(MSBuildThisFileDirectory)build/SideTableAttribute.cs" Link="Properties/SideTableAttribute.cs" />
+        <!-- A method that runs every frame or tick, matched by name by HotPathAllocationAnalyzer (HOT003). -->
+        <Compile Include="$(MSBuildThisFileDirectory)build/HotPathAttribute.cs" Link="Properties/HotPathAttribute.cs" />
     </ItemGroup>
 
     <!-- Every project except the analyzer itself (which would otherwise be a build-order cycle: the analyzer
