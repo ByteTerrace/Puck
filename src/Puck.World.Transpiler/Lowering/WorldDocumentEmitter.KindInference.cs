@@ -22,7 +22,8 @@ public static partial class WorldDocumentEmitter {
             kinds: [
                 .. written.Select(selector: static cell => ValueKind(scope: cell.Scope, value: cell.Cell.Value)),
                 .. initial.Select(selector: static cell => JsonValueKind(value: cell.Value)),
-                // A loop over an empty list writes no cell, so a `toFixed` cell in the body counts as written.
+                // A loop over an empty list writes no cell, so a cell its body spells Fixed (a fraction or a
+                // `toFixed` call) counts as written.
                 .. (table.Cells.Any(predicate: SpellsFixedCell) ? ["Fixed"] : Array.Empty<string?>()),
             ],
             modifiers: table.Modifiers,
@@ -30,7 +31,7 @@ public static partial class WorldDocumentEmitter {
         );
     }
     private static bool SpellsFixedCell(SyntaxNode node) => node switch {
-        StateCellEntryNode cell => cell.Value is CallExpressionNode { Name: "toFixed" },
+        StateCellEntryNode cell => cell.Value is CallExpressionNode { Name: "toFixed" } or LiteralExpressionNode { RawText: not null, Value: double },
         _ => node.Children().Any(predicate: SpellsFixedCell),
     };
     private static string InferSlotKind(StateSlotDeclarationNode slot, DocumentScope scope) => InferRowKind(

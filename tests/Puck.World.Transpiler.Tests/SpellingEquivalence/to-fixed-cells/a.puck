@@ -1,14 +1,21 @@
-// A 'toFixed(...)' cell makes its row Fixed whatever it evaluates to, as a list row's 'kind: "Fixed"' does.
+// A 'toFixed(...)' cell makes its row Fixed whatever it evaluates to, as a list row's 'kind: "Fixed"' does, and a
+// fraction cell does so in a loop over an empty list, which writes no cell.
 schema: "puck.world.definition.v1"
 documentId: "pair"
 
 let points = [{ x: 2 }, { x: -3 }]
+let none = []
 
 state {
   world {
     table pointX capacity(2) {
       for (point, i) in points {
         [i] = toFixed(point.x)
+      }
+    }
+    table rates capacity(1) {
+      for name in none {
+        [name] = 1.0
       }
     }
     slot reach = toFixed(4)

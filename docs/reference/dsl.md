@@ -190,7 +190,8 @@ The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) descr
 
 For world state, the row kind is inferred from authored values and bindings, `space(...)`, and fractional bounds or
 advances. A cell computed from data that may hold whole numbers alone (a template's caller's positions) is written
-`toFixed(...)`, which makes the row `Fixed` whatever the value is. A declaration does not spell `: Int` or another
+`toFixed(...)`, which makes the row `Fixed` whatever the value is. A fraction or `toFixed(...)` cell in a loop over
+an empty list still decides the row, which then holds no cell. A declaration does not spell `: Int` or another
 kind; such an annotation is refused with PUCK107. The
 word after `:` names an enum instead: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document with a `basis` reads the enums its
