@@ -1,4 +1,5 @@
 using System.Text;
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.Scripting;
 using Puck.World.Protocol;
@@ -77,7 +78,7 @@ public sealed partial class WorldAddonRuntime {
                 span[i] = (char.IsControl(c: source[i]) ? ' ' : source[i]);
             }
         });
-        Console.Error.WriteLine(value: $"[addon.log] {addon.Instance.Name}: {text}");
+        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[addon.log] {addon.Instance.Name}: {text}");
         QueueAnswer(addon, query.Ordinal, AddonVerdict.Applied);
     }
     private void ResolveStateRead(MountedAddon addon, in AddonQuerySubmission query) {

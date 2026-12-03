@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using System.Numerics;
 using Puck.Abstractions.Gpu;
@@ -651,7 +652,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             m_parkedRecently.Enqueue(item: (now, parked));
             // A park hands the residency's tables to the device's retirement: named on stderr, so a frame that pays for the
             // release can be read against it.
-            Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
                 handler: $"[sdf.residency] park residency={candidate.Name} why={(pressed ? "pressed" : (candidate.SightLetGo ? "let-go" : "idle"))} unobserved={longest:0.0}s device-bytes={parked}"));
         }
     }

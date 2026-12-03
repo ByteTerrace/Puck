@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Commands;
 using Puck.Scripting;
 using Puck.World.Protocol;
@@ -130,7 +131,7 @@ public sealed partial class WorldAddonRuntime : IWorldAddonHost {
         }
 
         addon.DiscrepancyReported = true;
-        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} — {detail}]");
+        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} — {detail}]");
     }
     private static void ReportStaleHandle(MountedAddon addon) {
         if (addon.StaleHandleReported) {
@@ -138,7 +139,7 @@ public sealed partial class WorldAddonRuntime : IWorldAddonHost {
         }
 
         addon.StaleHandleReported = true;
-        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} drove through a handle that no longer designates a body — refused with the stale-handle verdict; the grant it was minted from was revoked or re-sorted, so re-ask for one]");
+        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} drove through a handle that no longer designates a body — refused with the stale-handle verdict; the grant it was minted from was revoked or re-sorted, so re-ask for one]");
     }
     private static void ReportUnrequestedAct(MountedAddon addon, GrantSubject subject, string via) {
         if (addon.UnrequestedActReported) {
@@ -146,7 +147,7 @@ public sealed partial class WorldAddonRuntime : IWorldAddonHost {
         }
 
         addon.UnrequestedActReported = true;
-        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} {via} through a handle over {subject.Describe()}, which its manifest never requested — refused as attenuated-to-empty; a fabricated or guessed handle materializes nothing beyond requested ∧ granted]");
+        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} {via} through a handle over {subject.Describe()}, which its manifest never requested — refused as attenuated-to-empty; a fabricated or guessed handle materializes nothing beyond requested ∧ granted]");
     }
     // The wire carries a handle in two u16 lanes while the table counts in int. A value past either lane cannot be
     // expressed and must never be truncated into one that can: the wrapped pair would be a LIVE handle naming something

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -48,7 +49,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
             or VkResult.SuboptimalKhr);
     }
     private static bool NeedsVulkanReset(VkResult result, VulkanDeviceCommands device) {
-        if (result == VkResult.ErrorDeviceLost) { Console.Error.WriteLine(value: device.Fault.ReadAfterDeviceLoss()); }
+        if (result == VkResult.ErrorDeviceLost) { EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: device.Fault.ReadAfterDeviceLoss()); }
         return (result is VkResult.ErrorDeviceLost
             or VkResult.ErrorSurfaceLostKhr);
     }
@@ -65,7 +66,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
 
         m_presentWaitSupported = false;
 
-        Console.Error.WriteLine(value: $"[present-timing] vkWaitForPresentKHR returned {result}; disabling closed-loop present timing for this session (open-loop pacing).");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] vkWaitForPresentKHR returned {result}; disabling closed-loop present timing for this session (open-loop pacing).");
     }
     // Polls whether the present TWO frames back has displayed, timestamps it if so, then advances the ids. Two back, not
     // one, mirrors the presentation frame ring: with two presents in flight the prior present displays only after the
@@ -315,7 +316,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
 
         if (waitResult == VkResult.Success) {
             if (fellBack) {
-                Console.Error.WriteLine(value: "[present-timing] a present displayed again; the swapchain paces the pump.");
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: "[present-timing] a present displayed again; the swapchain paces the pump.");
             }
 
             m_presentWaitMisses = 0;
@@ -324,7 +325,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         }
 
         if (!fellBack && (waitResult == VkResult.Timeout) && (PresentWaitMissLimit == ++m_presentWaitMisses)) {
-            Console.Error.WriteLine(value: $"[present-timing] {PresentWaitMissLimit} presents in a row did not display within {PresentWaitTimeoutNanoseconds / 1_000_000UL} ms; the pacer paces the pump until one does.");
+            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] {PresentWaitMissLimit} presents in a row did not display within {PresentWaitTimeoutNanoseconds / 1_000_000UL} ms; the pacer paces the pump until one does.");
         }
 
         DisableOnHardError(device: logicalDevice.Commands, result: waitResult);

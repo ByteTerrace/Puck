@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 
+using Puck.Abstractions;
+
 namespace Puck.Platform.Windows;
 
 /// <summary>
@@ -64,7 +66,7 @@ public sealed class Win32MediaFoundationCameraService : ICameraCaptureService {
 
             return true;
         } catch (Exception exception) {
-            Console.Error.WriteLine(value: $"[camera] CPU-tier open failed: {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] CPU-tier open failed: {exception.Message}");
 
             return false;
         }
@@ -109,7 +111,7 @@ public sealed class Win32MediaFoundationCameraService : ICameraCaptureService {
 
             return true;
         } catch (Exception exception) {
-            Console.Error.WriteLine(value: $"[camera] GPU-tier open failed: {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] GPU-tier open failed: {exception.Message}");
 
             return false;
         }

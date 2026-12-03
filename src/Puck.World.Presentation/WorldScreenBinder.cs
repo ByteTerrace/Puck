@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
@@ -437,7 +438,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         );
 
         if (outcome.Ok || source is not WorldScreenSource.Session || slot.RefusedSession is null) {
-            Console.Error.WriteLine(value: $"[world.screen: {outcome.Message}]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: {outcome.Message}]");
         }
     }
     // A probe source's feed exists from here on, as a declared probe's does from boot.
@@ -614,7 +615,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
             }
 
             _ = m_live.Remove(key: index);
-            Console.Error.WriteLine(value: $"[world.screen: {index} removed — slot disposed]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: {index} removed — slot disposed]");
         }
 
         if (removedViewCameras is not null) {
@@ -627,7 +628,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
                 value: out var slot
             ) is false) {
                 if (!m_bootScreenIndices.Contains(item: screen.Index)) {
-                    Console.Error.WriteLine(value: $"[world.screen: {screen.Index} added — its source applies at next boot (the render node binds the screens declared at boot)]");
+                    EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: {screen.Index} added — its source applies at next boot (the render node binds the screens declared at boot)]");
 
                     continue;
                 }

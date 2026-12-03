@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using Puck.Abstractions;
 using Puck.Abstractions.Machines;
 using Puck.Abstractions.Waiting;
 using Puck.World.Machines;
@@ -801,7 +802,7 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
         m_disposed = true;
         if (m_stepWidth != 0) {
-            Console.Error.WriteLine(value: "[machines: leaving the pending tick’s machines and links owned by their workers]");
+            EngineDiagnostics.For(source: "Puck.World.Machines")?.WriteLine(value: "[machines: leaving the pending tick’s machines and links owned by their workers]");
             return;
         }
 

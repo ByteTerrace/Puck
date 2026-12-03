@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Confinement;
 using System.Globalization;
 using System.Numerics;
@@ -315,7 +316,7 @@ public sealed class WorldCaptureScheduler {
                 if (result.Succeeded) {
                     var settled = (result.MeasurementStamp ?? MeasurementState.Unknown);
 
-                    Console.Error.WriteLine(value: string.Create(
+                    EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: string.Create(
                         provider: CultureInfo.InvariantCulture,
                         handler: $"[still] {result.Path} {stamp} shown={TickText(tick: result.Tick)} {settled}{((result.Tick == tick) ? string.Empty : " (the frame shows another tick)")}"
                     ));
@@ -447,7 +448,7 @@ public sealed class WorldCaptureScheduler {
         );
     private void Arm(WorldCaptureRow row, ulong tick) {
         if (string.IsNullOrEmpty(value: m_directory)) {
-            Console.Error.WriteLine(value: $"[captures] {row.Station} tick {tick}: captures.directory did not resolve — skipping.");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {row.Station} tick {tick}: captures.directory did not resolve — skipping.");
 
             return;
         }
@@ -460,7 +461,7 @@ public sealed class WorldCaptureScheduler {
         var (cameraInside, narration) = ProbeCameraInside();
 
         if (narration is { Length: > 0 }) {
-            Console.Error.WriteLine(value: $"[captures] {row.Station} tick {tick}: {narration}");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {row.Station} tick {tick}: {narration}");
         }
 
         if (cameraInside) {
@@ -500,7 +501,7 @@ public sealed class WorldCaptureScheduler {
         }
 
         if (target is null) {
-            Console.Error.WriteLine(value: $"[captures] {row.Station} tick {tick}: no renderer is composed — captures need host.presentation offscreen or windowed.");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {row.Station} tick {tick}: no renderer is composed — captures need host.presentation offscreen or windowed.");
 
             return;
         }
@@ -508,7 +509,7 @@ public sealed class WorldCaptureScheduler {
         try {
             Directory.CreateDirectory(path: m_directory);
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or NotSupportedException)) {
-            Console.Error.WriteLine(value: $"[captures] {row.Station} tick {tick}: could not create {m_directory} ({exception.Message}).");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {row.Station} tick {tick}: could not create {m_directory} ({exception.Message}).");
 
             return;
         }
@@ -957,7 +958,7 @@ public sealed class WorldCaptureScheduler {
             );
         }
 
-        Console.Error.WriteLine(value: $"[captures] {pending.Station} tick {pending.Tick}: verdict {verdict.Detail}.");
+        EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {pending.Station} tick {pending.Tick}: verdict {verdict.Detail}.");
 
         return verdict;
     }
@@ -968,7 +969,7 @@ public sealed class WorldCaptureScheduler {
     private void Refuse(CellName station, ulong tick, ulong stateHash, WorldCaptureRefusal refusal, string detail) {
         var kind = JsonNamingPolicy.CamelCase.ConvertName(name: refusal.ToString());
 
-        Console.Error.WriteLine(value: $"[captures] {station} tick {tick}: REFUSED {kind} — {detail}.");
+        EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] {station} tick {tick}: REFUSED {kind} — {detail}.");
         Record(entry: new WorldCaptureManifestEntry(
             Census: null,
             Detail: detail,
@@ -998,7 +999,7 @@ public sealed class WorldCaptureScheduler {
     }
     private static void TryDelete(string path) {
         if (!FileRemoval.TryDelete(failure: out var failure, path: path)) {
-            Console.Error.WriteLine(value: $"[captures] could not remove {path} ({failure.Message}).");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] could not remove {path} ({failure.Message}).");
         }
     }
     private void WriteManifest() {
@@ -1023,7 +1024,7 @@ public sealed class WorldCaptureScheduler {
                 path: path
             );
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[captures] could not write {path} ({exception.Message}).");
+            EngineDiagnostics.For(source: "Puck.World.Console")?.WriteLine(value: $"[captures] could not write {path} ({exception.Message}).");
         }
     }
     // Refuses an unserved capture as Unserved and withdraws its request from the render chain, which then drops it, so

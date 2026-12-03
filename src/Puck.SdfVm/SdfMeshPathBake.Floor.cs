@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 
+using Puck.Abstractions;
+
 namespace Puck.SdfVm;
 
 // The floor: each group's mesh at its floor tier (SdfMeshTier.Floor), which a group arriving with nothing to draw
@@ -224,7 +226,7 @@ public sealed partial class SdfMeshPathBake {
             } catch (Exception exception) {
                 // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.
                 next.Verdict.State = TraceVerdict.Unjudged;
-                Console.Error.WriteLine(value: $"[sdf.mesh-bake] trace judge failed: {exception}");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] trace judge failed: {exception}");
             } finally {
                 next.Floor.Release();
                 next.Finer.Release();

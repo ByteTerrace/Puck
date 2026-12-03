@@ -49,6 +49,25 @@ capability authentication.
   compilation was running. The caller supplies presentation timestamps; a
   source watch never changes simulation state directly.
 
+## Engine diagnostics
+
+Engine libraries report through `EngineDiagnostics` in `Puck.Abstractions`.
+The Vulkan and Direct3D 12 backends already reference that contract assembly.
+The process sink receives the source library and the message separately, so a
+host can route or filter messages by source. By default it writes the existing
+text to the current standard error stream, where `HostLog.CaptureConsole` can
+still collect it.
+
+Use `EngineDiagnostics.For(source)?.WriteLine(...)` to report. A disabled
+destination is null, so conditional access skips message construction and
+formatting. Update counters and other state before reporting. Hosts can set
+the process sink before starting worker threads. Tests can use
+`EngineDiagnostics.Capture` for a logical flow and the work it starts with its
+execution context. A sink can receive calls from several threads. An explicit
+per-instance writer still takes precedence for driver validation and other
+streams whose callers supply a writer. Console commands continue to send their
+answers to the console.
+
 ## The host boundary
 
 The fixed-step simulation is authoritative. Rendering, capture, and GPU

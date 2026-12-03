@@ -58,8 +58,7 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
     /// <param name="applicationName">The application name the instance is created with.</param>
     /// <param name="validation">The validation the instance runs under.</param>
     /// <param name="provider">The service provider, which the device owns from this call on, even when it throws.</param>
-    /// <param name="debugOutput">The writer the instance's debug messages go to, or <see langword="null"/> for standard
-    /// error.</param>
+    /// <param name="debugOutput">The writer the instance's debug messages go to, or <see langword="null"/> for the engine diagnostic sink.</param>
     /// <returns>The device, owned by the caller.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="provider"/> is <see langword="null"/>.</exception>
     /// <exception cref="GpuDeviceUnavailableException">The host has no Vulkan loader or driver, no device with a graphics
@@ -73,7 +72,7 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
         try {
             instance = provider.GetRequiredService<IVulkanInstanceFactory>().Create(
                 applicationName: applicationName,
-                debugOutput: (debugOutput ?? Console.Error),
+                debugOutput: debugOutput,
                 displayKind: NativeDisplayKind.Headless,
                 validation: validation
             );

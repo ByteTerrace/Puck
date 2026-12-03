@@ -125,9 +125,10 @@ public static class MotionRouteRun {
                 var mark = process.LineCount;
                 var ready = Run("world.wait bakes 600", "world.wait ready 600");
                 // stdout and stderr have independent pumps. Wait for each readiness narration itself rather than
-                // assuming that reading the stdout barrier has already drained the other pipe.
-                var baked = process.WaitFor(mark, row => row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:"), (deadline - timer.Elapsed));
-                var rendered = process.WaitFor(mark, row => row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[engine:"), (deadline - timer.Elapsed));
+                // assuming that reading the stdout barrier has already drained the other pipe. The World also prints these
+                // lines on its own; only the waits' answers carry WorldReadinessLines.ReleasedBy.
+                var baked = process.WaitFor(mark, row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(value: Puck.World.WorldReadinessLines.ReleasedBy, comparisonType: StringComparison.Ordinal)), (deadline - timer.Elapsed));
+                var rendered = process.WaitFor(mark, row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[engine:") && row.Text.Contains(value: Puck.World.WorldReadinessLines.ReleasedBy, comparisonType: StringComparison.Ordinal)), (deadline - timer.Elapsed));
 
                 if ((ready.Tick != 0) || (baked is null) || (rendered is null) ||
                     !baked.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes: settled") ||

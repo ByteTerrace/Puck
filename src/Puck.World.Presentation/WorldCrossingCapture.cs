@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.World.Client;
@@ -119,7 +120,7 @@ public sealed class WorldCrossingCapture(WorldContinuum continuum, WorldSeatAuth
 
                 render.RequestCapture(request: armed.Request);
                 m_presenting = armed with { Route = continuum.Route(slot: armed.Slot) };
-                Console.Error.WriteLine(value: $"[capture] crossing: seat {(armed.Slot + 1)} presents its new route on this frame -> {armed.Request.Path}");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[capture] crossing: seat {(armed.Slot + 1)} presents its new route on this frame -> {armed.Request.Path}");
             } catch (InvalidOperationException error) {
                 _ = armed.Request.TryFail(error: error);
             }

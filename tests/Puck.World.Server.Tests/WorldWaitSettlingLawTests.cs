@@ -171,7 +171,7 @@ public sealed class WorldWaitSettlingLawTests {
 
         Assert.Equal(
             actual: console.Answered,
-            expected: [("world.wait ready 600", false, "[engine: ready at tick 0]")]
+            expected: [("world.wait ready 600", false, "[engine: ready at tick 0, world.wait released]")]
         );
 
         // Not ready when the answer is due: the hold ends with a refusal naming why, and the session is free.

@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Testing;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -15,6 +17,19 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
     [ThreadStatic] private static List<string>? Calls;
     [ThreadStatic] private static int Failure;
 
+    [Fact]
+    public void ATimedOutFenceReportsDeviceLossThroughTheSink() {
+        var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
+        using var scope = EngineDiagnostics.Capture(sink: diagnostics);
+        var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
+        var sync = new SynchronizationApi { TimedOut = true };
+
+        Assert.Equal(expected: VkResult.ErrorDeviceLost, actual: VulkanFenceWait.Wait(api: sync, device: device, fenceHandle: 23));
+        var (source, line) = Assert.Single(collection: diagnostics.Entries);
+        Assert.Equal(expected: "Puck.Vulkan", actual: source);
+        Assert.Contains(expectedSubstring: "reporting the device lost (hung)", actualString: line);
+    }
+
     [InlineData(true, 0)]
     [InlineData(false, 0)]
     [InlineData(true, 1)]
@@ -23,6 +38,8 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
     [InlineData(true, 4)]
     [Theory]
     public void LostSubmissionRetainsDriverDetailsWithoutQueryingHealthyWork(bool wait, int failure) {
+        var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
+        using var capture = EngineDiagnostics.Capture(sink: diagnostics);
         Assert.Equal(actual: sizeof(VkDeviceFaultCountsExt), expected: 32);
         Assert.Equal(actual: sizeof(VkDeviceFaultAddressInfoExt), expected: 24);
         Assert.Equal(actual: sizeof(VkDeviceFaultVendorInfoExt), expected: 272);
@@ -68,6 +85,7 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
 
         Assert.Contains(device.Fault.ReadAfterDeviceLoss(), repeated.Message);
         Assert.Equal(actual: Calls, expected: calls);
+        Assert.Contains(collection: diagnostics.Entries, filter: entry => (entry.Line == error.Message));
     }
 
     private static VulkanProcResolver Procedures() => new(getDeviceProcAddr: &Resolve, getInstanceProcAddr: &Resolve);
@@ -117,6 +135,7 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
     }
     private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
         public bool Lost;
+        public bool TimedOut;
 
         public VkResult CreateFence(VulkanFrameSynchronizationCreateRequest request, out nint fenceHandle) { fenceHandle = 23; return VkResult.Success; }
         public VkResult CreateSemaphore(VulkanFrameSynchronizationCreateRequest request, out nint semaphoreHandle) => throw new NotSupportedException();
@@ -124,6 +143,7 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
         public void DestroySemaphore(VulkanDeviceCommands device, nint semaphoreHandle) => throw new NotSupportedException();
         public VkResult GetFenceStatus(VulkanDeviceCommands device, nint fenceHandle) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
         public VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
+        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) =>
+            (TimedOut ? VkResult.Timeout : Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
     }
 }

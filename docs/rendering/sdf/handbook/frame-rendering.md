@@ -1670,7 +1670,12 @@ loading=…`, `done residency=… loaded=…`). The start line names its cause
 (`program`, a new program; `resample`, a moved sampled field's readers; `promote`,
 a reader's waiting successor) and the first groups it began (`begun=[selector/
 slotN or unionN/bake or load, …]`), so a group that bakes again and again names
-itself.
+itself. Work that joins a bake still running prints no second start line: when it
+begins groups as bakes, the bake prints `[sdf.mesh-bake] grow residency-id=…
+groups=… baking=… added=… cause=…` with the bake's whole count of groups begun as
+bakes so far, and the bake's one done line covers the joined work too. The CLI
+that launched the World reserves a ready World's open bakes from these lines
+([host admission](../../../reference/cli.md#puck-leaseshared-machine-work)).
 It counts a batch as work when the background work takes it. A batch remembers
 the bake that took it and holds its slot until its samples are copied off, so no
 view's coming or going strands it. A batch handed back unanswered returns its

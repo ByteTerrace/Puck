@@ -23,12 +23,12 @@ public sealed class VulkanDebugOutput : IDisposable {
     /// <summary>Gets the <c>pUserData</c> a messenger carries to name this writer; zero once released.</summary>
     public nint UserData => (m_handle.IsAllocated ? GCHandle.ToIntPtr(value: m_handle) : 0);
 
-    /// <summary>Returns the writer a messenger's <c>pUserData</c> names, or the process's standard error for zero.</summary>
+    /// <summary>Returns the writer a messenger's <c>pUserData</c> names.</summary>
     /// <param name="userData">The callback's <c>pUserData</c>.</param>
-    /// <returns>The writer.</returns>
-    public static TextWriter Writer(nint userData) => (((0 != userData) && (GCHandle.FromIntPtr(value: userData).Target is TextWriter writer))
+    /// <returns>The writer, or <see langword="null"/> for zero.</returns>
+    public static TextWriter? Writer(nint userData) => (((0 != userData) && (GCHandle.FromIntPtr(value: userData).Target is TextWriter writer))
         ? writer
-        : Console.Error);
+        : null);
     /// <summary>Releases the handle. Safe to call more than once.</summary>
     public void Dispose() {
         if (m_handle.IsAllocated) {
