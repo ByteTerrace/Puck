@@ -208,9 +208,8 @@ public enum WorldReconnectResume : byte {
 
     /// <summary>A fresh body: the parked one is removed, and the reconnect is admitted as a new arrival (a local seat at
     /// its spawn, a network player in the body <c>bodies.arrivals.bodies</c> gives it and wherever <c>bodies.arrivals</c>
-    /// places it). A
-    /// traveller handed over by another authority has no arrival here, since its credential names the parked body, so
-    /// it resumes as <see cref="Body"/> does.</summary>
+    /// places it). A traveller handed over by another authority that resumes by its credential has no arrival here,
+    /// since the credential names the parked body, so it resumes as <see cref="Body"/> does.</summary>
     Fresh = 2,
 }
 /// <summary>What a park does when its grace runs out with no reconnect.</summary>

@@ -990,7 +990,7 @@ public sealed partial class WorldPopulation {
 
             if (index < LocalSeatCount) {
                 arrival = m_seatSpawns[index];
-            } else if (!TryChooseArrival(arrival: out arrival, index: index, refusal: out _, transferred: false)) {
+            } else if (!TryChooseArrival(arrival: out arrival, index: index, refusal: out _, placed: false)) {
                 expiry = WorldReconnectExpiry.Remove;
                 arrival = default;
             }
@@ -1676,8 +1676,10 @@ public sealed partial class WorldPopulation {
     /// resume).</summary>
     public WorldReconnectResume ReconnectResume => m_reconnect.Resume;
     /// <summary>Finds the parked network player a reconnecting connection's verified identity names: the first parked
-    /// peer, never a traveller handed over by another authority (its credential resumes it,
-    /// <see cref="TryUnparkTransferredPeer"/>), whose admission trust, domain and subject all match.</summary>
+    /// peer whose admission trust, domain and subject all match. A traveller handed over by another authority matches
+    /// only when it carries a player's own identity: one admitted by the arrival door holds the source authority as its
+    /// domain and no subject, which names an authority, not a player, so only its credential resumes it
+    /// (<see cref="TryUnparkTransferredPeer"/>).</summary>
     /// <param name="identityDomain">The verified admission domain; empty never matches (see
     /// <see cref="TryResumeParkedPeer"/>).</param>
     /// <param name="identitySubject">The verified admission subject.</param>
@@ -1691,7 +1693,7 @@ public sealed partial class WorldPopulation {
 
                 if (
                     IsParked(index: index) &&
-                    !entry.IsAuthorityTransferred &&
+                    !(entry.IsAuthorityTransferred && (entry.IdentitySubject.Length == 0)) &&
                     (entry.AdmissionTrust == admissionTrust) &&
                     string.Equals(a: entry.IdentityDomain, b: identityDomain, comparisonType: StringComparison.Ordinal) &&
                     string.Equals(a: entry.IdentitySubject, b: identitySubject, comparisonType: StringComparison.Ordinal)

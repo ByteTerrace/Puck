@@ -58,7 +58,7 @@ public readonly partial record struct EntryAdmissionSection(
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
     [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
     [WireSent] bool ParkStands,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldAdmissionGrant> ParkedGrants,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> ParkedGrants,
     [WireSent] WorldDisclosureTier AdmissionTier = WorldDisclosureTier.Frames
 ) : IContinuationSection<EntryAdmissionSection> {
     /// <inheritdoc/>

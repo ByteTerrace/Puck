@@ -141,8 +141,8 @@ connected stays revoked when it resumes: `ApplyPeerDisconnected` records the
 installed templates its released rows no longer hold into
 `AdmissionRevokedKeys` (the inference `RemintPeerAdmissionGrants` makes at a
 rebuild), and `ResumeTemplates` leaves them out. A traveller handed over by
-another authority resumes by its credential (`TryUnparkTransferredPeer`), so
-`Fresh` resumes it as `Body` does.
+another authority that resumes by its credential (`TryUnparkTransferredPeer`)
+resumes as `Body` does under `Fresh`.
 
 Replay: a `Body` or `Grants` resume rides the ordinary `PeerAdmitted` event,
 whose minted rows are what the live resume computed. A `Fresh` reconnect
@@ -210,7 +210,9 @@ SAME retained body and generation in place
 `PeerAdmitted` event carrying the fresh connection's minted admission
 templates — which is also what unparks and re-mints a replayed resume
 (`ApplyPeerAdmitted`'s generation-guarded unpark). A traveller handed over by
-another authority is never matched this way; its credential resumes it. An unverified or
+another authority is matched this way only when it carries a player's own
+identity; one the arrival door admitted holds the source authority and no
+subject, so only its credential resumes it. An unverified or
 non-matching reconnect claims a fresh slot via `TryAdmitRemotePeer`'s
 `FirstFreeVisitorBody`, which SKIPS a still-parked slot (its `Active` stays true)
 without ever reusing it.
