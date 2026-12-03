@@ -1809,13 +1809,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return m_points.Memory;
     }
-    // Each measured cell reaches its finest request on a power-of-two subdivision of the virtual grid.
     // The order Plan serves regions in: gap regions first, then by fewest cells, then by index.
     private readonly record struct RegionOrder(bool[] Gaps, List<int>[] Cells) : IComparer<int> {
         public int Compare(int a, int b) => ((Gaps[a] != Gaps[b])
             ? Gaps[b].CompareTo(value: Gaps[a])
             : ((Cells[a].Count != Cells[b].Count) ? Cells[a].Count.CompareTo(value: Cells[b].Count) : a.CompareTo(value: b)));
     }
+    // Each measured cell reaches its finest request on a power-of-two subdivision of the virtual grid.
     private static int SplitOf(int cell, int refinement, int ordinary, int thinFinest, OwnedBuffer<bool> thinSplit, OwnedBuffer<bool> essential, OwnedBuffer<int> wanted) {
         var need = Math.Max(wanted[cell], thinSplit[cell] ? thinFinest : essential[cell] ? ordinary : 0);
         var reach = Math.Min(need, refinement);
@@ -2225,12 +2225,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
     }
+    // The first and last of `count` closed spans `span` wide, laid end to end from zero, that hold place `at`, given
+    // at / span as `quotient`.
+    private static (int Low, int High) SpansHolding(int at, int quotient, int span, int count) =>
+        (Math.Max(val1: 0, val2: (((quotient * span) == at) ? (quotient - 1) : quotient)), Math.Min(val1: quotient, val2: (count - 1)));
     // The first and last coarse cell along one axis whose closed span holds a fine coordinate.
-    private (int Low, int High) HoldersAlong(int at, int cells) {
-        var cell = (int)m_byFactor.Divide(value: (uint)at);
-
-        return (Math.Max(val1: 0, val2: (((cell * m_factor) == at) ? (cell - 1) : cell)), Math.Min(val1: cell, val2: (cells - 1)));
-    }
+    private (int Low, int High) HoldersAlong(int at, int cells) =>
+        SpansHolding(at: at, count: cells, quotient: ((int)m_byFactor.Divide(value: (uint)at)), span: m_factor);
 
     // The most sign blocks a refined cell splits into along each axis, so one word holds a bit for each of its blocks.
     private const int MostSignBlocks = 4;
@@ -2262,9 +2263,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // split into `side` blocks.
     private (int Low, int High) SignBlocksAlong(int at, int side) {
         var size = (m_factor / side);
-        var block = (at / size);
 
-        return ((((at > 0) && ((block * size) == at)) ? (block - 1) : block), Math.Min(val1: block, val2: (side - 1)));
+        return SpansHolding(at: at, count: side, quotient: (at / size), span: size);
     }
 
     // The sign blocks along each axis of refined cell `cell`: the most, up to MostSignBlocks, whose side divides m_factor
