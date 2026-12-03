@@ -470,9 +470,15 @@ recorded no input for. What the destination writes rides the projection and
 reaches the owned identity only through home's adoption when the traveller comes
 back, so a destination's rules read a traveller's crossing pools, never its home
 pools. A re-drive of a recorded home adoption or seat switch binds through one
-door (`WorldTransferEscrow.TryBindReplayed`): over a replay's account copy the
-copy's own identity, which every seat under the id shares as live; over a live
-account one detached identity per id.
+door (`WorldTransferEscrow.TryBindReplayed`), and the identity it binds projects
+exactly what the tape recorded (`WorldIdentity.TryCarryExactly`), or the door
+refuses: a saved tape is verified over a copy taken when it is verified, which
+holds what the account gained after the recording, and none of that may reach
+the re-drive. Which object it binds decides only who shares it: over a replay's
+account copy the copy's own identity, which every seat under the id shares as
+live; over a live account one detached identity per id. Where the account's
+identity differed from the tape before the binding, the door narrates the
+drift (`WorldReplaySnapshot.ReportAdoptionDrift`).
 
 None of a world's other rows travel, so unselected state stays private to the
 world that owns it. A world's image never holds an owned identity: the account
