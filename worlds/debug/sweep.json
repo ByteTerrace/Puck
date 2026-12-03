@@ -1,0 +1,255 @@
+{
+  "note": "The fresh debug world's sweep (puck sweep): drives gallery exhibit and lift tools on the fresh worlds/debug/debug.puck, reads headless and rendered signals, and takes a gallery capture tour.",
+  "scenarios": [
+    "worlds/gallery/*-tests.puck",
+    "worlds/debug/labs/*-tests.puck"
+  ],
+  "tools": [
+    {
+      "name": "exhibit-select",
+      "note": "Selects the glass exhibit on the primitives display and confirms its selection cell updates.",
+      "lines": [
+        "gallery.show shape-glass"
+      ],
+      "until": {
+        "line": "world.state galleryInspect",
+        "metric": "mode",
+        "in": ["0"]
+      },
+      "everyTicks": 15,
+      "maxTicks": 60
+    },
+    {
+      "name": "north-lift-level-2",
+      "note": "Calls the north lift from level 0 to level 2 and waits until it arrives.",
+      "lines": [
+        "world.state.cell.set liftCall 0 2"
+      ],
+      "until": {
+        "line": "world.state liftLevel",
+        "metric": "0",
+        "in": ["2"]
+      },
+      "everyTicks": 30,
+      "maxTicks": 300
+    }
+  ],
+  "signals": [
+    {
+      "name": "rule-failures",
+      "line": "world.rule.failures",
+      "parse": "text",
+      "recheck": true,
+      "amber": ["text != [world.rule.failures: none]"],
+      "compare": { "text": "exact" }
+    },
+    {
+      "name": "exposure",
+      "line": "world.state galleryExposure",
+      "parse": "cells",
+      "recheck": true,
+      "red": ["hold > 0"],
+      "compare": { "hold": "exact" }
+    },
+    {
+      "name": "counters-physics",
+      "line": "world.counters physics",
+      "parse": "counters",
+      "compare": { "*": "relative:0.5" }
+    },
+    {
+      "name": "colliders",
+      "line": "world.debug-view report colliders --json",
+      "parse": "report",
+      "timeoutSeconds": 120,
+      "pending": "coverage.pending > 0",
+      "maxAsks": 8,
+      "red": ["findings.red > 0"],
+      "amber": ["coverage.complete == false", "findings.unknown > 0"],
+      "compare": { "findings.*": "exact", "comparisons.*": "exact", "coverage.tested": "exact" }
+    },
+    {
+      "name": "contacts",
+      "line": "world.debug-view report contacts --json",
+      "parse": "report",
+      "timeoutSeconds": 120,
+      "red": ["findings.red > 0"],
+      "amber": ["coverage.complete == false", "findings.unknown > 0"],
+      "compare": { "findings.*": "exact", "coverage.tested": "exact" }
+    },
+    {
+      "name": "budget",
+      "line": "world.budget",
+      "parse": "text",
+      "metrics": {
+        "placements": "placements (\\d+) static",
+        "state.rows": "state (\\d+) row",
+        "rules": "rules (\\d+),",
+        "rules.worst": "worst (\\d+) evaluation",
+        "rules.work": "(\\d+)/\\d+ work unit",
+        "rules.workCeiling": "\\d+/(\\d+) work unit"
+      },
+      "red": ["rules.work > rules.workCeiling"],
+      "compare": { "placements": "exact", "state.rows": "exact", "rules": "exact", "rules.worst": "relative:0.25", "rules.work": "relative:0.25" }
+    },
+    {
+      "name": "counters-state",
+      "line": "world.counters state",
+      "parse": "counters",
+      "compare": { "*": "relative:0.5" }
+    },
+    {
+      "name": "counters-boot",
+      "line": "world.counters world.boot",
+      "parse": "counters",
+      "compare": { "world.boot.loads": "exact", "world.boot.parses": "exact", "world.boot.validations": "exact", "world.boot.rule-compilations": "exact", "world.boot.neighbour-resolves": "exact", "world.boot.shape-builds": "exact", "world.boot.asset-loads": "none" }
+    },
+    {
+      "name": "frames",
+      "line": "host.frames 300",
+      "parse": "frames",
+      "leg": "headless",
+      "compare": { "simulate.p50": "none" }
+    },
+    {
+      "name": "memory",
+      "line": "host.memory collect",
+      "parse": "pairs",
+      "compare": { "ws": "relative:0.25", "private": "relative:0.25", "heap": "relative:0.25" }
+    },
+    {
+      "name": "bakes",
+      "line": "world.wait bakes 110",
+      "parse": "text",
+      "leg": "windowed",
+      "timeoutSeconds": 115,
+      "red": ["text ~ not settled"],
+      "compare": { "text": "none" }
+    },
+    {
+      "name": "bake-counters",
+      "line": "world.counters sdf.mesh-settle",
+      "parse": "counters",
+      "leg": "windowed",
+      "red": ["sdf.mesh-settle.refused > 0"],
+      "compare": { "*": "relative:0.25" }
+    },
+    {
+      "name": "skin-counters",
+      "line": "world.counters sdf.mesh-skin",
+      "parse": "counters",
+      "leg": "windowed",
+      "red": ["sdf.mesh-skin.blended-vertices < 1"],
+      "compare": { "*": "relative:0.25" }
+    },
+    {
+      "name": "gi-counters",
+      "line": "world.counters sdf.mesh-gi",
+      "parse": "counters",
+      "leg": "windowed",
+      "compare": { "*": "relative:0.25" }
+    },
+    {
+      "name": "indirect",
+      "line": "world.indirect",
+      "parse": "text",
+      "metrics": { "tier": "^\\[world\\.indirect: (off|medium|high)\\]$" },
+      "leg": "windowed",
+      "compare": { "tier": "exact" }
+    },
+    {
+      "name": "gpu-counters",
+      "line": "world.counters gpu summary",
+      "parse": "counters",
+      "leg": "windowed",
+      "compare": { "*": "relative:0.25" }
+    },
+    {
+      "name": "frames-standing",
+      "line": "host.frames reset\nworld.wait 150\nhost.frames 150",
+      "parse": "frames",
+      "leg": "windowed",
+      "red": ["p99 > 16.7"],
+      "amber": ["max > 16.7"],
+      "compare": { "p50": "relative:0.2", "p99": "relative:0.2" }
+    },
+    {
+      "name": "frames-walking",
+      "line": "debug.go gallery\nbody.fly 1 0 0 0 0 0 4\nhost.frames reset\nworld.wait 120\nhost.frames 120",
+      "parse": "frames",
+      "leg": "windowed",
+      "red": ["p99 > 16.7"],
+      "amber": ["max > 16.7"],
+      "compare": { "p50": "relative:0.2", "p99": "relative:0.2" }
+    },
+    {
+      "name": "memory-windowed",
+      "line": "host.memory",
+      "parse": "pairs",
+      "leg": "windowed",
+      "compare": { "ws": "relative:0.25", "private": "relative:0.25" }
+    }
+  ],
+  "tour": {
+    "note": "Gallery capture tour on the fresh debug world.",
+    "prelude": [
+      "world.lockstep on",
+      "world.row.set hud.defaults enabled false",
+      "world.binding-bar off 1",
+      "world.inspect off",
+      "console off 1",
+      "view.annotate off",
+      "world.wait 300"
+    ],
+    "reset": [
+      "body.stop 0",
+      "world.debug-view off",
+      "view.override camera auto",
+      "view.override layout play"
+    ],
+    "frame": [
+      "view.recenter 1",
+      "view.reseed 0"
+    ],
+    "settle": 45,
+    "levelTolerance": 16,
+    "amberFraction": 0.02,
+    "columns": 4,
+    "cellWidth": 480,
+    "audit": {
+      "red": ["flipped > 0", "open > 0", "nonmanifold > 0", "uncovered > 0"],
+      "amber": ["folds > 0"]
+    },
+    "stops": [
+      {
+        "name": "forecourt",
+        "group": "gallery",
+        "note": "West forecourt facing the entrance.",
+        "lines": ["debug.go forecourt"],
+        "steps": [{ "at": 2, "run": "body.stop 0" }],
+        "after": ["world.exposure"]
+      },
+      {
+        "name": "hall",
+        "group": "gallery",
+        "note": "Level 0 hall view from gallery.shot.",
+        "lines": ["gallery.shot hall"],
+        "after": ["world.exposure"]
+      },
+      {
+        "name": "boardroom",
+        "group": "gallery",
+        "note": "Level 2 board game room.",
+        "lines": ["debug.go boardroom"],
+        "after": ["world.exposure"]
+      },
+      {
+        "name": "portals",
+        "group": "gallery",
+        "note": "Level 3 painting portals.",
+        "lines": ["debug.go portal-south-5"],
+        "after": ["world.exposure"]
+      }
+    ]
+  }
+}

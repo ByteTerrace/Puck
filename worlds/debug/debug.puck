@@ -1,0 +1,220 @@
+// The debug world: a second author's world composing the gallery package's modules (`../gallery/building/root.puck`'s
+// `galleryStand`) and the standard package on its own terms, standing alone on the gallery set (`../gallery/set.puck`).
+// It never bases on the official world or the gallery's own roots and reads no world-level value from either.
+//
+// How it differs from the official world (`../official/official.puck`):
+//
+//   identity       authority namespace `debug` (`documentId: "debug"`), its own title and description
+//   sky            a held, nearly still midday (`still-noon.puck`: 24-hour cycle starting at 11:30, no moon frame) so
+//                  inspection captures do not chase a 24-minute sun, with `debug.sky` to jump to noon, afternoon or night
+//   population     4 local seats, 16 networked visitors (a developer test crowd with a 5 s reconnect grace), plus 4
+//                  free-camera bodies (`../standard/free-camera.puck`), summed directly from module exports
+//   debug tooling  free-fly inspection camera for every local seat (`freeCamera`), `debug.go <place> [body]` across
+//                  every spawn point (`labs/lab-kit.puck`), patrol viewport samples (`views.patrolSamples`), and the
+//                  `terminal-reach` key light
+//   labs as rooms  `worlds/debug/labs/` holds the focused feature labs. Under the gallery isolation ruling (AGENTS.md),
+//                  level 3's twelve portals stay mirrors (`portalLibrary: []`) so booting this world starts no other
+//                  world; once world-linking opens in the next architecture pass, passing the lab entries below as
+//                  `portalLibrary` / `portalWiring` to `galleryStand` wires the labs into level 3's portal library and
+//                  panels without modifying `worlds/gallery/`:
+//                    labs/moth, labs/shapes, labs/climbing, labs/light, labs/lights, labs/lens, labs/cinematic,
+//                    labs/camera-operator, labs/companion, labs/menu, labs/rules, labs/surface, labs/physics,
+//                    labs/board-games, labs/portals, labs/avatars, labs/custody, labs/tunnel, labs/tree,
+//                    labs/formation, labs/loadout, labs/seating, labs/odds, labs/chance, labs/scatter
+//
+// Boot it with `--world worlds/debug`.
+
+schema: "puck.world.definition.v1"
+basis: "../gallery/set"
+documentId: "debug"
+
+import "../standard/noclip"
+import "../gallery/player"
+import "still-noon"
+import "../gallery/set-controls"
+import "../standard/place"
+import "../standard/flashlight"
+import "../standard/size"
+import "../standard/fir-fiber"
+import "../standard/benchmark"
+import "../standard/visitors"
+import "../standard/free-camera"
+import "../gallery/building/layout"
+import "../gallery/building/look"
+import "../gallery/building/root"
+import "../gallery/painting-room"
+import "../gallery/route"
+import "labs/lab-kit"
+
+// World-level seat, visitor and debug-tool body choices, owned by this world alone.
+let debugSeats = 4
+let debugVisitors = 16
+let debugPlayers = (debugSeats + debugVisitors)
+let debugFreeCameraBodies = debugSeats
+let debugFloors = galleryFloorsAll
+
+metadata {
+  title: "Puck Debug World"
+  description: "Developer proving ground composing the gallery's modules with a still midday sky, free-fly inspection cameras, debug navigation commands and room for the feature labs."
+}
+
+host {
+  authorityNamespace: "debug"
+}
+
+// Developer free-fly camera: one camera body per local seat, expanded ahead of the building's inhabitants.
+freeCamera(
+  seats: debugSeats,
+  rest: galleryAt(galleryFrame, [(galleryWestOut - 9), 12, naveMid])
+)
+
+// Stand the full gallery building at its canonical frame. While the gallery isolation ruling holds, `portalLibrary` and
+// `portalWiring` stay empty so level 3's twelve portals remain mirrors and no other world starts at boot; once cross-world
+// linking opens, the labs under `worlds/debug/labs/` wire in here through `portalEntry(...)` rows.
+galleryStand(
+  frame: galleryFrame,
+  floors: debugFloors,
+  seats: debugSeats,
+  players: debugPlayers,
+  home: "../gallery/building/",
+  portalLibrary: [],
+  portalWiring: []
+)
+
+// Seats boot on the west forecourt facing the entrance.
+spawnPoints [galleryForecourtSpawn(galleryFrame)]
+
+// Body capacity summed strictly from this world's own choices and module exports: local seats, networked visitors,
+// per-seat free-camera bodies, and every body the gallery modules stand on their own (lifts + level-2 game stations).
+bodies {
+  capacity: (debugPlayers + debugFreeCameraBodies + galleryStandBodies(debugFloors))
+  localSeats: debugSeats
+  networkPlayers: debugVisitors
+  reconnectGraceSeconds: 5
+  seatSpawns [forecourt]
+}
+
+// Sessions observe the whole world at the replica tier; visitors receive the standard visitor row with Control over
+// every interactive surface the gallery's enabled floors stand.
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(debugFloors))
+]
+
+// Inspection views: nested portal depth ready for level-3 lab portals, and viewport patrol samples for `world.patrol`.
+views {
+  nestingDepth: 2
+  patrolSamples [
+    { x: 0.5, y: 0.3 }
+    { x: 0.46, y: 0.68 }
+    { x: 0.54, y: 0.68 }
+    { x: 0.42, y: 0.38 }
+    { x: 0.58, y: 0.38 }
+  ]
+}
+
+// This world's own exposure curve, keyed directly on the `day` clock (no moon-seam `altitude` clock) and wired to the
+// gallery building's `gallery.inspect` exposure hold lever (`state.galleryExposure.hold`).
+render {
+  exposure {
+    mode: Auto
+    minimum {
+      clock: day
+      keys [
+        { at: 0, value: 2 }
+        { at: 18900, value: 2 }
+        { at: 23400, value: 7 }
+        { at: 63000, value: 7 }
+        { at: 67500, value: 2 }
+      ]
+    }
+    compensation {
+      clock: day
+      keys [
+        { at: 0, value: 0 }
+        { at: 18900, value: 0 }
+        { at: 23400, value: 1.25 }
+        { at: 63000, value: 1.25 }
+        { at: 67500, value: 0 }
+      ]
+    }
+    maximum: 16
+    adaptation: 0.75
+    local: 0.5
+    band: 0.75
+    low: 0.1
+    high: 0.9
+    center: 0.25
+    hold: "state.galleryExposure.hold"
+  }
+}
+
+// Debug-only console commands not shipped in the official world.
+commands [
+  goCommand(
+    help: "Poses a body at any named spawn point in the debug world (forecourt, gallery, boardroom, stairs, hall-switch-0..3, portal-*, or any exhibit) and returns to the play layout's chase camera.",
+    home: "forecourt"
+  )
+  {
+    name: "debug.sky.noon"
+    help: "Sets the debug world's sky clock to noon (lookNoon)."
+    lines [
+      $"world.state.cell.set day $value {lookNoon}"
+    ]
+  }
+  {
+    name: "debug.sky.afternoon"
+    help: "Sets the debug world's sky clock to warm afternoon (lookAfternoon)."
+    lines [
+      $"world.state.cell.set day $value {lookAfternoon}"
+    ]
+  }
+  {
+    name: "debug.sky.night"
+    help: "Sets the debug world's sky clock to midnight."
+    lines [
+      "world.state.cell.set day $value 0"
+    ]
+  }
+]
+
+// Light the context button's key while a body stands in reach of a display console or portal panel.
+let keyIdleColor = "#05050A"
+let keyFlashColor = "#FFFFFF"
+let keyModifierColor = "#FFFFFF"
+let keyReachColor = "#E8B04A"
+
+keyLights {
+  idle: keyIdleColor
+  flash: keyFlashColor
+  modifier: keyModifierColor
+  rows [
+    { id: "terminal-reach", bound ["interact"], color: keyReachColor, lit: "state.terminalNear.$body" }
+  ]
+}
+
+// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
+state {
+  enum PieceKind {
+    None
+    Pawn
+    Knight
+    Bishop
+    Rook
+    Queen
+    King
+  }
+
+  enum MoveKind {
+    Illegal
+    Quiet
+    Capture
+    EnPassant
+    Castle
+  }
+
+  enum TurnColor {
+    White
+    Black
+  }
+}
