@@ -929,6 +929,8 @@ public static partial class WorldPlacementStamper {
     /// baked into world space with no dynamic slot, or <see langword="null"/> when the caller renders none.</param>
     /// <param name="meshDraws">Receives one draw per static placement instance of a prototype that carries a mesh
     /// (<see cref="WorldPrototype.Mesh"/>), or <see langword="null"/> when the caller draws none.</param>
+    /// <param name="volumeOwners">Receives, index for index with <paramref name="volumes"/>, the placement each volume
+    /// stands for (a <see cref="WorldPickTarget"/>), or <see langword="null"/> when the caller names none.</param>
     /// <param name="colors">The colors the build bakes, which a state-bound palette color resolves through, or
     /// <see langword="null"/> to read them through a mirror of <paramref name="definition"/> built only when a bound
     /// palette color is emitted (<see cref="WorldBakedColors.Of"/>).</param>
@@ -945,7 +947,7 @@ public static partial class WorldPlacementStamper {
     /// <param name="displacementFor">Resolves the displacement a placement's world-space instances are drawn through (a
     /// net's node sheet, <see cref="WorldNetPresentation"/>), or <see langword="null"/> when no placement is displaced; a
     /// displaced placement's emission is never retained, since it names its displacement.</param>
-    public static void EmitStatic(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldPlacement> placements, PackedFontAtlasCatalog? textCatalog = null, Func<string, (Vector3 Color, float Blend)?>? tintFor = null, ICollection<SdfVolume>? volumes = null, ICollection<SdfMeshDraw>? meshDraws = null, WorldBakedColors? colors = null, WorldStaticPalettes? palettes = null, WorldPickMapBuilder? picks = null, string? meshScope = null, WorldShapeIsolation? isolation = null, WorldRigidAssets? sharedAssets = null, Func<WorldPlacement, SdfDisplacement?>? displacementFor = null) {
+    public static void EmitStatic(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldPlacement> placements, PackedFontAtlasCatalog? textCatalog = null, Func<string, (Vector3 Color, float Blend)?>? tintFor = null, ICollection<SdfVolume>? volumes = null, ICollection<SdfMeshDraw>? meshDraws = null, WorldBakedColors? colors = null, WorldStaticPalettes? palettes = null, WorldPickMapBuilder? picks = null, string? meshScope = null, WorldShapeIsolation? isolation = null, WorldRigidAssets? sharedAssets = null, Func<WorldPlacement, SdfDisplacement?>? displacementFor = null, List<object?>? volumeOwners = null) {
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var baked = (colors ?? WorldBakedColors.Of(definition: definition));
         var registered = (palettes ?? new WorldStaticPalettes());
@@ -1057,6 +1059,9 @@ public static partial class WorldPlacementStamper {
                 }
             }
             if (displacement is not null) { _ = builder.EndDisplaced(); }
+            if ((volumeOwners is not null) && (volumes is not null) && (volumeOwners.Count < volumes.Count)) {
+                WorldVolumeOwners.Fill(count: volumes.Count, owner: new WorldPickTarget(Placement: placement.Id, BodyIndex: null) { Prototype = creation.Id }, owners: volumeOwners);
+            }
             if (picks is not null) {
                 var target = new WorldPickTarget(Placement: placement.Id, BodyIndex: null) { Prototype = creation.Id };
 
