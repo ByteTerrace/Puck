@@ -316,7 +316,7 @@ puck world prepare <primary-world> --output <directory>
 puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
-puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout <seconds>]
+puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
 puck world caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
 puck world caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
 puck world caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <minutes>]
@@ -331,7 +331,7 @@ puck world release checkpoint [--request <guid>] [--host <installed-host>]
 puck world release restore <recovery-point> [--operation <guid>] [--discard-progress] [--host <installed-host>]
 puck azure prepare-world-release [--output <package-directory>]
 puck world release qualify <source-manifest> <target-manifest> <fixture-directory> --source-engine <install root> --target-engine <install root> --output <evidence-directory> [--steps <count>] [--document-directory <asset-layout>]
-puck world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout <seconds>]
+puck world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]
 puck world probe <host> <port> <public-key-file>
 puck wasm build
 ```
@@ -681,7 +681,7 @@ Rollback and restore remain hosted maintenance operations
 until their coordinator can perform the corresponding guarded storage and
 admission transitions.
 
-`world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout <seconds>]`
+`world release rehearse [<package-directory>] (--silo <path> | --install <install root>) [--extensions-dir <directory>] [--document-directory <directory>] [--mode scratch|durable] [--output <directory>] [--timeout-seconds <seconds>]`
 rehearses a deployment on this machine, against a local directory store, in the
 path a deployment group's hosted-data policy selects. `scratch` (the default)
 rehearses the replace deployment: the coordinator's bootstrap transaction from

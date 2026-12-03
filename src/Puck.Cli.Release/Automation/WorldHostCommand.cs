@@ -184,7 +184,7 @@ public static class WorldHostCommand {
     private static Command Request() {
         var method = new Argument<string>(name: "method") { Description = "The HTTP method." };
         var path = new Argument<string>(name: "path") { Description = "The release-control route." };
-        var timeout = CliOptions.Count(defaultValue: 30, description: "Seconds the request may take, 1 to 3600.", maximum: 3600, minimum: 1, name: "--timeout");
+        var timeout = CliOptions.Count(defaultValue: 30, description: "Seconds the request may take, 1 to 3600.", maximum: 3600, minimum: 1, name: "--timeout-seconds");
         var command = new Command(name: "request", description: "Send one release-control request to the silo on loopback and print its body; a refusal's body goes to standard error. Exit 0 success, 1 failure.") { method, path, timeout };
 
         command.SetAction(action: (parse, token) => WorldHostGuest.RequestAsync(cancellationToken: token, method: parse.GetRequiredValue(argument: method), path: parse.GetRequiredValue(argument: path), timeoutSeconds: parse.GetValue(option: timeout)));

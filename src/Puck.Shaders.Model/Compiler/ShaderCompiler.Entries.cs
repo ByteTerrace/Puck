@@ -14,17 +14,6 @@ public sealed partial class ShaderCompiler {
     // compiler on another commit sharing the cache never reads it as bytecode: change this text with the layout.
     private const string CacheEntryLayout = "entry: key (32 bytes), bytecode identity key (16 bytes), bytecode";
 
-    /// <summary>Writes the identity key a cache entry holds for its bytecode, after the input key
-    /// (<see cref="CacheHeaderBytes"/>).</summary>
-    /// <param name="bytecode">The bytecode.</param>
-    /// <param name="destination">The <see cref="IdentityKeyBuilder.SizeInBytes"/> bytes the key is written to.</param>
-    public static void WriteBytecodeKey(ReadOnlySpan<byte> bytecode, Span<byte> destination) {
-        var key = new IdentityKeyBuilder();
-
-        key.Append(content: bytecode);
-        key.KeyTo(destination: destination);
-    }
-
     // An entry's bytecode, or null when it is absent, unreadable or fails its key or digest. A verified entry is stamped as
     // used now, so a prune keeps it; every hit, and every publication a valid entry already holds, comes through here.
     private static byte[]? TryRead(string path) {
@@ -37,7 +26,7 @@ public sealed partial class ShaderCompiler {
 
             Span<byte> expected = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
 
-            WriteBytecodeKey(bytecode: entry.AsSpan(start: CacheHeaderBytes), destination: expected);
+            IdentityKeyBuilder.KeyTo(content: entry.AsSpan(start: CacheHeaderBytes), destination: expected);
 
             if (!entry.AsSpan(length: 32, start: 0).SequenceEqual(other: Convert.FromHexString(s: Path.GetFileNameWithoutExtension(path: path))) ||
                 !entry.AsSpan(length: IdentityKeyBuilder.SizeInBytes, start: 32).SequenceEqual(other: expected)) {
@@ -62,7 +51,7 @@ public sealed partial class ShaderCompiler {
         var entry = new byte[(CacheHeaderBytes + bytes.Length)];
 
         Convert.FromHexString(s: Path.GetFileNameWithoutExtension(path: path)).CopyTo(array: entry, index: 0);
-        WriteBytecodeKey(bytecode: bytes, destination: entry.AsSpan(length: IdentityKeyBuilder.SizeInBytes, start: 32));
+        IdentityKeyBuilder.KeyTo(content: bytes, destination: entry.AsSpan(length: IdentityKeyBuilder.SizeInBytes, start: 32));
         bytes.CopyTo(array: entry, index: CacheHeaderBytes);
 
         // Published without replacing, so a peer that published the name first keeps it.

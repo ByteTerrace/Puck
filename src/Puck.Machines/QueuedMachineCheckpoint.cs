@@ -15,11 +15,7 @@ internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState
         }
 
         Span<byte> trailer = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
-        var body = bytes.Span[..^IdentityKeyBuilder.SizeInBytes];
-        var key = new IdentityKeyBuilder();
-
-        key.Append(content: body);
-        key.KeyTo(destination: trailer);
+        IdentityKeyBuilder.KeyTo(content: bytes.Span[..^IdentityKeyBuilder.SizeInBytes], destination: trailer);
         if (!trailer.SequenceEqual(other: bytes.Span[^IdentityKeyBuilder.SizeInBytes..])) {
             throw new InvalidDataException(message: "machine checkpoint is truncated or its content hash does not match");
         }

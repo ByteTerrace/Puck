@@ -81,13 +81,7 @@ public sealed class OverlayGlyphAtlasSet {
             );
         }
 
-        KeyOf(bytes: bytes, destination: destination);
-    }
-    private static void KeyOf(ReadOnlySpan<byte> bytes, Span<byte> destination) {
-        var key = new IdentityKeyBuilder();
-
-        key.Append(content: bytes);
-        key.KeyTo(destination: destination);
+        IdentityKeyBuilder.KeyTo(content: bytes, destination: destination);
     }
     private FontAtlasImageData? TryDecodeCombinedImage() {
         var imagePath = Path.Combine(
@@ -202,7 +196,7 @@ public sealed class OverlayGlyphAtlasSet {
                 imageKey.KeyTo(destination: pngHash);
             }
 
-            KeyOf(bytes: File.ReadAllBytes(path: jsonPath), destination: jsonHash);
+            IdentityKeyBuilder.KeyTo(content: File.ReadAllBytes(path: jsonPath), destination: jsonHash);
             HashExtraCodePoints(
                 codePoints: extraCodePoints,
                 destination: extraHash

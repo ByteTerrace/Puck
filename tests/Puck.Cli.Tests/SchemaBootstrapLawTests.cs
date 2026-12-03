@@ -123,7 +123,7 @@ public sealed class SchemaBootstrapLawTests {
             var shape = assembly.GetType(name: "Puck.World.WorldModelShape", throwOnError: true)!;
             var failure = Assert.Throws<TargetInvocationException>(testCode: () => {
                 if (lookup) {
-                    _ = shape.GetMethod(name: "Of")!.Invoke(obj: null, parameters: [assembly.GetType(name: "Puck.World.WorldDefinition", throwOnError: true)!]);
+                    _ = shape.GetMethod(name: "Of")!.Invoke(obj: null, parameters: [typeof(Puck.World.WorldDefinition)]);
                 } else {
                     _ = shape.GetProperty(name: "Types")!.GetValue(obj: null);
                 }

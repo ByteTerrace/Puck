@@ -95,7 +95,7 @@ glance, with no capture and no specialize run.
 [--kernel <stem>]` prints the same figures a kernel on standard output, and the
 driver's every statistic on standard error. For one program's specialized
 kernels, `puck shaders specialize <world> --target spirv --compile --tree
-<Sdf tree> --out <dir>` then `kernel-statistics --directory <dir>/<program>`
+<Sdf tree> --output <dir>` then `kernel-statistics --directory <dir>/<program>`
 (`--tree` reads a source tree; without it the deployed one).
 
 **RADV offline, no GPU.** On Linux, Mesa's no-op DRM shim lets RADV and ACO

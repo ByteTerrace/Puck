@@ -537,7 +537,8 @@ public sealed class McpInteropTests {
 
             var pinned = await ExecAsync(command: "host.log category world.at", world: startedProcess);
 
-            Assert.Matches(actualString: pinned, expectedRegexPattern: $@"(?m)^#\d+ t{tick} err \[world\.at\] tick {tick} ran: world\.status");
+            // Each host.log line reads "#<sequence> t<tick> +<seconds>s <stream> <text>" (HostLogCommandModule).
+            Assert.Matches(actualString: pinned, expectedRegexPattern: $@"(?m)^#\d+ t{tick} \+\d+\.\d+s err \[world\.at\] tick {tick} ran: world\.status");
             Assert.Contains(expectedSubstring: "err [world.host] physical input devices are off (--devices none)", actualString: await ExecAsync(command: "host.log text \"physical input devices\" stream err", world: startedProcess));
 
             var foreignStop = await CallAsync(tool: "puck_world_stop", arguments: new() { ["world"] = foreign.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) });
