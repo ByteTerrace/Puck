@@ -793,11 +793,11 @@ public static partial class ExpressionArithmetic {
                     );
                     return true;
                 case ExpressionOp.Hash: {
-                        var hash = Fnv1aHash.Create();
+                        var hash = ProbeHash.Create();
 
                         hash.Add(value: arguments[0]);
                         hash.Add(value: arguments[1]);
-                        value = unchecked((long)InvertibleBitMix.Mix64(value: hash.Value));
+                        value = unchecked((long)hash.Value);
                         return true;
                     }
                 case ExpressionOp.PrimeAt:

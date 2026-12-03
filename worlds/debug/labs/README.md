@@ -24,9 +24,16 @@ Start a lab directly with the `puck` server: `puck_world_start` with
 `document: worlds/debug/labs/<lab>.puck` (and `windowed: true` on a granted GPU
 leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 [puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
-Every lab is built on the stage (`basis: "../stage"`, which seats the Moth through
-the standard player module) and imports [lab-standard.puck](lab-standard.puck),
-so getting about needs nothing new. `debug.go <place>` (lab-kit.puck's
+Every lab on a floor is built on the labs' stage (`basis: "stage"`,
+[stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
+Moth through the standard player module at its centre spawn `stage`), and a lab
+standing its own site (the tree's) on the set itself (`basis: "../set"`). A lab
+that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
+or composition refuses it, and `puck reach` checks every lab's spawns and route
+points stand on ground and are walked to
+([cli](../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)). Every
+lab imports [lab-standard.puck](lab-standard.puck), so getting about needs
+nothing new. `debug.go <place>` (lab-kit.puck's
 `goCommand`, the debug world's own command) poses a body at any of the lab's
 places in the labs that author it; elsewhere `body.pose spawn:<place>` does.
 
@@ -519,7 +526,10 @@ shows the installed selectors (`avatar=` and `otherwise=`), and
 `identity.show`'s moveEffective the clamped pace. A character claiming nothing
 wears the visit's own Moth; one claiming the Moth is substituted in the home,
 since her looks read rows no module carries yet. Each world's door leads to
-the other.
+the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck))
+and its sky mode; the home takes [lab-time.puck](lab-time.puck) alone rather than
+lab-standard, whose controls and noclip are the Moth's set and whose kit
+assignment the walker's replaces.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
 poses a body there.

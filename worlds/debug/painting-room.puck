@@ -64,8 +64,9 @@ placements {
   }
 }
 
-// A spawn point where the lobby meets the wing, looking east along the south wall, in the building's frame. The chase
-// camera keeps its place behind the body (4 m back along its heading).
+// A spawn point where the lobby meets the wing, looking east along the south wall, in the building's frame: past the
+// west fin's end and clear of the arcade's pier north of it. The chase camera keeps its place behind the body (4 m back
+// along its heading).
 spawnPoints [
-  { id: "painting-room", parent: gallery, position [(courtWest + 1.5), wingFloor, 6.8], yawDegrees: 300 }
+  { id: "painting-room", parent: gallery, position [(courtWest + 1.5), wingFloor, 5.8], yawDegrees: 300 }
 ]

@@ -105,7 +105,7 @@ public sealed partial class WorldInputRuntime {
     /// <summary>Hashes all future-decision state in canonical order, with no temporary allocations.</summary>
     /// <param name="hash">The running hash.</param>
     /// <param name="recompute">Whether each owner folds its retained state afresh rather than from its cached digest.</param>
-    public void AppendStateHash(ref Fnv1aHash hash, bool recompute = false) {
+    public void AppendStateHash(ref ProbeHash hash, bool recompute = false) {
         Interval.AppendStateHash(hash: ref hash);
         hash.Add(value: ((uint)m_intervalCount));
         var start = (((m_intervalNext - m_intervalCount) + m_intervals.Length) % m_intervals.Length);

@@ -1,15 +1,33 @@
-// What a world that boots the gallery alone stands beside the building: the seat's spawn on the west forecourt facing
-// the entrance, the population the building's modules ask for, and the font its labels and signs emboss in. A module
-// library: gallery-root.puck, gallery-shell.puck and the scaled roots (gallery-half.puck, gallery-double.puck) each
-// expand `galleryRoot(frame, floors)` with their own frame and floors, beside the documents the building reads
-// (gallery.md, "The modules").
+// What a world that boots the gallery alone stands beside the building: the grounds it stands on, the seat's spawn on
+// the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population the building's
+// modules ask for, and the font its labels and signs emboss in. A module library: gallery-root.puck, gallery-shell.puck
+// and the scaled roots (gallery-half.puck, gallery-double.puck) each expand `galleryRoot(frame, floors)` with their own
+// frame and floors over the debug world set (../set.puck), beside the documents the building reads (gallery.md, "The
+// modules").
 
 import "../../standard/frame"
+import "../../standard/bounds"
 import "../shapes"
 import "../game-stations"
 import "layout"
 import "look"
+import "shell"
 import "building"
+
+// The grounds: a lawn with its top at the ground's level (y 0, just under the forecourts' paving), reaching
+// `galleryGroundsMargin` metres past the west forecourt, the south forecourt and the building's north and east walls,
+// so every way out of the building and round it stands on ground. It stands under the root placement, so it turns and
+// scales with the building's frame.
+let galleryGroundsMargin = 12
+let galleryGrounds = {
+  x0: (westCourtWest - galleryGroundsMargin)
+  x1: (galleryWidth + galleryGroundsMargin)
+  z0: (forecourtSouth - galleryGroundsMargin)
+  z1: (galleryDepth + galleryGroundsMargin)
+}
+// The seat's spawn: on the west forecourt, nine metres out from the entrance on the nave's line, facing it (yaw 270
+// faces +X, into the hall).
+let galleryForecourtSpawn = [(galleryWestOut - 9), galleryFloor[0], naveMid]
 
 // The bodies a building's floors ask for: the gallery's own (the lift cars, the seats and the visitors,
 // shapes.puck's `galleryPopulation`) and, while level 2 holds the game stations, room for each station's largest game.
@@ -54,16 +72,45 @@ template galleryRoot(frame, floors) {
     ]
   }
 
-  // The seat boots on the west forecourt facing the entrance, with the hall's length beyond it; the building declares its
+  // The seats boot on the west forecourt facing the entrance, with the hall's length beyond it; the building declares its
   // own spawn points.
   spawnPoints [
-    { id: "hero", position: galleryAt(frame, [(galleryWestOut - 9), 0.05, naveMid]), yawDegrees: frameYaw(frame, 270) }
+    { id: "forecourt", position: galleryAt(frame, galleryForecourtSpawn), yawDegrees: frameYaw(frame, 270) }
   ]
 
   bodies {
     capacity: galleryRootBodies(floors)
     localSeats: seatPopulation
     networkPlayers: visitorPopulation
+    seatSpawns [forecourt]
+  }
+
+  prototypes {
+    prototype "gallery-grounds" {
+      document {
+        name: "gallery-grounds"
+        schema: "puck.creation.v2"
+        palette [shellBrushed({ color: lookLawn, roughness: 0.9, specular: 0.02 }, lookBrushFloor, lookBrushFloorScale)]
+        boundsBox(
+          label: "lawn",
+          x0: galleryGrounds.x0,
+          x1: galleryGrounds.x1,
+          y0: -0.4,
+          y1: 0,
+          z0: galleryGrounds.z0,
+          z1: galleryGrounds.z1,
+          slot: 0
+        )
+      }
+    }
+  }
+  placements {
+    placement "gallery-grounds" {
+      prototype: "gallery-grounds"
+      parent: "gallery"
+      position [0, 0, 0]
+      solid
+    }
   }
 
   // The debug world's placement policy, whose scale envelope holds a body at any size ../size.puck admits and a row of

@@ -25,7 +25,7 @@
 // `board-games-stress.puck` beside this file is twelve stations, each playing chess against itself.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "board-games"
 
 import "lab-standard"
@@ -48,9 +48,11 @@ admission [
   visitorAdmissionRow(domain: "*", controls: gameStationControls([rootStation]))
 ]
 
-// The hook's arrival, beside the station's near chair and facing the glass.
+// The hook's arrival, beside the station's near chair and facing the glass. The station stands on the stage's centre,
+// so the stage's own spawn point there goes.
 spawnPoints [
   { id: "board-games", position [-2, 0, -3], yawDegrees: 180 }
+  { id: "stage", $drop: true }
 ]
 
 state {

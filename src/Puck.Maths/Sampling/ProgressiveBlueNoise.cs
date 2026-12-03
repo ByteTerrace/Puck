@@ -383,7 +383,7 @@ public static class ProgressiveBlueNoise {
         return ((int)(h.X & 1U));
     }
     private static ulong HashCanonical2D(uint seed, long tx, long tz, byte pointIndex) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: seed);
         hash.Add(value: tx);
@@ -393,7 +393,7 @@ public static class ProgressiveBlueNoise {
         return hash.Value;
     }
     private static ulong HashCanonical3D(uint seed, long tx, long ty, long tz, byte pointIndex) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: seed);
         hash.Add(value: tx);

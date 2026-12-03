@@ -46,7 +46,7 @@ zero, a point source, when it authors none) sizes the penumbra, and a filter of
 that width, never under one texel, answers. Beside it the pass writes the
 cascades' coverage of the point, which falls to zero across a band one widest
 filter wide at the edge of the role's outermost entry. Views takes the probes'
-record of the light (`sdfShadowRoleAnswer`) wherever the coverage is below one,
+record of the light (`sdfLightVisibility`) wherever the coverage is below one,
 so a point past every cascade, a surface on glass and a view with no cascade
 all ask the probes, and no receiver reads as lit because no map reached it. Both disks turn and space their
 taps by the pixel's cell of the same 4×4 tile the ambient occlusion uses, and

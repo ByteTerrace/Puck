@@ -103,8 +103,9 @@ public sealed class SdfKernelSetLawTests {
         Assert.DoesNotContain(collection: keys, expected: baseline.ContentKey());
     }
     // What the build compiles is what a host installs: every kernel reflects, on both backends, exactly the bindings its
-    // interface places, and any pass block it keeps under the name this host's instruction-set stamp gives it (a kernel
-    // that reads none of its pass block has the compiler remove it).
+    // interface places, and a stamped interface's kernel its pass block under the stamped name (ShaderInterfaceLayout.Mismatch).
+    // An unstamped kernel that reads none of its pass block has the compiler remove it, which DXIL's -O3 does and SPIR-V's
+    // -O0 does not.
     [Fact]
     public void EveryCompiledKernelReadsItsHostsInterfaceOnBothBackends() {
         using var reflector = SdfTestPipelines.Reflector();
@@ -119,9 +120,6 @@ public sealed class SdfKernelSetLawTests {
                 )));
 
                 Assert.Null(@object: SdfKernelSet.InterfaceMismatch(kernel: kernel, reflected: reflected));
-                if (SdfKernelSet.LayoutOf(kernel: kernel).Groups.Single(predicate: group => (group.Group == ShaderInterfaceGroup.Pass)).BlockVariableName is { } pass) {
-                    Assert.Contains(collection: reflected, filter: binding => (binding.Name == pass));
-                }
             }
         }
     }

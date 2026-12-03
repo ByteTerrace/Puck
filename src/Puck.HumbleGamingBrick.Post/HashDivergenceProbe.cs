@@ -7,7 +7,7 @@ namespace Puck.HumbleGamingBrick.Post;
 /// The per-tick hash-divergence localizer — the fine half of the two-stage determinism story ("hashing is the coarse
 /// detector, full-state diff the fine localizer, used in sequence"), mirroring the GBA machine's probe. Two
 /// independently-built machines are stepped in lockstep and, every frame (or every scanline with <c>--fine</c>),
-/// snapshot-hashed with FNV-1a — the repo's standard fingerprint — and compared. The coarse hash is cheap enough to run
+/// snapshot-hashed with <c>ProbeHash</c> — the repo's standard probe fingerprint — and compared. The coarse hash is cheap enough to run
 /// every tick; on the first mismatch the localizer switches to the fine tool, walking the snapshot's section table
 /// (<see cref="SnapshotImage.Sections"/>) to name the first diverging component and byte offset, with a short hex
 /// window of both sides — turning "somewhere diverged" into "the SystemMemory component, byte 32776".

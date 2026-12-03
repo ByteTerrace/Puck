@@ -126,17 +126,20 @@ SdfReflectionShare sdfMeshReflectionUnansweredShare() {
     share.added = sdfMeshCameraSurroundings();
     return share;
 }
-float3 sdfMeshReflectionUnanswered(float3 direction, float3 environment) {
-    SdfReflectionShare share = sdfMeshReflectionUnansweredShare();
+// The mesh path's reflection split along a mirror direction, occluded by the volume: the lighting-visible sky as far as
+// the probes about the point see it open along that direction, and where they do not, the light the surfaces about them
+// send back that way (a room reflects its walls, not the sky outside it); where the volume measured nothing, the
+// unanswered share.
+SdfReflectionShare sdfMeshReflectionShare(SdfMeshProbes probes, float3 direction) {
+    if (!sdfMeshAnswers(probes)) {
+        return sdfMeshReflectionUnansweredShare();
+    }
 
-    return ((environment * share.sky) + share.added);
-}
-// The environment a surface reflects along a mirror direction under the volume (sdfMeshReflection), or where it has
-// measured nothing the unanswered environment.
-float3 sdfMeshReflectionSeen(SdfMeshProbes probes, float3 direction, float3 environment) {
-    return (sdfMeshAnswers(probes)
-        ? sdfMeshReflection(probes, direction, environment)
-        : sdfMeshReflectionUnanswered(direction, environment));
+    SdfReflectionShare share;
+    float3 skyLight;
+
+    sdfMeshIrradianceAt(probes, direction, share.sky, share.added, skyLight);
+    return share;
 }
 
 // The face lights among this invocation's light visits (sdfWorkLights), which the views and glass passes add to
@@ -196,27 +199,26 @@ struct SdfShadeSurface {
 // The probes' answer for a light at a surface: the share of the probes about it that see the light (sdfMeshLightVisibility)
 // when the volume traced the light there (`traced`), otherwise one, times the surface's ambient occlusion, which stands in
 // for the contact-scale shadowing the probes' spacing cannot resolve. A probe not yet measured answers lit, never dark.
-// `known` is that share where the caller has already read it, negative where not, so a light reads the probes once.
-float sdfLightProbeAnswer(SdfShadeSurface surface, int lightIndex, bool traced, float known) {
-    return ((traced ? ((known >= 0.0) ? known : sdfLightProbeVisibility(surface.probes, (uint)lightIndex)) : 1.0) * surface.ambientOcclusion);
+// `share` is that share, which the caller reads (sdfLightProbeVisibility) wherever the answer is taken traced.
+float sdfLightProbeAnswer(SdfShadeSurface surface, bool traced, float share) {
+    return ((traced ? share : 1.0) * surface.ambientOcclusion);
 }
-// One shadow role's answer at a surface: its cascades' visibility where they hold the point, the probes' answer where they
-// do not, and across the band at the cascades' edge the two blended by the cascades' coverage (the K row's lanes,
-// sdfShadowVisibility). A role whose lanes the surface pass did not query (a side the light does not reach) answers zero
-// where `surface.shadowMeasured` says so. A slot that holds no role, and a view with no cascade, take the probes' answer
-// whole, so every receiver asks the same question whichever view or pass it is in.
-float sdfShadowRoleAnswer(SdfShadeSurface surface, int role, int lightIndex, bool traced, float known) {
+// How far one shadow role's cascades hold a surface (the K row's lanes, sdfShadowVisibility), and their visibility there
+// (`cascade`): the role's answer is the cascades' visibility where they hold the point, the probes' answer where they do
+// not, and across the band at the cascades' edge the two blended by this coverage. A role whose lanes the surface pass did
+// not query (a side the light does not reach) holds the point whole and answers zero where `surface.shadowMeasured` says
+// so. A slot that holds no role, and a view with no cascade, hold nothing, so they take the probes' answer whole and every
+// receiver asks the same question whichever view or pass it is in.
+float sdfShadowRoleCoverage(SdfShadeSurface surface, int role, out float cascade) {
+    cascade = 0.0;
     if ((role < 0) || !surface.cascaded) {
-        return sdfLightProbeAnswer(surface, lightIndex, traced, known);
-    }
-    if (puckComponent(surface.shadowMeasured, (uint)role) == 0.0) {
         return 0.0;
     }
-
-    float cascade = puckComponent(surface.shadowVisibility, (uint)role);
-    float coverage = puckComponent(surface.shadowVisibility, ((uint)role + SDF_SHADOW_ROLES));
-
-    return ((coverage >= 1.0) ? cascade : lerp(sdfLightProbeAnswer(surface, lightIndex, traced, known), cascade, coverage));
+    if (puckComponent(surface.shadowMeasured, (uint)role) == 0.0) {
+        return 1.0;
+    }
+    cascade = puckComponent(surface.shadowVisibility, (uint)role);
+    return puckComponent(surface.shadowVisibility, ((uint)role + SDF_SHADOW_ROLES));
 }
 // How a directional light is shadowed: by the role its slot holds (`role`, -1 for a slot that holds none), faded toward
 // the unslotted answer by `weight` while a handoff moves its slot to another light; by the probes alone while a handoff
@@ -266,23 +268,37 @@ SdfLightShadowing sdfLightShadowingOf(int lightIndex) {
     return shadowing;
 }
 // A directional light's shadow visibility. A slotted light takes the answer of the role its slot holds
-// (sdfShadowRoleAnswer), so the cascades shadow a light only through the role that draws them. A handoff fades a stable
+// (sdfShadowRoleCoverage), so the cascades shadow a light only through the role that draws them. A handoff fades a stable
 // slot from its outgoing light to its incoming one: the outgoing light keeps the slot's answer, which its cascades still
 // render, easing toward ambient occlusion (the unslotted answer) with the handoff's weight, and the incoming light, which
 // no cascade renders until it holds the slot, takes the probes' answer. An unslotted directional takes ambient occlusion.
-float sdfLightVisibility(SdfShadeSurface surface, SdfLightShadowing shadowing, int lightIndex, bool traced, float known) {
-    if (shadowing.kind == SdfLightShadowedIncoming) {
-        return sdfLightProbeAnswer(surface, lightIndex, traced, known);
+// `share` is the probes' share (sdfLightProbeAnswer), read by the caller where the light is traced and
+// sdfLightVisibilityReadsProbes says the answer takes it: every probe walk is a whole inlined copy, so each kernel reads
+// it once a light, beside the share its authored program may read.
+float sdfLightVisibility(SdfShadeSurface surface, SdfLightShadowing shadowing, bool traced, float share) {
+    if (shadowing.kind == SdfLightShadowedUnslotted) {
+        return surface.ambientOcclusion;
     }
-    if (shadowing.kind == SdfLightShadowedSlotted) {
-        float answer = sdfShadowRoleAnswer(surface, shadowing.role, lightIndex, traced, known);
 
-        return ((shadowing.weight > 0.0) ? lerp(answer, surface.ambientOcclusion, shadowing.weight) : answer);
-    }
-    return surface.ambientOcclusion;
+    bool slotted = (shadowing.kind == SdfLightShadowedSlotted);
+    float cascade = 0.0;
+    float coverage = (slotted ? sdfShadowRoleCoverage(surface, shadowing.role, cascade) : 0.0);
+    float answer = ((coverage >= 1.0) ? cascade : lerp(sdfLightProbeAnswer(surface, traced, share), cascade, coverage));
+
+    return ((slotted && (shadowing.weight > 0.0)) ? lerp(answer, surface.ambientOcclusion, shadowing.weight) : answer);
 }
-float sdfLightVisibility(SdfShadeSurface surface, int lightIndex, bool traced, float known) {
-    return sdfLightVisibility(surface, sdfLightShadowingOf(lightIndex), lightIndex, traced, known);
+// Whether a directional's visibility (sdfLightVisibility) takes any of the probes' answer.
+bool sdfLightVisibilityReadsProbes(SdfShadeSurface surface, SdfLightShadowing shadowing) {
+    if (shadowing.kind == SdfLightShadowedUnslotted) {
+        return false;
+    }
+    if (shadowing.kind == SdfLightShadowedIncoming) {
+        return true;
+    }
+
+    float cascade;
+
+    return (sdfShadowRoleCoverage(surface, shadowing.role, cascade) < 1.0);
 }
 // The colour a directional light's light takes on its way to a surface, which its colour is multiplied by beside its
 // visibility (sdfLightVisibility): the primary role's transmitted colour (the surface's shadowTint) where the cascades
@@ -689,21 +705,33 @@ SdfLightInputs sdfLightInputs(SdfLightSource light, SdfShadeSurface surface, boo
     }
     bool traced = surface.probed && light.record.Shadows != 0u && light.index >= 0;
     bool lit = (light.weight * inputs.reach > 0.0);
-    // The probes' share read here, or negative where it was not, so a directional's visibility reads the probes once. A
-    // positional light that reaches nothing here reads no probe: it adds nothing whatever they say.
-    float known = -1.0;
-    if (traced && (positional ? lit : probeShare)) {
-        inputs.probeShare = sdfLightProbeVisibility(surface.probes, (uint)light.index);
-        known = inputs.probeShare;
+    bool directional = (light.kind == SDF_LIGHT_DIRECTIONAL);
+    SdfLightShadowing shadowing;
+
+    shadowing.kind = SdfLightShadowedUnslotted;
+    shadowing.role = -1;
+    shadowing.weight = 0.0;
+    if (directional) {
+        shadowing = sdfLightShadowingOf(light.index);
     }
-    inputs.none = positional && (!lit || known == 0.0);
+    // The probes' share, read at this one site for every use a light makes of it. A positional light that reaches nothing
+    // here reads no probe: it adds nothing whatever they say.
+    bool readsShare = (positional ? lit : probeShare);
+    bool readsVisibility = (directional && lit && sdfLightVisibilityReadsProbes(surface, shadowing));
+    float share = 1.0;
+
+    if (traced && (readsShare || readsVisibility)) {
+        share = sdfLightProbeVisibility(surface.probes, (uint)light.index);
+    }
+    if (readsShare && traced) {
+        inputs.probeShare = share;
+    }
+    inputs.none = positional && (!lit || (traced && (share == 0.0)));
     if (inputs.none) return inputs;
     if (sdfLightRanged(light.kind)) {
         inputs.visibility = inputs.probeShare * surface.ambientOcclusion;
-    } else if (light.kind == SDF_LIGHT_DIRECTIONAL) {
-        SdfLightShadowing shadowing = sdfLightShadowingOf(light.index);
-
-        inputs.visibility = sdfLightVisibility(surface, shadowing, light.index, (traced && lit), known);
+    } else if (directional) {
+        inputs.visibility = sdfLightVisibility(surface, shadowing, (traced && lit), share);
         inputs.transmitted = sdfLightTransmission(surface, shadowing);
     }
     // The analytic occluders' soft shadow toward a light with a place (sdfOccludersShadow): a point or spot light's

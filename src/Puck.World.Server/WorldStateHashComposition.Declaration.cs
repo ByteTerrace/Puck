@@ -9,7 +9,7 @@ public static partial class WorldStateHashComposition {
     /// <param name="state">The state section, or <see langword="null"/>.</param>
     /// <remarks>A re-declared row set changes what every future read of the row answers while leaving its stored
     /// values alone, so the declaration is folded beside the store rather than assumed constant.</remarks>
-    public static void AppendDeclaration(ref Fnv1aHash hash, WorldStateSection? state) {
+    public static void AppendDeclaration(ref ProbeHash hash, WorldStateSection? state) {
         AppendPoolDeclarations(hash: ref hash, state: state);
         var rows = (state?.World ?? []);
 
@@ -101,7 +101,7 @@ public static partial class WorldStateHashComposition {
     // Which cells a row holds, and in what order, is what the arena stores and folds; a document's cell list is that
     // membership as of whenever the document was last exported from the arena. Only the traits a cell declares are
     // declaration, so each cell declaring one folds into an order-free sum and a cell declaring none folds nothing.
-    private static void AppendCellTraits(ref Fnv1aHash hash, IReadOnlyList<StateCell> cells) {
+    private static void AppendCellTraits(ref ProbeHash hash, IReadOnlyList<StateCell> cells) {
         var count = 0U;
         var sum = 0UL;
 
@@ -112,7 +112,7 @@ public static partial class WorldStateHashComposition {
                 continue;
             }
 
-            var traits = Fnv1aHash.Create();
+            var traits = ProbeHash.Create();
 
             AppendString(
                 hash: ref traits,
@@ -139,9 +139,9 @@ public static partial class WorldStateHashComposition {
     }
 
     // A null string folds as a value no length can produce, so an absent member is never the empty one.
-    private static void AppendString(ref Fnv1aHash hash, string? value) =>
+    private static void AppendString(ref ProbeHash hash, string? value) =>
         hash.Add(value: value);
-    private static void AppendAdvance(ref Fnv1aHash hash, StateAdvance? advance) {
+    private static void AppendAdvance(ref ProbeHash hash, StateAdvance? advance) {
         hash.Add(value: ((byte)((advance is null)
             ? 0
             : 1)));
@@ -164,7 +164,7 @@ public static partial class WorldStateHashComposition {
             }
         }
     }
-    private static void AppendCycle(ref Fnv1aHash hash, StateCycle? cycle) {
+    private static void AppendCycle(ref ProbeHash hash, StateCycle? cycle) {
         hash.Add(value: ((byte)((cycle is null)
             ? 0
             : 1)));
@@ -187,7 +187,7 @@ public static partial class WorldStateHashComposition {
         hash.Add(value: ((byte)cycle.Output));
         hash.Add(value: cycle.TicksPerStep);
     }
-    private static void AppendDomain(ref Fnv1aHash hash, WorldStateRow row) {
+    private static void AppendDomain(ref ProbeHash hash, WorldStateRow row) {
         var domain = row.EffectiveDomain;
 
         hash.Add(value: ((byte)(domain switch {
@@ -267,7 +267,7 @@ public static partial class WorldStateHashComposition {
             visibility: row.Visibility
         );
     }
-    private static void AppendDraw(ref Fnv1aHash hash, Draw? draw) {
+    private static void AppendDraw(ref ProbeHash hash, Draw? draw) {
         hash.Add(value: ((byte)((draw is null)
             ? 0
             : 1)));
@@ -288,7 +288,7 @@ public static partial class WorldStateHashComposition {
         hash.Add(value: draw.Skip);
         hash.Add(value: (byte)(draw.PrivateStream ? 1 : 0));
     }
-    private static void AppendDynamics(ref Fnv1aHash hash, StateDynamics? dynamics) {
+    private static void AppendDynamics(ref ProbeHash hash, StateDynamics? dynamics) {
         hash.Add(value: ((byte)((dynamics is null)
             ? 0
             : 1)));
@@ -300,7 +300,7 @@ public static partial class WorldStateHashComposition {
             );
         }
     }
-    private static void AppendGenerator(ref Fnv1aHash hash, StateGenerator? generator) {
+    private static void AppendGenerator(ref ProbeHash hash, StateGenerator? generator) {
         hash.Add(value: ((byte)((generator is null)
             ? 0
             : 1)));
@@ -373,7 +373,7 @@ public static partial class WorldStateHashComposition {
             hash.Add(value: ((uint)(outcome.Multiplicity ?? 0)));
         }
     }
-    private static void AppendLattice(ref Fnv1aHash hash, WorldStateFieldTrait? lattice) {
+    private static void AppendLattice(ref ProbeHash hash, WorldStateFieldTrait? lattice) {
         hash.Add(value: ((byte)((lattice is null)
             ? 0
             : 1)));
@@ -443,7 +443,7 @@ public static partial class WorldStateHashComposition {
             }
         }
     }
-    private static void AppendVisibility(ref Fnv1aHash hash, StateVisibility? visibility) {
+    private static void AppendVisibility(ref ProbeHash hash, StateVisibility? visibility) {
         StateVisibilityHash.Append(hash: ref hash, visibility: visibility);
     }
 }

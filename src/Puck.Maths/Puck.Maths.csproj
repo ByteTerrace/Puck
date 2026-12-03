@@ -9,4 +9,7 @@
         <PuckLayer>Leaf contracts and data</PuckLayer>
         <RootNamespace>Puck.Maths</RootNamespace>
     </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="System.IO.Hashing" Version="[11.*, )" />
+    </ItemGroup>
 </Project>

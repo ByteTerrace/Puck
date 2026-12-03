@@ -1485,7 +1485,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   an unmeasured surface as black. Wherever no cascade holds a point (past the
   cascades, blended across the band at their edge by the K row's coverage lanes;
   on glass; in a view with none, as `world.shadows off` makes) a shadowing
-  directional's visibility is the probes' light bits (`sdfShadowRoleAnswer`). `SdfMeshIrradianceGatherDeviceLawTests` holds the GPU and CPU
+  directional's visibility is the probes' light bits (`sdfLightVisibility`). `SdfMeshIrradianceGatherDeviceLawTests` holds the GPU and CPU
   gathers to the same slots, weights, share and sun visibility.
   Relocation (`SdfMeshIrradiance.PlaceBatch`) keeps a probe clear of geometry within
   its own cell; every lookup uses its recorded offset. Placement takes the nearest clear exit; its short rejection rays

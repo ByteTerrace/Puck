@@ -19,6 +19,8 @@ let lookTeal = "#2F6E7A"
 let lookBrass = "#C8902E"
 let lookGlass = "#EEF8F6"
 let lookPaving = "#C46F4C"
+// The lawn the building stands on when a world stands it alone (root.puck's grounds).
+let lookLawn = "#86A35C"
 
 // The floor: a tile's two clays, the grout between tiles, the cream pad under a display and the joint drawn over it.
 let lookTile = "#B4553A"

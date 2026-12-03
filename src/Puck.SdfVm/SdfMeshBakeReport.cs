@@ -471,8 +471,12 @@ internal static class SdfMeshBakeReport {
         // The groups that finished with no mesh, each with why: a group the bake drops renders nothing.
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
 
-        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty)));
+        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + Provenance(seconds: seconds)));
     }
+    // The done line's provenance, last on the line: the build, machine and the foreign load over the bake's own seconds. A
+    // bake has nothing that settles, so a load over the limit (or unknown) is what marks its seconds partial.
+    private static string Provenance(double seconds) =>
+        $" provenance=[{Puck.Hosting.ReadingProvenance.Since(from: (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency))), settled: Puck.Hosting.SettledEnds.NotApplicable)}]";
     /// <summary>Writes the line for a stage that held one group's worker past <see cref="SlowStageSeconds"/>, so the
     /// bake's long poles can be found; a faster stage writes nothing.</summary>
     /// <param name="residency">The residency's name.</param>

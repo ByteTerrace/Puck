@@ -274,7 +274,7 @@ public sealed partial class WorldDisclosureImages {
     // row's masks that no audience has answered with for a window are let go once the row holds more than a few; an
     // audience that still holds one keeps reading it, and a later audience with the same mask composes its own.
     private Composition Masked(int row, ReadOnlySpan<byte> mask) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         hash.Add(values: mask);
         var held = (m_masked[row] ??= []);

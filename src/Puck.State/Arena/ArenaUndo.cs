@@ -677,7 +677,7 @@ public sealed partial class StateArena {
         m_reindexCount = 0;
     }
 
-    internal void AddUndoTo(ref Fnv1aHash hash) {
+    internal void AddUndoTo(ref ProbeHash hash) {
         if (m_undo is null) {
             return;
         }
@@ -805,8 +805,8 @@ public sealed partial class StateArena {
                 m_seen.Clear();
             }
         }
-        public void AddTo(ref Fnv1aHash hash) {
-            hash.Add(value: Fnv1aHash.Compute(values: Name.AsSpan()));
+        public void AddTo(ref ProbeHash hash) {
+            hash.Add(value: ProbeHash.Compute(values: Name.AsSpan()));
             hash.Add(value: ((ulong)Depth));
             hash.Add(value: ((ulong)Rows.Length));
             foreach (var row in Rows) {
@@ -909,7 +909,7 @@ public sealed partial class StateArena {
                 Add(new ArenaJournalEntry(Column: entry.Column, Index: entry.Index, Number: number, Reference: reference), (entry.Components ?? []), memberName);
             }
         }
-        public void AddTo(ref Fnv1aHash hash) {
+        public void AddTo(ref ProbeHash hash) {
             hash.Add(value: (Rewindable ? 1UL : 0UL));
             hash.Add(value: ((ulong)m_count));
             for (var index = 0; (index < m_count); index++) {

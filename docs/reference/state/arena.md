@@ -413,7 +413,7 @@ they aren't interchangeable.
 | Counter | Moves when | Use it to |
 |---|---|---|
 | `RowVersion` | A committed change leaves the row's bytes different from what they held when the outermost scope opened, or an unscoped write changes a byte. | Prove a row's content unchanged between two evaluations. |
-| `RowGeneration` | Any mutation of the row, including a write of the same value and a rewind. | Invalidate a cached answer derived from the row's storage. |
+| `RowGeneration` | Any mutation of the row, including a write of the same value and a rewind, and any mutation of a row its clock nests on (`StateCatalog.NestedClocks`). | Invalidate a cached answer derived from the row's storage, or from its live numbers at fixed clocks. |
 | `RowStructureVersion` | A move of `RowVersion` that changed anything but a held cell's value, clock, behaviour or observation stamp: the row's members, their order, a cursor, a drawn mask, a cell's audience. | Prove a row holds the same cells in the same order, whatever their values. |
 
 A **structure version** takes a value no row has held before each time it
@@ -451,7 +451,17 @@ the row for delivery, which is all `CopyChangedRows` and publication read, moves
 its version once per change, makes the row opaque to an open change window, and
 ends the rewind of every undo group holding the row, except the group a rewind
 is restoring. A writer that skipped it would change state that no session
-receives.
+receives. An unscoped write passes the door after its bytes land, as a commit
+settles after its scope's writes, so the move it reports names the slot as the
+write leaves it: a projection import that replaces a slot's key names the key
+that left and the one that joined.
+
+A nested row's live numbers read its parent's line (`StateAdvance.By`), so a
+cache keyed on the nested row's generation and the clocks must hear the parent's
+changes too. A write that moves the parent's line settles the nested rows first
+(`SettleNested`), which writes them; a load, restore or projection import of the
+parent alone writes nothing of theirs, so every parent generation move also
+moves the generation of each row nested on it, at every depth.
 
 An unchanged version proves that stored values are unchanged. It doesn't prove
 that a tick-dependent or host-dependent read gives the same answer. Construction
@@ -482,24 +492,47 @@ Nothing hashes, exports or checkpoints it.
 An answer folded over every number of a row (a product, a sum, a distribution)
 is kept by `ArenaRowMirror`, which hands a fold (`IArenaRowFold`) only the
 numbers that left or joined the row since the last read. `ArenaRowAggregate`
-wraps a mirror and a fold for readers on several threads, and the `bagOdds`
-and `fingerprint` operands are built on it.
+wraps a mirror and a fold for readers on several threads. The `bagOdds` and
+`fingerprint` operands are built on it, and so is every row fold (`sum`,
+`count`, `all`, `any`, `argmin`, `argmax`) whose body reads only its member
+(`FoldAggregate`, below).
 
 The mirror keeps the number it last handed the fold under each key. At each
 sync it compares that copy with the row at three sets of keys:
 
 - the cells the committed change door reported since its last read
-  (`TryReadCellMoves`, after `WatchCellMoves`);
-- the keys the open scopes touch now (`TryCollectOpenKeys`);
+  (`TryReadCellMoves`, after `WatchCellMoves`), and the members it reported
+  joining or leaving;
+- the keys the open scopes touch now (`TryCollectOpenKeys` with `ignoreOrder`);
 - the keys they touched at the last sync, which a rewind may since have taken
   back with nothing reported.
 
-When those can't name the keys, the mirror walks the row once and still hands
-the fold only the differences. That happens when a commit changed the row's
-membership or order (the door names the whole row), the feed overflowed, or an
-open scope relinked the row. A new arena, a row with a value-over-time trait, a
-change set larger than the row, or a fold that refuses a change rebuilds the
-fold from the row.
+The door takes a change beyond a held cell's value as the whole row, and says
+why (`ArenaCellMoveKind`). A member that joined or left is named (`Member`):
+every way a key joins or leaves a member row writes its slot's `MemberKey`, and
+a value appearing on or leaving a held member writes its `Presence`. A move of
+the members' links, ends or count, or of a slot no member holds once the
+commit lands, is `Slots`, and changes no member's number by itself, so the
+mirror passes over it. A rule's due list and the publication carrier take every
+such move as the whole row: the carrier marks the row whole for every kind but
+`Cell`, and the due list asks only `ArenaCellMove.NamesCell`.
+
+When the keys can't be named, the mirror walks the row once and still hands
+the fold only the differences. That happens when a change reaches the row that
+no narrower kind describes (a restore, a cursor), the feed overflowed, or an
+open scope changed the row in a way no key describes. It also walks when the
+distinct keys named outnumber the row's cells, since the walk is then the
+cheaper way. A new arena, a row with a value-over-time trait, a change set
+larger than the row, or a fold that refuses a change rebuilds the fold from the
+row. The mirror reads a named key as the walk would (`TryReadHeldNumber`), so a
+member whose value is absent is held in both, as its stored zero.
+
+Readers on several threads may share an arena that no writer holds, so
+everything a read derives and stores in the arena is safe to derive at once.
+The watch flags `WatchCellMoves` sets are sized with the layout's rows, so two
+first reads on different rows each set their own. A linked row's position view
+is published together with the generation it answers for, and only once filled,
+so no reader trusts a view another reader has not finished.
 
 Three properties make the kept answer equal to a full recompute:
 
@@ -517,13 +550,38 @@ Three properties make the kept answer equal to a full recompute:
   equals the fold rebuilt from the same multiset, and determinism holds
   because both depend only on the multiset.
 
-`IncrementalAggregateLawTests` compares both operands and a counting fold with a
-recompute after every edit of a seeded sequence of writes, mints, removals and
-nested scopes.
+A row fold is kept this way only when its body reads nothing but its member
+(`ProgramNode.ReadsOnlyMember`, set by the closure builder from each node's
+kind and its operands; a read, a call argument, a call or a nested fold clears
+it). The body is then a function of the member, scored once as each number
+joins or leaves. The ordered walk stays the definition: the kept answer is
+given only where it can't depend on the order, and the walk answers the rest.
+
+- A sum refuses where some prefix of the walk leaves the carrier. Every
+  prefix lies between the sum of the negative terms and the sum of the positive
+  terms, kept exactly in 128 bits. While both fit the carrier no prefix can
+  refuse; when the whole sum doesn't fit, the last prefix refuses. Between the
+  two, the walk decides.
+- `argmin` and `argmax` keep each (score, member) pair sorted. A tie for the
+  winning score between different members is the walk's, which keeps the
+  first member it reaches.
+- A body that faults anywhere, and an absent body that some earlier member
+  could beat to the stop (a zero for `all`, a nonzero for `any`, an overflow
+  for `sum`), are the walk's too. `count` with an absent member is absent.
+
+`IncrementalAggregateLawTests` compares both operands, a counting fold and nine
+row folds with a recompute after every edit of a seeded sequence of writes,
+mints, removals, reorders, positional inserts and nested scopes. The folds'
+oracle is the ordered walk, written out in the test. It also checks a slot
+freed and taken again by an equal value in one commit, where only the slot's
+key moved; a projection import that replaces a slot's key and one that takes a
+free slot; a fold over a nested clock after its parent alone is reloaded; and,
+over many fresh arenas, first reads racing on different rows and walks racing
+on one cold linked row.
 
 ## State hashing
 
-`ComputeHash` folds the whole arena into one 64-bit FNV-1a value. It's how two
+`ComputeHash` folds the whole arena into one 64-bit `ProbeHash` value. It's how two
 hosts, or a replay and its recording, prove they hold the same state.
 
 The value is a combination of digests: each row folds into its own digest

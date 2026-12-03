@@ -273,9 +273,13 @@ public sealed class WorldScatterView {
                 var radius = m_streamRadii[cell.Placement];
 
                 m_streamedCells.Add(item: cell);
+                var judged = 0;
+
                 foreach (var key in generator.CellsTouching(box: box.Grow(margin: radius), placement: cell.Placement)) {
+                    judged++;
                     if (generator.CellBox(key: key).DistanceTo(other: in box) <= radius) { _ = m_wanted.Add(item: key); }
                 }
+                WorldScatterWork.Streamed(cells: judged);
             }
         }
         foreach (var key in m_wanted) {

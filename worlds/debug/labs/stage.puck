@@ -1,0 +1,91 @@
+// The labs' stage: the debug world set (../set.puck: its bodies, gravity, collision, pacing, sun, sky, air and player)
+// on an 18 m inspection floor, with the inspection cameras round the stage's centre and the seats booting there, at the
+// `stage` spawn point. A lab built on it seats the set's player and overrides what it needs by id: its own light, air,
+// draw distance or floor. A lab that declares spawn points of its own names the one its seats boot at in
+// `bodies.seatSpawns`, since composition refuses a document that declares spawn points while its seats stay on the
+// basis's.
+schema: "puck.world.definition.v1"
+basis: "../set"
+import "../../standard/camera"
+
+documentId: "lab-stage"
+
+bodies {
+  seatSpawns [
+    stage
+  ]
+}
+
+cameras [
+  lookCamera("front", [0, 1.5, -5.3], [0, 1.13, 0], 0.65)
+  lookCamera("three-quarter", [2.9, 2, -4.8], [0, 1.13, 0], 0.65)
+  lookCamera("rear", [-2.7, 2, 4.6], [0, 1.15, 0], 0.65)
+  lookCamera("flight-stage", [4, 4.3, -6.5], [0, 2.8, 0], 0.65)
+  lookCamera("head", [0.9, 2, -2.05], [0, 1.84, 0], 0.54)
+  lookCamera("face", [0, 1.9, -1.7], [0, 1.86, 0], 0.5)
+  lookCamera("face-side", [1.5, 1.9, -0.9], [0, 1.86, 0], 0.5)
+  lookCamera("shoulder", [1.4, 1.75, -1.5], [0.35, 1.4, 0], 0.55)
+  lookCamera("back-close", [-0.8, 1.9, 2.2], [0, 1.2, 0], 0.75)
+  lookCamera("shoulder-top", [0.42, 2.9, -0.35], [0.42, 1.42, 0], 0.55)
+  lookCamera("boots", [0.9, 0.55, -1.7], [0, 0.35, 0], 0.6)
+  lookCamera("knee", [0.75, 0.95, -0.95], [0.05, 0.7, 0], 0.42)
+  lookCamera("boots-side", [1.9, 0.45, -0.4], [0.2, 0.35, 0], 0.55)
+  lookCamera("boots-rear", [0.7, 0.6, 1.8], [0, 0.35, 0], 0.6)
+]
+
+placements {
+  placement "floor" {
+    prototype: "floor"
+    grip {
+      holdable: true
+    }
+    position [0, 0, 0]
+    solid
+  }
+}
+
+prototypes {
+  prototype "floor" {
+    document {
+      name: "floor"
+      palette [
+        {
+          color: "#ADA69F"
+          emissive: 0
+          specular: 0.02
+          roughness: 0.85
+        }
+      ]
+      schema: "puck.creation.v2"
+      shape Box "ground" {
+        material: 0
+        position [0, -0.2, 0]
+        scale [18, 0.2, 18]
+      }
+    }
+  }
+}
+
+spawnPoints [
+  { id: "stage", position [0, 0, 0], yawDegrees: 0 }
+]
+
+// The inspection layouts, each one of the cameras above alone. They follow the player's own play layout (player.puck),
+// which a boot shows first.
+views {
+  cameraLayout("three-quarter")
+  cameraLayout("front")
+  cameraLayout("rear")
+  cameraLayout("flight-stage")
+
+  cameraLayout("head")
+  cameraLayout("face")
+  cameraLayout("face-side")
+  cameraLayout("shoulder")
+  cameraLayout("back-close")
+  cameraLayout("shoulder-top")
+  cameraLayout("boots")
+  cameraLayout("knee")
+  cameraLayout("boots-side")
+  cameraLayout("boots-rear")
+}

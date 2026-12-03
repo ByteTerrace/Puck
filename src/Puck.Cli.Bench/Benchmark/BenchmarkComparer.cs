@@ -50,8 +50,9 @@ internal sealed record BenchmarkRunComparison(string Backend, IReadOnlyList<Benc
 /// <summary>
 /// Compares two benchmark reports chapter by chapter. A comparison is refused, by name, when it would set unlike things
 /// side by side: another route, unlike conditions, a run that began in lockstep, or a metric one report lacks. A chapter
-/// is comparable, a changed workload, or unavailable; the numbers of a comparable chapter are set side by side with the
-/// difference, and no threshold judges them. No frame of one run is compared with a frame of another.
+/// is comparable, a changed workload, or unavailable; the counts of a comparable chapter (its exact and per-frame readings)
+/// are set side by side with the difference, and no threshold judges them. Its timings are never compared: one run each is
+/// no comparison, and <c>puck measure</c> compares timings over interleaved pairs.
 /// </summary>
 internal sealed class BenchmarkComparison {
     private BenchmarkComparison(IReadOnlyList<BenchmarkRunComparison> runs) => Runs = runs;
@@ -134,6 +135,11 @@ internal sealed class BenchmarkComparison {
         if (differences.Length > 0) {
             refusals.Add(item: new(Code: UnlikeConditions, Message: string.Join(separator: "; ", values: differences)));
         }
+        // Two runs differ on purpose only in their build; another machine, device or checkout is another experiment.
+        if ((ProvenanceOf(run: baseline) is { } before) && (ProvenanceOf(run: candidate) is { } after)
+            && before.Differences(other: after).Where(predicate: static part => (part is not ("build" or "checkout"))).ToArray() is { Length: > 0 } unlike) {
+            refusals.Add(item: new(Code: UnlikeConditions, Message: $"the runs' provenance differs in {string.Join(separator: ", ", values: unlike)}: {before} against {after}"));
+        }
         foreach (var (side, run) in new[] { ("baseline", baseline), ("candidate", candidate) }) {
             if (run["lockstepAtEntry"]?.GetValue<bool>() == true) {
                 refusals.Add(item: new(Code: BeganInLockstep, Message: $"the {side} run began with presentation locked to ticks, which makes every frame of it a tick-paced frame"));
@@ -165,6 +171,8 @@ internal sealed class BenchmarkComparison {
 
         return new BenchmarkRunComparison(Backend: backend, Chapters: chapters, Refusals: refusals);
     }
+
+    private static Puck.Hosting.ReadingProvenance? ProvenanceOf(JsonObject run) => Puck.Hosting.ReadingProvenance.FromJson(json: run["machine"]?["provenance"]);
 
     private static string[] ChapterNames(JsonObject run) => (run["loops"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault()?["chapters"] is JsonArray chapters
         ? [.. chapters.OfType<JsonObject>().Select(selector: static chapter => (chapter["name"]?.GetValue<string>() ?? string.Empty))]
@@ -216,7 +224,8 @@ internal sealed class BenchmarkComparison {
             return new BenchmarkChapterComparison(Loop: kind, Name: name, Outcome: BenchmarkOutcome.Unavailable, Reason: "a metric is missing", Hash: "not compared", Deltas: []);
         }
 
-        var deltas = left.Where(predicate: pair => right.ContainsKey(key: pair.Key)).Select(selector: pair => new BenchmarkDelta(Name: pair.Key, Baseline: pair.Value.Value, Candidate: right[pair.Key].Value, Unit: pair.Value.Unit, Kind: pair.Value.Kind)).ToArray();
+        // A timing read on one run each is never set beside another: puck measure compares timings, over pairs, alone.
+        var deltas = left.Where(predicate: pair => (pair.Value.Kind != BenchmarkReadingKind.Load) && right.ContainsKey(key: pair.Key)).Select(selector: pair => new BenchmarkDelta(Name: pair.Key, Baseline: pair.Value.Value, Candidate: right[pair.Key].Value, Unit: pair.Value.Unit, Kind: pair.Value.Kind)).ToArray();
         var hash = (!fresh ? "not compared (a run that was not fresh)" : (string.Equals(a: baseline["stateHash"]?.GetValue<string>(), b: candidate["stateHash"]?.GetValue<string>(), comparisonType: StringComparison.Ordinal) ? "same" : "different"));
 
         return new BenchmarkChapterComparison(Loop: kind, Name: name, Outcome: BenchmarkOutcome.Comparable, Reason: null, Hash: hash, Deltas: deltas);
@@ -272,7 +281,7 @@ internal sealed class BenchmarkComparison {
                 }
             }
         }
-        writer.WriteLine(value: $"compared {Compared} chapter(s); {Unavailable} unavailable; {Refusals.Count()} refusal(s). Timings are read on one run each: a difference in them is a lead, which puck measure confirms in a quiet window.");
+        writer.WriteLine(value: $"compared {Compared} chapter(s); {Unavailable} unavailable; {Refusals.Count()} refusal(s). Only counts are compared: a timing read on one run each is no comparison, and puck measure compares timings over interleaved pairs.");
     }
 
     private static string Describe(BenchmarkOutcome outcome) => outcome switch {

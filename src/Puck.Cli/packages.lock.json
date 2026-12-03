@@ -939,7 +939,10 @@
         }
       },
       "ByteTerrace.Puck.Maths": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.IO.Hashing": "[11.*, )"
+        }
       },
       "ByteTerrace.Puck.Networking": {
         "type": "Project",
@@ -1069,6 +1072,7 @@
           "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Gate": "[1.0.0, )",
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )",
           "Puck.World.Addons": "[1.0.0, )"

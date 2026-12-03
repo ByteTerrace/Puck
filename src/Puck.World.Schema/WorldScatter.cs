@@ -166,7 +166,7 @@ public sealed class WorldScatterFields {
         ArgumentNullException.ThrowIfNull(argument: program);
         if (program.Fields.Count == 0) { return 0UL; }
         var binding = (Binding)Bind(program: program);
-        var revisions = Fnv1aHash.Create();
+        var revisions = ProbeHash.Create();
 
         foreach (var rows in binding.Rows) {
             foreach (var (lattice, field) in rows) {
@@ -208,6 +208,7 @@ public sealed class WorldScatterFields {
                 header[3] = range.X0; header[4] = range.X1; header[5] = range.Y0; header[6] = range.Y1; header[7] = range.Z0; header[8] = range.Z1;
                 hash = System.IO.Hashing.XxHash3.HashToUInt64(seed: unchecked((long)hash), source: MemoryMarshal.AsBytes(span: header));
                 if (!read) { continue; }
+                WorldScatterWork.StampHashed(cells: ((range.X1 - range.X0 + 1) * (range.Y1 - range.Y0 + 1) * (range.Z1 - range.Z0 + 1)));
                 for (var y = range.Y0; (y <= range.Y1); y++) {
                     for (var z = range.Z0; (z <= range.Z1); z++) {
                         var cells = values.Row(field: row, layer: y, z: z)[range.X0..(range.X1 + 1)];
@@ -666,7 +667,7 @@ public sealed class WorldScatterGenerator {
     private static Entry Compile(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement, ulong worldSeed) {
         var scatter = placement.Scatter!;
         var frame = (frames.TryGetValue(key: placement.Id, value: out var compiled) ? compiled : WorldPlacementStamp.ResolveFrame(definition: definition, row: placement));
-        var salt = Fnv1aHash.Create();
+        var salt = ProbeHash.Create();
 
         salt.Add(value: worldSeed);
         salt.Add(value: placement.Id);
@@ -768,9 +769,11 @@ public static class WorldScatterWork {
     private static readonly WorkKind Instances = new("world.scatter.instances-generated", "count", WorkClass.Deterministic);
     private static readonly WorkKind ContactCells = new("world.scatter.contact-cells", "count", WorkClass.Deterministic);
     private static readonly WorkKind Compositions = new("world.scatter.compositions", "count", WorkClass.Deterministic);
+    private static readonly WorkKind StampCells = new("world.scatter.stamp-cells-hashed", "cells", WorkClass.Deterministic);
+    private static readonly WorkKind StreamedCells = new("world.scatter.cells-streamed", "cells", WorkClass.Pacing);
 
     /// <summary>Gets the process totals; readers take differences for a work window.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions], name: "world.scatter");
+    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Cells, Instances, ContactCells, Compositions, StampCells, StreamedCells], name: "world.scatter");
 
     /// <summary>Counts one generated cell.</summary>
     /// <param name="instances">The instances it holds.</param>
@@ -782,6 +785,13 @@ public static class WorldScatterWork {
     public static void ContactCellBuilt() => ProcessWork.Add(ContactCells, 1L);
     /// <summary>Counts one query set composed from the attached colliders and scatter cells.</summary>
     public static void Composed() => ProcessWork.Add(Compositions, 1L);
+    /// <summary>Counts the lattice cells one field stamp hashed for one field row.</summary>
+    /// <param name="cells">The cells hashed.</param>
+    public static void StampHashed(int cells) => ProcessWork.Add(StampCells, cells);
+    /// <summary>Counts the cells a presentation update judged against its views, which it does only when a view entered
+    /// another cell of a placement's grid.</summary>
+    /// <param name="cells">The cells judged.</param>
+    public static void Streamed(int cells) => ProcessWork.Add(StreamedCells, cells);
 }
 /// <summary>A world's resident scatter cells, shared in-process by the authority and every presentation of the same
 /// definition (<see cref="Of"/>): each cell is held under its content identity, the cell and the input stamp it was

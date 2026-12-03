@@ -148,29 +148,30 @@ float3 sdfGlassIndirectAt(SdfMeshProbes probes, float3 normal) {
     return ((probes.slotStride != 0u) ? sdfViewsIndirectSeen(probes, normal) : sdfMeshIndirectSeen(probes, normal));
 }
 
-float3 sdfGlassEnvironmentAt(SdfMeshProbes probes, float3 reflectDirection, float roughness) {
+// The irradiance volume's reflection split along `reflectDirection`, from the pixel's slots on the views path and the
+// probes about the point on the mesh path.
+SdfReflectionShare sdfGlassReflectionShare(SdfMeshProbes probes, float3 reflectDirection) {
     if (probes.slotStride != 0u) {
-        SdfReflectionShare share = sdfViewsReflectionShare(probes, reflectDirection);
-
-        return (share.added + ((share.sky > 0.0) ? (share.sky * worldEnvironmentReflection(reflectDirection, roughness)) : float3(0.0, 0.0, 0.0)));
+        return sdfViewsReflectionShare(probes, reflectDirection);
     }
-    if (!sdfMeshAnswers(probes)) {
-        SdfReflectionShare unanswered = sdfMeshReflectionUnansweredShare();
-
-        return (unanswered.added + ((unanswered.sky > 0.0) ? (unanswered.sky * worldEnvironmentReflection(reflectDirection, roughness)) : float3(0.0, 0.0, 0.0)));
-    }
-    return sdfMeshReflectionSeen(probes, reflectDirection, worldEnvironmentReflection(reflectDirection, roughness));
+    return sdfMeshReflectionShare(probes, reflectDirection);
 }
-// The environment the nearest pane face reflects along `reflectDirection`: the irradiance volume's reflection and the sky
-// (sdfGlassEnvironmentAt), under what the glass reflections' cells about the pixel answer, read and blended as views read
+// The environment a pane face reflects along `reflectDirection`: the irradiance volume's reflection and the sky, and on the
+// nearest face (`screen`) under what the glass reflections' cells about the pixel answer, read and blended as views read
 // and blend theirs (sdfViewsScreenRead, sdfViewsScreenOver). `face` is the face's geometric normal at `surfacePoint`, `t`
-// its ray distance.
-float3 sdfGlassReflectedEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, float roughness) {
-    float3 volume = sdfGlassEnvironmentAt(probes, reflectDirection, roughness);
-    SdfViewsScreenRead read = sdfViewsScreenRead(p, surfacePoint, face, t);
-    float3 sky = ((read.kept && (read.open > 0.0)) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));
+// its ray distance. The sky is read once for both. The pixel kernel calls this from one place, since each call inlines the
+// volume's reflection, the sky and the screen read whole.
+float3 sdfGlassEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, float roughness, bool screen) {
+    SdfReflectionShare share = sdfGlassReflectionShare(probes, reflectDirection);
+    SdfViewsScreenRead read = sdfViewsScreenNone();
 
-    return sdfViewsScreenOver(read, volume, sky);
+    if (screen) {
+        read = sdfViewsScreenRead(p, surfacePoint, face, t);
+    }
+    bool open = (read.kept && (read.open > 0.0));
+    float3 sky = (((share.sky > 0.0) || open) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));
+
+    return sdfViewsScreenOver(read, (share.added + (share.sky * sky)), (open ? sky : float3(0.0, 0.0, 0.0)));
 }
 
 SdfShadeSurface sdfGlassMakeSurface(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes, uint4 occluders) {
@@ -193,12 +194,20 @@ SdfShadeSurface sdfGlassMakeSurface(SdfMaterialData material, float3 position, f
     return surface;
 }
 
-// Evaluates direct + indirect lighting and specular highlights using the tile's precomputed `lights` list and resolved `probes`.
-float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
-    SdfLightList lights, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights, out float incoming,
-    out float3 radiance, out float3 indirect, out float3 rim, out float attenuation, out float linework) {
+// The light a surface takes from the indirect light seen about it (sdfGlassIndirectAt) under `occlusion`, beside its direct
+// `radiance`: what it receives, and the luminance of all it takes (`incoming`).
+float3 sdfGlassWithIndirect(SdfMaterialData material, float3 radiance, float3 seen, float occlusion, out float3 indirect, out float incoming) {
+    indirect = (seen * occlusion);
+    incoming = dot((radiance + indirect), PuckRec709Luminance);
+    return (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
+}
+// Evaluates direct lighting and specular highlights using the tile's precomputed `lights` list and resolved `probes`, and
+// the analytic occluders' ambient occlusion its indirect light takes (sdfGlassWithIndirect).
+void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
+    SdfLightList lights, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights,
+    out float3 radiance, out float analyticOcclusion, out float3 rim, out float attenuation, out float linework) {
     SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
-    float analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
+    analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
     bool indirectSky = ((passGroup.indirectSources & SDF_INDIRECT_SOURCES_SKY) != 0u);
 
     radiance = (indirectSky ? float3(0.0, 0.0, 0.0) : (worldSkyIrradiance(normal) * analyticOcclusion));
@@ -229,11 +238,6 @@ float3 sdfGlassReceived(SdfMaterialData material, float3 position, float3 normal
             }
         }
     }
-
-    indirect = (sdfGlassIndirectAt(probes, normal) * analyticOcclusion);
-    incoming = dot((radiance + indirect), PuckRec709Luminance);
-
-    return (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
 }
 
 // Walks specular highlights alone over `lights` for a curved or tilted inner glass interface that reuses the nearest
@@ -571,6 +575,11 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             // The near layer walks the tile's lights, and a far layer does where it can reuse none of the near layer's
             // light; the walk is one site below, so its state is live once in the loop rather than once per branch.
             bool walks = isNear;
+            // Whether this layer reads its own environment rather than the near layer's; it is read at one site below.
+            bool readsEnvironment = isNear;
+            // Likewise whether it reads its own indirect light, under `occlusion`.
+            bool readsIndirect = false;
+            float occlusion = nearAnalyticOcclusion;
 
             if (!isNear) {
                 float alignment = dot(normal, nearNormal);
@@ -595,11 +604,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     float hemisphereShare = lerp(0.35, 1.0, saturate(0.5 + (0.5 * alignment)));
 
                     radiance = (nearRadiance * hemisphereShare);
-                    indirect = (sdfGlassIndirectAt(nearProbes, normal) * nearAnalyticOcclusion);
-                    incoming = dot((radiance + indirect), PuckRec709Luminance);
-                    if (needsEnv) {
-                        environment = sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness);
-                    }
+                    readsIndirect = true;
+                    readsEnvironment = needsEnv;
                     if (!boundShade && (passedWeight >= 0.02) && (roughness < 0.65)) {
                         farLightWalks++;
                         highlights = sdfGlassSpecularHighlights(material, surfacePoint, normal, rayDirection, nearProbes, tileLights);
@@ -609,19 +615,27 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                         attenuation = nearAttenuation;
                         linework = nearLightLinework;
                     }
-                    received = (radiance + (indirect * (passGroup.indirectApply.rgb * (material.receive * passGroup.indirectApply.w))));
                 } else {
                     farLightWalks++;
                     walks = true;
                 }
             }
             if (walks) {
-                received = sdfGlassReceived(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
-                    highlights, incoming, radiance, indirect, rim, attenuation, linework);
+                sdfGlassDirect(material, surfacePoint, normal, rayDirection, nearProbes, tileLights, shadeBinding, shadeStamp,
+                    highlights, radiance, occlusion, rim, attenuation, linework);
+                readsIndirect = true;
+                readsEnvironment = (readsEnvironment || needsEnv);
+            }
+            if (readsIndirect) {
+                received = sdfGlassWithIndirect(material, radiance, sdfGlassIndirectAt(nearProbes, normal), occlusion, indirect, incoming);
+            }
+
+            float3 ownEnvironment = float3(0.0, 0.0, 0.0);
+
+            if (readsEnvironment) {
+                ownEnvironment = sdfGlassEnvironment(sdfPixelAt(view, pixel, 0u), surfacePoint, face, t, nearProbes, reflectDirection, roughness, (isNear && needsEnv));
                 if (needsEnv) {
-                    environment = (isNear
-                        ? sdfGlassReflectedEnvironment(sdfPixelAt(view, pixel, 0u), surfacePoint, face, t, nearProbes, reflectDirection, roughness)
-                        : sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness));
+                    environment = ownEnvironment;
                 }
             }
             if (isNear) {
@@ -637,7 +651,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 nearRim = rim;
                 nearAttenuation = attenuation;
                 nearLightLinework = linework;
-                nearEnvironment = (needsEnv ? environment : sdfGlassEnvironmentAt(nearProbes, reflectDirection, roughness));
+                nearEnvironment = ownEnvironment;
                 nearIncoming = incoming;
                 nearAnalyticOcclusion = sdfOccludersAmbient(tileLights.occluders, surfacePoint, normal, SDF_TRANSFORM_SLOT_NONE);
             }
@@ -725,23 +739,23 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         if (hasInsideScatter) {
             float3 normal = -rayDirection;
             float3 scatterPoint = (origin + (rayDirection * (startRay + (0.5 * insideDistance))));
-            float incoming;
-            float3 received;
+            float3 radiance;
+            float occlusion = nearAnalyticOcclusion;
 
             if (hasNearLight) {
-                float hemisphereShare = lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(normal, nearNormal))));
-                float3 radiance = (nearRadiance * hemisphereShare);
-                float3 indirect = (sdfGlassIndirectAt(nearProbes, normal) * nearAnalyticOcclusion);
-
-                incoming = dot((radiance + indirect), PuckRec709Luminance);
-                received = (radiance + (indirect * (passGroup.indirectApply.rgb * (insideMaterial.receive * passGroup.indirectApply.w))));
+                radiance = (nearRadiance * lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(normal, nearNormal)))));
             } else {
-                float3 highlights, radiance, indirect, rim;
+                float3 highlights, rim;
                 float attenuation, linework;
 
-                received = sdfGlassReceived(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, tileLights,
-                    (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, incoming, radiance, indirect, rim, attenuation, linework);
+                sdfGlassDirect(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, tileLights,
+                    (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, radiance, occlusion, rim, attenuation, linework);
             }
+
+            float3 indirect;
+            float incoming;
+            float3 received = sdfGlassWithIndirect(insideMaterial, radiance, sdfGlassIndirectAt(nearProbes, normal), occlusion, indirect, incoming);
+
             added = (insideScattered * received * sdfLocalAdaptationGain(incoming));
         }
         color.rgb = (added + (insideTransmitted * color.rgb));

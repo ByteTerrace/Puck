@@ -407,8 +407,8 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         const int Screen = 3;
         // The first screen settled claims the lowest slot.
         const uint Slot = 0;
-        // A screen's nine mapping rows, then its ripple's rows, all zero for a screen that does not ripple.
-        const int Rows = (9 + SdfScreenRipple.Rows);
+        // A screen's ten mapping rows, then its ripple's rows, all zero for a screen that does not ripple.
+        const int Rows = (10 + SdfScreenRipple.Rows);
         const float Border = 0.03f;
         using var rig = new Rig(slots: 1);
         var mapping = new SourceMapping(
@@ -438,6 +438,8 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             0f, ((float)GpuSamplerFilter.Nearest), 0f, ((float)SdfScreenFace.Display),
             // No treatment: both treatment rows zero.
             0f, 0f, 0f, 0f,
+            0f, 0f, 0f, 0f,
+            // The display row, which SetScreenBrightness writes and no mapping does.
             0f, 0f, 0f, 0f,
         ];
 
@@ -494,13 +496,14 @@ public sealed partial class SdfWorldTablesUploadLawTests {
     [Fact]
     public void ATierViewsCodesRideTheSlotsAndScreensAndClearOnceItEnds() {
         const int Screen = 3;
-        const int Rows = (9 + SdfScreenRipple.Rows);
+        const int MappingRows = 10;
+        const int Rows = (MappingRows + SdfScreenRipple.Rows);
         using var rig = new Rig(slots: 4);
 
         float W(int slot) => MemoryMarshal.Cast<byte, float>(span: rig.Gpu.DeviceLocal(part: "dynamic-transforms", sizeBytes: (4 * DynamicTransformBytes)))[((slot * 12) + 3)];
         // The mapping region holds every slot's rows and the map's first 256 identities; the first screen settled holds
         // slot zero.
-        float Rate() => MemoryMarshal.Cast<byte, float>(span: rig.Gpu.DeviceLocal(sizeBytes: ((ulong)(((SdfWorldTables.MaxScreenSurfaces * Rows) * 16) + (256 * sizeof(uint))))))[(((0 * Rows) + 9) * 4) + 2];
+        float Rate() => MemoryMarshal.Cast<byte, float>(span: rig.Gpu.DeviceLocal(sizeBytes: ((ulong)(((SdfWorldTables.MaxScreenSurfaces * Rows) * 16) + (256 * sizeof(uint))))))[(((0 * Rows) + MappingRows) * 4) + 2];
 
         rig.Warm();
         rig.Engine.SettleScreenSlots(wanted: [Screen]);

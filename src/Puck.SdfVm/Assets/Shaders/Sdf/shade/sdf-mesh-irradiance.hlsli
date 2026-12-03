@@ -765,15 +765,4 @@ float3 sdfMeshIndirect(SdfMeshProbes probes, float3 normal) {
 
     return (skyLight + radiance);
 }
-// The environment a surface reflects along a mirror direction, occluded by the volume: the lighting-visible sky as far as
-// the probes about the point see it open along that direction, and where they do not, the light the surfaces about them
-// send back that way. A room reflects its walls, not the sky outside it.
-float3 sdfMeshReflection(SdfMeshProbes probes, float3 direction, float3 environment) {
-    float skyVisibility;
-    float3 radiance;
-    float3 skyLight;
-    sdfMeshIrradianceAt(probes, direction, skyVisibility, radiance, skyLight);
-
-    return ((environment * skyVisibility) + radiance);
-}
 #endif

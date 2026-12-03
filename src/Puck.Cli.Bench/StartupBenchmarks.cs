@@ -68,7 +68,7 @@ public static class StartupBenchmarks {
             ["cacheDir"] = ((cache is null) ? "(per sample)" : PuckPaths.Normalize(path: Path.GetFullPath(path: cache))),
         }, verb: "bench startup");
         var progress = (json ? Console.Error : Console.Out);
-        using var host = new BenchHostRecorder(sample: sampleHost);
+        using var host = new BenchHostRecorder(entryAssembly: artifact, sample: sampleHost);
         BenchReport Report(bool finished) => start with {
             Complete = (finished && (Summarize(rows, (worlds.Length * samples), headless, bake) is not null)),
             HostLoad = (finished ? host.Finish() : null),

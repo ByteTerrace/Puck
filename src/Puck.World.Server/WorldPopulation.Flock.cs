@@ -365,7 +365,7 @@ public sealed partial class WorldPopulation {
         );
     }
 
-    internal void AppendFlockStateHash(ref Fnv1aHash hash) {
+    internal void AppendFlockStateHash(ref ProbeHash hash) {
         foreach (var entry in m_entries) {
             hash.Add(value: entry.Generation);
             if (

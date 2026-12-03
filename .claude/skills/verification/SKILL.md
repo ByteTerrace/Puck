@@ -154,6 +154,31 @@ The World's one `settled` answer (`WorldMeasurementState`, implementing
 `world.gpu-timing`, `world.probe`, captures and `world.benchmark` readings
 `settled` or `partial(<what is still moving>)`.
 
+The tools enforce this, so no agent has to remember it (the owner's ruling,
+AGENTS.md "Measurement is reliable and predictable"). Every reading carries
+one stamp, `Puck.Hosting.ReadingProvenance`: the commit the binaries were
+built from and whether the build inputs were dirty, the checkout's distance
+behind the integration branch, the machine and device profile, the foreign
+load (CPU other processes used over the window), and whether the subject was
+settled at both ends. [Reading provenance](../../../docs/reference/cli.md#reading-provenance)
+lists where it prints. Read the stamp before the number:
+
+- A reading whose stamp starts `PARTIAL (not a verdict)` is no evidence for
+  or against anything. Name it partial with its reasons, and take it again in
+  a quiet, settled window.
+- A wall time is compared only by `puck measure`, which interleaves before and
+  after, excludes partial pairs, refuses two sides whose stamps differ in
+  anything but the build, and reports the spread across at least two usable
+  pairs. A single run's timing, and two runs set side by side, are never a
+  verdict; `puck benchmark compare` and `--against` compare counts only.
+- A binary built from another tree is refused, not run: a test assembly exits
+  86 at startup with `binaries built at X, tree at Y`, and a verb refuses such
+  a `--world-artifact` by name. Build again (an unchanged project compiles
+  nothing) and rerun; never work around the refusal.
+- Two instruments that observe one quantity and disagree are an instrument
+  error, never a reading: `puck benchmark idle` fails when the allocation trace
+  sampled nothing while the frame thread's allocated-bytes counter moved.
+
 A comparison also holds everything else fixed: the same document, camera,
 resolution, quality settings
 ([graphics options](../../../src/Puck.World/README.md#graphics-options)),

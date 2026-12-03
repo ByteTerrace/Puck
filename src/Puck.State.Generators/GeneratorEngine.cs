@@ -951,10 +951,10 @@ public static partial class GeneratorEngine {
 
     // The ladder's first three rungs, which every site of one running instance shares, folded once so a host that
     // seeds many sites folds the instance identity once rather than once per site.
-    internal static Fnv1aHash FoldInstance(ulong documentSeed, string instanceIdentity) {
+    internal static ProbeHash FoldInstance(ulong documentSeed, string instanceIdentity) {
         ArgumentNullException.ThrowIfNull(argument: instanceIdentity);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: EngineConstant);
         hash.Add(value: documentSeed);
@@ -966,7 +966,7 @@ public static partial class GeneratorEngine {
     }
     // The ladder's last rung over the instance's own fold; the fold is a value, so every site continues from the
     // same three rungs.
-    internal static ulong ComputeSiteSeed(Fnv1aHash instance, string site) {
+    internal static ulong ComputeSiteSeed(ProbeHash instance, string site) {
         ArgumentNullException.ThrowIfNull(argument: site);
 
         instance.Add(value: ((ulong)site.Length));
@@ -982,7 +982,7 @@ public static partial class GeneratorEngine {
     public static ulong ComputeStreamId(string site) {
         ArgumentNullException.ThrowIfNull(argument: site);
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ((ulong)site.Length));
         hash.Add(values: site.AsSpan());

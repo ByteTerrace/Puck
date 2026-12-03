@@ -1,7 +1,5 @@
 using Puck.Abstractions;
-using System.Security.Cryptography;
-using System.Text;
-using Puck.Assets;
+using Puck.Maths;
 using Puck.Confinement;
 
 namespace Puck.Cli;
@@ -10,7 +8,7 @@ namespace Puck.Cli;
 /// Reads what a checkout holds under a set of roots, for identities computed from their inputs at run time and never
 /// recorded: git's committed entry for each root in <c>HEAD</c> (a directory's tree id covers every committed file
 /// inside it), and, for every path under a root that <c>git status</c> reports as modified, staged, deleted or
-/// untracked, the path, its status and the SHA-256 of the bytes on disk. Files git ignores are not inputs.
+/// untracked, the path, its status and the identity key of the bytes on disk. Files git ignores are not inputs.
 /// A tree with no <c>.git</c> entry of its own, such as a <c>git archive</c> extraction (even one inside another
 /// repository), has no commit to read: every file under a root that the tree's own <c>.gitignore</c> rules keep (and
 /// never <c>bin</c> or <c>obj</c> output) is read from disk as a change, so ignored output a build writes beside its
@@ -25,7 +23,7 @@ public static class CheckoutContent {
     /// <summary>One path <c>git status</c> reports under a root.</summary>
     /// <param name="Entry">The porcelain entry, <c>XY path</c>.</param>
     /// <param name="Path">The path, forward-slashed and relative to the checkout.</param>
-    /// <param name="Content">The SHA-256 of the bytes on disk, or <c>absent</c> for a deleted file.</param>
+    /// <param name="Content">The identity key of the bytes on disk, or <c>absent</c> for a deleted file.</param>
     public sealed record Change(string Entry, string Path, string Content);
     /// <summary>What a checkout holds under a set of roots.</summary>
     /// <param name="Committed">The raw <c>git ls-tree -z HEAD -- roots</c> listing.</param>
@@ -36,24 +34,30 @@ public static class CheckoutContent {
         /// <returns>32 lowercase hexadecimal digits; a root absent from both <c>HEAD</c> and the disk hashes to the
         /// same value in every checkout.</returns>
         public string KeyOf(string root) {
-            using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+            var key = new IdentityKeyBuilder();
 
-            void Append(string text) =>
-                hash.AppendData(data: Encoding.UTF8.GetBytes(s: $"{text}\0"));
-
-            Append(text: root);
+            key.AppendFramed(text: root);
             foreach (var line in Committed.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\0')) {
                 var tab = line.IndexOf(value: '\t');
 
-                if ((tab >= 0) && (line[(tab + 1)..] == root)) { Append(text: line); }
+                if ((tab >= 0) && (line[(tab + 1)..] == root)) { key.AppendFramed(text: line); }
             }
             foreach (var change in Changes) {
-                if ((change.Path == root) || change.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: (root + "/"))) { Append(text: $"{change.Entry}\0{change.Content}"); }
+                if ((change.Path == root) || change.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: (root + "/"))) {
+                    key.AppendFramed(text: change.Entry);
+                    key.AppendFramed(text: change.Content);
+                }
             }
-            return Convert.ToHexStringLower(inArray: hash.GetHashAndReset()[..16]);
+            return key.Hex();
         }
     }
 
+    // The identity key of a file's bytes on disk.
+    private static string FileKey(string path) {
+        using var stream = File.OpenRead(path: path);
+
+        return IdentityKeyBuilder.HexOf(content: stream);
+    }
     // The files under the roots that the tree's own ignore rules keep, as git judges them: an archive carries its
     // .gitignore files, so a throwaway empty repository pointed at the tree lists exactly what a checkout of it would
     // not ignore. A build that writes ignored output beside its sources (compiled shaders) then changes no input. Null
@@ -92,10 +96,10 @@ public static class CheckoutContent {
 
         void Add(string relative) {
             if ((kept is not null) && !kept.Contains(item: relative)) { return; }
-            var content = ContentPin.OfFile(path: Path.Combine(
+            var content = FileKey(path: Path.Combine(
                 path1: repositoryRoot,
                 path2: relative
-            )).Hex;
+            ));
 
             changes[relative] = new Change(Content: content, Entry: $"tree {relative}", Path: relative);
         }
@@ -204,35 +208,18 @@ public static class CheckoutContent {
             return false;
         }
 
-        // Each porcelain -z entry is "XY <path>" and --no-renames keeps it to one path, so the entries sort into a
-        // stable order whatever order git walked the tree in.
-        var entries = changed.Split(
-            options: StringSplitOptions.RemoveEmptyEntries,
-            separator: '\0'
-        ).Where(predicate: static entry => (entry.Length > 3)).Order(comparer: StringComparer.Ordinal);
-        var changes = new List<Change>();
+        // The same reading of git's changes the build stamps an executable's tree with (SourceTreeStamp).
+        List<SourceTreeStamp.Change> read;
 
-        foreach (var entry in entries) {
-            var path = Path.Combine(
-                path1: repositoryRoot,
-                path2: entry[3..]
-            );
-            string content;
+        try {
+            read = SourceTreeStamp.ReadChanges(checkout: repositoryRoot, status: changed);
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            reason = $"could not read a changed file: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
 
-            try {
-                content = ContentPin.OfFile(path: path).Hex;
-            } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
-                content = "absent";
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                reason = $"could not read the changed file {entry[3..]}: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
-
-                return false;
-            }
-
-            changes.Add(item: new Change(Content: content, Entry: entry, Path: entry[3..]));
+            return false;
         }
 
-        snapshot = new Snapshot(Changes: changes, Committed: committed);
+        snapshot = new Snapshot(Changes: [.. read.Select(selector: static change => new Change(Content: change.Content, Entry: change.Entry, Path: change.Path))], Committed: committed);
 
         return true;
     }

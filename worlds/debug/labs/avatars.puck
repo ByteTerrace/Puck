@@ -15,6 +15,10 @@
 schema: "puck.world.definition.v1"
 documentId: "lab-avatars"
 
+// The labs' midday and its sky mode, as every lab lights itself; lab-standard.puck's controls and noclip are the Moth's set,
+// whose kit assignment the walker's own replaces, so the home takes its sky alone.
+import "../still-noon"
+import "lab-time"
 import "../../standard/walker"
 import "../../standard/portal"
 import "lab-kit"
@@ -41,7 +45,8 @@ let avatarDoors = [
 references: portalReferences(map(avatarDoors, door => door.library[0]))
 destinations: portalDestinations(map(avatarDoors, door => door.library[0]))
 
-spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 180 }], portalSpawns(avatarDoors))
+// The seats boot on the floor facing the door to the visit (yaw 0 faces -Z).
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(avatarDoors))
 
 commands [
   goCommand(

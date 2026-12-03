@@ -350,6 +350,32 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   marked, because `CloseSheets` caches signs through `FineInside` before it
   closes the samples they interpolate, and only the closed sample's own sign is
   refreshed.
+- **No edge is shared by more than two quads.** A cell's topology is its
+  corner mask and six face bits (`SdfDualContouring.TopologyAt`, indexing
+  `PatchOfEdge` and `PatchCount`). An ambiguous face separates its inside
+  corners, unless the cells on both sides of it would each hold its two
+  segments in one patch (`Doubled`), where all four of the face's quads would
+  join one pair of vertices. That is a gap thinner than a cell caught with its
+  outside corners on a face diagonal (the Moth's heel housing in its bore), and
+  the face then separates its outside corners, so each segment joins patches
+  of its own. Flipping such a face only splits the patch that held all four
+  edges, so it never makes another face double. The air the lattice caught at
+  those corners becomes small closed pieces that `WithoutSpecks` drops, so the
+  gap closes to solid along that stretch and `puck mesh audit` counts the
+  closed air's crossings as uncovered; keeping the pieces instead turns twice
+  the triangles. The rule reads both cells'
+  signs the same way from either side and is asked only where the cell across
+  contours at the same resolution (`SameResolution` in `ExtractRefined`); a
+  quad between a refined cell and a whole one borrows the whole cell's nearest
+  patch and is outside it, and so is a merged piece. The asymptotic decider was
+  measured in its place: it cut a quarter of the Moth's non-manifold edges and
+  turned more of the gap's triangles. A patch whose two most opposed crossings
+  face each other across air within 30 degrees of antiparallel, every crossing
+  within 60 degrees of that gap's normal (`Closes`), is a gap closing in its
+  cell: its vertex is the mean-biased least-squares point kept inside the cell,
+  neither solved nor a feature, so the field check leaves it between the walls
+  instead of pushing it onto one. What remains of the gap case is
+  [open](../../../../docs/plans/rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve).
 - **Features are placed and shaded as features.** A vertex whose crossings'
   planes all meet within `FeatureResidual` and turn by over 30 degrees is a
   feature: it lies on the crease, inside its cell (a point past the cell folds

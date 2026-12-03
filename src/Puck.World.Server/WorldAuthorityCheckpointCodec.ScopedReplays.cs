@@ -23,7 +23,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteOptionalClass(value: scope.Start, writeValue: WriteScopeStart);
         writer.WriteArray(items: scope.Bodies, writeItem: WritePopulationEntry);
         WriteScopeRules(scope: scope, writer: writer);
-        return Fnv1aHash.Compute(values: writer.WrittenSpan);
+        return ProbeHash.Compute(values: writer.WrittenSpan);
     }
 
     private static void WriteScopeRules(WireWriter writer, WorldScopedReplayCheckpoint scope) {

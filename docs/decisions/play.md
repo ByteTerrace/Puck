@@ -785,7 +785,8 @@ The module authors the kits, the registers the actions use (once), the `form` se
 the suit switch, the chase camera, the play layout and the companion slot. Switching suits is a register write, so a
 rule, a replay, the console and a crossing switch it alike, and a world that reads more than the suit (noclip, a craft)
 refines the `form` selectors by name. An avatar or a suit authors no world setting: light, air, floor, gravity, bodies
-and spawn points are the world's (the debug world set's are `worlds/debug/stage.puck`).
+and spawn points are the world's (the debug world set's settings are `worlds/debug/set.puck`, and each world of the
+set stands its own floor and spawn points).
 
 Every action is one value of one shape (`worlds/standard/player/actions.puck`: holds, shaping, held pace, programs
 keyed by the action's own channel, registers, a restore and the hook register its avatar animates it by), so a new

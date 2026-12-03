@@ -1,6 +1,6 @@
 // The cinematic shot's lab: the standard's `cinematicShot` (../../standard/cinematic.puck) on the stage's floor, with a
 // mark the body ends on and three posts across the view for the dolly and the pan to read against. Boot it with
-// `--world worlds/debug/labs/cinematic.puck`; the seat starts on the stage.
+// `--world worlds/debug/labs/cinematic.puck`; the seat starts at the shot's first key.
 //
 // The shot `labDolly` starts from the seat's own first-person view at the first key, holds it a second, dollies 2.8 m
 // east along a path roughed in by four noisy middle keys while the look pans from the north-east to due north over two
@@ -10,7 +10,7 @@
 // plays it without the benchmark panel; `lab.dolly` and `lab.dolly.stop` play and end the shot alone.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
+basis: "stage"
 documentId: "cinematic-lab"
 
 import "lab-standard"
@@ -42,6 +42,11 @@ cinematicShot(name: "labDolly", command: "lab.dolly", keys: [
 spawnPoints [
   { id: "cinematic", position: labDollyStart, yawDegrees: labDollyHeading }
 ]
+
+// The seats boot where the body starts, at the first key facing the posts, as the route poses its body.
+bodies {
+  seatSpawns [cinematic]
+}
 
 grants [
   { capability: Edit, grantee: "seat1", subject: "state:labDollyTime" }

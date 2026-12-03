@@ -133,13 +133,13 @@ public sealed class StateVector : IEquatable<StateVector> {
 
         return TryCreate(components: sbyteSpan, error: out error, vector: out vector);
     }
-    /// <summary>Calculates a 32-bit FNV-1a digest over the vector components for compact human display.</summary>
+    /// <summary>Calculates a 32-bit digest over the vector components for compact human display.</summary>
     public uint ComputeDigest() => ComputeDigest(components: m_components);
-    /// <summary>Calculates a 32-bit FNV-1a digest over loose vector components for compact human display.</summary>
+    /// <summary>Calculates a 32-bit digest over loose vector components for compact human display.</summary>
     /// <param name="components">The components to digest.</param>
     /// <returns>The digest.</returns>
     public static uint ComputeDigest(ReadOnlySpan<sbyte> components) {
-        var hash = Fnv1aHash.Compute(values: MemoryMarshal.Cast<sbyte, byte>(span: components));
+        var hash = ProbeHash.Compute(values: MemoryMarshal.Cast<sbyte, byte>(span: components));
 
         return PackedIntPair.FoldXor(value: hash);
     }
@@ -162,7 +162,7 @@ public sealed class StateVector : IEquatable<StateVector> {
     public override int GetHashCode() {
         var bytes = MemoryMarshal.Cast<sbyte, byte>(span: m_components);
 
-        return unchecked((int)Fnv1aHash.Compute(values: bytes));
+        return unchecked((int)ProbeHash.Compute(values: bytes));
     }
     /// <inheritdoc/>
     public override string ToString() => ToBase64Url();

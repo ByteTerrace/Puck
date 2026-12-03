@@ -53,7 +53,7 @@ public sealed class LatchAndTriggerLawTests {
     }
 
     private static ulong Hash(RuleLatch latch, CompiledRule[] rules) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         latch.AppendStateHash(
             compiled: rules,

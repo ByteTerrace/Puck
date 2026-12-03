@@ -56,8 +56,8 @@ public sealed class SdfMeshLibraryLawTests {
 
         Assert.All(batch.Lattices, lattice => Assert.Equal(3, lattice.FrameSlot));
     }
-    // A body drawn at another size keys the geometry and the skin poses of its own size, since its slots carry the scale
-    // and the bake reads another slot in the group's own units.
+    // A body drawn at another size keys the skin poses of its own size, since its slots carry the scale and the bake reads
+    // another slot in the group's own units; its geometry is its own size's until the scale crosses a rung.
     [Fact]
     public void AScaledBodyKeysTheGeometryOfItsOwnSize() {
         var builder = new SdfProgramBuilder();
@@ -77,9 +77,16 @@ public sealed class SdfMeshLibraryLawTests {
         SdfMeshBakeGroup Group(float scale) => SdfMeshBakeGroup.Plan(program, Body(scale: scale), 40, static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector)).Single(predicate: group => group.Dynamic);
 
         var full = Group(scale: 1f);
+        var near = Group(scale: 1.2f);
         var quarter = Group(scale: 0.25f);
 
-        Assert.Equal(full.Sealed, quarter.Sealed);
+        // A size within a square root of two of the body's own takes no scale rung and keys its geometry; a quarter size
+        // takes two (SdfMeshTier.ScaleRungs), which state the bake's metre spacings in other units, so it keys another.
+        Assert.Equal(full.Sealed, near.Sealed);
+        Assert.Equal(-2, quarter.ScaleRungs);
+        Assert.NotEqual(full.Sealed, quarter.Sealed);
+        // Either way the skin poses are in the slot's own units.
+        Assert.Equal(full.Geometry.Poses[1].Position, near.Geometry.Poses[1].Position);
         Assert.Equal(full.Geometry.Poses[1].Position, quarter.Geometry.Poses[1].Position);
         // A scale that is not positive reads as one.
         Assert.Equal(1f, SdfMeshGeometryBuilder.UnitsOf(transform: default));

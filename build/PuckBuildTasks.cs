@@ -8,6 +8,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
+using Puck;
 using Puck.Cli.Architecture;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
@@ -24,6 +25,8 @@ using Microsoft.Build.Utilities;
 /// <item><c>architecture</c>: <see cref="PuckArchitectureGate"/>.</item>
 /// <item><c>denied-api</c>: <see cref="PuckArchitectureDeniedApiGate"/>.</item>
 /// <item><c>shaders</c>: <see cref="PuckShaderBuild"/>, which cancels with the build.</item>
+/// <item><c>source-tree</c>: the commit and uncommitted-input fingerprint an executable is stamped with
+/// (<c>build/SourceTreeStamp.cs</c>).</item>
 /// <item><c>d3d11-compile</c> and <c>d3d11-collect</c>: <see cref="PuckCompileDirect3D11Kernels"/> and
 /// <see cref="PuckCollectDirect3D11Kernels"/>, whose bytecode is <see cref="Bytecode"/>.</item>
 /// </list>
@@ -95,9 +98,29 @@ public sealed class PuckBuildTask : Task, ICancelableTask {
     /// <summary>The Direct3D 11 bytecode a <c>d3d11-compile</c> or <c>d3d11-collect</c> produced.</summary>
     [Output]
     public ITaskItem[] Bytecode { get; set; } = Array.Empty<ITaskItem>();
+    /// <summary>The commit a <c>source-tree</c> read found at <see cref="ProjectDirectory"/>'s checkout; empty outside one.</summary>
+    [Output]
+    public string Revision { get; set; } = "";
+    /// <summary>The fingerprint of the uncommitted build inputs a <c>source-tree</c> read found; empty for a clean tree.</summary>
+    [Output]
+    public string Tree { get; set; } = "";
 
     public override bool Execute() {
         switch (Operation) {
+            case "source-tree":
+                // An executable is stamped with the tree it was built from (Puck.SourceTreeStamp). Outside a checkout, or
+                // with no git, the stamp is empty and nothing later compares it.
+                var checkout = SourceTreeStamp.CheckoutAbove(ProjectDirectory);
+
+                if (checkout is null) { return true; }
+                if (SourceTreeStamp.TryRead(checkout, out var head, out var tree, out var reason)) {
+                    Revision = head;
+                    Tree = tree;
+                } else {
+                    Log.LogMessage(MessageImportance.Low, ("PuckBuildTask source-tree: " + reason));
+                }
+
+                return true;
             case "architecture":
                 return Run(task: new PuckArchitectureGate {
                     DeclaredReferences = DeclaredReferences,

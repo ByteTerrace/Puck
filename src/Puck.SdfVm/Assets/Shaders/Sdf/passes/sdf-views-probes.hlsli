@@ -667,7 +667,7 @@ float sdfViewsSkyShareAt(SdfMeshProbes probes, float3 direction) {
     }
     return sky;
 }
-// The views pass's indirect light and reflection under the irradiance volume (sdfMeshIndirectSeen, sdfMeshReflectionSeen):
+// The views pass's indirect light and reflection under the irradiance volume (sdfMeshIndirectSeen, sdfMeshReflectionShare):
 // from the pixel's slots where the volume answers it, and otherwise the camera sample's, which reads no probe.
 float3 sdfViewsIndirectSeen(SdfMeshProbes probes, float3 normal) {
     if (sdfMeshAnswers(probes)) {

@@ -122,7 +122,7 @@ boundaries instead. With no ROM path it uses a built-in synthetic cartridge;
 with a second ROM or `--perturb-at <frame>` it can deliberately create a
 divergence to check the localizer.
 
-The probe uses the repository's FNV-1a snapshot hash and, on a mismatch, walks
+The probe uses the repository's `ProbeHash` snapshot hash and, on a mismatch, walks
 the snapshot sections to report the first differing component, byte offset, and
 hex window. This is a deterministic self-check and debugging aid. It does not
 turn a comparison against another emulator into a physical-hardware oracle.

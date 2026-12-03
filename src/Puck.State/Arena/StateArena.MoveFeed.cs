@@ -42,7 +42,9 @@ public sealed partial class StateArena {
     private const int CellMoveRoom = (1 << 14);
 
     private ArenaCellMove[]? m_cellMoves;
-    private bool[] m_cellMoveWatched = [];
+    // One flag per row, sized with the layout's rows (the constructor and an adoption, which no reader overlaps), so
+    // readers watching different rows at once each set their own flag and none can publish a copy over another's.
+    private bool[] m_cellMoveWatched;
     // How many moves the ring has ever taken; the entry for sequence s sits at s modulo the ring's length.
     private long m_cellMoveSequence;
     // The earliest place a reader may still resume from: every cell moved at once just before it.
@@ -53,19 +55,16 @@ public sealed partial class StateArena {
     /// unreported; a row no reader watches is not reported.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal; an ordinal the layout does not carry is ignored.</param>
     public void WatchCellMoves(int rowOrdinal) {
-        if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
-            return;
+        if (((uint)rowOrdinal) < ((uint)m_cellMoveWatched.Length)) {
+            m_cellMoveWatched[rowOrdinal] = true;
         }
-        if (m_cellMoveWatched.Length < m_layout.RowCount) {
-            Array.Resize(array: ref m_cellMoveWatched, newSize: m_layout.RowCount);
-        }
-        m_cellMoveWatched[rowOrdinal] = true;
     }
     /// <summary>Hands a reader every cell of a watched row (<see cref="WatchCellMoves"/>) whose committed bytes changed
     /// since the place it kept, and moves its place on: the cell-level form of <see cref="TryReadMoves"/>. A change to
     /// a held cell's value, clock, behaviour or observation stamp names the cell; any other change to a row (its
-    /// members, their order, a cursor, a policy) names the row whole. Every version move of a watched row is reported
-    /// one way or the other.</summary>
+    /// members, their order, a cursor, a policy) takes the row whole, and says why (<see cref="ArenaCellMoveKind"/>):
+    /// a member that joined or left is named, so a reader that follows only the row's numbers by key can take the
+    /// membership and order moves by key too. Every version move of a watched row is reported one way or another.</summary>
     /// <param name="place">The place the reader kept: one this method gave it from this arena, or a negative value
     /// for a reader that has read nothing. On return it is the place to keep.</param>
     /// <param name="into">The moved cells, appended oldest first; one cell may appear more than once.</param>
@@ -80,8 +79,9 @@ public sealed partial class StateArena {
         var sequence = m_cellMoveSequence;
 
         place = sequence;
-        if (m_cellMoves is not { } moves) {
-            m_cellMoves = new ArenaCellMove[CellMoveRoom];
+        if (Volatile.Read(location: ref m_cellMoves) is not { } moves) {
+            // Readers may first read at once; one ring is kept, and with no writer among them the floor is the same.
+            _ = Interlocked.CompareExchange(location1: ref m_cellMoves, value: new ArenaCellMove[CellMoveRoom], comparand: null);
             m_cellMoveFloor = sequence;
             m_moveReadsWhole.Increment();
 
@@ -99,14 +99,15 @@ public sealed partial class StateArena {
         return true;
     }
     // The one door a committed change to a row's cells is described through: the publication's carrier and the cell
-    // moves a rule schedule follows hear the same thing. The invalid key names the row whole.
-    private void NoteChange(int row, CellKey key = default) {
-        ChangedKeys.Mark(row: row, key: key.Ordinal);
+    // moves a rule schedule follows hear the same thing. Only a Cell move names a key to the carrier; every other kind
+    // marks it whole, and carries its member key, if any, to the move readers alone.
+    private void NoteChange(int row, ArenaCellMoveKind kind, CellKey key = default) {
+        ChangedKeys.Mark(row: row, key: ((kind == ArenaCellMoveKind.Cell) ? key.Ordinal : -1));
         if ((m_cellMoves is not { } moves) || (((uint)row) >= ((uint)m_cellMoveWatched.Length)) || !m_cellMoveWatched[row]) {
             return;
         }
 
-        moves[(m_cellMoveSequence & (moves.Length - 1))] = new ArenaCellMove(Row: row, Key: key);
+        moves[(m_cellMoveSequence & (moves.Length - 1))] = new ArenaCellMove(Kind: kind, Key: key, Row: row);
         m_cellMoveSequence++;
     }
     // Moves one row's version, and names the content the row now holds (RowContent).

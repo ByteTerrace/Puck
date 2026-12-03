@@ -108,16 +108,25 @@ internal readonly record struct SdfCrossedCell(long Corner, byte Mask);
 /// Extracts a <see cref="SdfSurface"/> by manifold dual contouring: a vertex per surface patch of a cell, and one quad
 /// per sign-changing lattice edge joining the patch vertices of the four cells around it. A cell's patches are the
 /// connected pieces of the marching-cubes surface inside it, so a cell two sheets cross, as a plate about a cell thick
-/// crosses its cells, holds one vertex for each sheet, and no edge of the mesh is shared by more than two quads. A
-/// patch is found from the cell's eight corner signs alone: the sign-changing cube edges are joined by the segments
-/// that marching squares draws across each cube face, and an ambiguous face, whose diagonal corners agree, is cut so
-/// that it separates its inside corners. The rule reads nothing but the face's four signs, so the two cells that share a
-/// face agree on it and the mesh has no crack. Each sign-changing edge of a patch contributes its lattice's refined
-/// zero crossing and the field's gradient there; the patch's vertex is the point
-/// nearest, in the least-squares sense, to every such tangent plane, drawn weakly toward the crossings' mean so a flat
-/// or single-edge patch stays determined, and clamped into the cell. The vertex's normal is the field's gradient at the
-/// vertex. Placing a vertex costs six evaluations per crossing, which keeps sharp edges and thin features that a mean
-/// of the crossings rounds off.
+/// crosses its cells, holds one vertex for each sheet. A patch is found from corner signs alone: the sign-changing cube
+/// edges are joined by the segments that marching squares draws across each cube face, and an ambiguous face, whose
+/// diagonal corners agree, is cut so that it separates its inside corners, unless the cells on both sides of it would
+/// each hold its two segments in one patch, where it separates its outside corners instead (TopologyAt). The rule reads
+/// nothing but the two cells' signs, so both cells agree on it and the mesh has no crack.
+/// <para>The quads are manifold at each resolution: no edge is shared by more than two. A mesh edge joins the patch
+/// vertices of two cells that share a face, and the quads that hold it are those of the face's sign-changing edges whose
+/// segments run between those two patches. A face with two sign-changing edges has one segment, so its edge has two
+/// quads. An ambiguous face has two segments, and its four quads would join one pair of vertices only where each cell
+/// holds both segments in one patch; that face is cut the other way, so each segment joins patches of its own.
+/// TopologyAt enforces this where the quads are made. Settle moves vertices without changing a quad, and the finished
+/// contour's weld refuses any weld that breaks the link condition (<see cref="SdfContour.Weld"/>). Two places are not
+/// covered by the rule: a quad where a refined cell meets one contoured whole borrows the whole cell's nearest patch,
+/// and Merge collapses each connected piece of a merging block to one vertex.</para>
+/// <para>Each sign-changing edge of a patch contributes its lattice's refined zero crossing and the field's gradient
+/// there; the patch's vertex is the point nearest, in the least-squares sense, to every such tangent plane, drawn weakly
+/// toward the crossings' mean so a flat or single-edge patch stays determined, and clamped into the cell. The vertex's
+/// normal is the field's gradient at the vertex. Placing a vertex costs six evaluations per crossing, which keeps sharp
+/// edges and thin features that a mean of the crossings rounds off.</para>
 /// </summary>
 internal static class SdfDualContouring {
     // The most patches one cell holds: the four inside corners of an alternating cell are each cut off alone.
@@ -169,15 +178,31 @@ internal static class SdfDualContouring {
         (0, 2), (1, 3), (4, 6), (5, 7),
         (0, 4), (1, 5), (2, 6), (3, 7),
     ];
-    // For every corner-sign mask, the patch each cube edge belongs to (-1 for an edge that does not change sign), and how
-    // many patches the mask has. Patches are numbered by their lowest edge, so the numbering is the same on every
-    // machine.
-    private static readonly sbyte[][] PatchOfEdge = new sbyte[256][];
-    private static readonly int[] PatchCount = new int[256];
+    // For every cell topology (Topology: a corner-sign mask in the low eight bits, a bit per cube face above them), the
+    // patch each cube edge belongs to (-1 for an edge that does not change sign), and how many patches the topology has.
+    // Patches are numbered by their lowest edge, so the numbering is the same on every machine.
+    private static readonly sbyte[][] PatchOfEdge = new sbyte[Topologies][];
+    private static readonly int[] PatchCount = new int[Topologies];
+    // Per corner-sign mask, its ambiguous faces, one bit per face (FaceBit): faces whose diagonal corners agree.
+    private static readonly byte[] AmbiguousFaces = new byte[256];
+    // Per corner-sign mask, its faces whose two segments one patch holds (Doubled).
+    private static readonly byte[] DoubledFaces = new byte[256];
+    private const int Topologies = (256 << 6);
 
     static SdfDualContouring() {
         for (var mask = 0; (mask < 256); mask++) {
-            (PatchOfEdge[mask], PatchCount[mask]) = Patches(mask: mask);
+            AmbiguousFaces[mask] = Ambiguous(mask: mask);
+        }
+        // Topologies are filled in ascending order, and a face bit on a face that is not ambiguous changes nothing, so such
+        // a topology shares the table of the one without it, which is lower and already filled.
+        for (var topology = 0; (topology < Topologies); topology++) {
+            var mask = (topology & 0xFF);
+            var faces = ((topology >> 8) & AmbiguousFaces[mask]);
+
+            (PatchOfEdge[topology], PatchCount[topology]) = ((faces == (topology >> 8)) ? Patches(faces: faces, mask: mask) : (PatchOfEdge[(mask | (faces << 8))], PatchCount[(mask | (faces << 8))]));
+        }
+        for (var mask = 0; (mask < 256); mask++) {
+            DoubledFaces[mask] = Doubled(mask: mask);
         }
     }
 
@@ -189,7 +214,7 @@ internal static class SdfDualContouring {
         // The workspace is the scope's, released once the surface, which the result owns, is copied out.
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
         var vertexOfPatch = scope.Buffer<int>(length: (cellCount * MaximumPatches));
-        var maskOfCell = scope.Buffer<byte>(length: cellCount);
+        var topologyOfCell = scope.Buffer<ushort>(length: cellCount);
         using var positions = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var normals = new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace);
         using var features = new OwnedBuffer<bool>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -203,7 +228,7 @@ internal static class SdfDualContouring {
         using var handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
 
         vertexOfPatch.GetSpan().Fill(value: -1);
-        maskOfCell.GetSpan().Clear();
+        topologyOfCell.GetSpan().Clear();
 
         for (var z = 0; (z < cellsZ); z++) {
             for (var y = 0; (y < cellsY); y++) {
@@ -224,11 +249,12 @@ internal static class SdfDualContouring {
                     }
 
                     var cell = (x + (cellsX * (y + (cellsY * z))));
-                    var patchOfEdge = PatchOfEdge[mask];
+                    var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: 1, x: x, y: y, z: z);
+                    var patchOfEdge = PatchOfEdge[topology];
 
-                    maskOfCell[cell] = ((byte)mask);
+                    topologyOfCell[cell] = ((ushort)topology);
 
-                    for (var patch = 0; (patch < PatchCount[mask]); patch++) {
+                    for (var patch = 0; (patch < PatchCount[topology]); patch++) {
                         var edges = 0;
 
                         for (var edge = 0; (edge < CellEdges.Length); edge++) {
@@ -277,10 +303,10 @@ internal static class SdfDualContouring {
 
             var index = (tx + (cellsX * (ty + (cellsY * tz))));
 
-            return ((PatchCount[maskOfCell[index]] == 1) ? vertexOfPatch[(index * MaximumPatches)] : -1);
+            return ((PatchCount[topologyOfCell[index]] == 1) ? vertexOfPatch[(index * MaximumPatches)] : -1);
         });
 
-        var (quads, quadCorners, quadAxes) = Connect(products: products, grid: grid, maskOfCell: maskOfCell, vertexOfPatch: vertexOfPatch);
+        var (quads, quadCorners, quadAxes) = Connect(products: products, grid: grid, topologyOfCell: topologyOfCell, vertexOfPatch: vertexOfPatch);
 
         Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
 
@@ -327,11 +353,11 @@ internal static class SdfDualContouring {
         // The workspace is the scope's, released once the merged surface, which the result owns, is built.
         using var scope = new RentedScope(allocator: grid.Allocator, owner: grid.Workspace);
         var refined = scope.Buffer<bool>(length: coarseCount);
-        var coarseMasks = scope.Buffer<byte>(length: coarseCount);
+        var coarseTopologies = scope.Buffer<ushort>(length: coarseCount);
         var coarseVertices = scope.Buffer<int>(length: coarseCount);
         var crossed = grid.CrossedFineCells;
-        // Per crossed fine cell, by its fine key, its corner-sign mask and its first vertex.
-        using var fineCells = new OwnedLongMap<(byte Mask, int Vertex)>(allocator: grid.Allocator, capacity: crossed.Length, observer: grid.Workspace);
+        // Per crossed fine cell, by its fine key, its topology (Topology) and its first vertex.
+        using var fineCells = new OwnedLongMap<(ushort Topology, int Vertex)>(allocator: grid.Allocator, capacity: crossed.Length, observer: grid.Workspace);
         // Every crossed fine cell places at least one vertex, and few place more, so the lists start near their final size
         // rather than growing by doubling from empty, which rents and returns an array at each step.
         var vertexEstimate = (crossed.Length + (crossed.Length / 4) + 64);
@@ -359,11 +385,34 @@ internal static class SdfDualContouring {
         // Per vertex whose crease lies past its cell, the crease's point in fine lattice coordinates (HandOff).
         using var handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        coarseMasks.GetSpan().Clear();
+        coarseTopologies.GetSpan().Clear();
         coarseVertices.GetSpan().Fill(value: -1);
 
         long FineKey(int x, int y, int z) => (x + (((long)cellsX) * (y + (((long)cellsY) * z))));
         int CoarseIndex(int x, int y, int z) => (x + (coarseX * (y + (coarseY * z))));
+        // The faces of the cell whose low corner is fine corner (x, y, z), `stride` fine cells a side (one for a fine cell,
+        // the refinement for a coarse cell that contours whole), whose cell across contours at the same resolution: a fine
+        // cell across which lies in a refined coarse cell, a whole cell across which lies in one that is not (TopologyAt).
+        int SameResolution(int x, int y, int z, int stride) {
+            var faces = Inward(cellsX: (cellsX / stride), cellsY: (cellsY / stride), cellsZ: (cellsZ / stride), x: (x / stride), y: (y / stride), z: (z / stride));
+            Span<int> at = [x, y, z];
+
+            for (var axis = 0; (axis < 3); axis++) {
+                for (var side = 0; (side < 2); side++) {
+                    var bit = FaceBit(axis: axis, side: side);
+
+                    if ((faces & bit) == 0) { continue; }
+
+                    var step = ((side == 0) ? -stride : stride);
+
+                    at[axis] += step;
+                    if (grid.Refined(x: (at[0] / factor), y: (at[1] / factor), z: (at[2] / factor)) != (stride == 1)) { faces &= ~bit; }
+                    at[axis] -= step;
+                }
+            }
+
+            return faces;
+        }
         int CoarseMask(int x, int y, int z) {
             var mask = 0;
 
@@ -376,14 +425,15 @@ internal static class SdfDualContouring {
             return mask;
         }
         // Every cell the surface crosses, in the order its vertices are numbered (coarse cells by z, y and x, a refined
-        // cell's crossed fine cells in their order), with its first vertex: the numbering is cheap and serial (OwnerOf
-        // numbers blocks as they are first met), and the placing, the costly part, follows it apart (VertexPlacement).
+        // cell's crossed fine cells in their order), with its topology (TopologyAt) and first vertex: the numbering is cheap
+        // and serial (OwnerOf numbers blocks as they are first met), and the placing, the costly part, follows it apart
+        // (VertexPlacement).
         using var vertexCells = new OwnedBuffer<VertexCell>(allocator: grid.Allocator, capacity: (crossed.Length + 64), observer: grid.Workspace);
         var vertexCount = 0;
 
-        void AddVertices(int mask, int owner, int x, int y, int z, int stride) {
-            vertexCells.Add(item: new VertexCell(First: vertexCount, Mask: ((byte)mask), Owner: owner, Stride: stride, X: x, Y: y, Z: z));
-            vertexCount += PatchCount[mask];
+        void AddVertices(int topology, int owner, int x, int y, int z, int stride) {
+            vertexCells.Add(item: new VertexCell(First: vertexCount, Owner: owner, Stride: stride, Topology: ((ushort)topology), X: x, Y: y, Z: z));
+            vertexCount += PatchCount[topology];
         }
 
         var nextCrossed = 0;
@@ -398,9 +448,11 @@ internal static class SdfDualContouring {
                         var mask = CoarseMask(x: cx, y: cy, z: cz);
 
                         if ((mask != 0) && (mask != 0xFF)) {
-                            coarseMasks[index] = ((byte)mask);
+                            var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor)), stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor));
+
+                            coarseTopologies[index] = ((ushort)topology);
                             coarseVertices[index] = vertexCount;
-                            AddVertices(mask: mask, owner: -1, stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor));
+                            AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor), y: (cy * factor), z: (cz * factor));
                         }
 
                         continue;
@@ -414,9 +466,10 @@ internal static class SdfDualContouring {
 
                         if (((fx / factor) != cx) || ((fy / factor) != cy) || ((fz / factor) != cz)) { break; }
                         var key = FineKey(x: fx, y: fy, z: fz);
+                        var topology = TopologyAt(grid: grid, mask: crossedCell.Mask, neighbours: SameResolution(stride: 1, x: fx, y: fy, z: fz), stride: 1, x: fx, y: fy, z: fz);
 
-                        fineCells.Add(key: key, value: (crossedCell.Mask, vertexCount));
-                        AddVertices(mask: crossedCell.Mask, owner: OwnerOf(cx: cx, cy: cy, cz: cz, fx: fx, fy: fy, fz: fz, index: index), stride: 1, x: fx, y: fy, z: fz);
+                        fineCells.Add(key: key, value: (((ushort)topology), vertexCount));
+                        AddVertices(owner: OwnerOf(cx: cx, cy: cy, cz: cz, fx: fx, fy: fy, fz: fz, index: index), stride: 1, topology: topology, x: fx, y: fy, z: fz);
                     }
                 }
             }
@@ -465,12 +518,12 @@ internal static class SdfDualContouring {
             var index = CoarseIndex(x: (fx / factor), y: (fy / factor), z: (fz / factor));
 
             if (!refined[index]) {
-                return ((PatchCount[coarseMasks[index]] == 1) ? coarseVertices[index] : -1);
+                return ((PatchCount[coarseTopologies[index]] == 1) ? coarseVertices[index] : -1);
             }
 
             var key = FineKey(x: fx, y: fy, z: fz);
 
-            return ((fineCells.TryGetValue(key: key, value: out var fine) && (PatchCount[fine.Mask] == 1)) ? fine.Vertex : -1);
+            return ((fineCells.TryGetValue(key: key, value: out var fine) && (PatchCount[fine.Topology] == 1)) ? fine.Vertex : -1);
         }
 
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -510,8 +563,7 @@ internal static class SdfDualContouring {
         // The patch of a whole cell nearest a point in fine coordinates: among its sign-changing coarse edges on one face
         // (faceAxis, faceSide), or on any face when faceAxis is negative or the face holds none.
         int NearestPatch(int index, int cx, int cy, int cz, int faceAxis, int faceSide, double px, double py, double pz) {
-            var mask = coarseMasks[index];
-            var patchOfEdge = PatchOfEdge[mask];
+            var patchOfEdge = PatchOfEdge[coarseTopologies[index]];
             var best = -1;
             var bestDistance = double.PositiveInfinity;
 
@@ -577,7 +629,7 @@ internal static class SdfDualContouring {
                                 break;
                             }
 
-                            var patch = PatchOfEdge[coarseMasks[index]][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
+                            var patch = PatchOfEdge[coarseTopologies[index]][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
 
                             ring[corner] = ((patch < 0) ? -1 : (coarseVertices[index] + patch));
                             complete &= (ring[corner] >= 0);
@@ -636,7 +688,7 @@ internal static class SdfDualContouring {
                     var key = FineKey(x: cell[0], y: cell[1], z: cell[2]);
 
                     if (fineCells.TryGetValue(key: key, value: out var fine)) {
-                        var patch = PatchOfEdge[fine.Mask][EdgeIndex(axis: axis, u: (at[u] - cell[u]), v: (at[v] - cell[v]))];
+                        var patch = PatchOfEdge[fine.Topology][EdgeIndex(axis: axis, u: (at[u] - cell[u]), v: (at[v] - cell[v]))];
 
                         vertex = ((patch < 0) ? -1 : (fine.Vertex + patch));
                     }
@@ -648,7 +700,7 @@ internal static class SdfDualContouring {
                     var patch = -1;
 
                     if (onU && onV) {
-                        patch = PatchOfEdge[coarseMasks[index]][EdgeIndex(axis: axis, u: (lu / factor), v: (lv / factor))];
+                        patch = PatchOfEdge[coarseTopologies[index]][EdgeIndex(axis: axis, u: (lu / factor), v: (lv / factor))];
                     }
                     if (patch < 0) {
                         var t = ((firstValue == secondValue) ? 0.5 : Math.Clamp(max: 1.0, min: 0.0, value: (firstValue / (firstValue - secondValue))));
@@ -685,10 +737,10 @@ internal static class SdfDualContouring {
         return ((returned is null) ? surface : Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out _, unheld: returned, helpersIdle: helpersIdle));
     }
 
-    // A cell ExtractRefined's numbering pass met: its corner-sign mask, the block its vertices merge into (OwnerOf) or -1,
-    // its low corner in fine lattice coordinates, its fine cells a side, and its first vertex; it holds one vertex a patch
-    // of its mask.
-    private readonly record struct VertexCell(byte Mask, int Owner, int X, int Y, int Z, int Stride, int First);
+    // A cell ExtractRefined's numbering pass met: its topology (TopologyAt), the block its vertices merge into (OwnerOf) or
+    // -1, its low corner in fine lattice coordinates, its fine cells a side, and its first vertex; it holds one vertex a
+    // patch of its topology.
+    private readonly record struct VertexCell(ushort Topology, int Owner, int X, int Y, int Z, int Stride, int First);
     // Places the vertices ExtractRefined numbered, a run of cells a partition, on as many threads as the caller's
     // helpersIdle allows.
     //
@@ -768,10 +820,11 @@ internal static class SdfDualContouring {
             m_planes[partition] = planes;
             m_handoffs[partition] = handoffs;
             for (var at = (partition * m_run); (at < end); at++) {
-                var (mask, owner, x, y, z, stride, first) = m_cells[at];
-                var patchOfEdge = PatchOfEdge[mask];
+                var (topology, owner, x, y, z, stride, first) = m_cells[at];
+                var mask = (topology & 0xFF);
+                var patchOfEdge = PatchOfEdge[topology];
 
-                for (var patch = 0; (patch < PatchCount[mask]); patch++) {
+                for (var patch = 0; (patch < PatchCount[topology]); patch++) {
                     var vertex = (first + patch);
                     var edges = 0;
 
@@ -1534,8 +1587,8 @@ internal static class SdfDualContouring {
             if (!any) { break; }
         }
     }
-    /// <summary>Returns how many surface patches a cell with corner-sign mask <paramref name="mask"/> holds: more than
-    /// one where separate sheets cross it.</summary>
+    /// <summary>Returns how many surface patches a cell with corner-sign mask <paramref name="mask"/> holds when each
+    /// of its ambiguous faces separates its inside corners: more than one where separate sheets cross it.</summary>
     public static int PatchesOf(int mask) => PatchCount[mask];
 
     private static (int X, int Y, int Z) Offset(int corner) =>
@@ -1543,9 +1596,94 @@ internal static class SdfDualContouring {
     // Whether a cube edge lies on one face of the cube: the face whose corners all have bit `axis` equal to `side`.
     private static bool OnFace(int edge, int axis, int side) =>
         ((((CellEdges[edge].A >> axis) & 1) == side) && (((CellEdges[edge].B >> axis) & 1) == side));
-    // The patches of a corner-sign mask: the sign-changing cube edges joined by the marching-squares segments of the six
-    // faces, each connected piece one patch.
-    private static (sbyte[] PatchOfEdge, int Count) Patches(int mask) {
+    // The bit of a cube face in a topology's face bits: the face whose corners all have bit `axis` equal to `side`.
+    private static int FaceBit(int axis, int side) => (1 << ((2 * axis) + side));
+    // The faces of a corner-sign mask whose diagonal corners agree and whose neighbours differ, each its FaceBit.
+    private static byte Ambiguous(int mask) {
+        var faces = 0;
+
+        for (var axis = 0; (axis < 3); axis++) {
+            var (u, v) = (((axis + 1) % 3), ((axis + 2) % 3));
+
+            for (var side = 0; (side < 2); side++) {
+                var low = (side << axis);
+                var (c00, c10, c01, c11) = (((mask >> low) & 1), ((mask >> (low | (1 << u))) & 1), ((mask >> (low | (1 << v))) & 1), ((mask >> (low | (1 << u) | (1 << v))) & 1));
+
+                if ((c00 == c11) && (c10 == c01) && (c00 != c10)) { faces |= FaceBit(axis: axis, side: side); }
+            }
+        }
+
+        return ((byte)faces);
+    }
+    // The faces of a corner-sign mask (FaceBit) whose four sign-changing edges one patch holds when every ambiguous face
+    // separates its inside corners: the face's two segments belong to one patch.
+    private static byte Doubled(int mask) {
+        var faces = 0;
+        var patchOfEdge = PatchOfEdge[mask];
+
+        for (var axis = 0; (axis < 3); axis++) {
+            for (var side = 0; (side < 2); side++) {
+                if ((AmbiguousFaces[mask] & FaceBit(axis: axis, side: side)) == 0) { continue; }
+
+                var patch = -1;
+                var one = true;
+
+                for (var edge = 0; (edge < CellEdges.Length); edge++) {
+                    if ((patchOfEdge[edge] < 0) || !OnFace(axis: axis, edge: edge, side: side)) { continue; }
+                    if (patch < 0) { patch = patchOfEdge[edge]; }
+                    one &= (patchOfEdge[edge] == patch);
+                }
+                if (one) { faces |= FaceBit(axis: axis, side: side); }
+            }
+        }
+
+        return ((byte)faces);
+    }
+    // The topology of the cell whose low corner is lattice corner (x, y, z), `stride` lattice cells a side, with
+    // corner-sign mask `mask`: the mask, and above it the ambiguous faces whose inside corners the surface joins. An
+    // ambiguous face separates its inside corners, except where the cell and the cell across it each hold the face's two
+    // segments in one patch (Doubled): the two cells' vertices would then be joined by the quads of all four of the face's
+    // edges, an edge four quads share. That is a gap between two faces thinner than the cell, whose outside corners the
+    // lattice catches on a diagonal of the face; the face closes the gap instead, so each segment cuts off one outside
+    // corner and the gap's two walls take vertices of their own. Only the faces in `neighbours` (FaceBit), whose cell
+    // across is contoured at this cell's resolution, are asked. The decision reads both cells' corner signs the same way
+    // from either side, so the two cells agree and the mesh has no crack.
+    private static int TopologyAt<TLattice>(TLattice grid, int mask, int x, int y, int z, int stride, int neighbours) where TLattice : ISdfContourLattice {
+        var doubled = (DoubledFaces[mask] & neighbours);
+
+        if (doubled == 0) { return mask; }
+
+        var faces = 0;
+        Span<int> at = stackalloc int[3];
+
+        for (var axis = 0; (axis < 3); axis++) {
+            for (var side = 0; (side < 2); side++) {
+                if ((doubled & FaceBit(axis: axis, side: side)) == 0) { continue; }
+
+                (at[0], at[1], at[2]) = (x, y, z);
+                at[axis] += ((side == 0) ? -stride : stride);
+                var across = 0;
+
+                for (var corner = 0; (corner < 8); corner++) {
+                    if (grid.Inside(corner: grid.Corner(x: (at[0] + ((corner & 1) * stride)), y: (at[1] + (((corner >> 1) & 1) * stride)), z: (at[2] + (((corner >> 2) & 1) * stride))))) {
+                        across |= (1 << corner);
+                    }
+                }
+                if ((DoubledFaces[across] & FaceBit(axis: axis, side: (1 - side))) != 0) { faces |= FaceBit(axis: axis, side: side); }
+            }
+        }
+
+        return (mask | (faces << 8));
+    }
+    // The faces (FaceBit) of cell (x, y, z) of a grid of cells that have a cell across them inside the grid.
+    private static int Inward(int x, int y, int z, int cellsX, int cellsY, int cellsZ) =>
+        (((x > 0) ? FaceBit(axis: 0, side: 0) : 0) | ((x < (cellsX - 1)) ? FaceBit(axis: 0, side: 1) : 0) |
+        ((y > 0) ? FaceBit(axis: 1, side: 0) : 0) | ((y < (cellsY - 1)) ? FaceBit(axis: 1, side: 1) : 0) |
+        ((z > 0) ? FaceBit(axis: 2, side: 0) : 0) | ((z < (cellsZ - 1)) ? FaceBit(axis: 2, side: 1) : 0));
+    // The patches of a cell topology: the sign-changing cube edges joined by the marching-squares segments of the six
+    // faces, each connected piece one patch. An ambiguous face cuts off each of its inside corners, or each of its outside
+    // corners where `faces` holds its FaceBit.
+    private static (sbyte[] PatchOfEdge, int Count) Patches(int mask, int faces) {
         using var patchSets = new DisjointSet(count: CellEdges.Length);
         var changes = new bool[CellEdges.Length];
 
@@ -1571,11 +1709,13 @@ internal static class SdfDualContouring {
                 if (count == 2) {
                     Join(first: onFace[0], second: onFace[1]);
                 } else if (count == 4) {
-                    // An ambiguous face: each inside corner joins the two sign-changing edges that meet at it.
+                    // An ambiguous face: each corner it cuts off joins the two sign-changing edges that meet at it.
+                    var cut = (((faces & FaceBit(axis: axis, side: side)) != 0) ? 0 : 1);
+
                     for (var corner = 0; (corner < 8); corner++) {
                         if (
                             (((corner >> axis) & 1) != side) ||
-                            (((mask >> corner) & 1) == 0)
+                            (((mask >> corner) & 1) != cut)
                         ) {
                             continue;
                         }
@@ -1690,6 +1830,8 @@ internal static class SdfDualContouring {
         Span<double> crossingData = stackalloc double[(PlaneStride * CellEdges.Length)];
         // Each plane's unit normal in world space, which the vertex normal reads (NearNormal).
         Span<double> crossingNormals = stackalloc double[(3 * CellEdges.Length)];
+        // Each plane's point on the surface, in the cell's unit coordinates (Closes).
+        Span<double> crossingPoints = stackalloc double[(3 * CellEdges.Length)];
         var planeCount = 0;
         var lowWorld = grid.World(x: x, y: y, z: z);
         var highWorld = grid.World(x: (x + stride), y: (y + stride), z: (z + stride));
@@ -1781,6 +1923,9 @@ internal static class SdfDualContouring {
             planes[((4 * planeCount) + 1)] = ny;
             planes[((4 * planeCount) + 2)] = nz;
             planes[((4 * planeCount) + 3)] = d;
+            crossingPoints[(3 * planeCount)] = px;
+            crossingPoints[((3 * planeCount) + 1)] = py;
+            crossingPoints[((3 * planeCount) + 2)] = pz;
             planeCount++;
             a00 += (nx * nx); a01 += (nx * ny); a02 += (nx * nz);
             a11 += (ny * ny); a12 += (ny * nz); a22 += (nz * nz);
@@ -1794,8 +1939,19 @@ internal static class SdfDualContouring {
         var cellCrossings = crossingData[..(PlaneStride * planeCount)];
         var result = mean;
         var ownFace = -1;
+        // A patch on both walls of a gap thinner than its cell (Closes) keeps its planes' point inside its cell, where the
+        // two walls' planes meet nearest the gap's narrow end, and is no crease: the walls' meeting line lies cells away
+        // along the gap, and the field check would move the vertex onto the nearer wall, turning the other wall's
+        // triangles against the field.
+        var closes = Closes(planes: cellPlanes, points: crossingPoints[..(3 * planeCount)]);
 
-        if (cell.Solve(bias: MeanBias, x: out var sx, y: out var sy, z: out var sz)) {
+        if (closes) {
+            if (cell.Solve(bias: MeanBias, x: out var gx, y: out var gy, z: out var gz)) {
+                var (lowClear, highClear) = Clear(edges: edges, mean: mean);
+
+                result = cell.Inside(high: highClear, low: lowClear, planes: cellPlanes, x: gx, y: gy, z: gz);
+            }
+        } else if (cell.Solve(bias: MeanBias, x: out var sx, y: out var sy, z: out var sz)) {
             var inside = ((sx >= 0.0) && (sx <= 1.0) && (sy >= 0.0) && (sy <= 1.0) && (sz >= 0.0) && (sz <= 1.0));
             var placed = false;
             var (lowClear, highClear) = Clear(edges: edges, mean: mean);
@@ -1904,7 +2060,7 @@ internal static class SdfDualContouring {
         // The crossings' mean lies on the surface where it is flat across the cell and within it where it curves; a vertex
         // the planes draw away from it (to their meeting point, or past the cell and back) may lie proud of a surface that
         // rounds within the cell.
-        solved = (((((result.X - mean.X) * (result.X - mean.X)) + ((result.Y - mean.Y) * (result.Y - mean.Y))) + ((result.Z - mean.Z) * (result.Z - mean.Z))) > (SolvedDrift * SolvedDrift));
+        solved = (!closes && (((((result.X - mean.X) * (result.X - mean.X)) + ((result.Y - mean.Y) * (result.Y - mean.Y))) + ((result.Z - mean.Z) * (result.Z - mean.Z))) > (SolvedDrift * SolvedDrift)));
         if (ownFace >= 0) {
             var (ox, oy, oz) = (0.0, 0.0, 0.0);
 
@@ -1984,6 +2140,41 @@ internal static class SdfDualContouring {
         }
 
         return ((low[0], low[1], low[2]), (high[0], high[1], high[2]));
+    }
+    // Whether a patch's crossings all lie on the two walls of a gap thinner than its cell (`planes`: 4 values per
+    // crossing, nx, ny, nz, d; `points`: 3 per crossing, in the cell's unit coordinates): the two crossings whose normals
+    // turn furthest apart turn within thirty degrees of opposite and each lies in front of the other's tangent plane, so
+    // they face each other across air, and every other crossing faces one of them. These are the walls of a gap the
+    // samples catch in this cell and step over beyond it, as where two faces meet at a shallow angle or a ball rests on a
+    // slab, and one vertex stands for both walls.
+    private static bool Closes(ReadOnlySpan<double> planes, ReadOnlySpan<double> points) {
+        var count = (planes.Length / 4);
+        var (first, second, opposed) = (-1, -1, -CreaseCosine);
+
+        for (var a = 0; (a < count); a++) {
+            for (var b = (a + 1); (b < count); b++) {
+                var dot = (((planes[(4 * a)] * planes[(4 * b)]) + (planes[((4 * a) + 1)] * planes[((4 * b) + 1)])) + (planes[((4 * a) + 2)] * planes[((4 * b) + 2)]));
+
+                if (dot < opposed) { (first, second, opposed) = (a, b, dot); }
+            }
+        }
+        if (first < 0) { return false; }
+
+        static double Front(ReadOnlySpan<double> planes, ReadOnlySpan<double> points, int plane, int point) =>
+            ((((planes[(4 * plane)] * points[(3 * point)]) + (planes[((4 * plane) + 1)] * points[((3 * point) + 1)])) + (planes[((4 * plane) + 2)] * points[((3 * point) + 2)])) - planes[((4 * plane) + 3)]);
+
+        if (!((Front(plane: first, planes: planes, point: second, points: points) + Front(plane: second, planes: planes, point: first, points: points)) > 0.0)) { return false; }
+
+        // The gap's normal, from the second wall to the first: a crossing on a third face, where the gap meets a face
+        // across it, turns more than sixty degrees from it.
+        var (mx, my, mz) = ((planes[(4 * first)] - planes[(4 * second)]), (planes[((4 * first) + 1)] - planes[((4 * second) + 1)]), (planes[((4 * first) + 2)] - planes[((4 * second) + 2)]));
+        var length = Math.Sqrt(d: (((mx * mx) + (my * my)) + (mz * mz)));
+
+        for (var plane = 0; (plane < count); plane++) {
+            if (Math.Abs(value: (((planes[(4 * plane)] * mx) + (planes[((4 * plane) + 1)] * my)) + (planes[((4 * plane) + 2)] * mz))) < (0.5 * length)) { return false; }
+        }
+
+        return true;
     }
     // A cell's tangent planes as their normal equations (the six distinct entries A and the right-hand side B, in the
     // cell's unit coordinates) and its crossings' mean, which a bias on the diagonal draws the solution toward.
@@ -3054,7 +3245,7 @@ internal static class SdfDualContouring {
     // edge along axis a are visited counter-clockwise about +a, which faces +a; the quad is reversed when the edge runs
     // from outside to inside, so every quad faces out of the surface. Each cell lends the vertex of the patch the edge
     // belongs to.
-    private static (Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes) Connect<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<byte> maskOfCell, OwnedBuffer<int> vertexOfPatch) where TLattice : ISdfContourLattice {
+    private static (Memory<int> Quads, Memory<long> QuadCorners, Memory<sbyte> QuadAxes) Connect<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<ushort> topologyOfCell, OwnedBuffer<int> vertexOfPatch) where TLattice : ISdfContourLattice {
         Span<int> cells = [grid.CellsX, grid.CellsY, grid.CellsZ];
         using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
         using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
@@ -3103,7 +3294,7 @@ internal static class SdfDualContouring {
                             cell[v] = (k - ((corner < 2) ? 1 : 0));
 
                             var index = (cell[0] + (cells[0] * (cell[1] + (cells[1] * cell[2]))));
-                            var patch = PatchOfEdge[maskOfCell[index]][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
+                            var patch = PatchOfEdge[topologyOfCell[index]][EdgeIndex(axis: axis, u: (j - cell[u]), v: (k - cell[v]))];
 
                             ring[corner] = ((patch < 0) ? -1 : vertexOfPatch[((index * MaximumPatches) + patch)]);
                             complete &= (ring[corner] >= 0);
