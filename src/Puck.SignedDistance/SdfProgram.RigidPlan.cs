@@ -7,20 +7,21 @@ namespace Puck.SignedDistance;
 public sealed partial class SdfProgram {
     // Lowers the overwhelmingly common authored shape of placed and animated geometry into a GPU execution plan without
     // changing the public ISA. A compiled segment may contain any number of Reset-delimited rigid leaves and any
-    // primitive/blend/material combination. Static Translate/Rotate/uniform Scale chains collapse into one local pose
-    // (SdfChainPose); an optional TransformDynamic must precede that pose and be shared by the segment, which lets the
-    // shader load the animated bone once. A chain may also carry one contiguous run of point folds
-    // (SymmetryPlane/Repeat/RepeatLimited), applied between the pose before it and the pose after it. A run of
-    // PushFields leading the segment is its head, which mapCore opens before the leaves through the generic push's own
-    // body, and a run of PushField/PopField after the segment's last leaf is its tail, which mapCore runs through the
-    // generic loop after the leaves. Anything else that mutates distance scale (a non-uniform scale, a mirror), folds
-    // space, edits the field, or opens or closes a scope between leaves stays on the general VM.
+    // primitive/blend/material combination. Static Translate/Rotate/Scale chains collapse into one local pose
+    // (SdfChainPose), mirrors and stretches included so long as no rotation follows a stretch; an optional
+    // TransformDynamic must precede that pose and be shared by the segment, which lets the shader load the animated bone
+    // once. A chain may also carry one contiguous run of point folds (the ops SdfFieldOps marks Fold: symmetry planes,
+    // repeats, wallpaper and polar folds, elongation), applied between a uniformly scaled pose before it and the pose
+    // after it; a fold's recoloring stride reaches the leaves after it as the generic chain carries it. A run of PushFields leading the segment is its head, which
+    // mapCore opens before the leaves through the generic push's own body, and a run of PushField/PopField after the
+    // segment's last leaf is its tail, which mapCore runs through the generic loop after the leaves. A rotation after a
+    // stretch, any other point op, a field edit, or a scope opened or closed between leaves stays on the general VM.
     //
     // The invariant: for every chain the plan admits, the leaf's answer is the generic walk's, composed into the running
-    // field in the generic walk's order. The leaf's local point is Rotation⁻¹·(p - Position) / Scale, the composition of
-    // the chain's Translate, Rotate and uniform Scale point maps (SdfChainPose), and its candidate is f(local) times the
-    // product of the chain's Scale distance factors, taken in instruction order as the generic walk's distanceScale takes
-    // them. Equality holds in exact arithmetic; in float the composed pose rounds differently from the step-by-step walk,
+    // field in the generic walk's order. The leaf's local point is (Rotation⁻¹·(p - Position)) / Scale per axis, the
+    // composition of the chain's Translate, Rotate and Scale point maps (SdfChainPose), and its candidate is f(local)
+    // times the product of the chain's Scale distance factors, taken in instruction order as the generic walk's
+    // distanceScale takes them. A stretched leaf carries no sphere, for the reason AnalyzeSegment's Scale arm gives. Equality holds in exact arithmetic; in float the composed pose rounds differently from the step-by-step walk,
     // as the unscaled pose always has. A head is the generic push (SDF_FIELD_PUSH_SCOPE), which reads no chain state, run
     // before the leaves as the generic walk runs it; a tail is the generic code itself, reading the field the leaves left
     // and the chain's slot. One door enforces the admission: SdfFieldOps.RigidPlanOf names each op's action, and this walk
@@ -85,7 +86,18 @@ public sealed partial class SdfProgram {
             var leaf = plan.Leaves[index];
             var entryBase = ((leafTableOffsetVectors + (3 * index)) * WordsPerVector);
 
-            if (leaf.IsExtension) {
+            if (leaf.Slot == RigidLeafSlot.AxisScale) {
+                WriteVector4(
+                    words: PackedWords,
+                    baseIndex: entryBase,
+                    x: leaf.Pose.Scale.X,
+                    y: leaf.Pose.Scale.Y,
+                    z: leaf.Pose.Scale.Z,
+                    w: 0f
+                );
+                continue;
+            }
+            if (leaf.Slot == RigidLeafSlot.Extension) {
                 WriteVector4(
                     words: PackedWords,
                     baseIndex: entryBase,
@@ -110,8 +122,8 @@ public sealed partial class SdfProgram {
                     words: PackedWords,
                     baseIndex: (entryBase + (2 * WordsPerVector)),
                     x: 0f,
-                    y: leaf.Prefix.Scale,
-                    z: leaf.Pose.Scale,
+                    y: leaf.Prefix.Scale.X,
+                    z: leaf.Pose.Scale.X,
                     w: leaf.DistanceScale
                 );
                 PackedWords[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
@@ -131,6 +143,9 @@ public sealed partial class SdfProgram {
                 : 0u
             ) | (leaf.IsExtended
                 ? RigidLeafExtendedFlag
+                : 0u
+            ) | (leaf.IsAxisScaled
+                ? RigidLeafAxisScaledFlag
                 : 0u
             );
             WriteVector4(
@@ -228,7 +243,8 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfRigidPlanAction.Fold: {
-                        // A fold is a piecewise isometry: the plan applies the run between the two poses. On a dynamic
+                        // A fold moves only the point (and may set the chain's recoloring stride), with no distance
+                        // factor: the plan applies the run between the two poses through the fold's own map. On a dynamic
                         // chain the run starts from the slot's point, which the walk reads where the generic walk's root
                         // TransformDynamic does (sdfWorldPointInSlot). One run per chain fits the extension slot; a shape
                         // inside it stays generic, and so does a non-unit scale inside it, which the run's rigid reader
@@ -241,6 +257,9 @@ public sealed partial class SdfProgram {
                         if (shapeSinceFold || scaledSinceFold || (runLength > RigidLeafMaxFoldRun)) { return false; }
 
                         if (foldFirst < 0) {
+                            // The run reads the point the prefix leaves through one uniform scale lane.
+                            if (!pose.IsUniform) { return false; }
+
                             prefix = pose;
                             foldFirst = index;
                         }
@@ -255,7 +274,7 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfRigidPlanAction.Rotate: {
-                        pose.Rotate(data0: instruction.Data0);
+                        if (!pose.TryRotate(data0: instruction.Data0)) { return false; }
                         break;
                     }
                 case SdfRigidPlanAction.TransformDynamic: {
@@ -271,8 +290,11 @@ public sealed partial class SdfProgram {
                         // Placement emission can retain an identity scale between rigid poses. It changes neither the
                         // query point nor distance scale, so the plan ignores it, inside a fold run too.
                         if (instruction.Data0 == Vector4.One) { break; }
-                        if (!pose.TryScale(data0: instruction.Data0)) { return false; }
 
+                        // Any scale composes per axis, a mirror and a stretch included: the leaf divides its point by
+                        // the composed axes and multiplies its candidate by the instructions' distance factors, as the
+                        // generic walk does one instruction at a time.
+                        pose.Rescale(data0: instruction.Data0);
                         distanceScale *= instruction.Data0.W;
                         scaledSinceFold = (foldFirst >= 0);
                         break;
@@ -289,22 +311,27 @@ public sealed partial class SdfProgram {
                         var boundCenter = Vector3.Zero;
                         var boundRadius = -1f;
 
-                        // A folded leaf's copies leave any single sphere; it evaluates whenever its segment does.
+                        if ((uint)index > RigidLeafShapeMask) { return false; }
+
+                        // A folded leaf's copies leave any single sphere, and a stretched leaf's candidate falls below
+                        // every sphere's bound far along its long axis (AnalyzeSegment's Scale arm); either evaluates
+                        // whenever its segment does.
                         if (
                             (foldCount == 0) &&
+                            pose.IsSimilarity &&
                             (((uint)SdfBlendOp.Union) == instruction.Blend) &&
                             TryGetScaledLocalBound(
                             center: out var localBoundCenter,
                             instruction: instruction,
                             instructionIndex: index,
                             radius: out var localBoundRadius,
-                            scale: pose.Scale
+                            scale: pose.Magnitude
                         )
                         ) {
                             // Carry the primitive's local sphere into the chain frame. mapCore already has the query in
                             // that frame, so its tight test needs no forward dynamic quaternion.
                             boundCenter = pose.Apply(local: localBoundCenter);
-                            boundRadius = (((localBoundRadius * pose.Scale) * BoundRadiusScale) + BoundRadiusPadding);
+                            boundRadius = (((localBoundRadius * pose.Magnitude) * BoundRadiusScale) + BoundRadiusPadding);
                         }
 
                         var leaf = new RigidLeafPlan(
@@ -322,7 +349,10 @@ public sealed partial class SdfProgram {
                         leaves.Add(item: leaf);
 
                         if (leaf.IsExtended) {
-                            leaves.Add(item: (leaf with { IsExtension = true }));
+                            leaves.Add(item: (leaf with { Slot = RigidLeafSlot.Extension }));
+                        }
+                        if (leaf.IsAxisScaled) {
+                            leaves.Add(item: (leaf with { Slot = RigidLeafSlot.AxisScale }));
                         }
 
                         break;
@@ -362,8 +392,8 @@ public sealed partial class SdfProgram {
 
         if ((headCount > RigidPlanMaxHead) || (tailCount > RigidPlanTailMask)) { return false; }
 
-        // A segment that composes no leaf (an instance's lone leading PushField before a bounded entry, or a reset whose
-        // chain holds no shape) runs only its head: the chain state it would set is dead by the check above. It takes no
+        // A segment that composes no leaf (pushes whose joined entry holds no shape, or a reset whose chain holds none)
+        // runs only its head: the chain state it would set is dead by the check above. It takes no
         // tail, since a tail runs with the leaves' slot as its chain slot and a leafless plan has none to hand it; any
         // other tail's chain must ride the leaves' slot.
         if (leaves.Count == firstLeaf) { return (tailFirst < 0); }
@@ -380,11 +410,15 @@ public sealed partial class SdfProgram {
     // lets mapCore hoist the per-frame bone transform once for every coalesced primitive in that segment.
     private readonly record struct RigidSegmentPlan(bool Planned, int FirstLeaf, int LeafCount, int DynamicSlot, int HeadCount, int TailCount);
     // A leaf slot: the pose after any fold run, the prefix before it, and the chain's distance factor. An extended leaf
-    // is followed by an extension slot, the same record with IsExtension set.
+    // is followed by an extension slot, and an axis-scaled one by an axis-scale slot after that: the same record with
+    // Slot naming which of the three it packs.
     private readonly record struct RigidLeafPlan(int ShapeInstruction, SdfChainPose Pose, SdfChainPose Prefix, float DistanceScale, Vector3 BoundCenter,
-        float BoundRadius, int FoldFirst, int FoldCount, bool IsExtension = false) {
+        float BoundRadius, int FoldFirst, int FoldCount, RigidLeafSlot Slot = RigidLeafSlot.Leaf) {
         // A fold run, or a scale the leaf slot cannot carry, needs the extension slot.
-        public bool IsExtended => ((FoldCount > 0) || (Pose.Scale != 1f) || (DistanceScale != 1f));
+        public bool IsExtended => ((FoldCount > 0) || (Pose.Scale != Vector3.One) || (DistanceScale != 1f));
+        // A scale the extension's one lane cannot carry (a mirror or a stretch) needs the axis-scale slot.
+        public bool IsAxisScaled => !Pose.IsUniform;
     }
+    private enum RigidLeafSlot : byte { Leaf, Extension, AxisScale }
     private readonly record struct RigidPlan(RigidSegmentPlan[] Segments, List<RigidLeafPlan> Leaves);
 }

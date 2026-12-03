@@ -14,6 +14,13 @@ public readonly record struct GpuTransferCounts(long HostWriteOperations, long H
     public static GpuTransferCounts operator +(GpuTransferCounts left, GpuTransferCounts right) => new(
         checked(left.HostWriteOperations + right.HostWriteOperations), checked(left.HostWriteBytes + right.HostWriteBytes),
         checked(left.CopyOperations + right.CopyOperations), checked(left.BufferCopyBytes + right.BufferCopyBytes));
+    /// <summary>The work a later lifetime observation of the same ledger recorded beyond an earlier one, refusing numeric
+    /// overflow.</summary>
+    /// <param name="later">The later counts.</param><param name="earlier">The earlier counts.</param>
+    /// <returns>The work between the two observations.</returns>
+    public static GpuTransferCounts operator -(GpuTransferCounts later, GpuTransferCounts earlier) => new(
+        checked(later.HostWriteOperations - earlier.HostWriteOperations), checked(later.HostWriteBytes - earlier.HostWriteBytes),
+        checked(later.CopyOperations - earlier.CopyOperations), checked(later.BufferCopyBytes - earlier.BufferCopyBytes));
 }
 
 /// <summary>A coherent lifetime observation from one ledger and ordered queue. Counts publish at submission/discard checkpoints and never reset on graph

@@ -860,7 +860,7 @@ public sealed class ArenaSearchLawTests {
         );
 
         ulong Hash(ArenaSearch search) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             search.AppendStateHash(hash: ref hash);
 

@@ -264,6 +264,10 @@ local anyFar = any(pieceCell, c -> c > 3)
 requires the enclosing expression to compute in that kind. The folded row must
 be Int or Fixed. A fold nests at most once, so one binder is in scope at a
 time. The work sheet prices a fold as the row's capacity times its body's cost.
+A fold whose body reads nothing but its binder is kept by the row's changes
+instead of walked on every evaluation
+([keep an aggregate](arena.md#keep-an-aggregate-over-a-row-by-its-changes)),
+so that price is its worst case.
 
 `argmin(row, x -> score)` and `argmax(row, x -> score)` choose a member: the
 cell value whose score is least (or greatest), the first in the row's order on a
@@ -593,8 +597,8 @@ These notes cover the details that affect results:
   `primeAt(i)` reads the first 256 primes, derived once. A next-prime or
   arbitrary n-th prime search belongs in a generator.
 - `hash(a, b, …)` is a 64-bit hash of its arguments in order, the same on every
-  machine: `hash(a, b)` folds both words into an FNV-1a digest (`Fnv1aHash`)
-  and finishes it with SplitMix64's mixer (`InvertibleBitMix.Mix64`), and a
+  machine: `hash(a, b)` folds both words into a `ProbeHash`, each word
+  through SplitMix64's mixer (`InvertibleBitMix.Mix64`), and a
   longer call is the chain `hash(hash(a, b), c, …)`, one instruction per word
   after the first. Distinct tuples can share a hash, so use it as a key where a
   rare collision is acceptable, such as a [tally](data-model.md#tally) key.

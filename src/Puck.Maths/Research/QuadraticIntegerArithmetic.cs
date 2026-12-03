@@ -44,6 +44,21 @@ public readonly record struct QuadraticFactorizationObstruction(BigInteger Ratio
 /// </para>
 /// </remarks>
 public static class QuadraticIntegerArithmetic {
+    // Orders prime factors by the absolute value of their norm, then by their coordinates.
+    private readonly record struct FactorOrder(QuadraticAlgebra<BigInteger> Algebra) : IComparer<QuadraticPrimeFactor> {
+        public int Compare(QuadraticPrimeFactor left, QuadraticPrimeFactor right) {
+            var comparison = BigInteger.Abs(value: Algebra.Norm(value: left.Prime)).CompareTo(other: BigInteger.Abs(value: Algebra.Norm(value: right.Prime)));
+
+            if (0 != comparison) { return comparison; }
+
+            comparison = left.Prime.U.CompareTo(other: right.Prime.U);
+
+            return ((0 != comparison)
+                ? comparison
+                : left.Prime.V.CompareTo(other: right.Prime.V)
+            );
+        }
+    }
     /// <summary>Divides a prime out of the residual as many times as it divides exactly, recording the multiplicity.</summary>
     private static void AddDividedOut(QuadraticAlgebra<BigInteger> algebra, Element prime, List<QuadraticPrimeFactor> factors, ref Element residual) {
         var multiplicity = 0;
@@ -728,18 +743,7 @@ public static class QuadraticIntegerArithmetic {
             }
         }
 
-        factors.Sort(comparison: (left, right) => {
-            var comparison = BigInteger.Abs(value: algebra.Norm(value: left.Prime)).CompareTo(other: BigInteger.Abs(value: algebra.Norm(value: right.Prime)));
-
-            if (0 != comparison) { return comparison; }
-
-            comparison = left.Prime.U.CompareTo(other: right.Prime.U);
-
-            return ((0 != comparison)
-                ? comparison
-                : left.Prime.V.CompareTo(other: right.Prime.V)
-            );
-        });
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: factors).Sort(comparer: new FactorOrder(Algebra: algebra));
 
         factorization = new QuadraticFactorization(
             Factors: factors,

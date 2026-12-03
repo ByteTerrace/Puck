@@ -143,6 +143,8 @@ public sealed class SdfFieldGraph {
     /// <returns>The graph.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="emission"/> or <paramref name="appearance"/> is
     /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An instance range of <paramref name="emission"/> lies outside its
+    /// instruction stream.</exception>
     public static SdfFieldGraph Admit(SdfFieldEmission emission, SdfAppearance appearance) {
         ArgumentNullException.ThrowIfNull(argument: emission);
         ArgumentNullException.ThrowIfNull(argument: appearance);
@@ -156,11 +158,15 @@ public sealed class SdfFieldGraph {
         var tables = new SideTables(emission: emission, owners: owners.Span);
         using var instanceList = scratch.List<SdfInstanceRange>(capacity: emission.Instances.Count);
 
-        foreach (var instance in emission.Instances) { instanceList.Add(item: instance); }
+        // A range outside the stream is refused here, since every instance's rows are keyed below; one out of order or
+        // overlapping another is scheduled as emitted, so the constructor refuses it with its own words.
+        foreach (var instance in emission.Instances) {
+            SdfProgram.RequireInstanceInStream(count: count, instance: instance, paramName: nameof(emission));
+            instanceList.Add(item: instance);
+        }
 
         var instances = instanceList.Span;
-        // A stream whose ranges the constructor would refuse is scheduled as emitted, so it refuses with its own words.
-        var canonical = RangesAreWellFormed(count: count, instances: instances);
+        var canonical = RangesAreInOrder(instances: instances);
         using var rowList = scratch.List<Row>(capacity: count);
         var hardened = 0;
         var elided = 0;
@@ -280,12 +286,13 @@ public sealed class SdfFieldGraph {
         );
     }
 
-    // Whether every instance range lies in the stream, in order and without overlap, as the canonical rewrites assume.
-    private static bool RangesAreWellFormed(int count, ReadOnlySpan<SdfInstanceRange> instances) {
+    // Whether the instance ranges (each already in the stream) stand in order and without overlap, as the canonical
+    // rewrites assume.
+    private static bool RangesAreInOrder(ReadOnlySpan<SdfInstanceRange> instances) {
         var previousEnd = 0;
 
         foreach (var instance in instances) {
-            if ((instance.First < previousEnd) || (instance.End < instance.First) || (instance.End > count)) { return false; }
+            if (instance.First < previousEnd) { return false; }
             previousEnd = instance.End;
         }
         return true;

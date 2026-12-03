@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
@@ -13,20 +14,16 @@ public sealed record HostCompetitor(string Name, int Processes, double CpuSecond
 /// What the rest of the machine did while a measurement ran: the CPU every process outside the measurement's own tree used,
 /// the programs that used most, and whether another World or a lease holder was live, with the verdict on it.
 /// </summary>
-/// <param name="WallSeconds">The window's length.</param>
-/// <param name="LogicalProcessors">The machine's logical processors.</param>
-/// <param name="OthersCpuSeconds">The CPU seconds the machine spent outside the measurement's own tree.</param>
-/// <param name="OthersShare">That time as a share of the machine's CPU capacity over the window, 0 to 1.</param>
-/// <param name="OthersCores">That time as logical processors kept busy over the window.</param>
+/// <param name="Load">The CPU the machine spent outside the measurement's own tree, judged by <see cref="ForeignLoad.Disturbed"/>.</param>
 /// <param name="OwnCpuSeconds">The CPU seconds the measurement's own tree used.</param>
-/// <param name="AttributedSeconds">The part of <paramref name="OthersCpuSeconds"/> a named process accounts for; the rest is
-/// kernel and interrupt time, a process that exited between readings and one the system will not let this process read.</param>
+/// <param name="AttributedSeconds">The part of the load's CPU seconds a named process accounts for; the rest is kernel and
+/// interrupt time, a process that exited between readings and one the system will not let this process read.</param>
 /// <param name="Top">The programs that used most, most first.</param>
 /// <param name="Worlds">Every other World seen running, by name and process id.</param>
 /// <param name="LeaseHolders">Every other holder of the gpu or heavy lease seen, by holder and lease.</param>
 /// <param name="Readings">How many process readings the window took.</param>
 /// <param name="Disturbed">Why the window is not a quiet one; empty when it is.</param>
-public sealed record HostCompetitionReport(double WallSeconds, int LogicalProcessors, double OthersCpuSeconds, double OthersShare, double OthersCores, double OwnCpuSeconds, double AttributedSeconds, IReadOnlyList<HostCompetitor> Top, IReadOnlyList<string> Worlds, IReadOnlyList<string> LeaseHolders, int Readings, IReadOnlyList<string> Disturbed);
+public sealed record HostCompetitionReport(ForeignLoad Load, double OwnCpuSeconds, double AttributedSeconds, IReadOnlyList<HostCompetitor> Top, IReadOnlyList<string> Worlds, IReadOnlyList<string> LeaseHolders, int Readings, IReadOnlyList<string> Disturbed);
 
 /// <summary>
 /// Records what competes with a measurement for the machine, from the operating system's own counters and never from what a
@@ -39,13 +36,6 @@ public sealed record HostCompetitionReport(double WallSeconds, int LogicalProces
 public sealed class HostCompetitionRecorder : IDisposable {
     /// <summary>The time between readings.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(seconds: 3);
-    /// <summary>The share of the machine's CPU capacity other processes may use before the window is disturbed: a build or a
-    /// second World keeps one or more cores busy for most of a run, which is a share of this size on an eight-thread machine,
-    /// while a quiet desktop's background (the system, the compositor, a driver, a scanner) stays well under one core.</summary>
-    public const double DisturbedShare = 0.08;
-    /// <summary>The cores other processes may keep busy before the window is disturbed whatever the machine's size: on a
-    /// machine with many threads a build is a small share of the whole and still takes cores from the World's workers.</summary>
-    public const double DisturbedCores = 1.0;
     /// <summary>How many programs the report names.</summary>
     public const int TopCount = 5;
 
@@ -88,7 +78,7 @@ public sealed class HostCompetitionRecorder : IDisposable {
         lock (m_gate) {
             if (m_finished) { return; }
 
-            var times = HostProbe.CpuTimes();
+            var times = HostProcessorTime.CpuTimes();
 
             m_first ??= times;
             m_last = times ?? m_last;
@@ -135,7 +125,7 @@ public sealed class HostCompetitionRecorder : IDisposable {
     // time the window closes.
     // Returns whether the track took the process object as its handle.
     private bool Account(Dictionary<(int Id, long Started), Track> tracks, (int Id, long Started) key, Process process, DateTime begun, bool keep) {
-        var cpu = HostProbe.CpuSeconds(process: process);
+        var cpu = HostProcessorTime.CpuSeconds(process: process);
 
         if (!double.IsFinite(d: cpu)) { return false; }
         if (tracks.TryGetValue(key: key, value: out var track)) {
@@ -188,45 +178,34 @@ public sealed class HostCompetitionRecorder : IDisposable {
             m_finished = true;
 
             var wall = Stopwatch.GetElapsedTime(startingTimestamp: m_begun).TotalSeconds;
-            var cpus = Environment.ProcessorCount;
             var own = 0.0;
 
             foreach (var track in m_own.Values) {
-                if ((track.Handle is { } handle) && (HostProbe.CpuSeconds(process: handle) is var read) && double.IsFinite(d: read)) { track.Last = Math.Max(val1: track.Last, val2: read); }
+                if ((track.Handle is { } handle) && (HostProcessorTime.CpuSeconds(process: handle) is var read) && double.IsFinite(d: read)) { track.Last = Math.Max(val1: track.Last, val2: read); }
 
                 own += track.Used;
                 track.Handle?.Dispose();
             }
 
-            var busy = 0.0;
-            var capacity = 0.0;
-
-            if ((m_first is { } first) && (m_last is { } last) && (last.Total > first.Total) && (last.Idle >= first.Idle)) {
-                busy = ((last.Total - first.Total) - (last.Idle - first.Idle)) / HostProbe.CpuTicksPerSecond;
-                capacity = ((last.Total - first.Total) / HostProbe.CpuTicksPerSecond);
-            }
-
             // The machine's busy time less the measurement's own is the competition, with the kernel and interrupt time the
             // measurement's work causes, which no process owns.
-            var others = Math.Max(val1: 0.0, val2: (busy - own));
+            var load = ForeignLoad.Between(after: m_last, before: m_first, ownCpuSeconds: own, wallSeconds: wall);
             var attributed = m_others.Values.Sum(selector: static track => track.Used);
             var top = m_others.Values.Where(predicate: static track => (track.Used > 0.0))
                 .GroupBy(keySelector: static track => track.Name, comparer: StringComparer.OrdinalIgnoreCase)
                 .Select(selector: static group => new HostCompetitor(Name: group.Key, Processes: group.Count(), CpuSeconds: group.Sum(selector: static track => track.Used)))
                 .OrderByDescending(keySelector: static competitor => competitor.CpuSeconds).Take(count: TopCount).ToArray();
-            var share = ((capacity > 0.0) ? (others / capacity) : double.NaN);
-            var cores = ((wall > 0.0) ? (others / wall) : double.NaN);
             var worlds = m_worlds.Order(comparer: StringComparer.Ordinal).ToArray();
             var disturbed = new List<string>();
 
-            if ((share > DisturbedShare) || (cores > DisturbedCores)) {
-                disturbed.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"competing load: other processes used {others:0.0} CPU s in {wall:0} s ({share:P0} of the machine, {cores:0.0} of {cpus} cores), led by {(top.Length == 0 ? "no named process" : string.Join(separator: ", ", values: top.Take(count: 3).Select(selector: static competitor => $"{competitor.Name} x{competitor.Processes} {competitor.CpuSeconds:0.0} s")))}"));
+            if (load.Disturbed) {
+                disturbed.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"competing load: other processes used {load.OthersCpuSeconds:0.0} CPU s in {wall:0} s ({load.OthersShare:P0} of the machine, {load.OthersCores:0.0} of {load.Processors} cores), led by {(top.Length == 0 ? "no named process" : string.Join(separator: ", ", values: top.Take(count: 3).Select(selector: static competitor => $"{competitor.Name} x{competitor.Processes} {competitor.CpuSeconds:0.0} s")))}"));
             }
             if (worlds.Length > 0) {
                 disturbed.Add(item: $"another World was live: {string.Join(separator: ", ", values: worlds)}");
             }
 
-            return new HostCompetitionReport(AttributedSeconds: attributed, Disturbed: disturbed, LeaseHolders: [.. m_leases.Order(comparer: StringComparer.Ordinal)], LogicalProcessors: cpus, OthersCores: cores, OthersCpuSeconds: others, OthersShare: share, OwnCpuSeconds: own, Readings: m_readings, Top: top, WallSeconds: wall, Worlds: worlds);
+            return new HostCompetitionReport(AttributedSeconds: attributed, Disturbed: disturbed, LeaseHolders: [.. m_leases.Order(comparer: StringComparer.Ordinal)], Load: load, OwnCpuSeconds: own, Readings: m_readings, Top: top, Worlds: worlds);
         }
     }
 

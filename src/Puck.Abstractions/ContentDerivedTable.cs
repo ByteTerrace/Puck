@@ -42,7 +42,7 @@ public sealed class ContentDerivedTable<TValue> where TValue : class {
     /// <param name="content">The bytes the value was derived from.</param>
     /// <returns>The held value, or <see langword="null"/>.</returns>
     public TValue? Find(ReadOnlySpan<byte> content) {
-        var hash = Fnv1aHash.Compute(values: content);
+        var hash = ProbeHash.Compute(values: content);
         var entry = Volatile.Read(location: ref m_slots[(int)(hash & (ulong)m_mask)]);
 
         return ((entry is not null) && (entry.Revision == CodeRevision.Current) && (entry.Hash == hash) && content.SequenceEqual(other: entry.Content))
@@ -57,7 +57,7 @@ public sealed class ContentDerivedTable<TValue> where TValue : class {
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     public TValue Hold(ReadOnlySpan<byte> content, TValue value) {
         ArgumentNullException.ThrowIfNull(argument: value);
-        var hash = Fnv1aHash.Compute(values: content);
+        var hash = ProbeHash.Compute(values: content);
 
         Volatile.Write(location: ref m_slots[(int)(hash & (ulong)m_mask)], value: new Entry(content: content.ToArray(), hash: hash, revision: CodeRevision.Current, value: value));
         return value;

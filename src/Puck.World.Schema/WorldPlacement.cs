@@ -139,7 +139,7 @@ public sealed record WorldPrototype(
         if (
             (UnshadedDigest(row: this) is not { } before) ||
             (UnshadedDigest(row: other) is not { } after) ||
-            !before.AsSpan().SequenceEqual(other: after)
+            (before != after)
         ) {
             return false;
         }
@@ -161,11 +161,11 @@ public sealed record WorldPrototype(
     }
 
     // The digest of a row with its palette removed, once per row; null for a row the normalizer refuses.
-    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, byte[]?[]> UnshadedDigests = new();
+    private static readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, UInt128?[]> UnshadedDigests = new();
 
-    private static byte[]? UnshadedDigest(WorldPrototype row) => UnshadedDigests.GetValue(key: row, derive: static row => {
+    private static UInt128? UnshadedDigest(WorldPrototype row) => UnshadedDigests.GetValue(key: row, derive: static row => {
         try {
-            return [System.Security.Cryptography.SHA256.HashData(source: JsonSerializer.SerializeToUtf8Bytes(
+            return [IdentityKeyBuilder.Of(content: JsonSerializer.SerializeToUtf8Bytes(
                 jsonTypeInfo: WorldJsonContext.Default.WorldPrototype,
                 value: (row with { Document = (CreationCanonicalizer.Normalize(document: row.Document) with { Palette = null }), HashRaw = null })
             ))];

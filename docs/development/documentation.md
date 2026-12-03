@@ -449,9 +449,9 @@ judges or live trees unnoticed:
 
 | Verb | Does |
 |---|---|
-| `puck evals run <skill>` | Runs the skill's `evals/` suite against a frozen detached worktree at `--revision` (default HEAD), with HEAD's cases copied into an older tree, the rules-file fixture in every case, full model IDs and a judge at least as strong as the model. Writes `aggregate-result.json`, `report.html`, `run.json` and `traces/` under the skill's git-ignored `evals/results/<stamp>/`. `--dry-run` prints the plan and the `claude` command line. |
-| `puck evals compare <a.json> <b.json>` | Compares two results case by case on the comparable score (below). |
-| `puck evals graders <result.json>` | Lists every grader below ceiling with its rubric, votes, evidence and trace: the hand-labelling work list. |
+| `puck evals run <skill>` | Runs the skill's `evals/` suite against a frozen detached worktree at `--revision` (default HEAD), with HEAD's cases copied into an older tree, the rules-file fixture in every case, full model IDs and a judge at least as strong as the model. Writes `aggregate-result.json`, `report.html`, `run.json` and `traces/` under the skill's git-ignored `evals/results/<stamp>/`, and cleans up every temporary sandbox or fails loudly if any remain. Warns on cases missing `tags`, `description` or the no-checkout notice. `--dry-run` prints the plan, the estimated cost and the `claude` command line. |
+| `puck evals compare <a.json> <b.json>` | Compares two results case by case on the comparable score (below), reporting cost per arm and, beside the raw with-arm score, the score over only the runs that invoked the skill. |
+| `puck evals graders <result.json>` | Lists every grader below ceiling with its rubric, votes, evidence and trace, and every grader with the same pass rate in both arms (all pass or all fail), marked as measuring nothing: the hand-labelling and pruning work list. |
 
 A lane runs the eval suites its own skill changes need (the owner's ruling):
 the session-launch hook passes `puck evals run` from a lane, whose `claude
@@ -488,7 +488,9 @@ from. The two kinds answer different questions: `run --tag` runs one kind, and
   frontmatter, which `run` honours unless `--runs` overrides it. Report the
   mean and the per-run vector, with no threshold. A capability case that
   passes every run on every model that loads the skill becomes a regression
-  case.
+  case. A capability case that scores 0 on every with-arm run is presumed
+  broken (a broken grader, a stale premise, a rubric the sandbox cannot
+  satisfy, or an activation failure) until a trace shows missing teaching.
 
 Most saturated vocabulary regexes (every with-arm run passes, every
 without-arm run fails) are regression cases. The runner's `casesPassed` at
@@ -509,9 +511,11 @@ puck evals compare <before>/aggregate-result.json <after>/aggregate-result.json
 ```
 
 `--cases` takes several globs (`--cases 'o09-*' 'o17-*'`), matched with `*`
-and `?` against case directory names; `run` keeps only those cases in the
-frozen tree, since `claude plugin eval --case` takes one glob without braces.
-A dry run lists the cases it selected.
+and `?` against case directory names; unsupported glob syntax such as `[0-9]`
+or `{a,b}` is refused rather than silently matching nothing. `run` keeps only
+those cases in the frozen tree, since `claude plugin eval --case` takes one
+glob without braces. A dry run lists the cases it selected and estimates the
+run's cost.
 
 `compare` recomputes each run's score so the two sides are comparable:
 
@@ -523,41 +527,50 @@ A dry run lists the cases it selected.
 - A run that reached `max_turns`, ended on an error, was aborted by a mock or
   had its judge graders skipped is infrastructure evidence, never failed
   teaching: it is left out and listed.
-- A difference is real when it exceeds one grader's share of a run's score
-  and the two run vectors do not overlap. "A delta under 0.1 is noise" holds
-  per case at three runs, never for a suite mean, which hides which cases
-  moved.
+- A difference is real when the two run vectors do not overlap and either the
+  case carries a single comparable grader (every run 0 against every run 1) or
+  the difference exceeds one grader's share of a run's score. "A delta under
+  0.1 is noise" holds per case at three runs, never for a suite mean, which
+  hides which cases moved.
+- Beside each non-preloaded with-arm score, `compare` also reports the score
+  over only the runs that called `Skill`, separating activation failures from
+  teaching quality, and prints each compared arm's total and per-run cost over
+  the matched cases.
 
 To compare the skill against no skill on one result, name it twice:
 `puck evals compare r.json r.json --a-arm without`.
 
 ### The rules-file fixture
 
-A Puck session always has `AGENTS.md` loaded, and a lane also preloads
-`delegate`, so the honest baseline is the rules without the skill, not an
-empty context. `run` puts that context ahead of the task in every case's
-`prompt.md`, as a `project-instructions` block, the way a session delivers
-project instructions: HEAD's `AGENTS.md` text, plus HEAD's `delegate/SKILL.md`
-body for every skill a lane loads (all but `delegate` and `orchestration`),
-each under a heading naming it. It is never `append_system_prompt`, which
-`claude plugin eval` passes on the child's command line, where Windows caps it
-far below the rules file's size. Both arms run with the fixture, so the delta
-measures what the skill adds over the rules, and a case whose delta collapses
-marks skill text that duplicates `AGENTS.md`. A fixture directory granted
-through `context.add_dirs` does not work: on Claude Code 2.1.316 on Windows
-the session's `additional_directories` stays empty and the agent's reads of it
-are denied. Never grant the repository or `.claude/skills/`: the baseline arm
-would read the skill and the ablation would measure nothing. `--no-fixture`
-repeats a run made without the fixture, for comparison with it.
+A Puck session always has `AGENTS.md` loaded, and a non-scout lane also
+preloads `delegate`, so the honest baseline is the rules without the skill,
+not an empty context. `run` puts that context ahead of the task in every
+case's `prompt.md`, as a `project-instructions` block, the way a session
+delivers project instructions: HEAD's `AGENTS.md` text, plus HEAD's
+`delegate/SKILL.md` body for every non-scout tier on skills a lane loads (all
+but `delegate`, `orchestration` and scout-tier Haiku runs, since the scout
+agent does not preload `delegate`), each under a heading naming it. It is never
+`append_system_prompt`, which `claude plugin eval` passes on the child's
+command line, where Windows caps it far below the rules file's size. Both arms
+run with the fixture, so the delta measures what the skill adds over the rules,
+and a case whose delta collapses marks skill text that duplicates `AGENTS.md`.
+A fixture directory granted through `context.add_dirs` does not work: on Claude
+Code 2.1.316 on Windows the session's `additional_directories` stays empty and
+the agent's reads of it are denied. Never grant the repository or
+`.claude/skills/`: the baseline arm would read the skill and the ablation would
+measure nothing. `--no-fixture` repeats a run made without the fixture, for
+comparison with it.
 
 **A preloaded skill is measured preloaded.** In a `with-without` run the
 with-arm only offers the skill, and the model decides whether to invoke it. An
 agent whose frontmatter preloads a skill (`delegate` in every writing lane,
 `review-passes` in the reviewer) always has it, so a with-arm run that never
 invoked it measures the rules alone and reads as the skill failing. Check a
-with-arm trace for the `Skill` call before blaming the teaching. `--preload` adds the skill's own body at `--revision` to the
-fixture and needs `--ablation none`, since the fixture reaches both arms. Its
-baseline is a `with-without` run's without arm:
+with-arm trace for the `Skill` call before blaming the teaching. `--preload`
+adds the skill's own body at `--revision` to the fixture, drops `tool_used`
+activation graders on `Skill` from the frozen tree so the printed score leaves
+them out as `compare` does, and needs `--ablation none`, since the fixture
+reaches both arms. Its baseline is a `with-without` run's without arm:
 
 ```text
 puck evals run delegate --preload --ablation none --revision <before> --cases '<glob>' --runs 5
@@ -588,8 +601,25 @@ puck evals compare <with-without>/aggregate-result.json <after>/aggregate-result
   | The lead | Opus | `orchestration` |
 
 - **Load and cost:** `run` defaults to `--jobs 4` and a $20 `--max-cost-usd`
-  ceiling; keep `--jobs` at 4 or below on a shared machine. A Sonnet case costs
-  about $0.20 per run with both arms.
+  ceiling; keep `--jobs` at 4 or below on a shared machine. `--dry-run` prints
+  an estimated cost from the case count, run count, paid graders and models so
+  you can size `--max-cost-usd` before starting a run. Full-suite cost is also
+  a forcing function on suite size, skill length and dead graders: a suite that
+  carries dozens of graders passing or failing identically in both arms pays
+  judge calls for no signal, and an oversized `SKILL.md` pays its input tokens
+  on every run. Typical full-suite costs (judge included) set the scale:
+
+  | Suite | Configuration | Approximate full-suite cost |
+  |---|---|---|
+  | `orchestration` | Opus, both arms | $140 |
+  | `review-passes` | Opus, both arms | $90 |
+  | `delegate` | Sonnet, both arms / Opus, preloaded | $50 / $45 |
+  | `puck-world`, `sdf-authoring` | Sonnet, both arms | $35 each |
+  | `maths-laws`, `dotnet-performance` | Sonnet, both arms | $15 each |
+
+  The default $20 ceiling stops the larger suites partway unless `--max-cost-usd`
+  is raised or the run is narrowed with `--cases` or `--tag`; pruning graders
+  `puck evals graders` marks as measuring nothing reduces both cost and noise.
 
 ### Write cases and graders
 
@@ -633,11 +663,22 @@ real failures.
   command or statement it grades (`search\b[^\n]*[ \t]-M\s*0\b`, not
   `-M\s*0`), so a mention in passing, a negation or a fact the prompt already
   states does not pass it.
-- Validate graders before believing any score built on them. Read the
-  transcripts of a sample of runs and check each LLM grader's verdict against
-  your own; for each grader `puck evals graders` lists, label each run's reply
-  PASS or FAIL yourself and record your agreement with the judge. A grader
-  that disagrees with a careful reading is repaired first.
+- Every suite includes two or three should-not-trigger cases: near-miss prompts
+  that belong to a neighbouring skill (for example, asking `orchestration` to
+  review a lane's diff, which belongs to `review-passes`, or asking `physics`
+  about SDF blending, which belongs to `sdf-authoring`). Grade each with a
+  `tool_used` grader on `Skill` carrying `min: 0`, `max: 0` and `arm: both`,
+  plus an `llm` grader checking that the reply routes the request to the owning
+  skill.
+- Validate graders before believing any score built on them. Read at least one
+  passing with-arm trace before trusting a score, not only failing runs, to
+  confirm the reply passed because it read the skill rather than echoing the
+  prompt, searching the empty disk or repeating a forbidden practice. Check
+  each LLM grader's verdict against your own on a sample of transcripts; for
+  each grader `puck evals graders` lists, label each run's reply PASS or FAIL
+  yourself and record your agreement with the judge, and prune graders it marks
+  as measuring nothing. A grader that disagrees with a careful reading is
+  repaired first.
 - A rule added to fix a failing case is stated generally, never as that
   case's answer.
 
@@ -662,7 +703,8 @@ context `run` adds.
 - Say in the prompt that no checkout is reachable from the session. Without
   it the agent follows the skill's base directory toward the repository, is
   refused, and can spend every turn there; a run that reaches `max_turns` is
-  excluded from the score and listed.
+  excluded from the score and listed. `puck evals run` warns on any selected
+  case missing this notice, `tags` or `description`.
 
 **Agent definitions:** plugin eval does not evaluate a standalone
 `.claude/agents/*.md`. An agent is evaluated through what it loads: its

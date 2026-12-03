@@ -145,6 +145,8 @@ public sealed class WorldDeviceProfileState {
         var selection = new Selection(Profile: profile?.Name, Source: source, Adapter: adapter, Table: table, DeviceMemoryBytes: profile?.DeviceMemoryBytes, HostMemoryBytes: profile?.HostMemoryBytes);
 
         m_current = selection;
+        // Every reading the process stamps names the profile it ran under.
+        Puck.Hosting.ReadingProvenance.HostDevice = profile?.Name;
 
         return selection;
     }

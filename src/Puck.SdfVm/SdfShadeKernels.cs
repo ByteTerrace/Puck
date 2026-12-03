@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Maths;
 using Puck.Shaders;
 using Puck.SignedDistance;
 
@@ -65,7 +66,7 @@ public sealed class SdfShadeKernels {
     /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
     public string Name => (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
 
-    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs) => ContentDigest.HexOfText(
+    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs) => IdentityKeyBuilder.HexOfText(
         text: $"{interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
 
     /// <summary>Gets the identity a publication must still match: the program identities, the op semantics and the
@@ -99,13 +100,13 @@ public sealed class SdfShadeKernels {
     /// from (<see cref="SdfKernelSource.Key"/>), or that none is known. A set published under one identity specializes
     /// exactly the sources it names.</summary>
     /// <param name="kernels">The kernel set.</param>
-    /// <returns>The identity, 64 lowercase hexadecimal digits.</returns>
+    /// <returns>The identity, <see cref="IdentityKeyBuilder.HexLength"/> lowercase hexadecimal digits.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="kernels"/> is <see langword="null"/>.</exception>
     public static string InterpreterOf(SdfKernelSet kernels) {
         ArgumentNullException.ThrowIfNull(kernels);
 
         var bytecode = GpuPipelineCacheStore.ContentKeyOf(parts: [.. Specialized.Select(kernel => kernels[kernel])]);
-        return ContentDigest.HexOfText(
+        return IdentityKeyBuilder.HexOfText(
             text: $"{bytecode}\n{string.Join(separator: '\n', values: Specialized.Select(selector: kernel => (kernels.SourceOf(kernel: kernel)?.Key ?? "unknown")))}");
     }
     /// <summary>Reads the source of each specialized kernel from a kernel tree, for a build that compiles the tree's

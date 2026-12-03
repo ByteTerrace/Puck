@@ -43,7 +43,7 @@ public sealed partial class WorldColliderSet {
         m_previousAttachedSetHolds = 0UL;
         Array.Clear(array: m_previousAttachedResolved);
         Array.Clear(array: m_liveFields);
-        m_refreshHash = Fnv1aHash.Create();
+        m_refreshHash = ProbeHash.Create();
         m_reposed = false;
 
         // The restored sample is the published content when every row stands where the latest content posed it and no
@@ -129,7 +129,7 @@ public sealed partial class WorldColliderSet {
             m_capturing = null;
         }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         for (var index = 0; (index < posed.Colliders.Count); index++) {
             FoldCollider(collider: posed.Colliders[index], hash: ref hash);

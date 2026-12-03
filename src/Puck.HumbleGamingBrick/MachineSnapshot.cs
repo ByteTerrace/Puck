@@ -22,7 +22,7 @@ public readonly record struct MachineIdentity(int Version, int Model, ulong Boot
     /// reusing an earlier value, so a snapshot of another layout is rejected rather than misread.</summary>
     public const int CurrentVersion = 10;
 
-    /// <summary>Computes an identity for a console model and its immutable ROM images using a stable FNV-1a fingerprint.</summary>
+    /// <summary>Computes an identity for a console model and its immutable ROM images using a stable <c>ProbeHash</c> fingerprint.</summary>
     /// <param name="model">The emulated console model.</param>
     /// <param name="bootRom">The selected boot ROM image bytes, including when startup was skipped; an empty span
     /// only when no firmware image was configured.</param>
@@ -32,8 +32,8 @@ public readonly record struct MachineIdentity(int Version, int Model, ulong Boot
         new(
             Version: CurrentVersion,
             Model: ((int)model),
-            BootRomHash: Fnv1aHash.Compute(values: bootRom),
-            RomHash: Fnv1aHash.Compute(values: rom),
+            BootRomHash: ProbeHash.Compute(values: bootRom),
+            RomHash: ProbeHash.Compute(values: rom),
             RomLength: rom.Length
         );
 }

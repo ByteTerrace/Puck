@@ -63,10 +63,12 @@ public static class MeasureCommand {
         list.SetAction(action: async (_, token) => {
             var queue = await QueueAsync(checkout: RepositoryPaths.RequireRoot(), token: token).ConfigureAwait(continueOnCapturedContext: false);
 
+            // What a window drained from here would stamp each sample with, besides its frozen build and its own load.
+            Console.WriteLine(value: $"measure: provenance here: cli={Puck.Hosting.BuildStamp.Running} checkout={(Puck.Hosting.CheckoutPosition.OfWorkingDirectory?.ToString() ?? "none")} machine={Puck.Hosting.ReadingProvenance.ThisMachine}");
             foreach (var (_, item) in ReadQueue(queue: queue)) {
                 var state = ((item.Withdrawn is not null) ? "withdrawn" : ((item.Failure is not null) ? "failed" : ((item.Report is null) ? "pending" : "answered")));
 
-                Console.WriteLine(value: $"{item.Id} {state} {item.Name}: {item.Decides}{((item.Report is null) ? "" : $"; {item.Report}")}{((item.Failure is null) ? "" : $"; {item.Failure}")}{((item.Withdrawn is null) ? "" : $"; withdrawn: {item.Withdrawn}")}");
+                Console.WriteLine(value: $"{item.Id} {state} {item.Name}: {item.Decides}; before build={StampOf(side: item.Before)} after build={StampOf(side: item.After)}{((item.Report is null) ? "" : $"; {Usable(report: item.Report)}; {item.Report}")}{((item.Failure is null) ? "" : $"; {item.Failure}")}{((item.Withdrawn is null) ? "" : $"; withdrawn: {item.Withdrawn}")}");
             }
             return 0;
         });
@@ -105,7 +107,7 @@ public static class MeasureCommand {
             return 0;
         });
         withdraw.Detail(detail: "Use: puck measure withdraw <request-id> --reason <text>\nRecords the reason in the request, so list shows it as withdrawn and no drain, named or unfiltered, picks it up again; deletes its frozen before and after directories (answers/ is kept). Refuses an answered request, and refuses while a window is draining the queue.");
-        var repeats = CliOptions.Count(defaultValue: 5, description: "Number of paired A/B rounds per request (1..100, default 5), run ABAB.", maximum: 100, minimum: 1, name: "--repeats");
+        var repeats = CliOptions.Count(defaultValue: 5, description: $"Number of paired A/B rounds per request ({MinimumPairs}..100, default 5), run ABAB; an answer needs {MinimumPairs} usable pairs, since a lone pair is no comparison.", maximum: 100, minimum: MinimumPairs, name: "--repeats");
         var wait = CliOptions.Count(name: "--wait", description: "Total seconds to acquire the priority quiet window (default 600).", minimum: 0, defaultValue: 600);
         var settle = CliOptions.Count(name: "--settle", description: "Idle seconds before measurement (default 30); zero explicitly skips settling.", minimum: 0, defaultValue: 30);
         var timeout = CliOptions.Count(defaultValue: 600, description: "Bound per command sample, including shutdown (1..7200, default 600).", maximum: 7200, minimum: 1, name: "--timeout-seconds");
@@ -121,8 +123,8 @@ public static class MeasureCommand {
             var bound = parse.GetValue(option: timeout);
             var budget = parse.GetValue(option: window);
 
-            if ((rounds is < 1 or > 100) || (waiting < 0) || (settling < 0) || (bound is < 1 or > 7200) || (budget is < 1 or > 7200)) {
-                return CliExit.Refuse(verb: "measure run", what: "limits", why: "repeats must be 1..100, wait/settle nonnegative, timeout/window 1..7200 seconds.");
+            if ((rounds is < MinimumPairs or > 100) || (waiting < 0) || (settling < 0) || (bound is < 1 or > 7200) || (budget is < 1 or > 7200)) {
+                return CliExit.Refuse(verb: "measure run", what: "limits", why: $"repeats must be {MinimumPairs}..100, wait/settle nonnegative, timeout/window 1..7200 seconds.");
             }
             var checkout = RepositoryPaths.RequireRoot();
             var queue = await QueueAsync(checkout: checkout, token: token).ConfigureAwait(continueOnCapturedContext: false);
@@ -159,12 +161,18 @@ public static class MeasureCommand {
                 foreach (var (_, item) in left) { Console.WriteLine(value: $"measure: pending {item.Id} {item.Name}"); }
             }
         });
-        run.Detail(detail: "Use: puck measure run [request-ids...] [--window-seconds 600] [--repeats 5] [--wait 600] [--settle 30]\nPrints an estimate of the drain's sampling time before it takes the lease (from the wall time earlier samples of the same command recorded; a command with none shows its --timeout-seconds ceiling), and each completed pair's wall time as it finishes. Takes one priority quiet lease for the pending snapshot. The window deadline includes acquisition and settling; expiry stops the active sample through process cleanup, releases quiet priority and lists pending requests. Incomplete requests stay pending with partial evidence retained for inspection; the next window retries them from the first pair. Each request runs before, after in repeated pairs. Failed commands or missing/nonfinite metrics mark that request failed and continue the queue; partial evidence stays. Explicitly name failed IDs to retry unchanged frozen inputs into a new answer directory; an unselected drain skips failures. Re-file to correct inputs. Reports record raw samples, median and IQR for before, after and paired after-minus-before differences. --decides remains a human criterion.");
+        run.Detail(detail: "Use: puck measure run [request-ids...] [--window-seconds 600] [--repeats 5] [--wait 600] [--settle 30]\nPrints an estimate of the drain's sampling time before it takes the lease (from the wall time earlier samples of the same command recorded; a command with none shows its --timeout-seconds ceiling), and each completed pair's wall time as it finishes. Takes one priority quiet lease for the pending snapshot. The window deadline includes acquisition and settling; expiry stops the active sample through process cleanup, releases quiet priority and lists pending requests. Incomplete requests stay pending with partial evidence retained for inspection; the next window retries them from the first pair. Each request runs before, after in repeated pairs. Failed commands or missing/nonfinite metrics mark that request failed and continue the queue; partial evidence stays. Explicitly name failed IDs to retry unchanged frozen inputs into a new answer directory; an unselected drain skips failures. Re-file to correct inputs. Each sample is stamped with its provenance: its frozen build, the CPU every process outside the sample's own tree used across it, and the settled ends and device its command's report states. A pair with a partial side (foreign load past the limit or unknown, or not settled at both ends) is excluded and named; a pair whose sides differ in anything but the build (machine, device, checkout) fails the request; an answer needs at least two usable pairs, since a lone pair is no comparison. Reports record raw samples with their provenance, the excluded pairs, and the median and IQR for before and after and the median, IQR and range of the paired after-minus-before differences over the usable pairs. This is the one comparison of timings; puck benchmark compare and --against compare counts only. --decides remains a human criterion.");
         return new Command(description: "Queue frozen before/after timing questions and answer them in a priority quiet window.", name: "measure") { request, list, withdraw, run };
     }
-    // One request owns its failure boundary: only a complete set of paired samples can publish an answer.
+    /// <summary>The fewest usable pairs an answer is drawn from: one pair is no comparison, since its difference carries
+    /// no spread to judge it by.</summary>
+    public const int MinimumPairs = 2;
+
+    // One request owns its failure boundary: only a complete set of paired samples can publish an answer, drawn from the
+    // pairs whose provenance is usable and alike in everything but the build under test.
     public static async Task<int> DrainAsync(IEnumerable<(string Path, MeasurementRequest Item)> pending, int rounds,
         Func<MeasurementRequest, string, int, string, CancellationToken, Task<MeasurementSample>> sampleAsync, CancellationToken token, OperationDeadline windowDeadline, TimeProvider? clock = null) {
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: rounds, other: MinimumPairs);
         var failed = false;
 
         clock ??= TimeProvider.System;
@@ -176,6 +184,8 @@ public static class MeasureCommand {
 
             Directory.CreateDirectory(path: directory);
             var samples = new List<MeasurementSample>();
+            var excluded = new List<string>();
+            var excludedRounds = new HashSet<int>();
             var report = Path.Combine(path1: directory, path2: "report.json");
 
             try {
@@ -186,32 +196,42 @@ public static class MeasureCommand {
                         var sample = await sampleAsync(item, side, round, directory, windowDeadline.Token).ConfigureAwait(continueOnCapturedContext: false);
 
                         samples.Add(item: sample with { WallSeconds = clock.GetElapsedTime(startingTimestamp: started).TotalSeconds });
-                        Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], PairWallSeconds: PairWalls(samples: samples)), MeasureJsonContext.Default.MeasurementReport);
+                        Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], PairWallSeconds: PairWalls(samples: samples), Excluded: [.. excluded]), MeasureJsonContext.Default.MeasurementReport);
                     }
                     var pairs = PairWalls(samples: samples);
 
                     Console.WriteLine(value: MeasureEstimate.PairLine(item.Name, round, rounds, pairs, samples[^2].WallSeconds, samples[^1].WallSeconds));
+                    if (PairPartial(before: samples[^2], after: samples[^1]) is { } partial) {
+                        excluded.Add(item: $"pair #{(round + 1)}: {partial}");
+                        _ = excludedRounds.Add(item: round);
+                        Console.WriteLine(value: $"measure: {item.Name} pair #{(round + 1)}: {Puck.Hosting.ReadingProvenance.PartialMark}, excluded from the answer: {partial}");
+                    }
                 }
                 windowDeadline.Token.ThrowIfCancellationRequested();
-                var summaries = item.Metrics.Select(selector: metric => Summarize(metric,
-                    samples.Where(predicate: sample => (sample.Side == "before")).Select(selector: sample => sample.Metrics[metric]).ToArray(),
-                    samples.Where(predicate: sample => (sample.Side == "after")).Select(selector: sample => sample.Metrics[metric]).ToArray())).ToArray();
+                var usable = samples.Where(predicate: sample => !excludedRounds.Contains(item: sample.Round)).ToArray();
 
-                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), summaries, PairWallSeconds: PairWalls(samples: samples)), MeasureJsonContext.Default.MeasurementReport);
+                if ((usable.Length / 2) < MinimumPairs) {
+                    throw new InvalidDataException(message: $"only {(usable.Length / 2)} of {rounds} pairs were usable, and an answer needs {MinimumPairs}: {string.Join(separator: " | ", values: excluded)}");
+                }
+                var summaries = item.Metrics.Select(selector: metric => Summarize(metric,
+                    usable.Where(predicate: sample => (sample.Side == "before")).Select(selector: sample => sample.Metrics[metric]).ToArray(),
+                    usable.Where(predicate: sample => (sample.Side == "after")).Select(selector: sample => sample.Metrics[metric]).ToArray())).ToArray();
+
+                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), summaries, PairWallSeconds: PairWalls(samples: samples), Excluded: [.. excluded]), MeasureJsonContext.Default.MeasurementReport);
                 foreach (var metric in summaries) {
-                    Console.WriteLine(value: string.Create(CultureInfo.InvariantCulture, $"measure {item.Name} {metric.Metric}: before median={metric.Before.Median:G6} IQR={metric.Before.Iqr:G6}; after median={metric.After.Median:G6} IQR={metric.After.Iqr:G6}; paired difference median={metric.Difference.Median:G6} IQR={metric.Difference.Iqr:G6}"));
+                    Console.WriteLine(value: string.Create(CultureInfo.InvariantCulture, $"measure {item.Name} {metric.Metric}: before median={metric.Before.Median:G6} IQR={metric.Before.Iqr:G6}; after median={metric.After.Median:G6} IQR={metric.After.Iqr:G6}; paired difference median={metric.Difference.Median:G6} IQR={metric.Difference.Iqr:G6} range=[{metric.Difference.Minimum:G6}, {metric.Difference.Maximum:G6}] over {metric.Difference.Count} of {rounds} pairs"));
                 }
                 Write(path, item with { Report = PuckPaths.Normalize(path: report) }, MeasureJsonContext.Default.MeasurementRequest);
                 Console.WriteLine(value: $"measure: answered {item.Id}; {item.Decides}; report {PuckPaths.Normalize(path: report)}");
             } catch (OperationCanceledException) when (windowDeadline.IsExpired && !token.IsCancellationRequested) {
-                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], "Window deadline reached; request remains pending.", PairWalls(samples: samples)), MeasureJsonContext.Default.MeasurementReport);
+                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], "Window deadline reached; request remains pending.", PairWalls(samples: samples), [.. excluded]), MeasureJsonContext.Default.MeasurementReport);
                 Write(path, item, MeasureJsonContext.Default.MeasurementRequest);
                 break;
             } catch (Exception error) when ((error is InvalidDataException or InvalidOperationException or ArgumentException or IOException)) {
                 failed = true;
                 var reason = $"measure {item.Name} ({item.Id}): {error.Message}";
 
-                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], reason, PairWalls(samples: samples)), MeasureJsonContext.Default.MeasurementReport);
+                Write(report, new MeasurementReport(item, rounds, samples.ToArray(), [], reason, PairWalls(samples: samples), [.. excluded]), MeasureJsonContext.Default.MeasurementReport);
                 Write(path, item with { Failure = reason }, MeasureJsonContext.Default.MeasurementRequest);
                 Console.Error.WriteLine(value: $"measure: failed {reason}; evidence {PuckPaths.Normalize(path: report)}");
             }
@@ -324,11 +344,14 @@ public static class MeasureCommand {
         Directory.CreateDirectory(path: output);
         var cli = typeof(MeasureCommand).Assembly.Location;
         var frozen = ((side == "before") ? item.Before : item.After);
+        // The rest of the machine is read from outside the sample's own tree (this process and the command it starts).
+        using var competition = new Puck.Cli.Host.HostCompetitionRecorder();
         var run = await CliProcess.RunCapturedAsync("dotnet", [cli, .. item.Command, "--world-artifact", frozen.Artifact, "--output", output], input: string.Empty,
             workingDirectory: frozen.Tree, timeout: TimeSpan.FromSeconds(seconds: timeout), cancellationToken: token, started: process => {
                 ChildProcessJob.Assign(process: process);
                 Console.Error.WriteLine(value: $"measure: {item.Name} {side} #{(round + 1)} process {process.Id}");
             }).ConfigureAwait(continueOnCapturedContext: false);
+        var load = competition.Finish().Load;
 
         File.WriteAllText(Path.Combine(path1: output, path2: "command.stdout.log"), run.Stdout);
         File.WriteAllText(Path.Combine(path1: output, path2: "command.stderr.log"), run.Stderr);
@@ -336,11 +359,75 @@ public static class MeasureCommand {
         var reports = Directory.GetFiles(path: output, searchOption: SearchOption.AllDirectories, searchPattern: "report.json");
 
         if (reports.Length != 1) { throw new InvalidDataException(message: $"Expected one command report under {PuckPaths.Normalize(path: output)}; found {reports.Length}."); }
-        using var json = JsonDocument.Parse(File.ReadAllText(path: reports[0]));
+        var text = File.ReadAllText(path: reports[0]);
+        using var json = JsonDocument.Parse(text);
         var readings = item.Metrics.ToDictionary(metric => metric, metric => ReadMetric(json.RootElement, metric), StringComparer.Ordinal);
+        var provenance = SampleProvenance(load: load, report: System.Text.Json.Nodes.JsonNode.Parse(json: text), side: frozen);
 
-        Console.WriteLine(value: $"measure: {item.Name} {side} #{(round + 1)} read {readings.Count} metric(s).");
-        return new(side, round, readings, PuckPaths.Normalize(path: reports[0]));
+        Console.WriteLine(value: $"measure: {item.Name} {side} #{(round + 1)} read {readings.Count} metric(s); provenance: {provenance}");
+        return new(side, round, readings, PuckPaths.Normalize(path: reports[0]), Provenance: provenance.ToJson());
+    }
+
+    /// <summary>Stamps one sample: the frozen build it ran (the commit a commit side was frozen from when the build, made
+    /// outside any checkout, recorded none), the foreign load the runner read around it, and the settled ends and device
+    /// the command's own report states (every <c>provenance</c> object in it; an unsettled one wins).</summary>
+    /// <param name="side">The frozen side the sample ran.</param>
+    /// <param name="load">The CPU other processes used across the sample.</param>
+    /// <param name="report">The command's report.</param>
+    /// <returns>The provenance.</returns>
+    public static Puck.Hosting.ReadingProvenance SampleProvenance(MeasurementSide side, Puck.Hosting.ForeignLoad load, System.Text.Json.Nodes.JsonNode? report) {
+        var stated = new List<Puck.Hosting.ReadingProvenance>();
+        var pending = new Stack<System.Text.Json.Nodes.JsonNode?>([report]);
+
+        while (pending.TryPop(result: out var node)) {
+            if (node is System.Text.Json.Nodes.JsonObject members) {
+                foreach (var (key, value) in members) {
+                    if ((key == "provenance") && (Puck.Hosting.ReadingProvenance.FromJson(json: value) is { } found)) { stated.Add(item: found); } else { pending.Push(item: value); }
+                }
+            } else if (node is System.Text.Json.Nodes.JsonArray items) {
+                foreach (var value in items) { pending.Push(item: value); }
+            }
+        }
+
+        var settled = (stated.FirstOrDefault(predicate: static each => !each.Settled.Settled) ?? stated.FirstOrDefault(predicate: static each => each.Settled.Applies))?.Settled ?? Puck.Hosting.SettledEnds.NotApplicable;
+        var build = Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: side.Artifact);
+
+        return Puck.Hosting.ReadingProvenance.Of(
+            build: ((build.Known || (side.Revision is null)) ? build : new Puck.Hosting.BuildStamp(Revision: side.Revision, Tree: string.Empty)),
+            device: stated.Select(selector: static each => each.Device).FirstOrDefault(predicate: static device => device is not null),
+            load: load,
+            settled: settled
+        );
+    }
+
+    // A frozen side's build stamp: its own, or the commit it was frozen from when the build recorded none.
+    private static Puck.Hosting.BuildStamp StampOf(MeasurementSide side) => (Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: side.Artifact) is { Known: true } built)
+        ? built
+        : new Puck.Hosting.BuildStamp(Revision: side.Revision, Tree: string.Empty);
+    // How many of an answer's pairs it was drawn from.
+    private static string Usable(string report) {
+        try {
+            var answer = JsonSerializer.Deserialize(File.ReadAllText(path: report), MeasureJsonContext.Default.MeasurementReport);
+
+            return ((answer is null) ? "answer unreadable" : $"{(answer.Repeats - (answer.Excluded?.Length ?? 0))} of {answer.Repeats} pairs usable");
+        } catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) {
+            return $"answer unreadable: {error.Message}";
+        }
+    }
+    // Why a pair cannot stand in the answer, or null when both sides are usable. Two sides whose provenance differs in
+    // anything but the build under test are two experiments, which refuses the whole request.
+    private static string? PairPartial(MeasurementSample before, MeasurementSample after) {
+        var a = Puck.Hosting.ReadingProvenance.FromJson(json: before.Provenance);
+        var b = Puck.Hosting.ReadingProvenance.FromJson(json: after.Provenance);
+
+        if ((a is null) || (b is null)) { return "a side carries no provenance"; }
+        if (a.Differences(other: b).Where(predicate: static part => (part != "build")).ToArray() is { Length: > 0 } unlike) {
+            throw new InvalidDataException(message: $"the before and after readings differ in {string.Join(separator: ", ", values: unlike)}, not only in the build under test: {a} against {b}");
+        }
+
+        var reasons = a.PartialReasons.Select(selector: static reason => $"before: {reason}").Concat(second: b.PartialReasons.Select(selector: static reason => $"after: {reason}")).ToArray();
+
+        return ((reasons.Length == 0) ? null : string.Join(separator: "; ", values: reasons));
     }
 
     public static double ReadMetric(JsonElement root, string pointer) {
@@ -385,7 +472,7 @@ public static class MeasureCommand {
         if (command[0] == "bench") {
             var startupMetric = (command.Contains("--bake", StringComparer.Ordinal) ? "cold-bake" : "startup");
             // Dictionary keys are authored/runtime metric names. Derive numeric members from the report's serializer.
-            var report = BenchReport.Start("schema", new BenchBuild(Path: "", Sha256: "", Version: ""), 1, new Dictionary<string, string>()) with {
+            var report = BenchReport.Start("schema", new BenchBuild(Path: "", Identity: "", Version: ""), 1, new Dictionary<string, string>()) with {
                 Metrics = ((command[1] == "frames") ? FrameBenchmarks.MetricSchema(arguments: command[2..]) :
                     new Dictionary<string, BenchMetric> { [((command[1] == "startup") ? startupMetric : "<name>")] = BenchMetric.Of(samples: [0], unit: "ms") }),
             };
@@ -413,7 +500,7 @@ public static class MeasureCommand {
         var ordered = samples.Order().ToArray();
 
         double Quantile(double fraction) => OrderStatistics.Quantile(ascending: ordered, fraction: fraction);
-        return new(Quantile(fraction: .5), (Quantile(fraction: .75) - Quantile(fraction: .25)));
+        return new(Quantile(fraction: .5), (Quantile(fraction: .75) - Quantile(fraction: .25)), ordered[0], ordered[^1], ordered.Length);
     }
     private static void Write<T>(string path, T item, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) {
         Puck.Confinement.AtomicFile.WriteAllText(path: path, contents: (JsonSerializer.Serialize(jsonTypeInfo: type, value: item) + "\n"));
@@ -421,10 +508,10 @@ public static class MeasureCommand {
 }
 public sealed record MeasurementSide(string Artifact, string Tree, string? Revision);
 public sealed record MeasurementRequest(string Id, string Name, string Checkout, DateTimeOffset Created, MeasurementSide Before, MeasurementSide After, string[] Command, string[] Metrics, string Decides, string? Report, string? Failure = null, string? Withdrawn = null);
-public sealed record MeasurementSample(string Side, int Round, Dictionary<string, double> Metrics, string SourceReport, double WallSeconds = 0);
-public sealed record MeasurementDistribution(double Median, double Iqr);
+public sealed record MeasurementSample(string Side, int Round, Dictionary<string, double> Metrics, string SourceReport, double WallSeconds = 0, System.Text.Json.Nodes.JsonObject? Provenance = null);
+public sealed record MeasurementDistribution(double Median, double Iqr, double Minimum = double.NaN, double Maximum = double.NaN, int Count = 0);
 public sealed record MeasurementMetric(string Metric, MeasurementDistribution Before, MeasurementDistribution After, MeasurementDistribution Difference);
-public sealed record MeasurementReport(MeasurementRequest Request, int Repeats, MeasurementSample[] Samples, MeasurementMetric[] Metrics, string? Failure = null, double[]? PairWallSeconds = null);
+public sealed record MeasurementReport(MeasurementRequest Request, int Repeats, MeasurementSample[] Samples, MeasurementMetric[] Metrics, string? Failure = null, double[]? PairWallSeconds = null, string[]? Excluded = null);
 
 [JsonSerializable(typeof(MeasurementRequest))]
 [JsonSerializable(typeof(MeasurementReport))]

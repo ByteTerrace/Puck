@@ -41,7 +41,7 @@ public sealed class WorldStateHashCompositionLawTests {
 
     // What the capture fold adds for a cell whose clock has never settled: the unset flag, then the five columns,
     // all zero. A trait-free cell folds this and a follower mid-ease does not.
-    private static void FoldRestingClock(ref Fnv1aHash hash) {
+    private static void FoldRestingClock(ref ProbeHash hash) {
         hash.Add(value: 0UL);
 
         for (var column = 0; (column < 5); column++) {
@@ -147,7 +147,7 @@ public sealed class WorldStateHashCompositionLawTests {
         };
 
         using var fixture = Fixtures.FreshServer(definition: definition);
-        var expected = Fnv1aHash.Create();
+        var expected = ProbeHash.Create();
 
         expected.Add(value: WorldReplaySnapshot.HashState(population: fixture.Server.Population));
         expected.Add(value: 17L);
@@ -311,7 +311,7 @@ public sealed class WorldStateHashCompositionLawTests {
     [Fact]
     public void DeclarationHashDistinguishesPoolFieldAdvance() {
         ulong Hash(StateAdvance? advance) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             WorldStateHashComposition.AppendDeclaration(hash: ref hash, state: new WorldStateSection(
                 Records: [new StateRecord(Name: CellName.Parse(candidate: "actor"), Fields: [new StatePoolField(Name: CellName.Parse(candidate: "score"), Advance: advance)])],
@@ -346,7 +346,7 @@ public sealed class WorldStateHashCompositionLawTests {
     }
 
     private static ulong DeclarationHash(StateVisibility? visibility) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         WorldStateHashComposition.AppendDeclaration(
             hash: ref hash,

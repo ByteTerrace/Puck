@@ -24,15 +24,23 @@ public static partial class EvalsRun {
     /// <c>&lt;case&gt;/&lt;arm&gt;-&lt;run&gt;.jsonl</c>.</summary>
     public const string TracesDirectory = "traces";
     private const string DefaultModel = "claude-sonnet-5-5";
-    // The lead's own skill; every other skill is loaded by a lane, which preloads delegate.
+    // The lead's own skill and delegate itself; other non-scout skills run in lanes that preload delegate.
     private static readonly string[] SkillsWithoutDelegate = ["delegate", "orchestration"];
     // Weakest first: a judge's tier must be at least the tier of the model under test.
     private static readonly string[] Tiers = ["haiku", "sonnet", "opus", "fable"];
+    // Measured rough list-price averages per arm-run and per paid grader run, aligned with Tiers, to size --max-cost-usd.
+    private static readonly double[] AgentCostPerArmRun = [0.01, 0.16, 0.33, 0.33];
+    private static readonly double[] JudgeCostPerGraderRun = [0.01, 0.03, 0.05, 0.05];
+    private static readonly char[] UnsupportedGlobCharacters = ['[', ']', '{', '}'];
 
     [GeneratedRegex(pattern: @"^claude-(?<tier>[a-z]+)-[0-9][0-9a-z-]*$")]
     private static partial Regex FullModelId();
     [GeneratedRegex(pattern: @"^[a-z0-9][a-z0-9-]*$")]
     private static partial Regex SkillName();
+    [GeneratedRegex(pattern: @"^\s*kept temp:\s*(?<path>.+?)\s*$")]
+    private static partial Regex KeptTempLine();
+    [GeneratedRegex(pattern: @"kept\s+(?<path>.+?):\s*could NOT seal")]
+    private static partial Regex UnsealedSandboxLine();
 
     private sealed record Settings(string Skill, IReadOnlyList<string> Cases, IReadOnlyList<string> Tags, string Revision, string Model, string Judge, int? Runs, string Ablation, double MaxCostUsd, int Jobs, bool Fixture, bool Preload, bool DryRun, bool KeepTree, bool KeepSandboxes);
 
@@ -52,7 +60,7 @@ public static partial class EvalsRun {
         var jobsOption = CliOptions.Jobs(defaultValue: 4, description: "Agent runs at once, 1 to 8.", maximum: 8);
         var noFixtureOption = new Option<bool>(name: "--no-fixture") { Description = "Leave out the rules-file fixture, to repeat a run made without it." };
         var preloadOption = new Option<bool>(name: "--preload") { Description = "Put the skill's SKILL.md text at --revision into the fixture, as an agent that preloads the skill has it, instead of leaving the run to invoke it; needs --ablation none." };
-        var dryRunOption = new Option<bool>(name: "--dry-run") { Description = "Print the plan and the claude command line; create and start nothing." };
+        var dryRunOption = new Option<bool>(name: "--dry-run") { Description = "Print the plan, the estimated cost and the claude command line; create and start nothing." };
         var keepTreeOption = new Option<bool>(name: "--keep-tree") { Description = "Keep the frozen worktree after the run." };
         var keepSandboxesOption = new Option<bool>(name: "--keep-sandboxes") { Description = "Keep each run's temporary sandbox after its trace is copied." };
         var command = new Command(description: "Run a skill's eval suite on a frozen tree, with the rules-file fixture and full model IDs.", name: "run") {
@@ -70,28 +78,35 @@ public static partial class EvalsRun {
                live tree, which claude plugin eval would read as it changes. With a --revision other
                than HEAD, HEAD's .claude/skills/<skill>/evals/ replaces the revision's, so the old
                and new skill run identical cases.
-            2. Adds the fixture to every case in that tree: HEAD's AGENTS.md text (and, for a skill
-               a lane loads, HEAD's delegate SKILL.md text) as a project-instructions block ahead of
-               each prompt.md's task, as a real session delivers them. Both arms carry it, so the
-               delta measures what the skill adds over the rules a session already has. The
-               repository and .claude/skills/ are never granted. --preload adds the skill's own
-               SKILL.md text at <rev> as well, as an agent that preloads the skill has it, so a run
-               never depends on the model choosing to invoke a skill a lane always has; it needs
-               --ablation none, and its baseline is a with-without run's without arm.
+            2. Adds the fixture to every case in that tree: HEAD's AGENTS.md text (and, for non-scout
+               models on skills a lane loads, HEAD's delegate SKILL.md text; scout-tier Haiku runs
+               leave delegate out) as a project-instructions block ahead of each prompt.md's task, as
+               a real session delivers them. Both arms carry it, so the delta measures what the skill
+               adds over the rules a session already has. The repository and .claude/skills/ are never
+               granted. --preload adds the skill's own SKILL.md text at <rev> as well and drops
+               tool_used: Skill activation graders from the frozen tree so the printed score reflects
+               content graders alone, as compare already does; it needs --ablation none, and its
+               baseline is a with-without run's without arm.
             3. Runs claude plugin eval on the tree's skill directory with --trust-plugin,
                --no-publish, --keep-temp, --threshold 0 and the models given, writing
                aggregate-result.json and report.html to .claude/skills/<skill>/evals/results/<stamp>/.
-            4. Copies every run's transcript to traces/<case>/<arm>-<run>.jsonl there, removes the
-               run's sandbox, writes run.json (the plan, the revisions, each case's tags and the
-               exit code) and removes the frozen worktree.
+            4. Copies every run's transcript to traces/<case>/<arm>-<run>.jsonl there, removes every
+               temporary sandbox claude plugin eval created (failing loudly if any cannot be removed),
+               writes run.json (the plan, the revisions, each case's tags and the exit code) and
+               removes the frozen worktree.
+
+            --cases supports * and ? only; bracket and brace globs such as [0-9] are refused. Cases
+            missing tags, description or the "no checkout is reachable" notice print warnings.
+            --dry-run prints a cost estimate from the case count, run count, paid graders and models.
 
             Models are full IDs (claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5,
             claude-fable-5-2). The judge defaults to the model under test; a judge of a weaker tier
             is refused. A lane cannot run this verb (the session-launch hook refuses it, as it
             refuses claude); --dry-run and --help pass.
 
-            Exit codes: 0 every run completed; 1 claude plugin eval reported a load or API error, or
-            stopped partway (the cost ceiling); 2 invalid input or a refusal; 130 interrupted.
+            Exit codes: 0 every run completed and every sandbox cleaned up; 1 claude plugin eval
+            reported a load or API error, stopped partway (the cost ceiling), or a sandbox could not
+            be removed; 2 invalid input or a refusal; 130 interrupted.
             """);
         command.SetAction(action: async (parseResult, cancellationToken) => await RunAsync(
             cancellationToken: cancellationToken,
@@ -158,10 +173,18 @@ public static partial class EvalsRun {
 
     private static async Task<int> RunAsync(Settings settings, TimeProvider clock, CancellationToken cancellationToken) {
         if (!SkillName().IsMatch(input: settings.Skill)) { return CliExit.Refuse(verb: Verb, what: settings.Skill, why: "is not a skill directory name."); }
+        foreach (var glob in settings.Cases) {
+            if (glob.IndexOfAny(anyOf: UnsupportedGlobCharacters) >= 0) {
+                return CliExit.Refuse(verb: Verb, what: $"--cases {glob}", why: "uses bracket or brace syntax that --cases does not support; only * and ? match case directory names (pass separate patterns, such as --cases 'o09-*' 'o17-*').");
+            }
+        }
         foreach (var (role, model) in new[] { ("--model", settings.Model), ("--judge", settings.Judge) }) {
             if (Tier(model: model) < 0) { return CliExit.Refuse(verb: Verb, what: $"{role} {model}", why: $"is not a full model ID of a known tier ({string.Join(separator: ", ", values: Tiers)}), such as {DefaultModel}; a full ID keeps a model rollout from reading as a skill change."); }
         }
-        if (Tier(model: settings.Judge) < Tier(model: settings.Model)) { return CliExit.Refuse(verb: Verb, what: $"--judge {settings.Judge}", why: $"is a weaker tier than the model under test ({settings.Model}); a weaker judge fails correct replies it cannot follow."); }
+        var modelTier = Tier(model: settings.Model);
+        var judgeTier = Tier(model: settings.Judge);
+
+        if (judgeTier < modelTier) { return CliExit.Refuse(verb: Verb, what: $"--judge {settings.Judge}", why: $"is a weaker tier than the model under test ({settings.Model}); a weaker judge fails correct replies it cannot follow."); }
 
         if (settings.Preload && !settings.Fixture) { return CliExit.Refuse(verb: Verb, what: "--preload", why: "puts the skill in the fixture, which --no-fixture leaves out."); }
         if (settings.Preload && (settings.Ablation != "none")) { return CliExit.Refuse(verb: Verb, what: "--preload", why: $"puts the skill ahead of both arms' prompts, so a {settings.Ablation} baseline arm would carry it too; pass --ablation none and compare against a with-without run's without arm."); }
@@ -175,17 +198,17 @@ public static partial class EvalsRun {
         if (CliGit.Run(root, "cat-file", "-e", $"{revision}:{skillPath}/SKILL.md").ExitCode != 0) { return CliExit.Refuse(verb: Verb, what: settings.Skill, why: $"{revision[..12]} has no {skillPath}/SKILL.md."); }
         if (CliGit.Run(root, "cat-file", "-e", $"{head}:{evalsPath}").ExitCode != 0) { return CliExit.Refuse(verb: Verb, what: settings.Skill, why: $"HEAD has no {evalsPath}/ to run."); }
 
-        // Each preloaded skill and the revision its text comes from: delegate at HEAD for a skill a lane loads, and the
-        // skill under test at --revision when it is preloaded, so a before-and-after pair differs only in that text.
+        // Each preloaded skill and the revision its text comes from: delegate at HEAD for non-scout tiers on skills a
+        // lane loads (the scout tier does not preload delegate), and the skill under test at --revision when preloaded.
         List<(string Name, string Revision)> preloads = [];
 
         if (settings.Fixture) {
-            if (!SkillsWithoutDelegate.Contains(value: settings.Skill)) { preloads.Add(item: ("delegate", head)); }
+            if (!SkillsWithoutDelegate.Contains(value: settings.Skill) && (Tiers[modelTier] != "haiku")) { preloads.Add(item: ("delegate", head)); }
             if (settings.Preload) { preloads.Add(item: (settings.Skill, revision)); }
         }
         var fixtureFiles = (settings.Fixture ? (IReadOnlyList<string>)["AGENTS.md", .. preloads.Select(selector: static preload => $".claude/skills/{preload.Name}/SKILL.md")] : []);
         var stamp = clock.GetUtcNow().ToString(format: "yyyyMMdd-HHmmss", formatProvider: CultureInfo.InvariantCulture);
-        var label = $"{stamp}-{revision[..10]}-{Tiers[Tier(model: settings.Model)]}-{settings.Ablation}{(settings.Fixture ? string.Empty : "-nofixture")}{(settings.Preload ? "-preload" : string.Empty)}";
+        var label = $"{stamp}-{revision[..10]}-{Tiers[modelTier]}-{settings.Ablation}{(settings.Fixture ? string.Empty : "-nofixture")}{(settings.Preload ? "-preload" : string.Empty)}";
         var results = Path.GetFullPath(path: Path.Combine(root, ".claude", "skills", settings.Skill, "evals", "results", label));
         // The frozen tree goes under the main checkout's worktrees folder, beside every other worktree, never nested
         // inside the linked worktree the lead runs from.
@@ -210,6 +233,7 @@ public static partial class EvalsRun {
         var selected = SelectCases(caseDirectories: CaseFiles.Enumerate(evals: Path.Combine(root, ".claude", "skills", settings.Skill, "evals")), globs: settings.Cases, tags: settings.Tags);
 
         if (selected.Count == 0) { return CliExit.Empty(verb: Verb, selection: ((SelectionText(settings: settings) is { Length: > 0 } named) ? named : $"{evalsPath}/"), why: "selects no case"); }
+        var estimate = EstimateCost(caseDirectories: selected, judgeTier: judgeTier, modelTier: modelTier, settings: settings);
 
         Console.WriteLine(value: $"{Verb}: {settings.Skill} at {settings.Revision} ({revision[..12]}), cases from HEAD ({head[..12]}){((revision == head) ? string.Empty : ", copied into the old tree")}");
         Console.WriteLine(value: $"{Verb}: frozen tree {Display(path: tree)} (detached at {revision[..12]}; {(settings.KeepTree ? "kept" : "removed after the run")})");
@@ -217,6 +241,16 @@ public static partial class EvalsRun {
             ? $"{Verb}: fixture ahead of every case's prompt, both arms: HEAD's AGENTS.md{string.Concat(values: preloads.Select(selector: preload => $", {((preload.Revision == head) ? "HEAD" : settings.Revision)}'s {preload.Name} SKILL.md"))} text"
             : $"{Verb}: no fixture (--no-fixture): the cases run without the rules file"));
         Console.WriteLine(value: $"{Verb}: model {settings.Model}, judge {settings.Judge}, ablation {settings.Ablation}, ceiling ${settings.MaxCostUsd.ToString(provider: CultureInfo.InvariantCulture)}");
+        Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Verb}: estimated cost ~${estimate.CostUsd:0.00} ({selected.Count} case(s), {estimate.ArmRuns} arm-run(s) at {settings.Model}, {estimate.PaidGraderRuns} paid grader run(s) at {settings.Judge})"));
+        if (estimate.CostUsd > settings.MaxCostUsd) {
+            Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"WARNING: estimated cost (~${estimate.CostUsd:0.00}) exceeds --max-cost-usd ${settings.MaxCostUsd:0.##}; raise the ceiling or narrow --cases/--tag."));
+        }
+        if (settings.Preload) {
+            var skillGraders = SkillActivationGraders(caseDirectories: selected);
+
+            Console.WriteLine(value: $"{Verb}: preload drops {skillGraders.Count} tool_used: Skill activation grader(s) from the frozen tree so the printed score leaves them out, as compare does");
+        }
+        WarnCaseIssues(caseDirectories: selected);
         Console.WriteLine(value: $"{Verb}: results {Display(path: results)}");
         Console.WriteLine(value: $"{Verb}: {selected.Count} case(s): {string.Join(separator: ' ', values: selected.Select(selector: static directory => Path.GetFileName(path: directory)))}");
         Console.WriteLine(value: $"{Verb}: claude {string.Join(separator: ' ', values: arguments.Select(selector: Quote))}");
@@ -228,6 +262,9 @@ public static partial class EvalsRun {
         if (await CliGit.RunAsync(arguments: ["worktree", "add", "--detach", "--quiet", tree, revision], cancellationToken: cancellationToken, repository: root).ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: not 0 } added) {
             return CliExit.Refuse(verb: Verb, what: Display(path: tree), why: $"git worktree add failed: {added.Stderr.Trim()}");
         }
+        var sandboxes = new HashSet<string>(comparer: FileSystemCase.Comparer);
+        var sandboxesCleaned = false;
+
         try {
             if (revision != head) {
                 foreach (var step in new[] { new[] { "rm", "-r", "-q", "--ignore-unmatch", "--", evalsPath }, new[] { "checkout", head, "--", evalsPath } }) {
@@ -253,6 +290,9 @@ public static partial class EvalsRun {
                     return CliExit.Refuse(verb: Verb, what: Display(path: refusal.Case), why: refusal.Why);
                 }
             }
+            if (settings.Preload) {
+                foreach (var graderPath in SkillActivationGraders(caseDirectories: caseDirectories)) { File.Delete(path: graderPath); }
+            }
 
             Directory.CreateDirectory(path: results);
             var manifest = Path.Combine(results, EvalSuite.ManifestName);
@@ -262,16 +302,38 @@ public static partial class EvalsRun {
             int claudeExit;
 
             try {
-                claudeExit = (await CliProcess.RunAsync(arguments: arguments, cancellationToken: cancellationToken, capture: false, fileName: "claude", workingDirectory: tree).ConfigureAwait(continueOnCapturedContext: false)).ExitCode;
+                claudeExit = (await CliProcess.RunCapturedAsync(
+                    arguments: arguments,
+                    cancellationToken: cancellationToken,
+                    clock: clock,
+                    fileName: "claude",
+                    input: string.Empty,
+                    onOutput: line => {
+                        (line.Stream == CliProcessOutputStream.Stderr ? Console.Error : Console.Out).WriteLine(value: line.Line);
+                        ObserveSandboxLine(line: line.Line, sandboxes: sandboxes);
+                    },
+                    retainOutput: false,
+                    timeout: Timeout.InfiniteTimeSpan,
+                    workingDirectory: tree
+                ).ConfigureAwait(continueOnCapturedContext: false)).ExitCode;
             } catch (Win32Exception exception) {
                 return CliExit.Refuse(verb: Verb, what: "claude", why: $"could not start: {exception.Message}");
             }
 
-            var traces = CopyTraces(keepSandboxes: settings.KeepSandboxes, results: results);
+            var traces = CopyTraces(results: results, sandboxes: sandboxes);
+            var (removedSandboxes, failedSandboxes) = (settings.KeepSandboxes ? (0, new List<(string Path, string Reason)>()) : RemoveSandboxes(sandboxes: sandboxes));
 
+            sandboxesCleaned = true;
             await WriteManifestAsync(arguments: arguments, cancellationToken: cancellationToken, caseDirectories: caseDirectories, exitCode: claudeExit, head: head, path: manifest, revision: revision, settings: settings, traces: traces, fixtureFiles: fixtureFiles).ConfigureAwait(continueOnCapturedContext: false);
-            Console.WriteLine(value: $"{Verb}: claude plugin eval exited {claudeExit}; {traces} trace(s) copied to {Display(path: Path.Combine(results, TracesDirectory))}.");
+            var sandboxNote = (settings.KeepSandboxes ? "sandboxes kept (--keep-sandboxes)" : $"{removedSandboxes} sandbox(es) removed");
+
+            Console.WriteLine(value: $"{Verb}: claude plugin eval exited {claudeExit}; {traces} trace(s) copied to {Display(path: Path.Combine(results, TracesDirectory))}, {sandboxNote}.");
             Console.WriteLine(value: $"{Verb}: next: puck evals graders {Display(path: Path.Combine(results, "aggregate-result.json"))}, and puck evals compare <old> <new>.");
+            if (failedSandboxes.Count != 0) {
+                Console.Error.WriteLine(value: $"puck {Verb}: FAILED to remove {failedSandboxes.Count} temporary sandbox(es):");
+                foreach (var (path, reason) in failedSandboxes) { Console.Error.WriteLine(value: $"  {Display(path: path)}: {reason}"); }
+                return ((claudeExit == 130) ? CliExit.Cancelled : CliExit.Failed);
+            }
             return claudeExit switch {
                 0 => CliExit.Success,
                 1 or 2 => CliExit.Failed,
@@ -279,6 +341,11 @@ public static partial class EvalsRun {
                 _ => CliExit.Refused,
             };
         } finally {
+            if (!settings.KeepSandboxes && !sandboxesCleaned && (sandboxes.Count != 0)) {
+                var (_, failedSandboxes) = RemoveSandboxes(sandboxes: sandboxes);
+
+                foreach (var (path, reason) in failedSandboxes) { Console.Error.WriteLine(value: $"puck {Verb}: could not remove sandbox {Display(path: path)}: {reason}"); }
+            }
             if (!settings.KeepTree) {
                 var removed = CliGit.Run(root, "worktree", "remove", "--force", "--force", tree);
 
@@ -347,9 +414,63 @@ public static partial class EvalsRun {
         }
         return null;
     }
-    // Copies each run's transcript beside the result and removes the run's sandbox (the claude-eval-* directory whose
-    // out/ holds the transcript) unless asked to keep it. Returns how many transcripts were copied.
-    private static int CopyTraces(string results, bool keepSandboxes) {
+    private static (double CostUsd, int ArmRuns, int PaidGraderRuns) EstimateCost(IReadOnlyList<string> caseDirectories, Settings settings, int modelTier, int judgeTier) {
+        var arms = ((settings.Ablation == "with-without") ? 2 : 1);
+        var armRuns = 0;
+        var paidGraderRuns = 0;
+
+        foreach (var caseDirectory in caseDirectories) {
+            var runs = (settings.Runs ?? CaseFiles.Runs(caseDirectory: caseDirectory));
+            var paidGraders = CaseFiles.EnumerateGraders(caseDirectory: caseDirectory).Count(predicate: static grader => (grader.Type is "llm" or "baseline"));
+
+            armRuns += (runs * arms);
+            paidGraderRuns += (runs * paidGraders * arms);
+        }
+        return (((armRuns * AgentCostPerArmRun[modelTier]) + (paidGraderRuns * JudgeCostPerGraderRun[judgeTier])), armRuns, paidGraderRuns);
+    }
+    private static List<string> SkillActivationGraders(IReadOnlyList<string> caseDirectories) => [
+        .. caseDirectories
+            .SelectMany(selector: CaseFiles.EnumerateGraders)
+            .Where(predicate: static grader => EvalGraderDefinition.IsSkillActivation(arm: grader.Arm, tool: grader.Tool, type: grader.Type))
+            .Select(selector: static grader => grader.Path),
+    ];
+    private static void WarnCaseIssues(IReadOnlyList<string> caseDirectories) {
+        var missingTags = new List<string>();
+        var missingDescription = new List<string>();
+        var missingNoCheckout = new List<string>();
+
+        foreach (var caseDirectory in caseDirectories) {
+            var name = Path.GetFileName(path: caseDirectory);
+
+            if (CaseFiles.Tags(caseDirectory: caseDirectory).Count == 0) { missingTags.Add(item: name); }
+            if (!CaseFiles.PromptSets(caseDirectory: caseDirectory, key: "description")) { missingDescription.Add(item: name); }
+            if (!CaseFiles.HasNoCheckoutNotice(caseDirectory: caseDirectory)) { missingNoCheckout.Add(item: name); }
+        }
+        if (missingTags.Count != 0) { Console.WriteLine(value: $"WARNING: {missingTags.Count} case(s) miss tags frontmatter: {string.Join(separator: ' ', values: missingTags)}"); }
+        if (missingDescription.Count != 0) { Console.WriteLine(value: $"WARNING: {missingDescription.Count} case(s) miss description frontmatter: {string.Join(separator: ' ', values: missingDescription)}"); }
+        if (missingNoCheckout.Count != 0) { Console.WriteLine(value: $"WARNING: {missingNoCheckout.Count} case(s) miss the \"no checkout is reachable\" sentence in prompt.md: {string.Join(separator: ' ', values: missingNoCheckout)}"); }
+    }
+    private static void ObserveSandboxLine(string line, HashSet<string> sandboxes) {
+        if (KeptTempLine().Match(input: line) is { Success: true } kept) { TryRecordSandbox(path: kept.Groups["path"].Value, sandboxes: sandboxes); }
+        if (UnsealedSandboxLine().Match(input: line) is { Success: true } unsealed) { TryRecordSandbox(path: unsealed.Groups["path"].Value, sandboxes: sandboxes); }
+    }
+    private static void TryRecordSandbox(string path, HashSet<string> sandboxes) {
+        var trimmed = path.Trim().Trim('"', '\'');
+
+        if (trimmed.Length == 0) { return; }
+        string full;
+
+        try {
+            full = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: trimmed));
+        } catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException) {
+            return;
+        }
+        if (!Path.GetFileName(path: full).StartsWith(value: "claude-eval-", comparisonType: StringComparison.Ordinal)) { return; }
+        lock (sandboxes) { _ = sandboxes.Add(item: full); }
+    }
+    // Copies each run's transcript beside the result and collects each run's sandbox (the claude-eval-* directory whose
+    // out/ holds the transcript) for removal. Returns how many transcripts were copied.
+    private static int CopyTraces(string results, HashSet<string> sandboxes) {
         var document = Path.Combine(results, "aggregate-result.json");
 
         if (!File.Exists(path: document)) { return 0; }
@@ -358,19 +479,40 @@ public static partial class EvalsRun {
         foreach (var evalCase in EvalSuite.Load(path: document).Cases) {
             foreach (var (arm, runs) in evalCase.Arms) {
                 foreach (var run in runs) {
-                    if ((run.TracePath is not { } trace) || !File.Exists(path: trace)) { continue; }
+                    if (run.TracePath is not { } trace) { continue; }
+                    if (Directory.GetParent(path: trace)?.Parent is { } sandbox) { TryRecordSandbox(path: sandbox.FullName, sandboxes: sandboxes); }
+                    if (!File.Exists(path: trace)) { continue; }
                     var destination = Path.Combine(results, TracesDirectory, evalCase.Name, $"{arm}-{run.Index}.jsonl");
 
                     Directory.CreateDirectory(path: Path.GetDirectoryName(path: destination)!);
                     File.Copy(destFileName: destination, overwrite: true, sourceFileName: trace);
                     copied++;
-                    if (!keepSandboxes && (Directory.GetParent(path: trace)?.Parent is { } sandbox) && sandbox.Name.StartsWith(value: "claude-eval-", comparisonType: StringComparison.Ordinal)) {
-                        try { ConfinedDirectory.RemoveTree(path: sandbox.FullName); } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) { Console.Error.WriteLine(value: $"puck {Verb}: kept {sandbox.FullName}: {exception.Message}"); }
-                    }
                 }
             }
         }
         return copied;
+    }
+    private static (int Removed, List<(string Path, string Reason)> Failed) RemoveSandboxes(HashSet<string> sandboxes) {
+        string[] snapshot;
+
+        lock (sandboxes) { snapshot = [.. sandboxes]; }
+        var removed = 0;
+        var failed = new List<(string Path, string Reason)>();
+
+        foreach (var sandbox in snapshot) {
+            if (!Directory.Exists(path: sandbox)) { continue; }
+            try {
+                ConfinedDirectory.RemoveTree(path: sandbox, removeLinks: true);
+                if (Directory.Exists(path: sandbox)) {
+                    failed.Add(item: (sandbox, "directory still exists after removal."));
+                } else {
+                    removed++;
+                }
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
+                failed.Add(item: (sandbox, exception.Message));
+            }
+        }
+        return (removed, failed);
     }
     private static async Task WriteManifestAsync(string path, Settings settings, string head, string revision, IReadOnlyList<string> fixtureFiles, IReadOnlyList<string> caseDirectories, IReadOnlyList<string> arguments, int? exitCode, int traces, CancellationToken cancellationToken) {
         var manifest = new Dictionary<string, object?> {

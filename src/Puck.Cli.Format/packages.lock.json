@@ -405,7 +405,10 @@
         }
       },
       "ByteTerrace.Puck.Maths": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.IO.Hashing": "[11.*, )"
+        }
       },
       "ByteTerrace.Puck.Networking": {
         "type": "Project",

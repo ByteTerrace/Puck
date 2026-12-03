@@ -11,7 +11,7 @@ namespace Puck.World.Server;
 /// authority identities are attested.</remarks>
 public static class WorldCrossAuthoritySettlement {
     private static ulong PairHash(string lower, string higher, string interaction) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         WorldDeterministicHash.AddUtf8(hash: ref hash, value: interaction);
         hash.Add(value: ((byte)0xfe));

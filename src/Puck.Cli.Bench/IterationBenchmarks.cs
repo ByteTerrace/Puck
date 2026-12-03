@@ -64,7 +64,7 @@ public static partial class IterationBenchmarks {
             ["cacheDir"] = ((cache is null) ? "(per user)" : PuckPaths.Normalize(path: Path.GetFullPath(path: cache))),
             ["copy"] = copy,
         }, verb: "bench loops");
-        using var host = new BenchHostRecorder(sample: sampleHost);
+        using var host = new BenchHostRecorder(entryAssembly: build.Path, sample: sampleHost);
         var progress = (json ? Console.Error : Console.Out);
 
         for (var sample = 1; (sample <= samples) && !failed; sample++) {

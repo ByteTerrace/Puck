@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Abstractions.Machines;
 using Puck.Maths;
@@ -7,18 +6,25 @@ namespace Puck.Machines;
 
 internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState, ulong CycleRemainder,
     ulong CycleScale, long CompletedSteps, int FastForwardFactor, int RunaheadFrames) {
-    private const string Format = "puck.queued-machine.v5";
+    private const string Format = "puck.queued-machine.v6";
     private const int MaximumBytes = ((128 * 1024) * 1024);
 
     public static (QueuedMachineCheckpoint Checkpoint, MachinePads Inputs, int Seats) Decode(ReadOnlyMemory<byte> bytes) {
-        if (
-            (bytes.Length is < 32 or > MaximumBytes) ||
-            !SHA256.HashData(source: bytes.Span[..^32]).AsSpan().SequenceEqual(other: bytes.Span[^32..])
-        ) {
+        if (bytes.Length is < IdentityKeyBuilder.SizeInBytes or > MaximumBytes) {
+            throw new InvalidDataException(message: "machine checkpoint is truncated or its content hash does not match");
+        }
+
+        Span<byte> trailer = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+        var body = bytes.Span[..^IdentityKeyBuilder.SizeInBytes];
+        var key = new IdentityKeyBuilder();
+
+        key.Append(content: body);
+        key.KeyTo(destination: trailer);
+        if (!trailer.SequenceEqual(other: bytes.Span[^IdentityKeyBuilder.SizeInBytes..])) {
             throw new InvalidDataException(message: "machine checkpoint is truncated or its content hash does not match");
         }
         using var stream = new MemoryStream(
-            bytes[..^32].ToArray(),
+            bytes[..^IdentityKeyBuilder.SizeInBytes].ToArray(),
             writable: false
         );
         using var reader = new BinaryReader(
@@ -101,12 +107,16 @@ internal sealed record QueuedMachineCheckpoint(string Identity, byte[] CoreState
             writer.Write(value: CoreState.Length);
             writer.Write(buffer: CoreState);
         }
-        if (buffer.Length > (MaximumBytes - 32)) { throw new InvalidDataException(message: "machine checkpoint exceeds the supported size"); }
-        var hash = SHA256.HashData(source: buffer.GetBuffer().AsSpan(
+        if (buffer.Length > (MaximumBytes - IdentityKeyBuilder.SizeInBytes)) { throw new InvalidDataException(message: "machine checkpoint exceeds the supported size"); }
+
+        var key = new IdentityKeyBuilder();
+        Span<byte> hash = stackalloc byte[IdentityKeyBuilder.SizeInBytes];
+
+        key.Append(content: buffer.GetBuffer().AsSpan(
             0,
             ((int)buffer.Length)
         ));
-
+        key.KeyTo(destination: hash);
         buffer.Write(buffer: hash);
         return buffer.ToArray();
     }

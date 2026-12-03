@@ -65,15 +65,20 @@ public sealed partial class SdfProgram {
     /// which carries its pose before a fold run, the run, and the pose's uniform scale and distance factor
     /// (<c>SDF_RIGID_LEAF_EXTENDED</c>).</summary>
     public const uint RigidLeafExtendedFlag = 0x40000000u;
+    /// <summary>The third-highest bit of a rigid leaf's shape index, set only with <see cref="RigidLeafExtendedFlag"/>:
+    /// the pose's scale differs per axis or mirrors, and a slot after the extension carries its three signed axes in
+    /// place of the extension's uniform scale lane (<c>SDF_RIGID_LEAF_AXIS_SCALED</c>).</summary>
+    public const uint RigidLeafAxisScaledFlag = 0x20000000u;
     /// <summary>The high bit of a rigid leaf's shape index: the host-collapsed local rotation is identity, so the kernel
     /// neither loads nor applies it (<c>SDF_RIGID_LEAF_IDENTITY_ROTATION</c>).</summary>
     public const uint RigidLeafIdentityRotationFlag = 0x80000000u;
     /// <summary>The longest fold run, in instructions from its first fold through its last, a rigid leaf carries; longer
     /// runs stay on the generic interpreter (<c>SDF_RIGID_LEAF_MAX_FOLD_RUN</c>).</summary>
     public const int RigidLeafMaxFoldRun = 8;
-    /// <summary>The bits of a rigid leaf's shape index below its two flags, <see cref="RigidLeafIdentityRotationFlag"/>
-    /// and <see cref="RigidLeafExtendedFlag"/> (<c>SDF_RIGID_LEAF_SHAPE_MASK</c>).</summary>
-    public const uint RigidLeafShapeMask = ~(RigidLeafIdentityRotationFlag | RigidLeafExtendedFlag);
+    /// <summary>The bits of a rigid leaf's shape index below its three flags, <see cref="RigidLeafIdentityRotationFlag"/>,
+    /// <see cref="RigidLeafExtendedFlag"/> and <see cref="RigidLeafAxisScaledFlag"/>
+    /// (<c>SDF_RIGID_LEAF_SHAPE_MASK</c>).</summary>
+    public const uint RigidLeafShapeMask = ~(RigidLeafIdentityRotationFlag | RigidLeafExtendedFlag | RigidLeafAxisScaledFlag);
     /// <summary>The shift of a rigid plan directory entry's head count, the leading PushFields the walk runs before the
     /// leaves, within the lane below it holding the tail count (<c>SDF_RIGID_PLAN_HEAD_SHIFT</c>).</summary>
     public const int RigidPlanHeadShift = 24;

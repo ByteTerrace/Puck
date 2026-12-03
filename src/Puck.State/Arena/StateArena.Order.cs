@@ -36,30 +36,42 @@ public sealed partial class StateArena {
     // The row's position view, derived from its links by one walk per row generation: the first CellCapacity entries
     // answer a position's slot, and the CellCapacity after them a slot's position (indexed by its offset in the row),
     // so a key's position and a position's key are both one read. The walk that fills one fills the other.
+    //
+    // Readers may share an arena no writer holds, so a view and the generation it answers for travel together in one
+    // table, and a reader trusts a table only when its stamp is the row's generation. A table is published only once
+    // filled and stamped. A stale one is refilled in place: no reader trusts it while the generation stands, and two
+    // readers refilling it at once write the same entries, derived from the same links.
+    private sealed class PositionTable(int[] view) {
+        public readonly int[] View = view;
+        public ulong Generation = ulong.MaxValue;
+    }
+
     private int[] PositionView(in ArenaRowLayout layout) {
         var row = layout.Ordinal;
         var capacity = layout.CellCapacity;
-        var view = m_positions[row];
+        var generation = m_rowGenerations[row];
+        var table = Volatile.Read(location: ref m_positions[row]);
 
-        if ((view is null) || (view.Length != (2 * capacity))) {
-            view = new int[(2 * capacity)];
-            m_positions[row] = view;
-            m_positionVersions[row] = ulong.MaxValue;
+        if ((table is not null) && (table.View.Length == (2 * capacity)) && (Volatile.Read(location: ref table.Generation) == generation)) {
+            return table.View;
         }
-        if (m_positionVersions[row] != m_rowGenerations[row]) {
-            var count = ((int)m_memberCounts[row]);
-            var slot = m_headSlots[row];
+        var fresh = ((table is null) || (table.View.Length != (2 * capacity)));
 
-            for (var index = 0; (index < count); index++) {
-                var at = ((layout.CellStart + slot) - 1);
+        if (fresh) { table = new PositionTable(view: new int[(2 * capacity)]); }
+        var view = table!.View;
+        var count = ((int)m_memberCounts[row]);
+        var slot = m_headSlots[row];
 
-                view[index] = at;
-                view[(capacity + (at - layout.CellStart))] = index;
-                slot = m_nextSlots[at];
-            }
-            m_positionVersions[row] = m_rowGenerations[row];
-            Visit(lanes: count);
+        for (var index = 0; (index < count); index++) {
+            var at = ((layout.CellStart + slot) - 1);
+
+            view[index] = at;
+            view[(capacity + (at - layout.CellStart))] = index;
+            slot = m_nextSlots[at];
         }
+        Volatile.Write(location: ref table.Generation, value: generation);
+        if (fresh) { Volatile.Write(location: ref m_positions[row], value: table); }
+        Visit(lanes: count);
         return view;
     }
     private void InitializeMemberLinks(int rowOrdinal, int count, IReadOnlyList<int>? slots = null) {

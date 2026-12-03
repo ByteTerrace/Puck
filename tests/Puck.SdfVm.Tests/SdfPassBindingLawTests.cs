@@ -1,5 +1,6 @@
 using Puck.Maths;
 using Puck.Shaders;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -9,7 +10,7 @@ namespace Puck.SdfVm.Tests;
 /// the world interface's pass block, which holds the view and frame values and no light or sky table, and each kernel
 /// the build deploys binds the lights table and the sky's block and tables only when its pass reads them (the lights
 /// views, the sky block and layers their evaluating passes, the coefficients
-/// views alone, and the environment map its radiance readers), as its SPIR-V reflects.
+/// views alone, and the environment map its radiance readers), as its optimized bytecode reflects.
 /// </summary>
 public sealed class SdfPassBindingLawTests {
     // The views pass's kernels: the unsplit interpreter and its plain counterpart, and the binned shading kernel and its
@@ -22,14 +23,16 @@ public sealed class SdfPassBindingLawTests {
     // atmosphere's lanes of the sky block.
     // The probe lookup reads the lights table too: a slot drops a traced light that reaches none of the points its pixels
     // shade (sdfViewsProbesStoreSlot, sdfLightReachesBox); so does a binned view's filter pass, which decides each tile's
-    // lights for the shade bins (sdfViewsTileLights). The screen-space reflections read the sky block and its
-    // environment for the air's in-scatter the composite added where a ray lands, which the history colour does not hold.
+    // lights for the shade bins (sdfViewsTileLights). The views' and the glass's screen-space reflections read the sky
+    // block and its environment for the air's in-scatter the composite added where a ray lands, which the history colour
+    // does not hold. The resolve reads no sky: the composite applies the air.
+    private static readonly SdfKernel[] ReflectionKernels = [SdfKernel.ViewsReflections, SdfKernel.GlassReflections];
     private static readonly (string Table, SdfKernel[] Readers)[] Readers = [
         (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, .. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.Resolve, SdfKernel.SkyEnvironment, SdfKernel.ViewsReflections, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.ViewsReflections, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
     ];
 
     private static ShaderInterfaceGroupLayout Group(ShaderInterfaceLayout layout, ShaderInterfaceGroup group) =>
@@ -135,12 +138,25 @@ public sealed class SdfPassBindingLawTests {
             actual: Group(group: ShaderInterfaceGroup.World, layout: SdfWorldInterfaces.SkyParameters.Layout).Bindings,
             expected: Group(group: ShaderInterfaceGroup.World, layout: SdfWorldInterfaces.WorldLayout).Bindings
         );
+    // Only optimized bytecode reflects what a kernel reads: DXIL compiles at -O3, while SPIR-V at -O0
+    // (ShaderCompiler.DefaultSpirvOptimization) keeps every binding its interface declares, read or not.
     [Fact]
     public void EachDeployedKernelBindsALightOrSkyTableOnlyWhenItsPassReadsIt() {
-        var kernels = SdfKernelSet.Load(target: ShaderTarget.Spirv);
+        ShaderTarget? optimized = (OperatingSystem.IsWindows()
+            ? ShaderTarget.Dxil
+            : ((ShaderCompiler.ConfiguredSpirvOptimization > 0) ? ShaderTarget.Spirv : null));
+
+        if (optimized is not { } target) {
+            Assert.Skip(reason: "this host builds no DXIL, and its SPIR-V compiles at -O0, which reflects every declared binding");
+
+            return;
+        }
+
+        var kernels = SdfKernelSet.Load(target: target);
+        using var reflector = SdfTestPipelines.Reflector();
 
         foreach (var kernel in SdfKernelSet.Kernels) {
-            var reflected = SpirvInterfaceReader.Read(module: kernels[kernel].Span);
+            var reflected = reflector.Read(bytecode: kernels[kernel].Span);
 
             // The kernel's bindings are its interface's, stamp included.
             Assert.Null(@object: SdfKernelSet.InterfaceMismatch(kernel: kernel, reflected: reflected));

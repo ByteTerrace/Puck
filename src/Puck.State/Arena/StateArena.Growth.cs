@@ -162,6 +162,7 @@ public sealed partial class StateArena {
         m_phaseSequences?.ChangeLayout(next: next);
         Array.Clear(array: m_changeStamp);
         Array.Clear(array: m_changeDiffers);
+        m_memberKeysBefore = null;
         Array.Clear(array: m_windowStamp);
         foreach (var entry in m_windowEntries) {
             var stamps = m_windowStamp[(int)entry.Column] ??= new ArenaColumnBuffer<long>(layout: next, column: entry.Column);

@@ -287,13 +287,17 @@ public sealed partial class SdfShadeProgram {
             }).OrderBy(p => p.Context, StringComparer.Ordinal).ThenBy(p => p.Data, StringComparer.Ordinal)
                 .Select((p, i) => (p.Slot, Index: (uint)i)).ToDictionary(p => p.Slot, p => p.Index);
             var rewritten = new Dictionary<Node, Node>(ReferenceEqualityComparer.Instance);
+            // Rewritten keys name parameters by canonical slot, the lowered nodes' keys by declared slot, so the two
+            // key spaces intern apart: one table would answer a rewritten parameter with the lowered node of another
+            // parameter whose declared slot equals its canonical one.
+            var canonical = new SdfInterner<Node>();
             Node Rewrite(Node node) {
                 if (rewritten.TryGetValue(node, out var found)) { return found; }
                 var args = node.Args.Select(Rewrite).ToArray();
                 if (SdfShadeOps.Get(node.Op).Commutative && (args[0].Key > args[1].Key)) { (args[0], args[1]) = (args[1], args[0]); }
                 var key = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? order[node.Immediate] : node.Immediate, node.Bits, KeysOf(args));
                 if (m_shapeDefinitions.TryGetValue(node.Key, out var shape)) { m_shapeDefinitions[key] = shape; }
-                return rewritten[node] = m_nodes.Intern(key, (Node: node, Args: args), static (interned, made) => made.Node with { Args = made.Args, Key = interned });
+                return rewritten[node] = canonical.Intern(key, (Node: node, Args: args), static (interned, made) => made.Node with { Args = made.Args, Key = interned });
             }
             for (var i = 0; i < outputs.Count; i++) { var output = outputs[i]; outputs[i] = (output.Phase, output.Name, Rewrite(output.Value)); }
         }
