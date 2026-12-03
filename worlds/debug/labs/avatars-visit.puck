@@ -17,6 +17,16 @@ metadata {
 }
 
 labFloor(halfX: 12, halfZ: 12)
+labText()
+
+// Where a seat boots: before the door home, with a sign ahead on its left saying what the visit is.
+labSign(
+  id: "visit-sign",
+  title: "AVATAR LAB: THE VISIT",
+  note: "The Moth's world. A visitor who claimed the walker arrives as the walker, held to 3 m/s; one claiming nothing wears the Moth. The door ahead leads home.",
+  x: -2.8,
+  z: 1.5
+)
 
 // The standard's admission (../../standard/character.puck), its pace held lower than the walker's own 4 m/s.
 seatDefaults {

@@ -40,6 +40,9 @@
 //   route       the entry it starts on, or null for the mirror
 //   panel       whether it stands a panel (only with a library)
 //   plaque      `{ title, note }` lettered on a plaque beside it (a wall or a post, as its look says), or null
+//   title       the text lettered across its lintel, on the front of the look's widest ring: the given `title`, else the
+//               title of the entry a `to` portal is wired to when it has no plaque, else none (a portal with a panel or
+//               a plaque already names where it leads there)
 //
 // The portal's face routes by one cell (the engine's `WorldFaceRoutes`): its panel's `panelChoice` at the portal's id, or
 // its own `portalRoute-<id>` slot for a portal with no panel (`portalState`). The authority's door scan reads the cell and
@@ -103,8 +106,9 @@ let portalMirror = { destination: "$self", counterpart: null, fallback: portalFa
 
 // A portal row, with the defaults an unconnected, unlettered portal in the world's own frame takes. `to` wires it to one
 // entry for good, with no panel.
-function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = null, library = [], route = null, to = null, panel = true, plaque = null) = {
+function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = null, library = [], route = null, to = null, panel = true, plaque = null, title = null) = {
   id: id
+  title: ((title != null) ? title : (((to != null) and (plaque == null)) ? to.title : null))
   x: x
   y: y
   z: z
@@ -139,8 +143,9 @@ template portalRing(label, inset, ring, slot) {
 
 // A portal's creation, named `label`: face 0, the canvas's rim, names the glass, which shows through the opening carved
 // out of it and stands `look.proud` before the creation's plane; then the look's rings, and the plaque, lettered with
-// `plaque` when it is not null. Its palette is the canvas's black, a row a ring, then the plaque's board, ink and post.
-template portalCreation(label, look, plaque = null) {
+// `plaque` when it is not null and across its lintel with `title` when that is not null. Its palette is the canvas's
+// black, a row a ring, then the plaque's board, ink and post.
+template portalCreation(label, look, plaque = null, title = null) {
   let board = (length(look.rings) + 1)
   let outer = portalOuter(look)
   behavior {
@@ -183,8 +188,34 @@ template portalCreation(label, look, plaque = null) {
       scale [0.5, 0.3, 0.015]
     }
   }
-  textRuns: portalPlaqueRuns(look, plaque)
+  textRuns: concat(portalPlaqueRuns(look, plaque), portalTitleRuns(look, title))
 }
+// The ring whose lintel carries a title: the widest, the first of equals.
+function portalWidestRing(look) = reduce(
+  range(0, length(look.rings)),
+  0,
+  (widest, k) => ((look.rings[k].width > look.rings[widest].width) ? k : widest)
+)
+// A title's lettering: one line of capitals centred on that ring's lintel front, in the plaque board's colour, as wide as
+// the lintel's opening, or none without a title.
+function portalTitleRuns(look, title) = ((title == null) ? [] : [
+  {
+    text: title
+    position [
+      0,
+      (portalCanvasCentre + portalCanvasHalf[1] + portalRingInset(look, portalWidestRing(look)) + (look.rings[portalWidestRing(look)].width / 2)),
+      (0 - look.rings[portalWidestRing(look)].front)
+    ]
+    rotation [0, 1, 0, 0]
+    emHeight: (look.rings[portalWidestRing(look)].width * 0.5)
+    depth: 0.004
+    mode: "emboss"
+    material: (length(look.rings) + 1)
+    align: "center"
+    anchor: "capMiddle"
+    maxWidth: (2 * (portalCanvasHalf[0] + portalRingInset(look, portalWidestRing(look))))
+  }
+])
 // Where a post plaque stands across the creation, right of the frame.
 function portalPostX(look) = (0 - ((portalOuter(look) + 0.35) + 0.5))
 // A plaque's lettering: its title over its note, embossed on the board in the plaque's ink, or none without a plaque.
@@ -297,7 +328,7 @@ template portalPrototypes(portals) {
   for portal in portals {
     prototype $"{portal.id}" {
       document {
-        portalCreation(label: portal.id, look: portal.look, plaque: portal.plaque)
+        portalCreation(label: portal.id, look: portal.look, plaque: portal.plaque, title: portal.title)
       }
     }
   }
