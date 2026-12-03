@@ -40,13 +40,13 @@ puck benchmark compare <earlier report directory> <this report directory>
 ```
 
 Without `--world` or `--route` the verb opens the
-[gallery root](../../worlds/gallery/gallery.puck) and plays
+[official world](../../worlds/official/official.puck) and plays
 `gallery-quick` and `gallery`, each in a fresh World on each backend. Use
 `--route` to run either by itself:
 
 ```sh
-puck benchmark --world worlds/gallery/gallery.puck --route gallery-quick
-puck benchmark --world worlds/gallery/gallery.puck --route gallery
+puck benchmark --route gallery-quick
+puck benchmark --route gallery
 ```
 
 The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes
@@ -54,9 +54,10 @@ the walks. Their final stops hold a stationary view while the World keeps
 running at its normal pace. Check `settledAtEnd` in the closing chapter and
 `settled` in the run. A partial stamp names the work still pending.
 
-With an explicit debug package and no route, the historic set plays `debug`
-and `moon` in one World per backend, then the remote and four-seat legs.
-The debug package is held while the gallery is the main test.
+The standing set is always those two routes. The `debug` and `moon` routes and
+the remote and four-seat legs the standing set once played for the debug world are
+named explicitly instead (`--route <route> --remote local --seats 4`); the debug
+world's routes are held while the gallery is the main test.
 
 Each windowed World opens at the device profile's frame bar (`render.devices`'
 `frameBar`: 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060), and

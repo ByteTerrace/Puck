@@ -14,8 +14,8 @@ public static partial class IterationBenchmarks {
     private static readonly string[] Stages = ["first", "frame", "shaded", "shown", "meshes", "lit"];
 
     public static Command Create(BenchHostSample? sampleHost) {
-        var world = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = "The world to boot, relative to the repository's worlds directory or under it. Default: the debug world's package, worlds/debug." };
-        var edit = new Option<string?>(name: "--edit") { Description = "The .puck edit, as <file>|<text>|<replacement>: the file relative to the worlds directory, and text it holds exactly once. Default for the debug world: one palette colour in debug.puck." };
+        var world = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = $"The world to boot, relative to the repository's worlds directory or under it. Default: the official world's package, {CliPaths.OfficialWorld}." };
+        var edit = new Option<string?>(name: "--edit") { Required = true, Description = "The .puck edit, as <file>|<text>|<replacement>: the file relative to the worlds directory, and text it holds exactly once, in a file the world reads (a copy of the worlds directory is edited, never the checkout). What the loop measures is what the edit changes, so no world supplies one." };
         var artifact = new Option<string?>(name: "--world-artifact") { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample." };
         var output = new Option<string?>(name: "--output") { Description = "Parent of the run directory and of the worlds copy the World edits. Default: artifacts/loops." };
         var cache = new Option<string?>(name: "--cache-dir") { Description = "World cache root; omitted, the per-user caches, so the boot reads the warm mesh store." };
@@ -34,13 +34,13 @@ public static partial class IterationBenchmarks {
     private static int Run(string? world, string? edit, string? artifact, string? output, string? cache, int samples, int timeout, Puck.World.WorldBackendPreference? backend, bool json, BenchHostSample? sampleHost) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root)) { return 2; }
         var worlds = PuckPaths.Normalize(path: Path.Combine(path1: root, path2: "worlds"));
-        var relative = PuckPaths.Slashed(path: (world ?? "debug"));
+        var relative = PuckPaths.Slashed(path: (world ?? CliPaths.OfficialWorld));
 
         relative = (relative.StartsWith(value: "worlds/", comparisonType: StringComparison.Ordinal) ? relative["worlds/".Length..] : relative);
         if (!(Directory.Exists(path: Path.Combine(path1: worlds, path2: relative)) || File.Exists(path: Path.Combine(path1: worlds, path2: relative)))) {
             return CliExit.Refuse("bench loops", "world", $"'{relative}' is not under {worlds}.");
         }
-        if (!TryParseEdit(edit: (edit ?? ((relative == "debug") ? DebugEdit : null)), file: out var file, text: out var text, replacement: out var replacement, error: out var editError)) {
+        if (!TryParseEdit(edit: edit, file: out var file, text: out var text, replacement: out var replacement, error: out var editError)) {
             return CliExit.Refuse("bench loops", "--edit", editError);
         }
 
@@ -95,9 +95,6 @@ public static partial class IterationBenchmarks {
         if (json) { Console.Out.WriteLine(value: report.ToJson()); } else { foreach (var line in report.MetricLines()) { Console.WriteLine(value: $"loops: {line}"); } }
         return (failed ? 1 : 0);
     }
-
-    // The debug world's default edit: the first palette colour of the cube the boot spawn faces.
-    private const string DebugEdit = "debug/debug.puck|color: \"#E8B341\"|color: \"#41B3E8\"";
 
     private static WorldLaunchRequest Request(string artifact, Puck.World.WorldBackendPreference? backend, string? cache, string copy, string directory, string relative) {
         Directory.CreateDirectory(path: directory);
@@ -169,7 +166,7 @@ public static partial class IterationBenchmarks {
 
     private static bool TryParseEdit(string? edit, out string file, out string text, out string replacement, out string error) {
         (file, text, replacement, error) = (string.Empty, string.Empty, string.Empty, string.Empty);
-        if (edit is null) { error = "names no edit; give --edit <file>|<text>|<replacement> for a world other than the debug world."; return false; }
+        if (edit is null) { error = "names no edit; give --edit <file>|<text>|<replacement>."; return false; }
 
         var parts = edit.Split(separator: '|');
 

@@ -14,6 +14,9 @@ public static class CliPaths {
 
     /// <summary>The file name of the <c>puck</c> root's assembly, which every verb assembly's output sits beside.</summary>
     public const string ToolAssembly = "Puck.Cli.dll";
+    /// <summary>The release world's asset package, repository-relative: the one world a verb may default to. A verb whose
+    /// work is not about the release world takes its world as a required argument instead.</summary>
+    public const string OfficialWorld = "worlds/official";
 
     /// <summary>The <c>puck</c> root this process runs from, for a verb that starts another verb in a process of its own:
     /// <see cref="ToolAssembly"/> in the application's base directory.</summary>

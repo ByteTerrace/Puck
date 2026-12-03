@@ -4,7 +4,7 @@ using Puck.World;
 
 namespace Puck.Cli.Vocabulary;
 
-// The `puck verbs` verb: boots this checkout's Puck.World over the gallery root headless and windowed, reads each
+// The `puck verbs` verb: boots this checkout's Puck.World over the official world headless and windowed, reads each
 // boot's `world.affordances` manifest, and writes the union of the engine verbs (never the world's authored commands)
 // as the console verb catalog Puck.World.Vocabulary embeds, or under --check compares. Some modules register only in
 // a rendered World, so neither boot alone holds every verb. --headless-only boots headless alone and keeps every
@@ -74,7 +74,7 @@ public static class VerbsCommand {
 
         return command.Detail(detail: """
             Builds this checkout's Puck.World (Release), or uses --world-artifact <Puck.World.dll>,
-            boots it over worlds/debug headless and
+            boots it over the official world (worlds/official) headless and
             then windowed (a GPU leg), and reads each boot's world.affordances manifest: every
             registered verb with its bindability and audience. The union of the engine's verbs,
             never the world's authored commands, is written as the catalog Puck.World.Vocabulary

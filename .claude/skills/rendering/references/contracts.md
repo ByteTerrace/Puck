@@ -2492,18 +2492,18 @@ Attribute shading cost by toggling the live levers (`world.shadows`, `world.ao`,
 `world.debug-view depth`. Compare the whole frame, not one pass. `puck counters`
 boots a workload offscreen on both backends and `puck counters compare <before>
 <after>` holds two reports to each other; a deterministic count must agree on
-both backends. Its default workload is `tests/Puck.Counters/debug.puck`, and
-`--world` and `--script` select another, such as the seated-avatar
-`avatar.puck`. Both are based on the debug world, which no agent runs while the
-gallery is the focus (AGENTS.md), and no gallery-based counters workload exists
-yet, so a counters reading waits for one. `world.debug-view` lists the
+both backends. It has no default workload: `--world` and `--script` are required
+(`tests/Puck.Counters/debug.puck` with `shadow.script.txt`, or the seated-avatar
+`avatar.puck`). Both kept workloads are based on the debug world, which no agent
+runs while the gallery is the focus (AGENTS.md), and no gallery-based counters
+workload exists yet, so a counters reading waits for one. `world.debug-view` lists the
 diagnostic images.
 
 The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
-`puck benchmark` takes its world with `--world` (default `worlds/debug`) and a
+`puck benchmark` takes its world with `--world` (default `worlds/official`) and a
 `--route` that world authors (a `routes` row, or a `.puck` source whose test
 blocks are the chapters); omitted, `--route` runs the standing set, whose legs
-play the debug world's `debug` route. It opens the device profile's bar size
+play the gallery module's `gallery-quick` and `gallery` routes. It opens the device profile's bar size
 unless `--width` and `--height` name one. `bench frames` takes its world as a
 positional argument (default `worlds/debug`) and opens 2560 by 1440 unless
 given `--width` and `--height`. A reading at a smaller window says where time

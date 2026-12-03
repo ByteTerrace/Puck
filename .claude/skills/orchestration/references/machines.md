@@ -34,9 +34,8 @@ boots, bakes and timings run once per lane and collide.
   discounted.
 - **The benchmark runs once per batch** on the merged tip, never once per lane
   ([what the lead runs](../../../../docs/plans/benchmark.md#what-the-lead-runs)). The standing set
-  (`puck benchmark` with no `--world` or `--route`) plays the debug world, so it waits while the
-  debug world is not validated. The gallery root has no `routes` row yet, so the batch plays a lab's
-  own route, such as `puck lease quiet --wait 600 -- puck benchmark --world
+  (`puck benchmark` with no `--world` or `--route`) plays the official world's `gallery-quick` and
+  `gallery` routes. A batch that needs a lab's own route plays it, such as `puck lease quiet --wait 600 -- puck benchmark --world
   worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's `tunnel-walk` and the climbing
   lab's `climb-wall` are the others). Its report is the reading for what it ran and no more: every
   frame-bar verdict names the device, size, topology and route, and the legs it lists unrun with

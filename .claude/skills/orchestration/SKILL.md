@@ -49,8 +49,8 @@ a new direction.
 While the debug world is not validated (AGENTS.md, "Puck's purpose"), every boot, `compile
 --validate`, sweep, benchmark and test the lead runs names a gallery root
 (`worlds/gallery/gallery.puck` or a variant), a lab under `worlds/debug/labs/`, or a test world
-based on them. `puck sweep` and `puck benchmark`, which default to `worlds/debug`, always get
-`--world`. Where a procedure below names a batch's sweep or route, it runs on those worlds.
+based on them. `puck sweep`, which defaults to `worlds/debug`, always gets
+`--world`; `puck benchmark` defaults to `worlds/official`. Where a procedure below names a batch's sweep or route, it runs on those worlds.
 
 **Owner questions.** When the owner asks what the lead thinks (a direction, a priority, a plan), the
 lead answers and waits; it launches lanes on that direction only when the owner says to. A standing

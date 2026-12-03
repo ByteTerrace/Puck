@@ -279,6 +279,14 @@ public static class ReleaseProfileLoader {
             if (threshold.PeakDeviceLocalBytes is <= 0L) {
                 return $"thresholds {cell}: peakDeviceLocalBytes must be a positive byte count or null";
             }
+            if (threshold.Device is { } device) {
+                if (string.IsNullOrWhiteSpace(value: device)) {
+                    return $"thresholds {cell}: device must name a render.devices profile or be absent";
+                }
+                if (threshold.PeakDeviceLocalBytes is not null) {
+                    return $"thresholds {cell}: device and peakDeviceLocalBytes both bound the device-local peak, so a cell sets at most one";
+                }
+            }
         }
 
         foreach (var workload in profile.Workloads) {

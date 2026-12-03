@@ -2,8 +2,8 @@
 
 While the debug world is the one live world, only its two workloads stay here:
 `debug.puck` with `shadow.script.txt` and `avatar.puck` with
-`avatar.script.txt`, and the report schema; the debug workload is
-`puck counters`' default. Every other
+`avatar.script.txt`, and the report schema; `puck counters` takes its
+workload and script as required arguments. Every other
 workload, script, batch and reference is quarantined at the
 same path under
 [`experimental/tests/Puck.Counters`](../../experimental/tests/Puck.Counters),

@@ -34,11 +34,12 @@ end freezes the whole transform; a refused stamp rewinds the whole firing.
 ## Tick-exact debug capture
 
 While the gallery ruling stands, use the manual steps below, which run on any
-World: `puck motion` boots the debug world (`worlds/debug` by default, and its
-`motion` layout is `studio.puck`'s, which only `debug.puck` imports), so it waits
-with it. Once the ruling lifts, start with `puck motion`.
+World: `puck motion` boots the world `--world` names (required) and runs the
+scenario file `--scenarios` names (required). The debug world's `motion` layout is
+`studio.puck`'s, which only `debug.puck` imports, so its scenarios wait with it.
+Once the ruling lifts, start with `puck motion`.
 It is this procedure as one command: it boots a
-World of its own, runs the scenarios of `worlds/debug/motion.scenarios.json`
+World of its own, runs the scenarios of the file named (the debug world's is `worlds/debug/motion.scenarios.json`)
 (walk, run, stops, turns, jumps, flight, suited and out of the suit) on exact
 ticks and writes the stills, labelled contact sheets and a manifest of tick,
 capture hash and pose hash per still; `--reproduce` runs it twice and compares
