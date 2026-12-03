@@ -46,6 +46,33 @@ public static class WorldIdentityProjectionWire {
         );
         writer.WriteNullableString(value: projection.Avatar);
     }
+    /// <summary>Returns the bytes <see cref="Write"/> writes for a projection.</summary>
+    /// <param name="projection">The projection.</param>
+    /// <returns>The byte count.</returns>
+    /// <exception cref="InvalidOperationException">The records are not a shape a projection carries, or exceed the
+    /// document wire budget.</exception>
+    public static int Size(WorldIdentityProjection projection) {
+        var facts = 1;
+
+        if (projection.Facts is { } row) {
+            var cells = (row.Cells ?? []);
+
+            facts += WireRecordSupport.StringSize(value: row.Name.Value) + sizeof(int) + sizeof(int);
+            for (var index = 0; (index < cells.Count); index++) {
+                facts += WireRecordSupport.StringSize(value: cells[index].Key.Value) + sizeof(long);
+            }
+        }
+        return WireRecordSupport.StringSize(value: projection.Id) + WireRecordSupport.StringSize(value: projection.Name) +
+            WireRecordSupport.StringSize(value: projection.ColorHex) +
+            1 + (projection.MoveSpeed.HasValue ? sizeof(long) : 0) +
+            1 + (projection.TurnSpeed.HasValue ? sizeof(long) : 0) +
+            sizeof(int) + RecordBytesOf(records: projection.Records).Length +
+            facts +
+            WireRecordSupport.NullableStringSize(value: projection.Avatar);
+    }
+    /// <summary>The fewest bytes <see cref="Write"/> writes: three empty strings, two absent rates, no records, no facts
+    /// and no avatar.</summary>
+    public const int MinimumBytes = ((3 * sizeof(ushort)) + 1 + 1 + sizeof(int) + 1 + 1);
     /// <summary>Reads a projection written by <see cref="Write"/>, failing the reader by name on a malformed one.</summary>
     /// <param name="reader">The reader.</param>
     /// <returns>The projection; meaningful only while the reader has not failed.</returns>
@@ -103,11 +130,11 @@ public static class WorldIdentityProjectionWire {
         return leftWriter.WrittenSpan.SequenceEqual(other: rightWriter.WrittenSpan);
     }
 
-    private static void WriteRecords(WireWriter writer, WorldStateSection? records) {
+    private static void WriteRecords(WireWriter writer, WorldStateSection? records) => writer.WriteBlock(value: RecordBytesOf(records: records));
+    // The serialized records a projection's block carries, validated and cached per instance.
+    private static ReadOnlySpan<byte> RecordBytesOf(WorldStateSection? records) {
         if (records is null) {
-            writer.WriteBlock(value: []);
-
-            return;
+            return [];
         }
         if (!RecordBytes.TryGetValue(key: records, value: out var bytes)) {
             WorldIdentityRecords.Validate(section: records);
@@ -123,7 +150,7 @@ public static class WorldIdentityProjectionWire {
             RecordBytes.AddOrUpdate(key: records, value: bytes);
         }
 
-        writer.WriteBlock(value: bytes);
+        return bytes;
     }
     private static WorldStateSection? ReadRecords(ref WireReader reader) {
         var bytes = reader.ReadBlock(

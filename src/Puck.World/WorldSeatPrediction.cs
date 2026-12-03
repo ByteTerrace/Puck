@@ -820,7 +820,12 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             return true;
         }
 
-        seat.Decoded = WorldAuthorityCheckpointCodec.TryDecodeOwnBody(attached: out seat.Attached, bytes: own.Entry.Span, carriers: out seat.Carriers, entry: out seat.Entry, reason: out _);
+        seat.Decoded = WorldOwnBodyContinuation.TryResolve(continuation: out var continuation, entry: own.Entry, reason: out _);
+        var image = (seat.Decoded ? continuation.Image : new WorldOwnBodyImage(Attached: [], Carriers: [], Entry: default));
+
+        seat.Entry = image.Entry;
+        seat.Attached = image.Attached;
+        seat.Carriers = image.Carriers;
         seat.EntryBytes = own.Entry;
         seat.EntryPartsTaken = false;
         return seat.Decoded;

@@ -1250,11 +1250,13 @@ record snapshots, and generation-qualified rule latches. It refuses older envelo
 
 A slot's checkpoint entry is its sections and a tail
 (`WorldPopulationEntryCheckpoint`). A section (`IContinuationSection<TSelf>`,
-named by `WorldContinuationSectionKind`) is a value whose encoder and reader
-are static functions of the section alone, so its digest cannot read state
-outside it. `WorldPopulationEntryCheckpoint.VisitSections` is the one statement
-of a slot's sections and their order: the checkpoint's writer and reader and
-the continuation fold all walk it. The tail (`WorldPopulationEntryTail`) holds
+named by `WorldContinuationSectionKind`) is a `[WireRecord]` whose codec the
+wire record generator writes from its declaration, as static functions of the
+section alone, so its digest cannot read state outside it. The field order of
+`WorldPopulationEntryCheckpoint` (and of `WorldBodySections` within it) is the
+one statement of a slot's sections and their order: the generated entry codec
+writes and reads in it, and the generated `Walk` the continuation fold visits
+follows it. The tail (`WorldPopulationEntryTail`) holds
 what no section does: whether a resting body had observed the contact field as
 it stood, the profile, and the register values the arena owns.
 `WorldBody.CaptureSections` builds a body's sections from its fields and

@@ -1,4 +1,3 @@
-using Puck.Maths;
 using Puck.Networking;
 
 namespace Puck.World.Server;
@@ -6,8 +5,9 @@ namespace Puck.World.Server;
 /// <summary>The sections a slot's simulation continuation is cut into, in the order a slot's digest folds them. Each
 /// names one unit of state that changes together and is digested alone: a body's or an entry's fixed-size state, one
 /// variable-length table, or one group of immutable references.</summary>
-/// <remarks>The order is the fold's and the checkpoint's; <see cref="WorldPopulationEntryCheckpoint.VisitSections"/>
-/// is the one place it is stated.</remarks>
+/// <remarks>The order is the fold's and the checkpoint's; the field order of <see cref="WorldPopulationEntryCheckpoint"/>
+/// and <see cref="WorldBodySections"/> is the one place it is stated, which the generated
+/// <see cref="WorldPopulationEntryCheckpoint.Walk"/> visits.</remarks>
 public enum WorldContinuationSectionKind : byte {
     /// <summary><see cref="BodyPoseSection"/>.</summary>
     Pose,
@@ -58,50 +58,42 @@ public enum WorldContinuationSectionKind : byte {
 /// alone. The encoder can read nothing but the section it is handed, so a section's digest cannot depend on state
 /// outside it. Every one is a section a state holder may own (<see cref="IVersionedSection"/>), which is what puts
 /// this project's sections under the DOOR analyzer rules.</summary>
+/// <remarks>Every section is a <see cref="WireRecordAttribute"/> record with deltas: the generator writes its codec
+/// (<see cref="IWireDeltaRecord{TSelf}"/>) from the section's declaration, so none is written by hand.</remarks>
 /// <typeparam name="TSelf">The section type.</typeparam>
-public interface IContinuationSection<TSelf> : IVersionedSection where TSelf : struct, IContinuationSection<TSelf> {
+public interface IContinuationSection<TSelf> : IVersionedSection, IWireDeltaRecord<TSelf> where TSelf : struct, IContinuationSection<TSelf> {
     /// <summary>Gets which section this is: its place in a slot's fold and the name its counters carry.</summary>
     static abstract WorldContinuationSectionKind Section { get; }
     /// <summary>Gets a value indicating whether a slot's continuation digest folds this section. A section that is
     /// captured and restored without being simulation state (the rendered look) answers <see langword="false"/>.</summary>
     static virtual bool Folded => true;
-
-    /// <summary>Writes the section. Two sections that write the same bytes are the same continuation.</summary>
-    /// <param name="writer">The writer.</param>
-    /// <param name="section">The section.</param>
-    static abstract void Write(WireWriter writer, in TSelf section);
-    /// <summary>Reads a section <see cref="Write"/> wrote. A malformed value fails the reader; what is consistent
-    /// only across sections is the entry reader's to check.</summary>
-    /// <param name="reader">The reader.</param>
-    /// <returns>The section.</returns>
-    static abstract TSelf Read(ref WireReader reader);
 }
 /// <summary>A continuation section that is one table and nothing else, so a body may keep the table itself behind a
 /// table holder (<see cref="VersionedArray{T}"/>) and digest it without building the section.</summary>
 /// <typeparam name="TSelf">The section type.</typeparam>
 /// <typeparam name="TElement">The table's element type.</typeparam>
 public interface IContinuationTableSection<TSelf, TElement> : IContinuationSection<TSelf> where TSelf : struct, IContinuationTableSection<TSelf, TElement> {
-    /// <summary>Writes the section whose table holds the given elements: the bytes <see cref="IContinuationSection{TSelf}.Write"/>
+    /// <summary>Writes the section whose table holds the given elements: the bytes <see cref="IWireRecord{TSelf}.Write"/>
     /// writes for that section.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="elements">The table's elements.</param>
     static abstract void WriteTable(WireWriter writer, ReadOnlySpan<TElement> elements);
 }
 /// <summary>Receives each section of a slot, in the continuation's fixed order
-/// (<see cref="WorldPopulationEntryCheckpoint.VisitSections"/>).</summary>
+/// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>, generated from the entry's declaration).</summary>
 public interface IContinuationSectionVisitor {
     /// <summary>Visits one section.</summary>
     /// <typeparam name="TSection">The section type.</typeparam>
-    /// <param name="section">The section, which a reading visitor assigns.</param>
+    /// <param name="section">The section.</param>
     void Visit<TSection>(ref TSection section) where TSection : struct, IContinuationSection<TSection>;
 }
-/// <summary>The codec a state holder digests a continuation section through: the section's own static encoder into the
-/// fold's scratch writer, so a holder's cached digest is the digest a fresh fold of the section takes.</summary>
+/// <summary>The codec a state holder digests a continuation section through: the section's own generated digest into
+/// the fold's scratch writer, so a holder's cached digest is the digest a fresh fold of the section takes.</summary>
 /// <typeparam name="TSection">The section type.</typeparam>
 internal readonly struct ContinuationSectionCodec<TSection> : ISectionCodec<TSection, WireWriter> where TSection : struct, IContinuationSection<TSection> {
     /// <inheritdoc/>
     public static ulong Digest(WireWriter writer, in TSection section, out int bytes) {
-        var digest = WorldAuthorityCheckpointCodec.SectionDigest(section: in section, writer: writer);
+        var digest = TSection.Digest(scratch: writer, value: in section);
 
         bytes = writer.WrittenSpan.Length;
         return digest;
@@ -119,6 +111,6 @@ internal readonly struct ContinuationTableCodec<TSection, TElement> : ISectionTa
         writer.Reset();
         TSection.WriteTable(elements: elements, writer: writer);
         bytes = writer.WrittenSpan.Length;
-        return ProbeHash.Compute(values: writer.WrittenSpan);
+        return WireRecordSupport.Digest(writer: writer);
     }
 }
