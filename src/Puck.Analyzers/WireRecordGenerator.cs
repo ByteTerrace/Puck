@@ -1574,7 +1574,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                             ? $"var {count} = reader.ReadFittingBitCount(\"{field}\", {collection.Cap});"
                             : $"var {count} = reader.ReadFittingCount(\"{field}\", {collection.Cap}, {collection.Element.MinBytes});");
                     }
-                    code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{collection.ElementType}>() : {NewArray(collection.ElementType, count)};");
+                    code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{collection.ElementType}>() : ({NewArray(collection.ElementType, count)});");
                     ReadElements(collection.Element, items, field, code);
                     code.Line($"var {local} = {Wrap(collection, items)};");
                     break;
@@ -1808,7 +1808,14 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     case '[' when depth == 0: rank = index; break;
                 }
             }
-            return (rank < 0) ? $"new {elementType}[{count}]" : $"new {elementType.Substring(0, rank)}[{count}]{elementType.Substring(rank)}";
+            if (rank < 0) { return $"new {elementType}[{count}]"; }
+
+            // An array creation cannot spell a nullable inner rank (new T[n][]? parses as a conditional), so a jagged
+            // element whose inner array is nullable is created unannotated and cast to its annotated type.
+            var ranks = elementType.Substring(rank);
+            var created = $"new {elementType.Substring(0, rank)}[{count}]{ranks.Replace("?", string.Empty)}";
+
+            return (ranks.IndexOf('?') < 0) ? created : $"(({elementType}[]){created})";
         }
         // Whether a value's own equality would not compare what it holds, so a comparison must descend into it.
         private static bool Deep(Form form) => Unchecked(form) switch {

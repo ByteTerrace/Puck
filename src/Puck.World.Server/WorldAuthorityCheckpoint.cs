@@ -50,21 +50,22 @@ public abstract record WorldPendingOpCheckpoint {
 /// driver and custody ticket), or <see langword="null"/> for a traveler that is not one.</param>
 /// <param name="Shed">Whether a stranded custodian detached the companion into this departure as a durable return
 /// toward home, with no body left here.</param>
-public sealed record WorldLandedMemberCheckpoint(
-    int SourceSlot,
-    int TargetSlot,
-    Vector3 BodyColor,
-    FixedVector3 Position,
-    FixedQ4816 Yaw,
-    WorldBodyTransferState DynamicState,
-    IReadOnlyList<WorldTargetDesignation> Designations,
-    WorldPeerEventEntry? Peer,
-    IReadOnlyList<WorldAdmissionGrant> AdmissionGrants,
-    IReadOnlyList<WorldGrant> SourceGrants,
-    WorldMobilityIdentity Mobility,
-    byte FollowedSeatMask = 0,
-    WorldTransferCompanion? Companion = null,
-    bool Shed = false
+[WireRecord]
+public sealed partial record WorldLandedMemberCheckpoint(
+    [WireSent] int SourceSlot,
+    [WireSent] int TargetSlot,
+    [WireSent] Vector3 BodyColor,
+    [WireSent] FixedVector3 Position,
+    [WireSent] FixedQ4816 Yaw,
+    [WireSent] WorldBodyTransferState DynamicState,
+    [WireSent(Cap = WorldTargetRegisterTable.MaxRegisters)] IReadOnlyList<WorldTargetDesignation> Designations,
+    [WireSent] WorldPeerEventEntry? Peer,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> AdmissionGrants,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldGrant> SourceGrants,
+    [WireSent] WorldMobilityIdentity Mobility,
+    [WireSent] byte FollowedSeatMask = 0,
+    [WireSent] WorldTransferCompanion? Companion = null,
+    [WireSent] bool Shed = false
 );
 /// <summary>One unresolved or publication-pending transfer's checkpointed state, addressed as data — never the live
 /// <see cref="WorldInstanceHost"/> peer handle a restore re-materializes on demand.</summary>
@@ -80,7 +81,7 @@ public sealed record WorldLandedMemberCheckpoint(
 /// <param name="Spawned">Whether this crossing minted a fresh destination instance.</param>
 /// <param name="SourceDeadlineTick">The source authority tick past which this in-doubt transfer's retry ceiling is
 /// reached.</param>
-/// <param name="MemberCount">The original cohort size, including members already restored during rollback.</param>
+/// <param name="CohortSize">The original cohort size, including members already restored during rollback.</param>
 /// <param name="CommitMembers">The exact commit payload a retried <c>Commit</c> call must resubmit — the data
 /// <c>WorldInstanceHost.ReconcileInDoubtTransfers</c> needs to retry a still-<c>Reserved</c> destination correctly;
 /// without it a restore could only ask <c>TryStatus</c>, never drive a reservation to resolution itself. For a
@@ -97,22 +98,23 @@ public sealed record WorldLandedMemberCheckpoint(
 /// <param name="RestoreOnly">The crossing is settled and the remaining members are the ones its settlement did not land
 /// whose restoration failed (their slot was taken meanwhile): only their restoration remains, and the destination is
 /// never asked again.</param>
-public sealed record WorldInDoubtTransferCheckpoint(
-    string SourceInstance,
-    ulong TransferId,
-    string? TargetName,
-    string TargetAuthority,
-    string? TargetEndpoint,
-    bool Spawned,
-    ulong SourceDeadlineTick,
-    int MemberCount,
-    IReadOnlyList<WorldTransferCommitMember> CommitMembers,
-    IReadOnlyList<WorldLandedMemberCheckpoint> Landed,
-    bool RollbackOnly = false,
-    WorldTransferContinuationCheckpoint? Continuation = null,
-    byte[]? TargetDefinitionJson = null,
-    bool CommitConfirmed = false,
-    bool RestoreOnly = false
+[WireRecord]
+public sealed partial record WorldInDoubtTransferCheckpoint(
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string SourceInstance,
+    [WireSent] ulong TransferId,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? TargetName,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string TargetAuthority,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? TargetEndpoint,
+    [WireSent] bool Spawned,
+    [WireSent] ulong SourceDeadlineTick,
+    [WireSent] int CohortSize,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferCommitMember> CommitMembers,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldLandedMemberCheckpoint> Landed,
+    [WireSent] bool RollbackOnly = false,
+    [WireSent] WorldTransferContinuationCheckpoint? Continuation = null,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionBytes)] byte[]? TargetDefinitionJson = null,
+    [WireSent] bool CommitConfirmed = false,
+    [WireSent] bool RestoreOnly = false
 );
 /// <summary>Preserves the source-side completion of an unresolved crossing. Arrival motion and action continuity
 /// are already in the exact commit payload; these fields instead own rollback clamping and outcome narration.</summary>
@@ -149,32 +151,36 @@ public sealed partial record WorldTransferContinuationCheckpoint(
 /// <param name="DestinationEndpoint">The remote IP endpoint, or null for a local-only destination.</param>
 /// <param name="DestinationDefinitionJson">The serialized remote definition, present exactly when DestinationEndpoint
 /// is present. Restore copies it into a definition before installing host state.</param>
-public sealed record WorldForwardedBodyCheckpoint(
-    WorldEntityAddress SourceIncarnation,
-    WorldEntityAddress DestinationAddress,
-    int DestinationBodyIndex,
-    WorldMobilityIdentity Mobility,
-    string SourceAuthority,
-    string? DestinationEndpoint = null,
-    byte[]? DestinationDefinitionJson = null
+[WireRecord]
+public sealed partial record WorldForwardedBodyCheckpoint(
+    [WireSent] WorldEntityAddress SourceIncarnation,
+    [WireSent] WorldEntityAddress DestinationAddress,
+    [WireSent] int DestinationBodyIndex,
+    [WireSent] WorldMobilityIdentity Mobility,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string SourceAuthority,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? DestinationEndpoint = null,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionBytes)] byte[]? DestinationDefinitionJson = null
 );
 /// <summary>One row's slice of the host engine's cross-instance tables — everything <see cref="WorldInstanceHost"/>
-/// owns on this row's behalf that a later tick reads and nothing on the restore path re-derives.</summary>
-public sealed record WorldAuthorityHostRowCheckpoint(
-    ulong ScheduleAccumulatorTicks,
-    ulong ElapsedEngineTicks,
-    bool IsPaused,
-    IReadOnlyList<(string PlacementId, string FaceName, int Seat)> PortalOccupancy,
-    ulong NextTransferId,
-    IReadOnlyList<WorldInDoubtTransferCheckpoint> InDoubtTransfers,
-    IReadOnlyList<WorldForwardedBodyCheckpoint> ForwardedBodies,
-    IReadOnlyList<ulong> AppliedTransferIds,
-    ulong? AppliedTransferHighWater,
-    int FreshCounter,
-    bool Retained,
-    IReadOnlyList<(int Seat, ulong TransferId)> AnnouncedCrossingHolds,
-    IReadOnlyList<(int Seat, string Border)> SeededArrivals,
-    bool Stopping = false
+/// owns on this row's behalf that a later tick reads and nothing on the restore path re-derives. Every table is keyed
+/// by a body index, a transfer this row's bodies took part in or a portal seat, so none holds more rows than a world
+/// has body indices (<see cref="WorldBodiesLimits.IndexLimit"/>).</summary>
+[WireRecord]
+public sealed partial record WorldAuthorityHostRowCheckpoint(
+    [WireSent] ulong ScheduleAccumulatorTicks,
+    [WireSent] ulong ElapsedEngineTicks,
+    [WireSent] bool IsPaused,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string PlacementId, string FaceName, int Seat)> PortalOccupancy,
+    [WireSent] ulong NextTransferId,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldInDoubtTransferCheckpoint> InDoubtTransfers,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldForwardedBodyCheckpoint> ForwardedBodies,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<ulong> AppliedTransferIds,
+    [WireSent] ulong? AppliedTransferHighWater,
+    [WireSent] int FreshCounter,
+    [WireSent] bool Retained,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(int Seat, ulong TransferId)> AnnouncedCrossingHolds,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(int Seat, string Border)> SeededArrivals,
+    [WireSent] bool Stopping = false
 ) {
     /// <summary>Gets a detached row with no scheduling residue, transfers, or portal history. Used by a replay
     /// shadow that owns no host-side activity.</summary>

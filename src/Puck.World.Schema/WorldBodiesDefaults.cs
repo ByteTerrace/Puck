@@ -201,6 +201,16 @@ public readonly record struct WorldInputHoldSettings(
     bool EqualizeByDefault,
     IReadOnlyList<WorldInputHoldParticipant> Participants
 ) {
+    /// <summary>The longest hold, in seconds, any participant's input is delayed by. A hold equalizes the input latency
+    /// of participants on slower links; past a second the delay itself makes play unresponsive, and no link the hold
+    /// equalizes is slower, so a ceiling above it is refused where it is authored.</summary>
+    public const int MaxCeilingSeconds = 1;
+
+    /// <summary>The longest hold, in simulation ticks, at the fastest simulation rate a world can author (one step per
+    /// engine tick, <see cref="Puck.Maths.FixedTickConversion.TicksPerSecond"/>): the bound on <see cref="CeilingTicks"/>
+    /// at any rate.</summary>
+    public const int MaxCeilingTicks = (MaxCeilingSeconds * ((int)Puck.Maths.FixedTickConversion.TicksPerSecond));
+
     /// <summary>Decompiles this compiled (ticks) settings row back to its authored (seconds) shape, at
     /// <paramref name="ratePerSecond"/> — the inverse of <see cref="WorldInputHoldAuthoring.Compile"/>. Exact whenever
     /// every tick count is a multiple of <paramref name="ratePerSecond"/> (every value a live seconds-authored

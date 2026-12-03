@@ -1,3 +1,4 @@
+using Puck.Networking;
 using Puck.World.Protocol;
 namespace Puck.World.Server;
 
@@ -17,7 +18,49 @@ namespace Puck.World.Server;
 /// <param name="Guest">Whether the destination's door admitted the source as a guest's session of a closed rewind
 /// group. A recovery and a replay land the arrival as that, so the session's rows go when it holds nothing live
 /// whether or not the escrow that lands it has a boundary.</param>
-public sealed record WorldCrossingArrival(WorldTransferReservationRequest Request, IReadOnlyList<int> Slots, IReadOnlyList<WorldTransferCommitMember> Members, IReadOnlyList<WorldEntityAddress>? Readopted = null, IReadOnlyList<int>? Generations = null, IReadOnlyList<int>? Leased = null, bool Guest = false) {
+/// <remarks>Its wire form refuses an arrival no commit could have landed (<see cref="Fault"/>).</remarks>
+[WireRecord(Check = nameof(CheckFault))]
+public sealed partial record WorldCrossingArrival(
+    [WireSent] WorldTransferReservationRequest Request,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int> Slots,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferCommitMember> Members,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldEntityAddress>? Readopted = null,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Generations = null,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Leased = null,
+    [WireSent] bool Guest = false
+) {
+    /// <summary>Returns why no commit could have landed an arrival — a cohort whose body indices and members do not
+    /// pair with its travelers, an index outside every world's capacity or named twice, a traveler with no mobility
+    /// identity, or a member whose carried motion has no sound shape — or <see langword="null"/> for a sound one.</summary>
+    /// <param name="arrival">The arrival.</param>
+    /// <returns>The fault, or <see langword="null"/>.</returns>
+    public static string? Fault(WorldCrossingArrival arrival) {
+        ArgumentNullException.ThrowIfNull(argument: arrival);
+
+        var count = arrival.Request.Members.Count;
+
+        if (count == 0) { return "arrival binds no traveler"; }
+        if ((arrival.Slots.Count != count) || (arrival.Members.Count != count)) {
+            return $"arrival binds {count} traveler(s) but carries {arrival.Slots.Count} slot(s) and {arrival.Members.Count} member(s)";
+        }
+        for (var index = 0; (index < count); index++) {
+            var slot = arrival.Slots[index];
+
+            if (((uint)slot) >= WorldBodiesLimits.IndexLimit) {
+                return $"arrival traveler {(index + 1)} lands at body:{slot}, outside 0..{(WorldBodiesLimits.IndexLimit - 1)}";
+            }
+            for (var earlier = 0; (earlier < index); earlier++) {
+                if (arrival.Slots[earlier] == slot) { return $"arrival lands two travelers at body:{slot}"; }
+            }
+            if (arrival.Request.Members[index].Mobility is null) { return $"arrival traveler {(index + 1)} carries no mobility identity"; }
+            if (WorldTransferEscrow.CommitMemberFault(member: arrival.Members[index]) is { } fault) { return $"arrival traveler {(index + 1)} {fault}"; }
+        }
+        return null;
+    }
+    private static void CheckFault(ref WireReader reader, in WorldCrossingArrival arrival) {
+        if (Fault(arrival: arrival) is { } fault) { reader.Fail(detail: fault, refusal: WireRefusal.PayloadMalformed); }
+    }
+
     /// <summary>Gets the companions this arrival re-adopted at their home; empty for one that re-adopts none.</summary>
     public IReadOnlyList<WorldEntityAddress> Readopted { get; init; } = (Readopted ?? []);
     /// <summary>Gets the occupant generation each member took where it landed, in member order.</summary>
@@ -62,19 +105,22 @@ public sealed record WorldArrivalOutcome(IReadOnlyList<int> Generations, bool Ro
 /// reflect, so a crash at any step leaves the traveler arrived or never departed and never both, and leaves every key
 /// leased at most once. A destination whose arrival record is <see cref="WorldCrossingDurability.Uncertain"/> answers
 /// <see cref="WorldTransferStatus.Uncertain"/> until its recovery decides.</summary>
-public abstract record WorldCrossingRecord {
+[WireRecord]
+public abstract partial record WorldCrossingRecord {
     private WorldCrossingRecord() { }
 
     /// <summary>A destination landed a cohort.</summary>
     /// <param name="Value">The arrival as it landed.</param>
-    public sealed record Arrival(WorldCrossingArrival Value) : WorldCrossingRecord;
+    [WireRecord, WireTag(0)]
+    public sealed partial record Arrival([WireSent] WorldCrossingArrival Value) : WorldCrossingRecord;
     /// <summary>A destination leased a transfer key. Recovery leaves the key dead unless an arrival later in the log
     /// lands it, so no reservation can lease it again.</summary>
     /// <param name="Key">The leased key.</param>
     /// <param name="Floor">The source's settled floor the reservation carried
     /// (<see cref="WorldTransferReservationRequest.SourceFloor"/>).</param>
     /// <param name="Guest">Whether the door admitted the source as a guest's session of a closed rewind group.</param>
-    public sealed record Lease(WorldTransferKey Key, ulong Floor, bool Guest = false) : WorldCrossingRecord;
+    [WireRecord, WireTag(3)]
+    public sealed partial record Lease([WireSent] WorldTransferKey Key, [WireSent] ulong Floor, [WireSent] bool Guest = false) : WorldCrossingRecord;
     /// <summary>A destination is about to answer <see cref="WorldTransferStatus.Missing"/> for a key: from here no
     /// reservation leases it and no commit lands under it, and a live lease a recovered checkpoint holds for it dies.
     /// A commit that landed members and rolled them back names their slots, whose generations outlive the rollback, so
@@ -83,7 +129,8 @@ public abstract record WorldCrossingRecord {
     /// <param name="Burned">The body indices the refused commit landed at before it rolled them back; empty for a key
     /// that landed nothing.</param>
     /// <param name="Guest">Whether the key's source is a guest's session of a closed rewind group.</param>
-    public sealed record Tombstone(WorldTransferKey Key, IReadOnlyList<int>? Burned = null, bool Guest = false) : WorldCrossingRecord {
+    [WireRecord, WireTag(4)]
+    public sealed partial record Tombstone([WireSent] WorldTransferKey Key, [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int>? Burned = null, [WireSent] bool Guest = false) : WorldCrossingRecord {
         /// <summary>Gets the body indices the refused commit landed at before it rolled them back.</summary>
         public IReadOnlyList<int> Burned { get; init; } = (Burned ?? []);
     }
@@ -93,18 +140,26 @@ public abstract record WorldCrossingRecord {
     /// <param name="Next">The first id the source has not allocated.</param>
     /// <param name="Mint">The crossing minted under the allocation and the companions it set out with, or
     /// <see langword="null"/> for an allocation that minted no crossing with companions.</param>
-    public sealed record Allocation(ulong Next, WorldTransferMint? Mint = null) : WorldCrossingRecord;
+    [WireRecord, WireTag(5)]
+    public sealed partial record Allocation([WireSent] ulong Next, [WireSent] WorldTransferMint? Mint = null) : WorldCrossingRecord;
     /// <summary>A source detached a cohort and is about to send its commit. The transfer is in doubt from here until a
     /// settlement: recovery detaches the cohort again and asks the destination for the outcome.</summary>
     /// <param name="Transfer">The source's complete recovery record for the transfer.</param>
-    public sealed record Departure(WorldInDoubtTransferCheckpoint Transfer) : WorldCrossingRecord;
+    [WireRecord, WireTag(1)]
+    public sealed partial record Departure([WireSent] WorldInDoubtTransferCheckpoint Transfer) : WorldCrossingRecord;
     /// <summary>A source settled a departed transfer, per member: the landed members arrived, the retired ones were
     /// destroyed on home's definitive word, and every other member is restored to the slot it left.</summary>
     /// <param name="TransferId">The source-scoped transfer id the departure was recorded under.</param>
     /// <param name="Landed">The request-local ids of the members the destination landed.</param>
     /// <param name="Retired">The request-local ids of the unlanded members the source retired rather than restored.</param>
     /// <param name="Forwarded">The forwarding routes the settlement left for the cohort's admitted travelers.</param>
-    public sealed record Settlement(ulong TransferId, IReadOnlyList<int> Landed, IReadOnlyList<int> Retired, IReadOnlyList<WorldForwardedBodyCheckpoint> Forwarded) : WorldCrossingRecord {
+    [WireRecord, WireTag(2)]
+    public sealed partial record Settlement(
+        [WireSent] ulong TransferId,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int> Landed,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<int> Retired,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldForwardedBodyCheckpoint> Forwarded
+    ) : WorldCrossingRecord {
         /// <summary>Gets whether any member arrived.</summary>
         public bool Arrived => (Landed.Count > 0);
     }
@@ -114,45 +169,59 @@ public abstract record WorldCrossingRecord {
     /// <param name="From">The custodian the hop leaves.</param>
     /// <param name="To">The destination it lands at.</param>
     /// <param name="Members">Each granted companion with the epoch it leaves at and the epoch it lands at.</param>
-    public sealed record Hop(WorldTransferKey Key, string From, string To, IReadOnlyList<WorldCustodyHopMember> Members) : WorldCrossingRecord;
+    [WireRecord, WireTag(6)]
+    public sealed partial record Hop(
+        [WireSent] WorldTransferKey Key,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string From,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string To,
+        [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldCustodyHopMember> Members
+    ) : WorldCrossingRecord;
     /// <summary>Home settled one companion's hop from the destination's authenticated word (or its own settlement for a
     /// hop of its own). A settlement that reaches home before its hop cancels that hop when it is recorded.</summary>
     /// <param name="Key">The hop's key.</param>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="Arrived">Whether the destination landed it.</param>
-    public sealed record HopDone(WorldTransferKey Key, WorldEntityAddress Incarnation, bool Arrived) : WorldCrossingRecord;
+    [WireRecord, WireTag(7)]
+    public sealed partial record HopDone([WireSent] WorldTransferKey Key, [WireSent] WorldEntityAddress Incarnation, [WireSent] bool Arrived) : WorldCrossingRecord;
     /// <summary>Home acknowledged this custodian's settlement notice for one companion's hop.</summary>
     /// <param name="Key">The hop's key.</param>
     /// <param name="Incarnation">The companion.</param>
-    public sealed record HopAcked(WorldTransferKey Key, WorldEntityAddress Incarnation) : WorldCrossingRecord;
+    [WireRecord, WireTag(8)]
+    public sealed partial record HopAcked([WireSent] WorldTransferKey Key, [WireSent] WorldEntityAddress Incarnation) : WorldCrossingRecord;
     /// <summary>Home recalled a companion that was away: its last committed image is embodied in the held slot at
     /// <paramref name="Epoch"/>, above every epoch home issued, and every pending hop of it is superseded.</summary>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="Epoch">The recall's epoch.</param>
-    public sealed record Recall(WorldEntityAddress Incarnation, ulong Epoch) : WorldCrossingRecord;
+    [WireRecord, WireTag(9)]
+    public sealed partial record Recall([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch) : WorldCrossingRecord;
     /// <summary>Home told the player of a recall or a release, discharging that notice.</summary>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="What">What the notice told.</param>
     /// <param name="Epoch">The recall's epoch, or zero for a release.</param>
-    public sealed record Noticed(WorldEntityAddress Incarnation, WorldCustodyNotice What, ulong Epoch) : WorldCrossingRecord;
+    [WireRecord, WireTag(10)]
+    public sealed partial record Noticed([WireSent] WorldEntityAddress Incarnation, [WireSent] WorldCustodyNotice What, [WireSent] ulong Epoch) : WorldCrossingRecord;
     /// <summary>A definition install removed the placement's role: the title is released (once its pending hop, if
     /// any, resolves).</summary>
     /// <param name="Incarnation">The companion.</param>
-    public sealed record Release(WorldEntityAddress Incarnation) : WorldCrossingRecord;
+    [WireRecord, WireTag(11)]
+    public sealed partial record Release([WireSent] WorldEntityAddress Incarnation) : WorldCrossingRecord;
     /// <summary>A custodian destroyed its embodied copy on home's definitive answer.</summary>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="Cause">What home answered.</param>
-    public sealed record Retire(WorldEntityAddress Incarnation, WorldCustodyRetireCause Cause) : WorldCrossingRecord;
+    [WireRecord, WireTag(12)]
+    public sealed partial record Retire([WireSent] WorldEntityAddress Incarnation, [WireSent] WorldCustodyRetireCause Cause) : WorldCrossingRecord;
     /// <summary>A custodian found a companion separated with no way home during the player's
     /// <paramref name="Visit"/>th visit here: its grace window runs to <paramref name="DeadlineTick"/>.</summary>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="Visit">The visit the stranding belongs to.</param>
     /// <param name="DeadlineTick">The custodian tick the grace window ends at.</param>
-    public sealed record Stranded(WorldEntityAddress Incarnation, int Visit, ulong DeadlineTick) : WorldCrossingRecord;
+    [WireRecord, WireTag(13)]
+    public sealed partial record Stranded([WireSent] WorldEntityAddress Incarnation, [WireSent] int Visit, [WireSent] ulong DeadlineTick) : WorldCrossingRecord;
     /// <summary>A stranded companion's grace window passed.</summary>
     /// <param name="Incarnation">The companion.</param>
     /// <param name="Visit">The visit the stranding belongs to.</param>
-    public sealed record GraceElapsed(WorldEntityAddress Incarnation, int Visit) : WorldCrossingRecord;
+    [WireRecord, WireTag(14)]
+    public sealed partial record GraceElapsed([WireSent] WorldEntityAddress Incarnation, [WireSent] int Visit) : WorldCrossingRecord;
 }
 /// <summary>One record in an authority's crossing log, in the order the authority made it durable.</summary>
 /// <param name="Sequence">The authority's crossing sequence: dense from zero, never reused, and captured by every

@@ -1890,6 +1890,46 @@ public static partial class WorldSubmissionCodec {
             out bytes,
             out failure
         );
+    /// <summary>Writes a grant in the grant leaf's layout, as one member of a larger record: the wire form every wire
+    /// record holding a <see cref="WorldGrant"/> declares (<c>WireLeaf</c>).</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="grant">The grant.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="grant"/>'s grantee, capability or subject has no
+    /// live wire value.</exception>
+    public static void WriteGrantLeaf(WireWriter writer, WorldGrant grant) {
+        try {
+            WriteGrant(grant: grant, writer: writer);
+        } catch (LeafCodecException exception) {
+            throw new InvalidOperationException(message: $"grant failed to encode — {exception.Failure.Detail}", innerException: exception);
+        }
+    }
+    /// <summary>Reads what <see cref="WriteGrantLeaf"/> writes. A grant the leaf refuses latches the reader's refusal.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <returns>The grant, or <see langword="default"/> once a refusal has latched.</returns>
+    public static WorldGrant ReadGrantLeaf(ref WireReader reader) {
+        try {
+            return ReadGrant(reader: ref reader);
+        } catch (LeafCodecException exception) {
+            if (!reader.Failed) { reader.Fail(detail: $"grant: {exception.Failure.Detail}", refusal: WireRefusal.PayloadMalformed); }
+            return default;
+        }
+    }
+    /// <summary>Returns the bytes <see cref="WriteGrantLeaf"/> writes for a grant.</summary>
+    /// <param name="grant">The grant.</param>
+    /// <returns>The byte count.</returns>
+    public static int GrantLeafSize(WorldGrant grant) {
+        static int Optional(bool present, int bytes) => (1 + (present ? bytes : 0));
+        static int Selection(WorldChannelSelection? selection) => (1 + ((selection is { } present) ? WorldWireCodec.ChannelSelectionSize(selection: present) : 0));
+
+        return (WorldWireCodec.GranteeSize(grantee: grant.Grantee) + WorldWireCodec.CapabilitySize(capability: grant.Capability) + WorldWireCodec.SubjectSize(subject: grant.Subject) + 1 +
+            Optional(present: grant.Budget.HasValue, bytes: sizeof(ushort)) + Selection(selection: grant.Reach) + Selection(selection: grant.Consent) +
+            Optional(present: grant.Ceiling.HasValue, bytes: sizeof(long)) + Optional(present: grant.KindMask.HasValue, bytes: (2 * sizeof(ulong))) +
+            Optional(present: grant.EventBudget.HasValue, bytes: sizeof(ushort)) + Optional(present: grant.HoldCeiling.HasValue, bytes: sizeof(long)) +
+            Optional(present: grant.WriteMask.HasValue, bytes: sizeof(ulong)));
+    }
+    /// <summary>The fewest bytes <see cref="WriteGrantLeaf"/> writes: a group grantee with an empty name, the
+    /// capability, the smallest subject, the exclusive flag and the seven absent optionals.</summary>
+    public const int GrantLeafMinimumBytes = ((1 + sizeof(ushort)) + 1 + (1 + 1 + 1) + 1 + 7);
     /// <summary>Encodes the grant leaf.</summary>
     public static bool TryEncodeGrant(WorldGrant grant, out byte[] bytes, out WorldCodecFailure failure) =>
         TryWrite(
