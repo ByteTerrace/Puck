@@ -18,6 +18,8 @@ namespace Puck.Cli.Tests;
 public sealed class McpInteropTests {
     // Bounds a wait on the child process; it measures nothing.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 30);
+    // The world every law boots, repository-relative: the gallery root, never the quarantined debug world.
+    private const string GalleryRoot = "worlds/debug/gallery-root.puck";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Cli => CliPaths.Tool;
@@ -283,7 +285,7 @@ public sealed class McpInteropTests {
             )).Output
         );
     }
-    // Law: over one attachment to a real headless World booted from the debug world's .puck source, world.wait holds
+    // Law: over one attachment to a real headless World booted from the gallery root's .puck source, world.wait holds
     // its own call until its release tick and the next call runs at once, a wait the call's deadline cannot cover is
     // refused while the attachment survives, and world.reload after a source edit answers with its outcome and installs
     // the edit. The World runs from its own build output beside this suite's, on a copy of the source tree.
@@ -326,11 +328,7 @@ public sealed class McpInteropTests {
 
                 var baseline = Placements(status: before.Output);
 
-                var text = File.ReadAllText(path: source);
-                var edited = text.Replace(comparisonType: StringComparison.Ordinal, newValue: "placements {\n  placement \"mcp-reload\" {\n    prototype: \"cube-1m\"\n    position [0, 0.5, -6]\n  }\n\n", oldValue: "placements {\n");
-
-                Assert.NotEqual(actual: edited, expected: text);
-                File.WriteAllText(contents: edited, path: source);
+                AddPlacement(name: "mcp-reload", source: source);
 
                 var reload = await ExecAsync(command: "world.reload", timeoutMs: 120000);
 
@@ -358,11 +356,7 @@ public sealed class McpInteropTests {
         using var directory = new TemporaryDirectory();
         var first = StageWorld(directory: directory, name: "worlds-a");
         var second = StageWorld(directory: directory, name: "worlds-b");
-        var text = File.ReadAllText(path: second);
-        var edited = text.Replace(comparisonType: StringComparison.Ordinal, newValue: "placements {\n  placement \"mcp-second\" {\n    prototype: \"cube-1m\"\n    position [0, 0.5, -6]\n  }\n\n", oldValue: "placements {\n");
-
-        Assert.NotEqual(actual: edited, expected: text);
-        File.WriteAllText(contents: edited, path: second);
+        AddPlacement(name: "mcp-second", source: second);
         using var a = LaunchWorld(announced: out var announcedA, directory: directory, source: first, stateName: "state-a");
         using var b = LaunchWorld(announced: out var announcedB, directory: directory, source: second, stateName: "state-b");
 
@@ -470,7 +464,7 @@ public sealed class McpInteropTests {
             }
         }
     }
-    // Law: puck_world_start boots the checkout's debug world headless from the build of its current sources and answers once the World
+    // Law: puck_world_start boots the checkout's gallery root headless from the build of its current sources and answers once the World
     // accepts an attachment; host.log reads that World's stderr, its boot line saying no device is open and the line a
     // world.at pin wrote, anchored to the tick it ran at; puck_world_stop quits it and reports its exit. A World the
     // adapter did not start is listed as not started, its stop is refused and it keeps answering; a document outside
@@ -507,7 +501,7 @@ public sealed class McpInteropTests {
                 Assert.False(condition: refusal.TryGetProperty(propertyName: "processId", value: out _));
             }
 
-            var start = await CallAsync(arguments: [], tool: "puck_world_start");
+            var start = await CallAsync(arguments: new() { ["document"] = GalleryRoot }, tool: "puck_world_start");
 
             while (start.GetProperty(propertyName: "status").GetString() == "pending") {
                 start = await CallAsync("puck_world_start_wait", new() {
@@ -520,7 +514,7 @@ public sealed class McpInteropTests {
             startedProcess = start.GetProperty(propertyName: "processId").GetInt32();
             Assert.Equal(expected: startedProcess, actual: start.GetProperty(propertyName: "world").GetProperty(propertyName: "processId").GetInt32());
             Assert.Equal(
-                expected: Path.GetFullPath(path: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: "worlds/debug/debug.puck")),
+                expected: Path.GetFullPath(path: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: GalleryRoot)),
                 actual: start.GetProperty(propertyName: "world").GetProperty(propertyName: "document").GetString(),
                 ignoreCase: true
             );
@@ -581,8 +575,8 @@ public sealed class McpInteropTests {
         provider: System.Globalization.CultureInfo.InvariantCulture,
         s: System.Text.RegularExpressions.Regex.Match(input: status, pattern: @" placements (\d+) ").Groups[1].Value
     );
-    // Copies the checkout's worlds tree into the directory, so the debug package's relative imports (../standard) resolve
-    // as they do in the checkout, and returns the debug world's entry source's path.
+    // Copies the checkout's worlds tree into the directory, so the gallery root's relative imports (../standard) resolve
+    // as they do in the checkout, and returns the gallery root's source path.
     private static string StageWorld(TemporaryDirectory directory, string name) {
         var worlds = directory.PathOf(name: name);
 
@@ -591,8 +585,33 @@ public sealed class McpInteropTests {
             target: worlds
         );
 
-        return Path.Combine(path1: worlds, path2: "debug", path3: "debug.puck");
+        return Path.Combine(path1: worlds, path2: "debug", path3: "gallery-root.puck");
     }
+    // Appends one placement of its own one-metre cube to the staged source, so a World booted from it, or reloading it,
+    // counts one placement more than the source as copied.
+    private static void AddPlacement(string source, string name) => File.AppendAllText(path: source, contents: $$"""
+
+        prototypes {
+          prototype "{{name}}-cube" {
+            document {
+              name: "{{name}}-cube"
+              schema: "puck.creation.v2"
+              palette [{ color: "#808080" }]
+              shape Box "box" {
+                material: 0
+                scale [0.5, 0.5, 0.5]
+              }
+            }
+          }
+        }
+        placements {
+          placement "{{name}}" {
+            prototype: "{{name}}-cube"
+            position [0, 0.5, -6]
+          }
+        }
+
+        """);
     // Starts a headless World from its own build output beside this suite's, publishing its control endpoint in the
     // directory. The task completes when the World announces it, and faults if its standard error closes first.
     private static Process LaunchWorld(out Task announced, TemporaryDirectory directory, string source, string stateName) {

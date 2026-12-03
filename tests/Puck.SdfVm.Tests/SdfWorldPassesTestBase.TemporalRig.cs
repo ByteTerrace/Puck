@@ -179,7 +179,7 @@ public abstract partial class SdfWorldPassesTestBase {
             Produce();
             return !(Selected.MeshIrradiance.Settling || (Second?.MeshIrradiance.Settling ?? false));
         }, building: () => (Selected.MeshIrradiance.HostWorking || (Second?.MeshIrradiance.HostWorking ?? false)),
-            reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()}");
+            reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.MeshIrradiance.DescribeCache()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}");
         // Produces frames until the view has stood a converged period of frames in a row and the irradiance volume is
         // not settling, within StandFrames: waits out settling host work between frames so frame counts, never
         // thread-pool timing, decide when the view stands.
