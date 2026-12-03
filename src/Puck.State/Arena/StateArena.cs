@@ -82,6 +82,9 @@ public sealed partial class StateArena {
     private ArenaColumnBuffer<string?>? m_texts;
 
     private ArenaColumnBuffer<bool>?[] m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
+    // What each MemberKey position held when the closing scope opened, for the move that names the key that left
+    // (MembershipMove); written by SettleVersions' walk, read only for positions it just wrote.
+    private ArenaColumnBuffer<long>? m_memberKeysBefore;
 
     private long m_changeEpoch;
 
@@ -776,7 +779,9 @@ public sealed partial class StateArena {
             if (m_boardPlanes.Length != 0) { NoteBoardPlanes(row: row, column: column, index: index, before: before); }
         }
     }
-    private void MarkVersion(ArenaColumn column, int index) {
+    // previousMemberKey is what a MemberKey position held before the change (-1 for a free slot), which names the key
+    // that left; it is read for no other column.
+    private void MarkVersion(ArenaColumn column, int index, long previousMemberKey) {
         if (column == ArenaColumn.LaneRoster) {
             var lane = LaneOfRoster(rosterIndex: index);
 
@@ -802,10 +807,43 @@ public sealed partial class StateArena {
                 ArenaColumn.Behavior or ArenaColumn.Observation);
 
             if (keyed) {
-                NoteChange(row: row, key: KeyAtSlot(layout: m_layout[row], slot: index));
+                // A write to a slot no member holds once the commit lands (a removal clearing its cell) names no cell;
+                // the member that left is named by its own MemberKey move.
+                var key = KeyAtSlot(layout: m_layout[row], slot: index);
+
+                NoteChange(kind: (key.IsValid ? ArenaCellMoveKind.Cell : ArenaCellMoveKind.Slots), key: key, row: row);
+            } else if (column == ArenaColumn.MemberKey) {
+                // The slot's key before and after: the one that left, the one that joined, or both when a freed slot
+                // was taken again in the same commit. The row takes its one disclosure mark either way; the second key
+                // reaches the move readers on a move of its own.
+                var left = ((previousMemberKey >= 0L) ? m_keys.KeyAt(ordinal: ((int)previousMemberKey)) : default);
+                var joined = ((m_memberKeys[index] >= 0) ? m_keys.KeyAt(ordinal: m_memberKeys[index]) : default);
+
+                MarkDisclosureRow(kind: ArenaCellMoveKind.Member, member: (left.IsValid ? left : joined), row: row);
+                if (left.IsValid && joined.IsValid) { NoteChange(kind: ArenaCellMoveKind.Member, key: joined, row: row); }
             } else {
-                MarkDisclosureRow(row: row);
+                var (kind, member) = MembershipMove(column: column, index: index, row: row);
+
+                MarkDisclosureRow(kind: kind, member: member, row: row);
             }
+        }
+    }
+    // What a change beyond a held cell's value and its slot's key tells a move reader. Every way a key joins or leaves
+    // a member row writes its slot's MemberKey (an insert stores the key, a removal and a row clear write -1, a pool
+    // claim or release writes it too), and a value appearing or going away on a held member writes its Presence; so
+    // with the MemberKey moves, the keys named here cover every member whose number the commit gave or took, and the
+    // links, ends and count that move with them, or with a reorder, change no key's number.
+    private (ArenaCellMoveKind Kind, CellKey Member) MembershipMove(ArenaColumn column, int index, int row) {
+        switch (column) {
+            case ArenaColumn.Presence:
+                // A slot no member holds now held none before either, or its MemberKey move names the key that left.
+                return ((KeyAtSlot(layout: m_layout[row], slot: index) is { IsValid: true } held)
+                    ? (ArenaCellMoveKind.Member, held)
+                    : (ArenaCellMoveKind.Slots, default));
+            case ArenaColumn.NextSlot or ArenaColumn.PreviousSlot or ArenaColumn.HeadSlot or ArenaColumn.TailSlot or ArenaColumn.MemberCount:
+                return (ArenaCellMoveKind.Slots, default);
+            default:
+                return (ArenaCellMoveKind.Row, default);
         }
     }
     private void MarkRowVersion(int rowOrdinal, bool changesRecorded = false) {
@@ -819,8 +857,8 @@ public sealed partial class StateArena {
     // The one door for a commit that changes a row beyond a held cell's value, clock, behaviour or observation stamp:
     // the window's carrier names the whole row, the disclosure index is owed a rebuild, and the row's structure
     // version takes a value no row has held.
-    private void MarkDisclosureRow(int row) {
-        NoteChange(row: row);
+    private void MarkDisclosureRow(int row, ArenaCellMoveKind kind = ArenaCellMoveKind.Row, CellKey member = default) {
+        NoteChange(kind: kind, key: member, row: row);
         DisclosureRevision++;
         if (row >= m_rowStructures.Length) { Array.Resize(array: ref m_rowStructures, newSize: Math.Max(val1: (row + 1), val2: m_layout.RowCount)); }
         m_rowStructures[row] = ++m_structureClock;
@@ -884,6 +922,10 @@ public sealed partial class StateArena {
             }
 
             differs[slot] = Differs(entry: entry);
+            if (entry.Column == ArenaColumn.MemberKey) {
+                // The last entry seen is the scope's first write, whose recorded key the slot held when it opened.
+                (m_memberKeysBefore ??= new ArenaColumnBuffer<long>(column: ArenaColumn.MemberKey, layout: m_layout))[slot] = entry.Number;
+            }
         }
 
         // Every row that took a change to anything but a number cell is marked before any version moves, so the
@@ -901,9 +943,12 @@ public sealed partial class StateArena {
         try {
             for (var index = 0; (index < m_touchedCount); index++) {
                 if (m_changeDiffers[m_touchedColumn[index]]![m_touchedIndex[index]]) {
+                    var column = ((ArenaColumn)m_touchedColumn[index]);
+
                     MarkVersion(
-                        column: ((ArenaColumn)m_touchedColumn[index]),
-                        index: m_touchedIndex[index]
+                        column: column,
+                        index: m_touchedIndex[index],
+                        previousMemberKey: ((column == ArenaColumn.MemberKey) ? m_memberKeysBefore![m_touchedIndex[index]] : -1L)
                     );
                 }
             }

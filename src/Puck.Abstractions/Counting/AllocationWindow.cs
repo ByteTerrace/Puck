@@ -23,8 +23,7 @@ namespace Puck.Abstractions.Counting;
 /// </para>
 /// <para>
 /// A non-zero verdict is diagnosed before it is reported: the body runs again while the process's one listener on the
-/// runtime's events (<see cref="CollectorWatch"/>) hands over the runtime's <c>AllocationSampled</c> events (event 303 of
-/// <c>Microsoft-Windows-DotNETRuntime</c>, keyword <c>AllocationSamplingKeyword</c> = <c>0x80000000000</c>), and the thrown
+/// runtime's events (<see cref="CollectorWatch"/>) hands over the runtime's <c>AllocationSampled</c> events (<see cref="RuntimeAllocationSampling"/>), and the thrown
 /// <see cref="AllocationWindowException"/> names the types sampled on this thread. The runtime samples about one
 /// allocation per 100 KB allocated, so the diagnosis repeats the body until it has allocated several sampling
 /// intervals' worth, within a bounded number of runs. The event reaches an in-process listener on the runtime's
@@ -35,7 +34,7 @@ public static class AllocationWindow {
     /// <summary>The most windows one measurement opens.</summary>
     public const int MaximumWindows = 16;
 
-    // How many of the runtime's sampling distances (RuntimeEvents.SamplingDistanceBytes) a diagnosis allocates before it
+    // How many of the runtime's sampling distances (RuntimeAllocationSampling.DistanceBytes) a diagnosis allocates before it
     // stops.
     private const long DiagnosisIntervals = 16L;
     private const int MaximumDiagnosisRuns = (1 << 16);
@@ -123,7 +122,7 @@ public static class AllocationWindow {
         var runs = ((int)Math.Clamp(
             max: MaximumDiagnosisRuns,
             min: 1L,
-            value: (RuntimeEvents.SamplingDistanceBytes * DiagnosisIntervals).CeilingDivide(divisor: least)
+            value: (RuntimeAllocationSampling.DistanceBytes * DiagnosisIntervals).CeilingDivide(divisor: least)
         ));
 
         for (var run = 0; (run < runs); run++) {

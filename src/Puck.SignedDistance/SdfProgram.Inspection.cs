@@ -32,17 +32,40 @@ public sealed partial class SdfProgram {
     /// <summary>Gets the number of directory segments that carry a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>).</summary>
     public int RigidSegmentCount {
         get {
-            var segments = SegmentDirectoryWord();
             var count = 0;
 
             for (var segment = 0; (segment < SkipSegmentCount); segment++) {
-                if ((PackedWords[((segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector)] & SegmentRigidPlanFlag) != 0u) {
+                if (SegmentIsRigid(segment: segment)) {
                     count++;
                 }
             }
 
             return count;
         }
+    }
+
+    /// <summary>Reads whether one segment-directory entry carries a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>),
+    /// which <c>mapCore</c> runs in place of its generic loop.</summary>
+    /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
+    /// <returns><see langword="true"/> when the entry is planned.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>
+    public bool SegmentIsRigid(int segment) => ((SegmentMetadata(segment: segment).Mode & SegmentRigidPlanFlag) != 0u);
+    /// <summary>Reads the instruction range one segment-directory entry walks.</summary>
+    /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
+    /// <returns>The entry's first instruction and the instruction after its last.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>
+    public (int First, int End) SegmentInstructions(int segment) {
+        var metadata = SegmentMetadata(segment: segment);
+
+        return (metadata.First, metadata.End);
+    }
+    // The second vector of a directory entry: (mode with its plan flag, slot, first instruction, end instruction).
+    private (uint Mode, int First, int End) SegmentMetadata(int segment) {
+        ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: SkipSegmentCount);
+        var word = ((SegmentDirectoryWord() + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
+
+        return (PackedWords[word], ((int)PackedWords[(word + 2)]), ((int)PackedWords[(word + 3)]));
     }
 
     /// <summary>Reads the packed skip sphere of one instruction. Only a <see cref="SdfOp.ShapeBlend"/> can carry one.</summary>

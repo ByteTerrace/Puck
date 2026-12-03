@@ -534,7 +534,7 @@ admitted **[opened]** (`WorldPeerHost.EvictInvalidCredentialsAsync`,
 ### The contact field and the settlement
 
 `WorldCrossAuthoritySettlement.LocalResponds` picks one responder per
-authority pair and interaction by an FNV-1a hash of the two authority
+authority pair and interaction by a `ProbeHash` of the two authority
 identities **[opened]** (`WorldCrossAuthoritySettlement`):
 
 ```csharp

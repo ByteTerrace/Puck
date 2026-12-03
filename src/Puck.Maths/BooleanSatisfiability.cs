@@ -243,6 +243,18 @@ public sealed class BooleanSatisfiability {
     }
 
     // The Luby restart sequence 1, 1, 2, 1, 1, 2, 4, …, one-based.
+    // The order learnt clauses are reduced in, by arena reference: glue ascending, then length, then the newer first.
+    private readonly record struct LearntOrder(int[] Arena) : IComparer<int> {
+        public int Compare(int left, int right) {
+            var order = Arena[(left + 1)].CompareTo(value: Arena[(right + 1)]);
+
+            if (order == 0) {
+                order = Arena[left].CompareTo(value: Arena[right]);
+            }
+
+            return ((order != 0) ? order : right.CompareTo(value: left));
+        }
+    }
     private static long Luby(int index) {
         var size = 1L;
         var sequence = 0;
@@ -629,15 +641,7 @@ public sealed class BooleanSatisfiability {
             }
         }
 
-        learnts.Sort(comparison: (left, right) => {
-            var order = m_arena[(left + 1)].CompareTo(value: m_arena[(right + 1)]);
-
-            if (order == 0) {
-                order = m_arena[left].CompareTo(value: m_arena[right]);
-            }
-
-            return ((order != 0) ? order : right.CompareTo(value: left));
-        });
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: learnts).Sort(comparer: new LearntOrder(Arena: m_arena));
 
         // A dropped clause is marked by a negative glue, read once by the compaction below.
         for (var rank = (learnts.Count / 2); (rank < learnts.Count); rank++) {

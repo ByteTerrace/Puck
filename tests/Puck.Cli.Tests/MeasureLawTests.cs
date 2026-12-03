@@ -4,6 +4,30 @@ using Xunit;
 namespace Puck.Cli.Tests;
 
 public sealed class MeasureLawTests {
+    // A sample taken on a quiet machine with nothing to settle, as the runner stamps it.
+    private static readonly Puck.Hosting.ForeignLoad Quiet = new(WallSeconds: 10, Processors: 16, OthersCpuSeconds: 0.5, OthersShare: 0.003, OthersCores: 0.05);
+
+    private static MeasurementSample Stamped(MeasurementSample sample, Puck.Hosting.ForeignLoad? load = null) => sample with {
+        Provenance = Puck.Hosting.ReadingProvenance.Of(load: (load ?? Quiet), settled: Puck.Hosting.SettledEnds.NotApplicable).ToJson(),
+    };
+
+    [Fact]
+    public async Task APairWithALoadedSideIsExcludedAndALonePairIsNoAnswer() {
+        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-partial-");
+        var request = new MeasurementRequest("a", "loaded", temporary.RootPath, DateTimeOffset.UnixEpoch, new("a", "tree-a", null), new("b", "tree-b", null), ["bench", "world"], ["/metric"], "zero", null);
+        var path = temporary.PathOf("a/request.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var loaded = Quiet with { OthersCpuSeconds = 40, OthersShare = 0.25, OthersCores = 4 };
+        using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
+        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(path, request)], MeasureCommand.MinimumPairs, (item, side, round, directory, token) =>
+            Task.FromResult(Stamped(new MeasurementSample(side, round, new Dictionary<string, double> { ["/metric"] = 1 }, "fixture"), ((round == 0) && (side == "after")) ? loaded : null)),
+            CancellationToken.None, deadline));
+        Assert.Equal(CliExit.Refused, exit);
+        Assert.Contains("pair #1: PARTIAL", output);
+        Assert.Contains("only 1 of 2 pairs were usable", error);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => MeasureCommand.DrainAsync([], 1, (_, _, _, _, _) => throw new InvalidOperationException(), CancellationToken.None, deadline));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -29,17 +53,17 @@ public sealed class MeasureLawTests {
             yield return (b, second);
         }
         using (var quiet = await CliLease.AcquireQuietAsync(temporary.PathOf("leases"), "deadline", TimeSpan.Zero, clock, temporary.RootPath, TestContext.Current.CancellationToken)) {
-            var exit = await MeasureCommand.DrainAsync(Pending(), 1, async (item, side, round, directory, token) => {
+            var exit = await MeasureCommand.DrainAsync(Pending(), MeasureCommand.MinimumPairs, async (item, side, round, directory, token) => {
                 calls.Add(item.Id);
                 if (interruptSample) {
                     clock.Advance(budget);
                     await Task.Delay(Timeout.Infinite, token);
                 }
-                return new MeasurementSample(side, round, new Dictionary<string, double> { ["/metric"] = 1 }, "fixture");
+                return Stamped(new MeasurementSample(side, round, new Dictionary<string, double> { ["/metric"] = 1 }, "fixture"));
             }, TestContext.Current.CancellationToken, deadline);
             Assert.Equal(CliExit.Success, exit);
         }
-        Assert.Equal(interruptSample ? new[] { "a" } : new[] { "a", "a" }, calls);
+        Assert.Equal(interruptSample ? new[] { "a" } : new[] { "a", "a", "a", "a" }, calls);
         Assert.Equal(untouched, File.ReadAllText(b));
         Assert.False(Directory.Exists(temporary.PathOf("b/answers")));
         using var request = JsonDocument.Parse(File.ReadAllText(a));
@@ -119,7 +143,7 @@ public sealed class MeasureLawTests {
         using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, clock, TestContext.Current.CancellationToken);
         var (exit, output, _) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(path, request)], 2, (item, side, round, directory, token) => {
             clock.Advance(TimeSpan.FromSeconds(side == "before" ? 10 : 20));
-            return Task.FromResult(new MeasurementSample(side, round, new Dictionary<string, double> { ["/metric"] = 1 }, "fixture"));
+            return Task.FromResult(Stamped(new MeasurementSample(side, round, new Dictionary<string, double> { ["/metric"] = 1 }, "fixture")));
         }, CancellationToken.None, deadline, clock));
         Assert.Equal(CliExit.Success, exit);
         Assert.Contains("pair #1/2: wall 30.0 s (before 10.0 s, after 20.0 s); 1 pair(s) left", output);
@@ -160,7 +184,7 @@ public sealed class MeasureLawTests {
 
     [Fact]
     public void ABenchReportsMetricIsReadThroughOnePointer() {
-        var report = Puck.Cli.Bench.BenchReport.Start(build: new Puck.Cli.Bench.BenchBuild(Path: "Puck.World.dll", Sha256: "00", Version: "1.0.0+abc"), repeats: 5, settings: new Dictionary<string, string>(), verb: "bench world") with {
+        var report = Puck.Cli.Bench.BenchReport.Start(build: new Puck.Cli.Bench.BenchBuild(Path: "Puck.World.dll", Identity: "00", Version: "1.0.0+abc"), repeats: 5, settings: new Dictionary<string, string>(), verb: "bench world") with {
             Complete = true,
             Metrics = new Dictionary<string, Puck.Cli.Bench.BenchMetric> { ["idle-tick"] = Puck.Cli.Bench.BenchMetric.Of(samples: [5, 1, 4, 2, 3], unit: "ms") },
         };
@@ -217,7 +241,7 @@ public sealed class MeasureLawTests {
         var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(a, first), (b, second)], 2,
             (item, side, round, directory, token) => {
                 using var json = JsonDocument.Parse("""{"schema":"puck.bench.v1","metrics":{"idle-tick":{"median":2}}}""");
-                return Task.FromResult(new MeasurementSample(side, round, item.Metrics.ToDictionary(p => p, p => MeasureCommand.ReadMetric(json.RootElement, p)), "fixture"));
+                return Task.FromResult(Stamped(new MeasurementSample(side, round, item.Metrics.ToDictionary(p => p, p => MeasureCommand.ReadMetric(json.RootElement, p)), "fixture")));
             }, CancellationToken.None, deadline));
         Assert.Equal(CliExit.Refused, exit);
         Assert.Contains("stale control", error);

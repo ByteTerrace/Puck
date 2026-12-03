@@ -22,9 +22,14 @@ public static class HostCommand {
         // One reading judges its own CPU figure; a watch judges the mean over the last --window readings.
         var monitor = new HostLoadMonitor(cpuSamples: (watch ? window : 1), thresholds: thresholds);
 
+        _ = Puck.Hosting.ReadingHistory.Start();
+
         do {
+            var opened = System.Diagnostics.Stopwatch.GetTimestamp();
             var sample = probe.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1));
             var lines = monitor.Observe(sample: sample);
+            // What other processes used over the reading's own second, so a reading taken beside other work says so.
+            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable);
             var demands = Profiles.Concat(HostStartTracker.Session.MeasuredProfiles()).Distinct().Select(profile => HostStartTracker.Session.Judge(
                 sample, profile, thresholds, TimeProvider.System, reserve: false)).ToArray();
 
@@ -39,6 +44,7 @@ public static class HostCommand {
                     foreach (var start in sample.Starts ?? []) {
                         Console.Out.WriteLine(FormattableString.Invariant($"start {start.Profile.Name} {start.Id}: private={start.PrivateGb:0.0}GB privateResident={Measured(start.PrivateResidentGb)} workingSet={Measured(start.WorkingSetGb)} judged={start.ResidentGb:0.0}GB ready={start.Ready}{start.IdleNote}"));
                     }
+                    Console.Out.WriteLine(value: $"provenance: {provenance}");
                 }
             } else if (lines.Count > 0) {
                 records.Write(record: new System.Text.Json.Nodes.JsonObject {
@@ -82,6 +88,7 @@ public static class HostCommand {
                     ["deviceUsedGb"] = Finite(sample.DeviceUsedGb),
                     ["heavyTestHolder"] = sample.HeavyTestHolder,
                     ["admission"] = monitor.Admission,
+                    ["provenance"] = provenance.ToJson(),
                 });
             }
 
@@ -167,7 +174,9 @@ public static class HostCommand {
               -nodeReuse:false.
 
               The readings are cheap operating-system queries: the verb starts no process and is never
-              itself heavy or GPU work. Without --watch it takes one reading over one second and exits.
+              itself heavy or GPU work. Without --watch it takes one reading over one second and exits. Each printed
+              reading ends with its provenance line: the CLI's build, the checkout, the machine and the CPU other
+              processes used over the reading (foreign=), marked PARTIAL past Puck.Hosting.ForeignLoad's limit.
 
               Thresholds must be finite and nonnegative; --capacity-cpu and --commit-reserve must be at most 100.
               Exit codes: 0 done; 2 refused (invalid thresholds or an interval or window below 1); 130 cancelled.
@@ -312,7 +321,10 @@ public static class HostCommand {
         static string Mib(long bytes) => FormattableString.Invariant($"{bytes / 1048576.0:0.0}MiB");
         var pauses = report.Collections.Where(static collection => collection.PauseMs > 0).ToArray();
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host allocations: trace={Quote(path)} thread={request.ThreadText} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[host allocations: trace={Quote(path)} thread={request.ThreadText} sampler={report.Sampler.ToString().ToLowerInvariant()} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
+        if (report.Sampler == AllocationSampler.None) {
+            Console.Out.WriteLine(value: "unreadable: the trace holds neither GCAllocationTick nor AllocationSampled events, so it cannot see allocation; its zero bytes are no reading.");
+        }
         foreach (var each in report.Threads.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"thread {each.Id} {Mib(each.Bytes)} root={Quote(each.Root)}")); }
         foreach (var collection in report.Collections.Where(static c => (c.Generation > 1) || (c.PauseMs >= 50))) {
             Console.Out.WriteLine(value: FormattableString.Invariant($"collection #{collection.Index} gen{collection.Generation} {collection.Type} reason={collection.Reason} at-ms={collection.AtMs:0} pause-ms={collection.PauseMs:0.0}"));
@@ -323,7 +335,7 @@ public static class HostCommand {
         }
         foreach (var (pathText, bytes) in report.Paths.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"path {Mib(bytes)} {pathText}")); }
         foreach (var (frame, bytes) in report.Frames.Take(count: (top * 2))) { Console.Out.WriteLine(value: FormattableString.Invariant($"beneath {Mib(bytes)} {Quote(frame)}")); }
-        Console.Out.WriteLine(value: "The runtime raises a tick each time a thread's allocations cross about 100 KB; a site is the innermost engine frame of the tick's stack, and beneath counts each engine frame once a stack.]");
+        Console.Out.WriteLine(value: "The runtime samples about one allocation per 100 KB a thread allocates (GCAllocationTick, or AllocationSampled while a session in the process enables its sampling keyword); a site is the innermost engine frame of the sample's stack, and beneath counts each engine frame once a stack.]");
 
         return CliExit.Success;
     }
@@ -351,8 +363,9 @@ public static class HostCommand {
             the heap and the allocating stack; the report sums them by thread (each named by its outermost engine
             frame), by type, by call site (the innermost engine frame, so a collection's growth is charged to the
             code that added to it) and beneath each engine frame, and lists every gen2 collection and every pause of
-            50 ms or more with its reason. --focus keeps the ticks beneath a named frame and lists the paths of
-            callers above it. Ticks sample: a site under about 100 KB in the window may not appear. The target pays
+            50 ms or more with its reason, and the allocating stacks (each tick's engine frames from its site
+            outward, a few deep). --focus keeps the ticks beneath a named frame and lists the paths of callers
+            from it outward instead. Ticks sample: a site under about 100 KB in the window may not appear. The target pays
             only the sampling, so a recording can run during a route, but its numbers are counts, not timings.
 
             Exit codes: 0 done; 2 refused (no diagnostics port, or the trace could not be read).

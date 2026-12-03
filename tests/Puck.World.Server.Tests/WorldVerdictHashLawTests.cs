@@ -8,7 +8,7 @@ namespace Puck.World.Server.Tests;
 /// declaration.</summary>
 public sealed class WorldVerdictHashLawTests {
     private static ulong Hash(WorldStateSection section) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         WorldStateHashComposition.AppendDeclaration(
             hash: ref hash,

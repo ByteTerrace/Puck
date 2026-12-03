@@ -1,6 +1,14 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Puck.Cli.Evals;
+
+/// <summary>One grader file read from a case's <c>graders/</c> directory.</summary>
+/// <param name="Path">The grader file's full path.</param>
+/// <param name="Type">The grader type (<c>llm</c>, <c>baseline</c>, <c>regex</c>, <c>tool_used</c>, etc.).</param>
+/// <param name="Tool">The tool a <c>tool_used</c> grader counts, or <see langword="null"/>.</param>
+/// <param name="Arm">The grader's <c>arm</c> key (<c>with-only</c> or <c>both</c>), or <see langword="null"/> when unset.</param>
+public sealed record CaseGraderFile(string Path, string Type, string? Tool, string? Arm);
 
 /// <summary>Reads the two files that define a <c>claude plugin eval</c> case: <c>prompt.md</c> (YAML frontmatter, then
 /// the prompt) and <c>case.yaml</c>. It reads only the few keys Puck's tooling needs; the runner's own loader stays the
@@ -10,6 +18,10 @@ public static partial class CaseFiles {
     public const string Prompt = "prompt.md";
     /// <summary>The case file's name.</summary>
     public const string Case = "case.yaml";
+    /// <summary>The graders subdirectory's name.</summary>
+    public const string GradersDirectory = "graders";
+    /// <summary>The runner's default runs per case per arm when a case sets no <c>runs</c> key.</summary>
+    public const int DefaultRuns = 3;
 
     [GeneratedRegex(pattern: @"^tags:\s*\[(?<items>[^\]]*)\]\s*$")]
     private static partial Regex InlineTags();
@@ -19,6 +31,8 @@ public static partial class CaseFiles {
     private static partial Regex BlockItem();
     [GeneratedRegex(pattern: @"^\s+history_file:\s*[""']?(?<path>[^""'#]+?)[""']?\s*(#.*)?$")]
     private static partial Regex HistoryKey();
+    [GeneratedRegex(pattern: @"\bno\b[^.\n]*\bcheckout\b[^.\n]*\b(?:reachable|mounted)\b", options: RegexOptions.IgnoreCase)]
+    private static partial Regex NoCheckoutNotice();
 
     /// <summary>Indicates whether <paramref name="directory"/> is a case: it holds a <c>prompt.md</c> or a
     /// <c>case.yaml</c>.</summary>
@@ -88,6 +102,22 @@ public static partial class CaseFiles {
         }
         return null;
     }
+    private static string? ReadScalar(IReadOnlyList<string> lines, string key) {
+        var prefix = $"{key}:";
+
+        foreach (var line in lines) {
+            if (!line.StartsWith(value: prefix, comparisonType: StringComparison.Ordinal)) { continue; }
+            var value = line[prefix.Length..].Trim();
+
+            if (value.Length >= 2) {
+                var first = value[0];
+
+                if (((first == '"') || (first == '\'')) && (value[^1] == first)) { value = value[1..^1]; }
+            }
+            return ((value.Length == 0) ? null : value);
+        }
+        return null;
+    }
     /// <summary>Reads whether a case's <c>prompt.md</c> frontmatter sets <paramref name="key"/>.</summary>
     /// <param name="caseDirectory">The case directory.</param>
     /// <param name="key">The top-level frontmatter key.</param>
@@ -100,6 +130,66 @@ public static partial class CaseFiles {
         var end = FrontmatterEnd(lines: lines);
 
         return ((end > 0) && lines[1..end].Any(predicate: line => line.StartsWith(value: $"{key}:", comparisonType: StringComparison.Ordinal)));
+    }
+    /// <summary>Reads how many runs per arm a case configures in <c>prompt.md</c> frontmatter or <c>case.yaml</c>,
+    /// falling back to <see cref="DefaultRuns"/>.</summary>
+    /// <param name="caseDirectory">The case directory.</param>
+    /// <returns>The positive run count.</returns>
+    public static int Runs(string caseDirectory) {
+        var prompt = Path.Combine(path1: caseDirectory, path2: Prompt);
+
+        if (File.Exists(path: prompt)) {
+            var lines = File.ReadAllLines(path: prompt);
+            var end = FrontmatterEnd(lines: lines);
+
+            if ((end > 0) && int.TryParse(s: ReadScalar(key: "runs", lines: lines[1..end]), style: NumberStyles.Integer, provider: CultureInfo.InvariantCulture, result: out var promptRuns) && (promptRuns > 0)) {
+                return promptRuns;
+            }
+        }
+        var file = Path.Combine(path1: caseDirectory, path2: Case);
+
+        if (File.Exists(path: file) && int.TryParse(s: ReadScalar(key: "runs", lines: File.ReadAllLines(path: file)), style: NumberStyles.Integer, provider: CultureInfo.InvariantCulture, result: out var caseRuns) && (caseRuns > 0)) {
+            return caseRuns;
+        }
+        return DefaultRuns;
+    }
+    /// <summary>Indicates whether a case's <c>prompt.md</c> body tells the agent that no checkout is reachable from
+    /// the session.</summary>
+    /// <param name="caseDirectory">The case directory.</param>
+    /// <returns><see langword="true"/> when the prompt body contains the notice.</returns>
+    public static bool HasNoCheckoutNotice(string caseDirectory) {
+        var prompt = Path.Combine(path1: caseDirectory, path2: Prompt);
+
+        if (!File.Exists(path: prompt)) { return false; }
+        var lines = File.ReadAllLines(path: prompt);
+        var end = FrontmatterEnd(lines: lines);
+        var body = string.Join(separator: '\n', value: lines[((end < 0) ? 0 : (end + 1))..]);
+
+        return NoCheckoutNotice().IsMatch(input: body);
+    }
+    /// <summary>Lists the grader files under a case's <c>graders/</c> directory with the frontmatter keys Puck's
+    /// tooling reads.</summary>
+    /// <param name="caseDirectory">The case directory.</param>
+    /// <returns>The grader files, in ordinal path order.</returns>
+    public static IReadOnlyList<CaseGraderFile> EnumerateGraders(string caseDirectory) {
+        var directory = Path.Combine(path1: caseDirectory, path2: GradersDirectory);
+
+        if (!Directory.Exists(path: directory)) { return []; }
+        var graders = new List<CaseGraderFile>();
+
+        foreach (var file in Directory.EnumerateFiles(path: directory, searchPattern: "*.md").Order(comparer: StringComparer.Ordinal)) {
+            var lines = File.ReadAllLines(path: file);
+            var end = FrontmatterEnd(lines: lines);
+            var frontmatter = ((end > 0) ? lines[1..end] : Array.Empty<string>());
+
+            graders.Add(item: new CaseGraderFile(
+                Arm: ReadScalar(key: "arm", lines: frontmatter),
+                Path: file,
+                Tool: ReadScalar(key: "tool", lines: frontmatter),
+                Type: (ReadScalar(key: "type", lines: frontmatter) ?? string.Empty)
+            ));
+        }
+        return graders;
     }
     /// <summary>Reads the transcript a case resumes: the <c>history_file</c> its <c>case.yaml</c> names under
     /// <c>context</c>, resolved against the case directory.</summary>

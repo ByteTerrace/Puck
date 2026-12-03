@@ -477,9 +477,91 @@ it. A rule schedule captures and compares a whole schedule's rows in one call
 the next rebuilds every tick keeps its readers' verdicts.
 Nothing hashes, exports or checkpoints it.
 
+### Keep an aggregate over a row by its changes
+
+An answer folded over every number of a row (a product, a sum, a distribution)
+is kept by `ArenaRowMirror`, which hands a fold (`IArenaRowFold`) only the
+numbers that left or joined the row since the last read. `ArenaRowAggregate`
+wraps a mirror and a fold for readers on several threads. The `bagOdds` and
+`fingerprint` operands are built on it, and so is every row fold (`sum`,
+`count`, `all`, `any`, `argmin`, `argmax`) whose body reads only its member
+(`FoldAggregate`, below).
+
+The mirror keeps the number it last handed the fold under each key. At each
+sync it compares that copy with the row at three sets of keys:
+
+- the cells the committed change door reported since its last read
+  (`TryReadCellMoves`, after `WatchCellMoves`), and the members it reported
+  joining or leaving;
+- the keys the open scopes touch now (`TryCollectOpenKeys` with `ignoreOrder`);
+- the keys they touched at the last sync, which a rewind may since have taken
+  back with nothing reported.
+
+The door takes a change beyond a held cell's value as the whole row, and says
+why (`ArenaCellMoveKind`). A member that joined or left is named (`Member`):
+every way a key joins or leaves a member row writes its slot's `MemberKey`, and
+a value appearing on or leaving a held member writes its `Presence`. A move of
+the members' links, ends or count, or of a slot no member holds once the
+commit lands, is `Slots`, and changes no member's number by itself, so the
+mirror passes over it. A rule's due list and the publication carrier take every
+such move as the whole row: the carrier marks the row whole for every kind but
+`Cell`, and the due list asks only `ArenaCellMove.NamesCell`.
+
+When the keys can't be named, the mirror walks the row once and still hands
+the fold only the differences. That happens when a change reaches the row that
+no narrower kind describes (a restore, a cursor), the feed overflowed, or an
+open scope changed the row in a way no key describes. It also walks when the
+distinct keys named outnumber the row's cells, since the walk is then the
+cheaper way. A new arena, a row with a value-over-time trait, a change set
+larger than the row, or a fold that refuses a change rebuilds the fold from the
+row. The mirror reads a named key as the walk would (`TryReadHeldNumber`), so a
+member whose value is absent is held in both, as its stored zero.
+
+Three properties make the kept answer equal to a full recompute:
+
+- **One door.** Every committed change to a held cell passes `MarkVersion` or
+  `MarkOutOfScope`, and both report it to the feed. Every uncommitted change is
+  in the journal. A change the mirror can't see would have to bypass both,
+  which would also hide it from publication and the rule schedule.
+- **An inductive copy.** After each sync the copy equals the row by key, and it
+  differs from the row's committed numbers only at the keys it keeps pending,
+  so the next sync's key set covers every key whose number can differ.
+- **Exact folds.** A fold's change is the exact inverse of its add: the bag
+  distribution divides by `(1 + y x^v)` in wrapping integer words, where
+  division undoes multiplication exactly (`BagDrawAccumulator`), and the
+  fingerprint multiplies by the field inverse. So a fold reached by changes
+  equals the fold rebuilt from the same multiset, and determinism holds
+  because both depend only on the multiset.
+
+A row fold is kept this way only when its body reads nothing but its member
+(`ProgramNode.ReadsOnlyMember`, set by the closure builder from each node's
+kind and its operands; a read, a call argument, a call or a nested fold clears
+it). The body is then a function of the member, scored once as each number
+joins or leaves. The ordered walk stays the definition: the kept answer is
+given only where it can't depend on the order, and the walk answers the rest.
+
+- A sum refuses where some prefix of the walk leaves the carrier. Every
+  prefix lies between the sum of the negative terms and the sum of the positive
+  terms, kept exactly in 128 bits. While both fit the carrier no prefix can
+  refuse; when the whole sum doesn't fit, the last prefix refuses. Between the
+  two, the walk decides.
+- `argmin` and `argmax` keep each (score, member) pair sorted. A tie for the
+  winning score between different members is the walk's, which keeps the
+  first member it reaches.
+- A body that faults anywhere, and an absent body that some earlier member
+  could beat to the stop (a zero for `all`, a nonzero for `any`, an overflow
+  for `sum`), are the walk's too. `count` with an absent member is absent.
+
+`IncrementalAggregateLawTests` compares both operands, a counting fold and nine
+row folds with a recompute after every edit of a seeded sequence of writes,
+mints, removals, reorders, positional inserts and nested scopes. The folds'
+oracle is the ordered walk, written out in the test. It also checks a slot
+freed and taken again by an equal value in one commit, where only the slot's
+key moved.
+
 ## State hashing
 
-`ComputeHash` folds the whole arena into one 64-bit FNV-1a value. It's how two
+`ComputeHash` folds the whole arena into one 64-bit `ProbeHash` value. It's how two
 hosts, or a replay and its recording, prove they hold the same state.
 
 The value is a combination of digests: each row folds into its own digest

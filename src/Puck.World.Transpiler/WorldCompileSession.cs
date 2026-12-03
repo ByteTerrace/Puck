@@ -61,7 +61,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
 
     private const string EntryExtension = ".compiled";
 
-    private static readonly byte[] Magic = "PUCKWCC1"u8.ToArray();
+    private static readonly byte[] Magic = "PUCKWCC2"u8.ToArray();
 
     // What every view of one session shares; a view rooted at an already compiled source (WithRoot) shares it whole.
     private sealed class State(string? directory, PuckSourceTable sources) {

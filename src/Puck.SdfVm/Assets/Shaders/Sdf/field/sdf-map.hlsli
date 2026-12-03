@@ -3,13 +3,73 @@
 #define FIELD_SDF_MAP_HLSLI
 // Only the mesh bake sets this, sampling one instance group's field without the segments no instance owns.
 static bool sdfMapOmitWorldSegments = false;
+// SDF_OP_WALLPAPER_FOLD's point map, which the generic walk and a rigid leaf's fold run share. Header lanes: y = the
+// wallpaper group, z = the fold plane (0 = XZ, 1 = XY, 2 = YZ), w = the parity-material stride. The fold is an isometry,
+// so no distance factor changes. The stride recolors the shapes the fold repeats: the cell key strides their declared
+// material, so each lattice cell selects its own row of the palette; distances never depend on it.
+float3 sdfWallpaperFoldOp(float3 p, uint4 instructionHeader, float4 data0, float4 data1, bool trackMaterial, inout int parityMaterialDelta) {
+    uint group = SDF_INSTRUCTION_SHAPE(instructionHeader);
+    uint plane = SDF_INSTRUCTION_BLEND(instructionHeader);
+    uint axisA = ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
+    uint axisB = ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
+    float2 cellIndex;
+    float2 cellPoint = float2(puckComponent(p, axisA), puckComponent(p, axisB));
+    float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellIndex);
+
+    puckSetComponent(p, axisA, folded.x);
+    puckSetComponent(p, axisB, folded.y);
+
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        parityMaterialDelta = (sdfWallpaperCellKey(group, cellIndex) * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
+    }
+
+    return p;
+}
+// SDF_OP_REPEAT_POLAR's point map, which the generic walk and a rigid leaf's fold run share. The header's shape lane is
+// the axis, its blend lane the mirror; data0 = (sector angle, 1/angle, count, 1/count). The point turns by -sector
+// sectors in the plane perpendicular to the axis, and a mirrored sector reflects across its bisector. sector and
+// signedAngle (the in-sector angle before the mirror) are what the gradient walk's Jacobian reads. The per-sector
+// material variant wraps the raw sector into [0, count) and strides the palette, the channel the wallpaper fold and
+// cell jitter recolor through.
+float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta, out float sector, out float signedAngle) {
+    uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
+    float2 pv;
+    if (polarAxis == SDF_AXIS_X) { pv = p.yz; }
+    else if (polarAxis == SDF_AXIS_Z) { pv = p.xy; }
+    else { pv = p.xz; }   // SDF_AXIS_Y (default): the XZ ground plane
+
+    float sectorAngle = data0.x;
+    float a = (atan2(pv.y, pv.x) + (0.5 * sectorAngle));
+    float r = length(pv);
+    sector = floor(a * data0.y);
+    a = ((a - (sectorAngle * sector)) - (0.5 * sectorAngle));  // a in [-angle/2, angle/2)
+    signedAngle = a;
+    if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }
+    pv = (float2(cos(a), sin(a)) * r);
+
+    if (polarAxis == SDF_AXIS_X) { p.yz = pv; }
+    else if (polarAxis == SDF_AXIS_Z) { p.xy = pv; }
+    else { p.xz = pv; }
+
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        float wrapped = (sector - (data0.z * floor(sector * data0.w)));
+        parityMaterialDelta = ((int)wrapped * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
+    }
+
+    return p;
+}
+// A shape's material once a fold's stride has recolored it: never a screen sentinel (the whole >= SDF_SCREEN_MATERIAL
+// range, not just the exact value: a screen-instance id must survive intact). The generic walk's shape and a rigid leaf
+// both read it.
+int sdfParityMaterial(int material, int parityMaterialDelta) {
+    return (((material < SDF_SCREEN_MATERIAL) && (parityMaterialDelta != 0)) ? (material + parityMaterialDelta) : material);
+}
 // A folded rigid leaf's point: the pose before its fold run (translate, rotate, uniform scale), then the run as written
-// with the generic interpreter's exact formulas (symmetry plane, repeat, limited repeat, and the translate/rotate/
-// identity scale between them). lanes is the extension's third vector (fold count, prefix scale, pose scale, distance
-// scale). The point is a float3, or the gradient walk's SdfDual3 (SDF_FIELD_DUAL), whose formula overloads every step
-// resolves to; a malformed run answers a point of NaN either way.
-template<typename TPoint>
-TPoint sdfRigidFoldPoint(TPoint p, uint extensionOffset, uint4 lanes, uint dataOffset) {
+// with the generic interpreter's exact point maps (the folds, and the translate/rotate/identity scale between them),
+// leaving in parityMaterialDelta the stride the run's last recoloring fold sets, as the generic walk's chain does.
+// lanes is the extension's third vector (fold count, prefix scale, pose scale, distance scale); a malformed run answers
+// a point of NaN.
+float3 sdfRigidFoldPoint(float3 p, uint extensionOffset, uint4 lanes, uint dataOffset, bool trackMaterial, inout int parityMaterialDelta) {
     uint4 prefix = sdfProgramWord(extensionOffset);
     p = sdfTranslatePoint(p, asfloat(prefix.xyz));
     if ((prefix.w & SDF_RIGID_LEAF_IDENTITY_ROTATION) == 0u) {
@@ -23,7 +83,8 @@ TPoint sdfRigidFoldPoint(TPoint p, uint extensionOffset, uint4 lanes, uint dataO
     [loop]
     for (uint step = 0u; (!malformed && (step < count)); step++) {
         uint index = (first + step);
-        uint op = SDF_INSTRUCTION_OP(sdfFieldHeader(index));
+        uint4 instructionHeader = sdfFieldHeader(index);
+        uint op = SDF_INSTRUCTION_OP(instructionHeader);
         float4 data0 = sdfFieldData(dataOffset, index, 0u);
         float4 data1 = sdfFieldData(dataOffset, index, 1u);
         switch (op) {
@@ -85,6 +146,24 @@ float sdfFieldLane(int slot, uint lane) {
 #endif
     return 0.0;
 }
+// Opens a field scope inside mapCore: saves the running field as the scope's parent and reseeds it. The generic walk's
+// SDF_OP_PUSH_FIELD case and the rigid walk's plan head both run it, so a push has one implementation.
+#ifdef SDF_FIELD_DUAL
+#define SDF_FIELD_SEED_GRADIENT result.gradient = float3(0.0, 0.0, 0.0)
+#else
+#define SDF_FIELD_SEED_GRADIENT
+#endif
+#define SDF_FIELD_PUSH_SCOPE \
+    if (fieldDepth >= SDF_MAX_FIELD_SCOPE_DEPTH) { return sdfIsaErrorHit(); } \
+    parents[fieldDepth] = result; \
+    fieldDepth++; \
+    result.distance = SDF_FAR_DISTANCE; \
+    SDF_FIELD_SEED_GRADIENT; \
+    if (trackMaterial) { \
+        result.material = 0; \
+        result.instanceIndex = -1; \
+        result.frameSlot = SDF_TRANSFORM_SLOT_NONE; \
+    }
 
 SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) {
     // Layout offsets/counts — decoded ONCE per invocation by sdfLoadProgramLayout (see the struct above), not
@@ -279,15 +358,19 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
         // segment and the CPU SdfFieldEvaluator, and answers a plan the walk cannot take (the gradient walk's, or a
         // dynamic one without the transform buffer), but the walk pays no opcode loop/switch/PHI lattice for common
         // articulated geometry. One dynamic slot is shared by the run, so a multi-primitive bone loads once. A plan's
-        // tail (plan.w, the segment's last instructions: scope pushes and pops) runs through the generic loop below
-        // with the plan's slot as the chain's, so a scope has one implementation.
+        // head (plan.w above SDF_RIGID_PLAN_HEAD_SHIFT, the segment's first instructions: scope pushes) opens before the
+        // leaves through the push the generic case runs; its tail (plan.w's low bits, the segment's last instructions:
+        // scope pushes and pops) runs through the generic loop below with the plan's slot as the chain's, so a scope has
+        // one implementation.
         uint genericFirst = segmentMeta.z;
 #ifndef SDF_FIELD_DUAL
         [branch]
         if ((segmentMeta.x & SDF_SEGMENT_RIGID_PLAN) != 0u) {
             if (!sdfProgramRange(rigidPlanOffset, segmentCount, 1u)) { return sdfIsaErrorHit(); }
             uint4 plan = sdfProgramWord(rigidPlanOffset + segment);
-            if (!sdfProgramRange(plan.x, plan.y, 3u) || (plan.w > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
+            uint planHead = (plan.w >> SDF_RIGID_PLAN_HEAD_SHIFT);
+            uint planTail = (plan.w & SDF_RIGID_PLAN_TAIL_MASK);
+            if (!sdfProgramRange(plan.x, plan.y, 3u) || ((planHead + planTail) > (segmentMeta.w - segmentMeta.z))) { return sdfIsaErrorHit(); }
             bool planReady = true;
 
 #ifndef SDF_DYNAMIC_TRANSFORMS
@@ -307,15 +390,24 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
 #endif
 
                 [loop]
+                for (uint head = 0u; (head < planHead); head++) {
+                    SDF_FIELD_PUSH_SCOPE;
+                }
+
+                [loop]
                 for (uint leaf = 0u; (leaf < plan.y); leaf++) {
                     uint leafOffset = (plan.x + (3u * leaf));
                     uint4 packedPose = sdfProgramWord(leafOffset);
                     uint packedShape = packedPose.w;
                     uint shapeIndex = (packedShape & SDF_RIGID_LEAF_SHAPE_MASK);
                     bool extended = ((packedShape & SDF_RIGID_LEAF_EXTENDED) != 0u);
+                    bool axisScaled = ((packedShape & SDF_RIGID_LEAF_AXIS_SCALED) != 0u);
 
                     if (extended) {
                         leaf++; // the extension slot
+                    }
+                    if (axisScaled) {
+                        leaf++; // the axis-scale slot
                     }
 
                     // The outer dynamic sphere avoids a forward quaternion by inflating around the entity root. This
@@ -336,14 +428,16 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     uint4 shapeHeader = sdfProgramWord(SDF_PROGRAM_HEADER_VECTORS + shapeIndex);
                     float3 leafBasePosition = rigidBasePosition;
                     // An extended leaf's lanes: (fold count, prefix scale, pose scale, distance scale). The pose's
-                    // uniform scale divides the point and the chain's distance factor multiplies the candidate, as the
-                    // generic walk's SDF_OP_SCALE does.
+                    // scale divides the point and the chain's distance factor multiplies the candidate, as the generic
+                    // walk's SDF_OP_SCALE does; an axis-scaled leaf's scale is the three signed axes of the slot after
+                    // the extension, in place of the uniform lane.
                     uint4 extensionLanes = uint4(0u, 0u, 0u, 0u);
+                    int leafParityMaterialDelta = 0;
 
                     if (extended) {
                         extensionLanes = sdfProgramWord(leafOffset + 5u);
                         if (extensionLanes.x != 0u) {
-                            leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), extensionLanes, dataOffset);
+                            leafBasePosition = sdfRigidFoldPoint(rigidBasePosition, (leafOffset + 3u), extensionLanes, dataOffset, trackMaterial, leafParityMaterialDelta);
                         }
                     }
 
@@ -353,7 +447,8 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                         rigidPosition = rotatePointByInverseQuaternion(rigidPosition, asfloat(sdfProgramWord(leafOffset + 1u)));
                     }
                     if (extended) {
-                        rigidPosition = sdfScalePoint(rigidPosition, asfloat(extensionLanes.z).xxx);
+                        float3 poseScale = (axisScaled ? asfloat(sdfProgramWord(leafOffset + 6u).xyz) : asfloat(extensionLanes.z).xxx);
+                        rigidPosition = sdfScalePoint(rigidPosition, poseScale);
                     }
 
                     float4 shapeData0 = sdfFieldData(dataOffset, shapeIndex, 0u);
@@ -363,15 +458,15 @@ SdfHit mapCore(float3 worldPosition, uint instanceMaskBase, bool trackMaterial) 
                     if (extended) {
                         candidate = sdfScaleDistance(candidate, asfloat(extensionLanes.w));
                     }
-                    int material = (trackMaterial ? (int)SDF_INSTRUCTION_MATERIAL(shapeHeader) : 0);
+                    int material = (trackMaterial ? sdfParityMaterial((int)SDF_INSTRUCTION_MATERIAL(shapeHeader), leafParityMaterialDelta) : 0);
 
                     sdfComposeCandidate(result, candidate, SDF_INSTRUCTION_BLEND(shapeHeader), material, segmentInstance, rigidSlot, shapeData1.x, 0.0, trackMaterial);
                 }
 
-                if (plan.w == 0u) {
+                if (planTail == 0u) {
                     continue;
                 }
-                genericFirst = (segmentMeta.w - plan.w);
+                genericFirst = (segmentMeta.w - planTail);
                 currentSlot = rigidSlot;
             }
         }

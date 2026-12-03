@@ -48,6 +48,10 @@ internal static partial class LawRegistry {
             id: "chance.gf-bag-draw-vs-brute-force"
         ),
         ClaimCase(
+            claim: ChanceAlgebraClaims.BagDrawAccumulatorVsRebuild,
+            id: "chance.bag-draw-accumulator-vs-rebuild"
+        ),
+        ClaimCase(
             claim: ChanceAlgebraClaims.GeneratingFunctionRefusalsAndOverflow,
             id: "chance.gf-refusals-and-overflow"
         ),

@@ -382,6 +382,9 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldInh
         public bool TryRead(int ordinal, ReadOnlySpan<char> key, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
             lock (owner.m_followGate) { return owner.m_stateView.TryRead(engineTick: engineTick, key: key, ordinal: ordinal, sample: out sample, target: target, tick: tick); }
         }
+        public bool TryReadIndex(int ordinal, ulong index, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) {
+            lock (owner.m_followGate) { return owner.m_stateView.TryReadIndex(engineTick: engineTick, index: index, ordinal: ordinal, sample: out sample, target: target, tick: tick); }
+        }
         public bool ReadRow(int ordinal, bool target, ulong tick, ulong engineTick, Span<double> elements, out WorldStateMotion motion) {
             lock (owner.m_followGate) { return owner.m_stateView.ReadRow(elements: elements, engineTick: engineTick, motion: out motion, ordinal: ordinal, target: target, tick: tick); }
         }

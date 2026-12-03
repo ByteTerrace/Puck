@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using Puck.Maths;
 
 namespace Puck.Abstractions.Gpu;
 
@@ -30,27 +30,18 @@ public sealed class GpuPipelineCacheStore {
     /// <summary>Gets the absolute directory the caches live under, with forward slashes.</summary>
     public string Directory { get; }
 
-    /// <summary>Hashes content into a key: the first 16 hexadecimal digits of the SHA-256 of every part, each prefixed
-    /// with its length so no two different part lists hash alike.</summary>
+    /// <summary>Hashes content into a key: the first 16 hexadecimal digits of the <see cref="IdentityKeyBuilder"/> key of
+    /// every part, each prefixed with its length so no two different part lists hash alike.</summary>
     /// <param name="parts">The content, in a fixed order.</param>
     /// <returns>A lowercase 16-digit key.</returns>
     public static string ContentKeyOf(params ReadOnlySpan<ReadOnlyMemory<byte>> parts) {
-        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(hashAlgorithm: System.Security.Cryptography.HashAlgorithmName.SHA256);
-        Span<byte> length = stackalloc byte[sizeof(long)];
+        var key = new IdentityKeyBuilder();
 
         foreach (var part in parts) {
-            BinaryPrimitives.WriteInt64LittleEndian(
-                destination: length,
-                value: part.Length
-            );
-            hash.AppendData(data: length);
-            hash.AppendData(data: part.Span);
+            key.AppendFramed(content: part.Span);
         }
 
-        return Convert.ToHexStringLower(inArray: hash.GetHashAndReset()).Substring(
-            length: 16,
-            startIndex: 0
-        );
+        return key.Hex()[..16];
     }
 
     // Requires a path segment of lowercase ASCII letters, digits and hyphens.

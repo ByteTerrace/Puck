@@ -1287,16 +1287,7 @@ public static class Presentations {
 
         for (var element = 0; (element < elementCount); ++element) { order[element] = element; }
 
-        Array.Sort(
-            array: order,
-            comparison: (left, right) => given.AsSpan(
-                length: pointCount,
-                start: (left * pointCount)
-            ).SequenceCompareTo(other: given.AsSpan(
-                length: pointCount,
-                start: (right * pointCount)
-            ))
-        );
+        order.AsSpan().Sort(comparer: new RowOrder(Rows: given, Width: pointCount));
 
         var table = new int[given.Length];
 
@@ -1972,6 +1963,11 @@ public static class Presentations {
     // The enumerated planar basis of one width bound, and the arc trace that composes two of its diagrams. It is
     // construction-time DATA with a walk over it: the walk runs once per ordered pair while the composition table is
     // built and never again, so no product path learns what a boundary point is.
+    // Orders element indices by their rows of a row-major table, compared lexicographically.
+    private readonly record struct RowOrder(int[] Rows, int Width) : IComparer<int> {
+        public int Compare(int left, int right) => Rows.AsSpan(length: Width, start: (left * Width))
+            .SequenceCompareTo(other: Rows.AsSpan(length: Width, start: (right * Width)));
+    }
     private sealed class PlanarBasis {
         private readonly int[] m_blockStart;
         private readonly int[] m_inputWidth;

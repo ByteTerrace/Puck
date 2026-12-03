@@ -167,10 +167,21 @@ public sealed partial class ShaderCompiler {
     public byte[]? ReadCached(ShaderOutputPlan plan) {
         ArgumentNullException.ThrowIfNull(argument: plan);
 
-        return TryRead(path: EntryPath(
-            key: plan.Key,
-            target: plan.Target
-        ));
+        return ReadCached(key: plan.Key, target: plan.Target);
+    }
+    /// <summary>Reads an output from the cache by the key a plan gave it (<see cref="ShaderOutputPlan.Key"/>), for a caller
+    /// that kept the key of an output whose sources it no longer holds, stamping the entry as used now
+    /// (<see cref="Prune"/>).</summary>
+    /// <param name="key">The plan's key: 64 hexadecimal digits.</param>
+    /// <param name="target">The plan's target.</param>
+    /// <returns>The verified bytecode, or <see langword="null"/> when the key is malformed or the entry is absent or
+    /// damaged.</returns>
+    public byte[]? ReadCached(string key, ShaderTarget target) {
+        ArgumentNullException.ThrowIfNull(argument: key);
+
+        return ((key.Length == 64) && key.All(predicate: char.IsAsciiHexDigit))
+            ? TryRead(path: EntryPath(key: key, target: target))
+            : null;
     }
     /// <summary>Compiles one planned output, or reads it when the cache holds it (a peer may have published it since it
     /// was planned), away from the calling thread.</summary>

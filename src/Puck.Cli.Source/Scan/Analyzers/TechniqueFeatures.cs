@@ -106,9 +106,9 @@ internal static class TechniqueFeatures {
         collection: [.. MarkerTypes, .. MarkerMembers.Select(selector: static member => member[(member.IndexOf(value: '.') + 1)..]), "Math", "MaxValue", "MinValue"],
         comparer: StringComparer.Ordinal
     );
-    private static readonly ulong IdentifierHash = Fnv1aHash.Compute(values: "\u0002I");
-    private static readonly ulong NumberHash = Fnv1aHash.Compute(values: "\u0002N");
-    private static readonly ulong StringHash = Fnv1aHash.Compute(values: "\u0002S");
+    private static readonly ulong IdentifierHash = ProbeHash.Compute(values: "\u0002I");
+    private static readonly ulong NumberHash = ProbeHash.Compute(values: "\u0002N");
+    private static readonly ulong StringHash = ProbeHash.Compute(values: "\u0002S");
 
     // A literal worth matching on: a number of at least 2^20 whose bits do not form one run (a power of two, a mask) and that
     // is not a round decimal.
@@ -163,16 +163,16 @@ internal static class TechniqueFeatures {
     }
     private static ulong TokenHash(SyntaxToken token) => token.Kind() switch {
         SyntaxKind.IdentifierToken => (KeptNames.Contains(item: token.ValueText)
-            ? Fnv1aHash.Compute(values: token.ValueText.AsSpan())
+            ? ProbeHash.Compute(values: token.ValueText.AsSpan())
             : IdentifierHash),
         SyntaxKind.NumericLiteralToken => ((DistinctiveConstant(token: token) is { } constant)
-            ? Fnv1aHash.Compute(values: constant.AsSpan())
+            ? ProbeHash.Compute(values: constant.AsSpan())
             : NumberHash),
         // A short literal is structure (a format string, a separator); a long one is a message a copy rewords.
         SyntaxKind.StringLiteralToken or SyntaxKind.Utf8StringLiteralToken or SyntaxKind.SingleLineRawStringLiteralToken or SyntaxKind.MultiLineRawStringLiteralToken or SyntaxKind.InterpolatedStringTextToken or SyntaxKind.CharacterLiteralToken => ((token.Text.Length > ShortLiteralLength)
             ? StringHash
-            : Fnv1aHash.Compute(values: token.Text.AsSpan())),
-        _ => Fnv1aHash.Compute(values: token.Text.AsSpan()),
+            : ProbeHash.Compute(values: token.Text.AsSpan())),
+        _ => ProbeHash.Compute(values: token.Text.AsSpan()),
     };
 
     // Whether a path lies in the area a category names as its home, so a helper already there is not flagged.
@@ -218,7 +218,7 @@ internal static class TechniqueFeatures {
         var shingles = new List<ulong>();
 
         for (var start = 0; ((start + ShingleLength) <= hashes.Count); start++) {
-            var hash = Fnv1aHash.Create();
+            var hash = ProbeHash.Create();
 
             for (var offset = 0; (offset < ShingleLength); offset++) {
                 hash.Add(value: hashes[(start + offset)]);

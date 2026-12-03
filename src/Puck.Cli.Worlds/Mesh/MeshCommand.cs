@@ -210,6 +210,7 @@ public static class MeshCommand {
         output.Append(value: (request.Cpu
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; levels: {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Runs)} run, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Kept)} kept, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Passes)} passes, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Priced)} places priced, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Quiet)} left out quiet, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Tried)} collapses tried, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Taken)} taken, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Speculated)} places speculated, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Redone)} redone, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Listed)} samples listed, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Measured)} measured\n")
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
+        WriteProgramCoverage(output: output, scene: scene);
 
         var ordered = Enumerable.Range(start: 0, count: groups.Count)
             .Where(predicate: ordinal => (results[ordinal] is not null))
@@ -239,6 +240,64 @@ public static class MeshCommand {
         }
 
         return 0;
+    }
+
+    // The rest program's segment directory as mapCore walks it: how many entries, how many a skip sphere bounds, and how
+    // many the rigid plan carries; then the generic entries grouped by their instruction pattern, most common first, which
+    // names the shapes of chain the plan leaves to the generic loop, each with the owner of its first entry.
+    private static void WriteProgramCoverage(StringBuilder output, RestScene scene) {
+        const int Patterns = 16;
+        const int PatternOps = 12;
+        var program = scene.Program;
+        var entries = program.SkipSegmentCount;
+        var bounded = 0;
+        var generic = new Dictionary<string, (int Count, int First)>(comparer: StringComparer.Ordinal);
+
+        // Entries that compose nothing: a run of pushes alone, and chains holding no shape, scope op or field op.
+        var pushes = (Count: 0, First: -1);
+        var empty = (Count: 0, First: -1);
+
+        for (var segment = 0; (segment < entries); segment++) {
+            var (first, end) = program.SegmentInstructions(segment: segment);
+            var ops = Enumerable.Range(start: first, count: (end - first)).Select(selector: index => program.Instructions[index].Op);
+
+            if (ops.All(predicate: static op => (op == Puck.SignedDistance.SdfOp.PushField))) {
+                pushes = ((pushes.Count + 1), ((pushes.First < 0) ? first : pushes.First));
+            } else if (ops.All(predicate: static op => ((op == Puck.SignedDistance.SdfOp.ResetPoint) || (Puck.SignedDistance.SdfOpRoles.Of(op: op) is Puck.SignedDistance.SdfOpRole.Point or Puck.SignedDistance.SdfOpRole.Lattice)))) {
+                empty = ((empty.Count + 1), ((empty.First < 0) ? first : empty.First));            }
+            if (program.SegmentSkipSphere(segment: segment).Mode != Puck.SignedDistance.SdfProgram.BoundModeNone) { bounded++; }
+            if (program.SegmentIsRigid(segment: segment)) { continue; }
+
+            var pattern = new StringBuilder(value: "[");
+
+            // Consecutive repeats of one op print once with their count, and a long entry stops after PatternOps runs.
+            var runs = 0;
+
+            for (var index = first; (index < end);) {
+                var op = program.Instructions[index].Op;
+                var run = 1;
+
+                while (((index + run) < end) && (program.Instructions[(index + run)].Op == op)) { run++; }
+                if (runs == PatternOps) {
+                    _ = pattern.Append(value: " ...");
+                    break;
+                }
+                _ = pattern.Append(value: ((runs == 0) ? string.Empty : " ")).Append(value: op);
+                if (run > 1) { _ = pattern.Append(provider: CultureInfo.InvariantCulture, handler: $"x{run}"); }
+                runs++;
+                index += run;
+            }
+            var key = pattern.Append(value: ']').ToString();
+
+            generic[key] = (generic.TryGetValue(key: key, value: out var seen) ? (seen.Count + 1, seen.First) : (1, first));
+        }
+
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  program: {program.InstructionCount} instructions, {program.Instances.Count} instances, {entries} directory entries ({bounded} bounded, {program.RigidSegmentCount} rigid, {(entries - program.RigidSegmentCount)} generic)\n");
+        if (pushes.Count > 0) { output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {pushes.Count} entries of pushes alone, first at instruction {pushes.First}, {scene.OwnerOf(instruction: pushes.First)}\n"); }
+        if (empty.Count > 0) { output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {empty.Count} entries compose nothing, first at instruction {empty.First}, {scene.OwnerOf(instruction: empty.First)}\n"); }
+        foreach (var (pattern, (count, first)) in generic.OrderByDescending(keySelector: static pair => pair.Value.Count).ThenBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal).Take(count: Patterns)) {
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"    generic {count}: {pattern}, first at instruction {first}, {scene.OwnerOf(instruction: first)}\n");
+        }
     }
 
     /// <summary>Resolves the bake identity stored meshes are read under: the one named, or the identity of the build in

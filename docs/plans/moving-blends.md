@@ -716,7 +716,7 @@ The CPU pose witness therefore reuses the existing dual-quaternion carrier, whil
 the shader supplies its presentation-float execution. The new envelope composes
 existing motion bounds and shape boxes; it is not another animation evaluator.
 Influences are an optional reading of the existing point interpreter, not a new
-field walker. The scanner's presentation hash helpers already call `Fnv1aHash`;
+field walker. The scanner's presentation hash helpers already call `ProbeHash`;
 their per-type `Add` overloads serialize different record layouts. Irradiance's
 `RefreshLighting` uses BCL `HashCode.Combine` for a local cache key. Neither is a
 private hash algorithm. Other neighbours compare unrelated record/cell layouts,

@@ -26,9 +26,9 @@ public readonly record struct HgdMachineIdentity(int Version, HgdConsoleModel Mo
 
         return new(Version: CurrentVersion, Model: configuration.Model, PowerOn: configuration.PowerOn,
             Header: configuration.Cartridge.Header,
-            ImageHash: Fnv1aHash.Compute(values: configuration.Cartridge.Image),
-            PrgHash: Fnv1aHash.Compute(values: configuration.Cartridge.PrgRom),
-            ChrHash: Fnv1aHash.Compute(values: configuration.Cartridge.ChrRom),
+            ImageHash: ProbeHash.Compute(values: configuration.Cartridge.Image),
+            PrgHash: ProbeHash.Compute(values: configuration.Cartridge.PrgRom),
+            ChrHash: ProbeHash.Compute(values: configuration.Cartridge.ChrRom),
             ImageLength: configuration.Cartridge.Image.Length);
     }
 }

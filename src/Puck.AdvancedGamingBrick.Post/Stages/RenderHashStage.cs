@@ -5,12 +5,12 @@ namespace Puck.AdvancedGamingBrick.Post;
 /// <param name="RelativePath">The ROM path relative to the conformance-corpus root (forward slashes).</param>
 /// <param name="Name">The floor's display name.</param>
 /// <param name="Steps">The number of CPU steps, including halted idle steps, before hashing.</param>
-/// <param name="ExpectedHash">The known-good FNV-1a framebuffer hash.</param>
+/// <param name="ExpectedHash">The known-good <c>ProbeHash</c> framebuffer hash.</param>
 internal sealed record RenderFloor(string RelativePath, string Name, long Steps, ulong ExpectedHash);
 /// <summary>
 /// Tier-B stage: deterministic render-hash floors. Each floor boots a corpus ROM, runs it for a fixed number of CPU
 /// steps, and hashes the framebuffer; because the core is fully deterministic, a known-good render must reproduce its
-/// FNV-1a hash exactly. This guards the whole CPU&#8594;bus&#8594;PPU pipeline against silent regressions while the
+/// <c>ProbeHash</c> exactly. This guards the whole CPU&#8594;bus&#8594;PPU pipeline against silent regressions while the
 /// accuracy frontier is worked. A floor skips when its ROM is absent; the stage skips entirely when none is present.
 /// Keep BIOS identity and step budget fixed when comparing builds: replacement firmware need not reach the same frame
 /// after the same instruction count. Explain a changed result before recapturing a floor with <c>--render-hash</c>.

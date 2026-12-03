@@ -199,9 +199,9 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
             !exists ||
             (state.Generation != generation)
         ) {
-            var seed = Fnv1aHash.Create();
+            var seed = ProbeHash.Create();
 
-            seed.Add(value: Fnv1aHash.Compute(values: rule.Name.AsSpan()));
+            seed.Add(value: ProbeHash.Compute(values: rule.Name.AsSpan()));
             seed.Add(value: (Host.Definition.Generation?.WorldSeed ?? 0));
             seed.Add(value: policy.Seed);
             seed.Add(value: ((long)key));
@@ -659,10 +659,10 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
         }
         return rows.ToArray();
     }
-    void IWorldPersistedSection<IReadOnlyList<WorldDecisionCheckpoint>>.AppendStateHash(ref Fnv1aHash hash) {
+    void IWorldPersistedSection<IReadOnlyList<WorldDecisionCheckpoint>>.AppendStateHash(ref ProbeHash hash) {
         hash.Add(value: ((uint)m_decisions.Length));
         foreach (var runtime in m_decisions) {
-            hash.Add(value: Fnv1aHash.Compute(values: runtime.Rule.Name.AsSpan()));
+            hash.Add(value: ProbeHash.Compute(values: runtime.Rule.Name.AsSpan()));
             hash.Add(value: ((uint)runtime.Keys.Count));
             foreach (var key in runtime.Keys) {
                 var s = runtime.Bindings[key];

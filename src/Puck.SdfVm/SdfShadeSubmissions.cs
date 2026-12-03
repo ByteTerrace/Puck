@@ -103,7 +103,7 @@ public sealed class SdfShadeSlots {
         // for a neutral plan.
         if (!priced) {
             pipelines = (plan.Identities.Count == 0) ? []
-                : Subset(units: pipelines, state: plan, keep: static (unit, plan) => plan.Identities.Contains(value: unit.Request.Programs[0].Identity));
+                : Subset(units: pipelines, state: plan, keep: static (unit, plan) => Priced(unit: unit, plan: plan));
         }
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
         return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
@@ -127,6 +127,14 @@ public sealed class SdfShadeSlots {
         }
 
         return kept;
+    }
+    // Whether a unit holds a program a plan priced. A boot unit's other programs are ones the plan's view does not show,
+    // so they shade no pixel of it.
+    private static bool Priced(SdfShadePipelines unit, SdfShadeDispatch plan) {
+        foreach (var program in unit.Request.Programs) {
+            if (plan.Identities.Contains(value: program.Identity)) { return true; }
+        }
+        return false;
     }
     /// <summary>Reports the slot's recording submitted: its capture enters the recording residency's in-flight set. A slot
     /// with no capture since its last submission submits nothing.</summary>

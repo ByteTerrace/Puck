@@ -129,7 +129,7 @@ internal static class BessScope {
     /// captures the LY byte, not the sub-dot phase behind it, so no BESS-compliant importer can reconstruct the exact
     /// internal state from it alone).</summary>
     /// <param name="capture">The capture to fingerprint.</param>
-    /// <returns>A 64-bit FNV-1a fingerprint.</returns>
+    /// <returns>A 64-bit <c>ProbeHash</c> fingerprint.</returns>
     public static ulong Fingerprint(BessScopeCapture capture) {
         var maskedPage = ((byte[])capture.RegisterPage.Clone());
 
@@ -159,7 +159,7 @@ internal static class BessScope {
         writer.WriteBytes(value: capture.BackgroundPalette);
         writer.WriteBytes(value: capture.ObjectPalette);
 
-        return Fnv1aHash.Compute(values: writer.ToArray());
+        return ProbeHash.Compute(values: writer.ToArray());
     }
     /// <summary>Reads the 64-byte CGB color-palette RAM behind an index/data register pair, without perturbing the
     /// index register's live value: the index is written with auto-increment (bit 7) clear for every entry, and the

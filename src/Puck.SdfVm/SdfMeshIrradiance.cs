@@ -889,7 +889,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             names?.Add(item: name);
         }
         Term(holds: (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
-        Term(holds: ((m_worker is { IsFaulted: true }) || ((m_worker is { IsCompleted: false }) && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: (((names is not null) && (m_gpuTrace?.DescribeWait() is { } wait)) ? $"worker-{wait}" : "worker")));
+        Term(holds: ((m_worker is { IsFaulted: true }) || ((m_worker is { IsCompleted: false }) && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: ((names is not null) ? DescribeWorker() : "worker")));
         Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Build, name: Named(task: m_build, name: "build"));
         Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
         Term(holds: ((m_scene is not null) && m_owed), term: SdfMeshSettling.Owed, name: "owed");
@@ -904,6 +904,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             ? $"{name}-faulted:{faulted.Exception?.GetBaseException().GetType().Name}:{faulted.Exception?.GetBaseException().Message}"
             : name);
     }
+    // The worker's settling term by name: what its current list still owes, its traces and its relights left (`owed=`, a
+    // moment's state the worker writes outside the gate, bounded by the windows' probes), and while its probe service
+    // holds it, what the device waits on (SdfMeshProbeGpuWork.DescribeWait). Under the gate.
+    private string DescribeWorker() {
+        var owed = (Volatile.Read(location: ref m_listed)
+            ? FormattableString.Invariant($"-owed={Math.Max(val1: 0, val2: (Volatile.Read(location: ref m_listTraces) - Volatile.Read(location: ref m_listTraceCursor)))}t/{Math.Max(val1: 0, val2: (m_candidates.Count - Volatile.Read(location: ref m_listRelightCursor)))}r")
+            : string.Empty);
+
+        return ((m_gpuTrace?.DescribeWait() is { } wait) ? $"worker{owed}-{wait}" : $"worker{owed}");
+    }
     // The settling terms that hold, by name, or none; under the gate.
     private string DescribeSettling() {
         var names = new List<string>();
@@ -914,9 +924,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// at rest: converged as <see cref="Converged"/> answers it, the answer the edit loop's <c>lit</c> stage reads too, and
     /// with no settling term holding, no background history fill running or owed. Under a lighting that moves faster than
     /// the volume settles (a day clock) the relight never stops and the history fill, which runs only when nothing is owed, never runs,
-    /// so the volume is at rest once it converges under that lighting; until then the answer names the settling terms and,
-    /// with its geometry settled, whether its relight has yet to close a cycle or fell behind its age bound. Safe to read
-    /// from any thread.</summary>
+    /// so the volume is at rest once it converges under that lighting; until then the answer names the settling terms (the
+    /// worker's with the traces and relights its list still owes) and either what keeps its geometry changing
+    /// (<c>moving-geometry-settling:</c> its terms), under which no relight rate converges, or, with its geometry settled,
+    /// whether its relight has yet to close a cycle or fell behind its age bound. Safe to read from any thread.</summary>
     /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
     public string? MeasurementPending() {
         lock (m_gate) {
@@ -924,7 +935,15 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             if (SettlingTerms(names: names) != SdfMeshSettling.None) {
                 if (ConvergedTerms) { return null; }
-                if (MovingLighting && !GeometrySettling) { names.Add(item: ((m_cycleStart == 0L) ? "moving-no-relight-cycle" : "moving-relight-behind")); }
+                if (MovingLighting) {
+                    var geometry = new List<string>();
+
+                    if (GeometryTerms(names: geometry)) {
+                        names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
+                    } else {
+                        names.Add(item: ((m_cycleStart == 0L) ? "moving-no-relight-cycle" : "moving-relight-behind"));
+                    }
+                }
             } else if (m_filling && (m_worker is { IsCompleted: false })) {
                 names.Add(item: "history-fill");
             } else if (m_historyOwed) {
@@ -966,10 +985,28 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private bool m_behind;
 
     // Whether the published geometry is still changing: a scene build, a trace or a window's refill owed. A relight in
-    // progress leaves the probes' cells, origins and surface maps as they stand.
-    private bool GeometrySettling =>
-        (m_volumeReplacementOwed || (m_worker is { IsFaulted: true }) || (m_build is { IsCompleted: false } or { IsFaulted: true }) || ((m_scene is not null) && m_traceOwed) || m_refillOwed || (!m_readersFilled && Unwritten) ||
-        m_tracedLanded || m_geometryWrote);
+    // progress leaves the probes' cells, origins and surface maps as they stand. Under the gate.
+    private bool GeometrySettling => GeometryTerms(names: null);
+    // GeometrySettling's terms, naming each that holds into `names` when given (joined by '+'), so a moving lighting's
+    // pending measurement says what keeps its geometry changing. Under the gate.
+    private bool GeometryTerms(List<string>? names) {
+        var settling = false;
+
+        void Term(bool holds, string name) {
+            if (!holds) { return; }
+            settling = true;
+            names?.Add(item: name);
+        }
+        Term(holds: m_volumeReplacementOwed, name: "volume-allocation");
+        Term(holds: (m_worker is { IsFaulted: true }), name: "worker-faulted");
+        Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), name: "scene-build");
+        Term(holds: ((m_scene is not null) && m_traceOwed), name: "trace-owed");
+        Term(holds: m_refillOwed, name: "refill");
+        Term(holds: (!m_readersFilled && Unwritten), name: "unwritten");
+        Term(holds: m_tracedLanded, name: "traced-unpublished");
+        Term(holds: m_geometryWrote, name: "geometry-wrote");
+        return settling;
+    }
     private bool Unwritten {
         get {
             foreach (var level in m_levels) {
@@ -2207,7 +2244,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ? ((draw.Piece == 0) ? DrawElement(material: draw.Material, mesh: trace, objectToWorld: draw.FixedPlacement) : 0UL)
         : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement));
     private static ulong DrawElement(SdfMesh mesh, in Matrix4x4 objectToWorld, int material) {
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         hash.Add(value: ReferenceSerial.Of(value: mesh));
         hash.AddBits(value: in objectToWorld);
@@ -2437,8 +2474,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // (SdfLightKind.Face) bounces nothing, so its place and index, which are all its visibility bits read, join the
         // local key: a screen's face that comes, goes or moves owes the probes a relight for their bits without starting
         // an epoch, as an emitting patch the scene lands does.
-        var lit = Fnv1aHash.Create();
-        var faces = Fnv1aHash.Create();
+        var lit = ProbeHash.Create();
+        var faces = ProbeHash.Create();
         var gains = frame.IndirectGains;
 
         lit.AddBits(value: gains.Lights); lit.AddBits(value: gains.Emission); lit.AddBits(value: gains.Screens);
@@ -2470,7 +2507,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Local cube reuse also copies visibility bits. A directional leaving its slot must clear its old bit.
         lit.Add(value: roles.Value);
         var lightsKey = lit.Value;
-        var local = Fnv1aHash.Create();
+        var local = ProbeHash.Create();
 
         local.Add(value: lightsKey);
         local.Add(value: MaterialsKey(program: frame.Program));
@@ -2480,7 +2517,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         local.AddBits(value: frame.Exposure.BrightestGain);
         local.Add(value: faces.Value);
         var localKey = local.Value;
-        var whole = Fnv1aHash.Create();
+        var whole = ProbeHash.Create();
 
         whole.Add(value: localKey);
 
@@ -2572,7 +2609,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private ulong MaterialsKey(SdfProgram program) {
         if (ReferenceEquals(objA: program.Appearance, objB: m_materialsAppearance) && ReferenceEquals(objA: m_scene, objB: m_materialsScene)) { return m_materialsKey; }
 
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
         var materials = program.Appearance.Materials;
 
         foreach (var id in (m_scene?.Materials ?? [])) {
@@ -2602,7 +2639,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return m_materialsKey;
     }
     // Folds a light whole, with its index: its explicit 64-byte record has no padding, so its bytes are its fields.
-    private static void AddLight(ref Fnv1aHash hash, int index, in SdfLight light) {
+    private static void AddLight(ref ProbeHash hash, int index, in SdfLight light) {
         hash.Add(value: unchecked((uint)index));
         hash.Add(values: MemoryMarshal.AsBytes(span: new ReadOnlySpan<SdfLight>(reference: in light)));
     }
@@ -3591,9 +3628,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var previous = probe;
         // The radiance history starts afresh on a trace, on a probe never relit, and past a lighting jump (a directional
         // turned or changed in power past DirectionalsJump's bounds, or the local version moved): a sun the clock turns
-        // smoothly keeps it, so the history converges while the light moves.
-        // A reset holds the correction it starts from (none after a trace, the one held after a jump) as no sample, so its
-        // first sample replaces it and a full history weighs each quarter alike (HistoryLimit, a multiple of the quarters).
+        // smoothly keeps it, so the history converges while the light moves. A reset clears the correction it held, which
+        // was measured under geometry or lighting that no longer stands.
+        // The correction the cubes carry is the history's samples summed over HistoryLimit (SdfMeshProbeRelight.BlendOf),
+        // never their mean, so a sample weighs one HistoryLimit-th from the first and a full history weighs its mean.
+        // One quarter's sample is four times each of its texels' jittered-less-centre light, tens of percent of a cube
+        // where a texel straddles a shadow or a roof's edge, and each probe draws its own: carried at full weight, a
+        // young history's error differs from cell to cell by that much.
         // A relight samples its draw's quarter only in a history fill (m_fillList, m_drainFill) or as the first relight
         // under a lighting the clock moved, which keeps a moving light's correction tracking it; every other relight
         // holds the correction, so the bounce iteration under one lighting reads no sampling noise and converges as the
@@ -3610,7 +3651,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         // A listed probe either traced against this geometry or holds hits no change since its own geometry reaches.
         probe = (probe with { Geometry = geometry, LightIndex = index, Moved = false, Sweep = sweep, Lighting = lighting.Version, LocalVersion = lighting.LocalVersion, LitAt = lighting.CapturedAt, Passes = passes, ShadingBlock = lights.Index,
-            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = draws, Sampled = sampled });
+            Epoch = lighting.Epoch, JumpRelights = jumpRelights, History = history, Draws = draws, Blend = SdfMeshProbeRelight.BlendOf(sampled: sampled, held: held), ClearsCorrection = reset });
         if (!probe.Invalid && (GpuTrace is null)) {
             var origin = ((new Vector3(x: (candidate.Cell.X + 0.5f), y: (candidate.Cell.Y + 0.5f), z: (candidate.Cell.Z + 0.5f)) * layout.SpacingOf(level: candidate.Level)) + probe.Offset);
 
@@ -3625,9 +3666,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var spacing = layout.SpacingOf(level: candidate.Level);
             Relight(feedback: feedback, hits: probe.HitWords, layout: layout, lighting: lighting, lights: lights.Lights(index: index), local: lights.Local(index: index),
                 lows: lows, origin: origin, radiance: lights.Radiance(index: index), reuseLocal: reuseLocal, scene: scene, sky: lights.SkyLight(index: index), hold: in hold,
-                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws, history: probe.SampledHistory,
+                receiverReach: SurfaceReachOf(spacing: spacing), draw: probe.Draws, blend: probe.Blend,
                 correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index),
-                previous: (freshCorrection || (previous.Shading is null)) ? null : previous);
+                previous: (reset || (previous.Shading is null)) ? null : previous);
             probe = (probe with { Moved = Moves(trace: candidate.Trace, previous: previous, radiance: lights.Radiance(index: index), sky: lights.SkyLight(index: index),
                 correction: lights.Correction(index: index), skyCorrection: lights.SkyCorrection(index: index)) });
         }
@@ -3711,7 +3752,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // empty it receives each texel's reflectance its bounce leaves open (Shade's Open, zero for a miss or a back face).
     private void Relight(Vector3 origin, ReadOnlySpan<uint> hits, Layout layout, Lighting lighting, (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene,
         bool feedback, Span<Vector3> radiance, Span<Vector3> local, Span<Vector3> sky, bool reuseLocal, Span<uint> lights, in ReaderEpochs<Reclaimable>.Hold hold, Span<Vector3> open = default, ReadOnlySpan<FeedbackRead> readback = default, float receiverReach = 0f, bool countOverflow = true,
-        uint? draw = null, int history = 2, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null) {
+        uint? draw = null, int blend = 0, Span<Vector3> correction = default, Span<Vector3> skyCorrection = default, ProbeData? previous = null) {
         var directions = SdfMeshProbeDepth.RayDirections;
         var weights = SdfMeshProbeDepth.RayWeights;
         // Each texel's fixed light, its varying light for a hit and its sky for a miss, which a draw's quarter subtracts.
@@ -3759,7 +3800,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             sky[axis] /= AxisTotals[axis];
         }
         if ((draw is { } index) && !correction.IsEmpty) {
-            Correct(correction: correction, draw: index, feedback: feedback, fixedHits: fixedHits, fixedLights: fixedLights, history: history, hold: in hold, layout: layout,
+            Correct(correction: correction, draw: index, feedback: feedback, fixedHits: fixedHits, fixedLights: fixedLights, blend: blend, hold: in hold, layout: layout,
                 lighting: lighting, lows: lows, origin: origin, previous: previous, radiance: radiance, scene: scene, sky: sky, skyCorrection: skyCorrection);
         } else {
             correction.Clear();
@@ -3795,9 +3836,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
     // Estimates a probe's radiance correction from its draw's quarter (SdfMeshProbeRelight.HistoryLimit): each sampled
     // texel's light along a ray jittered inside its cell less its fixed light, over the quarter's share of the quadrature,
-    // blended into the correction history at one over the samples it holds (from none without `previous`), then adds the
-    // corrections to the radiance and sky-light cubes. KEEP IN SYNC with sdf-probe-relight-stage and sdf-probe-combine.
-    private void Correct(uint draw, int history, ReadOnlySpan<Vector3> fixedLights, ReadOnlySpan<bool> fixedHits, Vector3 origin, Layout layout, Lighting lighting,
+    // added into the correction at its blend's shares (SdfMeshProbeRelight.BlendOf; from none without `previous`), then
+    // adds the corrections to the radiance and sky-light cubes. KEEP IN SYNC with sdf-probe-relight-stage and
+    // sdf-probe-combine.
+    private void Correct(uint draw, int blend, ReadOnlySpan<Vector3> fixedLights, ReadOnlySpan<bool> fixedHits, Vector3 origin, Layout layout, Lighting lighting,
         (int X, int Y, int Z)[] lows, SdfMeshIrradianceScene scene, bool feedback, in ReaderEpochs<Reclaimable>.Hold hold, ProbeData? previous, Span<Vector3> radiance,
         Span<Vector3> sky, Span<Vector3> correction, Span<Vector3> skyCorrection) {
         var directions = SdfMeshProbeDepth.RayDirections;
@@ -3806,7 +3848,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         correction.Clear();
         skyCorrection.Clear();
-        for (var sample = 0; ((history > 0) && (sample < SdfMeshProbeDepth.QuarterCount)); sample++) {
+        for (var sample = 0; ((blend != 0) && (sample < SdfMeshProbeDepth.QuarterCount)); sample++) {
             var texel = SdfMeshProbeDepth.QuarterTexel(draw: draw, index: sample);
             var direction = SdfMeshProbeDepth.RadianceDirection(draw: draw, texel: texel);
             var jittered = Vector3.Zero;
@@ -3828,13 +3870,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 if (fixedHits[texel]) { correction[axis] -= (fixedLights[texel] * fixedWeight); } else { skyCorrection[axis] -= (fixedLights[texel] * fixedWeight); }
             }
         }
-        var share = ((history > 0) ? (1f / history) : 0f);
+        var keep = SdfMeshProbeRelight.KeptShareOf(blend: blend);
+        var add = SdfMeshProbeRelight.SampleShareOf(blend: blend);
 
         for (var axis = 0; (axis < 6); axis++) {
-            var scale = (SdfMeshProbeRelight.RadianceQuarters / AxisTotals[axis]);
+            var scale = ((SdfMeshProbeRelight.RadianceQuarters * add) / AxisTotals[axis]);
 
-            correction[axis] = Vector3.Lerp(value1: (previous is { } before) ? before.Correction[axis] : Vector3.Zero, value2: (correction[axis] * scale), amount: share);
-            skyCorrection[axis] = Vector3.Lerp(value1: (previous is { } kept) ? kept.SkyCorrection[axis] : Vector3.Zero, value2: (skyCorrection[axis] * scale), amount: share);
+            correction[axis] = ((((previous is { } before) ? before.Correction[axis] : Vector3.Zero) * keep) + (correction[axis] * scale));
+            skyCorrection[axis] = ((((previous is { } kept) ? kept.SkyCorrection[axis] : Vector3.Zero) * keep) + (skyCorrection[axis] * scale));
             radiance[axis] = Vector3.Max(value1: (radiance[axis] + correction[axis]), value2: Vector3.Zero);
             sky[axis] = Vector3.Max(value1: (sky[axis] + skyCorrection[axis]), value2: Vector3.Zero);
         }
@@ -4567,10 +4610,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // probe holds no reference and the probe cache keeps its entries natively.
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
-        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, bool Sampled = false) {
-        // The history a relight blends its quarter's sample at: zero where it holds the correction and draws no quarter
-        // (sdf-probe-relight-stage, sdf-probe-combine and Correct read zero so).
-        public int SampledHistory => (Sampled ? History : 0);
+        float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, int Blend = 0,
+        bool ClearsCorrection = false) {
+        // Whether the latest relight drew its quarter (Blend, SdfMeshProbeRelight.HistoryShift).
+        public bool Sampled => (Blend != 0);
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
         public LightBlock? Shading => ProbeStorage.Find<LightBlock>(index: ShadingBlock);
         public ReadOnlySpan<float> Sky => Hits!.Sky(index: HitIndex);

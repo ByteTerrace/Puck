@@ -174,7 +174,7 @@ public static class MeshSceneCommand {
     // it names, and each geometry leaf's triangle ordinals. A parallel hierarchy build numbers its nodes in whatever order
     // its tasks reach them, so the words themselves differ between two runs that build the same tree.
     private static ulong TreeHash(uint[] words) {
-        var hash = Puck.Maths.Fnv1aHash.Create();
+        var hash = Puck.Maths.ProbeHash.Create();
 
         if (words[0] != 0u) { Node(word: (int)words[0], top: true); }
         return hash.Value;
@@ -253,9 +253,5 @@ public static class MeshSceneCommand {
     }
     // The processor time the process has spent, in seconds: on a loaded machine a fairer measure of the work than the
     // wall clock.
-    private static double Processor() {
-        using var process = Process.GetCurrentProcess();
-
-        return process.TotalProcessorTime.TotalSeconds;
-    }
+    private static double Processor() => Puck.Hosting.HostProcessorTime.OwnCpuSeconds();
 }

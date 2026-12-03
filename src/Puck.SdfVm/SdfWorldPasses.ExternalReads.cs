@@ -57,7 +57,7 @@ public sealed partial class SdfWorldPasses {
             Observe(images: images, latch: in latch, reads: reads);
         }
         var screens = MarkSampled(entry: entry, frame: frame, sky: (sampled == ExternalReads.Sky), tables: tables, view: view, views: (part == SdfWorldPackage.Parts.Views));
-        var hash = Fnv1aHash.Create();
+        var hash = ProbeHash.Create();
 
         foreach (var screen in BitWords.Members(mask: screens)) {
             if (!Fold(hash: ref hash, images: images, read: view.Residency.ScreenRead(reads: reads, screen: tables.ScreenOfSlot(slot: screen), view: view.View))) { return null; }
@@ -69,7 +69,7 @@ public sealed partial class SdfWorldPasses {
         }
         return hash.Value;
 
-        static bool Fold(ref Fnv1aHash hash, ReadImages images, int read) {
+        static bool Fold(ref ProbeHash hash, ReadImages images, int read) {
             if ((read >= 0) && images.Unknown[read]) { return false; }
             hash.Add(value: unchecked((ulong)read));
             hash.Add(value: unchecked((ulong)((read >= 0) ? images.Revisions[read] : 0L)));

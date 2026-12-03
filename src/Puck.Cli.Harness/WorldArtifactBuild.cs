@@ -151,6 +151,16 @@ public static class WorldArtifactBuild {
                 }
                 path = lease.Path;
             }
+            // A build that sits in a checkout (its bin directory) must be that checkout's current tree; a frozen or
+            // published build outside any checkout is the caller's on purpose, such as a measurement's before side.
+            if (Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: path).MismatchWith(directory: Path.GetDirectoryName(path: path)!) is { } stale) {
+                lease?.Dispose();
+                lease = null;
+                error = $"--world-artifact {Puck.Abstractions.PuckPaths.Normalize(path: path)}: {stale}";
+                path = null;
+
+                return false;
+            }
             error = string.Empty;
 
             return true;

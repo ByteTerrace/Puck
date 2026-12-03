@@ -13,8 +13,6 @@ namespace Puck.AdvancedGamingBrick.Tests;
 /// consumed exactly — a field the save writes but the load leaves alone keeps the twin's value and fails the case.</para>
 /// </summary>
 public sealed class ComponentSnapshotRoundTripLawTests {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
     private const string PrimarySalt = "layout";
     private const string TwinSalt = "twin";
 
@@ -88,15 +86,7 @@ public sealed class ComponentSnapshotRoundTripLawTests {
             rom: rom
         ));
     }
-    private static ulong Hash(string key) {
-        var hash = FnvOffsetBasis;
-
-        foreach (var character in key) {
-            hash = ((hash ^ character) * FnvPrime);
-        }
-
-        return hash;
-    }
+    private static ulong Hash(string key) => Puck.Maths.ProbeHash.Compute(values: key.AsSpan());
     private static bool IsOwnState(Type type) => (
         (type.Assembly == typeof(AdvancedGamingBrickMachine).Assembly) ||
         (type.Assembly == typeof(ISnapshotable).Assembly)

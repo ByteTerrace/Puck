@@ -44,7 +44,7 @@ public sealed class TextSpeechSource : IAudioBlockSource {
         m_patch = patch;
         m_pitch = pitchThousandths;
         m_formant = formantThousandths;
-        m_seed = Fnv1aHash.Compute(values: text);
+        m_seed = ProbeHash.Compute(values: text);
         var cadence = (((cadenceTicks * AudioMixer.FramesPerSimStep) * 1000) / paceThousandths);
         var schedule = new List<SpeechSyllable>();
         var frame = 0L;

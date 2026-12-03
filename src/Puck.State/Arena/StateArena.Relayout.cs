@@ -209,6 +209,7 @@ public sealed partial class StateArena {
 
         m_changeDiffers = new ArenaColumnBuffer<bool>?[ArenaColumns.All.Length];
         m_changeStamp = new ArenaColumnBuffer<long>?[ArenaColumns.All.Length];
+        m_memberKeysBefore = null;
         Array.Clear(array: m_windowStamp);
         m_reindexCount = 0;
         m_touchedCount = 0;

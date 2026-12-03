@@ -154,7 +154,7 @@ internal static class Diagnostics {
             height: framebuffer.Height
         );
 
-        var pixelHash = Fnv1aHash.Compute(values: MemoryMarshal.AsBytes(span: pixels));
+        var pixelHash = ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: pixels));
 
         var bootDetail = ((bootRom is null)
             ? "seeded handoff"

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.InteropServices;
+using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
@@ -82,7 +82,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
                 try {
                     using var process = Process.GetProcessById(processId: member);
 
-                    if (CpuSeconds(process: process) is var seconds && double.IsFinite(d: seconds)) {
+                    if (HostProcessorTime.CpuSeconds(process: process) is var seconds && double.IsFinite(d: seconds)) {
                         cpuSeconds += seconds;
                         timed = true;
                     }
@@ -94,29 +94,6 @@ public sealed partial class HostProbe(string checkoutRoot) {
         return [.. holds.Where(predicate: hold => !holds.Any(predicate: other => (other.Id != hold.Id) && other.Members.Contains(value: hold.Id)))];
     }
 
-    [LibraryImport(libraryName: "kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
-    private static partial bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
-    /// <summary>Gets the ticks <see cref="CpuTimes"/> counts in one second: 100-nanosecond units on Windows, jiffies on Linux.</summary>
-    public static double CpuTicksPerSecond => (OperatingSystem.IsWindows() ? 10_000_000.0 : 100.0);
-    /// <summary>Reads the machine's idle and total CPU time, summed over every logical processor, since boot.</summary>
-    /// <returns>The idle and total time in <see cref="CpuTicksPerSecond"/> ticks, or <see langword="null"/> when the platform cannot say.</returns>
-    public static (ulong Idle, ulong Total)? CpuTimes() {
-        if (OperatingSystem.IsWindows()) {
-            // Kernel time includes idle time.
-            return (GetSystemTimes(idle: out var idle, kernel: out var kernel, user: out var user)
-                ? (idle, (kernel + user))
-                : null);
-        }
-        if (OperatingSystem.IsLinux()) {
-            var fields = File.ReadLines(path: "/proc/stat").First().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ').Skip(count: 1).Select(selector: static field => ulong.Parse(provider: CultureInfo.InvariantCulture, s: field)).ToArray();
-
-            // user nice system idle iowait irq softirq steal: idle and iowait are not busy.
-            return ((fields[3] + fields[4]), fields.Take(count: 8).Aggregate(func: static (sum, field) => (sum + field), seed: 0UL));
-        }
-
-        return null;
-    }
     // The commit a process holds now (its private bytes) and the physical memory it holds (its working set); zero and NaN
     // when the platform will not say.
     private static (double PrivateGb, double WorkingSetGb) Footprint(Process process) {
@@ -143,16 +120,6 @@ public sealed partial class HostProbe(string checkoutRoot) {
         } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException or NotSupportedException)) { }
 
         return new HostPeaks(PrivateGb: privateGb, ResidentGb: HostRunningStart.ResidentOf(privateGb: privateGb, privateResidentGb: resident, workingSetGb: workingSetGb), WorkingSetGb: workingSetGb);
-    }
-    /// <summary>Reads the CPU time a process has used in total.</summary>
-    /// <param name="process">The process.</param>
-    /// <returns>The seconds, or NaN when the platform will not say (the process exited, or belongs to another user).</returns>
-    public static double CpuSeconds(Process process) {
-        try {
-            return process.TotalProcessorTime.TotalSeconds;
-        } catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or NotSupportedException) {
-            return double.NaN;
-        }
     }
     /// <summary>Reads when a process started.</summary>
     /// <param name="process">The process.</param>
@@ -196,11 +163,11 @@ public sealed partial class HostProbe(string checkoutRoot) {
     /// <returns>The reading.</returns>
     public HostSample Sample(TimeSpan firstInterval) {
         if (m_previous is null) {
-            m_previous = CpuTimes();
+            m_previous = HostProcessorTime.CpuTimes();
             Thread.Sleep(timeout: firstInterval);
         }
 
-        var times = CpuTimes();
+        var times = HostProcessorTime.CpuTimes();
         var cpu = CpuPercent(after: times, before: m_previous);
 
         m_previous = times;
@@ -226,7 +193,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
                     var kind = HostProcesses.RunningStart(commandLine: commandLine, name: name);
 
                     // Only a tracked start pays the handle its CPU time is read through.
-                    running.Add(item: (process.Id, name, commandLine, privateGb, workingSetGb, kind, ((kind is null) ? double.NaN : CpuSeconds(process: process))));
+                    running.Add(item: (process.Id, name, commandLine, privateGb, workingSetGb, kind, ((kind is null) ? double.NaN : HostProcessorTime.CpuSeconds(process: process))));
                 }
             }
         }
