@@ -177,6 +177,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         view.Residency.Retain();
 
+        SdfWorldTables ready;
+
         try {
             // The pass's on-demand pipelines start once the tables exist, beside the residency's up-front set: started after
             // the residency is ready, a cold driver translates them only once the whole set is built, and the first frame
@@ -184,18 +186,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             if (OnDemandKernelsOf(context: context) is { Length: > 0 } kernels) {
                 var tables = await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 Volatile.Write(location: ref m_onDemandSource, value: new OnDemandSource(Cache: context.Pipelines, Device: context.Device));
-                await Task.WhenAll(
-                    tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken),
-                    view.Residency.WaitReadyAsync(cancellationToken: cancellationToken)
-                ).ConfigureAwait(continueOnCapturedContext: false);
-            } else {
-                await view.Residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             }
+            ready = await view.Residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         } catch {
             view.Residency.Release();
             throw;
         }
-        return new Built(view: view);
+        return new Built(tables: ready, view: view);
     }
     // Whether a views pass shades in bins: its fragment gave it the filter record to read (SdfWorldPackage.WithBins).
     internal static bool ShadesInBins(RenderGraphPackageRecorderContext context) =>
@@ -219,29 +217,33 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         var objects = ((built as Built) ?? throw new ArgumentException(message: "An sdf.world pass is created from its own build.", paramName: nameof(built)));
         var view = objects.Take();
+        // The recorders lay out their sets against the build's tables, never the residency's current ones, which a park
+        // since the build has given back.
+        var tables = objects.Tables;
 
         Hold(residency: view.Residency);
 
         try {
             if ((context.Part == SdfWorldPackage.Display) || (context.Part?.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-") == true)) {
-                return new SdfOpticsRecorder(context: context, groups: groups, owner: this, view: view);
+                return new SdfOpticsRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
             }
             if (context.Part == SdfWorldPackage.Resolve) {
-                return new SdfResolveRecorder(context: context, groups: groups, owner: this, view: view);
+                return new SdfResolveRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
             }
             if ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite)) {
-                return new SdfSkyRecorder(context: context, groups: groups, owner: this, view: view);
+                return new SdfSkyRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
             }
             if (context.Part == SdfWorldPackage.Parts.GlassShade) {
-                return new SdfGlassRecorder(context: context, groups: groups, owner: this, view: view);
+                return new SdfGlassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
             }
             if (context.Part is SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.GlassTiles) {
-                return new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, view: view);
+                return new SdfGlassTilesRecorder(context: context, groups: groups, owner: this, tables: tables, view: view);
             }
             return new SdfWorldPassRecorder(
                 context: context,
                 groups: groups,
                 owner: this,
+                tables: tables,
                 view: view
             );
         } catch {
@@ -364,14 +366,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // render's poses as current and the preceding upload's as previous, which the instance reads as its own scope's
     // (PosesOf), so only a draw its view can show moving breaks its history. Temporal names whether the recording pass belongs
     // to the temporal fragment, which every pass of one installed graph agrees on; unread is the instance's unread frames
-    // the recording carries.
-    internal SdfTemporalHistory TemporalOf(string instance, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread, uint renderWidth = 0, uint renderHeight = 0) {
+    // the recording carries; tables are the ones the recording staged (SdfWorldResidency.Staged).
+    internal SdfTemporalHistory TemporalOf(string instance, SdfWorldTables tables, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread, uint renderWidth = 0, uint renderHeight = 0) {
         var entry = Refresh(instance: instance);
 
         if (entry.TemporalFrame != m_frame) {
             entry.TemporalFrame = m_frame;
             entry.InstalledTemporal = temporal;
-            var poses = PosesOf(entry: entry, tables: view.Residency.Tables!);
+            var poses = PosesOf(entry: entry, tables: tables);
 
             entry.Temporal.Prepare(
                 camera: SnapshotOf(view: view).Camera,
@@ -1151,7 +1153,12 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // Where an on-demand pass's pipelines came from.
     private sealed record OnDemandSource(GpuPassPipelineCache Cache, IGpuDeviceContext Device);
     // What a pass's build hands its recorder: the view, whose residency the build holds until the recorder takes it.
-    private sealed class Built(SdfWorldView view) : IDisposable {
+    // A pass's build: the view it renders, held, and the tables its residency held when it was ready, whose pipelines lay
+    // out the recorder's sets. A park retires the tables but never the residency's pipelines (SdfWorldTables takes them
+    // from the residency and disposes none), so a recorder created after a park still lays out against valid layouts.
+    private sealed class Built(SdfWorldView view, SdfWorldTables tables) : IDisposable {
+        public SdfWorldTables Tables => tables;
+
         private bool m_taken;
 
         public void Dispose() {

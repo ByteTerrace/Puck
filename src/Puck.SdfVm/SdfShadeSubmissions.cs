@@ -91,11 +91,12 @@ public sealed class SdfShadeSlots {
     // (SdfWorldPasses.SignatureOf). A recording never refuses its plan. A unit records only with a kernel it holds: the
     // views kernel of the plan's binning, or the glass kernel; a pixel of a unit that lacks it is the interpreter's, as its
     // readiness bits say, and the tier the recording is held to says so (SdfWorldResidency.ShadeTierOf).
-    internal SdfShadeSelection RecordSelection(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, bool glass = false) {
+    internal SdfShadeSelection RecordSelection(int slot, SdfWorldResidency residency, SdfWorldTables tables, SdfShadeDispatch plan, bool glass = false) {
         ArgumentNullException.ThrowIfNull(residency);
+        ArgumentNullException.ThrowIfNull(tables);
         ArgumentNullException.ThrowIfNull(plan);
         var kernel = (glass ? SdfKernel.Glass : (plan.Binned ? SdfKernel.ViewsShade : SdfKernel.Views));
-        var pipelines = glass ? residency.Tables!.GlassShadeSelection(residency.Frame!, residency.ShadeSelection)
+        var pipelines = glass ? tables.GlassShadeSelection(residency.Frame!, residency.ShadeSelection)
             : Subset(units: residency.ShadeSelection, state: kernel, keep: static (unit, kernel) => unit.Holds(kernel: kernel));
         var priced = plan.Covers(tier: (glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)));
 
