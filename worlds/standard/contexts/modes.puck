@@ -1,7 +1,7 @@
 // Which actions are live in which context. A binding group decides what a key or button does; an `inputModes` family
 // decides which actions the simulation accepts at all, and what stays held across a change. This library is the family
 // for the contexts the engine's engagement selects, which a world lists in its own `inputModes` beside the families of
-// the contexts it opts into (terminal.puck's `terminalFamily`, typing.puck's `typingFamily`, instrument.puck's
+// the contexts it opts into (terminal.puck's `terminalFamily`, ../typing.puck's `typingFamily`, ../instrument.puck's
 // `instrumentFamily`). It hands its importers lets and a function and emits no document.
 //
 //   import "../standard/contexts/modes"

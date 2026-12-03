@@ -1,7 +1,7 @@
 // The standard semantic input vocabulary. Modules consume names; each shared action is declared here once, and the
 // standard's controls bind them. A module that owns an action declares it beside its use (the `noclip` channel is
 // noclip.puck's), and a world declares its own beside these in its own documents (the debug world's suit switch is its
-// suit.puck's).
+// ../debug/suit.puck's).
 schema: "puck.world.definition.v1"
 
 // Each owner's retained input, sized for a pad played as a player plays it: both sticks moving every tick are four axis

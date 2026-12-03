@@ -85,7 +85,7 @@ let consoleLook = {
 // `color`, its corners rounded by `round`; `faceText` letters `template` (literal text and `{state.<row>.<key>}`
 // placeholders) in `ink` at an em of `em`, shrunk to fit the rectangle, `wrap` breaking lines at its width, `markup`
 // reading colour tags and `spacing` the line spacing. The box reaches `depth` either side of the glass, past any
-// rounding, so only the glass that wears the paint's palette slot takes it. The floor's consoles (shapes.puck) and the
+// rounding, so only the glass that wears the paint's palette slot takes it. The floor's consoles (../debug/shapes.puck) and the
 // game station (game-station.puck) draw their interfaces with these two.
 function faceFill(at, rotation, half, color, round = 0, depth = 0.03) = {
   type: "Box"

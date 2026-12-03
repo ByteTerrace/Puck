@@ -32,8 +32,8 @@
 // its sizes the group's, and every row it stands is parented to the group's root (`parent`). The host builds the wall a
 // mouth opens in, with a hole the bore's size there: `sizeTunnelMouth` gives each mouth's point, heading and opening.
 //
-// The world that expands a tunnel imports size.puck's size register (bodies.scale) and size-hold.puck, as a size field
-// needs, and place.puck for the door's reach.
+// The world that expands a tunnel imports a size register (bodies.scale; the debug world's is ../debug/size.puck's) and
+// size-hold.puck, as a size field needs, and place.puck for the door's reach.
 //
 // sizeTunnel(
 //   name:      names its rows (`sizeTunnel-<name>`), prototypes, placements, rules and size field (`tunnel-<name>`)

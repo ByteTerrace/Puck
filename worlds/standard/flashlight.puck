@@ -9,7 +9,7 @@
 // The torch's shapes, its carry offset and its light's place and aim are in the engine frame a body faces in: a body
 // faces -Z, so +X is its right.
 
-// The bodies that carry a torch: the debug world's seats and visitors (gallery/layout.puck's rentalBodies).
+// The bodies that carry a torch: the debug world's seats and visitors (../debug/gallery/layout.puck's rentalBodies).
 let flashlightBodies = range(0, 12)
 // Where the torch rides on its body, in the body's frame: at the right shoulder, a little ahead of the chest.
 let flashlightCarry = [0.2, 1.25, -0.32]

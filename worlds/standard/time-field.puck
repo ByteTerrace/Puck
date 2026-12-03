@@ -78,7 +78,7 @@ function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) +
 
 // The cast's input: the `timeField` channel, pressed through the console (`body.press timeField`), since the standard
 // binds none. A world whose `inputModes` families list their channels adds `timeField` where its players may cast (the
-// debug world's input-modes.puck `controls`).
+// debug world's ../debug/input-modes.puck `controls`).
 template timeFieldControls() {
   channels [
     { composition: true, name: "timeField", shape: Binary }

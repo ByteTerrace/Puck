@@ -12,7 +12,7 @@
 // pointer surface: a finger, a pen or a mouse click all arrive as contacts (forEach: contacts(<surface>)), the one door
 // each takes. A drag on the steps scrolls them with the finger, and a flick lets them run on and slow (`learnFriction`
 // a tick); the wheel scrolls them for a seat engaged at the panel's terminal (the standard's `scroll` channel, which
-// terminal.puck binds to the wheel, live in the world's `inputModes`).
+// contexts/terminal.puck binds to the wheel, live in the world's `inputModes`).
 //
 // A panel's subject is a row of the world's subject table, the index the world writes to the panel's `learnSubject`
 // cell (a station's chosen exhibit). The table, `learnSubjectsState(subjects)`, holds each subject's formula reference
