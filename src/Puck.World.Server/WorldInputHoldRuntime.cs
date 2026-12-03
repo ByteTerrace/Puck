@@ -244,6 +244,16 @@ public sealed class WorldInputHoldRuntime {
         }
     }
 
+    /// <summary>The fewest expired history entries a participant drops at once; the history compacts only when at
+    /// least this many, and at least half of it, have expired.</summary>
+    public const int HistoryCompactionFloor = 256;
+
+    /// <summary>The most entries a participant's history holds: either fewer than
+    /// <see cref="HistoryCompactionFloor"/> have expired ahead of the live window, or fewer than half the history has,
+    /// and the live window is at most one more than the largest ceiling
+    /// (<see cref="WorldInputHoldSettings.MaxCeilingTicks"/>).</summary>
+    public const int MaxHistory = ((2 * (WorldInputHoldSettings.MaxCeilingTicks + 1)) + HistoryCompactionFloor);
+
     private sealed class ParticipantState {
         private readonly List<WorldSubmittedInput> m_history = [];
 
@@ -297,8 +307,8 @@ public sealed class WorldInputHoldRuntime {
         public WorldSubmittedInput PushAndSelect(WorldSubmittedInput current, int ticksAgo, int ceilingTicks) {
             // Keep the same checkpoint history and compaction positions. A short history reserves its largest
             // extent before the first append; large authored holds still grow on demand instead of at admission.
-            if (((uint)ceilingTicks) < 256U) {
-                m_history.EnsureCapacity(capacity: (ceilingTicks + 257));
+            if (((uint)ceilingTicks) < HistoryCompactionFloor) {
+                m_history.EnsureCapacity(capacity: (ceilingTicks + HistoryCompactionFloor + 1));
             }
             m_history.Add(item: current);
 
@@ -313,7 +323,7 @@ public sealed class WorldInputHoldRuntime {
             );
 
             if (
-                (m_historyStart >= 256) &&
+                (m_historyStart >= HistoryCompactionFloor) &&
                 (m_historyStart >= (m_history.Count / 2))
             ) {
                 m_history.RemoveRange(

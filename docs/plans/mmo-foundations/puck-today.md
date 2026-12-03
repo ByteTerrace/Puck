@@ -581,8 +581,8 @@ the admission map keyed by source and incarnation (`:2452-2465`), and the
 limits (`src/Puck.World.Server/WorldTransferLimits.cs:6`, `:12`, `:17`, `:21`)
 **[opened]**. The escrow section of a checkpoint carries leases, commits,
 mobility leases, mobility admissions, spent keys, floors and custody
-(`src/Puck.World.Server/WorldAuthorityCheckpointCodec.Escrow.cs:273`, `:294`,
-`:308`, `:331`, `:342`, `:349`) **[opened]**.
+(`src/Puck.World.Server/WorldTransferEscrowCheckpoint.cs:31`, `:32`,
+`:34`, `:35`, `:38`, `:39`, `:40`) **[opened]**.
 
 A titled incarnation without its companion leaf is refused
 (`src/Puck.World.Server/WorldTransferEscrow.cs:2093-2097`) **[opened]**. A
@@ -592,7 +592,7 @@ incarnations itself **[inference]** from the search.
 
 ### The crossing log and which hosts install one
 
-The log interface **[opened]** (`src/Puck.World.Server/WorldCrossingRecord.cs:185-192`):
+The log interface **[opened]** (`src/Puck.World.Server/WorldCrossingRecord.cs:259-266`):
 
 ```csharp
 /// <summary>The durable log an authority writes its crossing records ahead through. An implementation answers only
@@ -642,9 +642,9 @@ namespace to grants by an exact row, else the `*` row
 the Entra session segment is minted per process, only a `*` row can admit an
 API user's arrivals **[inference]**.
 
-The deployed debug world admits every authenticated authority, with the whole
-document, and admits remote visitors through the standard visitor row
-**[opened]** (`worlds/debug/debug.puck:102-122`):
+The prior-art debug world admitted every authenticated authority, with the whole
+document, and admitted remote visitors through the standard visitor row
+**[opened]** (`experimental/debug-world/debug.puck`):
 
 ```text
 admission [
@@ -670,8 +670,8 @@ admission [
 ]
 ```
 
-The garden and the night field author the same row
-(`worlds/debug/garden.puck:34-51`, `worlds/debug/night.puck:28-45`)
+The prior-art garden and night field authored the same row
+(`experimental/debug-world/garden.puck`, `experimental/debug-world/night.puck`)
 **[opened]**. With the deployed provider, every member of the configured
 Entra group who connects is such an authority **[inference]**.
 
@@ -714,12 +714,12 @@ checks custody through the escrow's custody reducer (`:1978-1979`), and
 `WorldCompanionCustody.VerifyReturn` answers `NotMyTitle`, `Stale`, `Released`
 or `Pending` (`src/Puck.World.Server/WorldCompanionCustody.cs:552-576`)
 **[opened]**. `Recall`, `Noticed`, `Release`, `Retire`, `Stranded` and
-`GraceElapsed` records are declared (`src/Puck.World.Server/WorldCrossingRecord.cs:127-150`)
+`GraceElapsed` records are declared (`src/Puck.World.Server/WorldCrossingRecord.cs:196-224`)
 and folded by the reducer (`src/Puck.World.Server/WorldCompanionCustody.cs:274-311`),
-but the only `new WorldCrossingRecord.Recall(`, `Release(`, `Stranded(`,
-`GraceElapsed(`, `Noticed(` and `Retire(` in `src/` are the codec's decoders
-(`src/Puck.World.Server/WorldAuthorityCheckpointCodec.Crossings.cs:573-626`)
-**[opened]**. Nothing mints them, so steps 6 (separation, stranding, shed,
+but no `new WorldCrossingRecord.Recall(`, `Release(`, `Stranded(`,
+`GraceElapsed(`, `Noticed(` or `Retire(` appears in `src/`: only the reader the
+wire-record generator writes for the `WorldCrossingRecord` union constructs them
+(`src/Puck.World.Server/WorldCrossingRecord.cs:109`) **[opened]**. Nothing mints them, so steps 6 (separation, stranding, shed,
 retire) and 7 (recall and release) are not in the code **[inference]**. Step
 8's explicit stop is built (`WorldInstanceHost.Stop`, section 8); its reaping
 widening is not checked here. Step 9's `worlds/standard/` row declaring
@@ -1041,8 +1041,8 @@ named in sections 1 to 3 of the catalogue, `docs/plans/companion-redesign.md`,
 `docs/reference/attestation.md`. Two holding citations are narrower than their
 prose: `src/Puck.World.Server/WorldAdjacencyFields.cs` declares the
 local arrays, while the copy into them is the pinned snapshot path; and
-`src/Puck.World.Server/WorldAuthorityCheckpointCodec.Escrow.cs:308-314` shows
-mobility admissions, with leases at `:273` and `:294`.
+`src/Puck.World.Server/WorldTransferEscrowCheckpoint.cs:35` shows
+mobility admissions, with leases at `:31` and `:34`.
 
 ## Open questions
 

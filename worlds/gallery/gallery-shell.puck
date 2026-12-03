@@ -19,5 +19,11 @@ metadata {
   description: "The gallery building and its theme alone, every module left out."
 }
 
-galleryStand(frame: galleryFrame, floors: galleryFloorsShell, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryStand(
+  frame: galleryFrame,
+  floors: galleryFloorsShell,
+  seats: gallerySeats,
+  players: galleryPlayers,
+  home: "building/"
+)
 galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsShell)

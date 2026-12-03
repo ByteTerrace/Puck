@@ -578,7 +578,17 @@ public static partial class WorldWireCodec {
     /// <summary>Returns the bytes <see cref="WritePrincipal"/> writes for a principal.</summary>
     /// <param name="principal">The principal.</param>
     /// <returns>The byte count.</returns>
-    public static int PrincipalSize(Principal principal) => (1 + sizeof(int) + sizeof(int) + WireRecordSupport.NullableStringSize(value: principal.Name));
+    public static int PrincipalSize(Principal principal) => ((1 + sizeof(int) + sizeof(int)) + WireRecordSupport.NullableStringSize(value: principal.Name));
+    /// <summary>Returns the bytes <see cref="WriteGrantee"/> writes for a grantee: its kind byte, then a group's id or
+    /// an actor's principal.</summary>
+    /// <param name="grantee">The grantee.</param>
+    /// <returns>The byte count.</returns>
+    public static int GranteeSize(Grantee grantee) => (1 + ((grantee.Kind == GranteeKind.Group)
+        ? WireRecordSupport.StringSize(value: (grantee.Name ?? string.Empty))
+        : PrincipalSize(principal: grantee.Principal)));
+    /// <summary>The bytes <see cref="WritePrincipal"/> writes for a principal with no name: the kind byte, the index,
+    /// the generation and the name's presence byte.</summary>
+    public const int PrincipalMinimumBytes = (1 + sizeof(int) + sizeof(int) + 1);
     /// <summary>Writes an intent source as <see cref="TryWriteIntentSource"/> does, refusing by exception for a codec
     /// whose encoder has no refusal channel.</summary>
     /// <param name="writer">The writer.</param>

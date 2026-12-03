@@ -31,7 +31,7 @@ public sealed class MeshCommandTests {
         File.Copy(
             destFileName: Path.Combine(path1: fonts, path2: "inter-regular.ttf"),
             overwrite: true,
-            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/debug/fonts/inter-regular.ttf")
+            sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/fonts/inter-regular.ttf")
         );
 
         return directory.WriteBytes(

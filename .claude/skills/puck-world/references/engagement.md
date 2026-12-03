@@ -188,7 +188,7 @@ default is stored as the default itself, never as a composition — so
 `CollectApplicationHolders(target, into)`. The transition hook that feeds
 `WorldEventFeed.QueueRouteEngaged`/`QueueRouteDisengaged` fires per member
 added/removed. The set is captured in `WorldGrantsGranteeCheckpoint` and
-round-trips through `WorldAuthorityCheckpointCodec.Grants`.
+round-trips through the grants section's generated codec (`WorldGrantsCheckpoint`).
 
 The set doubles as the `engagement` context FAMILY for seat bindings:
 `engaged|none` per seat is a loopback READ of whether `Applications` names

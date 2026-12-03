@@ -376,7 +376,10 @@ public sealed partial class FederationTransferLawTests {
                 entries[index] = Reencoded(changed: decoded with {
                     Request = decoded.Request with { Members = [decoded.Request.Members[0] with { Mobility = null }, decoded.Request.Members[1]] },
                 }); break;
-            case "turn": entries[index] = Reencoded(changed: WithFirstMember(member: decoded.Members[0] with { TravelTurn = FixedQ4816.FromInteger(value: 7) })); break;
+            case "turn":
+                entries[index] = arrival with {
+                    Encoded = WithTurn(encoded: WorldAuthorityCheckpointCodec.EncodeCrossingArrival(arrival: WithFirstMember(member: decoded.Members[0] with { TravelTurn = SentinelTurn })), turn: FixedQ4816.FromInteger(value: 7)),
+                }; break;
             case "continuum":
                 entries[index] = Reencoded(changed: WithFirstMember(member: decoded.Members[0] with {
                     Continuum = new WorldContinuumTrajectory(BoundaryEvents: 0, ConsumedThroughEngineTick: 5, ContinuumEndEngineTick: 5, ContinuumStartEngineTick: 10, PreviousPosition: default, SourceTick: 0),

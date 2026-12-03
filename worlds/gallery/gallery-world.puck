@@ -2,15 +2,18 @@
 // gallery-half.puck, gallery-double.puck) decide beside the building they stand (building/root.puck's `galleryStand`).
 // Its seats and visitors, the body capacity they and the building's own bodies sum to, the spawn its seats boot at, who
 // it admits, the hand torches it stocks, and the patrol tool's samples. A module library of the gallery's worlds, not of
-// the building: another world that stands the gallery makes these choices itself (../official/official.puck).
+// the building: another world that stands the gallery makes these choices itself (../official/official.puck,
+// ../debug/debug.puck).
 
 import "../standard/visitors"
 import "../standard/flashlight"
-import "shapes"
 import "building/root"
 
-// The bodies the gallery's players hold at once: its local seats and its visitors (shapes.puck's populations).
-let galleryPlayers = (seatPopulation + visitorPopulation)
+// The gallery worlds' own seat and visitor counts, and the total body capacity for a given floor selection.
+let gallerySeats = 4
+let galleryVisitors = 8
+let galleryPlayers = (gallerySeats + galleryVisitors)
+function galleryWorldCapacity(floors) = (galleryPlayers + galleryStandBodies(floors))
 // The hand torches the gallery stocks.
 let galleryTorches = 8
 
@@ -36,12 +39,11 @@ template galleryWorldChoices(frame, floors) {
   // The seats boot on the west forecourt facing the entrance, with the hall's length beyond it.
   spawnPoints [galleryForecourtSpawn(frame)]
 
-  // The gallery's population (shapes.puck's `galleryPopulation`: its seats, its visitors and the further slots it keeps),
-  // and the bodies the building stands on its own.
+  // The gallery's seats and visitors, plus the bodies the building stands on its own.
   bodies {
-    capacity: (galleryPopulation + galleryStandBodies(floors))
-    localSeats: seatPopulation
-    networkPlayers: visitorPopulation
+    capacity: galleryWorldCapacity(floors)
+    localSeats: gallerySeats
+    networkPlayers: galleryVisitors
     seatSpawns [forecourt]
   }
 }
