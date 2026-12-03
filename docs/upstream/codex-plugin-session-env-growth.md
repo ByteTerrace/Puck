@@ -46,6 +46,9 @@ again after more compactions.
 
 ## Report
 
-Not filed yet. The draft: `appendEnvVar` should replace a variable's existing line rather than append
-another, or the hook should write the file once per session. Separately, Claude Code could hand
-SessionStart a fresh env file on each run.
+Filed upstream and still open as
+[openai/codex-plugin-cc#661](https://github.com/openai/codex-plugin-cc/issues/661). Later duplicates
+are #788, #819, #824 and #830; #830 describes this Windows Bash failure. Version 1.0.6 is the latest
+release, so updating the plugin doesn't help yet. The fix it needs: `appendEnvVar` should replace a
+variable's existing line rather than append another. Separately, Claude Code could hand SessionStart
+a fresh env file on each run.
