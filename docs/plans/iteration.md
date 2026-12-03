@@ -338,11 +338,14 @@ built; its readings go ahead of further cuts to the bake's CPU stages.
      one definition, `SdfFieldFormulas.EdgeRoot`, which the catalogue
      generator lowers to the host's reader (`SdfEdgeRoot`) and the surface
      kernel's (`isa/sdf-edge-root.hlsli`, `sdf-mesh-bake-surface`, which holds
-     the search's state in groupshared memory so the gradient kernel keeps its
-     registers), and the final lattice's crossings and gradients are one stage
-     of surface rows (`SdfSampledLattice.SurfaceRows`), each chunk one readback
-     round trip however many probes its searches take. The crossings stage
-     walks only the cells a crossing may lie in (`SdfSampledLattice.MarkCells`).
+     each row's search and probe placement in groupshared memory so its walk
+     holds no more registers than the gradient kernel's), and the final
+     lattice's crossings and gradients are one stage of surface rows
+     (`SdfSampledLattice.SurfaceRows`), each chunk one readback round trip
+     however many probes its searches take. The crossings stage walks only the
+     cells a crossing may lie in (`SdfSampledLattice.MarkCells`), and in a
+     refined cell only the blocks whose signs may change
+     (`SdfSampledLattice.MarkSignBlocks`).
      The
      [mesh-bake reference](../../.claude/skills/rendering/references/mesh-bake.md#contouring)
      holds the rules. Owed: a cold bake held and free-running against the

@@ -11,7 +11,10 @@ public static class SdfMeshBakeTapsHlsl {
     public const string FileName = "sdf-bake-taps.hlsli";
 
     /// <summary>Generates the include.</summary>
-    /// <returns>The HLSL function that selects a tetrahedral tap direction by sample index, with zero for the centre.</returns>
+    /// <returns>The HLSL functions that select a tetrahedral tap direction by sample index, with zero for the centre,
+    /// and that scale a tap's direction by a value.</returns>
+    /// <exception cref="InvalidOperationException">An offset's component is not one or minus one, which the scaled
+    /// direction's sign masks assume.</exception>
     public static string Generate() {
         var text = new StringBuilder();
 
@@ -33,6 +36,24 @@ public static class SdfMeshBakeTapsHlsl {
         }
         Line(line: "        default: return 0.0;");
         Line(line: "    }");
+        Line(line: "}");
+        Line();
+
+        // Bit t of an axis's mask is set where tap t's component along it is one rather than minus one.
+        var masks = new uint[3];
+        for (var i = 0; i < offsets.Length; i++) {
+            for (var axis = 0; axis < 3; axis++) {
+                var component = offsets[i][axis];
+                if (MathF.Abs(x: component) != 1f) { throw new InvalidOperationException(message: $"Tap {i + 1}'s component {axis} is {component}; the scaled direction's sign masks hold only one or minus one."); }
+                if (component > 0f) { masks[axis] |= (1u << (i + 1)); }
+            }
+        }
+        string Mask(uint mask) => "0x" + mask.ToString(format: "X", provider: CultureInfo.InvariantCulture) + "u";
+        Line(line: "// A tap's direction times a value, for taps 1 to SDF_BAKE_GRADIENT_TAPS, read from each axis's mask of the taps that run");
+        Line(line: "// its positive way rather than through sdfBakeTap's switch, so a kernel that needs a tap's direction on both sides of a");
+        Line(line: "// field walk recomputes it after the walk instead of holding the direction, or the switch's comparisons, through it.");
+        Line(line: "float3 sdfBakeTapTimes(uint tap, float value) {");
+        Line(line: $"    return value * (float3((uint3({Mask(mask: masks[0])}, {Mask(mask: masks[1])}, {Mask(mask: masks[2])}) >> tap) & 1u) * 2.0 - 1.0);");
         Line(line: "}");
         Line();
         Line(line: "#endif");
