@@ -20,6 +20,7 @@ regression to repair.
 | `scripts/recording` | `src/Puck.Recording/scripts/` | 2026-08-02 |
 | `Puck.BareMetal` | (never in the build) | — |
 | `Puck.Platform.Switch` | `src/Puck.Platform/Switch/` | — |
+| `debug-world` | `worlds/debug/` (old debug world, its destinations, and `basis: "debug"` tests) | 2026-12-03 |
 | `src/`, `tests/`, `worlds/` | The same paths at the repository root | While the debug world is the one live world |
 
 The `src/`, `tests/` and `worlds/` trees hold every world but the debug world,
