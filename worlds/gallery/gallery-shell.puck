@@ -22,7 +22,7 @@ metadata {
 galleryStand(
   frame: galleryFrame,
   floors: galleryFloorsShell,
-  seats: seatPopulation,
+  seats: gallerySeats,
   players: galleryPlayers,
   home: "building/"
 )

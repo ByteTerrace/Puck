@@ -18,7 +18,7 @@ namespace Puck.Cli.Tests;
 public sealed class McpInteropTests {
     // Bounds a wait on the child process; it measures nothing.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 30);
-    // The world every law boots, repository-relative: the gallery root, never the quarantined debug world.
+    // The world every law boots, repository-relative: the gallery root.
     private const string GalleryRoot = "worlds/gallery/gallery.puck";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;

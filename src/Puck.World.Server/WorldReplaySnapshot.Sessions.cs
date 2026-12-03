@@ -29,37 +29,26 @@ public sealed partial class WorldReplaySnapshot {
                     reader: ref reader,
                     what: "session template"
                 ),
-                MintedGrants: ReadSessionGrants(
-                    reader: ref reader,
-                    revoke: false
-                )
+                MintedGrants: ReadSessionGrants(reader: ref reader)
             ),
             17 => new WorldServerEvent.SessionEmbodied(
                 Session: session,
                 BodyIndex: reader.ReadInt32(),
                 BodyGeneration: reader.ReadInt32(),
-                MintedGrants: ReadSessionGrants(
-                    reader: ref reader,
-                    revoke: false
-                )
+                MintedGrants: ReadSessionGrants(reader: ref reader)
             ),
             _ => new WorldServerEvent.SessionEnded(
                 Session: session,
-                RevokedGrants: ReadSessionGrants(
-                    reader: ref reader,
-                    revoke: true
-                )
+                RevokedGrants: ReadSessionGrants(reader: ref reader)
             ),
         };
 
         return new WorldReplayEntry.SessionEvent(Value: serverEvent);
     }
-    private static WorldGrant[] ReadSessionGrants(ref WireReader reader, bool revoke) => ReadTapeArray(
-        minimumBytesEach: 5,
-        readItem: (ref WireReader r) => ReadGrantLeaf(
-            reader: ref r,
-            revoke: revoke
-        ),
+    // A minted and a revoked row share the grant leaf's layout.
+    private static WorldGrant[] ReadSessionGrants(ref WireReader reader) => ReadTapeArray(
+        minimumBytesEach: WorldSubmissionCodec.GrantLeafMinimumBytes,
+        readItem: static (ref WireReader r) => WorldSubmissionCodec.ReadGrantLeaf(reader: ref r),
         reader: ref reader,
         what: "session grant"
     );
@@ -78,7 +67,6 @@ public sealed partial class WorldReplaySnapshot {
                 );
                 WriteSessionGrants(
                     grants: admitted.MintedGrants,
-                    revoke: false,
                     writer: writer
                 );
 
@@ -93,7 +81,6 @@ public sealed partial class WorldReplaySnapshot {
                 writer.WriteInt32(value: embodied.BodyGeneration);
                 WriteSessionGrants(
                     grants: embodied.MintedGrants,
-                    revoke: false,
                     writer: writer
                 );
 
@@ -106,7 +93,6 @@ public sealed partial class WorldReplaySnapshot {
                 );
                 WriteSessionGrants(
                     grants: ended.RevokedGrants,
-                    revoke: true,
                     writer: writer
                 );
 
@@ -115,12 +101,8 @@ public sealed partial class WorldReplaySnapshot {
                 throw new WorldReplayCodecException(message: $"no .puckreplay encoding for server event '{serverEvent.GetType().Name}' as a session entry.");
         }
     }
-    private static void WriteSessionGrants(WireWriter writer, IReadOnlyList<WorldGrant> grants, bool revoke) => writer.WriteArray(
+    private static void WriteSessionGrants(WireWriter writer, IReadOnlyList<WorldGrant> grants) => writer.WriteArray(
         items: grants,
-        writeItem: (w, grant) => WriteGrantLeaf(
-            grant: grant,
-            revoke: revoke,
-            writer: w
-        )
+        writeItem: static (w, grant) => WriteGrantLeaf(writer: w, grant: grant)
     );
 }

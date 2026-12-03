@@ -129,8 +129,8 @@ own controls (`world.benchmark run climb-wall`), and
 [climbing-wall-tests.puck](../climbing-wall-tests.puck) and
 [net-tests.puck](../net-tests.puck) run them headless on this lab
 (`puck test worlds/debug/climbing-wall-tests.puck`). The hall's own wall and net
-are played by the debug world's routes `climbing-wall` and `net-climb`
-([benchmark-route.puck](../benchmark-route.puck)).
+were played by the prior-art debug world's routes `climbing-wall` and `net-climb`
+([benchmark-route.puck](../../../experimental/debug-world/benchmark-route.puck)).
 
 ### Light
 

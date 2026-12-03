@@ -26,6 +26,7 @@ public sealed class SweepLawTests {
         }
 
         Assert.True(condition: SweepPlan.TryParse(error: out var error, json: File.ReadAllText(path: Path.Combine(path1: root, path2: SweepCommand.DefaultPlan)), plan: out var plan), userMessage: error);
+        Assert.NotEmpty(collection: plan.Tools);
         Assert.Contains(collection: plan.Signals, filter: static signal => (signal.Name == "rule-failures"));
         Assert.Contains(collection: plan.Signals, filter: static signal => (signal.Leg == "windowed"));
         Assert.Contains(collection: plan.Tour.Stops, filter: static stop => (stop.Group == "findings"));

@@ -287,8 +287,8 @@ Decided: (a), shallow, with a nested override spelled by nesting
 written out, so the pair is a `with` against the literal.
 
 **G2 — Deriving a keyed row under a new id.** Refining a row by id works only
-for the same id, so `range-walker` copies the walker kit
-(`worlds/debug/range.puck:122`) rather than deriving from it.
+for the same id, so `range-walker` copied the walker kit
+(`experimental/debug-world/range.puck`) rather than deriving from it.
 
 - (a) A row header naming its base: `kit "range-walker" from "walker" { … }`,
   resolved at compile time against the rows the source, its libraries, its
@@ -333,10 +333,10 @@ lambda is callable as well, a binding of a function rather than a second
 declaration ([decision](../decisions/state-and-language.md#a-function-is-passed-and-inlined)).
 
 **G7 — Totals summed by hand across documents.** `bodies.capacity`
-(`worlds/debug/debug.puck:180`, summing counts `shapes.puck` restates from each
-game) and `placements.policy.derivedFaceScreens` (`worlds/debug/debug.puck:191`,
-`garden.puck:83`, `night.puck:78`) are summed by hand from what imports
-declare, and drift when an import changes.
+(prior-art `experimental/debug-world/debug.puck`, summing counts `shapes.puck` restated from each
+game) and `placements.policy.derivedFaceScreens` (prior-art `experimental/debug-world/debug.puck`,
+`experimental/debug-world/garden.puck`, `experimental/debug-world/night.puck`) were summed by hand from what imports
+declared, and drifted when an import changed.
 
 - (a) Derive them: the engine counts the composed world's derived face screens
   and its populations, and the authored member goes (a ledger, which the

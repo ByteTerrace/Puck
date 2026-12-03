@@ -80,19 +80,12 @@ world-level choices (namespace, seats, bodies, admission, sky), and never
 bases on another world. A missing piece is a missing module export, added to
 the module. Only a variant or test of one world bases on it.
 
-**The old debug world moves to `experimental/`** (the owner's ruling): it is
-kept only as reference, and the fresh debug world takes its place in
-`worlds/debug`. In order:
-1. Everything the gallery, the labs or the standard reach moves out of
-   `worlds/debug` to the package that owns it (`lane/official-world` has
-   begun this with `worlds/gallery`).
-2. The old `debug.puck`, every world with `basis: "debug"`, and every
-   document only they reach move to `experimental/`.
-3. A fresh `worlds/debug` package is written: a debug world that imports
-   the gallery and the standard and reaches the labs.
-4. The release, CI and every verb default or test corpus that named the
-   old world is retargeted in the same change, and AGENTS.md's quarantine
-   text is rewritten to describe the new layout.
+**The old debug world has moved to `experimental/debug-world/`** (the owner's
+ruling): it is kept only as reference, and the fresh debug world
+(`worlds/debug/debug.puck`) stands alone on `../gallery/set`, composing the
+gallery's modules and the standard alongside `worlds/official/official.puck`
+and the labs under `worlds/debug/labs/`. Nothing in `src/`, `tests/` or
+`worlds/` imports from `experimental/`.
 
 Memory and state handling ([Next](#next) item 8,
 [residency](#residency-and-streaming), the scratch context) run beside the
@@ -249,8 +242,8 @@ the full text):
   finding, check it against the three items; frame, bake and look work wait.
 - **Timing only under a quiet lease.** A reading taken without one is marked
   "no verdict".
-- **Never compile, validate, boot or test `worlds/debug/debug.puck`**, or any
-  world with `basis: "debug"`.
+- **Never compile, validate, boot or test `experimental/debug-world/`** or any
+  other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
 - **Lanes:** the RTX 2060 runs one coding lane at a time and the Steam Machine
   two, within AGENTS.md's cap of four.
@@ -275,8 +268,10 @@ the full text):
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `--authority-namespace` is merged.
   `lane/wire-records` (generated wire codecs for the body and entry sections,
-  the entry, its tail and the population checkpoint, and the seat's own body
-  sent as its difference from the continuation the owner holds) waits to
+  the entry, its tail and the population checkpoint, the grants, escrow,
+  crossings and host row sections with the commit, peer and grant leaves, and
+  the seat's own body sent as its difference from the continuation the owner
+  holds) waits to
   merge; its verification runs (a headless gallery-root boot, a checkpoint
   round-trip state hash, own-body prediction over a remote seat) are the
   lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
@@ -4103,7 +4098,7 @@ Owner: a specialist a step · ordinary · Next: [the plan](stars.md#what-is-left
 step 1, the light derived per view. The plan owns the remaining work; the
 star, its light at every distance, its outpost, its dangers and the ship's
 seam to it are built ([what is built](stars.md#what-is-built),
-[sun.md](../../worlds/debug/sun.md)).
+[sun.md](../../experimental/debug-world/sun.md)).
 
 ### Portals in play
 
@@ -4142,9 +4137,8 @@ door frames. Nothing of the plan is built.
   [decision](../decisions/play.md#portals-and-their-panels), "Designed, not
   built"). Today a destination's `arrival` frame names one counterpart in one
   document, so a traveller who reached a world through one door could only come
-  home out of that one face, whichever door they entered by. The same limit keeps the debug world's showcase paintings
-  out of the gallery root: each showcase world's way back names `debug`, which
-  no gallery root reaches while `build/HeldWorlds.txt` holds it. Build the
+  home out of that one face, whichever door they entered by. The same limit kept the old debug world's showcase paintings
+  out of the gallery root (each showcase world's way back named the old `debug` document). Build the
   carried origin record (a bounded stack on the
   mobility identity, in custody and checkpoints), a `$origin` route and a
   `portal.return [all]` verb beside `$self`, a transfer to an existing named
@@ -4636,7 +4630,7 @@ findings are answered in decision 3a. Then the researcher brief's priorities
   (`actor: "world"`). Write a design memo with an adversarial design review
   before code, and prove it in the board games lab
   (`worlds/debug/labs/board-games.puck`) with the game tests run under
-  `--reproduce`, since the debug world itself is not validated for now. The reviews hold the cases to close:
+  `--reproduce`. The reviews hold the cases to close:
   `SearchLawTests`, and the failing cases in sec6's and search1's findings
   (both reverted merges' commit messages cite them).
 
@@ -5648,9 +5642,9 @@ runs.
 - [medium] A windowed sweep's convergence is unproven under load: the case
   that once starved it (frames held for minutes, the attachment dropping) has
   not been retried beside a build or a test run.
-- [medium] The walkthrough tour's route stills clip their exhibits' tops
-  ([`walkthrough-tests.puck`](../../worlds/debug/walkthrough-tests.puck)).
-  Stand the stops back, or pitch the eye, until exhibit and plaque both fit.
+- [medium] The prior-art walkthrough tour's route stills clipped their exhibits' tops
+  ([`walkthrough-tests.puck`](../../experimental/debug-world/walkthrough-tests.puck)).
+  Stand the stops back, or pitch the eye, when a route is rebuilt for the fresh debug world.
 - [low] A sweep's `--baseline` names one report, so a split run marks every
   signal the other part read as new and red. Accept several reports, or add a
   `puck sweep merge`.
@@ -6683,7 +6677,7 @@ the model.
   the framed screen at whole pixels through a wide, a tall and a maximized
   window, on both bricks, with the matte cutting at the ease's settle and a
   `views.graphs` post pass not faded by the screen fidelity; the desktop with
-  a pad ([desktop](../../worlds/debug/desktop.md#with-a-pad)), where it is
+  a pad ([desktop](../../experimental/debug-world/desktop.md#with-a-pad)), where it is
   unproven whether a pad reads while another window is in front. The engine
   has no on-screen keyboard, and the `engagement` context family is published
   only by the windowed simulation.

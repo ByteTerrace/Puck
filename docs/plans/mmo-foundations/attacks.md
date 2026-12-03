@@ -140,7 +140,7 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
 - **Epochs "stay monotonic across restarts"** is the question the round asks
   (`docs/plans/mmo-foundations.md:52-55`). The destination's consumed epochs
   (`m_mobilityAdmissions`) and leases are checkpointed in the escrow section
-  (`src/Puck.World.Server/WorldAuthorityCheckpointCodec.Escrow.cs:308-314`)
+  (`src/Puck.World.Server/WorldTransferEscrowCheckpoint.cs:34-35`)
   **[checked]**, but a desktop host writes no durable image:
   `WorldInstanceHost.DurableImages` is "unassigned anywhere in `src/` today"
   (`docs/plans/hub-and-saves.md:289-290`; a search for `DurableImages =` finds

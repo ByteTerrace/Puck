@@ -3,8 +3,8 @@ using Xunit;
 namespace Puck.Cli.Testing;
 
 /// <summary>The repository's tracked <c>.puck</c> sources outside the <c>experimental</c> trees and outside what the
-/// corpus laws hold out (<see cref="Puck.Testing.ShippedWorldDocuments.IsHeldOut"/>: the retiring debug world's content,
-/// and a world whose compile would compile a held one), read from git so another worktree or scratch output under the
+/// corpus laws hold out (<see cref="Puck.Testing.ShippedWorldDocuments.IsQuarantined"/>: a world whose compile would
+/// compile a held one), read from git so another worktree or scratch output under the
 /// checkout is never one of them. A test project that links this file links <c>ShippedWorldDocuments.cs</c> too.</summary>
 internal static class TrackedPuckSources {
     // Prior art: read, never built or run.
@@ -42,7 +42,7 @@ internal static class TrackedPuckSources {
                 (relative.Length == 0) ||
                 relative.Split('/').Any(predicate: segment => Excluded.Contains(value: segment, comparer: StringComparer.OrdinalIgnoreCase)) ||
                 ((roots.Length > 0) && !roots.Any(predicate: directory => relative.StartsWith(comparisonType: StringComparison.Ordinal, value: $"{directory}/"))) ||
-                Puck.Testing.ShippedWorldDocuments.IsHeldOut(path: Path.Combine(path1: root, path2: relative))
+                Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: Path.Combine(path1: root, path2: relative))
             ) {
                 continue;
             }

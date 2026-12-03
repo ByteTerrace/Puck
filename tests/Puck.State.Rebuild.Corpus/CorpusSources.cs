@@ -27,10 +27,10 @@ public static class CorpusSources {
             searchPattern: "*.puck"
         )
             // A source is a world source by its schema: line, never its folder: a cartridge source in a package is not,
-            // and what every corpus law holds out (the retiring debug world's content, and a world compiling a held one).
+            // and what every corpus law holds out (a world compiling a held one).
             .Where(predicate: static path => (
                 Puck.World.Transpiler.Composition.WorldSourceIndex.IsWorldSourceFile(path: path) &&
-                !Puck.Testing.ShippedWorldDocuments.IsHeldOut(path: path)
+                !Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: path)
             ))
             .Select(selector: path => Path.GetRelativePath(
                 path: path,

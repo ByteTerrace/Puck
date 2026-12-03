@@ -38,7 +38,7 @@ internal static class WorldDocumentCorpus {
             }
         }
 
-        foreach (var target in ShippedWorldDocuments.LeftOutImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
+        foreach (var target in ShippedWorldDocuments.QuarantinedImportTargets(directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))) {
             _ = composed.Add(item: RelativePath(path: target));
         }
 
@@ -100,14 +100,13 @@ internal static class WorldDocumentCorpus {
         newChar: '/',
         oldChar: '\\'
     );
-    /// <summary>Returns the carrying file of every validated shipped document, repository-relative: every world package's,
-    /// less what <see cref="ShippedWorldDocuments.Files"/> leaves out (the retiring debug world's content beside its
-    /// labs, and every document whose boot would start a held one).</summary>
+    /// <summary>Returns the carrying file of every validated shipped document under <c>worlds/</c>, repository-relative,
+    /// less what <see cref="ShippedWorldDocuments.Files"/> leaves out (a document whose boot would start a held
+    /// one).</summary>
     /// <returns>The shipped documents.</returns>
-    public static IEnumerable<string> ShippedDocuments() => Directory.EnumerateDirectories(path: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory))
-        .Order(comparer: StringComparer.Ordinal)
-        .SelectMany(selector: static package => ShippedWorldDocuments.Files(directory: package))
-        .Select(selector: RelativePath);
+    public static IEnumerable<string> ShippedDocuments() => ShippedWorldDocuments.Files(
+        directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory)
+    ).Select(selector: RelativePath);
     /// <summary>Loads the worlds a carrying file boots, through the door the game boots it through.</summary>
     /// <param name="path">The full path of the carrying file.</param>
     /// <param name="stagingDirectory">The directory a composition source's worlds are staged into; the caller owns

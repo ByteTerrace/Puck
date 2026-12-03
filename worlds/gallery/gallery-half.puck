@@ -26,9 +26,9 @@ let halfFrame = frameOf(position: gallerySite, scale: 0.5)
 
 galleryStand(
   frame: halfFrame,
-  floors: galleryFloorsDebug,
-  seats: seatPopulation,
+  floors: galleryFloorsScalable,
+  seats: gallerySeats,
   players: galleryPlayers,
   home: "building/"
 )
-galleryWorldChoices(frame: halfFrame, floors: galleryFloorsDebug)
+galleryWorldChoices(frame: halfFrame, floors: galleryFloorsScalable)

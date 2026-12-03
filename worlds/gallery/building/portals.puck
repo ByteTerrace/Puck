@@ -15,13 +15,13 @@ import "../../standard/portal"
 import "../../standard/panel"
 import "../portal-library"
 
-template galleryPortals(frame) {
-  let portals = galleryPortalsIn(frame)
-  let panels = galleryPanelsIn(frame)
+template galleryPortals(frame, library = galleryPortalLibrary, wiring = galleryPortalWiring) {
+  let portals = galleryPortalsIn(frame, library, wiring)
+  let panels = galleryPanelsIn(frame, library, wiring)
 
-  if length(galleryPortalLibrary) > 0 {
-    references: portalReferences(galleryPortalLibrary)
-    destinations: portalDestinations(galleryPortalLibrary)
+  if length(library) > 0 {
+    references: portalReferences(library)
+    destinations: portalDestinations(library)
   }
 
   prototypes {

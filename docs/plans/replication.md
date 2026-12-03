@@ -161,7 +161,7 @@ treated as leads and reopened. These checks changed the plan:
 | Input answers | `WorldInputAnswer` carries the owner, epoch, sequence and tick, and nothing of the body. | `src/Puck.World.Protocol/Protocol/WorldInputPublication.cs:42` |
 | Documents | A definition is sent whole as compact JSON; four submission unions are JSON through a reflection resolver. | `src/Puck.World.Server/WorldFederationProjectionSink.cs:178`, `:254`; `src/Puck.World.Protocol/Protocol/WorldSubmissionCodec.cs:98`, `:644`, `:707` |
 | Checkpoints | One full, uncompressed image per capture, encoded under the row's gate on the step thread. The envelope's version is bumped by hand. | `src/Puck.World.Server/WorldAuthorityCheckpointCodec.cs:48`, `:54`; `src/Puck.World.Silo/WorldSiloHost.Checkpoints.cs:85`, `:219` |
-| Exact state, where it already travels | A transfer commit carries exact fixed-point position and velocities. The checkpoint carries every body section exactly. | `src/Puck.World.Server/WorldWireLeaves.cs:307`; `src/Puck.World.Server/WorldBodySections.cs:19`, `:95` |
+| Exact state, where it already travels | A transfer commit carries exact fixed-point position and velocities. The checkpoint carries every body section exactly. | `src/Puck.World.Server/WorldTransferEscrow.cs:296`; `src/Puck.World.Server/WorldBodySections.cs:19`, `:95` |
 
 The whole-body rewrite, as the code states it (`src/Puck.World.Server/WorldBodyHistory.cs:28`):
 
@@ -727,8 +727,9 @@ it pays; each names the step that finds out.
 ## The build order
 
 Each step is one assignment's worth and closes on a check that shows it worked. Every check runs
-on a gallery root, a lab or a world based on them, never on the quarantined debug world
-([AGENTS.md](../../AGENTS.md#pucks-purpose)), wherever a step below still says "the debug world".
+on the fresh debug world (`worlds/debug/debug.puck`), a gallery root, the official world, a lab or
+a world based on them, never on the prior-art tree in `experimental/debug-world/`
+([AGENTS.md](../../AGENTS.md#pucks-purpose)).
 Counts are read from `world.counters`, never timed. A step that changes a wire or checkpoint form
 re-records what it invalidates in the same change.
 
@@ -743,6 +744,14 @@ re-records what it invalidates in the same change.
    `WorldOwnBodyStream`), checked by digest at the recipient.
 2. **The rest of the checkpoint (`wire-checkpoint`).** Convert the remaining partials of
    `WorldAuthorityCheckpointCodec`. The work is mechanical once step 1's definitions exist.
+   Converted so far: the commit member, peer event entry and grant leaves (shared with the
+   federation codec and the replay tape), and the grants, escrow, crossings and host row
+   sections. Still hand-written: the server section with its journal, pending ops, inputs and
+   decisions; the arena, undo and scoped-replay leaves it holds; the search section; and the
+   array helpers in the leaves partial. The delegate `TryDecodeSection` overload and
+   `MaxCollectionCount` go with the last of them; the records that still cap a list with
+   `MaxCollectionCount` (machines, event feed, board enforcement, population, the body and entry
+   sections, the own-body continuation) each need a domain cap stated beside what it bounds.
    *Check:* code size's own for its step 3; a checkpoint taken and restored on a gallery root
    gives the same state hash; no collection in the codec reads under
    `WorldAuthorityCheckpointCodec.MaxCollectionCount` where a domain cap exists.

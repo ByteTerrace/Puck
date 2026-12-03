@@ -2,7 +2,7 @@ import "../standard/camera"
 import "../standard/rig"
 
 // The valley's birds: a swallow perched on a post a few metres from spawn. It is drawn in the selected direction's
-// palette (worlds/debug/debug.md, the visual bar): a deep teal back and crown, a cream belly, a chestnut throat and
+// palette (experimental/debug-world/debug.md, the visual bar): a deep teal back and crown, a cream belly, a chestnut throat and
 // forehead, long pointed wings folded over a forked tail. `view.override camera look 3.3 1.22 3.62 3 1.15 4 30` frames
 // it (the named `swallow-portrait` and `swallow-side` rows do not take the view yet; open items).
 

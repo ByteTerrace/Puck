@@ -128,7 +128,7 @@ half of these rules on every command, with no exemptions.
 | [`puck measure`](#puck-measurequeued-measurement-windows) | queue frozen before/after builds and timing questions with `request`, inspect them with `list`, and drain them under one priority quiet lease with `run`, reporting median, IQR and the spread of paired differences over the usable pairs from the existing bench or sweep reports; the one comparison of timings. |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) | `mesh audit` measures stored meshes against their fields and reports defects by shape. `mesh preview` bakes and draws a creation on the CPU. `mesh scene` times building and updating the irradiance trace scene. `mesh identity` reports which bake stages can reuse their products across builds. |
 | [`puck migrate`](#the-puck-dsl-verbs) | applies one named syntax-tree rewrite to every `.puck` source under a path, proving each rewritten source still compiles to the document it did apart from the members the migration declares. |
-| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the Moth lab's real `Puck.World`, runs the tick-pinned scenarios of `worlds/debug/labs/moth-motion.scenarios.json` through its motion studio's `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
+| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the Moth lab's real `Puck.World`, runs the tick-pinned scenarios of `worlds/debug/labs/moth-motion.scenarios.json` (or `--scenarios <file>`) through its motion studio's `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
 | [`puck nuget`](../development/ci.md#publish) | pack, select, verify, and push shared-version NuGet package batches, and the GitHub side of a release: `gate`, `tag`, `release`, `verify-published`, `smoke`. |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) | builds, serves, and verifies a local `puck.official.manifest.v1` tree—the shipped engine, the authoring workspace, world documents, and their assets, content-addressed. No upload, no signing, no GitHub workflow. |
 | [`puck packages`](#puck-packagespublished-nuget-package-report) | writes the published `ByteTerrace.Puck.*` NuGet package list into `docs/site/index.html`, or checks it. |
@@ -140,7 +140,7 @@ half of these rules on every command, with no exemptions.
 | [`puck reach`](#puck-reachspawn-and-walk-reach) | checks offline that every seat spawn, spawn point and route point of a world stands on ground clear of solids, that the seats boot facing room to walk, and that every spawn point, route destination and route point is walked to, naming each one that is not with the gap. |
 | [`puck references`](#puck-referencessemantic-symbol-queries) | semantic symbol queries: references, implementers, overrides, derived types. |
 | [`puck registry`](#puck-registryworld-name-registry) | the world name registry `docs/world-name-registry.md`, generated from `WorldNameRegistry` over the document model and checked against it. |
-| [`puck scan`](#puck-scansource-sweep) | source sweep over the parsed tree: comments, comment smells, synchronization sites, clones, identity counters, exact cache keys, and a branch's duplicate techniques. |
+| [`puck scan`](#puck-scansource-sweep) | source sweep over the parsed tree: comments, comment smells, synchronization sites, clones, identity counters, exact cache keys, `artifacts/` path literals in the CLI projects, and a branch's duplicate techniques. |
 | [`puck schema`](#puck-schemaworlddef-json-schema) | the generated JSON Schema for `puck.world.definition.v1` and the dashboard portal's TypeScript types derived from it, checked and regenerated. |
 | [`puck search`](#puck-searchcontent-search) | ripgrep-shaped content search over a linear-time symbolic-derivatives regex engine ([RE#](../../ACKNOWLEDGMENTS.md)). |
 | [`puck shaders`](#puck-shadersshader-compilation) | `shaders cache prune` removes shader cache entries no compile has used within a bound; `shaders collect` and `shaders compare` hand one host's SPIR-V to another and compare it byte for byte; `shaders compile` compiles a source stage; `shaders generate` writes or checks the HLSL includes generated from the C# model, every generated shader interface among them; `shaders interface` prints or writes the frame-block declarations a pipeline or engine package reads; `shaders package` writes a pipeline's package with its binaries; `shaders pipeline` validates or compiles connected passes, or loads a package, for both GPU backends. |
@@ -2506,6 +2506,7 @@ allow for a cold mesh bake as well as captures and contact-sheet generation.
 
 ```text
 puck motion                                 # every scenario of worlds/debug/labs/moth-motion.scenarios.json
+puck motion --scenarios <file>              # every scenario of another manifest
 puck motion --scenario walk-stop            # one (repeat or list several)
 puck motion --list                          # names, forms, still counts and notes; boots nothing
 puck motion --reproduce                     # everything twice in fresh Worlds, compared per still
@@ -4154,7 +4155,7 @@ runs the selected analyzers over that one shared corpus, so a full sweep parses
 the tree a single time rather than once per analyzer.
 
 ```text
-puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-counters,exact-keys,duplicates]
+puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-counters,exact-keys,artifact-paths,duplicates]
           [--against <ref> [--head <ref>]]
           [--output <dir>] [--grouped] [--max-per-chunk N]
           [--min-tokens N] [--min-statements N] [--min-expression-tokens N]
@@ -4169,6 +4170,7 @@ puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-cou
 | `clones` | structurally identical code, Type-1/Type-2 fingerprinted, in four passes that each leave what an earlier one holds: whole type bodies (a helper type pasted into several files), callable bodies, nested blocks of at least `--min-statements` statements, and outermost expressions of at least `--min-expression-tokens` tokens (a formula copied into callers whose statements differ; `0` skips the pass). `--min-tokens` gates the first three, and `--no-blocks` drops the block pass. |
 | `identity-counters` | integer fields of the simulation projects (`Puck.State*`, `Puck.World.Server`, `Puck.World.Schema`) incremented to mint an identity (`mint`: the increment's value is used; `bump`: a statement increment of a field named for identity) that no checkpoint, snapshot or codec member of the same type mentions. |
 | `exact-keys` | exact comparisons of continuous inputs where a cache or memo decides: a key type (named as one, or a dictionary's or set's key) comparing float, vector or fixed-point members exactly (`key-type`), a collection keyed directly by a continuous value or a tuple containing one (`collection-key`), an equality of two float bit patterns (`bit-equality`), and an `==` against a remembered continuous field (`cached-compare`). |
+| `artifact-paths` | a path into the repository's `artifacts/` directory spelled as a literal in a `Puck.Cli.*` project: a string beginning `artifacts/` or `@artifacts/` (`literal`, interpolated strings included) or a bare `"artifacts"` argument of `Path.Combine` or `Path.Join` (`combine-arg`). Every such path goes through the `Artifact` door of `build/RepositoryPaths.cs`, which is outside the scanned projects, so no verb writes below the working directory. Unlike the other analyzers its records are defects: a scan that records one exits 1. |
 | `duplicates` | a branch's duplicate techniques, against the rest of the tree; runs only with `--against` ([below](#the-branch-duplicate-check)). |
 
 The [hazards page](../development/hazards.md) says which recurring defect each
@@ -4231,8 +4233,9 @@ One record per finding, as JSONL. Where it goes depends on the flags:
 
 The analyzer's own one-line digest, plus its densest-files table, always goes to
 **stderr**, so `puck scan … --only comments > records.jsonl` leaves a readable
-summary on the terminal. Exit codes: **0** ran, **2** usage error, unknown
-analyzer, or missing root.
+summary on the terminal. Exit codes: **0** ran, **1** a selected check
+(`artifact-paths`) recorded a defect, **2** usage error, unknown analyzer, or
+missing root.
 
 Output is deterministic: files are enumerated in a fixed order, and every
 ordering—records, buckets, chunks, clusters—is fully tie-broken, so two runs

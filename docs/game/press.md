@@ -5,7 +5,7 @@ walks up to it, sits, and sets type by typing. It is the debug world's place for
 everything a keyboard is beyond movement keys: typed text as timed input, the
 lamps under the keys, text that moves a glyph at a time, music that follows
 play, and a kept picture of a best run. This page is its design. How to play it
-and read it over the console is in [the place's own page](../../worlds/debug/press.md).
+and read it over the console is in [the place's prior-art page](../../experimental/debug-world/press.md).
 
 ## The fantasy
 

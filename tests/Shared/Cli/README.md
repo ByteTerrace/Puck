@@ -12,7 +12,7 @@ suites that link it ([`puck affected`](../../../docs/reference/cli.md#puck-affec
 | `GitScratchCheckout.cs` | A small git checkout the law owns, with automatic maintenance off. |
 | `ThreadPoolFloor.cs` | A raised thread-pool minimum, so laws that block on child processes never starve the in-process servers beside them. |
 | `SchedulingCohorts.cs` | Cohorts of workers held at barriers, so a scheduling law counts admissions rather than timing them. |
-| `TrackedPuckSources.cs` | Every tracked `.puck` source outside `experimental/` and what the corpus laws hold out (`ShippedWorldDocuments.IsHeldOut`), as theory data; links `../ShippedWorldDocuments.cs`. |
+| `TrackedPuckSources.cs` | Every tracked `.puck` source outside `experimental/` and what the corpus laws hold out (`ShippedWorldDocuments.IsQuarantined`), as theory data; links `../ShippedWorldDocuments.cs`. |
 | `AffectedMemoryTree.cs` | An in-memory tree for `puck affected`'s document and stand-in laws. |
 | `ShaderBuildFixture.cs` | An isolated project over the shipped shader build targets, with a CPU-only stand-in for DXC that records, holds or fails each compile. |
 

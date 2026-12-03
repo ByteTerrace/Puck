@@ -1,6 +1,21 @@
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 /// <summary>One outstanding (reserved, not yet committed) lease's checkpointed state.</summary>
-public sealed record WorldTransferLeaseCheckpoint(WorldTransferKey Key, WorldTransferReservationRequest Request, ulong DeadlineTick, int[] Slots, byte[] DestinationDefinitionJson, WorldAdmissionVerdict? Arrival);
+/// <param name="Key">The lease's transfer key.</param>
+/// <param name="Request">The reservation the lease was bound by.</param>
+/// <param name="DeadlineTick">The destination tick the lease expires at.</param>
+/// <param name="Slots">The body indices the lease holds, one per leased member.</param>
+/// <param name="DestinationDefinitionJson">The destination definition the lease is bound to, as it was serialized.</param>
+/// <param name="Arrival">The admission verdict the arrival lands under, or <see langword="null"/> for none.</param>
+[WireRecord]
+public sealed partial record WorldTransferLeaseCheckpoint(
+    [WireSent] WorldTransferKey Key,
+    [WireSent] WorldTransferReservationRequest Request,
+    [WireSent] ulong DeadlineTick,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] Slots,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionBytes)] byte[] DestinationDefinitionJson,
+    [WireSent] WorldAdmissionVerdict? Arrival
+);

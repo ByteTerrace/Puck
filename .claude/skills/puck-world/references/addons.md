@@ -320,9 +320,9 @@ to no capability.
 
 ## Machine debugging
 
-The generic debugger is authored in [machine-debugger.puck](../../../../worlds/debug/machine-debugger.puck)
-and [its WAT guest](../../../../worlds/debug/addons/machine-debugger.wat); its runtime
-configuration and agent recipe are in [the debug addon guide](../../../../worlds/debug/addons.md#machine-debugger).
+The generic debugger is authored as prior art in [machine-debugger.puck](../../../../experimental/debug-world/machine-debugger.puck)
+and [its WAT guest](../../../../experimental/debug-world/addons/machine-debugger.wat); its runtime
+configuration and agent recipe are in [the prior-art debug addon guide](../../../../experimental/debug-world/addons.md#machine-debugger).
 It starts idle, draws no panel, and tests every hosted arcade device through an engaged
 body. Runtime byte probes, RAM hashes, bounded checkpoints and provider operations use
 Screen Observe/Control handles; engagement uses Drive/Body plus Control/Screen.
@@ -479,8 +479,8 @@ shared grant leaf.
 
 ## The shipped examples
 
-The debug world mounts six WebAssembly-text guests, each in its own module
-([worlds/debug/addons.md](../../../../worlds/debug/addons.md)): the watchdog
+The prior-art debug world in `experimental/debug-world/` mounted six WebAssembly-text guests, each in its own module
+([experimental/debug-world/addons.md](../../../../experimental/debug-world/addons.md)): the watchdog
 (`watchdog.puck`), which checks invariants every tick and records violations
 in state rows; the gallery guide (`guide.puck`), which names the exhibit the
 Moth stands at through region events; and the companion (`companion.puck`),

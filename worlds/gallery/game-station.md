@@ -108,14 +108,11 @@ Worlds that stand stations:
   ([`gallery/layout.puck`](building/layout.puck)'s `galleryGameStations`). Every
   station faces the void: the north row stands at yaw 180, so each `b` station
   mirrors its south twin, its near chair (the menu's, White's) on the wall side.
-  The gallery booted alone (`gallery.puck`) stands all twelve, places 0 to 11
-  in that order, each holding its own games and its cards as a holodeck pool.
-  The debug world stands only the first, `a1`
-  ([`game-station-deck.puck`](../debug/game-station-deck.puck)): it numbers its bodies
-  below the deck from it, so its cards stand always rather than as a pool
-  (`holodeck: false`), and its chess pieces take the free slots
-  `galleryPopulation` keeps. `debug.go cards` and `debug.go chess` stand the
-  seat at `a1`'s near chair.
+  The gallery booted alone (`gallery.puck`), the official world (`official.puck`)
+  and the fresh debug world (`debug.puck`) stand all twelve, places 0 to 11
+  in that order, each holding its own games and its cards as a holodeck pool
+  (`galleryStandBodies` sums their bodies). The prior-art debug world stood only
+  the first, `a1` ([`game-station-deck.puck`](../../experimental/debug-world/game-station-deck.puck)).
 - The board games lab ([`labs/board-games.puck`](../debug/labs/board-games.puck)) stands
   one station, and its stress mode
   ([`labs/board-games-stress.puck`](../debug/labs/board-games-stress.puck)) twelve, each

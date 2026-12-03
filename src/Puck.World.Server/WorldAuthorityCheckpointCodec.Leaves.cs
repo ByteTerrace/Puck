@@ -113,9 +113,11 @@ public static partial class WorldAuthorityCheckpointCodec {
         ? Principal.World
         : WorldWireCodec.ReadPrincipal(reader: ref reader)
     );
-    private static Grantee ReadCheckpointGrantee(ref WireReader reader) => (reader.ReadBoolean() ? Principal.World : WorldWireCodec.ReadGrantee(reader: ref reader));
-    private static void WriteGrantee(WireWriter writer, Grantee grantee) {
-        var program = ((grantee.Kind == GranteeKind.Principal) && (grantee.Principal == Principal.World));
+    // A grantee that may be the world's own program, which holds rows in the checkpoint's grant tables but is forbidden
+    // on the live wire: a flag, then the wire grantee unless the flag names the program.
+    internal static Grantee ReadCheckpointGrantee(ref WireReader reader) => (reader.ReadBoolean() ? Principal.World : WorldWireCodec.ReadGrantee(reader: ref reader));
+    internal static void WriteCheckpointGrantee(WireWriter writer, Grantee grantee) {
+        var program = IsProgram(grantee: grantee);
 
         writer.WriteBoolean(value: program);
         if (program) { return; }
@@ -124,15 +126,8 @@ public static partial class WorldAuthorityCheckpointCodec {
             writer: writer
         );
     }
-    private static void WritePeerEventEntry(WireWriter writer, WorldPeerEventEntry peer) {
-        if (!WorldWireLeaves.TryWritePeerEventEntry(
-            peer: peer,
-            writer: writer
-        )) {
-            throw new InvalidOperationException(message: $"peer event entry {peer.Identity.Describe()} (source '{peer.Source}') has no live wire value");
-        }
-    }
-
+    internal static int CheckpointGranteeSize(Grantee grantee) => (1 + (IsProgram(grantee: grantee) ? 0 : WorldWireCodec.GranteeSize(grantee: grantee)));
+    private static bool IsProgram(Grantee grantee) => ((grantee.Kind == GranteeKind.Principal) && (grantee.Principal == Principal.World));
     internal static void WriteAdmissionGrant(WireWriter writer, WorldAdmissionGrant grant) {
         WorldWireCodec.WriteCapability(
             capability: grant.Capability,
@@ -145,11 +140,11 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteBoolean(value: grant.Exclusive);
         writer.WriteOptional(
             value: grant.Budget,
-            writeValue: static (w, v) => w.WriteInt32(value: v)
+            writeValue: static (w, v) => w.WriteUInt16(value: v)
         );
         writer.WriteOptional(
             value: grant.EventBudget,
-            writeValue: static (w, v) => w.WriteInt32(value: v)
+            writeValue: static (w, v) => w.WriteUInt16(value: v)
         );
         writer.WriteOptional(
             value: grant.KindMask,
@@ -162,8 +157,8 @@ public static partial class WorldAuthorityCheckpointCodec {
         (WorldWireCodec.CapabilitySize(capability: grant.Capability) +
             1 + ((grant.Subject is { } subject) ? WorldWireCodec.SubjectSize(subject: subject) : 0) +
             1 +
-            1 + (grant.Budget.HasValue ? sizeof(int) : 0) +
-            1 + (grant.EventBudget.HasValue ? sizeof(int) : 0) +
+            1 + (grant.Budget.HasValue ? sizeof(ushort) : 0) +
+            1 + (grant.EventBudget.HasValue ? sizeof(ushort) : 0) +
             1 + (grant.KindMask.HasValue ? (2 * sizeof(ulong)) : 0));
     internal static WorldAdmissionGrant ReadAdmissionGrant(ref WireReader reader) {
         var capability = WorldWireCodec.ReadCapability(reader: ref reader);
@@ -172,10 +167,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
         var exclusive = reader.ReadBoolean();
         var budget = reader.ReadOptional(
-            readValue: static (ref WireReader r) => ((ushort)r.ReadInt32())
+            readValue: static (ref WireReader r) => r.ReadUInt16()
         );
         var eventBudget = reader.ReadOptional(
-            readValue: static (ref WireReader r) => ((ushort)r.ReadInt32())
+            readValue: static (ref WireReader r) => r.ReadUInt16()
         );
         var kindMask = reader.ReadOptional(
             readValue: static (ref WireReader r) => new MutationKindMask(Bits: r.ReadUInt128())
@@ -191,55 +186,25 @@ public static partial class WorldAuthorityCheckpointCodec {
         );
     }
 
-    // Reuses the same leaf shape the "Grant"/"Revoke" tape entries already encode a WorldGrant with
-    // (WorldSubmissionCodec.TryEncodeGrant/TryDecodeGrant) rather than re-deriving the field list here — the leaf
-    // owns the definitive layout, this call site only frames the resulting bytes as one checkpoint block.
-    private static void WriteWorldGrant(WireWriter writer, WorldGrant grant) {
-        if (!WorldSubmissionCodec.TryEncodeGrant(
-            bytes: out var bytes,
-            failure: out var failure,
-            grant: grant
-        )) {
-            throw new InvalidOperationException(message: $"checkpoint grant failed to encode — {failure}");
-        }
+    internal static int AdmissionVerdictSize(WorldAdmissionVerdict verdict) {
+        var bytes = (WireRecordSupport.StringSize(value: verdict.IdentityDomain) + WireRecordSupport.StringSize(value: verdict.IdentitySubject) +
+            1 + ((verdict.TrustIdentity is { } trust) ? WorldAdmissionTrustIdentity.Size(value: trust) : 0) + sizeof(int) + 1);
 
-        writer.WriteBlock(value: bytes);
+        foreach (var template in verdict.Templates) { bytes += AdmissionGrantSize(grant: template); }
+        return bytes;
     }
-    private static WorldGrant ReadWorldGrant(ref WireReader reader) {
-        var bytes = reader.ReadBlock(
-            field: "grant",
-            maxBytes: MaxSectionBytes
-        );
-
-        if (reader.Failed) {
-            return default;
-        }
-        if (!WorldSubmissionCodec.TryDecodeGrant(
-            bytes: bytes,
-            failure: out var failure,
-            grant: out var grant
-        )) {
-            reader.Fail(
-                detail: $"grant: {failure}",
-                refusal: WireRefusal.PayloadMalformed
-            );
-
-            return default;
-        }
-
-        return grant;
-    }
-    private static void WriteAdmissionVerdict(WireWriter writer, WorldAdmissionVerdict verdict) {
+    internal const int AdmissionVerdictMinimumBytes = (sizeof(ushort) + sizeof(ushort) + 1 + sizeof(int) + 1);
+    internal static void WriteAdmissionVerdict(WireWriter writer, WorldAdmissionVerdict verdict) {
         writer.WriteString(value: verdict.IdentityDomain);
         writer.WriteString(value: verdict.IdentitySubject);
-        WorldWireLeaves.WriteAdmissionTrust(writer: writer, trust: verdict.TrustIdentity);
+        writer.WriteOptionalClass(value: verdict.TrustIdentity, writeValue: static (w, trust) => WorldAdmissionTrustIdentity.Write(writer: w, value: trust));
         writer.WriteArray(
             items: verdict.Templates,
             writeItem: WriteAdmissionGrant
         );
         writer.WriteByte(value: ((byte)verdict.Tier));
     }
-    private static WorldAdmissionVerdict ReadAdmissionVerdict(ref WireReader reader) {
+    internal static WorldAdmissionVerdict ReadAdmissionVerdict(ref WireReader reader) {
         var domain = reader.ReadString(
             field: "verdict identity domain",
             maxBytes: MaxStringBytes
@@ -248,23 +213,13 @@ public static partial class WorldAuthorityCheckpointCodec {
             field: "verdict identity subject",
             maxBytes: MaxStringBytes
         );
-        var trustIdentity = WorldWireLeaves.ReadAdmissionTrust(reader: ref reader);
+        var trustIdentity = reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldAdmissionTrustIdentity.Read(reader: ref r));
         var templates = reader.ReadArray(
             field: "verdict templates",
             readItem: static (ref WireReader r) => ReadAdmissionGrant(reader: ref r),
-            maximum: MaxCollectionCount
+            maximum: WorldGrantsCheckpoint.MaxRows
         );
-        var tier = ((WorldDisclosureTier)reader.ReadByte());
-
-        if (
-            !reader.Failed &&
-            !Enum.IsDefined(value: tier)
-        ) {
-            reader.Fail(
-                detail: $"{nameof(WorldDisclosureTier)} wire value {((byte)tier)} is not declared",
-                refusal: WireRefusal.EnumValueUnknown
-            );
-        }
+        var tier = WorldWireLeaves.ReadDisclosureTier(reader: ref reader);
 
         return WorldAdmissionVerdict.Restore(
             identityDomain: domain,
