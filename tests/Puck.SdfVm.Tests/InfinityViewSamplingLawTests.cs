@@ -32,14 +32,15 @@ public sealed class InfinityViewSamplingLawTests {
         var authored = new int[SdfSky.MaxLayers];
 
         sky.Pack(lights: new SdfLights(), farDistance: 100, details: details, block: out _, layers: layers, authoredIndices: authored);
-        Assert.Equal(actual: authored, expected: new[] { 0, visible, -1, -1, -1, -1, -1, -1 });
-        Assert.Equal(details.RowOf(label: "visible"), layers[1].Detail);
+        // A sky starts with no layer of its own, so the packed layers are the authored ones alone.
+        Assert.Equal(actual: authored, expected: new[] { visible, -1, -1, -1, -1, -1, -1, -1 });
+        Assert.Equal(details.RowOf(label: "visible"), layers[0].Detail);
 
         sky.Quality = SdfSkyTier.High;
         sky.LayerAt(index: muted).Opacity = 1;
         sky.Pack(lights: new SdfLights(), farDistance: 100, details: details, block: out _, layers: layers, authoredIndices: authored);
-        Assert.Equal(actual: authored, expected: new[] { 0, muted, high, visible, -1, -1, -1, -1 });
-        Assert.Equal(details.RowOf(label: "visible"), layers[3].Detail);
+        Assert.Equal(actual: authored, expected: new[] { muted, high, visible, -1, -1, -1, -1, -1 });
+        Assert.Equal(details.RowOf(label: "visible"), layers[2].Detail);
     }
 
     private static InfinityViewSpec Spec(CameraSnapshot viewer, InfinityViewKind kind = InfinityViewKind.World) => new(

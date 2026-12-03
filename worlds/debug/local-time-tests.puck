@@ -2,6 +2,7 @@
 schema: "puck.world.definition.v1"
 basis: "labs/climbing"
 documentId: "lab-climbing"
+import "../standard/architecture"
 
 bodies {
   seatActivation [Eager, Eager, Eager, Eager]
@@ -21,10 +22,10 @@ placements {
       prototype: "climb-net-frame"
       position [(30 + i * 5), 12, 0]
       solid
-      net {
+      net: ropeNet with {
         columns: 3, rows: 3, origin [0, 0, 0], across [2, 0, 0], up [0, 2, 0]
         localTimeRate: speed
-        opening { by: 1, centerAcross: 1, centerUp: 1, halfWidth: 0.5, halfHeight: 0.5, openSeconds: 4 }
+        opening: { by: 1, centerAcross: 1, centerUp: 1, halfWidth: 0.5, halfHeight: 0.5, openSeconds: 4 }
       }
     }
   }

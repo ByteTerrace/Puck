@@ -96,18 +96,45 @@ public sealed class SdfShadeSlots {
         ArgumentNullException.ThrowIfNull(plan);
         var kernel = (glass ? SdfKernel.Glass : (plan.Binned ? SdfKernel.ViewsShade : SdfKernel.Views));
         var pipelines = glass ? residency.Tables!.GlassShadeSelection(residency.Frame!, residency.ShadeSelection)
-            : Array.FindAll(array: residency.ShadeSelection, match: unit => unit.Holds(kernel: kernel));
+            : Subset(units: residency.ShadeSelection, state: kernel, keep: static (unit, kernel) => unit.Holds(kernel: kernel));
         var priced = plan.Covers(tier: (glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)));
 
-        if (!priced) { pipelines = PricedUnits(pipelines: pipelines, plan: plan); }
+        // A plan below the residency's tier keeps the units whose program it priced (SdfShadeDispatch.Identities): none
+        // for a neutral plan.
+        if (!priced) {
+            pipelines = (plan.Identities.Count == 0) ? []
+                : Subset(units: pipelines, state: plan, keep: static (unit, plan) => Priced(unit: unit, plan: plan));
+        }
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
         return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
     }
-    // The units of a selection holding a program a plan priced (SdfShadeDispatch.Identities): none for a neutral plan. A
-    // boot unit's other programs are ones the plan's view does not show, so they shade no pixel of it.
-    private static SdfShadePipelines[] PricedUnits(SdfShadePipelines[] pipelines, SdfShadeDispatch plan) {
-        if ((pipelines.Length == 0) || (plan.Identities.Count == 0)) { return []; }
-        return Array.FindAll(array: pipelines, match: unit => unit.Request.Programs.Any(program => plan.Identities.Contains(value: program.Identity)));
+    // The units a filter keeps, in order: the array itself when it keeps every unit, so a steady recording allocates
+    // nothing.
+    private static SdfShadePipelines[] Subset<TState>(SdfShadePipelines[] units, TState state, Func<SdfShadePipelines, TState, bool> keep) {
+        var count = 0;
+
+        foreach (var unit in units) {
+            if (keep(arg1: unit, arg2: state)) { count++; }
+        }
+        if (count == units.Length) { return units; }
+        if (count == 0) { return []; }
+
+        var kept = new SdfShadePipelines[count];
+        var next = 0;
+
+        foreach (var unit in units) {
+            if (keep(arg1: unit, arg2: state)) { kept[next++] = unit; }
+        }
+
+        return kept;
+    }
+    // Whether a unit holds a program a plan priced. A boot unit's other programs are ones the plan's view does not show,
+    // so they shade no pixel of it.
+    private static bool Priced(SdfShadePipelines unit, SdfShadeDispatch plan) {
+        foreach (var program in unit.Request.Programs) {
+            if (plan.Identities.Contains(value: program.Identity)) { return true; }
+        }
+        return false;
     }
     /// <summary>Reports the slot's recording submitted: its capture enters the recording residency's in-flight set. A slot
     /// with no capture since its last submission submits nothing.</summary>
