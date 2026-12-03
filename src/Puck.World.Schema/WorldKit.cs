@@ -25,7 +25,12 @@ namespace Puck.World;
 /// admits the kit's bodies to <c>body.attach</c>/<c>body.detach</c>/<c>body.reel</c>, an aimed distance-cap rope
 /// anchored through <see cref="Puck.Physics.IContactField.TryNearestSurfaceAlongDirection"/> and
 /// <see cref="Puck.Physics.FixedTetherConstraint"/>. <see cref="Mount"/> is where the participant driving a body of
-/// this kit rides (<see cref="WorldMount"/>); absent, a driven body carries no one.</remarks>
+/// this kit rides (<see cref="WorldMount"/>); absent, a driven body carries no one. <see cref="PushCompliance"/> is how
+/// readily a <see cref="WorldBodyContactMode.Solid"/> locomotion body of this kit gives way to another one it overlaps:
+/// a pair's depenetration is shared in proportion to the two compliances, so equal compliances (the default, 1, on
+/// both) split it evenly, and 0 makes the body immovable by other locomotion bodies (a stationed guard, a turret, a
+/// boss). Two bodies of compliance 0 keep their overlap. Non-negative; rigid bodies take their contacts from the rigid
+/// solver and never read it.</remarks>
 public sealed record WorldKit(
     [property: DocumentText("a kit name")] string Name,
     [property: DocumentText("a body motion program name")] string BodyMotionProgram,
@@ -40,7 +45,8 @@ public sealed record WorldKit(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldTether? Tether = null,
     [property: JsonPropertyName("pad"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, WorldPadElement>? PadRaw = null,
     [property: JsonPropertyName("autonomy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAutonomyCadence? AutonomyRaw = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMount? Mount = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldMount? Mount = null,
+    float PushCompliance = 1f
 ) {
     /// <summary>Gets the kit's composition bindings, keyed by declared channel name (validated against the world's
     /// channel table — a kit naming an undeclared channel is a dead name; a declared composition channel with no
@@ -160,6 +166,7 @@ public enum WorldBodyContactMode : byte {
 /// against the world's channel table and <c>dynamics</c> rows here, once, rather than per body.</param>
 /// <param name="AutonomousMotionTicks">The non-human motion cadence in engine ticks; zero means every authority tick.</param>
 /// <param name="AutonomousSteeringTicks">The non-human producer cadence in engine ticks; zero means every authority tick.</param>
+/// <param name="PushCompliance">The compiled <see cref="WorldKit.PushCompliance"/>.</param>
 /// <param name="Rigid">The kit's compiled rigid-dynamics facet, or <see langword="null"/> for a locomotion kit.</param>
 /// <param name="Carry">The kit's compiled carry facet, or <see langword="null"/> for a kit that cannot pick up a
 /// rigid body.</param>
@@ -184,6 +191,7 @@ public readonly record struct FixedWorldKit(
     FixedMotionTuning Tuning,
     ulong AutonomousMotionTicks,
     ulong AutonomousSteeringTicks,
+    FixedQ4816 PushCompliance,
     FixedWorldRigid? Rigid = null,
     FixedWorldCarry? Carry = null,
     FixedWorldTether? Tether = null,
@@ -423,7 +431,8 @@ public readonly record struct FixedWorldKit(
             Tether: tether,
             Mount: ((kit.Mount is { } mountRow)
             ? FixedWorldMount.Compile(mount: mountRow)
-            : (FixedWorldMount?)null)
+            : (FixedWorldMount?)null),
+            PushCompliance: FixedQ4816.FromDouble(value: kit.PushCompliance)
         );
     }
 }

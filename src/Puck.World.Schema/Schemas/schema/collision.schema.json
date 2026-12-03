@@ -22,15 +22,15 @@
       }
     },
     "contactSkin": {
-      "description": "The signed skin the solver keeps between a body and every surface (world units).",
+      "description": "The non-negative skin the solver keeps between a body and every surface (world units).",
       "type": "number"
     },
     "maxIterations": {
-      "description": "The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).",
+      "description": "The relaxation iteration count per tick, 0 to 8: the solver always runs at least one pass, and above 8 is a solver pathology, not a choice.",
       "type": "integer"
     },
     "maxSlopeDegrees": {
-      "description": "The steepest surface a body still counts as standing on. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit.",
+      "description": "The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit. A vertical face never grounds.",
       "type": "number"
     },
     "gradientProbe": {

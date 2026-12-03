@@ -61,6 +61,7 @@ public readonly record struct FixedMotionTuning(
     FixedObstructionLatch Obstruction,
     FixedQ4816 GroundSnap,
     FixedQ4816 StepHeight,
+    FixedQ4816 EmbedEscape,
     MotionFactorInputs Factors = default
 ) {
     /// <summary>Gets a value indicating whether any shaping row names a second-order follower — whether the body's

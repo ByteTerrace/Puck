@@ -13,20 +13,19 @@ namespace Puck.World;
 /// active.</summary>
 [JsonConverter(typeof(StrictEnumConverter<SeatActivationPolicy>))]
 public enum SeatActivationPolicy : byte {
-    /// <summary>The seat's body is minted at boot, mirroring a session join for it immediately — the only policy
-    /// seat 0 (player 1) may declare, since a session always needs a first player.</summary>
+    /// <summary>The seat's body is minted at boot, mirroring a session join for it immediately.</summary>
     Eager,
 
-    /// <summary>The seat stays empty at boot; its body is minted the first time something claims it.</summary>
+    /// <summary>The seat stays empty at boot; its body is minted the first time something claims it. Every seat a world
+    /// does not author is on demand.</summary>
     OnDemand,
 }
 /// <summary>The built-in session census. Local players occupy the split-screen seats; a remote human takes the body
 /// and arrives where <see cref="Arrivals"/> says, while <see cref="Distribution"/> places only the bodies the world itself
 /// simulates. Every field except
 /// <see cref="NetworkPlayers"/> and <see cref="ReconnectGraceSeconds"/> is optional; the resolved (non-"Raw")
-/// property of each field's own name states its ABSENT semantics. Seat 0 (player 1) must be
-/// <see cref="SeatActivationPolicy.Eager"/> when any local seat is declared — the session always needs a first
-/// player. <see cref="NetworkPlayers"/> is the admission cap on remote humans (the owner's ruling): it counts the
+/// property of each field's own name states its ABSENT semantics. Every local seat, the first included, may start
+/// on demand (an attract mode, a title screen that waits for a press). <see cref="NetworkPlayers"/> is the admission cap on remote humans (the owner's ruling): it counts the
 /// remote humans an instance admits and never a census bot, inhabitant or companion, which cost a body slot and
 /// nothing against the cap. <see cref="ReconnectGraceSeconds"/>: how long a disconnected body stays parked — retained in the
 /// sim/collider set at its last pose, still counted <c>IsHumanOccupied</c> — before the deferred teardown (body
@@ -140,10 +139,13 @@ public readonly record struct WorldBodiesDefaults(
     /// inert index sequence (no variation).</summary>
     [JsonIgnore]
     public WorldPopulationVariation PeerVariation => (PeerVariationRaw ?? WorldPopulationVariation.Default);
-    /// <summary>Gets the per-seat boot-activation policy, one entry per <see cref="LocalSeats"/> — ABSENT resolves
-    /// to seat 0 Eager (a session always needs a first player) and every remaining seat OnDemand.</summary>
+    /// <summary>Gets the per-seat boot-activation policy, one entry per <see cref="LocalSeats"/>: the authored entries
+    /// for the leading seats in order, and <see cref="SeatActivationPolicy.OnDemand"/> for every seat past them. ABSENT
+    /// resolves to every seat OnDemand, so a world boots with no seat filled until something claims one. Entries past
+    /// the last declared seat name no seat: a module that boots its first seat (the standard player module) composes
+    /// into a world of any seat count, a seatless one included.</summary>
     [JsonIgnore]
-    public IReadOnlyList<SeatActivationPolicy> SeatActivation => (SeatActivationRaw ?? DeriveSeatActivation(localSeats: LocalSeats));
+    public IReadOnlyList<SeatActivationPolicy> SeatActivation => ResolveSeatActivation(authored: SeatActivationRaw, localSeats: LocalSeats);
     /// <summary>Gets the authored spawn assignments, repeating the last name for remaining local seats.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> SeatSpawns => ((SeatSpawnsRaw is { Count: > 0 } authored)
@@ -154,17 +156,22 @@ public readonly record struct WorldBodiesDefaults(
     [JsonIgnore]
     public WorldPopulationVariation SeatVariation => (SeatVariationRaw ?? WorldPopulationVariation.Default);
 
-    private static IReadOnlyList<SeatActivationPolicy> DeriveSeatActivation(int localSeats) {
+    private static IReadOnlyList<SeatActivationPolicy> ResolveSeatActivation(IReadOnlyList<SeatActivationPolicy>? authored, int localSeats) {
         if (localSeats <= 0) {
             return [];
         }
 
+        if (authored?.Count == localSeats) {
+            return authored;
+        }
+
         var activation = new SeatActivationPolicy[localSeats];
 
-        activation[0] = SeatActivationPolicy.Eager;
-
-        for (var index = 1; (index < localSeats); index++) {
-            activation[index] = SeatActivationPolicy.OnDemand;
+        for (var index = 0; (index < localSeats); index++) {
+            activation[index] = (((authored is not null) && (index < authored.Count))
+                ? authored[index]
+                : SeatActivationPolicy.OnDemand
+            );
         }
 
         return activation;

@@ -7867,15 +7867,15 @@ export type WorldCollision = {
    */
   requirements: WorldContactRequirement[];
   /**
-   * The signed skin the solver keeps between a body and every surface (world units).
+   * The non-negative skin the solver keeps between a body and every surface (world units).
    */
   contactSkin: number;
   /**
-   * The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).
+   * The relaxation iteration count per tick, 0 to 8: the solver always runs at least one pass, and above 8 is a solver pathology, not a choice.
    */
   maxIterations: number;
   /**
-   * The steepest surface a body still counts as standing on. A contact whose normal leans further from the body's up axis than this pushes the body but never grounds it — the walkable-slope limit.
+   * The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact whose normal leans further from the body's up axis than this pushes the body but never grounds it — the walkable-slope limit. A vertical face never grounds.
    */
   maxSlopeDegrees: number;
   /**
@@ -9468,6 +9468,10 @@ export type WorldGravity = {
    */
   tideOrigin?: string | null;
   /**
+   * How a hierarchical Solver builds and opens its tree (WorldGravityTree); read only by FastMonopole and AdaptiveFmm. Absent takes Exact.
+   */
+  tree?: WorldGravityTree | null;
+  /**
    * Gets a value indicating whether the section declares an active global or bounded local field, an orbit or a tide.
    */
   isActive?: boolean;
@@ -9713,6 +9717,21 @@ export type WorldGravityTide = {
    * A Fixed state row whose value multiplies the source's mass: a followed row carries another world's mass here, and zero is a source that has gone. Absent is one.
    */
   scale?: string | null;
+};
+
+export type WorldGravityTree = {
+  /**
+   * The opening angle in [0, 1]: the size a distant cell may subtend before it is opened rather than summed whole. Larger is faster and less exact; 0 (the default) opens every cell, so the solve is the exact pairwise answer.
+   */
+  openingAngle?: number;
+  /**
+   * The most sources a leaf holds before it splits, at least 1. It shapes the tree, and so the answer, only under a non-zero opening angle.
+   */
+  leafCapacity?: number;
+  /**
+   * The tree's depth limit, 1..64. Like LeafCapacity, it changes the answer only under a non-zero opening angle.
+   */
+  maximumDepth?: number;
 };
 
 export type WorldGroup = {
@@ -10905,6 +10924,7 @@ export type WorldKit = {
   } | null;
   autonomy?: WorldAutonomyCadence | null;
   mount?: WorldMount | null;
+  pushCompliance?: number;
 };
 
 export type WorldKitsSection = {
@@ -11443,6 +11463,10 @@ export type WorldMotion = {
    * The live multipliers read by the motion program.
    */
   factors?: WorldMotionFactors | null;
+  /**
+   * How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body's up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.
+   */
+  embedEscape?: number;
 };
 
 export type WorldMotionDefaults = {
@@ -12344,6 +12368,10 @@ export type WorldPlacementPortal = {
    * Who may pass: a condition on a row keyed by body index, read at the traveller's own index (Admits); null admits every traveller the destination admits. A body the gate refuses walks through the frame without crossing. The destination's admission still judges every body the gate lets in.
    */
   gate?: WorldPortalGate | null;
+  /**
+   * What the door does with a traveller its destination refuses for good, or a routed door's destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.
+   */
+  onRefused?: WorldPortalRefusal;
 };
 
 /**
@@ -12830,13 +12858,17 @@ export type WorldPortalDefaults = {
    */
   holdSeconds?: number;
   /**
-   * Whether the client may retry after an immediate full-border refusal.
+   * Whether a crossing a full border refused tries again (see WorldTransferFullPolicy). Default Refuse: the first full refusal is final.
    */
   full?: WorldTransferFullPolicy;
   /**
    * Whether a party transfer reserves and commits as one cohort. When false, each member is a separate atomic body transfer.
    */
   partyAllOrNothing?: boolean;
+  /**
+   * How many more times a crossing a full border refused asks again under Retry, one source tick apart, before the refusal is final; 1 to MaxFullRetries under Retry, and 0 (the default) under Refuse.
+   */
+  fullRetries?: number;
 };
 
 /**
@@ -12856,6 +12888,11 @@ export type WorldPortalGate = {
    */
   value: number;
 };
+
+/**
+ * What a door (OnRefused) does with a traveller whose crossing its destination refused for good: a full border past its retries, an admission that denies the traveller, a destination that could not start, or a routed door's destination that does not resolve.
+ */
+export type WorldPortalRefusal = "Pass" | "Mirror";
 
 export type WorldPortalTravel = "party" | "body";
 
@@ -17751,6 +17788,10 @@ export type WorldUpTurnRates = {
    * The ceiling on how fast a measured ground-contact normal may turn the up axis — a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.
    */
   contact?: number;
+  /**
+   * The weakest solved gravity field, in metres per second squared, that gives the body an up: a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are ground, and a weaker one moves the body without turning it and reads as the weightless fact. 0 (the default) lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.
+   */
+  minField?: number;
 };
 
 export type WorldUpdateDefaults = {

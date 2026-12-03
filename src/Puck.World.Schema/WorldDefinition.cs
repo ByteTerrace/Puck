@@ -481,9 +481,8 @@ public sealed partial record WorldDefinition(
     /// refuses by name.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldChannel> Channels => (ChannelsRaw ?? []);
-    /// <summary>Gets the contact-solver tuning — ABSENT resolves to <see cref="WorldCollision.Absent"/> (inert); a
-    /// document whose census implies a body is refused for authoring no <c>collision</c>, so only a bodyless world
-    /// ever reads the placeholder.</summary>
+    /// <summary>Gets the contact-solver tuning — ABSENT resolves to the neutral <see cref="WorldCollision.Absent"/>,
+    /// whatever the census.</summary>
     [JsonIgnore]
     public WorldCollision Collision => (CollisionRaw ?? WorldCollision.Absent);
     /// <summary>Gets the compiled form of <see cref="InputHold"/> — every <c>*Ticks</c> field in simulation ticks, the

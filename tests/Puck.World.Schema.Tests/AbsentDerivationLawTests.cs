@@ -294,7 +294,7 @@ public sealed class AbsentDerivationLawTests {
             actual: definition.Population.Capacity
         );
         Assert.Equal(
-            expected: SeatActivationPolicy.Eager,
+            expected: SeatActivationPolicy.OnDemand,
             actual: Assert.Single(collection: definition.Population.SeatActivation)
         );
         Assert.Empty(collection: definition.Population.SeatSpawns);

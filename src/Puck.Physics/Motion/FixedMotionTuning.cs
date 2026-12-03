@@ -43,7 +43,16 @@ public readonly record struct FixedMotionDefaults(FixedQ4816 MoveSpeed, FixedQ48
 /// <c>WorldBody.Step</c>'s <c>SteerUp</c> accumulates directly.</summary>
 /// <param name="Field">The ceiling on how fast a solved gravity field may turn the up axis.</param>
 /// <param name="Contact">The ceiling on how fast a measured ground-contact normal may turn the up axis.</param>
-public readonly record struct FixedUpTurnRates(FixedQ4816 Field, FixedQ4816 Contact);
+/// <param name="MinField">The weakest solved field magnitude, in metres per second squared, that orients the body;
+/// zero lets every non-zero field orient it.</param>
+public readonly record struct FixedUpTurnRates(FixedQ4816 Field, FixedQ4816 Contact, FixedQ4816 MinField) {
+    /// <summary>Returns whether a solved field of this magnitude gives the body an up: non-zero and at least
+    /// <see cref="MinField"/>. A field that does not is too faint to name a direction, and the body reads it as
+    /// weightless.</summary>
+    /// <param name="magnitude">The non-negative field magnitude, in metres per second squared.</param>
+    /// <returns><see langword="true"/> when the field orients the body.</returns>
+    public bool Orients(FixedQ4816 magnitude) => ((magnitude > FixedQ4816.Zero) && (magnitude >= MinField));
+}
 /// <summary>The one-time fixed-point compilation of a kit's obstruction-witness latch — see the authoring-side
 /// <c>WorldObstructionLatch</c>.</summary>
 /// <param name="DisplacementSquared">The squared world-unit distance a body must move from where the witness last

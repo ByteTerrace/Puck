@@ -102,8 +102,10 @@ public sealed partial class WorldBody {
     // The half-angle rate SteerUp's rotor and its within-budget test both want, so accumulating it directly spares a
     // per-tick halving — see WorldBody.Step's SteerUp. Kit-authored (WorldMotion.UpTurn); see FixedUpTurnRates.
     private FixedQ4816 FieldUpTurnHalfRate => m_tuning.UpTurn.Field;
-
-    private static readonly FixedQ4816 MinFieldUpMagnitude = FixedQ4816.One;
+    // Whether a solved field of this magnitude gives the body an up, by the kit's authored floor
+    // (WorldUpTurnRates.MinField): the one test the up steering, the hold cones, the ground test and the weightless
+    // fact share, so none disagrees about whether a field names a direction.
+    private bool FieldOrients(FixedQ4816 magnitude) => m_tuning.UpTurn.Orients(magnitude: magnitude);
 
     private FixedQ4816 ContactUpTurnHalfRate => m_tuning.UpTurn.Contact;
 

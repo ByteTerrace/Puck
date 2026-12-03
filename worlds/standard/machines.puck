@@ -60,6 +60,7 @@ let devicePadKit = {
   name: "devicePad"
   bodyMotionProgram: "walk"
   motion {
+    upTurn: floatTurn
     holds [airHold]
     shaping [
       {

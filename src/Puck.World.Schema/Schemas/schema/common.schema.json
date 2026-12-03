@@ -9823,6 +9823,18 @@
       "additionalProperties": false,
       "title": "WorldPortalGate"
     },
+    "WorldPortalRefusal": {
+      "description": "What a door (OnRefused) does with a traveller whose crossing its destination refused for good: a full border past its retries, an admission that denies the traveller, a destination that could not start, or a routed door\u0027s destination that does not resolve.",
+      "enum": [
+        "Pass",
+        "Mirror"
+      ],
+      "title": "WorldPortalRefusal",
+      "x-enumDescriptions": {
+        "Pass": "The traveller keeps the pose its own motion gave it and passes the frame without crossing; the next walk into the glass asks the destination again.",
+        "Mirror": "The door acts as a mirror: the traveller steps back out of the face it walked into, turned about, into the room it left, and the face stays a mirror for it until it stands a body\u0027s radius clear."
+      }
+    },
     "WorldPlacementPortal": {
       "description": "A WorldPlacementFace\u0027s portal facet \u2014 the authored decision that a face is a door: which WorldDestination row it leads to, and under what travel scope. Absent (the default) means the face is not a door \u2014 nothing here fires anything by itself; turning the decision into a diegetic step-into trigger is WorldInstanceHost\u0027s job (its per-tick portal scan, ScanInstancePortals, then ResolveAndEnqueueCoalescedTransfers), never this facet\u0027s. Durability, scope, and process-local instance selection live on the named WorldDestination row this facet points at, not here \u2014 a facet composes one destination selection with a travel scope, never re-authors how that destination is minted. Extensible deliberately (an optional-member record, the same widen-without-moving-existing-members shape WorldLatticeMedium\u0027s own remarks describe): a future fact-gate field (an authored predicate a traveler must satisfy to pass) adds cleanly as a new trailing member.",
       "type": [
@@ -9869,6 +9881,11 @@
           "$ref": "#/$defs/WorldPortalGate",
           "description": "Who may pass: a condition on a row keyed by body index, read at the traveller\u0027s own index (Admits); null admits every traveller the destination admits. A body the gate refuses walks through the frame without crossing. The destination\u0027s admission still judges every body the gate lets in.",
           "default": null
+        },
+        "onRefused": {
+          "$ref": "#/$defs/WorldPortalRefusal",
+          "description": "What the door does with a traveller its destination refuses for good, or a routed door\u0027s destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.",
+          "default": "Pass"
         }
       },
       "required": [

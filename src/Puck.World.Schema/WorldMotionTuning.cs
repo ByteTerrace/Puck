@@ -56,6 +56,12 @@ namespace Puck.World;
 /// channel, and never while the body is airborne or held by a pull. Zero, the default, never steps. Must be finite
 /// and non-negative, and a positive value must remain positive after Q48.16 compilation.</param>
 /// <param name="Factors">The live multipliers read by the motion program.</param>
+/// <param name="EmbedEscape">How far, in metres, a body that takes this kit while its new collider is embedded in
+/// static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to
+/// the nearest pose where it is free: searched in sixty-fourths of this distance along the body's up first, then world
+/// X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past
+/// a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it
+/// stands. Must be finite and non-negative.</param>
 public sealed record WorldMotion(
     WorldSpeed Speed,
     WorldTurn Turn,
@@ -67,7 +73,8 @@ public sealed record WorldMotion(
     [property: JsonPropertyName("obstruction"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldObstructionLatch? ObstructionRaw = null,
     float GroundSnap = 0f,
     float StepHeight = 0f,
-    WorldMotionFactors? Factors = null
+    WorldMotionFactors? Factors = null,
+    float EmbedEscape = 0f
 ) {
     /// <summary>Gets the obstruction witness latch tuning, defaulted when the kit authors none.</summary>
     [JsonIgnore]
@@ -96,8 +103,12 @@ public sealed record WorldMotionFactors(
 /// discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this
 /// kit's own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread
 /// across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.</param>
+/// <param name="MinField">The weakest solved gravity field, in metres per second squared, that gives the body an up:
+/// a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are
+/// ground, and a weaker one moves the body without turning it and reads as the <c>weightless</c> fact. 0 (the default)
+/// lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldUpTurnRates(float Field = 0f, float Contact = 0f) {
+public sealed record WorldUpTurnRates(float Field = 0f, float Contact = 0f, float MinField = 0f) {
     /// <summary>Gets the rates every kit authoring none advances under.</summary>
     public static WorldUpTurnRates Default { get; } = new();
 }
@@ -449,7 +460,8 @@ public static class WorldMotionTuningFactory {
             FacingSnap: tuning.FacingSnap,
             UpTurn: new FixedUpTurnRates(
                 Field: FixedQ4816.FromDouble(value: tuning.UpTurn.Field),
-                Contact: FixedQ4816.FromDouble(value: tuning.UpTurn.Contact)
+                Contact: FixedQ4816.FromDouble(value: tuning.UpTurn.Contact),
+                MinField: FixedQ4816.FromDouble(value: tuning.UpTurn.MinField)
             ),
             Obstruction: new FixedObstructionLatch(
                 DisplacementSquared: FixedQ4816.FromDouble(value: (((double)tuning.Obstruction.Displacement) * tuning.Obstruction.Displacement)),
@@ -457,7 +469,8 @@ public static class WorldMotionTuningFactory {
                 GraceTicks: obstructionGraceTicks
             ),
             GroundSnap: FixedQ4816.FromDouble(value: tuning.GroundSnap),
-            StepHeight: FixedQ4816.FromDouble(value: tuning.StepHeight)
+            StepHeight: FixedQ4816.FromDouble(value: tuning.StepHeight),
+            EmbedEscape: FixedQ4816.FromDouble(value: tuning.EmbedEscape)
         );
     }
 }

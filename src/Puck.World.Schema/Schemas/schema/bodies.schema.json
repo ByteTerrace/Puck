@@ -24,8 +24,8 @@
         ],
         "title": "SeatActivationPolicy",
         "x-enumDescriptions": {
-          "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately \u2014 the only policy seat 0 (player 1) may declare, since a session always needs a first player.",
-          "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it."
+          "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately.",
+          "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it. Every seat a world does not author is on demand."
         }
       }
     },

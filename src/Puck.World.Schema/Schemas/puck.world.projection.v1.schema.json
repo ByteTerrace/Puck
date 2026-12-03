@@ -1800,8 +1800,8 @@
             ],
             "title": "SeatActivationPolicy",
             "x-enumDescriptions": {
-              "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately \u2014 the only policy seat 0 (player 1) may declare, since a session always needs a first player.",
-              "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it."
+              "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately.",
+              "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it. Every seat a world does not author is on demand."
             }
           }
         },
@@ -2965,6 +2965,11 @@
                     "description": "The ceiling on how fast a measured ground-contact normal may turn the up axis \u2014 a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit\u0027s own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.",
                     "type": "number",
                     "default": 0
+                  },
+                  "minField": {
+                    "description": "The weakest solved gravity field, in metres per second squared, that gives the body an up: a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are ground, and a weaker one moves the body without turning it and reads as the weightless fact. 0 (the default) lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.",
+                    "type": "number",
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -3061,6 +3066,11 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldMotionFactors"
+              },
+              "embedEscape": {
+                "description": "How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body\u0027s up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.",
+                "type": "number",
+                "default": 0
               }
             },
             "required": [
@@ -3174,6 +3184,11 @@
               "Overlap": "Bodies may overlap. This is the default; the engine never introduces crowd shoving implicitly.",
               "Solid": "Two bodies physically depenetrate only when both of their kits select this mode."
             }
+          },
+          "pushCompliance": {
+            "description": "How readily a body wearing this kit gives way to another solid body (PushCompliance).",
+            "type": "number",
+            "default": 1
           }
         },
         "required": [
@@ -4606,15 +4621,15 @@
           }
         },
         "contactSkin": {
-          "description": "The signed skin the solver keeps between a body and every surface (world units).",
+          "description": "The non-negative skin the solver keeps between a body and every surface (world units).",
           "type": "number"
         },
         "maxIterations": {
-          "description": "The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).",
+          "description": "The relaxation iteration count per tick, 0 to 8: the solver always runs at least one pass, and above 8 is a solver pathology, not a choice.",
           "type": "integer"
         },
         "maxSlopeDegrees": {
-          "description": "The steepest surface a body still counts as standing on. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit.",
+          "description": "The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit. A vertical face never grounds.",
           "type": "number"
         },
         "gradientProbe": {
@@ -17836,6 +17851,18 @@
       "additionalProperties": false,
       "title": "WorldPortalGate"
     },
+    "WorldPortalRefusal": {
+      "description": "What a door (OnRefused) does with a traveller whose crossing its destination refused for good: a full border past its retries, an admission that denies the traveller, a destination that could not start, or a routed door\u0027s destination that does not resolve.",
+      "enum": [
+        "Pass",
+        "Mirror"
+      ],
+      "title": "WorldPortalRefusal",
+      "x-enumDescriptions": {
+        "Pass": "The traveller keeps the pose its own motion gave it and passes the frame without crossing; the next walk into the glass asks the destination again.",
+        "Mirror": "The door acts as a mirror: the traveller steps back out of the face it walked into, turned about, into the room it left, and the face stays a mirror for it until it stands a body\u0027s radius clear."
+      }
+    },
     "WorldPlacementPortal": {
       "description": "A WorldPlacementFace\u0027s portal facet \u2014 the authored decision that a face is a door: which WorldDestination row it leads to, and under what travel scope. Absent (the default) means the face is not a door \u2014 nothing here fires anything by itself; turning the decision into a diegetic step-into trigger is WorldInstanceHost\u0027s job (its per-tick portal scan, ScanInstancePortals, then ResolveAndEnqueueCoalescedTransfers), never this facet\u0027s. Durability, scope, and process-local instance selection live on the named WorldDestination row this facet points at, not here \u2014 a facet composes one destination selection with a travel scope, never re-authors how that destination is minted. Extensible deliberately (an optional-member record, the same widen-without-moving-existing-members shape WorldLatticeMedium\u0027s own remarks describe): a future fact-gate field (an authored predicate a traveler must satisfy to pass) adds cleanly as a new trailing member.",
       "type": [
@@ -17882,6 +17909,11 @@
           "$ref": "#/$defs/WorldPortalGate",
           "description": "Who may pass: a condition on a row keyed by body index, read at the traveller\u0027s own index (Admits); null admits every traveller the destination admits. A body the gate refuses walks through the frame without crossing. The destination\u0027s admission still judges every body the gate lets in.",
           "default": null
+        },
+        "onRefused": {
+          "$ref": "#/$defs/WorldPortalRefusal",
+          "description": "What the door does with a traveller its destination refuses for good, or a routed door\u0027s destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.",
+          "default": "Pass"
         }
       },
       "required": [

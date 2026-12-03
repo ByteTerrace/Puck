@@ -162,6 +162,14 @@ public sealed partial class WorldPopulation {
             ? m_kits[ResolveKitIndex(index: index)].BodyContact
             : WorldBodyContactMode.Overlap
         );
+    /// <summary>The push compliance (<see cref="WorldKit.PushCompliance"/>) authored by the kit currently governing an
+    /// entity: how readily it gives way to another solid locomotion body. Zero for an index outside the
+    /// population.</summary>
+    public FixedQ4816 PushCompliance(int index) =>
+        ((((uint)index) < Capacity)
+            ? m_kits[ResolveKitIndex(index: index)].PushCompliance
+            : FixedQ4816.Zero
+        );
     /// <summary>Reads a live seat's own <see cref="Entry.Designations"/> register — a defensive copy, safe to hold
     /// past the register's own future mutation. The one moment an abort-preparing caller can read it, mirroring
     /// <see cref="WorldBody.CaptureTransferState"/>'s own "read live, right now, never cached" contract: call this
