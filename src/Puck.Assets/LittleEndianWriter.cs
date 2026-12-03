@@ -88,24 +88,10 @@ public class LittleEndianWriter : System.Buffers.IBufferWriter<byte> {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: count, other: (m_buffer.Length - m_length));
         m_length += count;
     }
-    // Grows the buffer to at least twice its size, or to exactly what is needed when that is more.
+    // Grows the buffer by the shared array growth policy (doubling, within the largest array).
     private void Grow(int required) {
-        if (required > m_buffer.Length) {
-            if (required > Array.MaxLength) {
-                throw new OutOfMemoryException(message: $"a writer of {required} bytes exceeds the largest array");
-            }
-
-            Array.Resize(
-                array: ref m_buffer,
-                newSize: ((int)Math.Min(
-                    val1: Math.Max(
-                        val1: (2L * m_buffer.Length),
-                        val2: required
-                    ),
-                    val2: Array.MaxLength
-                ))
-            );
-        }
+        if (required > Array.MaxLength) { throw new OutOfMemoryException(message: $"a writer of {required} bytes exceeds the largest array"); }
+        Puck.Abstractions.Memory.ArrayCapacity.EnsureLength(array: ref m_buffer, required: required);
     }
     /// <summary>Overwrites four bytes already written with a little-endian 32-bit value: a length prefix a derived writer
     /// reserved before the bytes it counts were written.</summary>
