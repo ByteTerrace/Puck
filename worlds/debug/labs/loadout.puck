@@ -27,14 +27,21 @@ metadata {
 // without. Weapon: sword, bow, staff. Armour: leather, chain, plate. Pack: satchel, haversack, cart (item 0 is not
 // permitted, so the group is required). Charm: lantern (weighs nothing), cursed ring (weighs nothing, costs value),
 // amulet, twin amulet (the same as the amulet).
+let groups = ["Weapon", "Armour", "Pack", "Charm"]
 let weights = [[0, 4, 3, 6], [0, 3, 6, 9], [0, 2, 5, 8], [0, 0, 0, 1, 1]]
 let values = [[0, 7, 6, 10], [0, 5, 9, 12], [0, 3, 7, 9], [0, 2, -3, 4, 4]]
-let eligible = [15, 15, 14, 31]
-let initials = [87, 65, 80, 67]
-let groupCount = 4
-// Sum of eligible items over all groups. A table fill costs (capacity + 1) times this many counted operations, and the
-// reconstruction after it up to this many more.
-let candidates = 16
+let required = ["Pack"]
+let groupCount = length(groups)
+// Each group's permitted items, as a mask whose bit n admits item n: all of them, but going without in a required group.
+let eligible = map(
+  range(0, groupCount),
+  g => (1 << length(weights[g])) - 1 - (contains(required, groups[g]) ? 1 : 0)
+)
+// The letter the report prints for each group.
+let initials = map(groups, name => scalars(name)[0])
+// The permitted items over all groups. A table fill costs (capacity + 1) times this many counted operations, and the
+// reconstruction after it up to this many more, so the budget covers every capacity below `solveBudget / candidates - 1`.
+let candidates = sum(map(range(0, groupCount), g => length(weights[g]) - (contains(required, groups[g]) ? 1 : 0)))
 let solveBudget = 4096
 
 state {
@@ -207,29 +214,20 @@ rule "loadout-report" {
   )
   when loadoutEpoch != loadoutShown
   loadoutReport = loadoutStatusText
-  loadoutReport += 32
+  reportText(row: loadoutReport, text: " ")
   for g in range(0, groupCount) {
     loadoutReport += initials[g]
     loadoutReport += 48 + $"loadoutPick{g}"
-    loadoutReport += 32
+    reportText(row: loadoutReport, text: " ")
   }
-  loadoutReport += 119
-  loadoutReport += 48 + totalWeight / 100
-  loadoutReport += 48 + (totalWeight / 10) % 10
-  loadoutReport += 48 + totalWeight % 10
-  loadoutReport += 47
-  loadoutReport += 48 + loadoutSolvedCapacity / 100
-  loadoutReport += 48 + (loadoutSolvedCapacity / 10) % 10
-  loadoutReport += 48 + loadoutSolvedCapacity % 10
-  loadoutReport += 32
-  loadoutReport += 118
-  loadoutReport += 48 + loadoutBest / 100
-  loadoutReport += 48 + (loadoutBest / 10) % 10
-  loadoutReport += 48 + loadoutBest % 10
-  loadoutReport += 32
-  loadoutReport += 116
-  loadoutReport += 48 + (loadoutTies / 10) % 10
-  loadoutReport += 48 + loadoutTies % 10
+  reportText(row: loadoutReport, text: "w")
+  reportDigits(row: loadoutReport, value: totalWeight, places: 3)
+  reportText(row: loadoutReport, text: "/")
+  reportDigits(row: loadoutReport, value: loadoutSolvedCapacity, places: 3)
+  reportText(row: loadoutReport, text: " v")
+  reportDigits(row: loadoutReport, value: loadoutBest, places: 3)
+  reportText(row: loadoutReport, text: " t")
+  reportDigits(row: loadoutReport, value: loadoutTies, places: 2)
   loadoutShown = loadoutEpoch
 }
 
@@ -254,7 +252,7 @@ commands [
   }
   {
     name: "loadout.cap"
-    help: "Sets the shared capacity (0 to 1024) and solves again on the next tick. Watch the picks change as it grows. Below 2 no pack fits and the solver refuses, leaving the previous picks; from 255 up the table and its reconstruction cost more than the lab's budget and the refusal is UNKNOWN, not infeasible."
+    help: $"Sets the shared capacity (0 to 1024) and solves again on the next tick. Watch the picks change as it grows. Below 2 no pack fits and the solver refuses, leaving the previous picks; from {solveBudget / candidates - 1} up the table and its reconstruction cost more than the lab's budget and the refusal is UNKNOWN, not infeasible."
     parameters [
       { name: "capacity", kind: Integer }
     ]
@@ -272,17 +270,11 @@ commands [
   {
     name: "loadout.check"
     help: "Checks a hand-picked choice against the current capacity: the item number for the weapon (0-3), armour (0-3), pack (1-3) and charm (0-4), for example `loadout.check 1 2 1 3`. Legal means each item is permitted and the weights fit; it need not be the best (the cursed ring is legal). Read the verdict with `world.state loadoutManualText`."
-    parameters [
-      { name: "weapon", kind: Integer }
-      { name: "armour", kind: Integer }
-      { name: "pack", kind: Integer }
-      { name: "charm", kind: Integer }
-    ]
+    parameters: map(groups, name => { name: name, kind: Integer })
     lines [
-      "world.state.cell.set loadoutManual0 $value {weapon}"
-      "world.state.cell.set loadoutManual1 $value {armour}"
-      "world.state.cell.set loadoutManual2 $value {pack}"
-      "world.state.cell.set loadoutManual3 $value {charm}"
+      for (name, g) in groups {
+        $"world.state.cell.set loadoutManual{g} $value {{{name}}}"
+      }
       "world.state.cell.set loadoutRequest $value 2"
     ]
   }
