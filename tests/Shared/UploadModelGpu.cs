@@ -146,6 +146,11 @@ internal sealed class UploadModelGpu :
         func: static (total, buffer) => (total + buffer.SizeBytes),
         seed: 0UL
     );
+    /// <summary>Gets every live buffer as its object-name part and created size (<c>part:bytes</c>), in a stable order, so
+    /// two readings name the buffers that came or went between them.</summary>
+    public IReadOnlyList<string> LiveBuffers => [.. m_buffers.Values
+        .Select(selector: static buffer => $"{buffer.Part ?? "unnamed"}:{buffer.SizeBytes}")
+        .Order(comparer: StringComparer.Ordinal)];
     /// <summary>Gets the host-visible buffers created in host memory and still live.</summary>
     public int HostBuffers => m_buffers.Values.Count(predicate: static buffer => (buffer.HostVisible && !buffer.Aperture));
 
@@ -174,9 +179,14 @@ internal sealed class UploadModelGpu :
     /// <see langword="null"/>, the default, to record none.</summary>
     public List<(uint Group, nint Set, string? Part)>? SetBinds { get; set; }
 
-    /// <summary>Gets or sets how many fenced submissions pass before the next one throws before any command reaches the
-    /// queue, or -1, the default, for none.</summary>
+    /// <summary>Gets or sets how many fenced frame submissions (every category but background work's,
+    /// <see cref="GpuQueueWork.IsBackground"/>) pass before the next one throws before any command reaches the queue,
+    /// or -1, the default, for none. Background jobs neither count nor are refused, so a law that refuses a frame's
+    /// render refuses it however far the background work has run.</summary>
     public int FencedSubmissionsBeforeRefusal { get; set; } = -1;
+    /// <summary>Gets or sets how many fenced background submissions (<see cref="GpuQueueWork.IsBackground"/>) pass
+    /// before the next one throws before any command reaches the queue, or -1, the default, for none.</summary>
+    public int BackgroundSubmissionsBeforeRefusal { get; set; } = -1;
 
     /// <summary>Returns the handle of the buffer a set's binding names.</summary>
     /// <param name="set">The set.</param>
@@ -463,12 +473,15 @@ internal sealed class UploadModelGpu :
         m_inner.Services.QueueSubmitter.Submit(commandBufferHandles: commandBufferHandles);
     }
     void IGpuQueueSubmitter.Submit(ReadOnlySpan<nint> commandBufferHandles, IGpuSubmissionFence fence) {
-        if (FencedSubmissionsBeforeRefusal == 0) {
-            FencedSubmissionsBeforeRefusal = -1;
-            throw new InvalidOperationException(message: "Injected submission refusal.");
-        }
-        if (FencedSubmissionsBeforeRefusal > 0) {
-            FencedSubmissionsBeforeRefusal--;
+        var background = GpuQueueWork.IsBackground(category: GpuQueueWork.Current);
+        var remaining = (background ? BackgroundSubmissionsBeforeRefusal : FencedSubmissionsBeforeRefusal);
+
+        if (remaining >= 0) {
+            // A refusal disarms itself, so only the one submission it names is refused.
+            var next = ((remaining == 0) ? -1 : (remaining - 1));
+
+            if (background) { BackgroundSubmissionsBeforeRefusal = next; } else { FencedSubmissionsBeforeRefusal = next; }
+            if (remaining == 0) { throw new InvalidOperationException(message: "Injected submission refusal."); }
         }
         m_inner.Services.QueueSubmitter.Submit(
             commandBufferHandles: commandBufferHandles,

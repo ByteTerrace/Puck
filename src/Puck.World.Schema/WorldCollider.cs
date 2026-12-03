@@ -67,10 +67,12 @@ public abstract record WorldCollider {
 /// <summary>The contact solver's world-scale tuning.</summary>
 /// <param name="Requirements">The contact qualities the world requires. An empty list permits analytic primitive
 /// contact; any declared requirement selects the SDF field.</param>
-/// <param name="ContactSkin">The signed skin the solver keeps between a body and every surface (world units).</param>
-/// <param name="MaxIterations">The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).</param>
-/// <param name="MaxSlopeDegrees">The steepest surface a body still counts as standing on. A contact whose normal leans
-/// further from the body's up axis than this pushes the body but never grounds it — the walkable-slope limit.</param>
+/// <param name="ContactSkin">The non-negative skin the solver keeps between a body and every surface (world units).</param>
+/// <param name="MaxIterations">The relaxation iteration count per tick, 0 to 8: the solver always runs at least one
+/// pass, and above 8 is a solver pathology, not a choice.</param>
+/// <param name="MaxSlopeDegrees">The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact
+/// whose normal leans further from the body's up axis than this pushes the body but never grounds it — the
+/// walkable-slope limit. A vertical face never grounds.</param>
 /// <param name="GradientProbe">The finite-difference step field contact samples the surface normal with, in world
 /// units; 0 takes the evaluator's own default. Meaningful only when a requirement selects field contact.</param>
 /// <param name="DefaultHold">Whether a body's surface hold may take any solid surface by default. A placement's own
@@ -95,11 +97,10 @@ public sealed record WorldCollision(IReadOnlyList<WorldContactRequirement> Requi
     /// <summary>The smallest accepted non-zero <see cref="GridCellSize"/>, in world units.</summary>
     public const float MinGridCellSize = 0.05f;
 
-    /// <summary>Gets the inert absence — no requirements, zero skin, zero iterations, a solver that never relaxes.
-    /// The engine holds no contact tuning of its own: a world AUTHORS its tuning (the island does) or
-    /// inherits it from its basis. A
-    /// document whose census implies a body is refused for authoring no <c>collision</c>, so only a bodyless world
-    /// ever reads this.</summary>
+    /// <summary>Gets the neutral tuning every document authoring no <c>collision</c> reads, bodies or not: no
+    /// requirements (analytic contact), no skin, the solver's single relaxation pass, and a zero walkable slope, so only
+    /// level ground grounds a body. The engine holds no contact tuning of its own; a world that wants a walkable world's
+    /// solver authors one (the standard's <c>bodyCollision</c>).</summary>
     public static WorldCollision Absent { get; } = new(
         ContactSkin: 0f,
         DefaultHold: false,

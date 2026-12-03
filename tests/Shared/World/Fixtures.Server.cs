@@ -51,6 +51,16 @@ internal static partial class Fixtures {
             throw;
         }
     }
+    /// <summary>Returns the principal the first peer admitted into this document's population takes, read from a
+    /// probe admission rather than assumed, since which body a visitor takes is authored
+    /// (<c>bodies.arrivals.bodies</c>). A law whose document names that peer before it starts (an audience, a group
+    /// member) builds the document with this answer and asserts its own admission matches.</summary>
+    /// <param name="definition">The document, before <see cref="WithPeerRoom"/>; its population decides the body.</param>
+    /// <returns>The first admitted peer's principal.</returns>
+    public static Principal FirstPeer(WorldDefinition definition) {
+        using var probe = FreshServerWithPeer(definition: definition, peer: out var peer);
+        return peer;
+    }
     /// <summary>Admits one more live replica peer into a world <see cref="FreshServerWithPeer"/> started, as a socket
     /// host admits a connection.</summary>
     /// <param name="fixture">The running world.</param>
@@ -101,17 +111,7 @@ internal static partial class Fixtures {
         var catalog = server.Population.InputCatalog;
 
         if (!server.Input.TryGet(input: out var owner, principal: actor)) {
-            var profile = new List<WorldInputSource>();
-
-            for (var index = 0; (index < catalog.Channels.Length); index++) {
-                var channel = catalog.Channels[index];
-
-                if (channel.Shape == ChannelShape.Text) { continue; }
-                profile.Add(item: new(((ushort)index), ((ushort)index),
-                    ((channel.Shape == ChannelShape.Relative) ? WorldInputContributionKind.Relative : WorldInputContributionKind.Level),
-                    ("$test:" + channel.Name)));
-            }
-            var command = new WorldCommand.AdmitInput(actor, body, profile);
+            var command = new WorldCommand.AdmitInput(actor, body, InputProfile(server: server));
 
             if (link is null) { server.ApplyCommand(command); } else { link.SubmitCommand(command: command); }
             Assert.True(condition: server.Input.TryGet(input: out owner, principal: actor), userMessage: "test input profile was refused");
@@ -141,6 +141,24 @@ internal static partial class Fixtures {
             _ = producer.ObserveSnapshot(source.Source.Handle, raw, tick, ref fixture.Activation);
         }
         return new(tick, body, image, actor, producer.Publish(tick, image.SourceRay));
+    }
+    /// <summary>The input profile <see cref="Input"/> admits for an owner it has not seen: one source for each
+    /// non-text channel of the world's catalog, as a client's seat compiles its bindings.</summary>
+    /// <param name="server">The running server.</param>
+    /// <returns>The profile's sources.</returns>
+    public static List<WorldInputSource> InputProfile(WorldServer server) {
+        var catalog = server.Population.InputCatalog;
+        var profile = new List<WorldInputSource>();
+
+        for (var index = 0; (index < catalog.Channels.Length); index++) {
+            var channel = catalog.Channels[index];
+
+            if (channel.Shape == ChannelShape.Text) { continue; }
+            profile.Add(item: new(((ushort)index), ((ushort)index),
+                ((channel.Shape == ChannelShape.Relative) ? WorldInputContributionKind.Relative : WorldInputContributionKind.Level),
+                ("$test:" + channel.Name)));
+        }
+        return profile;
     }
     /// <summary>Writes one body's <see cref="BodyScaleRegister"/> register directly into its arena lane; the next
     /// simulation step resyncs the body's live scale from it.</summary>

@@ -105,8 +105,8 @@ input, audio cut, lighting snap or late surface". Two things follow.
 
 ### What it walks
 
-Three crossings, each a chapter of the debug world's `seams` route
-([`worlds/debug/benchmark-route.puck`](../../worlds/debug/benchmark-route.puck)),
+Three crossings, each a chapter of the prior-art debug world's `seams` route
+([`experimental/debug-world/benchmark-route.puck`](../../experimental/debug-world/benchmark-route.puck)),
 played by the standard's seat program through the seat's own controls
 ([step 0](#step-0-the-walks-instrument)): the body walks from before the
 crossing's first demand to past it and back again. Only the painting's chapter
@@ -2172,8 +2172,8 @@ executor it finds.
 
 ### Step 0: the walk's instrument
 
-**Built.** The walk is the debug world's `seams` route
-([`benchmark-route.puck`](../../worlds/debug/benchmark-route.puck)): each crossing
+**Built.** The walk is the prior-art debug world's `seams` route
+([`benchmark-route.puck`](../../experimental/debug-world/benchmark-route.puck)): each crossing
 at the walk (5 m/s), the run (10 m/s, Left Shift held) and the run with the dash
 on each cooldown, a chapter each, played by the standard's seat program through
 the seat's own controls ([the benchmark](benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
@@ -3594,7 +3594,7 @@ Still to build, in order:
   (`SdfWorldResidency.Park`, decided once a frame by
   `SdfWorldPasses.ParkUnobserved`: after `SdfWorldResidency.PressedParkAfter`
   while the device's pool stands past its limit, `SdfResidencySelector.Excess`,
-  and after `SdfWorldResidency.IdleParkSeconds` otherwise), and a reader wakes
+  and after `SdfResidencyParking.IdleSeconds` otherwise), and a reader wakes
   it, its views keeping their last images while its lighting republishes
   (`SdfWorldResidency.Waking`). A reader is any view the frame could render or
   reads as a screen, so a world whose glass the main view samples is never
@@ -3623,7 +3623,7 @@ Still to build, in order:
 The irradiance volume stores the levels its frame measures alone
 (`SdfFrame.IndirectLevels`): a world behind a glass that reads its far level
 holds a quarter of the medium tier's slots, in its volume, its device tables and
-its hit cache. A residency parked for `SdfWorldResidency.ForgetLightingSeconds`
+its hit cache. A residency parked for `SdfResidencyParking.ForgetLightingSeconds`
 gives its measured volume back too (its probe cache, volume words and trace
 scene, all host memory), and a wake after that lights the world from nothing.
 A bake group's admission promises what its sampled lattice and its refinement's

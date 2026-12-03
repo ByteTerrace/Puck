@@ -64,7 +64,7 @@ public sealed partial class WorldRenderLeverCommandModule {
                     ((scatter <= 0f) ? "disabled-or-player-scale" : "none")))));
                 var levels = ((reason == "none") ? ((view.BloomQuality == BloomQuality.High) ? 6 : 5) : 0);
 
-                output.Append(CultureInfo.InvariantCulture, $"; view={instance.Name} scatter={((reason == "none") ? scatter : 0f):0.####} radius={(authored?.Radius ?? .08f):0.###} cutoff={(authored?.Cutoff ?? 0f):0.###} quality={view.BloomQuality} levels={levels} bypass={reason}");
+                output.Append(CultureInfo.InvariantCulture, $"; view={instance.Name} scatter={((reason == "none") ? scatter : 0f):0.####} radius={(authored?.Radius ?? 0f):0.###} cutoff={(authored?.Cutoff ?? 0f):0.###} quality={view.BloomQuality} levels={levels} bypass={reason}");
                 if (levels > 0) {
                     var divisor = ((view.BloomQuality == BloomQuality.High) ? 2d : 4d);
 

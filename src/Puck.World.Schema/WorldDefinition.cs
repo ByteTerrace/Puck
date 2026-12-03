@@ -476,14 +476,13 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public IReadOnlyList<WorldCamera> Cameras => (CamerasRaw ?? []);
     /// <summary>Gets the world's channel table — ABSENT resolves to none. The engine declares no channel of its own:
-    /// a world AUTHORS its movement set (the island does) or
+    /// a world AUTHORS its movement set or
     /// inherits its basis's. A binding or kit naming a channel the composed document does not declare
     /// refuses by name.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldChannel> Channels => (ChannelsRaw ?? []);
-    /// <summary>Gets the contact-solver tuning — ABSENT resolves to <see cref="WorldCollision.Absent"/> (inert); a
-    /// document whose census implies a body is refused for authoring no <c>collision</c>, so only a bodyless world
-    /// ever reads the placeholder.</summary>
+    /// <summary>Gets the contact-solver tuning — ABSENT resolves to the neutral <see cref="WorldCollision.Absent"/>,
+    /// whatever the census.</summary>
     [JsonIgnore]
     public WorldCollision Collision => (CollisionRaw ?? WorldCollision.Absent);
     /// <summary>Gets the compiled form of <see cref="InputHold"/> — every <c>*Ticks</c> field in simulation ticks, the
@@ -548,7 +547,7 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public WorldGravity Gravity => (GravityRaw ?? WorldGravity.Default);
     /// <summary>Gets the host-section defaults — ABSENT resolves to <see cref="WorldHostDefaults.Absent"/> (no
-    /// presentation); a world authors its windowed boot (the island does) or inherits its basis's.</summary>
+    /// presentation); a world authors its windowed boot or inherits its basis's.</summary>
     [JsonIgnore]
     public WorldHostDefaults Host => (HostRaw ?? WorldHostDefaults.Absent);
     /// <summary>Gets the <c>hud</c> section — ABSENT resolves to <see cref="WorldHudSection.Absent"/> (disabled, no
@@ -686,14 +685,13 @@ public sealed partial record WorldDefinition(
     [JsonIgnore]
     public IReadOnlyList<WorldProbe> Probes => (ProbesRaw ?? []);
     /// <summary>Gets the render-lever boot defaults and quality-preset table — ABSENT resolves to
-    /// <see cref="WorldRenderDefaults.Absent"/> (inert levers, no presets); the shipped presets are authored in
-    /// <c>quality.puck</c>, which the Moth basis imports.</summary>
+    /// <see cref="WorldRenderDefaults.Absent"/> (inert levers, no presets); quality presets come from the authored document.</summary>
     [JsonIgnore]
     public WorldRenderDefaults Render => (RenderRaw ?? WorldRenderDefaults.Absent);
     /// <summary>Gets the document schema tag — <see cref="SchemaVersion"/> for a well-formed document.</summary>
     [DocumentText("a schema or program version")]
     public string Schema { get { WorldDocumentReads.Note(input: WorldDocumentInput.Schema); return field; } init; } = SchemaVersion;
-    /// <summary>Gets the diegetic screens standing in the plaza — ABSENT resolves to none.</summary>
+    /// <summary>Gets the authored diegetic screens. An omitted section resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldScreen> Screens => (ScreensRaw ?? []);
 

@@ -202,6 +202,7 @@ public sealed partial class StateArena {
         m_slotOfKey = source.m_slotOfKey;
         m_texts = source.m_texts;
         m_vectors = source.m_vectors;
+        m_vectorNorms = null;
         m_visibilities = source.m_visibilities;
         m_declarationVisibilityBytes = source.m_declarationVisibilityBytes;
         m_visibilityBytes = source.m_visibilityBytes;

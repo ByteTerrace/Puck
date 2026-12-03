@@ -1,9 +1,9 @@
-// The debug world's camera exposure. The gallery's inspection lever (`gallery.inspect`, gallery/gallery.puck) pins it
-// through its `galleryExposure` cell, which holds zero (no hold) while the lever is Off. The world owns the exposure and
-// the building owns the lever.
+// Camera exposure for worlds with both a `day` clock and an `altitude` clock (day-alone.puck). The gallery's inspection
+// lever (`gallery.inspect`, gallery/building/root.puck) pins it through its `galleryExposure` cell, which holds zero
+// (no hold) while the lever is Off. The world owns the exposure and the building owns the lever.
 
 import "../standard/skies"
-import "shapes"
+import "../standard/tones"
 
 // The exposure's floor and key through the day (the `exposure` block below): EV 7 and a stop and a quarter from dawn to
 // dusk, EV 2 and the meter's own key at night.
@@ -64,6 +64,7 @@ render {
     maximum: 16
     adaptation: 0.75
     local: 0.5
+    localReflectance: localReflectance
     band: 0.75
     low {
       clock: altitude

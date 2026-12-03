@@ -154,7 +154,7 @@ of headroom over every tread.
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
 
 [shapes.md](shapes.md) lists the displays and what each exhibit shows,
-[paintings.md](../debug/paintings.md) the wing, and the tables' own pages their games.
+[prior-art paintings.md](../../experimental/debug-world/paintings.md) the old painting wing, and the tables' own pages their games.
 
 ## Benchmark routes
 
@@ -216,8 +216,8 @@ floor reaches 4 m past the building's south wall from the lift's bay east), the
 north ones against the north wall, each `portalStandOff` in from its wall. A
 portal is the standard's portal module
 ([worlds/standard/portal.puck](../standard/portal.puck)) in a teal frame over
-a brass lip. Every portal of the building is the same module: the painting
-wing's canvases hang it on a wall ([paintings.md](../debug/paintings.md)), and these stand
+a brass lip. Every portal of the building is the same module: the prior-art painting
+wing's canvases hung it on a wall ([prior-art paintings.md](../../experimental/debug-world/paintings.md)), and these stand
 it free.
 
 Each of the twelve is a mirror: its glass shows the gallery reflected, and
@@ -316,8 +316,8 @@ station stands across the void from its south twin. A station stands with no
 yaw, so its near chair (the menu's) is at its south edge: the wall's side on the
 south gallery, where the player faces the void, and the balcony's on the north.
 
-The gallery booted alone stands all twelve ([gallery/games.puck](building/games.puck), on a floor set that enables `gameStations`);
-the debug world stands only `a1` ([game-station-deck.puck](../debug/game-station-deck.puck)),
+The gallery booted alone, the official world and the fresh debug world stand all twelve ([gallery/games.puck](building/games.puck), on a floor set that enables `gameStations`);
+the prior-art debug world stood only `a1` ([prior-art game-station-deck.puck](../../experimental/debug-world/game-station-deck.puck)),
 beside its own older tables. The stations play one set of rules, each station's
 game its own ([game-station.md](game-station.md#how-a-station-is-built)).
 `debug.go boardroom` stands a body at the room's west end; `gallery.shot
@@ -386,7 +386,7 @@ Each screen is a deck's video in its station's dark bezel, at the
 largest size the bezel frames, through the standard's CRT material. Walk up to
 a station and press the context button (E, or RB on a pad) to play it, through
 the same device route and `devicePad` kit as a Wonderland device
-([devices.md](../debug/devices.md)). Every station seats two players: the first seat to
+([prior-art devices guide](../../experimental/debug-world/devices.md)). Every station seats two players: the first seat to
 engage it plays the deck's first controller port, and a second seat that
 engages while the first still plays takes the second, all on the station's one
 screen, whose route names both ports (the standard's `deckRoute`); leaving frees
@@ -568,11 +568,10 @@ shrink its holder as they shrink anyone. A key goes back to its stand at the
 stand's east end (the returns tray, with the context button), or when its
 holder leaves the gallery or the world.
 
-The state a puzzle reads: `rentalKeyHeld[<body>]` is the loan ordinal of the
-key a body holds (0 for none), `rentalKeyShown[<body>]` is 1 while it is
-switched on and 2 while off, and `rentalLoan[<ordinal>]` names its holder as
-the devices' loans do. `body.where` shows the body; `world.state rentalKeyShown`
-reads every key.
+The state a puzzle reads: `rentalKeyLoan[<ordinal>]` is the index of the body
+holding the key (-1 on its stand), and `rentalKeyLit[<ordinal>]` is 1 while it
+is switched on and 0 while off. `body.where` shows the body; `world.state
+rentalKeyLit` reads every key.
 
 **The rentals.** [gallery/rentals.puck](building/rentals.puck) stands an
 L-shaped kiosk round the open corner of each spiral stair (south-east and
@@ -585,19 +584,19 @@ one colourway each, 48 devices in the world. The context button before a
 device rents it: the device leaves the counter and rides the renter's hip. The
 context button before the counter's outer corner (the returns tray) returns it,
 and leaving level 1 returns it too. `rentalLoan` (keyed by ordinal, 1 to 48)
-holds 0 for a device on the counter and N + 1 while body N holds it;
-`rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each device.
-No device on the counter runs a machine: each body a player holds (the
-standard's `playerBodies` for the world's players, seats and visitors) has a
-pool brick and a pool advanced brick (`rental-hgb-<body>`, `rental-agb-<body>`) whose
-`runsWhen` advances it only while that body holds a device of its model, so at
-most one handheld runs per player. `machine.state rental-hgb-0` reads
-`running`. Each pool machine has a screen (40 and up, two a body: its brick
-then its advanced brick) whose `carry` lists the body's two device rows, so the
-rented device's glass shows its game wherever the renter walks. The context
+holds -1 for a device on the counter and the holder's body index while it is
+on loan; `rentalDevice`, `rentalDeviceModel` and `rentalDeviceColour` name each
+device. The stalls are a device pool: each device has one handheld machine
+(`rental-handheld-<device>`, for example `rental-handheld-se-hgb-01`) whose
+`runsWhen` advances it only while the device is on loan, and one screen (40
+and up, by ordinal) whose `carry` lists the device's two carried rows, so the
+world stands 48 machines and screens whatever its player count. Both rows ride
+the body `rentalLoan` names (their attach facet's `state`), so the rented
+device's glass shows its game wherever the renter walks. `machine.state
+rental-handheld-se-hgb-01` reads `running` while it is rented. The context
 button engages the renter's own device, anywhere (only its holder engages it,
 the engage radius measured from the device), and the device then moves from the
-hip row (`rental-carried-<body>`) to the hands row (`rental-played-<body>`)
+hip row (`rental-carried-<ordinal>`) to the hands row (`rental-played-<ordinal>`)
 through `rentalShown`; the same press leaves and puts it back on the hip.
 
 **The cartridge rack.** The decks' library is a folder list
@@ -608,10 +607,9 @@ files in listing order, folder by folder, by file name within one
 (layout.puck's `toyboxShipped`: the colour bars, Moth Valley, the moving sprite) whatever the local folder holds; `machine.content <deck>` prints each
 file's `title=`. A low rack on level 1's south gallery (bay 9, before a
 window's sill, its cartridges below the glass) lends the library as cartridges (rentals.puck's `rentalCartridgeSlots`: a
-title, a label and how many copies). Its cartridges go on loan through the
-devices' own `rentalLoan` row (ordinals 49 and up) and the same
-`rentalCanRent` hook; the cartridge a body holds is `rentalCartridgeHeld`, and
-it rides the body's right hip. The context button before a cartridge rents it,
+title, a label and how many copies). Its cartridges go on loan through
+`rentalCartridgeLoan` (keyed by ordinal from 1, the holder's body index, -1 on
+the rack), and a held cartridge's row rides its holder's right hip. The context button before a cartridge rents it,
 and before the rack's east end (the tray) returns it; leaving level 1 returns
 it too. Engaging a station's screen from its console (the floor on the
 station's +x side) swaps the held cartridge with the one in its deck: the
@@ -619,11 +617,11 @@ cartridge stands in the console (`toybox-slot-<station>`), `toyboxTitle` takes
 its title, and the deck's machine, whose `contentBy` reads that cell, runs it
 from the next tick. Engaging from the console with empty hands takes it out and
 the deck runs its own program again; engaging from before the screen plays
-without touching the cartridge. A cartridge in a deck is on loan to the
-station (`rentalLoan` reads 1000 plus the station's place). The slots past the
+without touching the cartridge. A cartridge in a deck reads -2 in
+`rentalCartridgeLoan`, and the station's `toyboxCartridge` cell holds its ordinal. The slots past the
 shipped titles carry numbered labels (`DECK TITLE 4`), since no file name
 enters the document; a slot whose title the folder does not hold lends a
-cartridge whose deck runs its own program. `cartridge-rentals-tests.puck`
+cartridge whose deck runs its own program. `rentals-tests.puck`
 rents, inserts, ejects and returns one.
 
 **Adding your own titles.** Drop a Humble Gaming Deck image (an iNES `.nes`
@@ -633,7 +631,7 @@ toybox-television-south-2` lists it with its `title=` (4 for the first local
 file in name order), and the rack's slot of that number lends it. A file the
 deck cannot run is listed with `refused=` and takes no number. Brick and
 advanced-brick titles are not on the rack yet; their devices swap by hand
-(`machine.swap rental-hgb-0 <name>`) from the folders devices.puck lists.
+(`machine.swap rental-handheld-se-hgb-01 <name>`) from the folders devices.puck lists.
 
 ## The central tree
 
@@ -1024,8 +1022,8 @@ the building stands in:
 | `flaw` | [`gallery/flaw.puck`](building/flaw.puck) | none while the owner has it tabled |
 
 [`gallery/layout.puck`](building/layout.puck) holds the floor sets: `galleryFloorsAll`
-(everything, as the owner laid it out), `galleryFloorsDebug` (everything but the
-game stations, since the debug world stands its own station) and
+(everything, as the owner laid it out), `galleryFloorsScalable` (everything but the
+game stations, for scaled gallery roots) and
 `galleryFloorsShell` (four empty floors). `galleryModulesOf` reads a floor set
 into one flag a module, and brings with a module what it rests on: the toybox's
 decks with the rentals or the time puzzles, the size field with the little house,
@@ -1034,23 +1032,21 @@ flags where a module changes it. A level-1 edge with no nets is railed, a lift
 shaft fills its opening in the east wall and guards its landing, and a branch
 landing with no tree is netted or railed.
 
-[`gallery-debug.puck`](../debug/gallery-debug.puck) is the debug world's composition:
-the building at `galleryFrame` with `galleryFloorsDebug`, imported by
-[`debug.puck`](../debug/debug.puck). [`building/root.puck`](building/root.puck) is the
-module a world standing the gallery as its own site imports:
-`galleryStand(frame, floors, seats, players, home)` stands the building with
+[`building/root.puck`](building/root.puck) is the
+module a world standing the gallery as its own site imports (`worlds/official/official.puck`,
+the fresh [`worlds/debug/debug.puck`](../debug/debug.puck), and the gallery's own roots):
+`galleryStand(frame, floors, seats, players, home, portalLibrary, portalWiring)` stands the building with
 the places, the lawn it stands on (reaching 12 m past both forecourts and the
 north and east walls), the size register, the placement envelope and the font it
 needs, and three functions give the values a world's own choices read from it:
 `galleryForecourtSpawn(frame)` (the spawn `forecourt` on the west forecourt
 facing the entrance, where the play wheel's Respawn returns),
-`galleryStandBodies(floors)` (the bodies the building stands on its own, which a
-world adds to its players' in `bodies.capacity`) and
-`galleryVisitorControls(floors, seats, players)` (what a visitor needs Control
-over to work what a local seat works, its handhelds' screens included). The
-building lends each player's body a handheld, keyed by the standard's
-`playerBodies(players)`, so a world that admits visitors declares the standard's
-`visitorBodies(seats, players)` as its `bodies.arrivals.bodies`. Every
+`galleryStandBodies(floors)` (the bodies the building stands on its own — lift cars
+and game stations — which a world adds to its players' in `bodies.capacity`) and
+`galleryVisitorControls(floors)` (what a visitor needs Control over to work
+what a local seat works, every rental handheld's screen included). The
+building's rentals lend from the devices the stalls stock to whichever body
+rents one, so a visitor rents as a seat does. Every
 world-level choice stays with the world: its namespace, admission, body
 capacity, seats, sky and metadata. `gallery.puck`,
 `gallery-shell.puck`, `gallery-half.puck` and `gallery-double.puck` each expand
@@ -1196,7 +1192,7 @@ own materials `exhibitSubjects` in [`shapes.puck`](shapes.puck). Edit a value,
 | Console line | What it does |
 |---|---|
 | `gallery.shot <name>` | Films the gallery from a bookmarked viewpoint; `view.override camera auto` returns to the chase camera. (`gallery.view` is the exhibits' debug-view command, [shapes.md](shapes.md)) |
-| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [debug.md](../debug/debug.md#time-of-day) gives it |
+| `gallery.time [day]` | Moves the day to a fraction, noon when omitted; 0.62 is the afternoon reading. Hold the advance as [prior-art debug.md](../../experimental/debug-world/debug.md#time-of-day) gives it |
 | `gallery.blinds <level> Up\|Down` | Gathers or spreads a level's fan shades |
 
 | Shot | What it faces |

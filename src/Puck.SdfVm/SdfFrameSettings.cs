@@ -4,7 +4,7 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 /// <summary>What changes per document, program or setting in an <see cref="SdfFrame"/>, rather than per frame: the
-/// world's far plane and shadow reach, its tone and cel style, its shading programs, the engine levers and the indirect
+/// world's far plane and shadow reach, its tone and shade style, its shading programs, the engine levers and the indirect
 /// light's tier, gains and budget. A frame holds it by value beside its <see cref="SdfFrameContent"/>, so a producer that
 /// keeps one value across frames carries it into every frame without allocating, and a consumer copying a frame copies it
 /// whole. The default (<c>new()</c>) is what an unauthored world renders; <see langword="default"/> is not a valid set of
@@ -51,12 +51,15 @@ public readonly record struct SdfFrameSettings {
     /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
     /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get; init; }
+    /// <summary>The device table's residency-parking timings (<c>render.parking</c> or the device table's row). Absent
+    /// runs <see cref="SdfResidencyParking.None"/> (no timer parking, no lighting drop, no wake hold).</summary>
+    public SdfResidencyParking? Parking { get; init; }
     /// <summary>The display transform every view of the frame that converts for the display puts its exposed light
     /// through before the encode (<c>render.tone</c>, the display pass); the default applies no curve.</summary>
     public SdfToneCurve Tone { get; init; }
-    /// <summary>The world's default cel style (its ink and styled mark), which every material without a style of its own
-    /// takes, and the live suppression of every style (<see cref="SdfToon.Suppressed"/>); the default is off.</summary>
-    public SdfToon Toon { get; init; }
+    /// <summary>The world's default shade style (its ink and styled mark), which every material without a style of its own
+    /// takes, and the live suppression of every style (<see cref="SdfShadeStyle.Suppressed"/>); the default is off.</summary>
+    public SdfShadeStyle Styled { get; init; }
     /// <summary>Measures authored programs beside the material layers, until their migration removes the lever.</summary>
     public bool ShadePrograms { get; init; }
     /// <summary>The authored default for materials that omit a program. Runtime overrides upload only presentation data.</summary>

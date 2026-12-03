@@ -599,6 +599,9 @@ public sealed class SdfGpuWork : IDisposable {
 
     /// <summary>Gets the jobs in flight now.</summary>
     public int InFlight => m_inFlight;
+    /// <summary>Gets whether a step failed: the service then refuses every later pump and drive, and only its disposal
+    /// drains the failed submission (<see cref="Dispose"/>), so its owner gives it back and builds another.</summary>
+    public bool Faulted => m_faulted;
 
     /// <summary>Gets or sets whether a held frame's drive (<see cref="Drive"/>) offers its clients exact takes
     /// (<see cref="SdfGpuWorkAllowance.Exact"/>), which wait for every producer of the client's work to finish, so a held

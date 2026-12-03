@@ -15,6 +15,18 @@ namespace Puck.World.Client.Tests;
 /// </summary>
 public sealed class WorldOpeningRipplesLawTests {
     private const int Capacity = 4;
+    private static readonly WorldOpeningRipple TestRipple = new(
+        IdleAmplitude: 0.022f,
+        ContactAmplitude: 0.2f,
+        Speed: 1.9f,
+        RingLength: 0.3f,
+        Lifetime: 1.4f,
+        Edge: 0.06f,
+        Glow: 0.09f,
+        TouchStrength: 0.75f,
+        CrossStrength: 1f,
+        Reach: 0.7f
+    );
 
     // A 2 x 3 m glass facing +Z: its right is +X and its up +Y, the unit axes a screen row stores.
     private static readonly Vector3 Right = Vector3.UnitX;
@@ -36,10 +48,11 @@ public sealed class WorldOpeningRipplesLawTests {
         }
     }
 
-    private static SdfScreenRipple Advance(WorldOpeningRipples ripples, Bodies bodies, double seconds, Vector3? origin = null) => ripples.Advance(
+    private static SdfScreenRipple Advance(WorldOpeningRipples ripples, Bodies bodies, double seconds, Vector3? origin = null, WorldOpeningRipple? config = null) => ripples.Advance(
         active: [.. bodies.Positions.Keys],
         bodies: bodies,
         capacity: Capacity,
+        config: (config ?? TestRipple),
         halfHeight: 1.5f,
         halfWidth: 1f,
         origin: (origin ?? new Vector3(x: 0f, y: 1.5f, z: 0f)),
@@ -55,18 +68,18 @@ public sealed class WorldOpeningRipplesLawTests {
         var ripples = new WorldOpeningRipples();
         var bodies = new Bodies();
 
-        bodies.Positions[0] = new Vector3(x: 0.5f, y: 0.5f, z: 2f);
+        bodies.Positions[0] = new Vector3(x: 0.5f, y: 1.5f, z: 2f);
         Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: 1.0)), expected: 0);
 
-        // The body's middle (a metre over its origin) is 0.2 m from the glass, right of centre and half a metre low.
-        bodies.Positions[0] = new Vector3(x: 0.5f, y: 0.5f, z: 0.2f);
+        // The body's origin is 0.2 m from the glass, right of centre and vertically centred.
+        bodies.Positions[0] = new Vector3(x: 0.5f, y: 1.5f, z: 0.2f);
 
         var touched = Advance(ripples: ripples, bodies: bodies, seconds: 1.1);
 
         Assert.Equal(actual: Showing(ripple: touched), expected: 1);
         Assert.Equal(
             actual: touched.Contact0,
-            expected: SdfScreenRipple.Contact(age: 0f, strength: WorldOpeningRipples.TouchStrength, u: 0.75f, v: 0.5f)
+            expected: SdfScreenRipple.Contact(age: 0f, strength: TestRipple.TouchStrength, u: 0.75f, v: 0.5f)
         );
 
         // Standing there starts nothing more; the first contact ages.
@@ -80,16 +93,16 @@ public sealed class WorldOpeningRipplesLawTests {
         var ripples = new WorldOpeningRipples();
         var bodies = new Bodies();
 
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 0.3f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 0.3f);
         _ = Advance(ripples: ripples, bodies: bodies, seconds: 1.0);
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: -0.3f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: -0.3f);
 
         var crossed = Advance(ripples: ripples, bodies: bodies, seconds: 1.1);
 
         Assert.Equal(actual: Showing(ripple: crossed), expected: 2);
         Assert.Contains(
             collection: new[] { crossed.Contact0, crossed.Contact1, crossed.Contact2, crossed.Contact3 },
-            filter: static contact => (contact.W == WorldOpeningRipples.CrossStrength)
+            filter: static contact => (contact.W == TestRipple.CrossStrength)
         );
     }
     [Fact]
@@ -97,21 +110,21 @@ public sealed class WorldOpeningRipplesLawTests {
         var ripples = new WorldOpeningRipples();
         var bodies = new Bodies();
 
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 1.5f);
-        bodies.Positions[1] = new Vector3(x: 3f, y: 0.5f, z: 0.2f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 1.5f);
+        bodies.Positions[1] = new Vector3(x: 3f, y: 1.5f, z: 0.2f);
         bodies.Positions[2] = new Vector3(x: 0f, y: 5f, z: 0.2f);
         _ = Advance(ripples: ripples, bodies: bodies, seconds: 1.0);
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 1.4f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 1.4f);
 
         Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: 1.1)), expected: 0);
 
         // A body that leaves and comes back touches again.
         bodies.Positions.Remove(key: 1);
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 0.2f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 0.2f);
         Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: 1.2)), expected: 1);
         bodies.Positions.Remove(key: 0);
         _ = Advance(ripples: ripples, bodies: bodies, seconds: 1.3);
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 0.2f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 0.2f);
         Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: 1.4)), expected: 2);
     }
     [Fact]
@@ -119,20 +132,20 @@ public sealed class WorldOpeningRipplesLawTests {
         var ripples = new WorldOpeningRipples();
         var bodies = new Bodies();
 
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 0.2f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 0.2f);
         _ = Advance(ripples: ripples, bodies: bodies, seconds: 1.0);
 
-        Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: (1.0 + SdfScreenRipple.Lifetime - 0.05))), expected: 1);
-        Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: (1.0 + SdfScreenRipple.Lifetime + 0.05))), expected: 0);
+        Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: (1.0 + TestRipple.Lifetime - 0.05))), expected: 1);
+        Assert.Equal(actual: Showing(ripple: Advance(ripples: ripples, bodies: bodies, seconds: (1.0 + TestRipple.Lifetime + 0.05))), expected: 0);
 
         // Five touches in turn leave the newest four.
         var time = 10.0;
 
         for (var touch = 0; (touch < 5); touch++) {
-            bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 3f);
+            bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 3f);
             time += 0.01;
             _ = Advance(ripples: ripples, bodies: bodies, seconds: time);
-            bodies.Positions[0] = new Vector3(x: (0.1f * touch), y: 0.5f, z: 0.2f);
+            bodies.Positions[0] = new Vector3(x: (0.1f * touch), y: 1.5f, z: 0.2f);
             time += 0.01;
             _ = Advance(ripples: ripples, bodies: bodies, seconds: time);
         }
@@ -150,7 +163,7 @@ public sealed class WorldOpeningRipplesLawTests {
         var ripples = new WorldOpeningRipples();
         var bodies = new Bodies();
 
-        bodies.Positions[0] = new Vector3(x: 0f, y: 0.5f, z: 0.2f);
+        bodies.Positions[0] = new Vector3(x: 0f, y: 1.5f, z: 0.2f);
 
         var first = Advance(ripples: ripples, bodies: bodies, seconds: 2.0);
         var again = Advance(ripples: ripples, bodies: bodies, seconds: 2.0);
@@ -165,6 +178,7 @@ public sealed class WorldOpeningRipplesLawTests {
             active: [],
             bodies: null!,
             capacity: Capacity,
+            config: TestRipple,
             halfHeight: 1f,
             halfWidth: 1f,
             origin: Vector3.Zero,
@@ -186,6 +200,7 @@ public sealed class WorldOpeningRipplesLawTests {
             active: [0],
             bodies: bodies,
             capacity: Capacity,
+            config: TestRipple,
             halfHeight: 1f,
             halfWidth: 1f,
             origin: Vector3.Zero,

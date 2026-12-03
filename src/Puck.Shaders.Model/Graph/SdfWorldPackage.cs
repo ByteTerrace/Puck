@@ -120,9 +120,9 @@ public static partial class SdfWorldPackage {
     public const string ShadeIdentity = "shadeIdentity";
     /// <summary>The default's conservative shadow demand, including unassigned base wrap.</summary>
     public const string ShadeDemand = "shadeDemand";
-    /// <summary>The world's default style's mode (<c>SdfToon.Mode</c>, a material's row 22 alike), negative while every
+    /// <summary>The world's default style's mode (<c>SdfShadeStyle.Mode</c>, a material's row 22 alike), negative while every
     /// style is suppressed (<c>float</c>).</summary>
-    public const string ToonMode = "toonMode";
+    public const string StyleMode = "styleMode";
     /// <summary>The display pixels one of the view's render pixels spans, the unit a shade program's widths are in
     /// (<c>surface.pixel</c>, the <c>edge.*</c> distances), then the height that ratio was taken from when the view
     /// renders into an image apart from the output (<c>SdfViewSnapshot.DemandHeight</c>), so a signature built without
@@ -133,8 +133,8 @@ public static partial class SdfWorldPackage {
     /// (<c>uint</c>).</summary>
     public const string InkEdges = "inkEdges";
     /// <summary>The pass-group value holding the power the composite raises <see cref="Exposure"/> to before applying it
-    /// to the view's output (<c>float</c>): one for a view the display shows, and the window share
-    /// (<c>SdfPhotometry.WindowAdaptation</c>) for a view that publishes its luminance for a window onto it, whose
+    /// to the view's output (<c>float</c>): one for a view the display shows, and the opening's authored
+    /// <c>windowAdaptation</c> (zero by default) for a view that publishes its luminance for a window onto it, whose
     /// consumer applies the rest of its own exposure.</summary>
     public const string ExposeShare = "exposeShare";
     /// <summary>The pass-group value holding the share of the sky the air about the view's camera sees open, in [0, 1],
@@ -153,6 +153,12 @@ public static partial class SdfWorldPackage {
     /// how far the composite moves each surface's exposure from the view's toward the one its surroundings in the
     /// irradiance volume would meter (<c>float</c>).</summary>
     public const string LocalAdaptation = "localAdaptation";
+    /// <summary>The pass-group value holding the assumed scene reflectance for local adaptation and curvature reference
+    /// white (<c>SdfExposure.LocalReflectance</c>, default 0.18 middle grey) (<c>float</c>).</summary>
+    public const string LocalReflectance = "localReflectance";
+    /// <summary>The pass-group value holding the maximum stops local adaptation shifts a surface's exposure either way
+    /// (<c>SdfExposure.LocalRange</c>) (<c>float</c>).</summary>
+    public const string LocalAdaptationRange = "localAdaptationRange";
     /// <summary>The pass-group value holding the brightest luminance, in nits, of the sky the lighting sees, which the
     /// local adaptation scales the view's sky share by so that it reaches display white (<c>SdfExposure.SkyPeakTarget</c>)
     /// rather than clipping; zero scales nothing (<c>float</c>).</summary>
@@ -426,7 +432,7 @@ public static partial class SdfWorldPackage {
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: (Puck.Maths.IdentityKeyBuilder.SizeInBytes / 16)),
         Value(name: ShadeDemand, type: ShaderValueType.Float4),
         Value(name: ShadeBinWidths, type: ShaderValueType.Uint4),
-        Value(name: ToonMode, type: ShaderValueType.Float),
+        Value(name: StyleMode, type: ShaderValueType.Float),
         Value(name: DisplayPixels, type: ShaderValueType.Float2),
         Value(name: InkEdges, type: ShaderValueType.Uint),
         Value(name: WorldLanes, type: ShaderValueType.Float4),
@@ -435,6 +441,8 @@ public static partial class SdfWorldPackage {
         Value(name: MeterLuminance, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: MeterLight, type: ShaderValueType.Float4),
         Value(name: LocalAdaptation, type: ShaderValueType.Float),
+        Value(name: LocalReflectance, type: ShaderValueType.Float),
+        Value(name: LocalAdaptationRange, type: ShaderValueType.Float),
         Value(name: SkyPeakLuminance, type: ShaderValueType.Float),
         Value(name: FlowClock, type: ShaderValueType.Float),
         Value(name: ShadowSlots, type: ShaderValueType.Int4),

@@ -28,10 +28,13 @@ public sealed partial class WorldScreenBinder : ISdfScreenSources {
     /// <inheritdoc/>
     public SdfScreenBrightness BrightnessOf(int screen) => BrightnessOf(row: RowOf(screen: screen));
 
-    // A screen row's authored peak luminance and adaptation, each the default display's where it authors none.
+    // A screen row's authored peak luminance, display adaptation and opening window adaptation.
     private static SdfScreenBrightness BrightnessOf(WorldScreen? row) => new(
         Adaptation: (row?.Adaptation ?? SdfScreenBrightness.Default.Adaptation),
-        Luminance: (row?.Luminance ?? SdfScreenBrightness.Default.Luminance)
+        Luminance: (row?.Luminance ?? SdfScreenBrightness.Default.Luminance),
+        WindowAdaptation: ((row?.Source is WorldScreenSource.Session { Projection: WorldScreenProjection.Window } session)
+            ? session.WindowAdaptation
+            : 0f)
     );
 
     /// <inheritdoc/>

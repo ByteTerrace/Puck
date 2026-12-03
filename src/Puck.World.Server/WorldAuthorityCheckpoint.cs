@@ -10,13 +10,22 @@ namespace Puck.World.Server;
 /// <summary>One buffered live-edit op awaiting the next <c>Step</c>'s drain — the checkpointed mirror of
 /// <c>WorldServer</c>'s own private <c>WorldPendingOp</c> union, carrying the identical payload under a public shape a
 /// checkpoint's record graph can hold.</summary>
-public abstract record WorldPendingOpCheckpoint {
-    /// <summary>A buffered document mutation.</summary>
-    public sealed record Mutate(WorldMutation Mutation, int ConnectionId, long CorrelationId, long SourceAddonInstanceId, ushort ActOrdinal) : WorldPendingOpCheckpoint;
+[WireRecord]
+public abstract partial record WorldPendingOpCheckpoint {
+    /// <summary>A buffered document mutation. An external submission keeps the live actor restriction, so its mutation
+    /// is the submitted form, not the journal's committed one.</summary>
+    [WireRecord, WireTag(0)]
+    public sealed partial record Mutate(
+        [WireSent, WireLeaf(typeof(WorldAuthorityCheckpointCodec), nameof(WorldAuthorityCheckpointCodec.WriteSubmittedMutation), nameof(WorldAuthorityCheckpointCodec.ReadSubmittedMutation),
+            nameof(WorldAuthorityCheckpointCodec.SubmittedMutationSize), WorldAuthorityCheckpointCodec.LeafBlockMinimumBytes)] WorldMutation Mutation,
+        [WireSent] int ConnectionId, [WireSent] long CorrelationId, [WireSent] long SourceAddonInstanceId, [WireSent] ushort ActOrdinal) : WorldPendingOpCheckpoint;
     /// <summary>A buffered whole-document rebuild-and-swap.</summary>
-    public sealed record Rebuild(WorldRebuildRequest Request, Principal Principal, int ConnectionId, long CorrelationId, string? ExpectedContentHash, string? PreparationFailure) : WorldPendingOpCheckpoint;
+    [WireRecord, WireTag(1)]
+    public sealed partial record Rebuild([WireSent] WorldRebuildRequest Request, [WireSent] Principal Principal, [WireSent] int ConnectionId, [WireSent] long CorrelationId,
+        [WireSent(Cap = WireLimits.MaxStringBytes)] string? ExpectedContentHash, [WireSent(Cap = WireLimits.MaxStringBytes)] string? PreparationFailure) : WorldPendingOpCheckpoint;
     /// <summary>A buffered journal undo or redo.</summary>
-    public sealed record Undo(int Count, Principal Principal, int ConnectionId, long CorrelationId, bool Redo = false) : WorldPendingOpCheckpoint;
+    [WireRecord, WireTag(2)]
+    public sealed partial record Undo([WireSent] int Count, [WireSent] Principal Principal, [WireSent] int ConnectionId, [WireSent] long CorrelationId, [WireSent] bool Redo = false) : WorldPendingOpCheckpoint;
 }
 /// <summary>One landed member's checkpointed state — the subset of the host engine's own private
 /// <c>WorldInstanceHost.LandedMember</c> that a co-hosted <c>Committed</c> resolution

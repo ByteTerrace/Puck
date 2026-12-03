@@ -1864,7 +1864,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
         if ((scenes.PortalGlass(consumer: consumer, glass: out var glass, producer: producer, world: out var world) == WorldPortalGlass.Found)
             && (m_cameras.TryGetValue(key: consumer, value: out var camera) || scenes.TryVisibilityCamera(camera: out camera, view: consumer))) {
-            var lead = m_portalReach.Judge(camera: in camera, glass: glass!, seated: !topology.Portal[topology.Consumer[edge]], world: world);
+            var lead = m_portalReach.Judge(camera: in camera, consumer: consumer, glass: glass!, seated: !topology.Portal[topology.Consumer[edge]], world: world);
 
             if (lead.Leads) { scenes.Want(consumer: consumer, metres: lead.Metres, view: producer, why: lead.Why); }
         }

@@ -30,16 +30,16 @@ public readonly record struct WorldPortalLead(bool Leads, string Why, float Metr
 /// domain's bake landing (<see cref="IWorldSeatNavigation.Domains"/>) or the foot's move, so it too waits for one of
 /// them rather than searching again every frame.</remarks>
 /// <param name="senses">What each seat's client was delivered: the seats' bodies and the navigation of their worlds; <see langword="null"/> where no seat is read, which judges every glass by line.</param>
-public sealed class WorldPortalReach(WorldSeatSenses? senses) {
+/// <param name="viewports">Each local seat's published view for the current frame, used to bind a consumer view name
+/// directly to its owning seat without a distance heuristic; <see langword="null"/> where no seat viewports are
+/// published, which judges every glass by line.</param>
+public sealed class WorldPortalReach(WorldSeatSenses? senses, WorldSeatViewports? viewports = null) {
     /// <summary>How far in front of a glass, in metres, its facing side reaches: a walk ends at a cell whose foot stands
     /// no farther than this from the glass's plane, on the side it faces.</summary>
     public const float FacingDepth = 2f;
     /// <summary>How far past the glass's edges, in metres along its own axes, its facing side reaches: room for a foot
     /// under a painting hung above the floor, and beside a narrow glass.</summary>
     public const float FacingSlack = 2.5f;
-    /// <summary>The farthest, in metres, a seat's camera stands from its body: a camera with no seat's body within it is
-    /// no seat's, and its glasses are judged by line.</summary>
-    public const float SeatReach = 12f;
     /// <summary>How far, in metres, a seat's foot moves before a walk it measured is measured again.</summary>
     public const float ReuseMetres = 0.25f;
 
@@ -68,15 +68,18 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses) {
     /// stands where its viewer's eye looks through the glass and has no seat of its own there.</param>
     /// <param name="world">The definition of the world the glass stands in, or <see langword="null"/> when it is not
     /// known, which leaves the walk unmeasured and the line read.</param>
+    /// <param name="consumer">The consumer view's render instance name, matched against each seat's published
+    /// <see cref="WorldSeatView.RenderInstance"/>; <see langword="null"/> leaves the walk unmeasured and the line
+    /// read.</param>
     /// <returns>The judgement.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="glass"/> is <see langword="null"/>.</exception>
-    public WorldPortalLead Judge(in CameraSnapshot camera, WorldScreen glass, bool seated, WorldDefinition? world) {
+    public WorldPortalLead Judge(in CameraSnapshot camera, WorldScreen glass, bool seated, WorldDefinition? world, string? consumer = null) {
         ArgumentNullException.ThrowIfNull(argument: glass);
 
         var lead = (world?.Views.PortalLead ?? WorldViewDefaults.DefaultPortalLead);
         var limit = (lead + WorldPortalVisibility.ReachOf(glass: glass));
 
-        if (seated && (senses is not null) && (world is not null) && TrySeatOf(camera: in camera, endpoint: out var endpoint, foot: out var foot, world: world)) {
+        if (seated && (senses is not null) && (world is not null) && TrySeatOf(consumer: consumer, endpoint: out var endpoint, foot: out var foot, world: world)) {
             var navigation = senses.Navigation(endpoint: endpoint);
 
             navigation.Prepare();
@@ -118,29 +121,32 @@ public sealed class WorldPortalReach(WorldSeatSenses? senses) {
         foreach (var glass in m_unjudged) { _ = m_measured.Remove(key: glass); }
     }
 
-    // The seat whose camera this is: of the seats standing in a world of the glass's document, the one whose body stands
-    // nearest the camera, within SeatReach of it.
-    private bool TrySeatOf(in CameraSnapshot camera, WorldDefinition world, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint, out Vector3 foot) {
+    // The seat whose view this consumer renders: matched directly against the frame's published seat viewports so any
+    // authored boom or crane distance resolves the owning seat, and non-seat cameras fall through to line judgement.
+    private bool TrySeatOf(string? consumer, WorldDefinition world, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint, out Vector3 foot) {
         endpoint = null;
         foot = default;
-        var nearest = SeatReach;
 
-        for (var slot = 0; (slot < WorldSeatBindings.SeatCount); slot++) {
-            if (!senses!.TryBody(body: out var body, route: out var route, slot: slot)
-                || !(ReferenceEquals(objA: route.Endpoint.Definition, objB: world) || WorldClient.SameDocument(left: route.Endpoint.Definition.DocumentId, right: world.DocumentId))) {
-                continue;
-            }
-
-            var distance = Vector3.Distance(value1: body.Position, value2: camera.Position);
-
-            if (distance <= nearest) {
-                nearest = distance;
-                endpoint = route.Endpoint;
-                foot = body.Position;
-            }
+        if ((viewports is null) || string.IsNullOrEmpty(value: consumer)) {
+            return false;
         }
 
-        return (endpoint is not null);
+        for (var slot = 0; (slot < WorldSeatBindings.SeatCount); slot++) {
+            var view = viewports.Seat(slot: slot);
+
+            if (!view.Present || !string.Equals(a: view.RenderInstance, b: consumer, comparisonType: StringComparison.Ordinal)) {
+                continue;
+            }
+            if (senses!.TryBody(body: out var body, route: out var route, slot: slot)
+                && (ReferenceEquals(objA: route.Endpoint.Definition, objB: world) || WorldClient.SameDocument(left: route.Endpoint.Definition.DocumentId, right: world.DocumentId))) {
+                endpoint = route.Endpoint;
+                foot = body.Position;
+                return true;
+            }
+            return false;
+        }
+
+        return false;
     }
 
     // The cells a walk to a glass may end at: feet standing within FacingDepth of its plane on the side it faces, and

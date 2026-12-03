@@ -16,6 +16,9 @@ schema: "puck.world.definition.v1"
 basis: "gallery"
 documentId: "gallery"
 import "building/layout"
+import "gallery-world"
+
+let fifthBody = (galleryWorldCapacity(galleryFloorsAll) - 1)
 
 // The seats boot where the gallery's do, on the forecourt, and the tests pose them on the tiles.
 bodies {
@@ -25,7 +28,7 @@ bodies {
 
 // The fifth body on the tiles is the population's top inhabitant, which seat 1 stands there.
 grants [
-  { budget: 64, capability: Drive, grantee: "seat1", subject: "body:701" }
+  { budget: 64, capability: Drive, grantee: "seat1", subject: $"body:{fifthBody}" }
 ]
 
 let timeNet = "gallery-lattice-south-4"
@@ -174,7 +177,9 @@ test "five bodies on the tiles unlock Moth Valley, and a field holds a cabinet's
     seat2: body.pose spawn:time-tile-1 1
     seat3: body.pose spawn:time-tile-2 2
     seat4: body.pose spawn:time-tile-3 3
-    seat1: body.pose spawn:time-tile-4 701
+    for extra in [fifthBody] {
+      seat1: body.pose spawn:time-tile-4 {extra}
+    }
     ticks 18
     seat1: body.pose 24.5 4.6 16.25 0 0 0 0
     ticks 5

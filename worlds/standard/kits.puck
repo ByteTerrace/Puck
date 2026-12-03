@@ -63,9 +63,14 @@ let stillTurn = { rate: 0.001 }
 // What every body's motion shares. Its speeds, launch, gravity, caps, medium and reach scale with the body's admitted
 // size, so a small body moves as a large one does in proportion. Its up axis follows a gravity field at up to half a
 // turn a second and a contact's normal at up to two (the half-angle rates WorldUpTurnRates reads), so an attractor's
-// pull rolls a body over smoothly while ordinary running keeps to the surface. A push it cannot walk up is remembered as
-// an obstruction until the body moves 2 m from where it met it or stops driving (its move channels under 0.05), and
-// outlasts half a second of solver passes that report no push.
+// pull rolls a body over smoothly while ordinary running keeps to the surface. A pull under `orientingPull` (a metre a
+// second squared) gives a body no up: it keeps the up it had, measures its holds from world up and reads as weightless
+// (what a ship's space mode reads), so a faint drift or a tide carries a body without turning it. A push it cannot walk
+// up is remembered as an obstruction until the body moves 2 m from where it met it or stops driving (its move channels
+// under 0.05), and outlasts half a second of solver passes that report no push. A body that takes a kit whose collider
+// finds it embedded (a taller form under a low ceiling, leaving noclip inside a wall) is moved up to `embeddedEscape`
+// metres to the nearest free pose, up its axis first and then sideways, never down; the search does not sweep, so under
+// a ceiling thinner than that reach it can set the body on the floor above.
 let relativeMotion = {
   speed: "$size"
   launch: "$size"
@@ -74,8 +79,12 @@ let relativeMotion = {
   medium: "$size"
   reach: "$size"
 }
-let contactTurn = { field: pi / 2, contact: 2 * pi }
+let orientingPull = 1
+let contactTurn = { field: pi / 2, contact: 2 * pi, minField: orientingPull }
+// A flying or floating body's up: no field or contact steers it, and a pull under `orientingPull` reads as weightless.
+let floatTurn = { minField: orientingPull }
 let contactLatch = { displacement: 2, idleThreshold: 0.05, graceSeconds: 0.5 }
+let embeddedEscape = 8
 
 // A body the rules pose: held where they put it, with no gait. A piece derives its own from it (its hold, a facing
 // snap, a pitch limit).
@@ -83,6 +92,7 @@ let stillMotion = {
   factors: relativeMotion
   upTurn: contactTurn
   obstruction: contactLatch
+  embedEscape: embeddedEscape
   holds [heldHold]
   shaping: stillShaping
   speed: stillSpeed
@@ -95,6 +105,7 @@ let walkerMotion = {
   factors: relativeMotion
   upTurn: contactTurn
   obstruction: contactLatch
+  embedEscape: embeddedEscape
   facingSnap: false
   groundSnap: 0.3
   holds [groundHold, fallHold]

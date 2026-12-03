@@ -623,10 +623,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 WorldGravityAreaAcceleration.Surface surface => $"surface({surface.Magnitude:0.#####})",
                 _ => "unknown",
             };
-            var ride = ((area.Attach is { } attach)
-                ? ((attach.BodyIndex is { } carrier) ? $"body:{carrier}" : $"placement:{attach.Placement}")
-                : "static"
-            );
+            var ride = (area.Attach?.DescribeCarrier() ?? "static");
             var bindings = string.Concat(
                 ((authoredArea.Blend > 0f) ? $"/blend={authoredArea.Blend:0.#####}" : string.Empty),
                 ((area.WeightRow is { } weightRow) ? $"/weight={weightRow}" : string.Empty),

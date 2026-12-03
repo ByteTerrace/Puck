@@ -386,6 +386,16 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.SourceCall call:
                     WriteCall(call: call, operand: operand);
                     break;
+                case Syntax.SourceSum sum:
+                    m_text.Append('(');
+                    for (var index = 0; index < sum.Terms.Count; index++) {
+                        if (index > 0) { m_text.Append(" + "); }
+                        m_text.Append('(');
+                        Write(sum.Terms[index], DocumentValueForm.Expression, operand);
+                        m_text.Append(')');
+                    }
+                    m_text.Append(')');
+                    break;
                 case Syntax.SourceLambda { AdditionalParameters.Count: 0 } lambda:
                     var previous = m_binder;
                     m_binder = lambda.Binder;
@@ -564,8 +574,8 @@ public static partial class WorldDocumentEmitter {
                 m_text.Append(value: '0');
                 return;
             }
-            if ((call is { Name: "maximum", Arguments: [var left, var right] }) &&
-                BooleanSyntax(node: left.Value) && BooleanSyntax(node: right.Value)) {
+            if (call.Name == "maximum" && call.Arguments.Count >= 2 &&
+                BooleanSyntax(node: call.Arguments[0].Value) && BooleanSyntax(node: call.Arguments[1].Value)) {
                 Refuse(message: "maximum() over Boolean expressions is retired; write 'left or right'.", span: operand.Span);
                 m_text.Append(value: '0');
                 return;

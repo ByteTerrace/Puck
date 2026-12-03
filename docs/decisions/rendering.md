@@ -234,18 +234,18 @@ engine draws no line of its own.
   [authored shading](#authored-shading) the banding is the standard's `cel`
   shade program, the one implementation: no kernel bands. Its ink is the
   program's ink phase, over the edges the view searches. The engine keeps one
-  mark per material, whether it is styled: a palette row's `toon` opts its
+  mark per material, whether it is styled: a palette row's `styled` opts its
   material in (or out, with `enabled: false`) and every other material
-  inherits the world's default `render.toon`, whose program is `render.shade`.
+  inherits the world's default `render.styled`, whose program is `render.shade`.
   The standard's `celMaterial` writes the mark, the band and the ink. One scene mixes cel-styled
   and continuous creations. The concrete styles are data in the standard
   package (`worlds/standard/styles.puck`), never an engine default.
-- **One lever suppresses every style.** `world.toon off` shades every styled
+- **One lever suppresses every style.** `world.styled off` shades every styled
   material continuously and uninked, a material's own style included, so one
   view compares continuous against cel; a styled material's program keeps its
   surface phase and loses its light and compose phases, rather than any row
   being rewritten.
-- **A style can follow state.** A palette row's `toonSelect` binds its look, a
+- **A style can follow state.** A palette row's `styleSelect` binds its look, a
   style mark and a program per case, to a state cell, so a command that writes
   the cell swaps the look with no rebake and no compile (every case's program
   is declared). The Moth supports both cel and plain looks this way, swappable
@@ -1329,7 +1329,7 @@ Each view's composite multiplies its output by its exposure, so a dark lobby
 lit by its screens and a sunlit garden both read. A window onto another world
 and a sky layer's view carry the world beyond at an exposure between its own
 and the viewer's: the view beyond the glass applies its exposure to the window
-share (`SdfPhotometry.WindowAdaptation`, three quarters) and the view looking
+share (`SdfViewSnapshot.WindowAdaptation`, authored on `screens[].source.windowAdaptation`, neutral 0, standard 0.75) and the view looking
 through applies the rest of its own, so the window shows
 `L · E_viewer · (E_window / E_viewer)^share`, a sunlit garden seen from a dim
 room reading as a garden rather than white, and a night field seen from a lit
@@ -1339,7 +1339,7 @@ its picture, decoded from its working image, at its peak luminance; terms that a
 (the editor grid, an unbound screen's glass) are divided by the exposure. The
 stylized curvature terms (the ridge light, the cavity and the ink line) apply
 to the exposed colour at the strength of the surface's own exposed
-illumination against the white the meter aims for (`SdfExposure.ReferenceWhite`),
+illumination against the white the meter aims for (`SdfExposure.ReferenceWhiteOf`),
 so a lit room keeps its crisp edges and a dark room's edges stay as dark as its
 walls rather than drawing light lines across them. Exposure is presentation only: it reads presentation time and the
 rendered image, and nothing in simulation state depends on it.
@@ -1539,13 +1539,14 @@ checked before candidate allocation, counting still-live old and retired
 allocations; the installed graph is never released to satisfy admission. The
 numerical release limits are the owner's decision.
 
-**The release profile is the packaged candidate that ships the debug
+**The release profile is the packaged candidate that ships the official
 world**, the same candidate every other programme's release evidence names;
-its thresholds are measured against it, never inferred from one run. The
+a threshold is either a device's authored memory bar or measured against that
+candidate, never inferred from one run. The
 foundation releases independently of hybrid work when its gates pass.
 
-**The debug world is the live qualification world.** `worlds/debug` shows the
-features composing on both backends while the canaries under
+**The official world is the live qualification world.** `worlds/official` shows
+the features composing on both backends while the canaries under
 `experimental/tests/Puck.World.Canaries` are quarantined. A workload names the
 world it actually boots, and its observations establish only that world's
 behaviour under the exercised conditions.

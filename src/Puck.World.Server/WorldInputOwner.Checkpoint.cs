@@ -1,14 +1,20 @@
 using Puck.Maths;
+using Puck.Networking;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 /// <summary>The admitted owner leaf. Arrays are captured at checkpoint boundaries, never on steady input ticks.</summary>
-public sealed record WorldInputOwnerCheckpoint(uint Revision, ulong Epoch, ushort Mapping, PlayerIntent Image,
-    FixedQ4816 Calibration, WorldInputSwitch LastSwitch, ulong RefusedBatches, uint Sequence, ulong EventId,
-    WorldInputInterval LastCapture, FixedQ4816 LastOffset, ulong Step, int StepEvents,
-    WorldInputSourceState[] Sources, WorldInputHold[] Holds, WorldInputRecord[] History, bool[] Crossings, WorldInputClaim[] Claims,
-    WorldInputSwitch[] Switches);
+[WireRecord]
+public sealed partial record WorldInputOwnerCheckpoint([WireSent] uint Revision, [WireSent] ulong Epoch, [WireSent] ushort Mapping, [WireSent] PlayerIntent Image,
+    [WireSent] FixedQ4816 Calibration, [WireSent] WorldInputSwitch LastSwitch, [WireSent] ulong RefusedBatches, [WireSent] uint Sequence, [WireSent] ulong EventId,
+    [WireSent] WorldInputInterval LastCapture, [WireSent] FixedQ4816 LastOffset, [WireSent] ulong Step, [WireSent] int StepEvents,
+    [WireSent(Cap = WorldInputCatalog.MaximumSources)] WorldInputSourceState[] Sources,
+    [WireSent(Cap = ChannelLimits.MaxChannels)] WorldInputHold[] Holds,
+    [WireSent(Cap = WorldInputHistory.MaxRetainedEvents)] WorldInputRecord[] History,
+    [WireSent(Cap = WorldInputCatalog.MaximumLogicalChannels)] bool[] Crossings,
+    [WireSent(Cap = WorldInputOwner.MaxClaims)] WorldInputClaim[] Claims,
+    [WireSent(Cap = WorldInputHistory.MaxEventCapacity)] WorldInputSwitch[] Switches);
 public sealed partial class WorldInputOwner {
     /// <summary>Captures future-decision state in canonical source and history order.</summary>
     public WorldInputOwnerCheckpoint Capture() {

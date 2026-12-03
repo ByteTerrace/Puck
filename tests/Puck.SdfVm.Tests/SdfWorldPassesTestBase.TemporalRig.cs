@@ -197,8 +197,11 @@ public abstract partial class SdfWorldPassesTestBase {
         // Whether the latest frame let the view's previous output stand.
         public bool Stood() => (World.FrameCounter == m_rendered);
         // Refuses the next frame's render submission, after its passes recorded: the residency's table upload is the
-        // frame's first fenced submission and the view's node submits second.
+        // frame's first fenced submission and the view's node submits second. Background jobs submit between them
+        // whenever their work runs, so the fake counts frame submissions apart from theirs.
         public void RefuseRenderSubmission() => m_gpu.FencedSubmissionsBeforeRefusal = 1;
+        // Refuses the next background job's submission (a bake's or the lighting's), whichever frame submits it.
+        public void RefuseBackgroundSubmission() => m_gpu.BackgroundSubmissionsBeforeRefusal = 0;
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
         public bool Temporal() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal)) != 0u);
         // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).

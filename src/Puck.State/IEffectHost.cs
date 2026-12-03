@@ -271,6 +271,9 @@ public readonly record struct EffectFiring(string RuleName, ulong Tick, ulong En
 /// candidate, because the firing's journal scope already is one.</para>
 /// </remarks>
 public interface IEffectHost : IStateReader {
+    /// <summary>Ensures <see cref="IStateReader.Locals"/> has a slot for each compiled local in the evaluation.</summary>
+    /// <param name="count">The compiled local count.</param>
+    void ReserveLocals(int count);
     /// <summary>Captures the bindings the host's arms read when they run (the participants a decision or an interaction
     /// binds), so an arm queued under one set preflights and delivers under the same set, whatever the host has bound
     /// by then.</summary>

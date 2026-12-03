@@ -29,6 +29,11 @@ public sealed partial class WorldRenderSettings {
     /// or <see langword="null"/> for <see cref="SdfSurfaceQuality.Default"/>. Boots at <c>render.surface</c>; a quality
     /// preset's row (the device table) moves it live.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get => m_surfaceQuality; set { m_surfaceQuality = value; m_revision++; } }
+    private SdfResidencyParking? m_parking;
+    /// <summary>The residency-parking timings (<see cref="Puck.SdfVm.SdfFrameSettings.Parking"/>), or
+    /// <see langword="null"/> for <see cref="SdfResidencyParking.None"/>. Boots at <c>render.parking</c>; a quality
+    /// preset's row (the device table) moves it live.</summary>
+    public SdfResidencyParking? Parking { get => m_parking; set { m_parking = value; m_revision++; } }
     private WorldFarShadows? m_farShadows;
     private WorldRenderIndirectBudget? m_indirectBudget;
     private bool m_cadenceGate;
@@ -43,7 +48,7 @@ public sealed partial class WorldRenderSettings {
     private ShadowTier m_shadows;
     private Client.WorldShadowSettings m_shadowSlots;
     private bool m_temporal;
-    private bool? m_toonOverride;
+    private bool? m_styledOverride;
     private bool m_shadePrograms = true;
     /// <summary>Gets or sets whether authored shading programs run (<c>world.shade programs</c>, the default) rather than
     /// the material layers alone (<c>world.shade layers</c>), the measurement lever until the layers migrate.</summary>
@@ -68,12 +73,13 @@ public sealed partial class WorldRenderSettings {
         Temporal = defaults.Temporal;
         SkyQuality = defaults.SkyQuality;
         SkyFieldScale = defaults.SkyFieldScale;
-        IndirectTier = (defaults.Indirect?.Tier ?? SdfIndirectTier.Medium);
+        IndirectTier = (defaults.Indirect?.Tier ?? SdfIndirectTier.Off);
         RayQueries = defaults.RayQueries;
         DistantShadows = defaults.DistantShadows;
         ViewsRate = defaults.ViewsRate;
         Reflections = defaults.Reflections;
         SurfaceQuality = defaults.Surface;
+        Parking = defaults.Parking;
         FarShadows = defaults.FarShadows;
         DynamicResolution = defaults.DynamicResolution;
         CadenceGate = true;
@@ -231,13 +237,13 @@ public sealed partial class WorldRenderSettings {
     /// one. The world's own views include every layout slot that names a camera; the camera views screens film and session
     /// views never ask for it.</summary>
     public bool Temporal { get => m_temporal; set { m_temporal = value; m_revision++; } }
-    /// <summary>Gets or sets whether every cel style shows as authored (<c>world.toon</c>): false suppresses every style,
+    /// <summary>Gets or sets whether every shade style shows as authored (<c>world.styled</c>): false suppresses every style,
     /// a material's own and the world's default alike, so every styled material shades continuously and uninked and one
-    /// view compares continuous against cel. True until written.</summary>
-    public bool Toon { get => m_toonOverride ?? true; set { m_toonOverride = value; m_revision++; } }
+    /// view compares default shading against authored styling. True until written.</summary>
+    public bool Styled { get => m_styledOverride ?? true; set { m_styledOverride = value; m_revision++; } }
     /// <summary>Gets the session's lever for nested worlds; <see langword="null"/> shows each world's styles as
     /// authored.</summary>
-    public bool? ToonOverride => m_toonOverride;
+    public bool? StyledOverride => m_styledOverride;
     /// <summary>Returns a world's display transform (<c>render.tone</c>), or the neutral one when it authors none.</summary>
     /// <param name="render">The world's render settings.</param>
     /// <returns>The display transform.</returns>

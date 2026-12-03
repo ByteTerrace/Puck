@@ -189,7 +189,8 @@ public class RuleCompileContext : IRuleCostContext {
     public IReadOnlyList<StateRowDeclaration> Rows { get; }
     /// <summary>Gets or sets the rule-scoped bound values the rule being compiled has declared so far — a binding's
     /// own expression sees only the bindings declared before it; the gate and effects see all of them.</summary>
-    public List<CompiledRuleLocal>? RuleLocals { get; set; }
+    internal List<CompiledRuleLocal>? RuleLocals { get; set; }
+    internal Dictionary<string, int> LocalOrdinals { get; } = new(StringComparer.Ordinal);
     /// <summary>Gets or sets the set that records the ordinal of every local the program being compiled reads, or
     /// <see langword="null"/> when nothing records. Every <c>$local:</c> spelling resolves through one door, which
     /// adds to it, so the set is complete for whatever compiled while it was installed (<see cref="CompiledRule.Deferred"/>
@@ -289,6 +290,7 @@ public class RuleCompileContext : IRuleCostContext {
         m_instanceBindings.Clear();
         m_releasedInstanceSlots.Clear();
         RuleLocals = null;
+        LocalOrdinals.Clear();
         LocalReads = null;
         Zones = null;
 

@@ -659,15 +659,16 @@ meter reading, the `EV100` it aims for, whether the band is `holding` or
 one rendered after a cut, `initial` before any) and its camera sample's source
 (`camera=probes`, `camera-trace`, `held` or `none`, with `wait=` naming what a
 `held` or `none` sample waits for). A view onto another world through a window, or a sky layer's
-view, publishes its luminance raised by its own exposure to the window share
+view, publishes its luminance raised by its own exposure to the authored window share
 (`SdfViewSnapshot.Unexposed`, the pass block's `exposeShare`,
-`SdfPhotometry.WindowAdaptation`), and the view looking through it applies the
+`SdfViewSnapshot.WindowAdaptation`, neutral 0, standard 0.75 on `screens[].source.windowAdaptation`), and the view looking through it applies the
 rest of its own to the opening, so the window shows the world beyond at an
 exposure between the two. The editor grid and an unbound screen's glass are
 display-referred: they apply to the exposed colour. The curvature terms apply
 to the exposed colour too, at the strength of the surface's exposed
 illumination against a white surface lit as the meter aims for
-(`SdfExposure.ReferenceWhite`, about a quarter of display white): the ridge
+(`SdfExposure.ReferenceWhiteOf(localReflectance)` from `render.exposure.localReflectance`,
+neutral 0.18, standard 0.4): the ridge
 light and the ink colour scale by it, so a lit room keeps its edge highlights
 and ink while a dim room's edges stay as dim as its walls. The lit
 images store half floats, so a view holds its luminance below
@@ -763,7 +764,7 @@ shade program. The banding is the standard package's `cel`
 (`worlds/standard/shading.puck`): its light phase bands each light and its
 compose phase gathers the result, so no engine code bands anything. The ink is
 the program's ink phase, the standard's `ink` laid over the band
-([ink](#ink)). Beside the program a material carries a style mark, `toon`,
+([ink](#ink)). Beside the program a material carries a style mark, `styled`,
 which says only that it is styled. `celMaterial(base, style)` in
 `worlds/standard/styles.puck` writes all three onto a palette row, so one row
 bands and inks while its neighbours keep theirs, and one scene mixes cel-styled
@@ -775,8 +776,8 @@ are data there: the program's values (`threshold`, `softness`, `shadowTint`,
 (`standardInk`, `worlds/standard/ink.puck`). `celMaterial` composes
 the programs after the row's own (`shade [base.shade, cel(...)]`, then the ink), so a terrain or
 weathered row keeps its surface under the band. A world that wants every material styled names
-the program as its `render.shade` and turns its `render.toon` on; a row with
-`toon: continuousStyle` (`enabled: false`) stays unstyled under it. The engine
+the program as its `render.shade` and turns its `render.styled` on; a row with
+`styled: continuousStyle` (`enabled: false`) stays unstyled under it. The engine
 holds no look of its own.
 
 ```text
@@ -809,18 +810,18 @@ Its result is scene light: the view's display pass applies `render.tone` once,
 so a cel pixel passes one tone curve, the same one every other pixel passes.
 
 A palette row can also choose its look live from a state cell, the way a
-camera case or a binding layout is chosen: `toonSelect { state:
+camera case or a binding layout is chosen: `styleSelect { state:
 "state.<row>[.<key>]", cases [ ... ] }` shades the row with the case the cell's
 whole value names (an enum member's ordinal, an integer, or a boolean as zero or
-one), and with its own `toon` and `shade` while the cell names none. Each case
-is a style mark and a program, `{ toon, shade }`; `celLook(style)` writes the
+one), and with its own `styled` and `shade` while the cell names none. Each case
+is a style mark and a program, `{ styled, shade }`; `celLook(style)` writes the
 cel pair and `plainLook` the continuous one. Every case's program is declared
 by the document, so it is compiled and specialized before a swap; a command
 that writes the cell changes only the material's rows and program reference,
 so nothing bakes. The debug world's Moth reads her `mothStyle` row this way,
 and `moth.style Plain|Cel` swaps her between the two.
 
-`world.toon on|off|toggle` is the live lever over every style. Off shades every
+`world.styled on|off|toggle` is the live lever over every style. Off shades every
 styled material continuously and uninked, a material's own style and the
 world's default alike: its program's light and compose phases read as omitted
 (`sdfShadeBinding` marks the binding unstyled), so the engine's continuous
@@ -834,7 +835,7 @@ default (`world.shade programs`); `world.shade layers` shades every material
 by its layers alone.
 
 A material's own style mark is row 22 of its material record, the mode the
-pass block's `toonMode` carries for the world's default (`SdfToon.Mode`), zero
+pass block's `styleMode` carries for the world's default (`SdfShadeStyle.Mode`), zero
 to inherit the default, so a palette edit restyles one material and changes
 no mesh.
 

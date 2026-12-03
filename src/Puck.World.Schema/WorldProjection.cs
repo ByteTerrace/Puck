@@ -30,12 +30,15 @@ public sealed record WorldProjectedMetadata(string? Title = null, string? Descri
 /// wearing it.</param>
 /// <param name="Collider">The kit's collider, when it authors one.</param>
 /// <param name="BodyContact">Whether two bodies wearing this kit physically depenetrate.</param>
+/// <param name="PushCompliance">How readily a body wearing this kit gives way to another solid body
+/// (<see cref="WorldKit.PushCompliance"/>).</param>
 public sealed record WorldProjectedKit(
     string Name,
     string BodyMotionProgram,
     WorldMotion Motion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldCollider? Collider = null,
-    WorldBodyContactMode BodyContact = WorldBodyContactMode.Overlap
+    WorldBodyContactMode BodyContact = WorldBodyContactMode.Overlap,
+    float PushCompliance = 1f
 );
 /// <summary>
 /// One machine as a visitor's client sees it: what the device is and what it is cabled to, which is what a screen
@@ -484,7 +487,8 @@ public static class WorldProjection {
                 BodyMotionProgram: kit.BodyMotionProgram,
                 Motion: kit.Motion,
                 Collider: kit.Collider,
-                BodyContact: kit.BodyContact
+                BodyContact: kit.BodyContact,
+                PushCompliance: kit.PushCompliance
             );
         }
 
@@ -1180,7 +1184,8 @@ public static class WorldProjection {
                     BodyMotionProgram: kit.BodyMotionProgram,
                     Motion: kit.Motion,
                     Collider: kit.Collider,
-                    BodyContact: kit.BodyContact
+                    BodyContact: kit.BodyContact,
+                    PushCompliance: kit.PushCompliance
                 );
             }
 

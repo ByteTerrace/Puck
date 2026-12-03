@@ -6,10 +6,13 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 /// <summary>One rule binding's decision state. Key -1 denotes a global decision; other keys are the forEach row's integer keys.</summary>
-public readonly record struct WorldDecisionCheckpoint(
-    string Rule, int Key, int Generation, int Selected, bool Evaluated, bool InterruptHeld,
-    ulong PeriodRemaining, ulong CommitmentRemaining, ulong RandomState, ulong DrawCount,
-    ulong Reconsiderations, long LastScore, int Candidate = -1, int CandidateGeneration = 0
+[Puck.Networking.WireRecord]
+public readonly partial record struct WorldDecisionCheckpoint(
+    [Puck.Networking.WireSent(Cap = Puck.Networking.WireLimits.MaxStringBytes)] string Rule, [Puck.Networking.WireSent] int Key, [Puck.Networking.WireSent] int Generation,
+    [Puck.Networking.WireSent] int Selected, [Puck.Networking.WireSent] bool Evaluated, [Puck.Networking.WireSent] bool InterruptHeld,
+    [Puck.Networking.WireSent] ulong PeriodRemaining, [Puck.Networking.WireSent] ulong CommitmentRemaining, [Puck.Networking.WireSent] ulong RandomState,
+    [Puck.Networking.WireSent] ulong DrawCount, [Puck.Networking.WireSent] ulong Reconsiderations, [Puck.Networking.WireSent] long LastScore,
+    [Puck.Networking.WireSent] int Candidate = -1, [Puck.Networking.WireSent] int CandidateGeneration = 0
 );
 public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalParticipant {
     private DecisionRuntime[] m_decisions = [];

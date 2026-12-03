@@ -322,14 +322,6 @@ public static partial class RuleCompiler {
         if (rule.Locals is not { Count: > 0 } authored) {
             return [];
         }
-        if (authored.Count > RuleCapacity.MaxLocalsPerRule) {
-            throw new RuleException(
-                detail: $"declares {authored.Count} locals, exceeding the {RuleCapacity.MaxLocalsPerRule}-local ceiling",
-                refusal: RuleRefusal.EffectKindInadmissible,
-                ruleName: rule.Name
-            );
-        }
-
         var compiled = new List<CompiledRuleLocal>(capacity: authored.Count);
 
         context.RuleLocals = compiled;
@@ -467,18 +459,12 @@ public static partial class RuleCompiler {
                 ruleName: rule.Name
             );
         }
-        foreach (var earlier in compiled) {
-            if (string.Equals(
-                a: earlier.Name,
-                b: name,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                throw new RuleException(
-                    detail: $"local '{name}' is declared twice",
-                    refusal: RuleRefusal.EffectKindInadmissible,
-                    ruleName: rule.Name
-                );
-            }
+        if (context.LocalOrdinals.ContainsKey(name)) {
+            throw new RuleException(
+                detail: $"local '{name}' is declared twice",
+                refusal: RuleRefusal.EffectKindInadmissible,
+                ruleName: rule.Name
+            );
         }
 
         // Reads retain their declared kinds. Unconstrained constants start in Int, or Fixed when
@@ -524,14 +510,7 @@ public static partial class RuleCompiler {
             }
         }
 
-        if (compiled.Count >= RuleCapacity.MaxLocalsPerRule) {
-            throw new RuleException(
-                detail: $"local '{name}' would be local {(compiled.Count + 1)}, exceeding the {RuleCapacity.MaxLocalsPerRule}-local ceiling",
-                refusal: RuleRefusal.EffectKindInadmissible,
-                ruleName: rule.Name
-            );
-        }
-
+        context.LocalOrdinals.Add(name, compiled.Count);
         compiled.Add(item: new CompiledRuleLocal(
             CarrierKind: kind,
             Expression: new CompiledProgram(tokens: expression),

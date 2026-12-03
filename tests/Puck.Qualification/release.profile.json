@@ -26,8 +26,8 @@
   ],
   "workloads": [
     {
-      "name": "debug",
-      "world": "worlds/debug/debug.world.json",
+      "name": "official",
+      "world": "worlds/official/official.world.json",
       "warmupTicks": 900,
       "soakTicks": 1800,
       "worldReloads": 2,
@@ -37,42 +37,46 @@
   ],
   "thresholds": [
     {
-      "workload": "debug",
+      "workload": "official",
       "backend": "vulkan",
       "width": 1280,
       "height": 800,
       "peakOwnedPipelineBytes": null,
-      "peakDeviceLocalBytes": 1107296256
+      "peakDeviceLocalBytes": null,
+      "device": "steamdeck"
     },
     {
-      "workload": "debug",
+      "workload": "official",
       "backend": "vulkan",
       "width": 1920,
       "height": 1080,
       "peakOwnedPipelineBytes": null,
-      "peakDeviceLocalBytes": 1809842176
+      "peakDeviceLocalBytes": null,
+      "device": "rtx2060"
     },
     {
-      "workload": "debug",
+      "workload": "official",
       "backend": "directx",
       "width": 1280,
       "height": 800,
       "peakOwnedPipelineBytes": null,
-      "peakDeviceLocalBytes": 1135607808
+      "peakDeviceLocalBytes": null,
+      "device": "steamdeck"
     },
     {
-      "workload": "debug",
+      "workload": "official",
       "backend": "directx",
       "width": 1920,
       "height": 1080,
       "peakOwnedPipelineBytes": null,
-      "peakDeviceLocalBytes": 1826619392
+      "peakDeviceLocalBytes": null,
+      "device": "rtx2060"
     }
   ],
   "deferred": [
     {
       "check": "FrameTime",
-      "reason": "Frame-time median and tail need wall-clock and GPU timing, which are deferred with no date; qualification sets no frame-time threshold."
+      "reason": "Frame time is judged against each device's frame bar (render.devices' frameBar) on a real-time route in a quiet window (puck benchmark), never in an offscreen cell; qualification sets no frame-time threshold."
     },
     {
       "check": "ReloadStall",

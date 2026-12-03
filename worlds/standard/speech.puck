@@ -1,0 +1,12 @@
+// A short vowel-and-noise voice. Add these groups to a voice that names its own synth patch and cadence.
+// Unlisted letters and digits use the last group's formants. Other characters are rests.
+let speechSounds = [
+  { characters: "a", firstHz: 700, secondHz: 1220 },
+  { characters: "e", firstHz: 500, secondHz: 1900 },
+  { characters: "iy", firstHz: 300, secondHz: 2300 },
+  { characters: "o", firstHz: 500, secondHz: 900 },
+  { characters: "u", firstHz: 350, secondHz: 750 },
+  { characters: ".!?\n", slots: 3, rest: true },
+  { characters: ",;:", slots: 2, rest: true },
+  { firstHz: 500, secondHz: 1500, onsetHz: 1500 }
+]

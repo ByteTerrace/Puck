@@ -10,12 +10,12 @@ public static partial class WorldDefinitionValidator {
     // casts in WorldInputHoldAuthoring.Compile) can hold. Delegates to the same ulong-typed conversion Compile uses
     // (WorldSimulationTickConversion.DurationTicks) so int overflow is a plain comparison, never a duplicated
     // rounding rule. The catch covers a value large enough to overflow that conversion's own ulong arithmetic.
-    private static bool FitsCompiledRange(float seconds, uint ratePerSecond) {
+    private static bool FitsCompiledRange(float seconds, uint ratePerSecond, int maximumTicks = int.MaxValue) {
         try {
             return (WorldSimulationTickConversion.DurationTicks(
                 ratePerSecond: ratePerSecond,
                 seconds: seconds
-            ) <= int.MaxValue);
+            ) <= (ulong)maximumTicks);
         } catch (OverflowException) {
             return false;
         }
@@ -898,13 +898,12 @@ public static partial class WorldDefinitionValidator {
 
         if (!ceilingFinite) {
             errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} must be a finite number.");
-        } else if (settings.CeilingSeconds > WorldInputHoldSettings.MaxCeilingSeconds) {
-            errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} exceeds the longest hold, {WorldInputHoldSettings.MaxCeilingSeconds} second(s); a longer delay makes the held participant's play unresponsive.");
         } else if (!FitsCompiledRange(
             seconds: settings.CeilingSeconds,
-            ratePerSecond: ratePerSecond
+            ratePerSecond: ratePerSecond,
+            maximumTicks: WorldInputHoldSettings.MaxCeilingTicks
         )) {
-            errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} compiles to more simulation ticks than the runtime's compiled field can hold at {ratePerSecond} Hz.");
+            errors.Add(item: $"inputHold.ceilingSeconds {settings.CeilingSeconds} compiles to more than {WorldInputHoldSettings.MaxCeilingTicks} simulation ticks at {ratePerSecond} Hz, the longest hold whose input history the runtime can hold.");
         }
 
         if (!float.IsFinite(f: settings.LowerAfterSeconds)) {

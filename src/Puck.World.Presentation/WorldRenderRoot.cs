@@ -95,7 +95,7 @@ public static class WorldRenderRoot {
         host.ViewScenes = binder;
         // A glass out of sight warms its world by the walk from the viewer's seat, over the navigation of the seat's
         // delivered world.
-        host.PortalReach = new WorldPortalReach(senses: sp.GetService<WorldSeatSenses>());
+        host.PortalReach = new WorldPortalReach(senses: sp.GetService<WorldSeatSenses>(), viewports: sp.GetRequiredService<WorldSeatViewports>());
 
         var synthesized = ((definition.Views.Root is null)
             ? graph

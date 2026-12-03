@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Puck.Abstractions.Presentation;
 using Puck.Cli.Qualification;
+using Puck.World;
 
 using Xunit;
 
@@ -11,7 +13,9 @@ namespace Puck.Cli.Runs.Tests;
 /// qualification could not honor, naming the member: an unknown or missing member, a foreign schema tag, a backend no
 /// leg boots, a validation layer on a backend the profile does not run, an odd resolution axis, a workload named twice
 /// or booting anything but a package-relative <c>.world.json</c>, and a matrix cell with no threshold row, two, or a
-/// pipeline threshold that disagrees with its workload. A valid profile expands into backend-major cells, and each cell's script arms exactly the waits, readings, inspections and releases its
+/// pipeline threshold that disagrees with its workload, or a device with a measured figure beside it. A threshold that
+/// names a device resolves to the memory bar that device's profile authors, and is refused when the world authors no such
+/// profile, the profile's frame bar is not the cell's resolution, or it states no bar. A valid profile expands into backend-major cells, and each cell's script arms exactly the waits, readings, inspections and releases its
 /// expectation counts, with a resize naming the exact extents its layout slot halves to.
 /// </summary>
 public sealed class ReleaseProfileLawTests {
@@ -126,6 +130,45 @@ public sealed class ReleaseProfileLawTests {
         Assert.Contains(expectedSubstring: "peakDeviceLocalBytes must be a positive byte count or null", actualString: Refusal(edit: static document => document["thresholds"]![0]!["peakDeviceLocalBytes"] = 0));
         Assert.Contains(expectedSubstring: "not one of the profile's resolutions", actualString: Refusal(edit: static document => document["thresholds"]![3]!["width"] = 1920));
         Assert.Contains(expectedSubstring: "no workload", actualString: Refusal(edit: static document => document["thresholds"]![3]!["workload"] = "other"));
+        Assert.Contains(expectedSubstring: "at most one", actualString: Refusal(edit: static document => {
+            document["thresholds"]![0]!["device"] = "deck";
+            document["thresholds"]![0]!["peakDeviceLocalBytes"] = 1;
+        }));
+        Assert.Contains(expectedSubstring: "device must name", actualString: Refusal(edit: static document => document["thresholds"]![0]!["device"] = " "));
+    }
+    [Fact]
+    public void ADeviceBoundsItsCellByTheMemoryBarTheWorldAuthors() {
+        static WorldDeviceProfile Device(string name, int width, int height, int? deviceMiB, int? hostMiB) => new(
+            DeviceMemoryMiB: deviceMiB,
+            FrameBar: new WorldFrameBar(Width: width, Height: height, Hertz: 60),
+            HostMemoryMiB: hostMiB,
+            Match: name,
+            Name: name,
+            Quality: QualityTier.High
+        );
+
+        WorldDeviceProfile[] devices = [Device(name: "discrete", width: 1920, height: 1080, deviceMiB: 4608, hostMiB: 6144), Device(name: "unified", width: 1280, height: 800, deviceMiB: null, hostMiB: 10240), Device(name: "unbarred", width: 640, height: 480, deviceMiB: null, hostMiB: null)];
+        var cells = QualificationPlan.Cells(profile: Profile());
+        var row = cells[0].Threshold;
+
+        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var unnamed, threshold: row));
+        Assert.Equal(expected: row, actual: unnamed);
+        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var unified, threshold: (row with { Device = "unified" })));
+        Assert.Equal(expected: (10240L << 20), actual: unified!.PeakDeviceLocalBytes);
+
+        var discrete = (row with { Device = "discrete", Height = 1080, Width = 1920 });
+
+        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var resolved, threshold: discrete));
+        Assert.Equal(expected: (4608L << 20), actual: resolved!.PeakDeviceLocalBytes);
+        Assert.Contains(expectedSubstring: "authors no render.devices profile 'absent'", actualString: Resolve(threshold: (row with { Device = "absent" })));
+        Assert.Contains(expectedSubstring: "does not stand for it", actualString: Resolve(threshold: (row with { Device = "discrete" })));
+        Assert.Contains(expectedSubstring: "neither a device nor a host memory bar", actualString: Resolve(threshold: (row with { Device = "unbarred", Height = 480, Width = 640 })));
+
+        string Resolve(QualificationThreshold threshold) {
+            Assert.False(condition: QualificationBars.TryResolve(devices: devices, reason: out var reason, resolved: out _, threshold: threshold));
+
+            return reason;
+        }
     }
     [Fact]
     public void ADeferralIsListedOnceWithAReason() {

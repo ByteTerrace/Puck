@@ -88,7 +88,6 @@ A few rules apply to every limit on this page:
 
 | Limit | Value | Constant | Explained in |
 |---|---|---|---|
-| Tokens per program or subprogram | 256 | `RuleCapacity.MaxExpressionTokens` | [Reads and expressions](expressions.md#subprograms-and-calls) |
 | Subprograms per program | 64 | `RuleCapacity.MaxSubprograms` | [Reads and expressions](expressions.md#subprograms-and-calls) |
 | Arguments per function call | 16 | `RuleExpressions.MaxArguments` | [Reads and expressions](expressions.md#subprograms-and-calls) |
 | Constant-folded subtree size | 65,536 steps | `RuleWorkBudget.MaxFoldSteps` | [Reads and expressions](expressions.md#constant-folding-and-faults) |
@@ -117,7 +116,6 @@ A few rules apply to every limit on this page:
 |---|---|---|---|
 | Rule work per tick | a share of the tick period on the slowest device | `WorldSimulationDefaults.DefaultRulePercent`, `WorldRuleTimePricing` | [Rule analysis, scheduling, and work budgets](analysis.md#the-budget) |
 | Firings in one iterating sweep | Every binding, or the rule's `maxFirings` (at least 1) | `Rule.MaxFirings` | [Rules and firing](rules.md#bound-how-many-bindings-fire) |
-| Locals per rule, including implicit ones | 64 | `RuleCapacity.MaxLocalsPerRule` | [Rules and firing](rules.md) |
 | Top-level effects per rule | 256 | `RuleCapacity.MaxEffectsPerRule` | [Rules and firing](rules.md) |
 | Effects in a transaction or its `onFailure` list | 256 | `RuleCapacity.MaxTransactionEffects` | [Rules and firing](rules.md#recover-from-a-refused-step) |
 | Gate nesting depth | 64 | `RuleCapacity.MaxPredicateNesting` | [Rules and firing](rules.md#read-a-compile-refusal) |

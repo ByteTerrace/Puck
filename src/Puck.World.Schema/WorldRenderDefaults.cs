@@ -83,7 +83,7 @@ public static class WorldApplicationDefaults {
 /// <param name="ShadowFadeTicks">The length of a shadow handoff in delivered ticks; zero selects instant changes.</param>
 /// <param name="ShadowOverflow">How a crossing proceeds when its handoff capacity is occupied.</param>
 /// <param name="Sky">The sky's quality tier the preset selects (<c>world.sky-quality</c>).</param>
-/// <param name="Indirect">The indirect tier override. Absent selects Off for Low, Medium for Medium and High for High.</param>
+/// <param name="Indirect">The indirect tier override. Absent selects Off.</param>
 /// <param name="SkyFieldScale">The independent sky field grid fraction, one or one half.</param>
 /// <param name="Bloom">The optical scatter cost gate.</param>
 /// <param name="RayQueries">Whether the preset lets the indirect volume's background rays take the device's ray hardware
@@ -108,6 +108,8 @@ public static class WorldApplicationDefaults {
 /// <see cref="MaxShadowTexels"/>: a shadow tier below High and a nested view's row halve it as they halve the engine's.
 /// Each entry's depth, exit and glass layers are sized by its square, so it sets what every world's shadows hold on the
 /// device. Absent keeps the engine's 2048.</param>
+/// <param name="Parking">The residency-parking timings on this device (<see cref="SdfResidencyParking"/>): pressed/let-go
+/// wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
 [method: JsonConstructor]
 public readonly record struct WorldQualityPreset(
     ShadowTier Shadows,
@@ -120,10 +122,10 @@ public readonly record struct WorldQualityPreset(
     uint ShadowFadeTicks = 0,
     WorldShadowOverflow ShadowOverflow = WorldShadowOverflow.Instant,
     WorldRenderScaleTier RenderScaleFloor = WorldRenderScaleTier.Quarter,
-    WorldSkyTier Sky = WorldSkyTier.High,
+    WorldSkyTier Sky = WorldSkyTier.Low,
     [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfIndirectTier? Indirect = null,
     float SkyFieldScale = 1f,
-    Puck.Hosting.BloomQuality Bloom = Puck.Hosting.BloomQuality.High,
+    Puck.Hosting.BloomQuality Bloom = Puck.Hosting.BloomQuality.Off,
     bool RayQueries = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldDistantShadows? DistantShadows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarShadows? FarShadows = null,
@@ -132,7 +134,8 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? IndirectBudget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ShadowTexels = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
 ) {
     /// <summary>The fewest texels a side <see cref="ShadowTexels"/> takes.</summary>
     public const int MinShadowTexels = 256;
@@ -190,8 +193,8 @@ public sealed record WorldRenderLane(
 /// <param name="FarDistance">The far distance in world units: the depth at which every view's geometry ends — the
 /// mesh raster's far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are
 /// measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this
-/// depth unless the atmosphere absorbs it (<c>render.atmosphere</c>). Optional; absent resolves to the engine's pinned
-/// 40. Must lie within [<see cref="MinFarDistance"/>, <see cref="MaxFarDistance"/>]. Re-read on every definition
+/// depth unless the atmosphere absorbs it (<c>render.atmosphere</c>). Optional; absent resolves to
+/// <see cref="MaxFarDistance"/>. Must lie within [<see cref="MinFarDistance"/>, <see cref="MaxFarDistance"/>]. Re-read on every definition
 /// revision (a <c>world.row.set render</c> lands on the next frame); <c>world.budget</c> echoes it with its derived
 /// costs.</param>
 /// <param name="ShadowLights">The boot number of held directional shadow slots, from 0 through 4.</param>
@@ -204,13 +207,12 @@ public sealed record WorldRenderLane(
 /// <param name="SkyFieldScale">The boot sky field grid fraction, one or one half, independent of view render scale.</param>
 /// <param name="Exposure">The camera exposure each view maps the luminance it shades to the display by, before the
 /// tone curve. Absent applies a gain of one.</param>
-/// <param name="Toon">The world's default cel style (<see cref="ToonStyleDocument"/>), which every material that authors
-/// no style of its own takes: its ink, and the styled mark the live <c>world.toon off</c> suppresses with the
+/// <param name="Styled">The world's default shade style (<see cref="ShadeStyleDocument"/>), which every material that authors
+/// no style of its own takes: its ink, and the styled mark the live <c>world.styled off</c> suppresses with the
 /// <see cref="Shade"/> default it inks. On unless it says <c>enabled: false</c>; absent is off.</param>
 /// <param name="Bloom">Optional camera scatter. Absent is off.</param>
 /// <param name="ShadowCoverage">How far the key light's shadow cascades reach (<see cref="WorldRenderShadowCoverage"/>).
-/// Absent keeps the engine's 16 m near, 120 m far and 200 m caster reach; <c>world.budget</c> prints the coverage with
-/// each cascade's texel.</param>
+/// Absent draws no shadow cascades; <c>world.budget</c> prints the coverage with each cascade's texel.</param>
 /// <param name="Devices">The world's device profiles (<see cref="WorldDeviceProfile"/>): for each graphics device, the
 /// quality table it runs and the memory it may use. The engine selects one by the adapter it runs on and by name
 /// (<c>world.device-profile</c>). Absent authors none, and no cap applies.</param>
@@ -247,6 +249,8 @@ public sealed record WorldRenderLane(
 /// its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and
 /// streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance.
 /// Read off the live definition every frame.</param>
+/// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
+/// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
@@ -267,11 +271,11 @@ public sealed record WorldRenderDefaults(
     int ShadowFadeSlots = 0,
     uint ShadowFadeTicks = 0,
     WorldShadowOverflow ShadowOverflow = WorldShadowOverflow.Instant,
-    WorldSkyTier SkyQuality = WorldSkyTier.High,
+    WorldSkyTier SkyQuality = WorldSkyTier.Low,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirect? Indirect = null,
     float SkyFieldScale = 1f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderExposure? Exposure = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ToonStyleDocument? Toon = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeStyleDocument? Styled = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderShadowCoverage? ShadowCoverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLane>? Lanes = null,
@@ -287,7 +291,8 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
 ) {
     /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: all of the frame's idle time, past which
     /// an edit's bake would hold a frame beyond its period.</summary>
@@ -304,9 +309,9 @@ public sealed record WorldRenderDefaults(
     public const float MinFarDistance = 1f;
 
     /// <summary>Gets the absent defaults — shadows off, no ambient occlusion, native scale,
-    /// Medium indirect light, no authored presets and the engine's pinned far distance. A world
+    /// Low sky quality, Off indirect light, no shadow coverage, no authored presets and the full representable far distance. A world
     /// authors its boot levers and its preset table in its own <c>render</c> section, or inherits them from its
-    /// basis or an import; the shipped worlds share one preset table, <c>Assets/worlds/quality.puck</c>.</summary>
+    /// basis or an import; the shipped worlds share one preset table, <c>worlds/standard/quality.puck</c>.</summary>
     public static WorldRenderDefaults Absent { get; } = new WorldRenderDefaults();
 
     /// <summary>Returns the authored preset for a quality tier, or <see langword="null"/> when the world authors none
@@ -363,6 +368,10 @@ public sealed record WorldRenderDefaults(
 /// <param name="Center">How far the image meter weights the image toward its centre, in <c>[0, 1]</c>: a pixel counts
 /// <c>1 − Center · r²</c>, <c>r</c> its distance from the centre over the half diagonal. Absent is zero, every pixel
 /// alike.</param>
+/// <param name="LocalReflectance">The assumed scene reflectance in <c>(0, 1]</c> that local adaptation and curvature
+/// reference white measure against. Absent is <c>0.18</c> (standard 18% middle grey).</param>
+/// <param name="LocalRange">The maximum stops in <c>[0, 16]</c> local adaptation may shift a surface's exposure either
+/// way. Absent is <c>6</c>.</param>
 public sealed record WorldRenderExposure(
     SdfExposureMode Mode = SdfExposureMode.Manual,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Ev100 = null,
@@ -375,7 +384,9 @@ public sealed record WorldRenderExposure(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Band = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Low = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? High = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Center = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Center = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LocalReflectance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LocalRange = null
 ) {
     /// <summary>The lowest an exposure's compensation admits, in stops.</summary>
     public const float MinCompensation = -10f;
@@ -385,6 +396,8 @@ public sealed record WorldRenderExposure(
     public const float MaxAdaptation = 60f;
     /// <summary>The widest an exposure's dead band admits, in stops.</summary>
     public const float MaxBand = 4f;
+    /// <summary>The widest local adaptation range admitted, in stops either way.</summary>
+    public const float MaxLocalRange = 16f;
 
     // A section's brightest exposure, held per section: a section is immutable and its authored values are its own, so
     // every resolve of the same section gives the same exposure.
@@ -441,7 +454,10 @@ public sealed record WorldRenderExposure(
         var automatic = (exposure.Mode == SdfExposureMode.Auto);
         float? ev100 = ((exposure.Ev100 is { } ev) ? value(state, ev, WorldValueFields.ExposureEv100, true) : null);
         if (!automatic && (ev100 is null)) {
-            return SdfExposure.Default;
+            return (SdfExposure.Default with {
+                LocalRange = (exposure.LocalRange ?? SdfExposure.DefaultLocalRange),
+                LocalReflectance = (exposure.LocalReflectance ?? SdfExposure.DefaultLocalReflectance),
+            });
         }
         var minimum = ((exposure.Minimum is { } floor) ? value(state, floor, WorldValueFields.ExposureMinimum, true) : (automatic ? SdfPhotometry.MinimumEv100 : ev100.GetValueOrDefault()));
         var maximum = ((exposure.Maximum is { } high) ? value(state, high, WorldValueFields.ExposureMaximum, false) : (automatic ? SdfPhotometry.MaximumEv100 : ev100.GetValueOrDefault()));
@@ -457,24 +473,22 @@ public sealed record WorldRenderExposure(
             Local: (automatic ? (exposure.Local ?? 0f) : 0f),
             Maximum: maximum,
             Minimum: minimum,
-            Mode: exposure.Mode
+            Mode: exposure.Mode,
+            LocalReflectance: (exposure.LocalReflectance ?? SdfExposure.DefaultLocalReflectance),
+            LocalRange: (exposure.LocalRange ?? SdfExposure.DefaultLocalRange)
         );
     }
 }
 /// <summary>The reach of the key light's shadow cascades, in metres. Each cascade spreads the same texels over the view's
 /// slice it covers, so a longer reach costs precision rather than texels: a valley whose walls stand hundreds of metres
-/// off needs a far reach past them, and its far cascade's texel grows in proportion. Every member is optional; an absent
-/// one keeps the engine's value.</summary>
-/// <param name="Near">The depth from the eye the near cascade covers, positive and below the far reach (16 when
-/// absent).</param>
-/// <param name="Far">The depth from the eye the far cascade covers, at most the far distance it is clipped to (120 when
-/// absent).</param>
-/// <param name="Casters">How far past a cascade toward the light a caster may stand and still shadow it (200 when
-/// absent).</param>
+/// off needs a far reach past them, and its far cascade's texel grows in proportion.</summary>
+/// <param name="Near">The depth from the eye the near cascade covers, positive and below <paramref name="Far"/>.</param>
+/// <param name="Far">The depth from the eye the far cascade covers, at most the far distance it is clipped to.</param>
+/// <param name="Casters">How far past a cascade toward the light a caster may stand and still shadow it; absent is zero.</param>
 public sealed record WorldRenderShadowCoverage(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Near = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Far = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Casters = null);
+    float Near,
+    float Far,
+    float Casters = 0f);
 /// <summary>What a world shows of itself to a far viewer: its settled static scene, each mesh at the coarsest level it
 /// carries, its vertices gathered into cells of <paramref name="Cell"/>, without the parts smaller than
 /// <paramref name="MinimumSize"/>. A sky view of the world that asks for its far product draws it. Presentation
@@ -616,7 +630,7 @@ public sealed record WorldNestedViewQuality(
 /// <param name="Sources">Bindable source gains in [0, 1]; absent gains are one.</param>
 /// <param name="Bounces">Feedback sweeps after the direct sweep, capped by the selected tier. Absent uses that tier's limit.</param>
 /// <param name="Apply">Bindable receiver-only controls. They do not change the traced radiance.</param>
-/// <param name="Tier">The boot tier, Medium by default. The live session lever and selected quality preset override it.</param>
+/// <param name="Tier">The boot tier, Off by default. The live session lever and selected quality preset override it.</param>
 /// <param name="Budget">The irradiance work each second grants the volume and the lighting age it reports past; absent
 /// bounds nothing.</param>
 /// <param name="LightingGrid">Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.</param>
@@ -624,7 +638,7 @@ public sealed record WorldRenderIndirect(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectSources? Sources = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bounces = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectApply? Apply = null,
-    [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>))] SdfIndirectTier Tier = SdfIndirectTier.Medium,
+    [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>))] SdfIndirectTier Tier = SdfIndirectTier.Off,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? Budget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectLightingGrid? LightingGrid = null);
 /// <summary>Fixed grids for indirect light; direct lights remain continuous. Each zero or absent step disables
@@ -804,11 +818,11 @@ public abstract record WorldRenderLight {
 
     /// <summary>A Lambert directional light, such as the sun.</summary>
     /// <param name="Direction">The direction from a lit surface toward the light, any nonzero length (normalized
-    /// host-side before upload). Absent is the pinned sun direction.</param>
+    /// host-side before upload). Absent is zenith (+Y).</param>
     /// <param name="Color">The light's colour, scaled to unit luminance so the light gives exactly its illuminance.
     /// Refused beside <paramref name="Temperature"/>. Absent is white, or the temperature's.</param>
     /// <param name="Illuminance">The illuminance on a surface facing the light, in lux: a clear midday sun gives about
-    /// 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is the pinned sun's.</param>
+    /// 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is zero.</param>
     /// <param name="AngularRadius">The light's angular radius, in <c>[0, atan 0.3]</c> radians: the penumbra
     /// half-slope is its tangent, so 0 casts a hard shadow. Read only when the light shadows. Absent is 0, a point
     /// source: the engine chooses no softness, and the standard package authors the soft edge its own lights cast.</param>
@@ -842,8 +856,7 @@ public abstract record WorldRenderLight {
     /// <param name="Color">The rim's colour.</param>
     /// <param name="Luminance">The luminance the brighten adds at a silhouette, in nits. Absent is zero, which adds
     /// nothing.</param>
-    /// <param name="Power">The falloff exponent — larger confines the highlight nearer the silhouette. Absent is the
-    /// engine default.</param>
+    /// <param name="Power">The falloff exponent — larger confines the highlight nearer the silhouette. Absent is one (linear).</param>
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     public sealed record Rim(
         BindableColor? Color = null,
@@ -870,7 +883,7 @@ public abstract record WorldRenderLight {
     /// <param name="Color">The light's colour, scaled to unit luminance. Refused beside
     /// <paramref name="Temperature"/>.</param>
     /// <param name="Intensity">The luminous intensity, in candela. Refused beside <paramref name="Power"/>; absent with
-    /// it is the engine default.</param>
+    /// it is zero.</param>
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     /// <param name="Power">The luminous power, in lumens, emitted alike in every direction: a 60 W incandescent bulb
     /// gives about 800. Refused beside <paramref name="Intensity"/>.</param>
@@ -1099,8 +1112,7 @@ public abstract record WorldRenderSkyLayer {
     /// <summary>Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer
     /// carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's,
     /// a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a
-    /// clear sky's horizon about 7,000, a night sky well under one. Absent is <c>SdfSky.DefaultLuminance</c>, a clear
-    /// day's sky beside the pinned sun.</summary>
+    /// clear sky's horizon about 7,000, a night sky well under one. Absent is <c>SdfSky.DefaultLuminance</c> (1 nit, unit radiance).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BindableScalar? Luminance { get; init; }
     /// <summary>Gets the layer's own transform about the sky frame. Absent is none.</summary>
@@ -1352,6 +1364,9 @@ public abstract record WorldRenderSkyLayer {
     /// at the cell its own <c>render.farProduct</c> asks for) rather than a residency of the whole destination:
     /// no bake, none of its bodies, creations or screens, and only the product's triangles held. A view that asks for it
     /// and has no product yet draws the destination whole until one is built from that residency. Absent is not.</param>
+    /// <param name="Attention">The maximum attention (<see cref="WorldAttention"/>) this sky layer grants its
+    /// destination (<c>Unobserved</c>, <c>Glimpsed</c> or <c>Watched</c>); absent grants <c>Watched</c> (bounded as
+    /// every observation is by what the owning world's own attention passes on).</param>
     public sealed record View(
         [property: DocumentText("a sky layer name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
@@ -1368,7 +1383,8 @@ public abstract record WorldRenderSkyLayer {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Follow = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSkyViewBound? Bound = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Coverage = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FarProduct = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FarProduct = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAttention? Attention = null
     ) : WorldRenderSkyLayer {
         /// <inheritdoc/>
         public override string? LayerName => Name;

@@ -128,7 +128,7 @@ half of these rules on every command, with no exemptions.
 | [`puck measure`](#puck-measurequeued-measurement-windows) | queue frozen before/after builds and timing questions with `request`, inspect them with `list`, and drain them under one priority quiet lease with `run`, reporting median, IQR and the spread of paired differences over the usable pairs from the existing bench or sweep reports; the one comparison of timings. |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) | `mesh audit` measures stored meshes against their fields and reports defects by shape. `mesh preview` bakes and draws a creation on the CPU. `mesh scene` times building and updating the irradiance trace scene. `mesh identity` reports which bake stages can reuse their products across builds. |
 | [`puck migrate`](#the-puck-dsl-verbs) | applies one named syntax-tree rewrite to every `.puck` source under a path, proving each rewritten source still compiles to the document it did apart from the members the migration declares. |
-| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how the Moth moves: boots the debug world's real `Puck.World`, runs the tick-pinned scenarios of `worlds/debug/motion.scenarios.json` through the `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
+| [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) | judges how an avatar moves: boots the real `Puck.World` on the world `--world` names, runs the tick-pinned scenarios of the `--scenarios` manifest through that world's `motion` layout's four cameras, and writes per-camera stills, labelled contact sheets and a manifest; `--reproduce` runs everything twice in fresh Worlds and compares pose hashes and pixels. |
 | [`puck nuget`](../development/ci.md#publish) | pack, select, verify, and push shared-version NuGet package batches, and the GitHub side of a release: `gate`, `tag`, `release`, `verify-published`, `smoke`. |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) | builds, serves, and verifies a local `puck.official.manifest.v1` tree—the shipped engine, the authoring workspace, world documents, and their assets, content-addressed. No upload, no signing, no GitHub workflow. |
 | [`puck packages`](#puck-packagespublished-nuget-package-report) | writes the published `ByteTerrace.Puck.*` NuGet package list into `docs/site/index.html`, or checks it. |
@@ -2385,16 +2385,18 @@ not parity. A per-change check on one backend is
 run, so a performance change can be judged by counted work rather than by time.
 
 ```text
-puck counters [--world <file>] [--script <file>] [--output <file>]
+puck counters --world <file> --script <file> [--output <file>]
                                            run the workload on both backends and write the report
 puck counters compare <left> <right>       compare two reports
 ```
 
-The run boots `tests/Puck.Counters/debug.puck` once per backend
+The run boots `--world` once per backend
 (Vulkan, then Direct3D 12) with `host.presentation: offscreen`, so no window is
 shown. It uses the same World build and leg machinery as `puck parity` (see
 [where the World artifact is built](#where-the-world-artifact-is-built)). Each
-leg runs `tests/Puck.Counters/shadow.script.txt` on the World's console. A counters
+leg runs `--script` on the World's console. Both are required, since a workload
+is a world that fixes its camera and resolution together with the script written for it; no
+workload is assumed. A counters
 script turns off the cadence gate so every frame renders every pass, pauses the
 simulation until the engine is ready, resumes it, waits a pinned number of
 ticks, and asks for one `world.counters --json` reading, so both backends read
@@ -2406,10 +2408,11 @@ directory holds, so a run after the first builds no pipeline the driver already
 built; its hits and misses are pacing counts. A leg is cut off after ten
 minutes, and the whole run, the World build included, after thirty.
 
-`--world` and `--script` select another authored `.puck` or JSON workload and its console
+`--world` and `--script` name an authored `.puck` or JSON workload and its console
 script. Both paths are recorded in the report.
-The [seated-avatar workload](../../tests/Puck.Counters/README.md),
-`avatar.puck` with `avatar.script.txt`, is the debug world as played.
+The [workloads kept here](../../tests/Puck.Counters/README.md) are
+`tests/Puck.Counters/debug.puck` with `shadow.script.txt` and `avatar.puck` with
+`avatar.script.txt`.
 The quarantined `sky-still`, `sky-drift`, `sky-twinkle`, and `sky-cycle` worlds under
 `experimental/tests/Puck.Counters`, each run with `sky.script.txt`, hold the camera still
 and enable cadence. They isolate an unchanging sky, cloud drift, star twinkle,
@@ -2491,10 +2494,11 @@ error or a file that is not a readable report.
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
 `puck motion` is the one command for judging how the Moth moves. It boots the
-debug world's real `Puck.World` (windowed, always with `--devices none`, with a
+real `Puck.World` on the world `--world` names (required: the world whose layout
+the scenarios or the route are written for; windowed, always with `--devices none`, with a
 state directory of its own that the run removes), turns `world.lockstep` on
-before waiting for the bakes, selects the scenario file's layout (the debug world's
-`motion` layout in `studio.puck`: four cameras riding body 0, `profile`,
+before waiting for the bakes, selects the scenario file's layout (a world's
+`motion` layout, such as the debug world's in `studio.puck`: four cameras riding body 0, `profile`,
 `front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
 reset body on exact ticks with `world.at` and settled `world.screenshot … slots`
 stills. Every scenario runs in the avatar studio, a neutral grey room with
@@ -2503,12 +2507,12 @@ run nothing else on the GPU beside it. One World runs every selected scenario;
 allow for a cold mesh bake as well as captures and contact-sheet generation.
 
 ```text
-puck motion                                 # every scenario of worlds/debug/motion.scenarios.json
-puck motion --scenario walk-stop            # one (repeat or list several)
-puck motion --list                          # names, forms, still counts and notes; boots nothing
-puck motion --reproduce                     # everything twice in fresh Worlds, compared per still
-puck motion --output <dir>                  # keep the output somewhere named
-puck motion --reproduce --cache-dir <dir>   # share a writable device cache across the fresh Worlds
+puck motion --world <world> --scenarios <file>                     # every scenario of the file
+puck motion --world <world> --scenarios <file> --scenario walk-stop  # one (repeat or list several)
+puck motion --world <world> --scenarios <file> --list              # names, forms, still counts and notes; boots nothing
+puck motion --world <world> --scenarios <file> --reproduce         # everything twice in fresh Worlds, compared per still
+puck motion --world <world> --scenarios <file> --output <dir>      # keep the output somewhere named
+puck motion --world <world> --scenarios <file> --reproduce --cache-dir <dir>  # share a writable device cache across the fresh Worlds
 ```
 
 Without `--output` the run writes to a kept run directory under the temporary
@@ -2549,8 +2553,8 @@ A plan that changes clock policy must report it with its frame measurements.
 
 ### Controlled route measurements
 
-`puck motion --route worlds/debug/forest.route.json --backend directx --output <dir>`
-runs the debug world's authored forest route without screenshot holds. It records
+`puck motion --world <world> --route <route.json> --backend directx --output <dir>`
+runs the route a world authors (the debug world's forest route, `worlds/debug/forest.route.json`, for one) without screenshot holds. It records
 the existing authority replay stream once, then drives it in two fresh Worlds.
 `--against-world-artifact <Puck.World.dll>` selects the second build; without it the
 first check is A/A. Both builds must support the same measurement protocol. Keep
@@ -2665,9 +2669,9 @@ marker is drawn into the frame, since nothing in the renderer draws one.
 
 ### The scenario file
 
-`worlds/debug/motion.scenarios.json` is strict JSON
-(`puck.motion.scenarios.v1`); a member the format does not name is refused. A
-scenario is added by editing it.
+The scenario file passed to `--scenarios` is strict JSON
+(`puck.motion.scenarios.v1`); a member the format does not name is refused. The
+old debug world's prior-art manifest sits in `experimental/debug-world/motion.scenarios.json`.
 
 ```json
 {
@@ -2995,8 +2999,8 @@ puck qualify <package> --profile <file> [--list] [--output <file>]
 `artifacts/world`, to the release profile `--profile` names (a
 `puck.release.profile.v1` document whose schema `puck schema` generates); it
 has no default. The release profile,
-`tests/Puck.Qualification/release.profile.json`, qualifies the debug world
-alone while it is the one live world, its functional canaries quarantined
+`tests/Puck.Qualification/release.profile.json`, qualifies the official world
+alone, its functional canaries quarantined
 ([quarantined gates](../plans/open-items.md#quarantined-gates)). It never builds: it checks
 that the package's entry assembly is in the profile's publish mode, installs a
 clean copy, runs the profile's functional canaries on the copy's World with
@@ -3159,7 +3163,7 @@ drift from the shape.
 With no `--enumeration`, the console-verb vocabulary is booted rather than
 read from a file: this verb resolves the Release `Puck.World` build (see
 [where the World artifact is built](#where-the-world-artifact-is-built)) and
-runs it twice—headless, then windowed—over `worlds/gallery/gallery.puck`,
+runs it twice—headless, then windowed—over the official world (`worlds/official`),
 piping `help` over stdin to each and
 unioning the two vocabularies, because some command modules register only
 under one boot shape. Both boots run in the run's own scratch directory, so
@@ -3264,10 +3268,10 @@ every content search in this repo through the checkout's own `puck search` build
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
-and its `expect` lines its arrival. The default world is `worlds/gallery/gallery.puck`. Without `--route` it plays
-`gallery-quick` and `gallery` on each backend, one fresh World per route. An explicit debug package uses its standing
-set of debug, moon, remote and four-seat legs. A leg whose dependency the World lacks reports its reason (`unrun`
-in the report). The verb boots a fresh World paused before its first tick (`--paused`), waits
+and its `expect` lines its arrival. The default world is the official world, `worlds/official`. Without `--route` it plays
+`gallery-quick` and `gallery` on each backend, one fresh World per route; another world's standing set is the same two
+routes, which it must author. A leg the World cannot play, such as a seat count past its seats, reports its reason
+(`unrun` in the report); the remote and multi-seat topologies are `--remote` and `--seats` on a named route. The verb boots a fresh World paused before its first tick (`--paused`), waits
 for the renderer with authority held, sends the in-game verb `world.benchmark run` and resumes. The World plays the route
 itself, as a `timedemo` does, arming each chapter's rows through the seat's own ingress at ticks it computes from the
 run's start; the verb is the launcher and the comparer, holds no copy of the route and pins no steps. Every process uses
@@ -3277,7 +3281,7 @@ run's start; the verb is the launcher and the comparer, holds no copy of the rou
 puck benchmark
 puck benchmark --route gallery-quick --backend directx
 puck benchmark --world worlds/minimal --route walk --remote local --headless
-puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/gallery/gallery.puck --cache-dir <player install>/cache
+puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/official --cache-dir <player install>/cache
 puck benchmark fold <state directory>/benchmarks/<run>/run.json
 puck benchmark --route gallery-quick --loops 2 --backend directx vulkan
 puck benchmark --route gallery-quick --chapter 'tree barrier' --backend directx vulkan
@@ -3437,7 +3441,7 @@ puck benchmark idle --attach <World process id> --ticks 1200
 puck benchmark idle --headless --no-trace
 ```
 
-- **The World.** It boots `--world` (default `worlds/gallery/gallery.puck`) running, windowed unless `--headless`, at
+- **The World.** It boots `--world` (default `worlds/official`) running, windowed unless `--headless`, at
   the device profile's frame bar, applies `--profile`, runs each `--setup` line (a line that pins a running clock, say),
   and waits for the [settled](../../.claude/skills/verification/SKILL.md#readings-and-measurement) stamp
   (`world.benchmark settled`, at most ten minutes; a World still moving reads partial and names what stood).
@@ -3802,7 +3806,7 @@ figures were measured, 1 when a scenario did not load or the rule part read no t
 ### `puck bench world`
 
 The `Puck.World.Server` tick-path lane: `puck bench world [world]` loads one
-world, the debug world (`worlds/debug/debug.puck`) unless a
+world, the official world (`worlds/official`) unless a
 `.puck` source or `.world.json` document is named, builds its server without a
 device, and prints one row per number—server construction time, idle-tick time
 and quiet-tick allocation (median over a sampled window, after a warmup), the
@@ -3823,8 +3827,8 @@ from `body.pose 30 - 22 90 - -` with the intent corresponding to
 `player.move 1 0`. These rows report median and mean tick allocation, including
 guest decoding and mutation construction, and name the mounted addons. They
 measure the calling simulation thread, not the machine workers or presentation.
-The gallery coordinates are the debug world's workload; other worlds must
-provide a seat zero to run it. The isolated server
+The gallery coordinates are a gallery world's workload (the official world is
+one); other worlds must provide a seat zero to run it. The isolated server
 then times a paced tick that drains a whole-row value write to the first plain
 integer slot (the shape of the gallery guide's addon writes), with its
 allocation and the arena row versions and installed rows the tick moved. The
@@ -3875,13 +3879,13 @@ twice; a build whose engine the bench code cannot call fails by name.
 
 Measures the actual World executable in fresh processes, serially. Build World
 in Release first; the benchmark never builds inside a sample. With no world
-arguments it measures `worlds/debug`. A module that needs a host cannot be
+arguments it measures the official world, `worlds/official`. A module that needs a host cannot be
 benchmarked by launching it alone. Explicit source, package or document
 arguments select another workload:
 
 ```sh
 puck bench startup --samples 3
-puck bench startup worlds/debug --samples 3 --width 640 --height 360
+puck bench startup worlds/gallery --samples 3 --width 640 --height 360
 puck bench startup --headless --world-artifact src/Puck.World/bin/Release/net11.0/Puck.World.dll
 puck bench startup --headless --samples 2 --cache-dir artifacts/startup-cold-cache
 puck bench startup --bake --backend directx --samples 1 --timeout-seconds 600
@@ -3949,10 +3953,14 @@ over the same caches, which is the restart a C# edit outside hot reload costs
 less the World's build:
 
 ```sh
-puck bench loops
-puck bench loops --samples 3 --backend vulkan
-puck bench loops debug --edit "debug/debug.puck|color: \"#E8B341\"|color: \"#41B3E8\""
+puck bench loops --edit "gallery/building/lifts.puck|color: \"#4A3B24\"|color: \"#244A3B\""
+puck bench loops --samples 3 --backend vulkan --edit "<file>|<text>|<replacement>"
+puck bench loops gallery --edit "<file>|<text>|<replacement>"
 ```
+
+The world defaults to the official world, `worlds/official`. `--edit` is required: what a
+loop measures is what the edit changes, so no world supplies one, and the text must occur exactly
+once in a file the world reads.
 
 Every figure is the World's own `[world.iteration]` line, so the metrics are
 `<class>.<stage>` in seconds: `boot`, `edit`, `revert` and `restart` by
@@ -4084,7 +4092,7 @@ drift or an uncovered member, **2** usage error or missing repository root.
 ## `puck verbs`—console verb catalog
 
 Builds this checkout's `Puck.World` (Release), boots it over
-`worlds/gallery/gallery.puck` headless and then windowed (a GPU leg), reads each boot's `world.affordances`
+the official world (`worlds/official`) headless and then windowed (a GPU leg), reads each boot's `world.affordances`
 manifest and writes the union of the engine verbs (never the world's own
 authored commands) with their bindability and audience to
 `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, which
@@ -4273,8 +4281,8 @@ kind:
   inside a solid, even lifted a step.
 - `ungrounded`: one stands over no ground within its step (with the drop, or
   nothing within 64 m), or over ground too steep to rest on. The check is
-  `FixedContactProbe.Stand`, the one a remote player's arrival point must also
-  pass.
+  `FixedContactProbe.Stand`, the one an arrival's authored ground test
+  (`bodies.arrivals.ground`) makes.
 - `faces-wall`: a seat boots facing a wall within half a metre, at its feet and
   at its middle (a table or console it stands at is no wall).
 - `faces-away`: a seat boots with every point the check walks to behind its
@@ -4698,6 +4706,7 @@ puck compile [<source.puck|document.world.json>...] [--output <out.json-or-direc
 puck decompile <source.json> [--output <out.puck>] [--overwrite] [--embeddings <file.embeddings.json>]
 puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json-file>] [--batch-size <n>]
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
+puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
 puck declarations puck <source.puck> <name> [--json] [--quiet]
 puck references puck <source.puck> <name> [--root <directory>] [--not <glob>...] [--json] [--quiet]

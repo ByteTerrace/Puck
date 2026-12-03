@@ -1,28 +1,23 @@
+using Puck.Abstractions.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Puck.Assets;
 
 namespace Puck.World;
 
-/// <summary>An authored six-class syllable bank. Sources resolve beside this set document when loaded from disk, or by
+/// <summary>An authored bank of syllables grouped by Unicode characters. Sources resolve beside this set document when loaded from disk, or by
 /// their content pins when delivered over the network.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldVoiceSampleSet(
     string Name,
-    string A,
-    string E,
-    string I,
-    string O,
-    string U,
-    string Consonant,
-    int PlaybackRateThousandths = 1500,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? UHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConsonantHash = null
+    IReadOnlyList<WorldVoiceSample> Syllables,
+    int PlaybackRateThousandths = 1500
 );
+/// <summary>One sampled sound. Omitted characters supply the fallback for letters and digits.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldVoiceSample(string Source, string? Characters = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hash = null);
+
 /// <summary>Loads a voice's sample bank through the world's document-relative asset path resolver or content resolver.</summary>
 public static class WorldVoiceSampleLoader {
     /// <summary>The maximum byte size of a pinned sample-set JSON manifest.</summary>
@@ -81,8 +76,11 @@ public static class WorldVoiceSampleLoader {
         }
         try {
             set = JsonSerializer.Deserialize<WorldVoiceSampleSet>(utf8Json: bytes.Span, options: Puck.Assets.Documents.DocumentJsonOptions.Shared);
-            return (set is not null);
-        } catch (JsonException) {
+            if (set is null) { return false; }
+            ValidateSetMetadata(set);
+            return true;
+        } catch (Exception exception) when (exception is JsonException or InvalidDataException) {
+            set = null;
             return false;
         }
     }
@@ -106,7 +104,8 @@ public static class WorldVoiceSampleLoader {
             var set = (JsonSerializer.Deserialize<WorldVoiceSampleSet>(utf8Json: manifestBytes.Span, options: Puck.Assets.Documents.DocumentJsonOptions.Shared)
                 ?? throw new InvalidDataException(message: "Sample set is empty."));
             ValidateSetMetadata(set: set);
-            foreach (var (wavSource, wavHash) in SyllableEntries(set: set)) {
+            foreach (var entry in set.Syllables) {
+                var (wavSource, wavHash) = (entry.Source, entry.Hash);
                 if (!WorldAssetRowLoader.TryPin(hash: wavHash, pin: out var wavPin)) {
                     return $"sampleSet '{source}': syllable '{wavSource}' carries no valid SHA-256 content pin.";
                 }
@@ -128,16 +127,17 @@ public static class WorldVoiceSampleLoader {
 
     /// <summary>Enumerates the pinned syllable WAV content pins declared on <paramref name="set"/>.</summary>
     public static IEnumerable<(string Source, ContentPin Pin)> SyllablePins(WorldVoiceSampleSet set) {
-        foreach (var (source, hash) in SyllableEntries(set: set)) {
+        foreach (var entry in set.Syllables) {
+            var (source, hash) = (entry.Source, entry.Hash);
             if (WorldAssetRowLoader.TryPin(hash: hash, pin: out var pin)) {
                 yield return (source, pin);
             }
         }
     }
 
-    /// <summary>Loads and validates the manifest and every PCM asset. The order is A, E, I/Y, O, U, consonant/digit.</summary>
-    public static bool TryLoad(string? documentDirectory, string source, out short[][] samples, out int rate, out string? error, string? hash = null) {
-        samples = [];
+    /// <summary>Loads and validates the manifest and every PCM asset. Each clip retains its declared character group.</summary>
+    public static bool TryLoad(string? documentDirectory, string source, out RuneGroupMap<short[]>? samples, out int rate, out string? error, string? hash = null) {
+        samples = null;
         rate = 0;
         var delivered = ((documentDirectory is null) && !Path.IsPathRooted(path: source));
 
@@ -181,12 +181,12 @@ public static class WorldVoiceSampleLoader {
                 }
             }
 
-            var entries = SyllableEntries(set: set);
-            var loaded = new short[entries.Length][];
+            var entries = set.Syllables;
+            var loaded = new (string? Characters, short[] Value)[entries.Count];
             var requireSyllablePins = (delivered || (hash is not null));
 
-            for (var index = 0; (index < entries.Length); index++) {
-                var (wavSource, wavHash) = entries[index];
+            for (var index = 0; (index < entries.Count); index++) {
+                var (wavSource, characters, wavHash) = entries[index];
                 byte[] wavBytes;
 
                 if (delivered) {
@@ -214,13 +214,13 @@ public static class WorldVoiceSampleLoader {
                     }
                 }
                 try {
-                    loaded[index] = PcmWave.ReadMono(bytes: wavBytes);
+                    loaded[index] = (characters, PcmWave.ReadMono(bytes: wavBytes));
                 } catch (InvalidDataException exception) {
                     throw new InvalidDataException($"Syllable '{wavSource}': {exception.Message}", exception);
                 }
             }
 
-            samples = loaded;
+            samples = new RuneGroupMap<short[]>(loaded);
             rate = set.PlaybackRateThousandths;
             error = null;
             return true;
@@ -230,22 +230,18 @@ public static class WorldVoiceSampleLoader {
         }
     }
 
-    private static (string Source, string? Hash)[] SyllableEntries(WorldVoiceSampleSet set) => [
-        (set.A, set.AHash),
-        (set.E, set.EHash),
-        (set.I, set.IHash),
-        (set.O, set.OHash),
-        (set.U, set.UHash),
-        (set.Consonant, set.ConsonantHash),
-    ];
-
     private static void ValidateSetMetadata(WorldVoiceSampleSet set) {
         if (string.IsNullOrWhiteSpace(value: set.Name) || (set.PlaybackRateThousandths is < 250 or > 4000)) {
             throw new InvalidDataException(message: "Sample set needs a name and playbackRateThousandths in [250, 4000].");
         }
-        if (string.IsNullOrWhiteSpace(value: set.A) || string.IsNullOrWhiteSpace(value: set.E) || string.IsNullOrWhiteSpace(value: set.I) ||
-            string.IsNullOrWhiteSpace(value: set.O) || string.IsNullOrWhiteSpace(value: set.U) || string.IsNullOrWhiteSpace(value: set.Consonant)) {
-            throw new InvalidDataException(message: "Sample set requires non-empty paths for a, e, i, o, u, and consonant.");
+        if (set.Syllables is not { Count: > 0 } ||
+            set.Syllables.Any(static entry => entry is null || string.IsNullOrWhiteSpace(entry.Source))) {
+            throw new InvalidDataException("Sample set needs at least one syllable and a source for each syllable.");
+        }
+        try {
+            _ = new RuneGroupMap<WorldVoiceSample>(set.Syllables.Select(static entry => (entry.Characters, entry)));
+        } catch (ArgumentException error) {
+            throw new InvalidDataException(error.Message, error);
         }
     }
 
@@ -264,33 +260,12 @@ public static class WorldVoiceSampleLoader {
                     ? pin.Hex
                     : throw new InvalidDataException(message: $"Sample set '{member}' is not a valid SHA-256 content pin."));
             }
-            var aHash = NormalizeOptionalPin(raw: set.AHash, member: "aHash");
-            var consonantHash = NormalizeOptionalPin(raw: set.ConsonantHash, member: "consonantHash");
-            var eHash = NormalizeOptionalPin(raw: set.EHash, member: "eHash");
-            var iHash = NormalizeOptionalPin(raw: set.IHash, member: "iHash");
-            var oHash = NormalizeOptionalPin(raw: set.OHash, member: "oHash");
-            var uHash = NormalizeOptionalPin(raw: set.UHash, member: "uHash");
-
-            using var buffer = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(utf8Json: buffer)) {
-                writer.WriteStartObject();
-                writer.WriteString(propertyName: "a", value: set.A);
-                if (aHash is not null) { writer.WriteString(propertyName: "aHash", value: aHash); }
-                writer.WriteString(propertyName: "consonant", value: set.Consonant);
-                if (consonantHash is not null) { writer.WriteString(propertyName: "consonantHash", value: consonantHash); }
-                writer.WriteString(propertyName: "e", value: set.E);
-                if (eHash is not null) { writer.WriteString(propertyName: "eHash", value: eHash); }
-                writer.WriteString(propertyName: "i", value: set.I);
-                if (iHash is not null) { writer.WriteString(propertyName: "iHash", value: iHash); }
-                writer.WriteString(propertyName: "name", value: set.Name);
-                writer.WriteString(propertyName: "o", value: set.O);
-                if (oHash is not null) { writer.WriteString(propertyName: "oHash", value: oHash); }
-                writer.WriteNumber(propertyName: "playbackRateThousandths", value: set.PlaybackRateThousandths);
-                writer.WriteString(propertyName: "u", value: set.U);
-                if (uHash is not null) { writer.WriteString(propertyName: "uHash", value: uHash); }
-                writer.WriteEndObject();
-            }
-            canonical = buffer.ToArray();
+            var normalized = set with {
+                Syllables = set.Syllables.Select(static entry => entry with {
+                    Hash = NormalizeOptionalPin(entry.Hash, entry.Source)
+                }).ToArray()
+            };
+            canonical = JsonSerializer.SerializeToUtf8Bytes(normalized, Puck.Assets.Documents.DocumentJsonOptions.Shared);
             error = string.Empty;
             return true;
         } catch (Exception exception) when (exception is JsonException or InvalidDataException) {

@@ -10,8 +10,8 @@ public enum AxisComponent : byte {
 }
 /// <summary>
 /// Parses one of <see cref="BindingPageEntryDefinition.Sources"/>' optional axis-component suffix — <c>leftStick.x</c>
-/// naming the X component of the two-dimensional <c>gamepad.leftStick</c> control, feeding a channel destination
-/// with that component's analog magnitude instead of the constant a bare Axis2D source falls back to (see
+/// naming the X component of the two-dimensional <c>gamepad.leftStick</c> control, feeding the component to
+/// a numeric channel or a command that accepts one axis (see
 /// <see cref="InputRouter"/>'s <c>ResolveValue</c>). The suffix is a pure string convention over the existing
 /// physical-source vocabulary — <c>Puck.Commands</c> carries no knowledge of which source ids the engine actually
 /// declares (that lives in <c>Puck.Input.InputSources</c>, an assembly this project cannot reference); the

@@ -34,13 +34,12 @@ boots, bakes and timings run once per lane and collide.
   discounted.
 - **The benchmark runs once per batch** on the merged tip, never once per lane
   ([what the lead runs](../../../../docs/plans/benchmark.md#what-the-lead-runs)). The standing set
-  (`puck benchmark` with no `--world` or `--route`) plays the debug world, so it waits while the
-  debug world is not validated. The gallery root has no `routes` row yet, so the batch plays a lab's
-  own route, such as `puck lease quiet --wait 600 -- puck benchmark --world
-  worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's `tunnel-walk` and the climbing
-  lab's `climb-wall` are the others). Its report is the reading for what it ran and no more: every
-  frame-bar verdict names the device, size, topology and route, and the legs it lists unrun with
-  their reasons. A landing never waits for it.
+  (`puck benchmark` with no `--world` or `--route`) plays the official world's `gallery-quick` and
+  `gallery` routes. A batch that needs a lab's own route plays it, such as `puck lease quiet --wait
+  600 -- puck benchmark --world worlds/debug/labs/tree.puck --route tree-walk` (the tunnel lab's
+  `tunnel-walk` and the climbing lab's `climb-wall` are the others). Its report is the reading for
+  what it ran and no more: every frame-bar verdict names the device, size, topology and route, and
+  the legs it lists unrun with their reasons. A landing never waits for it.
 - **Fix the scheduler before working around it.** An admission, lease or harness defect that stalls
   work is a top fix, briefed the day it is found, never a wait every lane absorbs.
 - **Measure the process as the engine is measured.** At each window, record in the window's commit
@@ -65,9 +64,9 @@ never an owner question (the owner's ruling).
 - **Drain:** launch no new lanes and let running ones reach a stopping point; their builds queue.
 - **Hold:** `puck lease quiet --holder lead -- <recipe>` takes the build, GPU and heavy leases
   together and waits for `puck host load` to report idle.
-- **Measure:** one fixed recipe so windows compare. While the debug world is not validated, that is
-  a lab route's benchmark, windowed boots of a gallery root on both backends, and a gallery root's
-  cold bake per backend, plus the measurement of the moment.
+- **Measure:** one fixed recipe so windows compare: a lab route's benchmark, windowed boots of the
+  gallery root or fresh debug world on both backends, and their cold bakes per backend, plus the
+  measurement of the moment.
 - **Record and release:** the numbers go in the commit message of the change the window measured; the
   owning plan says only whether its bar is met and what comes next, with no reading, date or SHA.
   Then the leases return. A reading the window could not take is the lead's to retry or route. A

@@ -5,26 +5,24 @@ using System.Globalization;
 namespace Puck.Cli.Motion;
 
 /// <summary>
-/// <c>puck motion</c> — the one command that judges how a body moves. It boots the debug world's real <c>Puck.World</c>
+/// <c>puck motion</c> — the one command that judges how a body moves. It boots the named world's real <c>Puck.World</c>
 /// (windowed, with no physical device), turns lockstep on before waiting for the bakes and runs scenarios from a scenario file
 /// on exact ticks, writing each scenario's stills, contact sheets and a manifest. <c>--reproduce</c> runs everything twice
 /// in fresh Worlds and requires matching pose and capture hashes and pixels within the parked per-render residue.
 /// </summary>
 public static partial class MotionCommand {
-    /// <summary>The scenario file the verb runs when <c>--scenarios</c> names none, repository-relative.</summary>
-    public const string DefaultScenarios = "worlds/debug/motion.scenarios.json";
-    /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative.</summary>
-    public const string DefaultWorld = "worlds/debug";
-
     private const string Verb = "motion";
 
-    private static int Run(string? scenariosPath, string[] names, bool list, bool reproduce, string? output, string? worldPath, string? worldArtifact, WorldBackendPreference? backend, string? cacheDirectory, int columns, int cellWidth, int timeoutSeconds, CancellationToken cancellationToken) {
+    private static int Run(string? scenariosPath, string[] names, bool list, bool reproduce, string? output, string worldPath, string? worldArtifact, WorldBackendPreference? backend, string? cacheDirectory, int columns, int cellWidth, int timeoutSeconds, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
+        if (string.IsNullOrWhiteSpace(value: scenariosPath)) {
+            return CliExit.Refuse(verb: Verb, what: "--scenarios", why: "pass --scenarios <file> to name a puck.motion.scenarios.v1 scenario file; a scenario file belongs to the layout of the world it was written for, so none is assumed");
+        }
 
-        var scenarioFile = Path.GetFullPath(path: (scenariosPath ?? Path.Combine(path1: repositoryRoot, path2: DefaultScenarios)));
+        var scenarioFile = Path.GetFullPath(path: scenariosPath);
 
         if (!File.Exists(path: scenarioFile)) {
             return CliExit.Refuse(verb: Verb, what: "the scenario file", why: $"{CliPaths.ToDisplay(fullPath: scenarioFile)} does not exist");
@@ -62,7 +60,7 @@ public static partial class MotionCommand {
             return CliExit.Success;
         }
 
-        var world = Path.GetFullPath(path: (worldPath ?? Path.Combine(path1: repositoryRoot, path2: DefaultWorld)));
+        var world = Path.GetFullPath(path: worldPath);
         var directory = Path.GetFullPath(path: (output ?? RunDirectory.CreatePath(prefix: "puck-motion-")));
 
         if (directory.Contains(comparisonType: StringComparison.Ordinal, value: ' ')) {
@@ -92,12 +90,12 @@ public static partial class MotionCommand {
     public static Command Create() {
         var routeOption = new Option<string>(name: "--route") { Description = "Run a generic authored no-capture route twice through its canonical authority tape, checking per-tick presentation equivalence before reporting controlled tick throughput. This is not the normal realtime frame bar." };
         var againstOption = new Option<string>(name: "--against-world-artifact") { Description = "The second route replay's World entry assembly; the first artifact again (A/A) when omitted. Both must implement the same route protocol." };
-        var scenariosOption = new Option<string>(name: "--scenarios") { Description = $"The scenario file; {DefaultScenarios} when omitted." };
+        var scenariosOption = new Option<string>(name: "--scenarios") { Description = "The puck.motion.scenarios.v1 scenario file to run, written for the layout of the world --world names (required unless --route is given)." };
         var scenarioOption = new Option<string[]>(name: "--scenario") { AllowMultipleArgumentsPerToken = true, Description = "Run only the named scenario (repeat or list several); every scenario of the file when omitted." };
         var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, form, stills and note, and boot nothing." };
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
         var outputOption = CliOptions.Output(description: "The directory the stills, sheets, logs and manifest are written to; a kept run directory under the temporary root when omitted.");
-        var worldOption = new Option<string>(name: "--world") { Description = $"The world to boot; {DefaultWorld} when omitted." };
+        var worldOption = new Option<string>(name: "--world") { Required = true, Description = "The world to boot: the one whose layout the scenarios (or the route) are written for." };
         var artifactOption = new Option<string>(name: "--world-artifact") { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
         var backendOption = WorldLaunch.BackendOption(description: "The graphics backend the World boots on: auto, directx or vulkan; the document's when omitted.");
         var cacheOption = new Option<string>(name: "--cache-dir") { Description = "The World's device-cache root, shared by both fresh Worlds; its per-user default when omitted. Use a writable lane directory in a sandbox." };
@@ -105,22 +103,22 @@ public static partial class MotionCommand {
         var cellWidthOption = CliOptions.Count(defaultValue: 480, description: "The width each frame of a contact sheet is scaled to, in pixels.", maximum: 16384, minimum: 1, name: "--cell-width");
         var timeoutOption = CliOptions.Count(defaultValue: 1500, description: "The most seconds the whole run may take, a build excepted (default 1500).", minimum: 1, name: "--timeout-seconds");
         var command = new Command(
-            description: "Judge how the Moth moves: run tick-pinned scenarios in the real debug World and write stills, contact sheets and a manifest.",
+            description: "Judge how the Moth moves: run tick-pinned scenarios in a real World and write stills, contact sheets and a manifest.",
             name: Verb
         ) { routeOption, againstOption, scenariosOption, scenarioOption, listOption, reproduceOption, outputOption, worldOption, artifactOption, backendOption, cacheOption, columnsOption, cellWidthOption, timeoutOption };
 
         command.Detail(detail: $"""
-            Boots the real Puck.World on {DefaultWorld} (windowed, always with no physical device, with its own
+            Boots the real Puck.World on --world (windowed, always with no physical device, with its own
             state directory), turns lockstep on before waiting for the bakes, selects the scenario file's layout
-            (the debug world's 'motion' layout: four cameras riding body 0), and runs each scenario from a reset body on
+            (a world's 'motion' layout: four cameras riding body 0), and runs each scenario from a reset body on
             exact ticks. The ticks come from the scenario file and one start tick, never from how long the World
             took to boot, so two Worlds pin every step and still to the same ticks. This is a GPU run: take the GPU
             lease first, and never run it beside another GPU job.
 
             A scenario is a start pose and form (suited or pilot), tick-pinned console lines (body.fly,
-            body.press, player.signal, a suit press) and the ticks to capture. {DefaultScenarios} holds the
-            default set (walk, run, turn, jump, suited and pilot, flight); add one by editing it. Its format
-            is documented in docs/reference/cli.md.
+            body.press, player.signal, a suit press) and the ticks to capture. Pass --scenarios <file> to select a
+            scenario file (required, since a scenario file is written for one world's layout); its format is
+            documented in docs/reference/cli.md.
 
             For each scenario the output directory holds <name>/raw (one PNG per camera per still), <name>/sheet.png
             (every camera, frames left to right, each cell labelled with its camera, tick offset and absolute tick),
@@ -151,7 +149,7 @@ public static partial class MotionCommand {
                     (parseResult.GetValue(option: scenariosOption) is not null) || ((parseResult.GetValue(option: scenarioOption)?.Length ?? 0) != 0)) {
                     return CliExit.Refuse(verb: Verb, what: "the route selection", why: "--route is separate from still scenarios, --list and --reproduce; it always checks two fresh replay legs.");
                 }
-                return RunRoute(route, parseResult.GetValue(option: outputOption), parseResult.GetValue(option: worldOption),
+                return RunRoute(route, parseResult.GetValue(option: outputOption), parseResult.GetRequiredValue(option: worldOption),
                     parseResult.GetValue(option: artifactOption), parseResult.GetValue(option: againstOption), parseResult.GetValue(option: backendOption),
                     parseResult.GetValue(option: cacheOption), parseResult.GetValue(option: timeoutOption), cancellationToken);
             }
@@ -169,7 +167,7 @@ public static partial class MotionCommand {
             scenariosPath: parseResult.GetValue(option: scenariosOption),
             timeoutSeconds: parseResult.GetValue(option: timeoutOption),
             worldArtifact: parseResult.GetValue(option: artifactOption),
-            worldPath: parseResult.GetValue(option: worldOption)
+            worldPath: parseResult.GetRequiredValue(option: worldOption)
             );
         }
     }

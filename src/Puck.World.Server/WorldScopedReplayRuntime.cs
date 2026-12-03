@@ -96,7 +96,7 @@ public sealed partial class WorldScopedReplayRuntime {
         if (keeps && ((m_start is null) || (start is not null))) {
             if (!ReferenceEquals(objA: start, objB: m_start)) {
                 m_start = start;
-                m_startImageHash = WorldAuthorityCheckpointCodec.HashScopedReplayStart(scope: Checkpoint());
+                m_startImageHash = WorldScopedReplayCheckpoint.StartDigest(scope: Checkpoint());
             }
             return;
         }
@@ -179,7 +179,7 @@ public sealed partial class WorldScopedReplayRuntime {
         m_startBodies = bodies;
         m_startHash = hash;
         CaptureRules();
-        m_startImageHash = WorldAuthorityCheckpointCodec.HashScopedReplayStart(scope: Checkpoint());
+        m_startImageHash = WorldScopedReplayCheckpoint.StartDigest(scope: Checkpoint());
     }
     private void Restore() {
         if (m_start is null) { throw new InvalidOperationException(message: "Capture the scope's fresh starting state first."); }
@@ -411,16 +411,16 @@ public sealed partial class WorldScopedReplayRuntime {
         hash.Add(value: m_commandHash.Value); hash.Add(value: m_intentHash.Value);
     }
     /// <summary>Captures the derived tape for a whole-session replay or checkpoint.</summary>
-    public WorldScopedReplayCheckpoint Checkpoint() => WorldAuthorityCheckpointCodec.CopyScopedReplay(scope: new(Name, m_start, m_startBodies, m_startHash,
+    public WorldScopedReplayCheckpoint Checkpoint() => WorldScopedReplayCheckpoint.Copy(scope: new(Name, m_start, m_startBodies, m_startHash,
         m_inputs.ToArray(), m_hashes.ToArray(), m_cursor, m_inputCursor, m_recording, m_active, m_diverged, m_commands.ToArray(), m_intents.ToArray(),
         m_startRuleLatch, m_startInteractionLatch, m_startGroups, m_words.SelectMany(entry => entry.Value.Select(word => (entry.Key, word))).ToArray()));
     /// <summary>Restores the tape beside an already restored arena and population.</summary>
     public void RestoreCheckpoint(WorldScopedReplayCheckpoint checkpoint) {
-        checkpoint = WorldAuthorityCheckpointCodec.CopyScopedReplay(scope: checkpoint);
+        checkpoint = WorldScopedReplayCheckpoint.Copy(scope: checkpoint);
         ValidateCheckpoint(checkpoint: checkpoint);
         m_start = checkpoint.Start; m_startBodies = checkpoint.Bodies.ToArray(); m_startHash = checkpoint.StartHash;
         m_startRuleLatch = checkpoint.RuleGateHeld.ToArray(); m_startInteractionLatch = checkpoint.InteractionGateHeld.ToArray(); m_startGroups = checkpoint.RuleGroups.ToArray();
-        m_startImageHash = ((checkpoint.Start is null) ? 0 : WorldAuthorityCheckpointCodec.HashScopedReplayStart(scope: checkpoint));
+        m_startImageHash = ((checkpoint.Start is null) ? 0 : WorldScopedReplayCheckpoint.StartDigest(scope: checkpoint));
         CloseDrawInput();
         m_wordHash = ProbeHash.Create(); m_words.Clear();
         foreach (var (tick, word) in checkpoint.Words) { RecordWord(tick, word); }

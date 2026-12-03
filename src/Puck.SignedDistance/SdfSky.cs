@@ -108,11 +108,8 @@ public sealed class SdfSky {
     public const int MaxInfinityViews = 8;
     /// <summary>The most field runs above a stack's lowest run: the runs the sky pass's upper images hold.</summary>
     public const int MaxUpperFieldRuns = 2;
-    /// <summary>The luminance, in nits, a sky colour of one shows at unless its layer authors one: a clear day's sky, about
-    /// a third of a white surface's under the pinned sun (<see cref="SdfLights.DefaultSunIlluminance"/>), so a pale
-    /// horizon stop shows about 7,000 nits and the sky lights the ground about a fifth as brightly as the sun does, as a
-    /// clear sky does.</summary>
-    public const float DefaultLuminance = 10000f;
+    /// <summary>The neutral luminance, in nits, a sky colour of one shows at unless its layer authors one: unit radiance (1 nit).</summary>
+    public const float DefaultLuminance = 1f;
     private readonly SdfSkyLayer[] m_layers = new SdfSkyLayer[MaxLayers];
     private readonly SdfSkyLayerClass[] m_classes = new SdfSkyLayerClass[MaxLayers];
     private readonly SdfSkyTier[] m_tiers = new SdfSkyTier[MaxLayers];
@@ -137,7 +134,7 @@ public sealed class SdfSky {
 
     /// <summary>Gets or sets the sky's quality tier: a layer below it writes no entry, and below
     /// <see cref="SdfSkyTier.High"/> each kind takes its reduced form.</summary>
-    public SdfSkyTier Quality { get; set; } = SdfSkyTier.High;
+    public SdfSkyTier Quality { get; set; } = SdfSkyTier.Low;
     /// <summary>Gets or sets the sky frame's up direction in world space, any nonzero length; the sky's elevation, the
     /// layers' masks and transforms are measured from it. The default is world +y.</summary>
     public Vector3 FrameUp { get; set; } = Vector3.UnitY;

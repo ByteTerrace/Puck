@@ -102,7 +102,7 @@ public sealed class SdfMeshBakeClosureLawTests {
         Assert.Contains(collection: closure.Members.Keys, filter: member => member.StartsWith(value: $"{program.Assembly.GetName().Name}!{program.FullName}..ctor`", comparisonType: StringComparison.Ordinal));
         Type[] appearances = [
             typeof(Puck.SignedDistance.SdfAppearance), typeof(Puck.SignedDistance.SdfMaterial), typeof(Puck.SignedDistance.SdfPaint),
-            typeof(Puck.SignedDistance.SdfToon), typeof(Puck.SignedDistance.SdfFlow), typeof(Puck.SignedDistance.SdfGlass),
+            typeof(Puck.SignedDistance.SdfShadeStyle), typeof(Puck.SignedDistance.SdfFlow), typeof(Puck.SignedDistance.SdfGlass),
             typeof(Puck.SignedDistance.SdfInset), typeof(Puck.SignedDistance.SdfWeathering), typeof(Puck.SignedDistance.SdfMaterialLayers),
             typeof(Puck.SignedDistance.SdfScreenSurface),
         ];

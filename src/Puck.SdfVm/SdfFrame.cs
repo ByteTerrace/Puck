@@ -119,12 +119,14 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// framing the screen it engaged carries its ease's weight; the default, 0, is the in-world look.</summary>
     public float ScreenFidelity { get; init; }
     /// <summary>Whether the view publishes the luminance it shades for a window: a window's view of the world beyond its
-    /// glass, or a sky layer's view of another world, whose consumer shows it in its own scene. Such a view applies the
-    /// window share of its exposure (<see cref="SdfPhotometry.WindowAdaptation"/>) and the consumer the rest of its own,
-    /// so the window shows the world beyond at an exposure between the two. The default, <see langword="false"/>,
-    /// exposes the view by the frame's <see cref="SdfFrame.Exposure"/> whole, and its display pass converts it for the
-    /// display.</summary>
+    /// glass, or a sky layer's view of another world, whose consumer shows it in its own scene. Such a view applies its
+    /// <see cref="WindowAdaptation"/> share of its exposure and the consumer the rest of its own. The default,
+    /// <see langword="false"/>, exposes the view by the frame's <see cref="SdfFrame.Exposure"/> whole, and its display
+    /// pass converts it for the display.</summary>
     public bool Unexposed { get; init; }
+    /// <summary>The share, in [0, 1], of its own exposure an <see cref="Unexposed"/> window view applies before
+    /// publishing its image. Zero (the neutral default) publishes physical unadapted radiance.</summary>
+    public float WindowAdaptation { get; init; }
     /// <summary>Whether another residency renders the view: a seat presented in another world keeps its view's place
     /// among its own world's views while that world's scene renders it, its camera in that world's coordinates. The
     /// frame's own residency draws nothing for such a view: its irradiance window, which follows the first view, holds
@@ -654,10 +656,10 @@ public sealed record SdfFrame(
         get => m_settings.Tone;
         init => m_settings = (m_settings with { Tone = value });
     }
-    /// <inheritdoc cref="SdfFrameSettings.Toon"/>
-    public SdfToon Toon {
-        get => m_settings.Toon;
-        init => m_settings = (m_settings with { Toon = value });
+    /// <inheritdoc cref="SdfFrameSettings.Styled"/>
+    public SdfShadeStyle Styled {
+        get => m_settings.Styled;
+        init => m_settings = (m_settings with { Styled = value });
     }
     /// <inheritdoc cref="SdfFrameSettings.ShadePrograms"/>
     public bool ShadePrograms {
@@ -804,9 +806,14 @@ public sealed record SdfFrame(
         get => m_settings.IndirectApply;
         init => m_settings = (m_settings with { IndirectApply = value });
     }
+    /// <inheritdoc cref="SdfFrameSettings.Parking"/>
+    public SdfResidencyParking? Parking {
+        get => m_settings.Parking;
+        init => m_settings = (m_settings with { Parking = value });
+    }
 
-    /// <summary>The default far distance, 40 world units, which an unauthored <c>render.farDistance</c> resolves to.</summary>
-    public const float DefaultFarDistance = 40f;
+    /// <summary>The default far distance, 8192 world units (the largest representable precision range), which an unauthored <c>render.farDistance</c> resolves to.</summary>
+    public const float DefaultFarDistance = 8192f;
 
     /// <summary>
     /// Owns one frame and is the one door that changes it after construction: a producer that captures every frame keeps a

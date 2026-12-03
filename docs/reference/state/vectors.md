@@ -68,6 +68,41 @@ names don't take part. A document spells a space flat, with `model`,
 `StateSpace.ExtendJson`. The lock files each embedded text under
 `EmbeddingText.Hash`: the content pin of the text's UTF-8 bytes.
 
+## Bake groups from a fixed dataset
+
+Use `puck embed cluster` when you have a fixed set of numeric exemplars and
+want to group them by Euclidean distance. The input is a JSON object mapping
+your sample keys to equal-length numeric arrays. Give it the number of groups;
+the batch schedule is automatic unless you override it.
+
+```sh
+puck embed cluster route-observations.json --clusters 4 --seed 42
+puck embed cluster route-observations.json --clusters 4 --seed 42 --puck-table routeGroups
+puck embed cluster dialogue.puck --space lore --clusters 8
+```
+
+The default output gives the unnormalized centroids, resolved settings, and
+sample-to-group assignments. `--puck-table` instead prints a keyed `Int` table
+declaration to put inside `state.world`. A `.puck` path uses its existing lock:
+the observations are the locked byte vectors, the keys are their text digests,
+and no model is called. Check the groups against observations the bake did
+not train on, then commit the table; the player never runs the trainer. A group's
+number is local to that bake, not a persistent name for its meaning. For fixed
+semantic IDs, review the groups and give them your own labels.
+
+LastEpochMean is the default for fitting the training corpus. SlowAverage
+tracks a second, slower set of centroids that you can compare on held-out data;
+TrainingAverage exposes the optimizer's final centroids unchanged. None of these
+changes what `nearest`, `mean`, `mix`, or `remember` already mean in a world.
+In particular you must not normalize the centroids and expect cosine
+`nearest` to reproduce Euclidean assignments.
+
+For an NPC that adapts to play, the group can be one part of its context key.
+Keep route eligibility and per-route outcome estimates in state. Update an
+estimate on a completed trip, once per attempt ID, and choose among routes
+that are currently legal. Repeated trips still carry evidence, even if
+`remember` would reject a duplicate vector.
+
 ## How vectors are stored
 
 A vector is a `StateVector`: an immutable array of signed 8-bit components,

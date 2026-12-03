@@ -23,8 +23,8 @@ studio. This page keeps its invariant and how it scales to the whole world.
 
 ## The design
 
-A route segment is a `.puck` `test` block, authored in
-[`worlds/debug/walkthrough-tests.puck`](../../worlds/debug/walkthrough-tests.puck).
+A route segment is a `.puck` `test` block, authored as prior art in
+[`experimental/debug-world/walkthrough-tests.puck`](../../experimental/debug-world/walkthrough-tests.puck).
 Its `when` lines are the controller program: seat 1's `player.signal` stick
 samples and button presses on exact ticks, entering through the seat's own
 bindings as a pad's samples do (so the standard's pages, chords and the

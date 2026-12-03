@@ -13,20 +13,19 @@ namespace Puck.World;
 /// active.</summary>
 [JsonConverter(typeof(StrictEnumConverter<SeatActivationPolicy>))]
 public enum SeatActivationPolicy : byte {
-    /// <summary>The seat's body is minted at boot, mirroring a session join for it immediately — the only policy
-    /// seat 0 (player 1) may declare, since a session always needs a first player.</summary>
+    /// <summary>The seat's body is minted at boot, mirroring a session join for it immediately.</summary>
     Eager,
 
-    /// <summary>The seat stays empty at boot; its body is minted the first time something claims it.</summary>
+    /// <summary>The seat stays empty at boot; its body is minted the first time something claims it. Every seat a world
+    /// does not author is on demand.</summary>
     OnDemand,
 }
 /// <summary>The built-in session census. Local players occupy the split-screen seats; a remote human takes the body
 /// and arrives where <see cref="Arrivals"/> says, while <see cref="Distribution"/> places only the bodies the world itself
 /// simulates. Every field except
 /// <see cref="NetworkPlayers"/> and <see cref="ReconnectGraceSeconds"/> is optional; the resolved (non-"Raw")
-/// property of each field's own name states its ABSENT semantics. Seat 0 (player 1) must be
-/// <see cref="SeatActivationPolicy.Eager"/> when any local seat is declared — the session always needs a first
-/// player. <see cref="NetworkPlayers"/> is the admission cap on remote humans (the owner's ruling): it counts the
+/// property of each field's own name states its ABSENT semantics. Every local seat, the first included, may start
+/// on demand (an attract mode, a title screen that waits for a press). <see cref="NetworkPlayers"/> is the admission cap on remote humans (the owner's ruling): it counts the
 /// remote humans an instance admits and never a census bot, inhabitant or companion, which cost a body slot and
 /// nothing against the cap. <see cref="ReconnectGraceSeconds"/>: how long a disconnected body stays parked — retained in the
 /// sim/collider set at its last pose, still counted <c>IsHumanOccupied</c> — before the deferred teardown (body
@@ -140,10 +139,13 @@ public readonly record struct WorldBodiesDefaults(
     /// inert index sequence (no variation).</summary>
     [JsonIgnore]
     public WorldPopulationVariation PeerVariation => (PeerVariationRaw ?? WorldPopulationVariation.Default);
-    /// <summary>Gets the per-seat boot-activation policy, one entry per <see cref="LocalSeats"/> — ABSENT resolves
-    /// to seat 0 Eager (a session always needs a first player) and every remaining seat OnDemand.</summary>
+    /// <summary>Gets the per-seat boot-activation policy, one entry per <see cref="LocalSeats"/>: the authored entries
+    /// for the leading seats in order, and <see cref="SeatActivationPolicy.OnDemand"/> for every seat past them. ABSENT
+    /// resolves to every seat OnDemand, so a world boots with no seat filled until something claims one. Entries past
+    /// the last declared seat name no seat: a module that boots its first seat (the standard player module) composes
+    /// into a world of any seat count, a seatless one included.</summary>
     [JsonIgnore]
-    public IReadOnlyList<SeatActivationPolicy> SeatActivation => (SeatActivationRaw ?? DeriveSeatActivation(localSeats: LocalSeats));
+    public IReadOnlyList<SeatActivationPolicy> SeatActivation => ResolveSeatActivation(authored: SeatActivationRaw, localSeats: LocalSeats);
     /// <summary>Gets the authored spawn assignments, repeating the last name for remaining local seats.</summary>
     [JsonIgnore]
     public IReadOnlyList<string> SeatSpawns => ((SeatSpawnsRaw is { Count: > 0 } authored)
@@ -154,17 +156,22 @@ public readonly record struct WorldBodiesDefaults(
     [JsonIgnore]
     public WorldPopulationVariation SeatVariation => (SeatVariationRaw ?? WorldPopulationVariation.Default);
 
-    private static IReadOnlyList<SeatActivationPolicy> DeriveSeatActivation(int localSeats) {
+    private static IReadOnlyList<SeatActivationPolicy> ResolveSeatActivation(IReadOnlyList<SeatActivationPolicy>? authored, int localSeats) {
         if (localSeats <= 0) {
             return [];
         }
 
+        if (authored?.Count == localSeats) {
+            return authored;
+        }
+
         var activation = new SeatActivationPolicy[localSeats];
 
-        activation[0] = SeatActivationPolicy.Eager;
-
-        for (var index = 1; (index < localSeats); index++) {
-            activation[index] = SeatActivationPolicy.OnDemand;
+        for (var index = 0; (index < localSeats); index++) {
+            activation[index] = (((authored is not null) && (index < authored.Count))
+                ? authored[index]
+                : SeatActivationPolicy.OnDemand
+            );
         }
 
         return activation;
@@ -201,15 +208,21 @@ public readonly record struct WorldInputHoldSettings(
     bool EqualizeByDefault,
     IReadOnlyList<WorldInputHoldParticipant> Participants
 ) {
-    /// <summary>The longest hold, in seconds, any participant's input is delayed by. A hold equalizes the input latency
-    /// of participants on slower links; past a second the delay itself makes play unresponsive, and no link the hold
-    /// equalizes is slower, so a ceiling above it is refused where it is authored.</summary>
-    public const int MaxCeilingSeconds = 1;
+    /// <summary>The fewest expired history entries a held participant drops at once: its history compacts only when at
+    /// least this many, and at least half of it, have expired.</summary>
+    public const int HistoryCompactionFloor = 256;
 
-    /// <summary>The longest hold, in simulation ticks, at the fastest simulation rate a world can author (one step per
-    /// engine tick, <see cref="Puck.Maths.FixedTickConversion.TicksPerSecond"/>): the bound on <see cref="CeilingTicks"/>
-    /// at any rate.</summary>
-    public const int MaxCeilingTicks = (MaxCeilingSeconds * ((int)Puck.Maths.FixedTickConversion.TicksPerSecond));
+    /// <summary>The longest ceiling, in simulation ticks, whose participant history (<see cref="HistoryBound"/>) an
+    /// <see cref="int"/>-counted list can hold. How long a hold may be is the author's choice; this is only the
+    /// representable limit, refused where the hold is authored.</summary>
+    public const int MaxCeilingTicks = (((int.MaxValue - HistoryCompactionFloor) / 2) - 1);
+
+    /// <summary>Returns the most entries a participant's history holds under a ceiling: after every step either fewer
+    /// than <see cref="HistoryCompactionFloor"/> entries have expired ahead of the live window, or fewer than half the
+    /// history has, and the live window is at most one more than the ceiling.</summary>
+    /// <param name="ceilingTicks">The ceiling, at most <see cref="MaxCeilingTicks"/>.</param>
+    /// <returns>The entry count.</returns>
+    public static int HistoryBound(int ceilingTicks) => ((2 * (ceilingTicks + 1)) + HistoryCompactionFloor);
 
     /// <summary>Decompiles this compiled (ticks) settings row back to its authored (seconds) shape, at
     /// <paramref name="ratePerSecond"/> — the inverse of <see cref="WorldInputHoldAuthoring.Compile"/>. Exact whenever

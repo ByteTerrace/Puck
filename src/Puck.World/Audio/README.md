@@ -125,18 +125,16 @@ literal, binding or template, speaks on arrival/change and stops on hiding.
 `WorldAudioDirector.Speech.cs` binds each utterance's `TextSpeechSource` into
 the existing mixer, listener-placed, with four reserved slots. That source
 drives the existing `VoiceSynth` at exact audio-frame character boundaries,
-with vowel formants, consonant noise onsets and punctuation rests.
+using each voice's authored character groups for formants, noise onsets and pauses.
 
 `WorldSpeechRenderer` writes the same source to WAV without a device;
 `audio.render <panelId> <elementId> <output.wav>` exposes it on headless and
 presented Worlds. [The audio reference](../../../docs/reference/audio.md#text-speech)
-owns the document shape, units and recipe. The debug guide and map sign are
-the live authored examples in `worlds/debug/guide.puck`. The guide uses synthesis;
-the sign names an authored sample set. `WorldTextSpeechFactory` resolves either
-source for live playback and exports. `WorldVoiceSampleLoader` reads the set
-and its six document-relative WAV assets, decoded by `Puck.Assets.PcmWave`.
-`TextSpeechSource` selects the same vowel/consonant classes and resamples with
-integer pitch/rate interpolation inside the existing character intervals.
+owns the document shape, units and recipe. `WorldTextSpeechFactory` resolves
+synthesis or a sample set for live playback and exports. `WorldVoiceSampleLoader`
+reads the set's WAV assets through `Puck.Assets.PcmWave`. The source looks up
+each Unicode scalar in the authored groups and resamples selected clips with
+integer pitch/rate interpolation.
 
 ## Verifying
 

@@ -618,26 +618,14 @@ public static partial class RuleCompiler {
         }
 
         var bound = name[RuleFacts.LocalPrefix.Length..];
-        var scope = (context.RuleLocals ?? []);
+        if (context.LocalOrdinals.TryGetValue(bound, out var ordinal)) {
+            _ = context.LocalReads?.Add(item: ordinal);
+            var local = context.RuleLocals![ordinal];
 
-        for (var ordinal = 0; (ordinal < scope.Count); ordinal++) {
-            if (string.Equals(
-                a: scope[ordinal].Name,
-                b: bound,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                _ = context.LocalReads?.Add(item: ordinal);
-
-                return new ResolvedOperand(
-                    describe: name,
-                    operand: new LocalOperand(
-                        name: bound,
-                        ordinal: ordinal,
-                        source: scope[ordinal],
-                        valueKind: scope[ordinal].Kind
-                    )
-                );
-            }
+            return new ResolvedOperand(
+                describe: name,
+                operand: new LocalOperand(name: bound, ordinal: ordinal, source: local, valueKind: local.Kind)
+            );
         }
 
         throw new RuleException(

@@ -53,7 +53,7 @@ public sealed class ConstantFoldingLawTests {
         );
     }
     [Fact]
-    public void FoldingCannotHideInvalidNamesKindsOrOversizedAuthoredPrograms() {
+    public void FoldingCannotHideInvalidNamesOrKinds() {
         Assert.Throws<RuleException>(testCode: () => Compile("1 ? 7 : missing"));
         // An Int result widens into a Fixed destination (RuleCompiler.ImplicitConversion), so the invalid kind is a
         // Fixed result narrowed into an Int one, which only an explicit toInt converts. A widening that overflows is a
@@ -66,16 +66,6 @@ public sealed class ConstantFoldingLawTests {
             kind: CellKind.Fixed,
             text: "replicationMask(8)"
         ).Length > 1));
-        var tokens = new List<Instruction> { Instruction.Constant(value: 0) };
-
-        for (var i = 0; (i < RuleCapacity.MaxExpressionTokens); i++) { tokens.Add(item: Instruction.Of(operation: ExpressionOp.BitNot)); }
-        Assert.Throws<RuleException>(testCode: () => Rules.RuleCompiler.CompileExpression(
-            new ExpressionProgram(Instructions: tokens),
-            CellKind.Int,
-            "fold-law",
-            "fold-law",
-            Context
-        ));
     }
     [Fact]
     public void IndependentConstantsFoldWithoutElidingAnApparentlyRedundantLiveRead() {

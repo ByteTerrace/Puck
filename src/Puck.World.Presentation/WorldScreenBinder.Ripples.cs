@@ -18,7 +18,7 @@ public sealed partial class WorldScreenBinder {
 
         if (
             (row is null) ||
-            (ShownOf(screen: screen) is not WorldScreenSource.Session { Ripple: true })
+            (ShownOf(screen: screen) is not WorldScreenSource.Session { Ripple: { } config })
         ) {
             ripple = default;
 
@@ -29,22 +29,25 @@ public sealed partial class WorldScreenBinder {
         // A source that names no active list offers no bodies to touch the glass.
         m_rippleBodies.Clear();
         var capacity = 0;
+        var stampSource = (m_anchors as IWorldStampSource);
 
-        if (m_anchors is IWorldStampSource source) {
-            source.CopyActiveBodies(bodies: m_rippleBodies);
-            capacity = source.EntityCapacity;
+        if (stampSource is not null) {
+            stampSource.CopyActiveBodies(bodies: m_rippleBodies);
+            capacity = stampSource.EntityCapacity;
         }
 
         ripple = m_ripples.Advance(
             active: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_rippleBodies),
             bodies: m_anchors,
             capacity: capacity,
+            config: config,
             halfHeight: row.HalfHeight,
             halfWidth: row.HalfWidth,
             origin: row.Origin,
             right: row.Right,
             screen: screen,
             seconds: m_rippleClock.Elapsed.TotalSeconds,
+            stamps: stampSource,
             up: row.Up
         );
 

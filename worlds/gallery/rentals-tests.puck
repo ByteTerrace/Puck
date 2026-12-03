@@ -1,0 +1,189 @@
+// Level 1's rentals in the whole gallery (building/rentals.puck): `puck test worlds/gallery/rentals-tests.puck
+// --reproduce --jobs 1`. Seat 1's body (body 0) rents the first brick of the south-east stall, which puts it on loan to
+// body 0 and starts its handheld (`rental-handheld-se-hgb-01`, screen 40, through the machine's `runsWhen`), then
+// returns it at the stall's tray, which clears the loan and stops the brick where it stood. The brick's divider register
+// (DIV, 0xFF04) counts while it runs and holds still while it does not, read through the device's own screen.
+//
+// Then it rents the rack's first cartridge (library title 1, the shipped `colour-bars` deck program), engages the south
+// gallery's bay-2 television set (station `television-south-2`, screen 20, whose deck boots `moving-sprite`) from its
+// console, which inserts the cartridge, so the deck runs the colour bars; engages it again from the console with empty
+// hands, which takes the cartridge out and the deck runs its own program again; and returns the cartridge at the rack's
+// tray. The two programs share no zero-page cell: the colour bars write their mask (0x12, 18) as 0x0A with no button
+// held, and the moving sprite moves its ball's x (0x20, 32) every frame and never writes 0x12 (DeckTestCartridges).
+// The body takes the toybox's pass first (wonder.puck's `wonderpass`), so it stays full size on level 1 and the
+// station's screen is in its reach.
+//
+// Every stand is the middle of a reach the rentals and the toybox author (building/rentals.puck), so the test follows
+// the plan however it is laid out.
+
+schema: "puck.world.definition.v1"
+basis: "gallery"
+documentId: "gallery"
+
+import "building/layout"
+import "building/rentals"
+
+let rentalTestDevice = rentalDevices[0]
+let rentalTestStation = toyboxStations[0]
+
+// Every machine stays stopped but the first brick's handheld, which runs whenever its `runsWhen` holds, and the
+// station's deck.
+machines: map(
+  concat(toyboxMachines, rentalHandhelds),
+  name => { name: name, running: ((name == rentalHandheld(rentalTestDevice)) or (name == rentalTestStation.machine)) }
+)
+
+function rentalTestStand(box) = galleryWorld(((box.x0 + box.x1) / 2), (galleryFloor[toyboxLevel] + 0.05), ((box.z0 + box.z1) / 2))
+function rentalTestPose(box) = $"{rentalTestStand(box)[0]} {rentalTestStand(box)[1]} {rentalTestStand(box)[2]} 0 0 0 0"
+let rentalTestDevicePose = rentalTestPose(rentalDeviceReach(rentalTestDevice))
+let rentalTestTrayPose = rentalTestPose(rentalReturnReach(rentalStalls[rentalTestDevice.stall]))
+let rentalTestRackPose = rentalTestPose(rentalRackReach((rentalRackX(0) - 0.07), (rentalRackX(0) + 0.07)))
+let rentalTestRackTrayPose = rentalTestPose(
+  rentalRackReach((rentalRackAt[0] + rentalRackHalfWidth - 0.2), (rentalRackAt[0] + rentalRackHalfWidth))
+)
+let rentalTestConsolePose = rentalTestPose(toyboxConsoleReach(rentalTestStation))
+let rentalTestScreen = rentalScreenOf(rentalTestDevice)
+
+state {
+  world {
+    table rentalProbe {
+      running0 = 0
+      running1 = 0
+      stopped0 = 0
+      stopped1 = 0
+      loan = -1
+      shown = -1
+      returned = 0
+    }
+    table cartridgeProbe {
+      maskBefore = -1
+      rented = -1
+      title = -1
+      mask = -1
+      inserted = 0
+      titleOut = -1
+      maskOut = -1
+      heldOut = -1
+      ballA = 0
+      ballB = 0
+      returned = 0
+    }
+  }
+}
+
+rule "probe-running-0" {
+  when $tick == 50
+  mode: Edge
+  rentalProbe.running0 = machine(rentalTestScreen, 65284)
+  rentalProbe.loan = rentalLoan["1"]
+  rentalProbe.shown = rentalShown["1"]
+}
+rule "probe-running-1" {
+  when $tick == 60
+  mode: Edge
+  rentalProbe.running1 = machine(rentalTestScreen, 65284)
+}
+rule "probe-stopped-0" {
+  when $tick == 100
+  mode: Edge
+  rentalProbe.stopped0 = machine(rentalTestScreen, 65284)
+  rentalProbe.returned = rentalLoan["1"]
+}
+rule "probe-stopped-1" {
+  when $tick == 110
+  mode: Edge
+  rentalProbe.stopped1 = machine(rentalTestScreen, 65284)
+}
+
+rule "probe-cartridge-rented" {
+  when $tick == 165
+  mode: Edge
+  cartridgeProbe.maskBefore = machine(toyboxScreen, 18)
+  cartridgeProbe.rented = rentalCartridgeLoan["1"]
+}
+rule "probe-cartridge-inserted" {
+  when $tick == 205
+  mode: Edge
+  cartridgeProbe.title = toyboxTitle[rentalTestStation.id]
+  cartridgeProbe.mask = machine(toyboxScreen, 18)
+  cartridgeProbe.inserted = rentalCartridgeLoan["1"]
+}
+rule "probe-cartridge-ejected" {
+  when $tick == 245
+  mode: Edge
+  cartridgeProbe.titleOut = toyboxTitle[rentalTestStation.id]
+  cartridgeProbe.maskOut = machine(toyboxScreen, 18)
+  cartridgeProbe.heldOut = rentalCartridgeLoan["1"]
+  cartridgeProbe.ballA = machine(toyboxScreen, 32)
+}
+rule "probe-cartridge-ball" {
+  when $tick == 250
+  mode: Edge
+  cartridgeProbe.ballB = machine(toyboxScreen, 32)
+}
+rule "probe-cartridge-returned" {
+  when $tick == 285
+  mode: Edge
+  cartridgeProbe.returned = rentalCartridgeLoan["1"]
+}
+
+test "a rented brick runs while held and stops back in its cubby, and a rented cartridge runs in a deck" {
+  when {
+    for pose in [rentalTestDevicePose] {
+      seat1: body.pose {pose}
+    }
+    ticks 30
+    seat1: body.press interact 1 0.2 0
+    ticks 40
+    for pose in [rentalTestTrayPose] {
+      seat1: body.pose {pose}
+    }
+    ticks 10
+    seat1: body.press interact 1 0.2 0
+    ticks 30
+    seat1: world.state.cell.set wonderpass 0 2
+    ticks 2
+    for pose in [rentalTestRackPose] {
+      seat1: body.pose {pose}
+    }
+    ticks 28
+    seat1: body.press interact 1 0.2 0
+    ticks 20
+    for pose in [rentalTestConsolePose] {
+      seat1: body.pose {pose}
+    }
+    ticks 10
+    seat1: body.engage {toyboxScreen}
+    ticks 40
+    seat1: body.disengage
+    ticks 5
+    seat1: body.engage {toyboxScreen}
+    ticks 40
+    seat1: body.disengage
+    ticks 5
+    for pose in [rentalTestRackTrayPose] {
+      seat1: body.pose {pose}
+    }
+    ticks 10
+    seat1: body.press interact 1 0.2 0
+    ticks 20
+  }
+  expect {
+    rentalProbe.loan == 0
+    rentalProbe.shown == 1
+    rentalProbe.running0 != rentalProbe.running1
+    rentalProbe.stopped0 == rentalProbe.stopped1
+    rentalProbe.returned == -1
+    rentalShown["1"] == 0
+    cartridgeProbe.maskBefore == 0
+    cartridgeProbe.rented == 0
+    cartridgeProbe.title == 1
+    cartridgeProbe.mask == 10
+    cartridgeProbe.inserted == -2
+    cartridgeProbe.titleOut == 0
+    cartridgeProbe.maskOut == 0
+    cartridgeProbe.heldOut == 0
+    cartridgeProbe.ballA != cartridgeProbe.ballB
+    cartridgeProbe.returned == -1
+  }
+}

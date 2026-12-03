@@ -274,6 +274,7 @@ public static partial class BodyActionSpecFactory {
         }
 
         var gate = CompileGate(
+            owner: $"action '{actionName}'",
             channels: channels,
             predicate: trigger.Gate,
             recencyFacts: recencyFacts,
@@ -376,6 +377,7 @@ public static partial class BodyActionSpecFactory {
         // recency clock table per lane binding, never a third parallel table for the fact channel.
         var onFact = (spec.OnFact ?? []).Select(selector: rule => {
             var factGate = CompileGate(
+                owner: $"action '{actionName}' fact trigger",
                 channels: channels,
                 predicate: rule.Gate,
                 recencyFacts: recencyFacts,

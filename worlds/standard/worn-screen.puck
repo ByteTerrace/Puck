@@ -24,6 +24,7 @@
 // upper arm's and forearm's swings, and lists `wornScreenDrivers` among its drivers. Its chase camera takes
 // `focus: wornScreenFocus()`.
 import "camera"
+import "displays"
 import "mirror"
 import "rig"
 import "menu"
@@ -108,6 +109,7 @@ function wornScreenFeed(index, source, look, side = "left") = {
   halfDepth: wornScreenShape.screen.depth
   round: 0
   source: source
+  luminance: displayLuminance
   route { engageable: false, engageRadius: 0 }
   carry { look: look, shape: $"wornScreenGlass-{side}", face: Back }
 }

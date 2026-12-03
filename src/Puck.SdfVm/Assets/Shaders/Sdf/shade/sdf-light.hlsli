@@ -14,7 +14,7 @@
 #include "../frame/sdf-work.hlsli"
 #include "sdf-mesh-irradiance.hlsli"
 #include "sdf-mesh-light-masks.hlsli"
-#include "sdf-toon.hlsli"
+#include "sdf-style.hlsli"
 
 // The share of the probes about a surface that see a traced light (sdfMeshLightVisibility). The views pass reads it
 // from its pixel's probe slot (sdfViewsLightVisibility, sdf-views-probes.hlsli), which the probe lookup resolved from the
@@ -32,16 +32,16 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex);
 // The local adaptation's gain on a lit surface (SdfExposure.Local): the surface's exposure moves that share of the way
 // from the view's toward the one its own illumination would meter, `incoming` (the luminance a white surface lit by the
 // light arriving here would show) against the luminance the view's image meter reads (meterLuminance,
-// SdfViewExposures.MeteredOf) taken as a scene of SDF_LOCAL_REFLECTANCE albedo,
-// within SDF_LOCAL_ADAPTATION_RANGE stops; one where adaptation is off or nothing arrives.
+// SdfViewExposures.MeteredOf) taken as a scene of passGroup.localReflectance albedo,
+// within passGroup.localAdaptationRange stops; one where adaptation is off or nothing arrives.
 float sdfLocalAdaptationGain(float incoming) {
     if ((passGroup.localAdaptation <= 0.0) || (passGroup.meterLuminance <= 0.0) || (incoming <= 0.0)) {
         return 1.0;
     }
 
-    float reference = (passGroup.meterLuminance / SDF_LOCAL_REFLECTANCE);
+    float reference = (passGroup.meterLuminance / max(passGroup.localReflectance, 1.0e-4));
 
-    return exp2(clamp(log2(reference / incoming), -SDF_LOCAL_ADAPTATION_RANGE, SDF_LOCAL_ADAPTATION_RANGE) * saturate(passGroup.localAdaptation));
+    return exp2(clamp(log2(reference / incoming), -passGroup.localAdaptationRange, passGroup.localAdaptationRange) * saturate(passGroup.localAdaptation));
 }
 
 

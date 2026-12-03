@@ -109,6 +109,25 @@ public sealed class BindingChannelScaleLawTests {
         }
     }
 
+    [Theory]
+    [InlineData(null, -0.75f)]
+    [InlineData(-0.5f, 0.375f)]
+    public void StickComponentFeedsBothCommandsAndScaledChannels(float? scale, float expected) {
+        const string Command = "test.axis";
+        var router = new InputRouter(
+            registry: new CommandRegistry(modules: [new ChannelModule(Command)]),
+            bindings: new FixedBindings(new CommandBinding(Command, ChannelScale: scale, Component: AxisComponent.X)),
+            principalResolver: new ConsolePrincipal()
+        );
+        router.Capture(InputSignal.Axis(
+            source: "gamepad.leftStick",
+            value: new System.Numerics.Vector2(-0.75f, 0.25f),
+            deviceId: InputDeviceId.FromConnectionKey("pad-1")
+        ));
+        var snapshot = router.SnapshotForTick(tick: 1UL, windowEndTick: ulong.MaxValue);
+        Assert.Equal(expected, Assert.Single(Assert.Single(snapshot.Lanes).Entries).Value.AsAxis1D);
+    }
+
     private sealed class FixedBindings(CommandBinding binding) : IInputBindings {
         private readonly CommandBinding[] m_bindings = [binding];
 

@@ -129,12 +129,13 @@ public static class QualifyCommand {
             repositoryRoot: repositoryRoot
         );
     }
-    // Every cell's script, read from what the package's worlds author, so a world that lost the layout or pipeline row a
-    // workload churns is refused before anything boots.
+    // Every cell's script and bound, read from what the package's worlds author, so a world that lost the layout or
+    // pipeline row a workload churns, or the device profile a threshold names, is refused before anything boots.
     private static bool TryPlan(ReleaseProfile profile, string package, [NotNullWhen(returnValue: true)] out IReadOnlyList<PlannedCell>? planned, out string reason) {
         planned = null;
 
         var rows = new Dictionary<string, QualificationPipelineRows?>(comparer: StringComparer.Ordinal);
+        var devices = new Dictionary<string, IReadOnlyList<Puck.World.WorldDeviceProfile>>(comparer: StringComparer.Ordinal);
 
         foreach (var workload in profile.Workloads) {
             var world = Path.Combine(
@@ -147,28 +148,63 @@ public static class QualifyCommand {
 
                 return false;
             }
-            if (workload.Pipeline is not { } pipeline) {
-                rows[workload.Name] = null;
 
+            var names = profile.Thresholds.Any(predicate: threshold => ((threshold.Device is not null) && string.Equals(a: threshold.Workload, b: workload.Name, comparisonType: StringComparison.Ordinal)));
+
+            rows[workload.Name] = null;
+            if ((workload.Pipeline is null) && !names) {
                 continue;
             }
-            if (!QualificationPlan.TryReadRows(
-                pipeline: pipeline,
-                reason: out var rowsReason,
-                rows: out var read,
-                worldText: File.ReadAllText(path: world)
+
+            if (workload.Pipeline is { } pipeline) {
+                if (!QualificationPlan.TryReadRows(
+                    pipeline: pipeline,
+                    reason: out var rowsReason,
+                    rows: out var read,
+                    worldText: File.ReadAllText(path: world)
+                )) {
+                    reason = $"workload '{workload.Name}': {workload.World}: {rowsReason}";
+
+                    return false;
+                }
+
+                rows[workload.Name] = read;
+            }
+            if (names) {
+                if (!QualificationBars.TryReadDevices(
+                    devices: out var authored,
+                    reason: out var devicesReason,
+                    worldPath: world
+                )) {
+                    reason = $"workload '{workload.Name}': {workload.World}: {devicesReason}";
+
+                    return false;
+                }
+
+                devices[workload.Name] = authored;
+            }
+        }
+
+        var thresholds = new List<QualificationThreshold>();
+
+        foreach (var threshold in profile.Thresholds) {
+            if (!QualificationBars.TryResolve(
+                devices: (devices.TryGetValue(key: threshold.Workload, value: out var authored) ? authored : []),
+                reason: out var barReason,
+                resolved: out var resolved,
+                threshold: threshold
             )) {
-                reason = $"workload '{workload.Name}': {workload.World}: {rowsReason}";
+                reason = $"thresholds {threshold.Workload}/{threshold.Width}x{threshold.Height}/{threshold.Backend}: {barReason}";
 
                 return false;
             }
 
-            rows[workload.Name] = read;
+            thresholds.Add(item: resolved);
         }
 
         var cells = new List<PlannedCell>();
 
-        foreach (var cell in QualificationPlan.Cells(profile: profile)) {
+        foreach (var cell in QualificationPlan.Cells(profile: (profile with { Thresholds = thresholds }))) {
             if (!QualificationPlan.TryWrite(
                 cell: cell,
                 reason: out var scriptReason,
@@ -201,7 +237,7 @@ public static class QualifyCommand {
         foreach (var (cell, script) in planned.Select(selector: static plan => (plan.Cell, plan.Script))) {
             var expectation = script.Expectation;
 
-            Console.Out.WriteLine(value: $"{Verb}: cell {cell.Id}: threshold {Threshold(threshold: cell.Threshold)}; {expectation.CountersReadings} counters reading(s), {expectation.SoakWindows.Count} soak window(s), {expectation.Inspections} inspection(s), {expectation.Releases} release(s), {expectation.ArmedWaits} wait(s); overlay {QualificationPlan.OverlayFileName(cell: cell)}.");
+            Console.Out.WriteLine(value: $"{Verb}: cell {cell.Id}: threshold {Threshold(threshold: cell.Threshold)}; {DeviceLocalBound(threshold: cell.Threshold)}; {expectation.CountersReadings} counters reading(s), {expectation.SoakWindows.Count} soak window(s), {expectation.Inspections} inspection(s), {expectation.Releases} release(s), {expectation.ArmedWaits} wait(s); overlay {QualificationPlan.OverlayFileName(cell: cell)}.");
 
             foreach (var line in script.Text.Split(
                 options: StringSplitOptions.RemoveEmptyEntries,
@@ -450,6 +486,10 @@ public static class QualifyCommand {
         QualificationOutcome.Fail => "FAIL",
         _ => "BLOCKED",
     };
+    private static string DeviceLocalBound(QualificationThreshold threshold) => ((threshold.PeakDeviceLocalBytes is { } bytes)
+        ? $"peak device-local bytes at most {bytes}{((threshold.Device is { } device) ? $" ({device}'s memory bar)" : string.Empty)}"
+        : "no device-local bound"
+    );
     private static string Threshold(QualificationThreshold threshold) => ((threshold.PeakOwnedPipelineBytes is { } bytes)
         ? $"{bytes} peak owned pipeline bytes"
         : "no pipeline threshold (the workload churns no pipeline)"

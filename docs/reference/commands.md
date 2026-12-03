@@ -206,8 +206,12 @@ tick's own due signals, so anything synthesized during a fold is visible only to
 the next call. A catch-up of N steps therefore cannot stretch the gap between an
 input's active and inactive edge.
 
-The host-owned always-active plane (`IAlwaysActiveInputBindings`) answers a
-source the seat's active page leaves unbound, so a page that binds one of its
+An X or Y component source such as `gamepad.leftStick.x` supplies a single
+axis to an `Axis1D` command or a numeric input channel.
+
+The always-active plane (`IAlwaysActiveInputBindings`) can open the host
+console on the source named by `seatDefaults.consoleToggle`. It answers only
+when the seat's active page leaves that source unbound, so a page that binds one of its
 sources (an engaged terminal's console on the backtick) takes it while that
 page is active. A device whose terminal focus is released captures through
 `CaptureFocusExempt`. Only commands declaring `CommandInputScope.FocusExempt`
@@ -704,7 +708,7 @@ admission), the catalog stands in for the registry and refuses the same
 things. Names, parameters, defaults and templates are checked everywhere. The
 catalog is generated: after adding, renaming or changing the bindability or
 audience of a verb, run `puck verbs` (it boots a headless and a windowed World
-over `worlds/gallery/gallery.puck`, a GPU leg; `--headless-only` refreshes the headless verbs and keeps the rest).
+over `worlds/official`, a GPU leg; `--headless-only` refreshes the headless verbs and keeps the rest).
 
 An authored command runs with exactly its caller's authority. `run` is
 Simulation-routed, so a typed line folds into the tick lane like any

@@ -55,7 +55,7 @@ public sealed partial record WorldMachineSlotCheckpoint([WireSent] int Index, [W
 [WireRecord]
 public sealed partial record WorldMachineLinkCheckpoint(
     [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Name,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<int> Members,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<int> Members,
     [WireSent] bool Declared,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string? DormantReason
 );
@@ -71,9 +71,9 @@ public sealed partial record WorldMachineHostCheckpoint(
     [WireSent] ulong Revision,
     [WireSent] ulong NextGeneration,
     [WireSent] bool AnyEverPumped,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineCheckpoint> Instances,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineSlotCheckpoint> Slots,
-    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineLinkCheckpoint> Links
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldMachineCheckpoint> Instances,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldMachineSlotCheckpoint> Slots,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldMachineLinkCheckpoint> Links
 ) {
     // Refuses an inventory whose generations or names collide or run past the next generation, and slots or links
     // that do not form one consistent cable map.

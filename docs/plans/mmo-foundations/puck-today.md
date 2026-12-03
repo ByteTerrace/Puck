@@ -642,9 +642,9 @@ namespace to grants by an exact row, else the `*` row
 the Entra session segment is minted per process, only a `*` row can admit an
 API user's arrivals **[inference]**.
 
-The deployed debug world admits every authenticated authority, with the whole
-document, and admits remote visitors through the standard visitor row
-**[opened]** (`worlds/debug/debug.puck:102-122`):
+The prior-art debug world admitted every authenticated authority, with the whole
+document, and admitted remote visitors through the standard visitor row
+**[opened]** (`experimental/debug-world/debug.puck`):
 
 ```text
 admission [
@@ -670,8 +670,8 @@ admission [
 ]
 ```
 
-The garden and the night field author the same row
-(`worlds/debug/garden.puck:34-51`, `worlds/debug/night.puck:28-45`)
+The prior-art garden and night field authored the same row
+(`experimental/debug-world/garden.puck`, `experimental/debug-world/night.puck`)
 **[opened]**. With the deployed provider, every member of the configured
 Entra group who connects is such an authority **[inference]**.
 
@@ -903,7 +903,7 @@ and `TryAdopt` mints from it (`:577`) **[opened]**. Nothing restores the
 resolver's map. But **[opened]**:
 
 - A continuation's generation id is narration only, never re-verified
-  (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:2533-2535`):
+  (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:2545-2547`):
 
   ```csharp
     /// <param name="FrozenGenerationId">The resolver-issued generation id the resolve produced — carried purely for

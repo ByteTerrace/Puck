@@ -64,8 +64,8 @@ answers them as proposals; the owner chooses.
 
 1. What does play by solving look like on an avatar, in the world, during
    action? What does play by calculating look like?
-2. Is the alchemy table the seed? The debug world has one
-   ([alchemy](../../worlds/debug/alchemy.md)): a seated board game where two
+2. Is the alchemy table the seed? The prior-art debug world has one
+   ([alchemy](../../experimental/debug-world/alchemy.md)): a seated board game where two
    elements combine in a cauldron to discover others. What would a faster,
    bodily version of that be?
 3. What works in a group? What does a second player add that one player
@@ -302,8 +302,8 @@ one or two are named with the reason.
 ### Action alchemy, built on the table
 
 The owner's first example was "a much more refined and improved actiony
-version of the alchemy game". The debug world's
-[Alchemy table](../../worlds/debug/alchemy.md) is built in two layers, and
+version of the alchemy game". The prior-art debug world's
+[Alchemy table](../../experimental/debug-world/alchemy.md) is built in two layers, and
 that is what makes the step short.
 
 The lower layer is the game's rules, and it knows nothing about a table. A
@@ -312,7 +312,7 @@ holds what has been discovered, and the `mix` rule fires when the two cells
 `left` and `right` both hold an element. A pair with no recipe fizzles. A pair
 that uses an undiscovered element is refused. The upper layer is the board:
 31 tokens on a grid, a cursor, two hand wells, a cauldron and a lectern screen
-([`alchemy.puck`](../../worlds/debug/alchemy.puck)).
+([`alchemy.puck`](../../experimental/debug-world/alchemy.puck)).
 
 Action alchemy keeps the lower layer and replaces the upper one with the body
 and the ground:
@@ -406,7 +406,7 @@ anything.
 | 8 | Rule work that grows with the number of players | Astra (Reckoner, Flock Tender), Neon (Floor-Caller, Fulcrum-Smith), Fable (Actuary) | Its stage 1 reports the cost for each pressing seat | The budget types exist (`RuleWorkBudget`, `WorldRuleTimePricing`). No memo counted the work of any concept |
 | 9 | A thing cannot be handed from one body to another by play | Fable (its gap 11, marked unconfirmed); Neon and Astra pass things without asking how | Not raised | Read, and now confirmed in part. A carry exists: a body whose kit has the facet holds one rigid body at an offset from its root, and a release gives the held body the carrier's velocity (`WorldCarry`, `WorldCommand.CarryBody`, `WorldCommand.ReleaseCarry`). It starts only from the `body.carry` command. Neither family of rule effects (`WorldEffect`, `ActionEffect`) has a carry, so a kit action or a rule cannot start a catch. A rule can push a rigid body (`WorldEffect.ApplyRigidImpulse`), which is the throw. A body already carried is refused to a second carrier, so a pass is a release and then a carry. The held thing rides the root and not a hand |
 | 10 | A recording cannot be played by a second body | Astra (Understudy), Neon (Pocket-Pendulum), Fable (Echo; its gap 4) | Not raised | Read in its comments only: `WorldScopedReplayRuntime` records commands addressed to the bodies its scope owns and puts commands that cross bodies outside its boundary. Fable's warning stands: read the runtime before promising the Echo as a small change |
-| 11 | A body is in one world, whole | Astra (Bell Diver: a carried, turning entrance), Fable (Tabletop Hand: an arm through a frame; Clockmaker: a seam crossed many times a minute between rates) | Not raised | Not checked in code by anyone. The memos rest on [Wonderland](../../worlds/debug/wonderland.md) and the [world model](../architecture/worlds.md) |
+| 11 | A body is in one world, whole | Astra (Bell Diver: a carried, turning entrance), Fable (Tabletop Hand: an arm through a frame; Clockmaker: a seam crossed many times a minute between rates) | Not raised | Not checked in code by anyone. The memos rest on [Wonderland](../../experimental/debug-world/wonderland.md) and the [world model](../architecture/worlds.md) |
 | 12 | The engine cannot forecast a moving body | Fable (Actuary; its gap 9). Astra's Reckoner avoids it by having the player forecast | Prediction, as a dependency of its remote stage | Not checked in code. [Readable interaction](readable-interaction.md#build-order) lists prediction and rollback as its last step, designed from its research round |
 
 Gaps 1, 2 and 6 change what the bard's first wave should write, and the next

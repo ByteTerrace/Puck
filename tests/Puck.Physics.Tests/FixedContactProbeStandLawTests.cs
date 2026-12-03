@@ -23,8 +23,11 @@ public sealed class FixedContactProbeStandLawTests {
     );
 
     private static FixedStanding Stand(FixedStaticCollider[] colliders, FixedVector3 at, FixedQ4816 fall, FixedQ4816 reach) =>
+        Stand(at: at, colliders: colliders, fall: fall, landed: out _, reach: reach);
+    private static FixedStanding Stand(FixedStaticCollider[] colliders, FixedVector3 at, FixedQ4816 fall, FixedQ4816 reach, out FixedVector3 landed) =>
         FixedContactProbe.Stand(
             drop: out _,
+            landed: out landed,
             fall: fall,
             field: new FixedStaticContactField(colliders: colliders, solver: new FixedStaticContactSolver(ContactSkin: FixedQ4816.FromDouble(value: 0.02d), GroundedThreshold: FixedQ4816.FromDouble(value: 0.5d), MaxIterations: 4)),
             orientation: FixedQuaternion.Identity,
@@ -42,6 +45,15 @@ public sealed class FixedContactProbeStandLawTests {
         var kerb = FixedStaticCollider.AxisAlignedBox(center: Vector(x: 0.2d, y: 0.1d, z: 0d), halfExtents: Vector(x: 0.3d, y: 0.1d, z: 2d));
 
         Assert.Equal(expected: FixedStanding.Stands, actual: Stand(colliders: [Ground, kerb], at: Vector(x: 0.2d, y: 0d, z: 0d), fall: Fall, reach: Fall));
+    }
+    [Fact]
+    public void ABodyThatStandsIsSetDownOnItsGroundWithinASkinOfIt() {
+        var kerb = FixedStaticCollider.AxisAlignedBox(center: Vector(x: 0d, y: 0.1d, z: 0d), halfExtents: Vector(x: 2d, y: 0.1d, z: 2d));
+
+        Assert.Equal(expected: FixedStanding.Stands, actual: Stand(colliders: [Ground, kerb], at: Vector(x: 0d, y: 0d, z: 0d), fall: Fall, reach: Fall, landed: out var raised));
+        Assert.InRange(actual: raised.Y, low: FixedQ4816.FromDouble(value: 0.2d), high: FixedQ4816.FromDouble(value: 0.23d));
+        Assert.Equal(expected: FixedStanding.Stands, actual: Stand(colliders: [Ground], at: Vector(x: 0d, y: 0.25d, z: 0d), fall: Fall, reach: Fall, landed: out var lowered));
+        Assert.InRange(actual: lowered.Y, low: FixedQ4816.Zero, high: FixedQ4816.FromDouble(value: 0.03d));
     }
     [Fact]
     public void ABodyInsideAWallOrBelowACeilingItCannotClearIsEmbedded() {

@@ -37,11 +37,11 @@ namespace Puck.World.Authoring;
 /// <c>render.lanes</c> (<see cref="SdfLanes"/>). Null keeps the emissive static.</param>
 /// <param name="Glass">The slot's glass (<see cref="PaletteGlassDocument"/>), whose tint is <paramref name="Color"/>
 /// and whose frost is <paramref name="Roughness"/>; null keeps the slot opaque.</param>
-/// <param name="Toon">The slot's own cel style (<see cref="ToonStyleDocument"/>, on unless it says
+/// <param name="Styled">The slot's own shade style (<see cref="ShadeStyleDocument"/>, on unless it says
 /// <c>enabled: false</c>, which keeps the slot continuous); null shades the slot with the world's default style
-/// (<c>render.toon</c>).</param>
-/// <param name="ToonSelect">The slot's styles chosen live by a state cell (<see cref="PaletteToonSelectDocument"/>),
-/// whose case replaces <paramref name="Toon"/> while the cell names one; null keeps <paramref name="Toon"/>.</param>
+/// (<c>render.styled</c>).</param>
+/// <param name="StyleSelect">The slot's styles chosen live by a state cell (<see cref="PaletteStyleSelectDocument"/>),
+/// whose case replaces <paramref name="Styled"/> while the cell names one; null keeps <paramref name="Styled"/>.</param>
 /// <param name="Flow">The slot's flow layer (<see cref="PaletteFlowDocument"/>): shading that moves along an authored
 /// flow over still geometry; null moves nothing.</param>
 /// <param name="Shade">The slot's shade program (<see cref="ShadeReference"/>), or null for the world's default.</param>
@@ -73,8 +73,8 @@ public sealed record PaletteEntryDocument(
     [property: DocumentRenderLane]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? EmissiveLane = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteGlassDocument? Glass = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ToonStyleDocument? Toon = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteToonSelectDocument? ToonSelect = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeStyleDocument? Styled = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteStyleSelectDocument? StyleSelect = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteFlowDocument? Flow = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeReference? Shade = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CastsShadow = null,

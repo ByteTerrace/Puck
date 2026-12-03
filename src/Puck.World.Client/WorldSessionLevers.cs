@@ -71,6 +71,9 @@ public static partial class WorldSessionLevers {
     /// unauthored default), packed shadow search rate/taps in lane B, packed shadow filter/glass frost taps in lane C, and
     /// contact-hardening texels in lane D.</summary>
     public const string SurfaceQuality = "surface-quality";
+    /// <summary>The residency-parking timings: pressed seconds in lane A (negative restores unauthored default), idle
+    /// seconds in lane B, parked-lighting lifetime in lane C and wake hold seconds in lane D.</summary>
+    public const string Parking = "parking";
     /// <summary>The quality table whose nested-view table the presentation runs, named in
     /// <see cref="WorldSessionLever.View"/> (<see cref="WorldRenderSettings.NestedTable"/>); no name runs the world's.</summary>
     public const string NestedTable = "nested-table";
@@ -83,8 +86,8 @@ public static partial class WorldSessionLevers {
     public const string TargetHertz = "target";
     /// <summary>Temporal reconstruction of the world's own views (<c>world.temporal</c>).</summary>
     public const string Temporal = "temporal";
-    /// <summary>The presentation-only cel-shading choice (<c>world.toon</c>).</summary>
-    public const string Toon = "toon";
+    /// <summary>The presentation-only cel-shading choice (<c>world.styled</c>).</summary>
+    public const string Styled = "styled";
     /// <summary>The authored shading measurement path.</summary>
     public const string ShadePrograms = "shadePrograms";
     /// <summary>The world's default shading program override.</summary>
@@ -150,6 +153,19 @@ public static partial class WorldSessionLevers {
             C: (row.ShadowFilterTaps | (row.GlassFrostTaps << 8)),
             D: row.ShadowContactTexels)
         : new(Section: WorldSection.Render, Name: SurfaceQuality, A: 0d);
+    /// <summary>Creates the one lever that installs residency-parking timings, or clears the override when a preset
+    /// authors none.</summary>
+    /// <param name="parking">The parking timings row, or <see langword="null"/> for none.</param>
+    /// <returns>The four timings in one accepted settings write.</returns>
+    public static WorldSessionLever ParkingPolicy(SdfResidencyParking? parking) => (parking is { } row)
+        ? new(
+            Section: WorldSection.Render,
+            Name: Parking,
+            A: row.PressedSeconds,
+            B: row.IdleSeconds,
+            C: row.ForgetLightingSeconds,
+            D: row.WakeHoldSeconds)
+        : new(Section: WorldSection.Render, Name: Parking, A: -1d);
     /// <summary>Creates the one lever that installs a preset's irradiance budget, or hands the volume back to each world's own
     /// for a preset that authors none.</summary>
     /// <param name="preset">The authored quality row.</param>
@@ -232,7 +248,7 @@ public static partial class WorldSessionLevers {
             name: Temporal,
             setter: lever => settings.Temporal = Flag(lever: lever)
         );
-        sink.Register(name: Toon, setter: lever => settings.Toon = Flag(lever: lever));
+        sink.Register(name: Styled, setter: lever => settings.Styled = Flag(lever: lever));
         sink.Register(name: ShadePrograms, setter: lever => settings.ShadePrograms = Flag(lever: lever));
         sink.Register(name: ShadeDefault, setter: lever => settings.SetShadeDefault(lever.View));
         sink.Register(name: Bloom, setter: lever => settings.BloomOverride = ((lever.A < 0) ? null : Flag(lever: lever)));
@@ -390,6 +406,23 @@ public static partial class WorldSessionLevers {
                 return;
             }
             settings.SurfaceQuality = surface;
+        });
+        sink.Register(name: Parking, setter: lever => {
+            if (lever.A < 0d) {
+                settings.Parking = null;
+                return;
+            }
+            var parking = new SdfResidencyParking(
+                PressedSeconds: lever.A,
+                IdleSeconds: lever.B,
+                ForgetLightingSeconds: lever.C,
+                WakeHoldSeconds: lever.D);
+
+            if (parking.Refusal(path: Parking) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.Parking = parking;
         });
         return sink;
     }

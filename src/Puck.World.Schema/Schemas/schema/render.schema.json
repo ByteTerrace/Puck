@@ -398,7 +398,7 @@
       "title": "WorldToneCurve"
     },
     "farDistance": {
-      "description": "The far distance in world units: the depth at which every view\u0027s geometry ends \u2014 the mesh raster\u0027s far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to the engine\u0027s pinned 40. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.",
+      "description": "The far distance in world units: the depth at which every view\u0027s geometry ends \u2014 the mesh raster\u0027s far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to MaxFarDistance. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.",
       "type": [
         "number",
         "null"
@@ -436,7 +436,7 @@
         "medium",
         "high"
       ],
-      "default": "high",
+      "default": "low",
       "title": "WorldSkyTier"
     },
     "indirect": {
@@ -519,13 +519,13 @@
           "title": "WorldRenderIndirectApply"
         },
         "tier": {
-          "description": "The boot tier, Medium by default. The live session lever and selected quality preset override it.",
+          "description": "The boot tier, Off by default. The live session lever and selected quality preset override it.",
           "enum": [
             "Off",
             "Medium",
             "High"
           ],
-          "default": "Medium",
+          "default": "Off",
           "title": "SdfIndirectTier",
           "x-enumDescriptions": {
             "Off": "No indirect light: the coarse volume occludes, and none of its light is applied.",
@@ -673,15 +673,31 @@
             "null"
           ],
           "default": null
+        },
+        "localReflectance": {
+          "description": "The assumed scene reflectance in (0, 1] that local adaptation and curvature reference white measure against. Absent is 0.18 (standard 18% middle grey).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "localRange": {
+          "description": "The maximum stops in [0, 16] local adaptation may shift a surface\u0027s exposure either way. Absent is 6.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false,
       "default": null,
       "title": "WorldRenderExposure"
     },
-    "toon": {
-      "$ref": "./common.schema.json#/$defs/ToonStyleDocument",
-      "description": "The world\u0027s default cel style (ToonStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.toon off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.",
+    "styled": {
+      "$ref": "./common.schema.json#/$defs/ShadeStyleDocument",
+      "description": "The world\u0027s default shade style (ShadeStyleDocument), which every material that authors no style of its own takes: its ink, and the styled mark the live world.styled off suppresses with the Shade default it inks. On unless it says enabled: false; absent is off.",
       "default": null
     },
     "bloom": {
@@ -690,37 +706,30 @@
       "default": null
     },
     "shadowCoverage": {
-      "description": "How far the key light\u0027s shadow cascades reach (WorldRenderShadowCoverage). Absent keeps the engine\u0027s 16 m near, 120 m far and 200 m caster reach; world.budget prints the coverage with each cascade\u0027s texel.",
+      "description": "How far the key light\u0027s shadow cascades reach (WorldRenderShadowCoverage). Absent draws no shadow cascades; world.budget prints the coverage with each cascade\u0027s texel.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "near": {
-          "description": "The depth from the eye the near cascade covers, positive and below the far reach (16 when absent).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
+          "description": "The depth from the eye the near cascade covers, positive and below Far.",
+          "type": "number"
         },
         "far": {
-          "description": "The depth from the eye the far cascade covers, at most the far distance it is clipped to (120 when absent).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
+          "description": "The depth from the eye the far cascade covers, at most the far distance it is clipped to.",
+          "type": "number"
         },
         "casters": {
-          "description": "How far past a cascade toward the light a caster may stand and still shadow it (200 when absent).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
+          "description": "How far past a cascade toward the light a caster may stand and still shadow it; absent is zero.",
+          "type": "number",
+          "default": 0
         }
       },
+      "required": [
+        "near",
+        "far"
+      ],
       "additionalProperties": false,
       "default": null,
       "title": "WorldRenderShadowCoverage"
@@ -1032,6 +1041,11 @@
         "number",
         "null"
       ],
+      "default": null
+    },
+    "parking": {
+      "$ref": "./common.schema.json#/$defs/SdfResidencyParking",
+      "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
       "default": null
     }
   },

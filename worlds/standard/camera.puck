@@ -54,6 +54,18 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
   }
 }
 
+// An elevated overview camera over `origin`: the standard framing for a world with no local seat or session camera,
+// which a world wires as `views { defaultCamera: "overview" }` and places in `cameras`.
+function overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 14, 18], targetOffset = [0, 1, 0], fov = (pi / 3), focusDistance = 20, width = 1280, height = 900) = lookCamera(
+  name: name,
+  eye: (origin + eyeOffset),
+  target: (origin + targetOffset),
+  fov: fov,
+  focusDistance: focusDistance,
+  width: width,
+  height: height
+)
+
 // A camera row that rides one thing in the world and frames another, as a camera operator does, for a `cameras` section.
 // `rides` is the subject the eye stands on, read every frame where the frame draws it: `entity(index:)` a body (a
 // vehicle, another player, a companion flying under its own program), `seat()` the viewing seat's own body, or
@@ -192,6 +204,7 @@ template cameraResponse() {
   export binding `camera-boom`
 
   seatDefaults {
+    rightStick { deadzone: 0.12 }
     seatCameraFeel {
       invertPitch: false
       invertYaw: false
@@ -219,6 +232,8 @@ template cameraFeel() {
   cameraResponse()
 
   views {
+    // How early portals out of sight warm the worlds behind them, in metres of walk.
+    portalLead: 16
     // The ease into or out of the seat ladder no authored layout selects; an authored layout brings its own envelope.
     builtinTransition {
       renderScale: 0.5

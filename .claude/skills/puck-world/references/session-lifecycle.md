@@ -42,7 +42,9 @@ human and checks `CountRemoteHumans() >= m_remoteCap`; a parked human still
 counts.
 
 **Which body a visitor takes is authored (`bodies.arrivals.bodies`, beside the
-arrivals' `spawns` and `spacing`, which say where it stands).** A visitor,
+arrivals' `spawns`, `spread`, `ground`, `fallback` and `withoutSpawns`, which
+say where it stands; [documents composition](documents-composition.md) holds
+them).** A visitor,
 by connection or by crossing, takes the first free body of
 `WorldPopulation.ArrivalOrder(remoteHuman: true)`: the declared list in its
 order, or with none declared every peer body ascending (the neutral default:
@@ -53,9 +55,18 @@ holds only a visitor: the census (`IsCensusSlot`), inhabitants
 and `TryAdmitTransferredEntityAtCore`, the door every peer admission passes,
 refuses a visitor on any other body and anything else on a visitor's
 (`HoldsFor`). The validator requires distinct peer indices within the capacity,
-at least `networkPlayers` of them. A pool keyed by the bodies players hold (the
-standard's `playerBodies` and `visitorBodies`, `worlds/standard/visitors.puck`)
-serves a visitor only in a world that declares them. A live edit moves no body.
+at least `networkPlayers` of them. A pool of things players carry (a handheld, a
+torch) is sized by what it stocks, never by the bodies players could hold: each
+thing's rows ride the body its holder cell names (`attach { state, key }`,
+`WorldPlacementAttach.TryCarrier`), so it serves a visitor as it serves a seat. A
+live edit moves no body.
+
+Every door that picks a free index reads one test, `WorldPopulation.IsFreeSlot`:
+no active body, no placement back-reference, and nothing its `Holds` keeps, which
+the authority answers from `WorldTransferEscrow.HeldSlot` (custody holds and the
+indices a pending crossing's lease reserved). So a socket admission, the census,
+an inhabitant and a reservation never take an index a crossing is about to land
+in.
 
 The receiving instance decides who is a human from what it hands out, never from
 a sender's claim (a federation sender's signature proves who speaks, not that it

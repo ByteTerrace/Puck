@@ -262,6 +262,9 @@ public enum WorldGravitySolver : byte {
 /// <param name="Tides">Far sources whose pull reaches the world as a tide. Absent means none.</param>
 /// <param name="TideOrigin">The placement the tide is formed at: the point of the world that falls freely with the
 /// far sources' pull. Absent is the world's origin.</param>
+/// <param name="TreeRaw">How a hierarchical <paramref name="Solver"/> builds and opens its tree
+/// (<see cref="WorldGravityTree"/>); read only by <see cref="WorldGravitySolver.FastMonopole"/> and
+/// <see cref="WorldGravitySolver.AdaptiveFmm"/>. Absent takes <see cref="WorldGravityTree.Exact"/>.</param>
 public sealed record WorldGravity(
     WorldGravitySolver Solver,
     float GravitationalConstant,
@@ -273,8 +276,12 @@ public sealed record WorldGravity(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldGravityOrbit>? Orbits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldGravityTide>? Tides = null,
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TideOrigin = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TideOrigin = null,
+    [property: JsonPropertyName("tree"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldGravityTree? TreeRaw = null
 ) {
+    /// <summary>Gets the hierarchical solvers' tree controls — ABSENT resolves to <see cref="WorldGravityTree.Exact"/>.</summary>
+    [JsonIgnore]
+    public WorldGravityTree Tree => (TreeRaw ?? WorldGravityTree.Exact);
     /// <summary>Gets the inert field — the exact solver, no sources, and constants that produce no acceleration.</summary>
     public static WorldGravity Default { get; } = new(
         Areas: null,
@@ -298,6 +305,43 @@ public sealed record WorldGravity(
     [JsonIgnore]
     public Vector3 UniformAcceleration => (Uniform?.Value ?? Vector3.Zero);
 }
+/// <summary>How a hierarchical gravity solver builds and opens its tree: a simulation-state choice, since each setting
+/// changes the forces the solve computes. The standard's gravity library authors the usual presets.</summary>
+/// <param name="OpeningAngle">The opening angle in <c>[0, 1]</c>: the size a distant cell may subtend before it is
+/// opened rather than summed whole. Larger is faster and less exact; 0 (the default) opens every cell, so the solve
+/// is the exact pairwise answer.</param>
+/// <param name="LeafCapacity">The most sources a leaf holds before it splits, at least 1. It shapes the tree, and so
+/// the answer, only under a non-zero opening angle.</param>
+/// <param name="MaximumDepth">The tree's depth limit, <c>1..64</c>. Like <paramref name="LeafCapacity"/>, it changes the
+/// answer only under a non-zero opening angle.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldGravityTree(float OpeningAngle = 0f, int LeafCapacity = 8, int MaximumDepth = 32) {
+    /// <summary>The deepest tree a hierarchical solver builds.</summary>
+    public const int MaxDepth = 64;
+
+    /// <summary>Gets the tree a section authoring none reads: an opening angle of zero, the exact answer.</summary>
+    public static WorldGravityTree Exact { get; } = new();
+}
+/// <summary>The one-time compilation of <see cref="WorldGravityTree"/>, the controls a hierarchical solver is built
+/// with.</summary>
+/// <param name="OpeningAngle">The compiled opening angle.</param>
+/// <param name="LeafCapacity">The most sources a leaf holds before it splits.</param>
+/// <param name="MaximumDepth">The tree's depth limit.</param>
+public readonly record struct FixedGravityTree(UnitInterval32 OpeningAngle, int LeafCapacity, int MaximumDepth) {
+    /// <summary>Compiles the authored tree controls.</summary>
+    /// <param name="tree">The authored controls, already validated.</param>
+    /// <returns>The compiled controls.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tree"/> is <see langword="null"/>.</exception>
+    public static FixedGravityTree Compile(WorldGravityTree tree) {
+        ArgumentNullException.ThrowIfNull(argument: tree);
+
+        return new(
+            OpeningAngle: UnitInterval32.FromDouble(value: tree.OpeningAngle),
+            LeafCapacity: tree.LeafCapacity,
+            MaximumDepth: tree.MaximumDepth
+        );
+    }
+}
 /// <summary>The one-time fixed-point compilation of the world's gravity section, read by the per-tick solve.</summary>
 /// <param name="Kind">The selected solver.</param>
 /// <param name="Parameters">The compiled shared constants.</param>
@@ -307,6 +351,7 @@ public sealed record WorldGravity(
 /// <param name="Orbits">The compiled orbits, in authored order.</param>
 /// <param name="Tides">The compiled far sources, in authored order.</param>
 /// <param name="TideOrigin">The point the tide is formed at.</param>
+/// <param name="Tree">The tree controls a hierarchical <paramref name="Kind"/> is built with.</param>
 public readonly record struct FixedWorldGravity(
     GravitySolverKind Kind,
     GravityParameters Parameters,
@@ -315,8 +360,24 @@ public readonly record struct FixedWorldGravity(
     FixedWorldGravityArea[] Areas,
     FixedWorldGravityOrbit[] Orbits,
     FixedWorldGravityTide[] Tides,
-    FixedVector3 TideOrigin
+    FixedVector3 TideOrigin,
+    FixedGravityTree Tree
 ) {
+    /// <summary>Creates a solver of this compilation's kind, a hierarchical one built with <see cref="Tree"/>.</summary>
+    /// <returns>A reusable solver instance.</returns>
+    public IGravitySolver CreateSolver() => Kind switch {
+        GravitySolverKind.FastMonopole => GravitySolvers.Create(kind: Kind, fastMonopoleOptions: new FastMonopoleOptions(
+            leafCapacity: Tree.LeafCapacity,
+            maximumDepth: Tree.MaximumDepth,
+            openingAngle: Tree.OpeningAngle
+        )),
+        GravitySolverKind.AdaptiveFmm => GravitySolvers.Create(kind: Kind, adaptiveFmmOptions: new AdaptiveFmmOptions(
+            leafCapacity: Tree.LeafCapacity,
+            maximumDepth: Tree.MaximumDepth,
+            openingAngle: Tree.OpeningAngle
+        )),
+        _ => GravitySolvers.Create(kind: Kind),
+    };
     /// <summary>Gets a value indicating whether dynamic bodies participate in the global solver. Static attractors are
     /// optional because massive bodies are sources too.</summary>
     public bool HasGlobalSolve => (Parameters.GravitationalConstant > FixedQ4816.Zero);
@@ -332,7 +393,8 @@ public readonly record struct FixedWorldGravity(
         Areas: [],
         Orbits: [],
         Tides: [],
-        TideOrigin: FixedVector3.Zero
+        TideOrigin: FixedVector3.Zero,
+        Tree: FixedGravityTree.Compile(tree: WorldGravityTree.Exact)
     );
     /// <summary>Gets a value indicating whether the compilation declares an active global or bounded local field, an
     /// orbit or a tide.</summary>
@@ -574,7 +636,8 @@ public readonly record struct FixedWorldGravity(
             Areas: areas,
             Orbits: orbits,
             Tides: tides,
-            TideOrigin: tideOrigin
+            TideOrigin: tideOrigin,
+            Tree: FixedGravityTree.Compile(tree: gravity.Tree)
         );
     }
 

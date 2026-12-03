@@ -28,6 +28,7 @@ documentId: "lab-physics"
 
 import "../still-noon"
 import "lab-standard"
+import "../../standard/displays"
 import "lab-kit"
 import "../../standard/kits"
 import "../../standard/physics"
@@ -309,6 +310,7 @@ screens [
     halfDepth: 0.06
     round: 0.03
     source: producer(id: "testPattern", settings: { width: 480, height: 320 })
+    luminance: displayLuminance
     route {
       engageable: false
       engageRadius: 0

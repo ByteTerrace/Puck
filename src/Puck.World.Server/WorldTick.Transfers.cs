@@ -23,7 +23,7 @@ public sealed partial class WorldTick {
         for (var index = 0; (index < m_federatedIntents.Length); index++) {
             var state = m_federatedIntents[index];
 
-            if (state.Active) { WorldWireLeaves.WriteFederatedInput(writer, new(index, state.Principal, state.Submission, state.Pending)); }
+            if (state.Active) { WorldFederatedIntentCheckpoint.Write(writer: writer, value: new(index, state.Principal, state.Submission, state.Pending)); }
         }
         hash.Add(values: writer.WrittenSpan);
     }
