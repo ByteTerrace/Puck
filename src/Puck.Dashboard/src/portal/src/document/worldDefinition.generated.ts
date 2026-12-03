@@ -6579,7 +6579,7 @@ export type WorldArrivalSpread = {
 
 export type WorldArrivals = {
   /**
-   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent, WithoutSpawns says where an arrival anchors.
+   * The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw; absent, WithoutSpawns says where an arrival anchors.
    */
   spawns?: (string | null)[] | null;
   /**
@@ -6595,7 +6595,7 @@ export type WorldArrivals = {
    */
   fallback?: WorldArrivalFallback;
   /**
-   * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by peer index, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
+   * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by arrival ordinal, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
    */
   withoutSpawns?: WorldArrivalAnchors;
 };
