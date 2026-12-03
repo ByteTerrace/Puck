@@ -92,6 +92,11 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
 
 ## Contouring
 
+- **The coarse search keeps known box support.** A thin box can fall between
+  search samples even where it joins a larger solid. When a proposed bound
+  would clip one of the boxes recorded by `SdfMeshBakeGroup`,
+  `SdfMeshPathBake.Refine` keeps the member bounds and adds a sample step
+  along that axis.
 - **A grid lattice skips the blocks its bounds clear.** A coarse search's
   lattice and a final lattice are bounded once on the pool before dispatch
   (`SdfMeshPathBake.QueueBounds`, `SdfMeshPathBake.Bounds.cs`): blocks of four

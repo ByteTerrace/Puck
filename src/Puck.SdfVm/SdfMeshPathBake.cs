@@ -2497,6 +2497,34 @@ public sealed partial class SdfMeshPathBake {
         }
         low = Vector3.Min(value1: low, value2: sheetLow);
         high = Vector3.Max(value1: high, value2: sheetHigh);
+
+        // A long box can fall between the coarse samples across its thin axis. Keep its known support inside the
+        // next lattice, with one step of room beyond any face the search would otherwise clip.
+        if (!group.Clamped && (group.Boxes.Count > 0)) {
+            var boxLow = new Vector3(float.PositiveInfinity);
+            var boxHigh = new Vector3(float.NegativeInfinity);
+
+            foreach (var (center, half, rotation, _) in group.Boxes) {
+                var extent = SdfMeshBox.Turned(center: Vector3.Zero, half: half, offset: Vector3.Zero, turn: rotation).AxisHalf;
+                boxLow = Vector3.Min(boxLow, center - extent);
+                boxHigh = Vector3.Max(boxHigh, center + extent);
+            }
+
+            for (var axis = 0; axis < 3; axis++) {
+                if ((boxLow[axis] > low[axis]) && (boxHigh[axis] < high[axis])) { continue; }
+
+                var supportLow = boxLow[axis];
+                var supportHigh = boxHigh[axis];
+
+                foreach (var member in group.Members) {
+                    supportLow = MathF.Min(supportLow, member.Low[axis]);
+                    supportHigh = MathF.Max(supportHigh, member.High[axis]);
+                }
+
+                low[axis] = MathF.Min(low[axis], supportLow - request.Cell[axis]);
+                high[axis] = MathF.Max(high[axis], supportHigh + request.Cell[axis]);
+            }
+        }
         var empty = !(low.X <= high.X);
 
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.

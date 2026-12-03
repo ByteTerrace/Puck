@@ -356,14 +356,26 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                         Triangle(a: ((uint)v0), b: ((uint)v1), c: ((uint)v2), material: m0);
                     } else if ((m0 != m1) && (m1 != m2) && (m2 != m0)) {
                         // Three materials: a quad of each about the point between the three edges' boundary points.
+                        var (cut01, cut12, cut20) = (On(a: v0, b: v1), On(a: v1, b: v2), On(a: v2, b: v0));
+                        var (aSite, bSite, cSite) = (m_site[v0], m_site[v1], m_site[v2]);
+                        var (abSite, bcSite, caSite) = (sites[(int)cut01], sites[(int)cut12], sites[(int)cut20]);
+
+                        // When both adjoining cuts snap to the ends of one side, averaging the cuts would add a
+                        // second point on that shared side. Keep the junction inside the triangle.
+                        var onSide = ((bcSite == bSite) && (caSite == aSite)) ||
+                            ((caSite == cSite) && (abSite == bSite)) ||
+                            ((abSite == aSite) && (bcSite == cSite));
+                        var centrePoint = (onSide
+                            ? (((positions[v0] + positions[v1]) + positions[v2]) / 3f)
+                            : (((positions[(int)cut01] + positions[(int)cut12]) + positions[(int)cut20]) / 3f));
                         var centre = Add(
-                            normal: ((normals[((int)On(a: v0, b: v1))] + normals[((int)On(a: v1, b: v2))]) + normals[((int)On(a: v2, b: v0))]),
-                            point: (((positions[((int)On(a: v0, b: v1))] + positions[((int)On(a: v1, b: v2))]) + positions[((int)On(a: v2, b: v0))]) / 3f)
+                            normal: ((normals[(int)cut01] + normals[(int)cut12]) + normals[(int)cut20]),
+                            point: centrePoint
                         );
 
-                        Piece(a: ((uint)v0), b: On(a: v0, b: v1), c: centre, d: On(a: v0, b: v2), material: m0);
-                        Piece(a: ((uint)v1), b: On(a: v1, b: v2), c: centre, d: On(a: v1, b: v0), material: m1);
-                        Piece(a: ((uint)v2), b: On(a: v2, b: v0), c: centre, d: On(a: v2, b: v1), material: m2);
+                        Piece(a: ((uint)v0), b: cut01, c: centre, d: On(a: v0, b: v2), material: m0);
+                        Piece(a: ((uint)v1), b: cut12, c: centre, d: On(a: v1, b: v0), material: m1);
+                        Piece(a: ((uint)v2), b: cut20, c: centre, d: On(a: v2, b: v1), material: m2);
                     } else {
                         // Two materials: the corner on its own is cut off by the line between its edges' boundary points.
                         var (odd, s1, s2) = ((m1 == m2) ? (v0, v1, v2) : ((m0 == m2) ? (v1, v2, v0) : (v2, v0, v1)));
