@@ -287,7 +287,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 separator: ",",
                 values: assignment.Rows
             ))}]{string.Concat(values: assignment.Selectors.Select(selector: static select =>
-                $" select({select.Name}{((select.Avatar is { } avatar) ? $" avatar={avatar}" : string.Empty)} {select.BodyState}:{string.Join(separator: ",", values: select.Cases.Select(selector: static selectCase => $"{selectCase.Value}={selectCase.Row}"))}{((select.Otherwise is { } otherwise) ? $" otherwise={otherwise}" : string.Empty)})"))}";
+                $" select({select.Name}{((select.Avatar is { } avatar) ? $" avatar={avatar}" : string.Empty)} {select.BodyState}:{string.Join(separator: ",", values: select.Cases.Select(selector: static selectCase => $"{selectCase.Value}={selectCase.Row}"))}{((select.Otherwise is { } otherwise) ? $" otherwise={otherwise}" : string.Empty)}{((select.Resident is { } resident) ? $" resident={string.Join(separator: ",", values: resident)}" : string.Empty)})"))}";
     // A gamepad's battery and accessories text for world.devices, or null without a manager or a report.
     private string? DescribeGamepadStatus(InputDeviceId device) =>
         (((gamepads is not null) &&

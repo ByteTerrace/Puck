@@ -14,7 +14,12 @@ namespace Puck.World;
 /// <para>A selector can also be guarded by an avatar claim (<see cref="Avatar"/>): it then reads only the bodies whose
 /// seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else
 /// (<see cref="WorldAvatarInstall"/>). Such a selector may carry an <see cref="Otherwise"/> row, which a wearer whose
-/// register names no case takes, and may then name no register at all.</para></summary>
+/// register names no case takes, and may then name no register at all.</para>
+/// <para>A look selector may name the set of looks it switches its bodies among (<see cref="Resident"/>): a body wearing
+/// one of them keeps every other one's creation planned and baked beside the one it wears, so a switch within the set
+/// composes and bakes nothing. A body wearing no look of any such set holds only the creation it wears, and a switch
+/// to another look registers and bakes the new creation when it happens, the body drawn in its old one until the new
+/// one's meshes land.</para></summary>
 /// <param name="Name">The selector's name, unique within its assignment: the key a document importing another refines
 /// or drops this selector by.</param>
 /// <param name="BodyState">The <c>state.body</c> counter whose value selects, or empty for an avatar-guarded selector
@@ -24,6 +29,9 @@ namespace Puck.World;
 /// (<see cref="WorldIdentity.Avatar"/>), or <see langword="null"/> for a selector every body reads.</param>
 /// <param name="Otherwise">The row a body the guard admits takes when its register names no case, or
 /// <see langword="null"/> for none; only an avatar-guarded selector carries one.</param>
+/// <param name="Resident">The looks this selector switches its bodies among that a body wearing any one of them keeps
+/// resident, each named once: usually its cases' rows and the row a body wears while its register names no case. Only
+/// a look selector carries one, and <see langword="null"/> (the default) keeps nothing resident.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldRowSelector(
     [property: DocumentText("a row selector's name")] string Name,
@@ -32,7 +40,9 @@ public sealed record WorldRowSelector(
     [property: DocumentText("an avatar module's content key")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Avatar = null,
     [property: DocumentText("a kit or look row name")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Otherwise = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Otherwise = null,
+    [property: DocumentText("a look row name")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Resident = null
 ) {
     /// <summary>Returns the row the first selector that applies to the body picks: the one reading every caller of an
     /// assignment's selectors shares, so the server's selection, its preview of a replacement document and a work price

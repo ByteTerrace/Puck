@@ -8311,6 +8311,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.assignment.select[].cases[].row` | `WorldRowSelectorCase.Row` | a kit or look row name |
 | `kits.assignment.select[].avatar` | `WorldRowSelector.Avatar` | an avatar module's content key |
 | `kits.assignment.select[].otherwise` | `WorldRowSelector.Otherwise` | a kit or look row name |
+| `kits.assignment.select[].resident` | `WorldRowSelector.Resident` | a look row name |
 | `defaultSeatKit` | `WorldDefinition.DefaultSeatKitRaw` | a kit in the composed world |
 | `addons[].name` | `WorldAddonRow.Name` | an addon name |
 | `addons[].modulePath` | `WorldAddonRow.ModulePath` | a path or document locator |
@@ -8539,6 +8540,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.assignment.select[].cases[].row` | `WorldRowSelectorCase.Row` | a kit or look row name |
 | `looks.assignment.select[].avatar` | `WorldRowSelector.Avatar` | an avatar module's content key |
 | `looks.assignment.select[].otherwise` | `WorldRowSelector.Otherwise` | a kit or look row name |
+| `looks.assignment.select[].resident` | `WorldRowSelector.Resident` | a look row name |
 | `hud.defaults.cursor.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
 | `hud.defaults.cursor.visible[reading].name` | `OverlayPredicate.Reading.Name` | a presentation reading's source name, in the readings vocabulary |
 | `hud.defaults.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
