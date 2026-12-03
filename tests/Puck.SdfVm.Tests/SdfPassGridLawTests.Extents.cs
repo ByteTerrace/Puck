@@ -101,9 +101,9 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
             Assert.Equal(expected: (Extent, Extent), actual: node.Extent);
             Assert.Equal(expected: reconstructs, actual: node.Plan!.Storages.Any(predicate: static item => item.Versions.Any(predicate: static version => version.EndsWith(comparisonType: StringComparison.Ordinal, value: $"${SdfWorldPackage.CurrentColor}"))));
         }
-        // Each publication of the irradiance volume renders the view again (SdfWorldTables.UpdateTablesSignature).
+        // Wait for the view to reuse its output. Camera samples and other background work can continue between renders.
         current = current with { EnableCadenceGate = true };
-        view.StandConverged(context: in context);
+        view.WaitForCadence(context: in context);
         Assert.Equal(expected: RenderGraphInstanceStatus.Waiting, actual: view.Runtime.Latest!.Instances[0].Status);
         // The resolve-only value is outside the native pass signature, but changing it must still render once.
         current = current with { Views = [current.Views[0] with { UpscaleSharpness = 0.9f }] };

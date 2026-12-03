@@ -801,14 +801,16 @@ public sealed class SdfMeshLibraryLawTests {
 
         // Disk SdfMeshStore + native SdfMeshLibrary round-trip (Canonical + TryDecode + TryTake).
         using var scratch = new Puck.Testing.TemporaryDirectory(bestEffortDelete: true, prefix: $"puck-mesh-library-recolor-{kind}-");
-        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
+        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes")) {
+            Account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30), lowMemorySignaled: static () => false),
+        };
         UInt128 identity = 0x5EED_0010ul;
 
         Assert.True(condition: store.Write(geometry: sourceGroup.Sealed, identity: identity, materials: sourceGroup.MaterialOrder, mesh: mesh));
 
         using var diskLibrary = new SdfMeshLibrary(allocator: new Puck.Abstractions.Memory.SystemAllocator(), store: store);
 
-        Assert.True(condition: diskLibrary.TryLoad(geometry: targetGroup.Sealed, identity: identity, materials: targetGroup.MaterialOrder, mesh: out var loaded, refusal: out _, declined: out _));
+        Assert.True(condition: diskLibrary.TryLoad(geometry: targetGroup.Sealed, identity: identity, materials: targetGroup.MaterialOrder, mesh: out var loaded, refusal: out var refusal, declined: out _), userMessage: refusal);
         Assert.NotNull(@object: loaded);
         Assert.Equal(expected: expectedTargetTriangles, actual: loaded!.TriangleMaterials.ToArray());
         Assert.True(condition: diskLibrary.TryTake(geometry: thirdGroup.Sealed, identity: identity, materials: thirdGroup.MaterialOrder, mesh: out var renumbered));

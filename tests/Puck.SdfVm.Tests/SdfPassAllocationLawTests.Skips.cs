@@ -14,7 +14,7 @@ namespace Puck.SdfVm.Tests;
 public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
     // Whether the mesh part bound its pipeline in a view's latest completed frame.
     private static bool MeshRan(SdfFrame frame) {
-        var gpu = new FakeGpuDevice(trackObjects: true) { DistinctBuffers = true };
+        var gpu = new FakeGpuDevice(trackObjects: true);
         var pipelines = SdfTestPipelines.Cache();
         using var view = new SdfTestView(
             device: gpu,
