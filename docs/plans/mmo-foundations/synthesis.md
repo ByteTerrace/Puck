@@ -87,7 +87,7 @@ the memo:
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
    ([puck-today, section 2](puck-today.md#2-write-back-and-the-travelling-projection)).
-   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1686-1687`):
+   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1702-1703`):
 
    ```csharp
    private WorldIdentity? HomeIdentity(WorldCrossingArrival arrival, int index, string id) => ((
@@ -193,7 +193,7 @@ whole-population defect (Old School RuneScape's item-definition merge,
 [persistence, section 1](persistence.md#1-storing-characters)) **[record]**.
 
 **What exists.** An identity copies its template at seed **[opened]**
-(`src/Puck.World.Server/WorldOwnedWorlds.cs:835`):
+(`src/Puck.World.Server/WorldOwnedWorlds.cs:841`):
 
 ```csharp
     private WorldDefinition Seed(WorldDefinition template, WorldIdentitySeed seed) => template with {
@@ -490,7 +490,7 @@ gates on is forgeable by its owner (A1) and writable by any colocated world
 
 **What exists.** `TryAdopt` writes every carried fact and crossing pool through
 the identity's own write door and nothing else, skipping a home-scoped name
-**[opened]** (`src/Puck.World.Schema/WorldIdentity.Records.cs:241-245`):
+**[opened]** (`src/Puck.World.Schema/WorldIdentity.Records.cs:228-232`):
 
 ```csharp
         foreach (var cell in (carried.Facts?.Cells ?? [])) {
