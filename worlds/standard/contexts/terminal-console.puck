@@ -9,14 +9,14 @@
 // the line appear as it is typed and the replies it draws, and a player learns it by watching another. Its state is
 // keyed by the terminal, not by the body typing.
 //
-// Engaged at a terminal, the console key (the backtick, `toggleSources`) opens the terminal's console; it closes it again
-// (as do any `closeSources`), and the console closes when the body that has it open steps back from the terminal.
-// Escape is not among them: it opens the menu (../menu.puck), which the console's controls do not offer. While the console
-// is open, every seat engaged at that terminal works it: its controls are the console's alone,
-// every character its keyboard commits is typed into the terminal's line, Enter runs it, Backspace erases its last
-// character, and nothing the seat presses moves its body or its camera. The console key itself is never typed. A letter
-// is typed in lower case, so a line matches without case. The console key reaches the console rather than the host's
-// developer console because the host's always-active plane answers only a source the seat's active page leaves unbound.
+// Engaged at a terminal, the console key (the backtick, `toggleSources`) opens the terminal's console; it closes it
+// again (as do any `closeSources`), and the console closes when the body that has it open steps back from the
+// terminal. Escape is not among them: it opens the menu (../menu.puck), which the console's controls do not offer.
+// While the console is open, every seat engaged at that terminal works it: its controls are the console's alone, every
+// character its keyboard commits is typed into the terminal's line, Enter runs it, Backspace erases its last character,
+// and nothing the seat presses moves its body or its camera. The console key itself is never typed. A letter is typed
+// in lower case, so a line matches without case. The console key reaches the console rather than the host's developer
+// console because the host's always-active plane answers only a source the seat's active page leaves unbound.
 //
 // A line runs only when it is one of the console's command lines, written in lower case, and the terminal offers it.
 // Running a command posts its `action` and `value` to that terminal's mailbox (`terminalAction` and `terminalValue`),
@@ -137,10 +137,10 @@ function terminalConsoleOverlay(count, toggleSources, closeSources, enterSources
   }
 }
 
-// The consoles of a terminalPlay world's first `count` terminals (a terminal past them has no console, so the console key
-// does nothing there): bodies 0 to `seats` - 1 seeded and up to `capacity` keyed,
-// and the local seats 1 to `seats` typing (a step's input events are read for a literal seat). `keysPerStep` bounds the
-// characters a seat's line takes in one step.
+// The consoles of a terminalPlay world's first `count` terminals (a terminal past them has no console, so the console
+// key does nothing there): bodies 0 to `seats` - 1 seeded and up to `capacity` keyed, and the local seats 1 to `seats`
+// typing (a step's input events are read for a literal seat). `keysPerStep` bounds the characters a seat's line takes
+// in one step.
 template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep = 16) {
   let shown = {
     greeting ["type help for the commands"]
@@ -149,16 +149,9 @@ template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep =
   let commands = map(shown.commands, command => ({ action: 0, value: 0, reply [], terminals: null } with command))
   let unknownNumber = length(commands) + 1
   let stride = length(commands) + 2
-  let restricted = flatMap(
-    range(0, length(commands)),
-    c => ((commands[c].terminals == null) ? [] : map(
-      commands[c].terminals,
-      t => { key: $"{t * stride + c + 1}", value: 1 }
-    ))
-  )
+  let restricted = flatMap(commands, command => ((command.terminals == null) ? [] : command.terminals))
   let replies = concat([shown.greeting], map(commands, command => command.reply), [shown.unknown])
-  let bodies = map(range(0, seats), body => $"{body}")
-  let numbers = map(range(1, count + 1), number => $"{number}")
+  let numbers = range(1, count + 1)
 
   channels [
     { name: "terminalConsole", shape: Binary, composition: true }
@@ -177,11 +170,10 @@ template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep =
       }
     ]
     world {
-      row {
-        name: "terminalConsoleAt"
-        kind: Int
-        capacity: capacity
-        cells: map(bodies, body => { key: body, value: 0 })
+      table terminalConsoleAt capacity(capacity) {
+        for body in range(0, seats) {
+          [body] = 0
+        }
       }
       for name in [
         "terminalConsoleOpen", "terminalConsolePosed", "terminalLength", "terminalEntered", "terminalRan",
@@ -194,11 +186,10 @@ template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep =
         }
       }
       // Each terminal's own number, so a rule sweeping the terminals can do arithmetic with the one it is on.
-      row {
-        name: "terminalNumber"
-        kind: Int
-        capacity: count
-        cells: map(range(1, count + 1), number => { key: $"{number}", value: number })
+      table terminalNumber capacity(count) {
+        for number in numbers {
+          [number] = number
+        }
       }
       for name in ["terminalLine", "terminalLast", "terminalReply"] {
         table $"{name}" capacity(count) {
@@ -208,46 +199,41 @@ template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep =
         }
       }
       // The command table: each line's number, and each number's action, value and whether every terminal offers it.
-      row {
-        name: "terminalCommandOf"
-        kind: Int
-        capacity: length(commands)
-        cells: map(range(0, length(commands)), c => { key: commands[c].line, value: c + 1 })
+      table terminalCommandOf capacity(auto) {
+        for (command, c) in commands {
+          [command.line] = c + 1
+        }
       }
-      row {
-        name: "terminalCommandAction"
-        kind: Int
-        capacity: length(commands)
-        cells: map(range(0, length(commands)), c => { key: $"{c + 1}", value: commands[c].action })
+      table terminalCommandAction capacity(auto) {
+        for (command, c) in commands {
+          [c + 1] = command.action
+        }
       }
-      row {
-        name: "terminalCommandValue"
-        kind: Int
-        capacity: length(commands)
-        cells: map(range(0, length(commands)), c => { key: $"{c + 1}", value: commands[c].value })
+      table terminalCommandValue capacity(auto) {
+        for (command, c) in commands {
+          [c + 1] = command.value
+        }
       }
-      row {
-        name: "terminalCommandAll"
-        kind: Int
-        capacity: length(commands)
-        cells: map(
-          range(0, length(commands)),
-          c => { key: $"{c + 1}", value: (commands[c].terminals == null) }
-        )
+      table terminalCommandAll capacity(auto) {
+        for (command, c) in commands {
+          [c + 1] = (command.terminals == null) ? 1 : 0
+        }
       }
       // The terminals a restricted command is offered at, keyed `terminal * stride + command`.
-      row {
-        name: "terminalOffers"
-        kind: Int
-        capacity: maximum(1, length(restricted))
-        cells: restricted
+      table terminalOffers capacity(maximum(1, length(restricted))) {
+        for (command, c) in commands {
+          if command.terminals != null {
+            for t in command.terminals {
+              [t * stride + c + 1] = 1
+            }
+          }
+        }
       }
       // Each reply, its lines joined by line breaks, keyed by what ran (terminalRan).
-      row {
-        name: "terminalReplies"
-        kind: Text
-        capacity: length(replies)
-        cells: map(range(0, length(replies)), r => { key: $"{r}", value: terminalJoin(replies[r]) })
+      table terminalReplies capacity(auto) {
+        for (reply, r) in replies {
+          [r] = terminalJoin(reply)
+        }
       }
     }
   }
