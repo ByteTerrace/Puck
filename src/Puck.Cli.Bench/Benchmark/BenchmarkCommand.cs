@@ -19,8 +19,8 @@ namespace Puck.Cli.Bench;
 /// (<c>summary.md</c>); <c>puck benchmark compare</c> and <c>--against</c> compare two reports. The World plays each route
 /// itself (<c>world.benchmark</c>); this verb launches, collects and compares, and holds no copy of a route.
 /// </summary>
-/// <remarks>Without <c>--route</c> it runs the standing set (<see cref="StandingLegs"/>). A leg whose dependency the
-/// World does not have yet is reported unrun with the World's own reason.</remarks>
+/// <remarks>Without <c>--route</c> it runs the standing set (<see cref="StandingLegs"/>). A leg the World cannot play
+/// (a seat count past its seats) is reported unrun with the World's own reason.</remarks>
 public static partial class BenchmarkCommand {
     private const string Verb = "benchmark";
     // Seconds the verb's own budget outlasts the run's wall-time limit: the boot, the renderer's readiness and the
@@ -30,17 +30,12 @@ public static partial class BenchmarkCommand {
     // The most loops world.benchmark plays; the World refuses more.
     private const int MaxLoops = 16;
     private const int MaxSeats = 4;
-    private const string GalleryDocument = "gallery.puck";
-    private const string GalleryWorld = "worlds/gallery/" + GalleryDocument;
     private const string GalleryRoute = "gallery";
     private const string GalleryQuickRoute = "gallery-quick";
-    private const string DebugRoute = "debug";
-    private const string MoonRoute = "moon";
     // What world.benchmark answers while a route waits for the navigation it plans over, and while a run plays.
     private const string PreparingPrefix = "[world.benchmark: preparing";
     private const string PlayingPrefix = "[world.benchmark: playing";
-    // What world.benchmark answers for a route the running document does not author, and for a seat count it cannot play.
-    private const string NoRouteMarker = "names no route of the running world";
+    // What world.benchmark answers for a seat count it cannot play.
     private const string SeatsMarker = " seats needs seat ";
     private static readonly TimeSpan BootTimeout = TimeSpan.FromSeconds(seconds: 120);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 1);
@@ -48,9 +43,8 @@ public static partial class BenchmarkCommand {
     // How long a client of a remote authority may take for its seat's body to be handed over and delivered.
     private static readonly TimeSpan RemoteTimeout = TimeSpan.FromSeconds(seconds: 120);
 
-    // One route a leg plays in its World: the name its run is reported under, the route, and why it is not run when the
-    // running document does not author it (null for a route that must be authored).
-    private sealed record Play(string Name, string Route, string? WaitsOn = null);
+    // One route a leg plays in its World: the name its run is reported under, and the route.
+    private sealed record Play(string Name, string Route);
 
     // One World a run boots, and the routes it plays one after another: the backend (null headless), the remote
     // authority its seat joins (null in process, "local" or "issued" for a listening World this verb starts beside it, or an
@@ -58,7 +52,7 @@ public static partial class BenchmarkCommand {
     private sealed record Leg(string Name, WorldBackendPreference? Backend, string? Remote, int Seats, IReadOnlyList<Play> Plays);
 
     private sealed class RunOptions {
-        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world's asset package folder, .puck source or .world.json document (default {GalleryWorld}). A player install's package (its world folder) and its Puck.World.dll (--world-artifact) run the release a player runs." };
+        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => CliPaths.OfficialWorld, Description = $"The world's asset package folder, .puck source or .world.json document (default {CliPaths.OfficialWorld}). A player install's package (its world folder) and its Puck.World.dll (--world-artifact) run the release a player runs." };
         public readonly Option<string?> Route = new("--route") { Description = "The name of a `routes` row of the world's document, or a .puck source whose test blocks are the route, each a chapter. Omitted runs the standing set." };
         public readonly Option<string?> Chapter = new("--chapter") { Description = "Play only the chapters whose names start with this prefix; omitted plays every chapter in declaration order." };
         public readonly Option<string[]> Backends = new("--backend") { AllowMultipleArgumentsPerToken = true, Description = "Windowed graphics backends to play on, each in its own fresh World: directx and vulkan. Omitted plays both on Windows and vulkan elsewhere. Ignored with --headless." };
@@ -98,10 +92,9 @@ public static partial class BenchmarkCommand {
 
         options.Command.SetAction((parse, token) => Task.FromResult(Run(options, parse, sampleHost, token)));
         options.Command.Detail($"""
-            Without --route the gallery root plays gallery-quick and gallery in fresh Worlds on each backend. If --world
-            names another document, the standing set plays debug and moon in the same World on each backend, plus debug
-            against a listening World on this machine with one seat and with four. With --route it plays that route on each
-            backend, in process or against --remote, on --seats seats.
+            Without --route the world (the official world unless --world names another) plays its gallery-quick and gallery
+            routes in fresh Worlds on each backend. With --route it plays that route on each backend, in process or against
+            --remote, on --seats seats.
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
             profile, waits (windowed, at most ten minutes) for its settled stamp to read settled, arms the route at the named
             tick and resumes, so every line of a fresh run lands on the same absolute tick from the boot image and the run
@@ -160,7 +153,7 @@ public static partial class BenchmarkCommand {
             """);
         options.Command.Add(compare);
 
-        var serveWorld = new Option<string>("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world to serve (default {GalleryWorld}); the client machine needs the same checkout." };
+        var serveWorld = new Option<string>("--world") { DefaultValueFactory = _ => CliPaths.OfficialWorld, Description = $"The world to serve (default {CliPaths.OfficialWorld}); the client machine needs the same checkout." };
         var serveListen = new Option<string>("--listen") { Required = true, Description = "The ip:port the authority binds, on this machine's address on the network the client reaches it by (the any-address binds every interface)." };
         var serveBundle = new Option<string>("--bundle") { Required = true, Description = "The directory the client's half is written to: its delta (pair.delta.json), manifest and the client's own federation key. Copy it to the client machine." };
         var serveSeats = CliOptions.Count("--seats", $"The remote players the authority admits (1..{MaxSeats}, default 1).", 1, 1, MaxSeats);
@@ -325,7 +318,7 @@ public static partial class BenchmarkCommand {
         var routeName = ((route is null) ? null : (File.Exists(path: route) ? RouteName(root: root, path: route) : route));
         var prefix = (parse.GetValue(options.Chapter) ?? string.Empty);
         var legs = ((route is null)
-            ? StandingLegs(backends: backends, gallery: PuckPaths.Comparer.Equals(x: Path.GetFileName(path: world), y: GalleryDocument))
+            ? StandingLegs(backends: backends)
             : backends.Select(selector: backend => new Leg(Backend: backend, Name: routeName!, Plays: [new Play(Name: routeName!, Route: route)], Remote: remote, Seats: parse.GetValue(options.Seats))).ToArray());
         var runs = new JsonArray();
         var unrun = new JsonArray();
@@ -407,21 +400,13 @@ public static partial class BenchmarkCommand {
         return exit;
     }
 
-    private static Leg[] StandingLegs(WorldBackendPreference?[] backends, bool gallery) => gallery
-        ? [
-            .. backends.SelectMany(selector: static backend => new[] {
-                new Leg(Backend: backend, Name: GalleryQuickRoute, Plays: [new Play(Name: GalleryQuickRoute, Route: GalleryQuickRoute)], Remote: null, Seats: 1),
-                new Leg(Backend: backend, Name: GalleryRoute, Plays: [new Play(Name: GalleryRoute, Route: GalleryRoute)], Remote: null, Seats: 1),
-            }),
-        ]
-        : [
-            .. backends.Select(selector: static backend => new Leg(Backend: backend, Name: DebugRoute, Plays: [
-                new Play(Name: DebugRoute, Route: DebugRoute),
-                new Play(Name: MoonRoute, Route: MoonRoute, WaitsOn: "the world authors no `moon` route: the round trip (the pad, the sky seam, a landing on the moon and back) plays here once it does"),
-            ], Remote: null, Seats: 1)),
-            new Leg(Backend: backends[0], Name: "remote", Plays: [new Play(Name: "remote", Route: DebugRoute)], Remote: "local", Seats: 1),
-            new Leg(Backend: backends[0], Name: "four-seat", Plays: [new Play(Name: "four-seat", Route: DebugRoute)], Remote: "local", Seats: MaxSeats),
-        ];
+    // The routes the gallery module authors (the official world imports it), each in a fresh World on each backend.
+    private static Leg[] StandingLegs(WorldBackendPreference?[] backends) => [
+        .. backends.SelectMany(selector: static backend => new[] {
+            new Leg(Backend: backend, Name: GalleryQuickRoute, Plays: [new Play(Name: GalleryQuickRoute, Route: GalleryQuickRoute)], Remote: null, Seats: 1),
+            new Leg(Backend: backend, Name: GalleryRoute, Plays: [new Play(Name: GalleryRoute, Route: GalleryRoute)], Remote: null, Seats: 1),
+        }),
+    ];
 
     // The backends to play on: none for a headless run (one World, no device), the ones named, or both on Windows and
     // Vulkan elsewhere. A report holds one run per backend and says which, so automatic selection is no backend.
@@ -728,9 +713,6 @@ public static partial class BenchmarkCommand {
         var armed = live.Run(line, 60);
 
         if (!armed.Ok) {
-            if ((play.WaitsOn is { } waits) && armed.Output.Contains(NoRouteMarker, StringComparison.Ordinal)) {
-                return new Outcome(Competition: null, Name: play.Name, Route: play.Route, Run: null, Unrun: waits);
-            }
             if (armed.Output.Contains(SeatsMarker, StringComparison.Ordinal)) {
                 return new Outcome(Competition: null, Name: play.Name, Route: play.Route, Run: null, Unrun: armed.Output);
             }

@@ -16,8 +16,8 @@ public interface IStateReader {
     StateArena Arena { get; }
     /// <summary>Gets the raw values the enclosing rule's locals computed for the evaluation in flight, each in its
     /// own local's kind. The evaluator writes the slots it computes before the gate reads them, so the span is the
-    /// host's own scratch and is at least <see cref="RuleCapacity.MaxLocalsPerRule"/> wide.</summary>
-    Span<long> Locals { get; }
+    /// host's own scratch and is sized by <see cref="IEffectHost.ReserveLocals"/> before rule evaluation.</summary>
+    Span<long> Locals => [];
     /// <summary>Gets the lexical pool-instance registers for the evaluation in flight. A compiled qualified field
     /// names one register slot; the evaluator sets and restores that slot around a claim or pool sweep. Readers
     /// that cannot evaluate pool rules expose the empty default span, so ordinary rules carry no extra state.</summary>

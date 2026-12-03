@@ -23,11 +23,22 @@ namespace Puck.SdfVm.Tests;
 /// </summary>
 public sealed class SdfWorldPassesHostParkingLawTests {
     private const uint Extent = 32;
+    private static readonly SdfResidencyParking TestParking = new(PressedSeconds: 2d, IdleSeconds: 30d, ForgetLightingSeconds: 60d, WakeHoldSeconds: 1.5d);
     // Frames past the pressed wait, so a let-go residency has had every chance to park.
-    private const int PressedFrames = ((int)(SdfWorldResidency.PressedParkSeconds * 60d) + 30);
+    private const int PressedFrames = ((int)(2d * 60d) + 30);
     // Frames past the idle wait, so a residency that stays resident here stays for a reason other than the clock.
-    private const int IdleFrames = ((int)(SdfWorldResidency.IdleParkSeconds * 60d) + 30);
+    private const int IdleFrames = ((int)(30d * 60d) + 30);
 
+    [Fact]
+    public void NeutralParkingNeverParksOnATimer() {
+        using var rig = new Rig(displayed: false, parking: null);
+
+        rig.UntilTablesBuilt();
+        rig.Frames(count: IdleFrames);
+
+        Assert.False(condition: rig.Host.IsParked, userMessage: rig.Host.DescribeParking());
+        Assert.NotNull(@object: rig.Host.Tables);
+    }
     [Fact]
     public void AHostNothingEverDisplayedParks() {
         using var rig = new Rig(displayed: false);
@@ -118,7 +129,8 @@ public sealed class SdfWorldPassesHostParkingLawTests {
         private readonly FrameContext m_context;
         private readonly SdfWorldPasses m_passes;
 
-        public Rig(bool displayed) {
+        public Rig(bool displayed) : this(displayed: displayed, parking: TestParking) { }
+        public Rig(bool displayed, SdfResidencyParking? parking) {
             m_gpu = new FakeGpuDevice(clock: m_clock);
             Displayed = displayed;
 
@@ -151,6 +163,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
             ) {
                 Lights = SdfEnvironmentFixture.ShadowedDirectional(),
                 Sky = new SdfSky(),
+                Parking = parking,
             };
 
             SdfWorldResidency? host = null;

@@ -326,6 +326,8 @@ public readonly record struct WorldPatrolSample(float X, float Y) {
 /// <see langword="null"/> for <see cref="DefaultPortalLead"/>; <see cref="PortalLead"/> is what a reader resolves
 /// through. Finite and non-negative.</param>
 /// <param name="PatrolSamples">Additional normalized viewport coordinates for the patrol tool.</param>
+/// <param name="DefaultCamera">The named camera in <c>cameras</c> presented when no local seat or session camera frames
+/// the world; absent uses the neutral origin camera.</param>
 public sealed record WorldViewDefaults(
     IReadOnlyList<WorldViewLayout>? Layouts = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("seatRig"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraProgram? SeatRigRaw = null,
@@ -343,11 +345,13 @@ public sealed record WorldViewDefaults(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldViewTransition? BuiltinTransition = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldSeatFraming>? Framings = null,
     [property: System.Text.Json.Serialization.JsonPropertyName("portalLead"), System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] float? PortalLeadRaw = null,
-    IReadOnlyList<WorldPatrolSample>? PatrolSamples = null
+    IReadOnlyList<WorldPatrolSample>? PatrolSamples = null,
+    [property: DocumentName(WorldNameKind.Camera, WorldNameRole.Names)]
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? DefaultCamera = null
 ) {
     /// <summary>The walk, in metres, within which a portal's glass out of sight keeps the world behind it resident when
-    /// a document authors no <c>portalLead</c>.</summary>
-    public const float DefaultPortalLead = 16f;
+    /// a document authors no <c>portalLead</c>: neutral zero warms no out-of-sight portal until authored.</summary>
+    public const float DefaultPortalLead = 0f;
 
     /// <summary>Gets how early this world's portals warm the worlds behind them: a glass out of its viewer's sight keeps
     /// its world resident while the viewer's walk to the glass's facing side, plus the glass's own reach, is no longer

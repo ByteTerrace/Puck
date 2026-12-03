@@ -112,11 +112,15 @@ public sealed partial class WorldInstanceHost {
 
         for (var index = 0; (index < sessions.Count); index++) {
             var session = sessions.Values[index];
-            // An infinity layer is a far view of its destination: it never gives more than a glimpse.
-            var most = ((sessions.Keys[index] is WorldObservationSite.InfinityLayer) ? WorldAttention.Glimpsed : WorldAttention.Watched);
+
+            if (sessions.Keys[index] is WorldObservationSite.InfinityLayer layer) {
+                session.Attention = InfinityLayerAttention(definition: owner.Server.Configuration, name: layer.Name);
+
+                continue;
+            }
 
             if (session.Source.Attention is not { } reach) {
-                session.Attention = most;
+                session.Attention = WorldAttention.Watched;
 
                 continue;
             }
@@ -146,9 +150,22 @@ public sealed partial class WorldInstanceHost {
                 }
             }
 
-            var read = WorldSessionAttention.At(attention: reach, nearestSquared: nearest);
-
-            session.Attention = ((read < most) ? read : most);
+            session.Attention = WorldSessionAttention.At(attention: reach, nearestSquared: nearest);
         }
+    }
+
+    // The maximum attention a named sky view layer grants its destination: the layer's authored attention, or Watched
+    // when omitted (bounded by Through(owner) in ReadAttention).
+    private static WorldAttention InfinityLayerAttention(WorldDefinition definition, string name) {
+        if (definition.Render.Sky?.Layers is { } layers) {
+            for (var index = 0; (index < layers.Count); index++) {
+                if (layers[index] is WorldRenderSkyLayer.View { Name: { } layerName } view
+                    && string.Equals(a: layerName, b: name, comparisonType: StringComparison.Ordinal)) {
+                    return (view.Attention ?? WorldAttention.Watched);
+                }
+            }
+        }
+
+        return WorldAttention.Watched;
     }
 }

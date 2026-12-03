@@ -99,7 +99,7 @@ companion(owner: 1, slot: companionLabBodies[1], position: [9.2, 1.52, 3], roste
 for (slot, owner) in companionLabBodies {
   companionTorch(owner: owner, slot: slot)
   companionLock(owner: owner)
-  companionMarks(owner: owner, capacity: companionLabCapacity)
+  companionMarks(owner: owner)
   companionQuest(owner: owner, questId: "labFlight")
 }
 companionCamera(owner: 0, slot: companionLabBodies[0])

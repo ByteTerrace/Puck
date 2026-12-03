@@ -411,13 +411,33 @@ public sealed class CrossingReplayLawTests {
         tape.NoteTick();
 
         var principal = server.Population.PeerPrincipal(index: Slot);
+        var mobility = request.Members[0].Mobility!.Value;
+
+        // The traveler's seat admits its input profile through the door its source forwards it by, as a remote seat
+        // does, never through this authority's own loopback.
+        Assert.True(
+            condition: WorldLocalForwardedAuthority.TryApplySubmission(
+                completion: static _ => { },
+                mobility: in mobility,
+                operationId: Guid.Empty,
+                payload: new WorldSubmissionPayload.Command(Value: new WorldCommand.AdmitInput(
+                    EntityIndex: Slot,
+                    Principal: principal,
+                    Sources: Fixtures.InputProfile(server: server)
+                )),
+                reason: out var forwardReason,
+                server: server,
+                sourceAuthority: request.SourceAuthority
+            ),
+            userMessage: forwardReason
+        );
+        Assert.True(condition: server.Input.TryGet(input: out _, principal: principal), userMessage: "the forwarded input profile was refused");
 
         for (var tick = 0; (tick < 10); tick++) {
             server.PublishFederatedIntent(
                 leaseId: 1,
                 submission: Fixtures.Input(
                     server: server,
-                    link: transport,
                     tick: server.NextInputTick,
                     body: Slot,
                     image: Channels.RoleOrdinals.Intent(

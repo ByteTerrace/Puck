@@ -212,8 +212,8 @@ worktree boot falls back to the committed test cartridges.
   `materialName=` palette entry). `world.patrol stop` clears every armed
   `world.at` line, not only the patrol's.
 - **Capture motion on exact ticks.** `puck motion` does it for the Moth in one
-  command, but it boots the debug world (its `motion` layout is
-  `studio.puck`'s), so it is held; the procedure under it runs on any World.
+  command, in the Moth lab's motion studio (`worlds/debug/labs/moth.puck`); the
+  procedure under it runs on any World.
   Calls over MCP land wherever the World has stepped to, so a script whose inputs and stills must land on exact ticks
   is armed in one line with `world.at` and waited for with `world.wait until
   <tick>`; `world.lockstep on` makes a windowed World's presentation repeat
@@ -262,15 +262,15 @@ worktree boot falls back to the committed test cartridges.
   only by naming its invariant (AGENTS.md lifts test requirements for the
   refactoring campaign); a feature is shown by running it
   ([decision](../../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)).
-  `puck sweep` and `puck benchmark` boot `worlds/debug` unless `--world` names
-  another, and `--world` alone is not enough: the default sweep plan,
+  `puck sweep` boots `worlds/debug` unless `--world` names another (`puck benchmark`
+  boots `worlds/official`), and `--world` alone is not enough: the default sweep plan,
   `worlds/debug/sweep.json`, runs every `worlds/debug/*-tests.puck` (held
   fixtures among them) and tours `debug.go` stops only the debug world defines,
   so a sweep of a gallery root or a lab also takes a `--plan` written for that
   world, or `--no-scenarios` with only the tools and stops it defines.
-  `puck benchmark` without `--route` plays the held standing set (the debug
-  route, the moon trip), and no gallery root carries a route, so it takes a
-  lab's `--world` and one of that lab's routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
+  `puck benchmark` without `--route` plays the standing set, the gallery module's
+  `gallery-quick` and `gallery` routes, which the official world imports; a lab
+  takes its own `--world` and one of its routes. `puck sweep` reads the tools, reports, budgets and counters on a headless
   World (booted with `--paused` before its first tick and held between calls,
   so its ticks repeat), `--tour` (or `--attach <world>`) the rendered signals
   and the capture tour (each still pinned to a named tick, lockstep on,
@@ -287,7 +287,7 @@ worktree boot falls back to the committed test cartridges.
   counters. Whatever it could not measure
   (a closed attachment, a spent `--timeout-seconds`, a metric a rule reads that the
   answer lacks) is reported unmeasured and fails the run like red
-  ([CLI reference](../../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)).
+  ([CLI reference](../../../../docs/reference/cli.md#puck-sweepa-worlds-sweep)).
 
 After an attached sweep tour, check `body.where 0` and `world.rate` before another
 reproduction: the tour leaves authority paused and the seat in its final

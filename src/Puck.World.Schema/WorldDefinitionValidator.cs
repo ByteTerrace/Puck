@@ -1029,8 +1029,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         ValidateSeatActivation(
-            seatActivation: definition.Population.SeatActivation,
-            localSeats: localSeats,
+            seatActivation: definition.Population.SeatActivationRaw,
             errors: errors
         );
 
@@ -1452,16 +1451,12 @@ public static partial class WorldDefinitionValidator {
             );
         }
 
-        // The contact solver. The engine holds no tuning of its own, so collision is REQUIRED exactly when the
-        // census implies a body to resolve contacts for (the kits/views derived refusal, not a flat floor): a
-        // bodyless document may author none and reads the inert WorldCollision.Absent.
-        if (definition.CollisionRaw is null) {
-            if (definition.Population.Capacity > 0) {
-                errors.Add(item: "collision is required when the census implies a body (bodies.capacity > 0) — author it, or inherit a basis that does.");
-            }
-        } else {
+        // The contact solver's tuning is the author's: a document that authors none, bodies or not, reads the neutral
+        // WorldCollision.Absent (no skin, one relaxation pass, only level ground grounds) — a void its players fall
+        // through, a tabletop, a world of colliderless kits. Only an authored section is range-checked.
+        if (definition.CollisionRaw is { } collision) {
             ValidateCollision(
-                collision: definition.CollisionRaw,
+                collision: collision,
                 errors: errors
             );
         }

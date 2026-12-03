@@ -676,7 +676,7 @@ per body-state `ActionFact` (`grounded`, `airborne`, `rising`, `falling`,
 `inmedium`, `atmediumband`, `holdingunwalkable` — holding a surface row whose face is
 outside the world's own walkable cone — `unsupported` — holding a free row with
 lift — `resting`, written only by the rigid solver once a rigid body's
-linear and angular velocity latch to zero, and `weightless`, where the world's gravity field pulls under one metre a second squared; `AffectedBy` has no bit, being a relationship rather than a state). The mask is derived through the SAME
+linear and angular velocity latch to zero, and `weightless`, where the world's gravity field pulls under the kit's `motion.upTurn.minField` (any pull at all orients a kit authoring none; the standard kits author a metre a second squared); `AffectedBy` has no bit, being a relationship rather than a state). The mask is derived through the SAME
 predicate the kit's action gates read, so the snapshot, the gates, and the
 `body.where` echo cannot disagree; a decoder refuses an undeclared bit by
 name. `WorldSessionMirror.Facts(int)` and `WorldClient.Facts(int)` front it

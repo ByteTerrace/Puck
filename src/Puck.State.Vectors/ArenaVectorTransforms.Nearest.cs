@@ -81,31 +81,27 @@ public static partial class ArenaVectorTransforms {
             return false;
         }
 
-        var candidateCount = from.Count;
-
-        using var candidatesLease = arena.Scratch.Rent<NearestCandidate>(length: candidateCount);
         using var matchesLease = arena.Scratch.Rent<VectorTransforms.NearestMatch>(length: request.K);
 
-        var candidates = candidatesLease.Span;
-        var gathered = GatherCandidates(from: in from, candidates: candidates, whereRowOrdinal: request.WhereRowOrdinal);
-
+        var isFixedScore = into.Kind is (CellKind.Fixed or CellKind.Text);
         var matches = matchesLease.Span;
-        var matched = VectorTransforms.SelectNearest(
-            candidates: candidates[..gathered],
-            excludeKey: (arena.Keys.TryGetName(
-                key: request.Exclude,
-                name: out var excluded
-            )
-                ? excluded
-                : null
-            ),
-            farthest: request.Farthest,
-            isFixedScore: (into.Kind is (CellKind.Fixed or CellKind.Text)),
-            k: request.K,
+        var selection = new VectorTransforms.NearestSelection(
             query: query.Span,
             results: matches,
+            farthest: request.Farthest,
+            isFixedScore: isFixedScore,
             threshold: request.Threshold
         );
+        var cursor = 0;
+
+        while (arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: from.RowOrdinal)) {
+            if (key != request.Exclude &&
+                Admits(arena: arena, key: key, whereRowOrdinal: request.WhereRowOrdinal) &&
+                arena.TryReadVectorMemory(rowOrdinal: from.RowOrdinal, key: key, withNorm: isFixedScore, components: out var components, norm: out var norm)) {
+                selection.Consider(key: arena.Keys[key: key], vector: components.Span, squaredNorm: isFixedScore ? norm : null);
+            }
+        }
+        var matched = selection.Finish();
         var mark = arena.BeginScope();
 
         if (!TryWriteRanking(

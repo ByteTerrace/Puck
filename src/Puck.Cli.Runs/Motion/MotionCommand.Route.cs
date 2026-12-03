@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Puck.Cli.Motion;
 
 public static partial class MotionCommand {
-    private static int RunRoute(string routePath, string? output, string? worldPath, string? worldArtifact,
+    private static int RunRoute(string routePath, string? output, string worldPath, string? worldArtifact,
         string? againstArtifact, WorldBackendPreference? backend, string? cacheDirectory, int timeoutSeconds, CancellationToken cancellationToken) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository)) { return CliExit.Refused; }
         var directory = Path.GetFullPath(path: (output ?? RunDirectory.CreatePath(prefix: "puck-motion-route-")));
@@ -14,7 +14,7 @@ public static partial class MotionCommand {
         try {
             var route = Path.GetFullPath(path: routePath);
             var plan = MotionRoutePlan.Read(path: route);
-            var world = Path.GetFullPath(path: (worldPath ?? Path.Combine(path1: repository, path2: DefaultWorld)));
+            var world = Path.GetFullPath(path: worldPath);
             var spirv = WorldLaunch.NeedsSpirv(backend: backend, shape: WorldShape.Document);
 
             if (!WorldLaunch.TryResolve(build: out var lease, cancellationToken: cancellationToken, error: out var error, logDirectory: directory,

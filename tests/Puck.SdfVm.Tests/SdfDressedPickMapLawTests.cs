@@ -10,7 +10,11 @@ public sealed class SdfDressedPickMapLawTests {
             SdfVisibilityKind.Mesh => $"host{SdfVisibility.SourceOf(identity: identity)}",
             _ => null,
         };
-        public string? MaterialName(uint identity, int material) => ((Resolve(identity: identity) is { } target) ? $"{target}/{material}" : null);
+        public bool TryWriteMaterialName(uint identity, int material, Span<char> destination, out int written) {
+            written = 0;
+
+            return (Resolve(identity: identity) is { } target) && destination.TryWrite(provider: null, charsWritten: out written, handler: $"{target}/{material}");
+        }
     }
 
     [Fact]
@@ -35,7 +39,10 @@ public sealed class SdfDressedPickMapLawTests {
         Assert.Null(@object: map.Resolve(identity: Mesh(row: (group.Start + 1))));
         Assert.Equal("host0", map.Resolve(identity: Mesh(row: host.Start)));
         Assert.Equal("host0", map.Resolve(identity: Mesh(row: copies.Start)));
-        Assert.Equal("instance3/4", map.MaterialName(identity: Mesh(row: (copies.Start + 1)), material: 4));
+        Span<char> name = stackalloc char[32];
+
+        Assert.True(condition: map.TryWriteMaterialName(identity: Mesh(row: (copies.Start + 1)), material: 4, destination: name, written: out var written));
+        Assert.Equal("instance3/4", new string(value: name[..written]));
         var revision = rows.Revision;
         var captured = new SdfPickResult(1, 0, 0, 1, 1, Mesh(row: host.Start), 1, 0,
             new Puck.SignedDistance.SdfProgramBuilder().Build(), revision, map) { RowStamp = new(Revision: revision, Rows: rows) };

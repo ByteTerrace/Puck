@@ -41,9 +41,12 @@ meets by surprise. [The skill](../SKILL.md) routes here.
   and two glass lifts.
 - A kit whose collider differs from the body's last one (a kit `select` by a
   body register: the suit, noclip) steps the body to the nearest pose up its
-  axis or along world X or Z where the new volume is not embedded
-  (`WorldBody.EscapeEmbedding`), never down: the ordinary solve's shallowest
-  push from deep inside a box can be down through the floor. The standard's
+  axis or along world X or Z where the new volume is not embedded, as far as the
+  kit's `motion.embedEscape` (`WorldBody.EscapeEmbedding`; the standard's
+  motions author 8 m, the engine default 0 searches nothing), never down: the
+  ordinary solve's shallowest push from deep inside a box can be down through
+  the floor. The search does not sweep, so a reach longer than the room can set
+  the body past a ceiling. The standard's
   noclip (`worlds/standard/noclip.puck`) is a collider-less free-flight kit
   selected by its `noclip` body register, ahead of any suit selector; the debug
   world folds it into the Moth's `form` register (`worlds/debug/noclip.puck`).

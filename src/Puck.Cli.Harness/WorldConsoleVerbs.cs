@@ -30,7 +30,7 @@ public static class WorldConsoleVerbs {
                         Shape = (headless ? WorldShape.Headless : WorldShape.Windowed),
                         StateDirectory = Path.Combine(path1: runDirectory, path2: $"state-{shape}"),
                         WorkingDirectory = runDirectory,
-                        World = Path.Combine(paths: [repositoryRoot, "worlds", "gallery", "gallery.puck"]),
+                        World = Path.Combine(path1: repositoryRoot, path2: CliPaths.OfficialWorld),
                     });
                     var process = launch.Run(input: "world.affordances\nwire.errors\nquit\n", timeout: TimeSpan.FromSeconds(value: 120));
                     File.WriteAllText(path: Path.Combine(path1: runDirectory, path2: $"{shape}-stdout.log"), contents: process.Stdout);

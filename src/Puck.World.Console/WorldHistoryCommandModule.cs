@@ -232,7 +232,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
     // matched the recording; the operator is shown the hashes. Whether the restore went through the load door follows
     // the journal, which an operator's edit of a withheld row moves, so only the operator is told that too. The
     // keyframe and the re-simulated count follow the window's tick cadence, which every reader may know.
-    private CommandResult Seek(ulong target, string verb, Principal principal) {
+    private CommandResult Seek(ulong target, string verb, bool operates) {
         if (!m_history.TrySeek(
             documentPath: DocumentPath,
             refusal: out var refusal,
@@ -252,15 +252,15 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             );
         }
 
-        var route = ((m_instances.Boot?.Server.Grants.IsOperator(principal) == true)
+        var route = (operates
             ? (report.RebuiltDocument ? " (through the load door)" : " (in place)")
             : string.Empty);
         var how = ((report.KeyframeTick is { } keyframe)
             ? $"restored keyframe {keyframe}{route}, re-simulated {report.TicksResimulated} tick(s)"
             : $"re-simulated {report.TicksResimulated} tick(s) forward");
         var proof = (report.Matches
-            ? ((m_instances.Boot?.Server.Grants.IsOperator(principal) == true) ? $"authoritative 0x{report.LiveHash:X16} matches the recording" : "the authoritative state matches the recording")
-            : ((m_instances.Boot?.Server.Grants.IsOperator(principal) == true) ? $"DIVERGED at tick {(report.DivergedAt ?? report.To)} — live 0x{report.LiveHash:X16}, recorded 0x{report.RecordedHash:X16}"
+            ? (operates ? $"authoritative 0x{report.LiveHash:X16} matches the recording" : "the authoritative state matches the recording")
+            : (operates ? $"DIVERGED at tick {(report.DivergedAt ?? report.To)} — live 0x{report.LiveHash:X16}, recorded 0x{report.RecordedHash:X16}"
                 : $"DIVERGED at tick {(report.DivergedAt ?? report.To)}"));
 
         if (report.MachineCoresOutsideProof) {
@@ -304,7 +304,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: $"[world.history: on | {window} | held {Bytes(bytes: status.BytesHeld)} of {Bytes(bytes: status.BudgetBytes)} (keyframes {Bytes(bytes: status.KeyframeBytes)} shared from {Bytes(bytes: status.KeyframeEncodedBytes)} encoded, input {Bytes(bytes: status.InputBytes)} = {Bytes(bytes: perTick)}/tick, branches {Bytes(bytes: status.BranchBytes)}) | recorded {counters.TicksRecorded} tick(s), {counters.HashFolds} hash fold(s), {counters.KeyframesCaptured} keyframe(s) captured ({Bytes(bytes: meanKeyframe)} mean encoded, {Bytes(bytes: meanStored)} mean added), {counters.KeyframesDeferred} deferred, {counters.SegmentsEvicted} evicted | {counters.Seeks} seek(s), {counters.TicksResimulated} tick(s) re-simulated, {counters.InPlaceRestores} in-place and {counters.RebuildRestores} rebuilt restore(s) | {counters.BranchesKept} kept and {counters.FuturesDiscarded} discarded future(s) | branches: {branches}]");
     }
-    private CommandResult Step(WireArgs args, Principal principal) {
+    private CommandResult Step(WireArgs args, bool operates) {
         if (
             (args.Count != 2) ||
             !args.TryLong(index: 1, value: out var delta) ||
@@ -314,7 +314,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
         }
 
         if (m_history.CursorTick is not { } cursor) {
-            return Seek(target: 0UL, verb: "step", principal: principal);
+            return Seek(target: 0UL, verb: "step", operates: operates);
         }
 
         if (
@@ -325,7 +325,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
         }
 
         return Seek(
-            principal: principal,
+            operates: operates,
             target: ((delta < 0L)
                 ? (cursor - ((ulong)(-delta)))
                 : (cursor + ((ulong)delta))),
@@ -333,7 +333,9 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
         );
     }
     private CommandResult Dispatch(CommandContext context, WireArgs args) {
-        if (Admission(args: args, principal: context.Principal) is { } refused) {
+        var operates = Operates(context: context);
+
+        if (Admission(args: args, principal: context.Principal, operates: operates) is { } refused) {
             return refused;
         }
 
@@ -361,16 +363,16 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         if (args.Is(index: 0, value: "seek")) {
             return (((args.Count == 2) && args.TryUnsignedDigits(index: 1, value: out var target))
-                ? Seek(target: target, verb: "seek", principal: context.Principal)
+                ? Seek(target: target, verb: "seek", operates: operates)
                 : WorldHistoryForms.Refuse(args: in args));
         }
 
         if (args.Is(index: 0, value: "step")) {
-            return Step(args: args, principal: context.Principal);
+            return Step(args: args, operates: operates);
         }
 
         if (args.Is(index: 0, value: "scrub")) {
-            return Scrub(args: args, principal: context.Principal);
+            return Scrub(args: args, operates: operates);
         }
 
         if (args.Is(index: 0, value: "diff")) {

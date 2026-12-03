@@ -100,8 +100,9 @@ internal static class WorldDocumentCorpus {
         newChar: '/',
         oldChar: '\\'
     );
-    /// <summary>Returns the carrying file of every validated shipped document under <c>worlds/</c>,
-    /// repository-relative.</summary>
+    /// <summary>Returns the carrying file of every validated shipped document under <c>worlds/</c>, repository-relative,
+    /// less what <see cref="ShippedWorldDocuments.Files"/> leaves out (a document whose boot would start a held
+    /// one).</summary>
     /// <returns>The shipped documents.</returns>
     public static IEnumerable<string> ShippedDocuments() => ShippedWorldDocuments.Files(
         directory: RepositoryPaths.Resolve(relativePath: ShippedWorldDocuments.WorldDirectory)

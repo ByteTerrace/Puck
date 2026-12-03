@@ -139,14 +139,15 @@ public abstract record WorldScreenSource {
     /// <param name="Fallback">The colour the face shows, as <c>#RRGGBB</c>, when the screen is as many screens deep as
     /// the presentation nests (<c>views.nestingDepth</c>), so two portals facing each other end on it; or
     /// <see langword="null"/> for black. Omitted from the wire when null.</param>
-    /// <param name="Ripple">Whether the opening ripples: its image is refracted by slow interfering waves all the
-    /// time, with a faint highlight riding them, and a body that touches or passes through sends rings across the
-    /// whole glass that fade within about a second. Presentation only (the shading reads the
-    /// contact and the clock; nothing in the simulation depends on it). Requires <see cref="WorldScreenProjection.Window"/>.
-    /// Omitted from the wire when false.</param>
+    /// <param name="Ripple">The opening's authored refraction and contact-ring style (<see cref="WorldOpeningRipple"/>).
+    /// Presentation only (the shading reads the contacts and clock; nothing in the simulation depends on it). Requires
+    /// <see cref="WorldScreenProjection.Window"/>. Absent disables rippling.</param>
     /// <param name="Attention">How far this surface's attention reaches (<see cref="WorldSessionAttention"/>): what the
     /// destination's host reads when it decides whether the destination steps. Absent watches the destination at any
     /// distance. Omitted from the wire when null.</param>
+    /// <param name="WindowAdaptation">The share, in [0, 1], of its own exposure the opening carries: zero shows the
+    /// physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own
+    /// exposure. Requires <see cref="WorldScreenProjection.Window"/>. Absent is zero.</param>
     public sealed record Session(
         [property: DocumentText("a destination name")] string Destination,
         [property: DocumentText("a camera name")]
@@ -155,8 +156,9 @@ public abstract record WorldScreenSource {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenResolution? Resolution = null,
         [property: DocumentText("a fallback color")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Fallback = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Ripple = false,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSessionAttention? Attention = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldOpeningRipple? Ripple = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSessionAttention? Attention = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float WindowAdaptation = 0f
     ) : WorldScreenSource;
     /// <summary>Authored reading text on the screen face, rendered through the engine's glyph-decal tier
     /// (<c>Puck.SdfVm.SdfWorldTables.SetScreenDecal</c>): a fixed monospace cell grid sampled from the world's packed
@@ -750,3 +752,32 @@ public sealed record WorldScreenMaterial(
         return null;
     }
 }
+/// <summary>An opening's refraction and contact rings (<c>screens[].source.ripple</c>): idle interfering waves,
+/// expanding rings when a body touches or crosses the glass, an edge fade and a caustic highlight. Every member is
+/// optional and neutral (zero displacement, zero glow, unit contact strengths, exact collider contact) when omitted.
+/// Presentation only.</summary>
+/// <param name="IdleAmplitude">Metres of image displacement the idle waves add at most; zero leaves the glass still until touched.</param>
+/// <param name="ContactAmplitude">Metres of image displacement a fresh contact's ring reaches; zero disables contact rings.</param>
+/// <param name="Speed">Metres per second a contact ring's front travels.</param>
+/// <param name="RingLength">Metres between a contact ring's crests.</param>
+/// <param name="Lifetime">Seconds a contact's rings last.</param>
+/// <param name="Edge">Share of the glass at each edge over which the refraction fades out, in [0, 0.5].</param>
+/// <param name="Glow">Brightness of the caustic highlight riding the waves and rings.</param>
+/// <param name="GlowColor">Linear RGB colour of the caustic highlight; absent is white [1, 1, 1].</param>
+/// <param name="TouchStrength">Strength of a contact made by touching the glass, in [0, 1]; absent is 1.</param>
+/// <param name="CrossStrength">Strength of a contact made by passing through the glass, in [0, 1]; absent is 1.</param>
+/// <param name="Reach">Extra distance, in metres past a body's collider radius, within which the body touches the glass; absent is 0.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldOpeningRipple(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float IdleAmplitude = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float ContactAmplitude = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Speed = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RingLength = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Lifetime = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Edge = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Glow = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? GlowColor = null,
+    float TouchStrength = 1f,
+    float CrossStrength = 1f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Reach = 0f
+);

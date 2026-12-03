@@ -89,11 +89,10 @@ function conversationSaying(script) = concat(
 )
 
 // The conversations of `speakers`, each { at }: a world point the speaker is talked to from, within `radius` on the
-// ground plane and `height` up or down. `script` is what every speaker says (see above). `seats` sizes the body cells
-// (bodies 0 to seats - 1 are seeded; a visitor's body takes a cell when it first talks, up to `capacity`). The talking
-// seat's controls are the `conversation` binding group: the step keys, the pick button, the context button to leave and
-// the back button.
-template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4, capacity = 16, stepUpSources = [
+// ground plane and `height` up or down. `script` is what every speaker says (see above). A body's cells in
+// `conversationWith` and `conversationAction` are written when it first talks. The talking seat's controls are the
+// `conversation` binding group: the step keys, the pick button, the context button to leave and the back button.
+template conversationPlay(speakers, script, radius = 1.5, height = 2, stepUpSources = [
   "keyboard.w"
   "gamepad.dpadUp"
 ], stepDownSources = [
@@ -127,11 +126,7 @@ template conversationPlay(speakers, script, radius = 1.5, height = 2, seats = 4,
     ]
     world {
       for name in ["conversationWith", "conversationAction"] {
-        table $"{name}" capacity(capacity) {
-          for body in range(0, seats) {
-            [body] = 0
-          }
-        }
+        table $"{name}"
       }
       for name in ["conversationShow", "conversationShown"] {
         table $"{name}" capacity(count) {

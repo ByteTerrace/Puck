@@ -30,7 +30,7 @@ public static partial class BenchmarkCommand {
     private static readonly string[] TimeUnits = ["microseconds", "milliseconds", "nanoseconds", "seconds", "ms", "us", "ns"];
 
     private sealed class IdleOptions {
-        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => GalleryWorld, Description = $"The world to boot (default {GalleryWorld}); ignored with --attach." };
+        public readonly Option<string> World = new("--world") { DefaultValueFactory = _ => CliPaths.OfficialWorld, Description = $"The world to boot (default {CliPaths.OfficialWorld}); ignored with --attach." };
         public readonly Option<string?> Attach = new("--attach") { Description = "Read a running World instead of booting one: its process id, Operator attachment id or attachment file, such as a World puck_world_start started. Its device profile is left as it stands." };
         public readonly Option<bool> Headless = new("--headless") { Description = "Boot without a window or renderer: the counters and allocation of the simulation alone, with no settle wait and no render counts." };
         public readonly Option<WorldBackendPreference?> Backend = WorldLaunch.BackendOption(description: "The windowed backend to boot (directx or vulkan); omitted, the World chooses.");

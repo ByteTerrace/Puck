@@ -533,7 +533,7 @@
           "title": "WorldToneCurve"
         },
         "farDistance": {
-          "description": "The far distance in world units: the depth at which every view\u0027s geometry ends \u2014 the mesh raster\u0027s far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to the engine\u0027s pinned 40. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.",
+          "description": "The far distance in world units: the depth at which every view\u0027s geometry ends \u2014 the mesh raster\u0027s far plane, the reach of the bake and the indirect volume, and the depth the fog and depth ramps are measured against. Geometry beyond it is never drawn, so an infinite plane ends on a visible horizon curve at this depth unless the atmosphere absorbs it (render.atmosphere). Optional; absent resolves to MaxFarDistance. Must lie within [MinFarDistance, MaxFarDistance]. Re-read on every definition revision (a world.row.set render lands on the next frame); world.budget echoes it with its derived costs.",
           "type": [
             "number",
             "null"
@@ -571,7 +571,7 @@
             "medium",
             "high"
           ],
-          "default": "high",
+          "default": "low",
           "title": "WorldSkyTier"
         },
         "indirect": {
@@ -654,13 +654,13 @@
               "title": "WorldRenderIndirectApply"
             },
             "tier": {
-              "description": "The boot tier, Medium by default. The live session lever and selected quality preset override it.",
+              "description": "The boot tier, Off by default. The live session lever and selected quality preset override it.",
               "enum": [
                 "Off",
                 "Medium",
                 "High"
               ],
-              "default": "Medium",
+              "default": "Off",
               "title": "SdfIndirectTier",
               "x-enumDescriptions": {
                 "Off": "No indirect light: the coarse volume occludes, and none of its light is applied.",
@@ -808,6 +808,22 @@
                 "null"
               ],
               "default": null
+            },
+            "localReflectance": {
+              "description": "The assumed scene reflectance in (0, 1] that local adaptation and curvature reference white measure against. Absent is 0.18 (standard 18% middle grey).",
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
+            },
+            "localRange": {
+              "description": "The maximum stops in [0, 16] local adaptation may shift a surface\u0027s exposure either way. Absent is 6.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
             }
           },
           "additionalProperties": false,
@@ -825,37 +841,30 @@
           "default": null
         },
         "shadowCoverage": {
-          "description": "How far the key light\u0027s shadow cascades reach (WorldRenderShadowCoverage). Absent keeps the engine\u0027s 16 m near, 120 m far and 200 m caster reach; world.budget prints the coverage with each cascade\u0027s texel.",
+          "description": "How far the key light\u0027s shadow cascades reach (WorldRenderShadowCoverage). Absent draws no shadow cascades; world.budget prints the coverage with each cascade\u0027s texel.",
           "type": [
             "object",
             "null"
           ],
           "properties": {
             "near": {
-              "description": "The depth from the eye the near cascade covers, positive and below the far reach (16 when absent).",
-              "type": [
-                "number",
-                "null"
-              ],
-              "default": null
+              "description": "The depth from the eye the near cascade covers, positive and below Far.",
+              "type": "number"
             },
             "far": {
-              "description": "The depth from the eye the far cascade covers, at most the far distance it is clipped to (120 when absent).",
-              "type": [
-                "number",
-                "null"
-              ],
-              "default": null
+              "description": "The depth from the eye the far cascade covers, at most the far distance it is clipped to.",
+              "type": "number"
             },
             "casters": {
-              "description": "How far past a cascade toward the light a caster may stand and still shadow it (200 when absent).",
-              "type": [
-                "number",
-                "null"
-              ],
-              "default": null
+              "description": "How far past a cascade toward the light a caster may stand and still shadow it; absent is zero.",
+              "type": "number",
+              "default": 0
             }
           },
+          "required": [
+            "near",
+            "far"
+          ],
           "additionalProperties": false,
           "default": null,
           "title": "WorldRenderShadowCoverage"
@@ -1167,6 +1176,11 @@
             "number",
             "null"
           ],
+          "default": null
+        },
+        "parking": {
+          "$ref": "#/$defs/SdfResidencyParking",
+          "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
           "default": null
         }
       },
@@ -1800,8 +1814,8 @@
             ],
             "title": "SeatActivationPolicy",
             "x-enumDescriptions": {
-              "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately \u2014 the only policy seat 0 (player 1) may declare, since a session always needs a first player.",
-              "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it."
+              "Eager": "The seat\u0027s body is minted at boot, mirroring a session join for it immediately.",
+              "OnDemand": "The seat stays empty at boot; its body is minted the first time something claims it. Every seat a world does not author is on demand."
             }
           }
         },
@@ -3097,6 +3111,11 @@
                     "description": "The ceiling on how fast a measured ground-contact normal may turn the up axis \u2014 a discontinuity filter, not a smoothing rate: it should sit an order of magnitude above the fastest curvature this kit\u0027s own top speed can walk, so ordinary running adopts the surface exactly and only a collider crease is spread across a few ticks. Each rate is non-negative, and a positive rate must stay positive after Q48.16 compilation.",
                     "type": "number",
                     "default": 0
+                  },
+                  "minField": {
+                    "description": "The weakest solved gravity field, in metres per second squared, that gives the body an up: a field at least this strong turns the up axis toward it, measures its hold cones and decides which surfaces are ground, and a weaker one moves the body without turning it and reads as the weightless fact. 0 (the default) lets every field that pulls at all orient the body, so only a body in no pull at all is weightless. Non-negative.",
+                    "type": "number",
+                    "default": 0
                   }
                 },
                 "additionalProperties": false,
@@ -3193,6 +3212,11 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldMotionFactors"
+              },
+              "embedEscape": {
+                "description": "How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body\u0027s up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.",
+                "type": "number",
+                "default": 0
               }
             },
             "required": [
@@ -3306,6 +3330,11 @@
               "Overlap": "Bodies may overlap. This is the default; the engine never introduces crowd shoving implicitly.",
               "Solid": "Two bodies physically depenetrate only when both of their kits select this mode."
             }
+          },
+          "pushCompliance": {
+            "description": "How readily a body wearing this kit gives way to another solid body (PushCompliance).",
+            "type": "number",
+            "default": 1
           }
         },
         "required": [
@@ -4738,15 +4767,15 @@
           }
         },
         "contactSkin": {
-          "description": "The signed skin the solver keeps between a body and every surface (world units).",
+          "description": "The non-negative skin the solver keeps between a body and every surface (world units).",
           "type": "number"
         },
         "maxIterations": {
-          "description": "The relaxation iteration count per tick (above 8 is a solver pathology, not a choice).",
+          "description": "The relaxation iteration count per tick, 0 to 8: the solver always runs at least one pass, and above 8 is a solver pathology, not a choice.",
           "type": "integer"
         },
         "maxSlopeDegrees": {
-          "description": "The steepest surface a body still counts as standing on. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit.",
+          "description": "The steepest surface a body still counts as standing on, 0 to 90 degrees. A contact whose normal leans further from the body\u0027s up axis than this pushes the body but never grounds it \u2014 the walkable-slope limit. A vertical face never grounds.",
           "type": "number"
         },
         "gradientProbe": {
@@ -5485,6 +5514,14 @@
             "additionalProperties": false,
             "title": "WorldPatrolSample"
           },
+          "default": null
+        },
+        "defaultCamera": {
+          "description": "The named camera in cameras presented when no local seat or session camera frames the world; absent uses the neutral origin camera.",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "nestingDepth": {
@@ -10493,6 +10530,37 @@
       "additionalProperties": false,
       "title": "SdfSurfaceQuality"
     },
+    "SdfResidencyParking": {
+      "description": "A device\u0027s residency-parking timings: how long an unobserved world keeps its GPU tables when the pool is pressed or sight lets it go, how long an unobserved world keeps them while the pool fits, how long a parked world keeps its measured lighting, and how long a waking world holds its views\u0027 prior images while its lighting republishes and meshes land. Every member is in seconds and optional; zero disables that timer, so the neutral engine default (None) neither parks on a timer, drops parked lighting on a timer nor freezes a waking view.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "pressedSeconds": {
+          "description": "The seconds a residency must go unobserved before it parks while the device\u0027s pool stands past its limit or presentation sight has let it go; zero disables pressed and sight-let-go parking.",
+          "type": "number",
+          "default": 0
+        },
+        "idleSeconds": {
+          "description": "The seconds a residency must go unobserved before it parks while the device\u0027s pool fits its limit; zero disables idle parking.",
+          "type": "number",
+          "default": 0
+        },
+        "forgetLightingSeconds": {
+          "description": "The seconds a parked residency keeps its measured lighting before giving it back, and the seconds an idle sky-layer consumer stands before retiring; zero keeps both until release.",
+          "type": "number",
+          "default": 0
+        },
+        "wakeHoldSeconds": {
+          "description": "The longest a woken residency withholds its views while its lighting republishes and meshes land, in seconds; zero renders immediately.",
+          "type": "number",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfResidencyParking"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -10557,12 +10625,12 @@
             "medium",
             "high"
           ],
-          "default": "high",
+          "default": "low",
           "title": "WorldSkyTier"
         },
         "indirect": {
           "$ref": "#/$defs/SdfIndirectTier",
-          "description": "The indirect tier override. Absent selects Off for Low, Medium for Medium and High for High.",
+          "description": "The indirect tier override. Absent selects Off.",
           "default": null
         },
         "skyFieldScale": {
@@ -10577,7 +10645,7 @@
             "Low",
             "High"
           ],
-          "default": "High",
+          "default": "Off",
           "title": "BloomQuality"
         },
         "rayQueries": {
@@ -10626,6 +10694,11 @@
         "surface": {
           "$ref": "#/$defs/SdfSurfaceQuality",
           "description": "The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.",
+          "default": null
+        },
+        "parking": {
+          "$ref": "#/$defs/SdfResidencyParking",
+          "description": "The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.",
           "default": null
         }
       },
@@ -10934,7 +11007,7 @@
         },
         "direction": {
           "$ref": "#/$defs/BindableDirection",
-          "description": "The direction from a lit surface toward the light, any nonzero length (normalized host-side before upload). Absent is the pinned sun direction.",
+          "description": "The direction from a lit surface toward the light, any nonzero length (normalized host-side before upload). Absent is zenith (\u002BY).",
           "default": null
         },
         "color": {
@@ -10944,7 +11017,7 @@
         },
         "illuminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The illuminance on a surface facing the light, in lux: a clear midday sun gives about 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is the pinned sun\u0027s.",
+          "description": "The illuminance on a surface facing the light, in lux: a clear midday sun gives about 100,000, an overcast day about 10,000, the full moon about 0.3. Absent is zero.",
           "default": null
         },
         "angularRadius": {
@@ -11014,7 +11087,7 @@
         },
         "power": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The falloff exponent \u2014 larger confines the highlight nearer the silhouette. Absent is the engine default.",
+          "description": "The falloff exponent \u2014 larger confines the highlight nearer the silhouette. Absent is one (linear).",
           "default": null
         },
         "name": {
@@ -11260,7 +11333,7 @@
         },
         "intensity": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "The luminous intensity, in candela. Refused beside Power; absent with it is the engine default.",
+          "description": "The luminous intensity, in candela. Refused beside Power; absent with it is zero.",
           "default": null
         },
         "name": {
@@ -11774,7 +11847,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -11887,7 +11960,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12014,7 +12087,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12217,7 +12290,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12330,7 +12403,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12444,7 +12517,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12552,7 +12625,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12637,7 +12710,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12739,7 +12812,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -12786,6 +12859,22 @@
       ],
       "additionalProperties": false,
       "title": "WorldRenderSkyLayerWorldSkyViewBound"
+    },
+    "WorldAttention": {
+      "enum": [
+        "Unobserved",
+        "Glimpsed",
+        "Watched",
+        "Occupied",
+        null
+      ],
+      "title": "WorldAttention",
+      "x-enumDescriptions": {
+        "Unobserved": "Nobody stands in the world and no observation reaches it.",
+        "Glimpsed": "The world is seen from afar or at a remove: through a surface no one stands near, through an infinity layer, or through a world that is itself only observed.",
+        "Watched": "A world someone stands in observes it through a surface they stand near, or an observer the host knows nothing more about (another process) holds a session on it.",
+        "Occupied": "Someone stands in the world."
+      }
     },
     "WorldRenderSkyLayerView": {
       "description": "Another world in the sky: a second sdf.world instance (sky$\u003Cname\u003E) rendering the destination\u0027s session from an anchor in it, turned with the viewer\u0027s camera. Without Follow the camera stays at the anchor, so the destination is a backdrop at infinity; with it the camera moves as the viewer does, so the destination is a place at a distance that grows as the viewer nears it, and the two worlds share one frame. It renders only while the viewer\u0027s previous frame showed it, and only the rectangle its mask covers (a cone, the cone its Bound subtends, or the whole frustum with neither). The camera alone sees it, since the environment map binds no screen. At most SdfSky.MaxInfinityViews view and far layers a world, nested worlds included; a view that cannot render draws its Fallback colour.",
@@ -12896,6 +12985,11 @@
           ],
           "default": null
         },
+        "attention": {
+          "$ref": "#/$defs/WorldAttention",
+          "description": "The maximum attention (WorldAttention) this sky layer grants its destination (Unobserved, Glimpsed or Watched); absent grants Watched (bounded as every observation is by what the owning world\u0027s own attention passes on).",
+          "default": null
+        },
         "layerName": {
           "type": [
             "string",
@@ -12916,7 +13010,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -13047,7 +13141,7 @@
         },
         "luminance": {
           "$ref": "#/$defs/BindableScalar",
-          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance, a clear day\u0027s sky beside the pinned sun."
+          "description": "Gets the luminance, in nits, a colour of one shows at in this layer: every colour and brightness the layer carries scales by it (a gradient\u0027s stops, a disc\u0027s, the stars\u0027, the clouds\u0027, an aurora\u0027s, a noise\u0027s, a pattern\u0027s, a panel\u0027s, a panorama\u0027s image, a view\u0027s fallback), so the sky is as bright beside its lights as the real one: a clear sky\u0027s horizon about 7,000, a night sky well under one. Absent is SdfSky.DefaultLuminance (1 nit, unit radiance)."
         },
         "transform": {
           "$ref": "#/$defs/WorldRenderSkyTransform",
@@ -13170,7 +13264,7 @@
         },
         "radius": {
           "type": "number",
-          "default": 0.08
+          "default": 0
         },
         "cutoff": {
           "type": "number",
@@ -13928,6 +14022,72 @@
         "Window": "The destination renders through an off-axis frustum fitted to THIS face\u0027s aperture, apexed at the viewer\u0027s eye mapped through the border pair\u0027s isometry (see Puck.World.Client.WorldWindowProjectionMath, downstream of this project \u2014 see docs/project-map.md\u0027s layering) \u2014 requires this same face\u0027s Portal to author Mapped with a Counterpart (refused by name otherwise \u2014 see WorldDefinitionValidator), since the aperture and the mapping both come from the SAME border pair. CameraName is ignored under this mode \u2014 the camera is derived every produced frame, never an authored row."
       }
     },
+    "WorldOpeningRipple": {
+      "description": "An opening\u0027s refraction and contact rings (screens[].source.ripple): idle interfering waves, expanding rings when a body touches or crosses the glass, an edge fade and a caustic highlight. Every member is optional and neutral (zero displacement, zero glow, unit contact strengths, exact collider contact) when omitted. Presentation only.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "idleAmplitude": {
+          "description": "Metres of image displacement the idle waves add at most; zero leaves the glass still until touched.",
+          "type": "number",
+          "default": 0
+        },
+        "contactAmplitude": {
+          "description": "Metres of image displacement a fresh contact\u0027s ring reaches; zero disables contact rings.",
+          "type": "number",
+          "default": 0
+        },
+        "speed": {
+          "description": "Metres per second a contact ring\u0027s front travels.",
+          "type": "number",
+          "default": 0
+        },
+        "ringLength": {
+          "description": "Metres between a contact ring\u0027s crests.",
+          "type": "number",
+          "default": 0
+        },
+        "lifetime": {
+          "description": "Seconds a contact\u0027s rings last.",
+          "type": "number",
+          "default": 0
+        },
+        "edge": {
+          "description": "Share of the glass at each edge over which the refraction fades out, in [0, 0.5].",
+          "type": "number",
+          "default": 0
+        },
+        "glow": {
+          "description": "Brightness of the caustic highlight riding the waves and rings.",
+          "type": "number",
+          "default": 0
+        },
+        "glowColor": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "Linear RGB colour of the caustic highlight; absent is white [1, 1, 1].",
+          "default": null
+        },
+        "touchStrength": {
+          "description": "Strength of a contact made by touching the glass, in [0, 1]; absent is 1.",
+          "type": "number",
+          "default": 1
+        },
+        "crossStrength": {
+          "description": "Strength of a contact made by passing through the glass, in [0, 1]; absent is 1.",
+          "type": "number",
+          "default": 1
+        },
+        "reach": {
+          "description": "Extra distance, in metres past a body\u0027s collider radius, within which the body touches the glass; absent is 0.",
+          "type": "number",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "title": "WorldOpeningRipple"
+    },
     "WorldSessionAttention": {
       "description": "How far an observing surface\u0027s attention reaches: the distances, from the surface to the nearest body a human occupies in the world that declares it, within which the destination is watched and within which it is glimpsed.",
       "type": [
@@ -13992,14 +14152,19 @@
           "default": null
         },
         "ripple": {
-          "description": "Whether the opening ripples: its image is refracted by slow interfering waves all the time, with a faint highlight riding them, and a body that touches or passes through sends rings across the whole glass that fade within about a second. Presentation only (the shading reads the contact and the clock; nothing in the simulation depends on it). Requires Window. Omitted from the wire when false.",
-          "type": "boolean",
-          "default": false
+          "$ref": "#/$defs/WorldOpeningRipple",
+          "description": "The opening\u0027s authored refraction and contact-ring style (WorldOpeningRipple). Presentation only (the shading reads the contacts and clock; nothing in the simulation depends on it). Requires Window. Absent disables rippling.",
+          "default": null
         },
         "attention": {
           "$ref": "#/$defs/WorldSessionAttention",
           "description": "How far this surface\u0027s attention reaches (WorldSessionAttention): what the destination\u0027s host reads when it decides whether the destination steps. Absent watches the destination at any distance. Omitted from the wire when null.",
           "default": null
+        },
+        "windowAdaptation": {
+          "description": "The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer\u0027s exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.",
+          "type": "number",
+          "default": 0
         }
       },
       "required": [
@@ -16430,7 +16595,7 @@
       "additionalProperties": false
     },
     "ExpressionProgram": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "type": "object",
       "required": [
         "instructions"
@@ -16738,7 +16903,7 @@
       "additionalProperties": false
     },
     "ExpressionProgramNonNullable": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "type": "object",
       "required": [
         "instructions"
@@ -16972,7 +17137,7 @@
       "additionalProperties": false
     },
     "ExpressionProgramNonNullable2": {
-      "description": "The one expression IR: a bounded postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
+      "description": "The one expression IR: a postfix program a world rule, decision, cartridge step, or flock affinity evaluates. Each instruction either pushes a value or consumes preceding values; the compiler proves stack shape and numeric kind before simulation begins.",
       "title": "ExpressionProgram",
       "type": "object",
       "required": [
@@ -17991,6 +18156,18 @@
       "additionalProperties": false,
       "title": "WorldPortalGate"
     },
+    "WorldPortalRefusal": {
+      "description": "What a door (OnRefused) does with a traveller whose crossing its destination refused for good: a full border past its retries, an admission that denies the traveller, a destination that could not start, or a routed door\u0027s destination that does not resolve.",
+      "enum": [
+        "Pass",
+        "Mirror"
+      ],
+      "title": "WorldPortalRefusal",
+      "x-enumDescriptions": {
+        "Pass": "The traveller keeps the pose its own motion gave it and passes the frame without crossing; the next walk into the glass asks the destination again.",
+        "Mirror": "The door acts as a mirror: the traveller steps back out of the face it walked into, turned about, into the room it left, and the face stays a mirror for it until it stands a body\u0027s radius clear."
+      }
+    },
     "WorldPlacementPortal": {
       "description": "A WorldPlacementFace\u0027s portal facet \u2014 the authored decision that a face is a door: which WorldDestination row it leads to, and under what travel scope. Absent (the default) means the face is not a door \u2014 nothing here fires anything by itself; turning the decision into a diegetic step-into trigger is WorldInstanceHost\u0027s job (its per-tick portal scan, ScanInstancePortals, then ResolveAndEnqueueCoalescedTransfers), never this facet\u0027s. Durability, scope, and process-local instance selection live on the named WorldDestination row this facet points at, not here \u2014 a facet composes one destination selection with a travel scope, never re-authors how that destination is minted. Extensible deliberately (an optional-member record, the same widen-without-moving-existing-members shape WorldLatticeMedium\u0027s own remarks describe): a future fact-gate field (an authored predicate a traveler must satisfy to pass) adds cleanly as a new trailing member.",
       "type": [
@@ -18037,6 +18214,11 @@
           "$ref": "#/$defs/WorldPortalGate",
           "description": "Who may pass: a condition on a row keyed by body index, read at the traveller\u0027s own index (Admits); null admits every traveller the destination admits. A body the gate refuses walks through the frame without crossing. The destination\u0027s admission still judges every body the gate lets in.",
           "default": null
+        },
+        "onRefused": {
+          "$ref": "#/$defs/WorldPortalRefusal",
+          "description": "What the door does with a traveller its destination refuses for good, or a routed door\u0027s destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.",
+          "default": "Pass"
         }
       },
       "required": [

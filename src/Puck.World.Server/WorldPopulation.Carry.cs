@@ -250,13 +250,14 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
-            // Half each, unless a side's sweep was refused this tick: a refused body is immovable for the rest of its
-            // tick, so the other side is resolved against it as static and takes the whole correction. A refused
-            // target's share is zero, so a carrier is never corrected through it.
+            // Shared by the two kits' push compliances; a refused body is immovable for the rest of its tick, so a
+            // refused target's share is zero and a carrier is never corrected through it.
             var (targetShare, otherShare) = SplitPairCorrection(
                 correction: correction,
                 left: target,
-                right: other
+                leftIndex: targetIndex,
+                right: other,
+                rightIndex: otherIndex
             );
 
             target.ApplyCarryBlock(correction: targetShare, ceiling: FixedQ4816.Zero);

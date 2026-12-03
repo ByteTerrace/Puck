@@ -7,10 +7,9 @@
 //
 // The kit follows the body's `noclip` register through the kit assignment's `noclip` selector, which reads ahead of any
 // selector the world composes after it. A world whose player owns suits composes this before its player (the player
-// module's `form` selector picks a suit's kit), or folds the register into its own `form` as the debug world's noclip
-// does (../debug/noclip.puck). It imports the size hold (size-hold.puck), so every size field gives a noclipping body its
-// full size and speed.
-schema: "puck.world.definition.v1"
+// module's `form` selector picks a suit's kit), or folds the register into its own `form` selector. It imports the size
+// hold (size-hold.puck), so every size field gives a noclipping body its full size and speed. A module: the world that
+// imports it brings the `walk` body motion program its kit names (motion.puck, through its player or avatar).
 import "inputs"
 import "kits"
 import "size-hold"
@@ -60,6 +59,7 @@ kits {
       bodyMotionProgram: "walk"
       mass: 0
       motion {
+        upTurn: floatTurn
         facingSnap: false
         holds [
           {

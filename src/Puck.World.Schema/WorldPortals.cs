@@ -13,11 +13,12 @@ public enum WorldPortalTravel {
     Body,
 }
 /// <summary>What the source does after a destination refuses a transfer because the authored border capacity is
-/// full. Both cases refuse the current attempt immediately; <see cref="Retry"/> permits the client to try again on
-/// a later source tick, while <see cref="Refuse"/> makes that refusal terminal. Neither case creates a queue.</summary>
+/// full. Both cases refuse the current attempt immediately; <see cref="Retry"/> tries again on a later source tick, up
+/// to the authored <see cref="WorldPortalDefaults.FullRetries"/> times, while <see cref="Refuse"/> makes that refusal
+/// terminal. Neither case creates a queue.</summary>
 [JsonConverter(typeof(StrictEnumConverter<WorldTransferFullPolicy>))]
 public enum WorldTransferFullPolicy : byte {
-    /// <summary>Refuse this attempt and let the client retry on a later source tick.</summary>
+    /// <summary>Refuse this attempt and try again on a later source tick, up to the authored retry count.</summary>
     Retry,
 
     /// <summary>Refuse this attempt without scheduling another one.</summary>
@@ -87,6 +88,10 @@ public enum WorldPortalArrival {
 /// (<see cref="WorldPortalGate.Admits"/>); <see langword="null"/> admits every traveller the destination admits. A body
 /// the gate refuses walks through the frame without crossing. The destination's admission still judges every body the
 /// gate lets in.</param>
+/// <param name="OnRefused">What the door does with a traveller its destination refuses for good, or a routed door's
+/// destination that does not resolve (see <see cref="WorldPortalRefusal"/>). Default
+/// <see cref="WorldPortalRefusal.Pass"/>: the traveller keeps the pose its own motion gave it, as a body the
+/// <paramref name="Gate"/> refuses does.</param>
 public sealed record WorldPlacementPortal(
     [property: DocumentText("a destination name")] string Destination,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPortalTravel? Travel = null,
@@ -94,8 +99,22 @@ public sealed record WorldPlacementPortal(
     [property: DocumentText("a counterpart in the destination world")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Counterpart = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Capacity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementResponseCondition? Open = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPortalGate? Gate = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPortalGate? Gate = null,
+    WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass
 );
+/// <summary>What a door (<see cref="WorldPlacementPortal.OnRefused"/>) does with a traveller whose crossing its
+/// destination refused for good: a full border past its retries, an admission that denies the traveller, a destination
+/// that could not start, or a routed door's destination that does not resolve.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldPortalRefusal>))]
+public enum WorldPortalRefusal : byte {
+    /// <summary>The traveller keeps the pose its own motion gave it and passes the frame without crossing; the next walk
+    /// into the glass asks the destination again.</summary>
+    Pass,
+
+    /// <summary>The door acts as a mirror: the traveller steps back out of the face it walked into, turned about, into
+    /// the room it left, and the face stays a mirror for it until it stands a body's radius clear.</summary>
+    Mirror,
+}
 /// <summary>A door's gate (<see cref="WorldPlacementPortal.Gate"/>): a row keyed by body index whose cell at a
 /// traveller's index decides whether that traveller passes. The author's rules write the row: a door bound to its
 /// opener writes the opener's cell, a party door writes each member's, so who may pass is a rule of play, never an
@@ -435,15 +454,24 @@ public static class WorldPortalCounterpart {
 /// <param name="Travel">The default travel scope (see <see cref="WorldPortalTravel"/>).</param>
 /// <param name="HoldSeconds">How long a destination reservation is binding, converted from source simulation ticks
 /// through the exact 50400 engine-tick bridge.</param>
-/// <param name="Full">Whether the client may retry after an immediate full-border refusal.</param>
+/// <param name="Full">Whether a crossing a full border refused tries again (see <see cref="WorldTransferFullPolicy"/>).
+/// Default <see cref="WorldTransferFullPolicy.Refuse"/>: the first full refusal is final.</param>
 /// <param name="PartyAllOrNothing">Whether a party transfer reserves and commits as one cohort. When false, each
 /// member is a separate atomic body transfer.</param>
+/// <param name="FullRetries">How many more times a crossing a full border refused asks again under
+/// <see cref="WorldTransferFullPolicy.Retry"/>, one source tick apart, before the refusal is final; 1 to
+/// <see cref="MaxFullRetries"/> under <c>Retry</c>, and 0 (the default) under <c>Refuse</c>.</param>
 public sealed record WorldPortalDefaults(
     WorldPortalTravel Travel,
     double HoldSeconds = 2.0,
-    WorldTransferFullPolicy Full = WorldTransferFullPolicy.Retry,
-    bool PartyAllOrNothing = true
-);
+    WorldTransferFullPolicy Full = WorldTransferFullPolicy.Refuse,
+    bool PartyAllOrNothing = true,
+    int FullRetries = 0
+) {
+    /// <summary>The most times a crossing a full border refused may ask again: a bound on how long one crossing stays
+    /// pending.</summary>
+    public const int MaxFullRetries = 1024;
+}
 /// <summary>
 /// The <c>portals</c> section — the world-scope defaults a <see cref="WorldPlacementPortal"/> facet resolves
 /// against when it does not author its own fact. Optional, for the same reason

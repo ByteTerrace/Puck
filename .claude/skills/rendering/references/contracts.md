@@ -563,7 +563,7 @@ A residency no reader asked for parks on a live device (`SdfWorldResidency.Park`
 `SdfWorldPasses.ParkUnobserved` from `SdfResidencySelector.Excess`, the device pool past its limit, which follows the
 system's budget less the usage the ledgers do not hold, or at once on the pressed wait when the sight has let its world
 go, `SdfWorldResidency.SightLetGo`): `m_tables` is cleared between frames and the tables go to the
-device's retirement, keeping the bake, the lighting's measured words (for `SdfWorldResidency.ForgetLightingSeconds`, after which the residency's upkeep disposes the volume and a wake lights the world from nothing), the frame and the leased pipeline set. Every
+device's retirement, keeping the bake, the lighting's measured words (for `SdfResidencyParking.ForgetLightingSeconds` from the device quality table's `parking` row, neutral 0 disabling timer drop, after which the residency's upkeep disposes the volume and a wake lights the world from nothing), the frame and the leased pipeline set. Every
 path that reaches the tables goes through `m_tables`, so a reader that comes for a parked residency prepares it, which
 builds new tables, and its views keep their last images while `SdfWorldResidency.Waking` stands. Every staging
 (`Stage`, `BeginStage`) claims the wake before it prepares (`ClaimWake`, which `Observe` and `Want` share), and a
@@ -600,7 +600,7 @@ parking line names who last wanted a residency and why (`wanted=seen|unknown|wal
 parks names its holder. A world the seat stands in is read by the seat's own view (`read-by=world`) whatever its
 `wanted-ago` says: check `body.where 0`'s `instance:` before calling such a read unwanted. An infinity layer's residency is released
 once no output names it (`WorldScreenBinder.ReleaseUnreadInfinityResidencies`): a consumer whose target has not fitted
-its sky for `InfinityConsumerRetireSeconds` retires. Never add a `TryWaitIdle` to a release
+its sky for the active quality table's `parking.forgetLightingSeconds` (when positive) retires. Never add a `TryWaitIdle` to a release
 path; `SdfWorldTables.Dispose` and `IGpuSurfaceUpload.DisposeCompleted` wait for nothing. A render node's build in
 flight retires into its runtime's `GpuImageLeases.RetiredBuilds`, which `DrainDisposals` waits out before the device
 goes. A package recorder never sees a fence: a result its recording captured (a readback, a publication, a
@@ -1357,8 +1357,8 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   and displays are nits. A new constant meant as a display colour (an outline,
   a grid, a placeholder glass) is divided by `passGroup.exposure` or it vanishes
   outdoors and blows out indoors. A window's view and a sky layer's view publish
-  nits under the window share of their exposure (`SdfViewSnapshot.Unexposed`,
-  `SdfPhotometry.WindowAdaptation`), and the opening applies the rest of the
+  nits under the authored window share of their exposure (`SdfViewSnapshot.Unexposed`,
+  `SdfViewSnapshot.WindowAdaptation`, neutral 0, standard 0.75), and the opening applies the rest of the
   viewer's. A point or spot light's falloff is exactly zero at its range, each
   cluster shades only the lights from `SdfLightGrid` its depth box reaches (`SdfLightSelection`,
   `sdfViewsTileLights`), and a static one is occluded by the irradiance
@@ -2492,18 +2492,18 @@ Attribute shading cost by toggling the live levers (`world.shadows`, `world.ao`,
 `world.debug-view depth`. Compare the whole frame, not one pass. `puck counters`
 boots a workload offscreen on both backends and `puck counters compare <before>
 <after>` holds two reports to each other; a deterministic count must agree on
-both backends. Its default workload is `tests/Puck.Counters/debug.puck`, and
-`--world` and `--script` select another, such as the seated-avatar
-`avatar.puck`. Both are based on the debug world, which no agent runs while the
-gallery is the focus (AGENTS.md), and no gallery-based counters workload exists
-yet, so a counters reading waits for one. `world.debug-view` lists the
+both backends. It has no default workload: `--world` and `--script` are required
+(`tests/Puck.Counters/debug.puck` with `shadow.script.txt`, or the seated-avatar
+`avatar.puck`). Both kept workloads are based on the fresh debug world
+(`worlds/debug/debug.puck`); no workload is based on the gallery or the official
+world yet. `world.debug-view` lists the
 diagnostic images.
 
 The frame bar, its devices, sizes and topologies are AGENTS.md's ("The bars").
-`puck benchmark` takes its world with `--world` (default `worlds/debug`) and a
+`puck benchmark` takes its world with `--world` (default `worlds/official`) and a
 `--route` that world authors (a `routes` row, or a `.puck` source whose test
 blocks are the chapters); omitted, `--route` runs the standing set, whose legs
-play the debug world's `debug` route. It opens the device profile's bar size
+play the gallery module's `gallery-quick` and `gallery` routes. It opens the device profile's bar size
 unless `--width` and `--height` name one. `bench frames` takes its world as a
 positional argument (default `worlds/debug`) and opens 2560 by 1440 unless
 given `--width` and `--height`. A reading at a smaller window says where time
@@ -2611,7 +2611,7 @@ counts in `sdf.transforms`, never in `records.posed`.
 - **A hidden window renders until its world is resident.** `WorldViewGraphHost.ReserveArrivals` keeps one window,
   and the windows on the way to it, at `WorldPortalVisibility.ArrivalShare` for each world a rendered view leads to
   whose `SdfWorldResidency.MeshesFirstArriving` holds: a group owing its first mesh or the first detail over its floor (`SdfMeshPathBake.OwedGroups`), or a staged draw waiting for its mesh; a retier or another residency's landing is no arrival. A
-  world the sight has not wanted for `SdfWorldResidency.PressedParkSeconds` (`SightLetGo`) takes no window: the render
+  world the sight has not wanted for `SdfResidencyParking.PressedSeconds` (`SightLetGo`, disabled when 0) takes no window: the render
   observes its residency, so a kept window would hold a world nobody approaches from parking for good. A
   residency's bake samples, its meshes land and its probes trace only against an upload that binds the bake's program
   (`SdfWorldTables.BindsBackgroundWork`), and a pack moves what that binds without uploading it. So every residency the

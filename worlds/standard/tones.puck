@@ -11,6 +11,8 @@
 // With no exposure, scene light reaches the display transform at unit gain.
 let daylightExposure = { ev100: 15 }
 let exposureAdaptation = 0.75
+let localReflectance = 0.4
+let standardBloom = { scatter: 0.04, radius: 0.08, cutoff: 0 }
 
 // `filmicTone` keeps a toe near linear (its power 1.1) so shadows stay open, a linear section of slope 0.9 from about a
 // fifth of white so midtones stay soft, and a shoulder that rolls highlights into white from about three times middle

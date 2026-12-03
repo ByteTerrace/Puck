@@ -325,9 +325,8 @@ in the budget; the refusal names the module instance that crossed the ceiling.
 **A rule's working value is a `local`.** `bind` collides with the input
 system's bindings and chords, authored in the same sources, and `let` is the
 language's compile-time constant, so a `let` inside a rule would read as
-evaluated at compile time. The declaration is `local name : Kind = expression`,
-read by its bare name, ceiling `MaxLocalsPerRule`, with no alias for an older
-spelling.
+evaluated at compile time. Declare it with `local name = expression` and read it
+by its bare name. The compiler assigns its scratch slot in declaration order.
 
 **Go ships at 19×19.** A 9×9 answer would rest on the 256-cell set the pattern
 algebra lowered to; C2 widened that carrier for reasons of its own. The debug
@@ -1105,6 +1104,20 @@ indices answers only the slots it names. A press in a place is judged for the
 bodies in reach, so a crowd elsewhere costs nothing. The order is the body index
 or the row's cell order, never arrival or hash order, so two runs bind the same
 members in the same order (rule 4).
+
+**The state a member keeps follows the same set.** A row keyed by the bodies
+players hold declares no cell and no capacity: the rule that sweeps `$players`
+reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write mints
+the body's cell, for a number and for a text alike (`StateArena.TryWriteTextOrMint`,
+reached through `ArenaEffectHost.ApplyText`; the number's door is
+`TryWriteLiveOrMint`), growing the row when it is full. A row seeded for a count of
+bodies, or sized by one, names the number of players a world can hold, and a body
+beyond it either reads absent in a comparison that then never fires or has its text
+write refused. `worlds/standard/player-rows.puck` holds the declaration forms. A rule
+that sweeps such a row's keys (`forEach: lockOn`) judges only the bodies that have
+written it, so a rule about every player sweeps `$players`. A cell stays where it is
+when a body is released, so a rule that needs a resting value on a new occupant
+restores it on release.
 
 **Evidence.** `world.budget.rules` and `world.budget.rules --spent` on a headless
 debug world price and count each rule over a set as one line;

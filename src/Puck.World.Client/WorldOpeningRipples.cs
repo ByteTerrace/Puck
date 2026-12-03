@@ -1,35 +1,22 @@
 using System.Numerics;
+using Puck.Physics;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
 
 /// <summary>
-/// The contacts of the openings that ripple (a window whose source authors <c>ripple</c>): a body that comes within
-/// <see cref="Reach"/> of an opening's glass, inside its outline, sends rings across it, and a body that passes through
-/// sends stronger ones. Each opening keeps the last <see cref="SdfScreenRipple.Contacts"/> contacts; a contact lasts
-/// <see cref="SdfScreenRipple.Lifetime"/> seconds. Presentation only: the contacts read the bodies' render poses and the
-/// presentation clock, and nothing in the simulation reads them.
+/// The contacts of the openings that ripple (a window whose source authors <c>ripple</c>): a body whose collider
+/// reaches an opening's glass, inside its outline, sends rings across it, and a body that passes through sends rings at
+/// the authored crossing strength. Each opening keeps the last <see cref="SdfScreenRipple.Contacts"/> contacts; a contact
+/// lasts the authored <see cref="WorldOpeningRipple.Lifetime"/> seconds. Presentation only: the contacts read the
+/// bodies' render poses, colliders and presentation clock, and nothing in the simulation reads them.
 /// </summary>
 public sealed class WorldOpeningRipples {
-    /// <summary>The distance, in metres, from a body's centre to the glass's plane within which the body touches it.</summary>
-    public const float Reach = 0.45f;
-
-    /// <summary>The height, in metres, over a body's origin of the point that touches a wall's glass.</summary>
-    public const float BodyCentre = 1f;
-
-    /// <summary>The metres past the glass's outline within which a body still touches it, a body's half width.</summary>
-    public const float Margin = 0.35f;
-
-    /// <summary>The strength of a contact made by touching the glass.</summary>
-    public const float TouchStrength = 0.75f;
-
-    /// <summary>The strength of a contact made by passing through the glass.</summary>
-    public const float CrossStrength = 1f;
-
     private readonly Dictionary<int, Opening> m_openings = [];
 
     /// <summary>Advances an opening to <paramref name="seconds"/> and returns its ripple: the contacts bodies made since
-    /// the last call and the contacts still showing. A call whose time is not past the last one makes no contact.</summary>
+    /// the last call, the contacts still showing, and the authored ripple style. A call whose time is not past the last
+    /// one makes no contact.</summary>
     /// <param name="screen">The opening's screen index.</param>
     /// <param name="origin">The glass's centre, in world space.</param>
     /// <param name="right">The unit axis the glass's U increases along.</param>
@@ -41,10 +28,14 @@ public sealed class WorldOpeningRipples {
     /// only ones read, beside those the opening read last time.</param>
     /// <param name="capacity">The count of entity indices the world holds.</param>
     /// <param name="seconds">The presentation clock, in seconds.</param>
+    /// <param name="config">The authored ripple parameters for this opening.</param>
+    /// <param name="stamps">Optional stamp source supplying each body's compiled collider bounds; when <see langword="null"/>
+    /// or for a colliderless body, contact uses the body origin with zero radius plus <see cref="WorldOpeningRipple.Reach"/>.</param>
     /// <returns>The opening's ripple.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="bodies"/> is <see langword="null"/>.</exception>
-    public SdfScreenRipple Advance(int screen, Vector3 origin, Vector3 right, Vector3 up, float halfWidth, float halfHeight, ISdfAnchorSource bodies, ReadOnlySpan<int> active, int capacity, double seconds) {
+    /// <exception cref="ArgumentNullException"><paramref name="bodies"/> or <paramref name="config"/> is <see langword="null"/>.</exception>
+    public SdfScreenRipple Advance(int screen, Vector3 origin, Vector3 right, Vector3 up, float halfWidth, float halfHeight, ISdfAnchorSource bodies, ReadOnlySpan<int> active, int capacity, double seconds, WorldOpeningRipple config, IWorldStampSource? stamps = null) {
         ArgumentNullException.ThrowIfNull(argument: bodies);
+        ArgumentNullException.ThrowIfNull(argument: config);
 
         if (!m_openings.TryGetValue(
             key: screen,
@@ -60,8 +51,7 @@ public sealed class WorldOpeningRipples {
                 vector1: right,
                 vector2: up
             ));
-            // A wall's glass is touched at a body's middle, a floor's or a ceiling's at its feet.
-            var lift = ((MathF.Abs(x: normal.Y) < 0.5f) ? BodyCentre : 0f);
+            var wallGlass = (MathF.Abs(x: normal.Y) < 0.5f);
 
             // A body read last time that resolves no pose now (it left) forgets where it stood.
             foreach (var body in opening.Read) {
@@ -85,6 +75,11 @@ public sealed class WorldOpeningRipples {
 
                 opening.Read.Add(item: body);
 
+                var (bodyLift, bodyRadius) = BodyExtent(body: body, scale: anchor.Scale, stamps: stamps);
+                // A wall's glass is touched at the body's collider midpoint, a floor's or ceiling's at its foot.
+                var lift = (wallGlass ? bodyLift : 0f);
+                var margin = bodyRadius;
+                var reach = (bodyRadius + config.Reach);
                 var offset = ((anchor.Position + (Vector3.UnitY * lift)) - origin);
                 var distance = Vector3.Dot(
                     vector1: offset,
@@ -99,33 +94,38 @@ public sealed class WorldOpeningRipples {
                     vector2: up
                 );
                 var inside = (
-                    (MathF.Abs(x: across) <= (halfWidth + Margin)) &&
-                    (MathF.Abs(x: along) <= (halfHeight + Margin))
+                    (MathF.Abs(x: across) <= (halfWidth + margin)) &&
+                    (MathF.Abs(x: along) <= (halfHeight + margin))
                 );
-                var touching = (inside && (MathF.Abs(x: distance) <= Reach));
+                var touching = (inside && (MathF.Abs(x: distance) <= reach));
                 var previous = opening.Distance[body];
+                var crossBound = MathF.Max(x: (2f * reach), y: 1e-3f);
                 var crossed = (
                     inside &&
                     !float.IsNaN(f: previous) &&
                     ((previous < 0f) != (distance < 0f)) &&
-                    (MathF.Abs(x: previous) <= (2f * Reach))
+                    (MathF.Abs(x: previous) <= crossBound)
                 );
 
-                if (crossed || (touching && !opening.Touching[body])) {
-                    opening.Add(
-                        seconds: seconds,
-                        strength: (crossed ? CrossStrength : TouchStrength),
-                        u: Math.Clamp(
-                            max: 1f,
-                            min: 0f,
-                            value: (0.5f + (0.5f * (across / halfWidth)))
-                        ),
-                        v: Math.Clamp(
-                            max: 1f,
-                            min: 0f,
-                            value: (0.5f - (0.5f * (along / halfHeight)))
-                        )
-                    );
+                if ((config.Lifetime > 0f) && (crossed || (touching && !opening.Touching[body]))) {
+                    var strength = (crossed ? config.CrossStrength : config.TouchStrength);
+
+                    if (strength > 0f) {
+                        opening.Add(
+                            seconds: seconds,
+                            strength: strength,
+                            u: Math.Clamp(
+                                max: 1f,
+                                min: 0f,
+                                value: (0.5f + (0.5f * (across / halfWidth)))
+                            ),
+                            v: Math.Clamp(
+                                max: 1f,
+                                min: 0f,
+                                value: (0.5f - (0.5f * (along / halfHeight)))
+                            )
+                        );
+                    }
                 }
 
                 opening.Distance[body] = distance;
@@ -135,25 +135,53 @@ public sealed class WorldOpeningRipples {
             opening.Seconds = seconds;
         }
 
+        var style = new SdfScreenRippleStyle(
+            ContactAmplitude: config.ContactAmplitude,
+            Edge: config.Edge,
+            Glow: config.Glow,
+            GlowColor: ((config.GlowColor is { } color) ? ((Vector3)color) : Vector3.One),
+            IdleAmplitude: config.IdleAmplitude,
+            Lifetime: config.Lifetime,
+            RingLength: config.RingLength,
+            Speed: config.Speed
+        );
+
         return new SdfScreenRipple(
             Clock: ((float)(seconds % SdfScreenRipple.ClockPeriod)),
             Contact0: opening.ContactAt(
+                lifetime: config.Lifetime,
                 seconds: seconds,
                 slot: 0
             ),
             Contact1: opening.ContactAt(
+                lifetime: config.Lifetime,
                 seconds: seconds,
                 slot: 1
             ),
             Contact2: opening.ContactAt(
+                lifetime: config.Lifetime,
                 seconds: seconds,
                 slot: 2
             ),
             Contact3: opening.ContactAt(
+                lifetime: config.Lifetime,
                 seconds: seconds,
                 slot: 3
-            )
+            ),
+            Style: style
         );
+    }
+
+    // Derives a body's vertical midpoint and lateral radius from its compiled collider girth scaled by its live scale.
+    private static (float Lift, float Radius) BodyExtent(int body, float scale, IWorldStampSource? stamps) {
+        if (stamps?.Collider(index: body) is not { } collider) {
+            return (0f, 0f);
+        }
+
+        var (radius, top) = FixedColliderBounds.Girth(volumes: collider.Volumes);
+        var factor = ((float.IsFinite(f: scale) && (scale > 0f)) ? scale : 1f);
+
+        return ((((float)top) * 0.5f * factor), (((float)radius) * factor));
     }
 
     // One opening's memory: each body's last signed distance to the glass (NaN for none) and whether it touched, the
@@ -197,10 +225,10 @@ public sealed class WorldOpeningRipples {
             m_u[slot] = u;
             m_v[slot] = v;
         }
-        public Vector4 ContactAt(double seconds, int slot) {
+        public Vector4 ContactAt(double seconds, float lifetime, int slot) {
             var age = ((float)(seconds - m_start[slot]));
 
-            return (((m_strength[slot] > 0f) && (age >= 0f) && (age < SdfScreenRipple.Lifetime))
+            return (((m_strength[slot] > 0f) && (lifetime > 0f) && (age >= 0f) && (age < lifetime))
                 ? SdfScreenRipple.Contact(
                     age: age,
                     strength: m_strength[slot],

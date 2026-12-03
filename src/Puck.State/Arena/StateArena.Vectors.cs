@@ -2,6 +2,50 @@ using Puck.Maths;
 namespace Puck.State;
 
 public sealed partial class StateArena {
+    // Derived, bounded and never serialized or hashed. Each entry packs (slot + 1) in its high half and the
+    // exact squared norm in its low half, so one aligned 64-bit store publishes both: a reader never pairs one
+    // slot's tag with another's norm, even when reads run concurrently. Zero is the empty entry. Absolute
+    // slots keep contiguous keyed rows cheap; a collision costs only a norm recomputation.
+    private long[]? m_vectorNorms;
+
+    /// <summary>Reads live vector bytes and, when requested, their exact squared norm.</summary>
+    /// <remarks>The borrowed memory aliases the arena until its next write, rewind, or relayout.</remarks>
+    public bool TryReadVectorMemory(int rowOrdinal, CellKey key, bool withNorm, out ReadOnlyMemory<sbyte> components, out int norm) {
+        norm = 0;
+        if (!TryRowLayout(layout: out var layout, rowOrdinal: rowOrdinal) ||
+            (layout.Kind != CellKind.Vector) ||
+            !TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) ||
+            !BitWords.Contains(index: slot, words: m_presence)) {
+            components = default;
+
+            return false;
+        }
+
+        components = VectorMemory(layout: in layout, slot: slot);
+
+        if (withNorm) {
+            var cache = (m_vectorNorms ??= new long[(int)System.Numerics.BitOperations.RoundUpToPowerOf2(
+                value: (uint)Math.Clamp(m_layout.CellSlotCount, 1, StateCapacity.MaxCellsPerRow)
+            )]);
+            ref var entry = ref cache[slot & (cache.Length - 1)];
+            var packed = Volatile.Read(location: ref entry);
+            if ((int)(packed >>> 32) != (slot + 1)) {
+                var computed = (int)SignedByteVectorFunctions.SumOfSquares(components: components.Span);
+                packed = (((long)(slot + 1) << 32) | (uint)computed);
+                Volatile.Write(location: ref entry, value: packed);
+            }
+
+            norm = (int)(uint)packed;
+        }
+
+        return true;
+    }
+
+    private void InvalidateVectorNorm(int slot) {
+        if (m_vectorNorms is { } cache) {
+            Volatile.Write(location: ref cache[slot & (cache.Length - 1)], value: 0L);
+        }
+    }
     /// <summary>Reads one vector cell's components as a borrowed span into the arena's own buffer.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="key">The cell key, resolved by this arena's key table.</param>
@@ -128,6 +172,7 @@ public sealed partial class StateArena {
         } else {
             components.CopyTo(destination: destination);
         }
+        InvalidateVectorNorm(slot: slot);
         if (outOfScope) {
             MarkOutOfScope(components: before, previous: new ArenaJournalEntry(Column: ArenaColumn.Vector, Index: slot, Number: 0L, Reference: null));
         }

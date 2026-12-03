@@ -7,7 +7,6 @@
 // declares, which a form change sheds layer by layer and a body's armour damage takes off one by one.
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
-schema: "puck.world.definition.v1"
 import "../../../standard/occlusion"
 import "head"
 import "suits/chassis"

@@ -228,6 +228,7 @@ public sealed partial class WorldDocument {
             return stale;
         }
 
+        Host.SubmissionTap?.Invoke(arg1: envelope.Payload, arg2: envelope.Principal);
         switch (envelope.Payload) {
             case WorldSubmissionPayload.Command command:
                 ApplyCommand(

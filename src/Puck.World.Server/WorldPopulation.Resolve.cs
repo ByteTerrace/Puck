@@ -903,7 +903,9 @@ public sealed partial class WorldPopulation {
                         var (leftShare, rightShare) = SplitPairCorrection(
                             correction: correction,
                             left: left,
-                            right: right
+                            leftIndex: leftIndex,
+                            right: right,
+                            rightIndex: rightIndex
                         );
 
                         left.ApplyDynamicContact(correction: leftShare);
@@ -928,23 +930,37 @@ public sealed partial class WorldPopulation {
         ParkRigidIslands();
     }
 
-    /// <summary>Splits a body pair's overlap correction (added to <paramref name="left"/>, subtracted from
-    /// <paramref name="right"/>) between the two: half each, unless a side's sweep was refused this tick. A refused
-    /// body is immovable for the rest of its tick, so the other side is resolved against it as static and takes the
-    /// whole correction; a pair of refused bodies moves neither.</summary>
+    /// <summary>Splits a body pair's overlap correction (added to the left body, subtracted from the right) between
+    /// the two in proportion to their kits' push compliances (<see cref="PushCompliance"/>): equal compliances share it
+    /// evenly, a side of compliance zero is static to the other, and two such sides keep their overlap. A body whose
+    /// sweep was refused this tick is immovable for the rest of its tick, so it counts as compliance zero.</summary>
+    /// <param name="leftIndex">The left body's population index.</param>
+    /// <param name="left">The left body.</param>
+    /// <param name="rightIndex">The right body's population index.</param>
+    /// <param name="right">The right body.</param>
+    /// <param name="correction">The correction that separates the pair, added to the left body.</param>
     /// <returns>The correction to add to each side's position.</returns>
-    private static (FixedVector3 Left, FixedVector3 Right) SplitPairCorrection(WorldBody left, WorldBody right, FixedVector3 correction) {
-        if (left.SweepRefusedThisTick) {
-            return (FixedVector3.Zero, (right.SweepRefusedThisTick ? FixedVector3.Zero : -correction));
+    private (FixedVector3 Left, FixedVector3 Right) SplitPairCorrection(int leftIndex, WorldBody left, int rightIndex, WorldBody right, FixedVector3 correction) {
+        var leftCompliance = (left.SweepRefusedThisTick ? FixedQ4816.Zero : PushCompliance(index: leftIndex));
+        var rightCompliance = (right.SweepRefusedThisTick ? FixedQ4816.Zero : PushCompliance(index: rightIndex));
+        var total = (leftCompliance + rightCompliance);
+
+        if (total <= FixedQ4816.Zero) {
+            return (FixedVector3.Zero, FixedVector3.Zero);
         }
 
-        if (right.SweepRefusedThisTick) {
+        if (rightCompliance <= FixedQ4816.Zero) {
             return (correction, FixedVector3.Zero);
         }
 
-        var shared = (correction / FixedQ4816.FromInteger(value: 2L));
+        if (leftCompliance <= FixedQ4816.Zero) {
+            return (FixedVector3.Zero, -correction);
+        }
 
-        return (shared, -shared);
+        // The left share is rounded once and the right takes the rest, so the two always sum to the whole correction.
+        var leftShare = (correction * (leftCompliance / total));
+
+        return (leftShare, (leftShare - correction));
     }
 
     /// <summary>Resolves every attached tether after every body has integrated and dynamic contacts have resolved —

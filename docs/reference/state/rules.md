@@ -735,7 +735,9 @@ on `$tick >= cell` and removes the cell after handling it.
 
 Two kinds of cell change what a write means. A write to a cell the row doesn't
 hold mints the cell with the operand, so `setState` and `addState` land the same
-value there (an add starts from zero). A write to a cell under a trait lands on
+value there (an add starts from zero); a text write mints the same way, so a rule
+that copies or writes a line into `row[$each]` needs no cell seeded for the body
+first. A write to a cell under a trait lands on
 the value a reader sees: an add to an advancing cell adds to its displayed value
 and rebases its clock, and a write to a cycling cell addresses its stored phase.
 [Row and cell behavior](traits.md) describes the traits.
@@ -760,8 +762,7 @@ an integer (`cards[0]`), or dot access (`seatScore.seat`), and write a live key
 directly (`row[seat]`, `row[turn + 1]`). A bare rule `local` in key position lowers
 to `$local:<name>` (`LocalKeyFact`), costing nothing beyond the local's own
 expression. An `$expr:` key is lowered as a feed program evaluated where the read or
-write runs; repeated spellings in the same binding scope share compiled code, never a
-pre-gate local, so they never count against the 64-local ceiling. A document project
+write runs. Repeated spellings in the same binding scope share compiled code. A document project
 adds key spellings through a `KeyFamily`; see [Host and extend the state
 engine](hosting.md).
 
@@ -967,10 +968,9 @@ covers what a host does with each call.
 - **No reordering.** Evaluation order is document order. The compiler doesn't
   reorder rules, and it doesn't infer invariants such as "these flags are
   exclusive."
-- **Bounded rules.** A rule holds at most 64 locals (declared and implicit
-  together), 256 top-level effects, and 256 effects per transaction branch. A
-  gate compiles to at most 1,024 tokens nested at most 64 deep, and an
-  expression to at most 256 tokens and 64 shared subprograms.
+- **Bounded rules.** A rule holds at most 256 top-level effects and 256 effects
+  per transaction branch. A gate compiles to at most 1,024 tokens nested at
+  most 64 deep, and an expression can share up to 64 subprograms.
 - **A bounded tick.** A document's rules are priced statically at their worst
   case, and the whole sheet, converted to time with each device's calibration, must
   stay within the tick's rule budget (`WorldRuleTimePricing`); the

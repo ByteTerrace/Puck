@@ -437,7 +437,7 @@ Device laws are the test classes marked `[Trait("Category", "Gpu")]`
 `HostProcesses.DeviceTestAssemblies`; a full run of one of those suites is GPU work
 even though most of it is CPU. Beside another GPU job, run suites with
 `--filter-not-trait Category=Gpu`. `puck docs citations` boots `Puck.World`
-over `worlds/gallery/gallery.puck` (headless, then windowed) to read its help
+over `worlds/official` (headless, then windowed) to read its help
 vocabulary, so it is GPU work, run by the lead, unless given `--enumeration <file>`; `puck docs links` only reads files and runs at any
 time. A World run with effective `host.presentation: none` uses no GPU.
 

@@ -22,7 +22,7 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
     private readonly PrivateDrawAuthority? m_drawAuthority;
     private readonly HashSet<string> m_rewoundUndoGroups = new(comparer: StringComparer.Ordinal);
     private readonly StateInstanceHandle[] m_instanceBindings = new StateInstanceHandle[StateCapacity.MaxInstanceBindings];
-    private readonly long[] m_locals = new long[RuleCapacity.MaxLocalsPerRule];
+    private readonly RuleLocalScratch m_locals = new();
 
     private readonly IReadOnlyList<DynamicsRow>? m_dynamics;
     private readonly IReadOnlyList<GeneratorRow>? m_generators;
@@ -78,7 +78,9 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
     /// <inheritdoc/>
     public StateArena Arena { get; }
     /// <inheritdoc/>
-    public Span<long> Locals => m_locals;
+    public Span<long> Locals => m_locals.Values;
+    /// <inheritdoc/>
+    public void ReserveLocals(int count) => m_locals.Reserve(count);
     /// <inheritdoc/>
     public Span<StateInstanceHandle> InstanceBindings => m_instanceBindings;
     /// <inheritdoc/>
@@ -321,8 +323,9 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
             value: out var before
         );
 
-        if (!Arena.TryWriteText(
+        if (!Arena.TryWriteTextOrMint(
             key: key,
+            evicted: out _,
             reason: out var reason,
             rowOrdinal: ordinal,
             text: mutation.Text

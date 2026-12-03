@@ -51,6 +51,9 @@ public readonly record struct SdfFrameSettings {
     /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
     /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get; init; }
+    /// <summary>The device table's residency-parking timings (<c>render.parking</c> or the device table's row). Absent
+    /// runs <see cref="SdfResidencyParking.None"/> (no timer parking, no lighting drop, no wake hold).</summary>
+    public SdfResidencyParking? Parking { get; init; }
     /// <summary>The display transform every view of the frame that converts for the display puts its exposed light
     /// through before the encode (<c>render.tone</c>, the display pass); the default applies no curve.</summary>
     public SdfToneCurve Tone { get; init; }

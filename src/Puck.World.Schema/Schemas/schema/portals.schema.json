@@ -24,15 +24,15 @@
           "default": 2
         },
         "full": {
-          "description": "Whether the client may retry after an immediate full-border refusal.",
+          "description": "Whether a crossing a full border refused tries again (see WorldTransferFullPolicy). Default Refuse: the first full refusal is final.",
           "enum": [
             "Retry",
             "Refuse"
           ],
-          "default": "Retry",
+          "default": "Refuse",
           "title": "WorldTransferFullPolicy",
           "x-enumDescriptions": {
-            "Retry": "Refuse this attempt and let the client retry on a later source tick.",
+            "Retry": "Refuse this attempt and try again on a later source tick, up to the authored retry count.",
             "Refuse": "Refuse this attempt without scheduling another one."
           }
         },
@@ -40,6 +40,11 @@
           "description": "Whether a party transfer reserves and commits as one cohort. When false, each member is a separate atomic body transfer.",
           "type": "boolean",
           "default": true
+        },
+        "fullRetries": {
+          "description": "How many more times a crossing a full border refused asks again under Retry, one source tick apart, before the refusal is final; 1 to MaxFullRetries under Retry, and 0 (the default) under Refuse.",
+          "type": "integer",
+          "default": 0
         }
       },
       "required": [

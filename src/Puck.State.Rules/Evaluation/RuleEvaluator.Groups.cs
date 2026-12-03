@@ -321,6 +321,7 @@ public sealed partial class RuleEvaluator {
     // A group's trigger carries its own bindings, which its binding keys address. They are evaluated fresh every
     // tick: a trigger runs once per tick, so memoizing it would cost more than it saves.
     private BindingsResult EvaluateTriggerLocals(CompiledRuleLocal[] declared, string owner, ulong tick) {
+        m_host.ReserveLocals(declared.Length);
         for (var ordinal = 0; (ordinal < declared.Length); ordinal++) {
             var local = EvaluateLocal(
                 bound: declared[ordinal],

@@ -330,18 +330,16 @@ public static partial class PuckLinter {
             field: field,
             obj: obj,
             value: out var name
-        ) ||
-            IsSkippableName(name: name) ||
-            catalog.State.Contains(item: name)
+        )
         ) {
             return;
         }
-        Report(
-            code: PuckDiagnosticCodes.LintUnresolvedState,
+        CheckRowName(
+            catalog: catalog,
             diagnostics: diagnostics,
-            message: $"{DiagnosticText.Compose(problem: $"The state row '{name}' is not declared")}{DocumentNearestNames.Suggestion(candidates: catalog.State, name: name)} {DiagnosticText.Compose(problem: "Declare it in 'state.world', or check the spelling")}",
-            pointer: DocumentJsonPointer.Child(name: field, pointer: pointer),
-            severity: DiagnosticSeverity.Warning,
+            name: name,
+            pointer: () => DocumentJsonPointer.Child(name: field, pointer: pointer),
+            resolveGlobalReferences: resolveGlobalReferences,
             sourceMap: sourceMap
         );
     }
@@ -364,7 +362,14 @@ public static partial class PuckLinter {
                 }
 
                 void Resolve(JsonNode? element, int index) {
-                    if ((element is not JsonValue leaf) || !leaf.TryGetValue(value: out string? name) || IsSkippableName(name: name) || declared.Contains(item: name)) {
+                    // A pose's frame may name the placement a swept key names, read when the effect fires.
+                    if (
+                        (element is not JsonValue leaf) ||
+                        !leaf.TryGetValue(value: out string? name) ||
+                        IsSkippableName(name: name) ||
+                        declared.Contains(item: name) ||
+                        ((field.Kind == WorldNameKind.Placement) && string.Equals(a: name, b: WorldPoseCellEffect.FrameEachSpelling, comparisonType: StringComparison.Ordinal))
+                    ) {
                         return;
                     }
                     var at = DocumentJsonPointer.Child(name: member, pointer: PointerOf(node: holder));
@@ -621,6 +626,20 @@ public static partial class PuckLinter {
                     sourceMap: sourceMap
                 );
             }
+
+            return;
+        }
+        // A family member selected live (`pile[$each]`, `pile[index[$each]]`) names its family's row; the rule compiler
+        // resolves the index against the declared family (RuleCompiler.TryResolveLiveRow).
+        if ((name.IndexOf(value: '[') is var bracket and > 0) && (name[^1] == ']') && !IsSkippableName(name: name)) {
+            CheckRowName(
+                catalog: catalog,
+                diagnostics: diagnostics,
+                name: name[..bracket],
+                pointer: pointer,
+                resolveGlobalReferences: resolveGlobalReferences,
+                sourceMap: sourceMap
+            );
 
             return;
         }

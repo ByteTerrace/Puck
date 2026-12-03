@@ -14,17 +14,19 @@ struct ScreenMappingData {
     float4 state;       // x = bound source, y = sampler (SDF_FILTER_*), z = the luminance in nits a picture value of one shows at (one for an opening), w = the face (SdfScreenFace: 0 an opening, 1 a display)
     float4 treatment;   // the display treatment (SdfScreenTreatment): x = scanlines, y = subpixel stripes, z = vignette, w = glint
     float4 treatmentShape; // x = glint power, y = corner radius, z = edge softness, w = 1 when the face draws the treatment
-    float4 display;     // x = the share of the eye's adaptation the face follows (SdfScreenBrightness.Adaptation, an emitter face's SdfMaterial.EmissiveAdaptation); yzw = 0
+    float4 display;     // x = the share of the eye's adaptation the face follows (SdfScreenBrightness.Adaptation, an emitter face's SdfMaterial.EmissiveAdaptation); y = an opening's window adaptation (SdfScreenBrightness.WindowAdaptation); zw = 0
 };
 // A screen's record is its ScreenMappingData rows, then its ScreenRippleData rows. KEEP IN SYNC with
 // SdfWorldTables.ScreenMappingStride and SdfScreenRipple.Rows.
 static const uint WorldScreenMappingDataRows = 10u;
-static const uint WorldScreenRippleRows = 5u;
+static const uint WorldScreenRippleRows = 7u;
 static const uint WorldScreenMappingRows = (WorldScreenMappingDataRows + WorldScreenRippleRows);
 // SdfWorldTables.SetScreenRipple writes the opening's ripple, indexed by screen slot.
 struct ScreenRippleData {
-    float4 state;       // x = 1 when the opening ripples, y = the ripple clock in seconds, wrapped at RippleClockPeriod
+    float4 state;       // x = 1 when the opening ripples, y = the ripple clock in seconds wrapped at RippleClockPeriod, z = rate code, w = contact lifetime in seconds
     float4 contacts[4]; // per contact: xy = the surface UV it touched, z = its age in seconds, w = its strength (0 for none)
+    float4 wave;        // x = idleAmplitude, y = contactAmplitude, z = front speed (m/s), w = ring wavelength (m)
+    float4 glow;        // rgb = glowColor * glow, w = edge fade share
 };
 ScreenRippleData worldScreenRipple(uint screenIndex) {
     uint row = ((screenIndex * WorldScreenMappingRows) + WorldScreenMappingDataRows);
@@ -34,6 +36,8 @@ ScreenRippleData worldScreenRipple(uint screenIndex) {
     data.contacts[1] = screenMappings[(row + 2u)];
     data.contacts[2] = screenMappings[(row + 3u)];
     data.contacts[3] = screenMappings[(row + 4u)];
+    data.wave = screenMappings[(row + 5u)];
+    data.glow = screenMappings[(row + 6u)];
     return data;
 }
 // A screen's identity is the authored index its material id carries (SDF_SCREEN_MATERIAL + 1 + identity) or a sky layer

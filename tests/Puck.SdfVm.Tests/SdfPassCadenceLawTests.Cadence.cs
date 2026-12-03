@@ -174,7 +174,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     public void AShadowCastFromOutsideTheViewSettlesAsAMovedDraw() {
         using var rig = new TemporalRig(views: 1, cadence: true, temporal: true);
 
-        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8f)], IndirectSources = SdfIndirectSources.None };
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8f)], IndirectSources = SdfIndirectSources.None, ShadowCoverage = new SdfShadowCoverage(Near: 16f, Far: 120f, Casters: 200f) };
         rig.StandConverged();
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = [Caster(x: 8.5f)] };
         var moved = false;

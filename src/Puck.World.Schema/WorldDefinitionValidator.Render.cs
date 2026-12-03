@@ -26,6 +26,7 @@ public static partial class WorldDefinitionValidator {
         if (definition.Render.ViewsRate?.Refusal(path: "render.viewsRate") is { } rate) { errors.Add(item: rate); }
         if (definition.Render.Reflections?.Refusal(path: "render.reflections") is { } reflections) { errors.Add(item: reflections); }
         if (definition.Render.Surface?.Refusal(path: "render.surface") is { } surface) { errors.Add(item: surface); }
+        if (definition.Render.Parking?.Refusal(path: "render.parking") is { } parking) { errors.Add(item: parking); }
         if (definition.Render.FarShadows?.Refusal(path: "render.farShadows") is { } far) { errors.Add(item: far); }
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -77,7 +78,7 @@ public static partial class WorldDefinitionValidator {
     private static void ValidateBloom(Puck.Hosting.CameraBloom? bloom, string path, List<string> errors) {
         if (bloom is not { } value) { return; }
         RequireRange(value.Scatter, 0f, 1f, (path + ".scatter"), errors);
-        RequireRange(value.Radius, .001f, 1f, (path + ".radius"), errors);
+        RequireRange(value.Radius, ((value.Scatter > 0f) ? .001f : 0f), 1f, (path + ".radius"), errors);
         RequireRange(value.Cutoff, 0f, 65504f, (path + ".cutoff"), errors);
     }
     private static void ValidateSkyFieldScale(float value, string path, List<string> errors) {
@@ -121,13 +122,11 @@ public static partial class WorldDefinitionValidator {
         if (coverage is null) {
             return;
         }
-        foreach (var (name, value) in new[] { ("near", coverage.Near), ("far", coverage.Far), ("casters", coverage.Casters) }) {
-            if (value is { } reach) {
-                RequireRange(value: reach, min: ((name == "casters") ? 0f : WorldRenderDefaults.MinFarDistance), max: WorldRenderDefaults.MaxFarDistance, name: $"render.shadowCoverage.{name}", errors: errors);
-            }
-        }
-        if ((coverage.Near ?? 16f) >= (coverage.Far ?? 120f)) {
-            errors.Add(item: $"render.shadowCoverage.near ({coverage.Near ?? 16f}) must lie below render.shadowCoverage.far ({coverage.Far ?? 120f}).");
+        RequireRange(value: coverage.Near, min: WorldRenderDefaults.MinFarDistance, max: WorldRenderDefaults.MaxFarDistance, name: "render.shadowCoverage.near", errors: errors);
+        RequireRange(value: coverage.Far, min: WorldRenderDefaults.MinFarDistance, max: WorldRenderDefaults.MaxFarDistance, name: "render.shadowCoverage.far", errors: errors);
+        RequireRange(value: coverage.Casters, min: 0f, max: WorldRenderDefaults.MaxFarDistance, name: "render.shadowCoverage.casters", errors: errors);
+        if (coverage.Near >= coverage.Far) {
+            errors.Add(item: $"render.shadowCoverage.near ({coverage.Near}) must lie below render.shadowCoverage.far ({coverage.Far}).");
         }
     }
     // Judges a section after its keys are expanded (WorldRenderKeys.Expand), so every value a key states is judged as
@@ -541,6 +540,14 @@ public static partial class WorldDefinitionValidator {
         if (exposure.Center is { } center) {
             RequireRange(value: center, min: 0f, max: 1f, name: "render.exposure.center", errors: errors);
         }
+        if (exposure.LocalReflectance is { } localReflectance) {
+            if (!float.IsFinite(f: localReflectance) || (localReflectance <= 0f) || (localReflectance > 1f)) {
+                errors.Add(item: $"render.exposure.localReflectance is {localReflectance}; it lies within (0, 1].");
+            }
+        }
+        if (exposure.LocalRange is { } localRange) {
+            RequireRange(value: localRange, min: 0f, max: WorldRenderExposure.MaxLocalRange, name: "render.exposure.localRange", errors: errors);
+        }
         if ((exposure.Minimum?.Literal is { } minimum) && (exposure.Maximum?.Literal is { } maximum) && (minimum > maximum)) {
             errors.Add(item: $"render.exposure.minimum {minimum} is above its maximum {maximum}; the darkest exposure an automatic exposure takes is the lower bound.");
         }
@@ -778,6 +785,9 @@ public static partial class WorldDefinitionValidator {
                         }
                         if ((view.Bound is { } bound) && !(VectorFunctions.IsFinite(vector: bound.Center) && float.IsFinite(f: bound.Radius) && (bound.Radius > 0f))) {
                             errors.Add(item: $"{layerPath}.bound is a finite center and a positive radius.");
+                        }
+                        if ((view.Attention is { } attention) && (!Enum.IsDefined(value: attention) || (attention == WorldAttention.Occupied))) {
+                            errors.Add(item: $"{layerPath}.attention must be unobserved, glimpsed or watched.");
                         }
 
                         ValidateInfinityView(

@@ -1,9 +1,9 @@
 # Render work counters
 
-While the debug world is the one live world, only its two workloads stay here:
+Only two workloads, both based on the fresh debug world, stay here:
 `debug.puck` with `shadow.script.txt` and `avatar.puck` with
-`avatar.script.txt`, and the report schema; the debug workload is
-`puck counters`' default. Every other
+`avatar.script.txt`, and the report schema; `puck counters` takes its
+workload and script as required arguments. Every other
 workload, script, batch and reference is quarantined at the
 same path under
 [`experimental/tests/Puck.Counters`](../../experimental/tests/Puck.Counters),
@@ -53,7 +53,7 @@ candidate's built CLI. Each command runs both GPU backends; run them serially,
 one GPU at a time:
 
 ```text
-dotnet <cli-copy>/Puck.Cli.dll counters --output <reports>/debug.json
+dotnet <cli-copy>/Puck.Cli.dll counters --world tests/Puck.Counters/debug.puck --script tests/Puck.Counters/shadow.script.txt --output <reports>/debug.json
 dotnet <cli-copy>/Puck.Cli.dll counters --world tests/Puck.Counters/avatar.puck --script tests/Puck.Counters/avatar.script.txt --output <reports>/avatar.json
 ```
 

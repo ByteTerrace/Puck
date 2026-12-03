@@ -125,7 +125,7 @@ public sealed partial class SdfWorldPasses {
                 var mode = (View?.Residency.Tables?.PassValues.DebugMode ?? 0);
 
                 return ((!Converts || (snapshot.ScreenFidelity >= 1f) ||
-                    (snapshot.Bloom is not { Scatter: > 0f }) || ((mode != 0) && (mode != DebugViewModes.Bloom)))
+                    (snapshot.Bloom is not { Scatter: > 0f, Radius: > 0f }) || ((mode != 0) && (mode != DebugViewModes.Bloom)))
                     ? BloomQuality.Off : snapshot.BloomQuality);
             }
         }

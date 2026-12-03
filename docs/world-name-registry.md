@@ -886,10 +886,12 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `screens[].up` | State | Binding | Binding | `WorldScreen.Up` |
 | `screens[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `screens[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `screens[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `screens[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `screens[].route.distance.axis` | State | Binding | Binding | `WorldRouteDistance.Axis` |
 | `screens[].magazine.entries[][machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `screens[].magazine.entries[][view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `screens[].magazine.entries[][session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `screens[].magazine.entries[][text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `screens[].carry.placements` | Placement | Names | Read | `WorldScreenCarry.Placements` |
 | `screens[].carry.camera` | Camera | Names | Read | `WorldScreenCarry.Camera` |
@@ -1482,6 +1484,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2120,6 +2123,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -2758,6 +2762,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -3254,6 +3259,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `placements.rows[].faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `placements.rows[].faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `placements.rows[].faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `placements.rows[].faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `placements.rows[].faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `placements.rows[].faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -3595,6 +3601,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `views.framings[].when` | State | Binding | Binding | `WorldSeatFraming.When` |
 | `views.framings[].when.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `views.framings[].when{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `views.defaultCamera` | Camera | Names | Read | `WorldViewDefaults.DefaultCamera` |
 | `views.layouts[].slots[].camera` | Camera | Names | Read | `WorldViewSlot.Camera` |
 | `looks.rows[].name` | State | Binding | Binding | `WorldLook.Name` |
 | `looks.rows[].source[creation].prototypeId` | Prototype | Names | Read | `WorldLookSource.Creation.PrototypeId` |
@@ -4143,6 +4150,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `rules[].effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -4799,6 +4807,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -5478,6 +5487,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -6099,6 +6109,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].source[machine].instance` | Machine | Names | Read | `WorldScreenSource.Machine.Instance` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].source[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].source[session].ripple.glowColor` | State | Binding | Binding | `WorldOpeningRipple.GlowColor` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].source[text].lines` | State | Template | Binding | `WorldScreenSource.Text.Lines` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].portal.open[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
