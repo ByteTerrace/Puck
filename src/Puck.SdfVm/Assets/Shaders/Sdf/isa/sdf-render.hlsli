@@ -20,7 +20,7 @@
 #define SDF_PROBE_MAX_WALK_STEPS                     65536u
 #define SDF_PROBE_GROUP_SIZE                         32u
 #define SDF_PROBE_RELIGHT_OUTPUT_WORDS               106u
-#define SDF_PROBE_RELIGHT_INPUT_WORDS                385u
+#define SDF_PROBE_RELIGHT_INPUT_WORDS                369u
 #define SDF_PROBE_RELIGHT_HEADER_ROWS                155u
 #define SDF_PROBE_RELIGHT_MATERIAL_ROWS              1u
 #define SDF_PROBE_RELIGHT_LIGHT_ROWS                 4u
@@ -29,7 +29,7 @@
 #define SDF_PROBE_SELECT_HEADER_ROWS                 5u
 #define SDF_PROBE_CACHE_WORDS                        396u
 #define SDF_PROBE_CACHE_RESULT_WORD                  290u
-#define SDF_PROBE_RELIGHT_MOVED_WORD                 365u
+#define SDF_PROBE_RELIGHT_MOVED_WORD                 349u
 #define SDF_PROBE_RELIGHT_CLEAR_CORRECTION_FLAG      0x00000010u
 #define SDF_PROBE_RELIGHT_HISTORY_SHIFT              5u
 #define SDF_PROBE_RELIGHT_DRAW_SHIFT                 9u
@@ -39,11 +39,11 @@
 #define SDF_PROBE_RELIGHT_RADIANCE_STRIDE            3u
 #define SDF_PROBE_CONVERGED_SHARE                    0.02
 #define SDF_PROBE_CONVERGED_FLOOR                    0.001
-#define SDF_PROBE_RELIGHT_RESULT_WORDS               366u
+#define SDF_PROBE_RELIGHT_RESULT_WORDS               350u
 #define SDF_PROBE_CAMERA_SAMPLE_OUTPUT_WORDS         20u
 #define SDF_PROBE_CAMERA_SAMPLE_CLOSURE_PASSES       16u
 #define SDF_PROBE_RECORD_INPUT_WORD                  110u
-#define SDF_PROBE_SELECTED_LIGHTS_WORD               369u
+#define SDF_PROBE_SELECTED_LIGHTS_WORD               353u
 #define SDF_PROBE_RELIGHT_PREVIOUS_WORD              4u
 #define SDF_PROBE_SELECT_GROUP_SIZE                  64u
 #define SDF_PROBE_RELIGHT_SLICES                     6u
@@ -300,19 +300,29 @@
 #define SDF_SHADOW_BLOCK_FLAGS_ONLY_SHIFT      16u
 
 // The irradiance volume's probe record and read (SdfMeshIrradianceProbe).
-#define SDF_MESH_IRRADIANCE_PROBE_WORDS                 259u
-#define SDF_MESH_IRRADIANCE_CELL_WORD                   256u
+#define SDF_MESH_IRRADIANCE_PROBE_WORDS                 243u
+#define SDF_MESH_IRRADIANCE_CELL_WORD                   240u
 #define SDF_MESH_IRRADIANCE_LEVELS                      3u
 #define SDF_MESH_IRRADIANCE_SKY_WORD                    1u
 #define SDF_MESH_IRRADIANCE_RADIANCE_WORD               4u
-#define SDF_MESH_IRRADIANCE_SKY_LIGHT_WORD              31u
-#define SDF_MESH_IRRADIANCE_LIGHTS_WORD                 13u
+#define SDF_MESH_IRRADIANCE_SKY_LIGHT_WORD              15u
 #define SDF_MESH_IRRADIANCE_LIGHT_WORDS                 16u
 #define SDF_MESH_IRRADIANCE_LIGHT_VISIBLE               0x80000000u
 #define SDF_MESH_IRRADIANCE_LIGHT_ID_MASK               0x7FFFFFFFu
-#define SDF_MESH_IRRADIANCE_DEPTH_WORD                  40u
+#define SDF_MESH_LIGHT_MASKS_SLOTS_WORD                 0u
+#define SDF_MESH_LIGHT_MASKS_LEVEL_WORD                 4u
+#define SDF_MESH_LIGHT_MASKS_LEVEL_WORDS                8u
+#define SDF_MESH_LIGHT_MASKS_SLOT_BASE                  0u
+#define SDF_MESH_LIGHT_MASKS_SLOT_COUNT                 1u
+#define SDF_MESH_LIGHT_MASKS_MASK_WORDS                 2u
+#define SDF_MESH_LIGHT_MASKS_MASK_BASE                  3u
+#define SDF_MESH_LIGHT_MASKS_TABLE_BASE                 4u
+#define SDF_MESH_LIGHT_MASKS_TABLE_COUNT                5u
+#define SDF_MESH_LIGHT_MASKS_MAP_BASE                   6u
+#define SDF_MESH_LIGHT_MASKS_MAP_COUNT                  7u
+#define SDF_MESH_IRRADIANCE_DEPTH_WORD                  24u
 #define SDF_MESH_IRRADIANCE_DEPTH_SIZE                  12u
-#define SDF_MESH_IRRADIANCE_OFFSET_WORD                 29u
+#define SDF_MESH_IRRADIANCE_OFFSET_WORD                 13u
 #define SDF_MESH_IRRADIANCE_WRITTEN                     0x40000000u
 #define SDF_MESH_IRRADIANCE_INVALID                     0x80000000u
 #define SDF_MESH_IRRADIANCE_EPOCH_MASK                  0x000FFFFFu

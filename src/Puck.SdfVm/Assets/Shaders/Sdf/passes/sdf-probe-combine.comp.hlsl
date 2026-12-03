@@ -64,6 +64,8 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         }
     }
     uint record = output + SDF_PROBE_RELIGHT_OUTPUT_WORDS;
+    // The traced-light list stays in the output alone: the commit scatters it into the table's list plane, and the mask
+    // kernel keys it to the level's light table (sdf-probe-lights.comp.hlsl).
     for (uint w = lane; w < SDF_MESH_IRRADIANCE_LIGHT_WORDS; w += SDF_PROBE_GROUP_SIZE) {
         uint packed = 0u;
         for (uint slice = 0; slice < SDF_PROBE_RELIGHT_SLICES; slice++) {
@@ -72,7 +74,6 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         uint keptVisibility = device ? sdfProbeCache[cache + 36 + w] : sdfProbeInput[input + SDF_PROBE_RELIGHT_PREVIOUS_WORD + 36 + w];
         uint visible = (packed != 0u) ? packed : (reuse ? keptVisibility : 0u);
         sdfProbeHitsRW[output + 36 + w] = visible;
-        sdfProbeHitsRW[record + SDF_MESH_IRRADIANCE_LIGHTS_WORD + w] = visible;
     }
     DeviceMemoryBarrierWithGroupSync();
     if (lane < 9) {

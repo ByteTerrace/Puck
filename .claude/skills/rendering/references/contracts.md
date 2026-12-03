@@ -1340,7 +1340,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   viewer's. A point or spot light's falloff is exactly zero at its range, each
   cluster shades only the lights from `SdfLightGrid` its depth box reaches (`SdfLightSelection`,
   `sdfViewsTileLights`), and a static one is occluded by the irradiance
-  volume's nearest-traced-lights list (`SdfLight.IsTraced`, `SdfMeshIrradianceProbe.TracedLights`, `sdfMeshLightVisibility`): a
+  volume's nearest traced lights, read as each probe's occluded-light mask (`SdfLight.IsTraced`, `SdfMeshIrradianceProbe.TracedLights`, `SdfMeshProbeLightMasks`, `sdfMeshLightVisibility`): a
   fixture that lights through a slab is an anchored light or a volume that
   holds no probe there. `world.exposure` reads each view's EV, its image
   meter's reading, target and band state, and its camera sample's source. An

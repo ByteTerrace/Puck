@@ -50,6 +50,7 @@
 #ifndef PASSES_SDF_VIEWS_PROBES_HLSLI
 #define PASSES_SDF_VIEWS_PROBES_HLSLI
 #include "../shade/sdf-mesh-irradiance.hlsli"
+#include "../shade/sdf-mesh-light-masks.hlsli"
 #include "../frame/sdf-glass-bounds.hlsli"
 #include "sdf-probe-reuse.hlsli"
 #include "Shared/shared-exponent.hlsli"
@@ -226,16 +227,67 @@ void sdfViewsListedAdd(inout uint4 ids0, inout uint4 ids1, inout uint4 ids2, ino
         if (targetRank == (8u + r)) { ids2[r] = id; occ2[r] += addWeight; }
     }
 }
-bool sdfViewsSetContains(uint4 cache, uint id) {
-    return any(cache == id);
-}
-void sdfViewsSetInsert(inout uint4 cache, inout uint cursor, uint id) {
-    uint slot = (cursor & 3u);
+// One stage's occluded-light masks as the store walks them in light-index order: its level's table and mask width, each
+// of its eight corners' mask (SdfMeshLightNoMask for a corner it does not read), the mask word the walk stands at and
+// the bits of the corners' union there it has not taken. Its lights are its level's table entries, ascending, so the
+// walk visits each distinct light once.
+struct SdfViewsLightWalk {
+    uint tableBase;
+    uint words;
+    uint masks[8];
+    uint word;
+    uint bits;
+};
+// The union of a walk's corners' masks at its word.
+uint sdfViewsWalkUnion(SdfViewsLightWalk walk) {
+    uint bits = 0u;
 
-    cursor++;
-    [unroll] for (uint r = 0u; (r < 4u); r++) {
-        if (slot == r) { cache[r] = id; }
+    [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
+        bits |= ((walk.masks[corner] != SdfMeshLightNoMask) ? sdfMeshIrradianceLights[walk.masks[corner] + walk.word] : 0u);
     }
+    return bits;
+}
+// Moves a walk to its next word holding a set bit, past its last word where none is left.
+void sdfViewsWalkSettle(inout SdfViewsLightWalk walk) {
+    [loop] while ((walk.bits == 0u) && ((walk.word + 1u) < walk.words)) {
+        walk.word++;
+        walk.bits = sdfViewsWalkUnion(walk);
+    }
+}
+// A stage's walk: `first` is its first corner (0 for the chosen stage, 8 for the remainder), read where the stage
+// answers and is measured.
+SdfViewsLightWalk sdfViewsWalkOf(SdfMeshProbes probes, SdfMeshProbeStages stages, SdfMeshLightLevel keyed, uint first, bool measured) {
+    SdfViewsLightWalk walk;
+
+    walk.tableBase = keyed.tableBase;
+    walk.words = keyed.maskWords;
+    walk.word = 0u;
+    [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
+        uint address;
+
+        walk.masks[corner] = ((measured && sdfMeshProbeAt(probes, stages, (first + corner), address)) ? sdfMeshLightMaskOf(keyed, address) : SdfMeshLightNoMask);
+    }
+    walk.bits = ((walk.words != 0u) ? sdfViewsWalkUnion(walk) : 0u);
+    sdfViewsWalkSettle(walk);
+    return walk;
+}
+// The light index a walk stands at, 0xFFFFFFFF once it has none left.
+uint sdfViewsWalkLight(SdfViewsLightWalk walk) {
+    return ((walk.bits != 0u) ? sdfMeshIrradianceLights[walk.tableBase + ((walk.word * 32u) + firstbitlow(walk.bits))] : 0xFFFFFFFFu);
+}
+// The summed weight of a walk's corners that hold its current light occluded, and the walk moved past that light.
+float sdfViewsWalkTake(inout SdfViewsLightWalk walk, SdfMeshProbes probes, uint first) {
+    uint bit = (1u << firstbitlow(walk.bits));
+    float occluded = 0.0;
+
+    [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
+        if ((walk.masks[corner] != SdfMeshLightNoMask) && ((sdfMeshIrradianceLights[walk.masks[corner] + walk.word] & bit) != 0u)) {
+            occluded += sdfMeshProbeWeight(probes, (first + corner));
+        }
+    }
+    walk.bits &= ~bit;
+    sdfViewsWalkSettle(walk);
+    return occluded;
 }
 // The display pixels about a slot's receiver within which every pixel that reads the slot lies, taken along a surface
 // turned up to about 75 degrees from the ray: a pixel blends the representatives of the four cells about it, each within
@@ -279,72 +331,62 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
     float4 occ0 = float4(0.0, 0.0, 0.0, 0.0);
     float4 occ1 = float4(0.0, 0.0, 0.0, 0.0);
     float4 occ2 = float4(0.0, 0.0, 0.0, 0.0);
-    uint4 rejected = uint4(0u, 0u, 0u, 0u);
-    uint4 overflowed = uint4(0u, 0u, 0u, 0u);
-    uint rejectCursor = 0u;
-    uint overflowCursor = 0u;
     uint count = 0u;
     uint rounded = 0u;
     float allWeight = 0.0;
     uint lightLimit = worldLightCount();
     SdfMeshProbeStages stages = sdfMeshProbeStagesOf(probes);
 
-    [loop] for (uint corner = 0u; (corner < 16u); corner++) {
+    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
         uint address;
 
-        if (!sdfMeshProbeAt(probes, stages, corner, address) || !((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
+        if (sdfMeshProbeAt(probes, stages, corner, address) && ((corner < 8u) ? probes.measured : probes.remainderMeasured)) {
+            allWeight += sdfMeshProbeWeight(probes, corner);
+        }
+    }
+
+    // Each stage's corners' masks ORed, their set bits walked: the two stages' walks merge in light-index order (their
+    // levels' tables may differ), so each distinct light is weighed, admitted and reach-tested once, and the slot lists
+    // the lowest-indexed reaching lights.
+    SdfViewsLightWalk chosen = sdfViewsWalkOf(probes, stages, sdfMeshLightLevelOf(probes.cage >> 30u), 0u, probes.measured);
+    SdfViewsLightWalk remainder = sdfViewsWalkOf(probes, stages, sdfMeshLightLevelOf(probes.remainderCage >> 30u), 8u, probes.remainderMeasured);
+
+    [loop] while (true) {
+        uint chosenLight = sdfViewsWalkLight(chosen);
+        uint remainderLight = sdfViewsWalkLight(remainder);
+        uint lightIndex = min(chosenLight, remainderLight);
+
+        if (lightIndex == 0xFFFFFFFFu) {
+            break;
+        }
+
+        float occluded = 0.0;
+
+        if (chosenLight == lightIndex) {
+            occluded += sdfViewsWalkTake(chosen, probes, 0u);
+        }
+        if (remainderLight == lightIndex) {
+            occluded += sdfViewsWalkTake(remainder, probes, 8u);
+        }
+        if ((lightIndex >= SdfViewsProbeMaxLightIndex) || !sdfProbeGroupAdmits(lightIndex)) {
             continue;
         }
 
-        float cornerWeight = sdfMeshProbeWeight(probes, corner);
+        bool reaches = (lightIndex < lightLimit);
 
-        allWeight += cornerWeight;
-        [loop] for (uint w = 0u; (w < SDF_MESH_IRRADIANCE_LIGHT_WORDS); w++) {
-            uint entry = sdfMeshIrradiance[(address + SDF_MESH_IRRADIANCE_LIGHTS_WORD) + w];
-            uint id = (entry & SDF_MESH_IRRADIANCE_LIGHT_ID_MASK);
+        if (reaches) {
+            SdfLight record = sdfLights[lightIndex];
 
-            if (id == 0u) {
-                break;
-            }
-            if (((entry & SDF_MESH_IRRADIANCE_LIGHT_VISIBLE) != 0u) || (id > SdfViewsProbeMaxLightIndex)) {
-                continue;
-            }
-
-            uint matched = SdfViewsProbeListedLights;
-
-            [unroll] for (uint rank = 0u; (rank < SdfViewsProbeListedLights); rank++) {
-                if ((rank < count) && (sdfViewsListedIdAt(ids0, ids1, ids2, rank) == id)) {
-                    matched = rank;
-                }
-            }
-            if (matched < SdfViewsProbeListedLights) {
-                sdfViewsListedAdd(ids0, ids1, ids2, occ0, occ1, occ2, matched, id, cornerWeight);
-                continue;
-            }
-            uint lightIndex = (id - 1u);
-
-            if (!sdfProbeGroupAdmits(lightIndex) || sdfViewsSetContains(rejected, id)) {
-                continue;
-            }
-
-            bool reaches = (lightIndex < lightLimit);
-
-            if (reaches) {
-                SdfLight record = sdfLights[lightIndex];
-
-                reaches = (!sdfLightRanged(record.Kind) || sdfLightReachesBox(record, sdfLightPlace(record), low, high, 0.0));
-            }
-            if (!reaches) {
-                sdfViewsSetInsert(rejected, rejectCursor, id);
-                continue;
-            }
-            if (count < SdfViewsProbeListedLights) {
-                sdfViewsListedAdd(ids0, ids1, ids2, occ0, occ1, occ2, count, id, cornerWeight);
-                count++;
-            } else if (!sdfViewsSetContains(overflowed, id)) {
-                sdfViewsSetInsert(overflowed, overflowCursor, id);
-                rounded++;
-            }
+            reaches = (!sdfLightRanged(record.Kind) || sdfLightReachesBox(record, sdfLightPlace(record), low, high, 0.0));
+        }
+        if (!reaches) {
+            continue;
+        }
+        if (count < SdfViewsProbeListedLights) {
+            sdfViewsListedAdd(ids0, ids1, ids2, occ0, occ1, occ2, count, (lightIndex + 1u), occluded);
+            count++;
+        } else {
+            rounded++;
         }
     }
 

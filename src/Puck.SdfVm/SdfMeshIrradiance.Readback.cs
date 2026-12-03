@@ -76,7 +76,7 @@ public sealed partial class SdfMeshIrradiance {
                 var output = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeRelight.OutputWords);
                 var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
                 if (!Holds(record, cells[i].Cell)) { continue; }
-                DecodeRecord(record, hits, lights, i);
+                DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), hits, lights, i);
                 MemoryMarshal.Cast<uint, Vector3>(output.Slice(18, 18)).CopyTo(lights.Local(i));
                 var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
                 var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
@@ -113,7 +113,11 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
 
-    private static void DecodeRecord(ReadOnlySpan<uint> record, ProbeBlock hits, LightBlock lights, int index) {
+    // Decodes a read record (SdfMeshProbeGpuWork.ReadRecordWords): its published record after the cached output, and the
+    // slot's published traced-light list after that.
+    private static void DecodeRecord(ReadOnlySpan<uint> read, ProbeBlock hits, LightBlock lights, int index) {
+        var record = read.Slice(start: SdfMeshProbeRelight.OutputWords, length: SdfMeshIrradianceProbe.ProbeWords);
+
         for (var pair = 0; pair < 3; pair++) {
             var sky = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.SkyWord + pair]);
             hits.Sky(index)[pair * 2] = sky.X;
@@ -127,7 +131,7 @@ public sealed partial class SdfMeshIrradiance {
             radiance[pair * 2] = light.X; radiance[pair * 2 + 1] = light.Y;
             skyLight[pair * 2] = sky.X; skyLight[pair * 2 + 1] = sky.Y;
         }
-        record.Slice(SdfMeshIrradianceProbe.LightsWord, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(index));
+        read.Slice(SdfMeshProbeGpuWork.ReadListWord, SdfMeshIrradianceProbe.LightWords).CopyTo(lights.Lights(index));
         record.Slice(SdfMeshIrradianceProbe.DepthWord, SdfMeshIrradianceProbe.DepthWords).CopyTo(hits.Depth(index));
     }
 

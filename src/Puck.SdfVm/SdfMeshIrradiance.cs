@@ -2760,7 +2760,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             words[(SdfMeshIrradianceProbe.RadianceWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: radiance, index: (2 * pair)), high: Channel(cube: radiance, index: ((2 * pair) + 1)));
             words[(SdfMeshIrradianceProbe.SkyLightWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: skyLight, index: (2 * pair)), high: Channel(cube: skyLight, index: ((2 * pair) + 1)));
         }
-        probe.Lights.CopyTo(destination: words.Slice(length: SdfMeshIrradianceProbe.LightWords, start: SdfMeshIrradianceProbe.LightsWord));
         // KEEP IN SYNC with sdfMeshProbeOffset.
         words[SdfMeshIrradianceProbe.OffsetWord] = VectorFunctions.PackHalf2x16(high: probe.Offset.Y, low: probe.Offset.X);
         words[(SdfMeshIrradianceProbe.OffsetWord + 1)] = VectorFunctions.PackHalf2x16(high: probe.Inside, low: probe.Offset.Z);
@@ -4153,7 +4152,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Reads a traced static light's or a shadowing directional's visibility using the published gather, as the
     /// views shader does (a directional's only in a view with no cascade): the
     /// weight of the slots read bounded by their probes' measured reach whose probe sees the light, so it scales with
-    /// the measured share of the answer and is zero where no measured probe answers.</summary>
+    /// the measured share of the answer and is zero where no measured probe answers. It reads each probe's traced-light
+    /// list, where the views read its occluded-light mask (<see cref="SdfMeshProbeLightMasks"/>): the two agree for every
+    /// light the probe's level keys, which is every light that can reach a receiver the probe answers.</summary>
     /// <param name="point">The receiver position.</param>
     /// <param name="normal">The receiver's unit normal.</param>
     /// <param name="lightIndex">The lights-table index.</param>
