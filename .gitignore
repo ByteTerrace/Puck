@@ -72,7 +72,7 @@ __pycache__/
 *.gbc
 
 # Built images and the document each was compiled from, plus a licensed reference a comparison is run against.
-# Nothing here is repo content: the authored cartridges live in the debug world's package, worlds/debug/cartridges.
+# Nothing here is repo content: the authored cartridges live in the packages that load them, worlds/<package>/cartridges.
 roms/
 
 # Extensions installed for a local host (dotnet publish src/<Name> -o extensions/<Name>, docs/reference/extensions.md):
@@ -109,7 +109,7 @@ docs/.obsidian
 # `puck compile` writes each world's JSON document beside its source: a derived product, never committed.
 *.world.json
 scratch
-# The captures that go with gallery.flag (worlds/debug/shapes.md): local, read back by agents, never committed.
+# The captures that go with gallery.flag (worlds/gallery/shapes.md): local, read back by agents, never committed.
 worlds/debug/flags/
 # The field slices that go with gallery.slice (world.slice.save): local, read back by agents, never committed.
 worlds/debug/slices/
@@ -118,7 +118,7 @@ worlds/debug/slices/
 
 # Cartridge documents are derived from authored sources.
 /worlds/**/*.cartridge.json
-/worlds/debug/cartridges/deck/*.nes
+/worlds/*/cartridges/deck/*.nes
 /src/Puck.HumbleGamingBrick/Firmware/*.bin
 /src/Puck.AdvancedGamingBrick/Firmware/*.bin
 /wasm/*/dist/*.wasm

@@ -10,7 +10,7 @@
 // shift).
 
 import "../standard/seat-programs"
-import "moon-frame"
+import "../gallery/moon-frame"
 
 flightSeatProgram()
 

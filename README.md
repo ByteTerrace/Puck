@@ -78,7 +78,7 @@ the desktop build. From the repository root:
 
 ```powershell
 dotnet build src/Puck.World/Puck.World.csproj -c Release
-dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/debug/gallery-root.puck
+dotnet run --project src/Puck.World -c Release --no-build -- --world worlds/gallery
 ```
 
 The first boot bakes the gallery's meshes and caches them, so later boots are
@@ -138,7 +138,7 @@ the build enforces.
 ## The gallery and the labs
 
 We prove the engine in real worlds built from its own systems, not in isolated
-samples. The [gallery](worlds/debug/gallery.md) is a four-storey building that
+samples. The [gallery](worlds/gallery/README.md) is a four-storey building that
 doubles as the engine's self-test. Every exhibit, from the shape catalogue on
 the ground floor to the consoles in the toybox and the board games upstairs, is
 there to show that a system works, at our frame-rate targets and at the visual

@@ -3,7 +3,7 @@
 // Imported ahead of every other inhabitant, with one extra capacity slot, it takes body 573 without moving them.
 // This is a probe of the renderer, not a sculpting project: an engine limit here is fixed at its cause or handed back.
 import "../standard/kits"
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // Its home: in the painting wing, 3.2 m out from the court's middle fin and 2 m off the line the linked pair of paintings
 // crossed (that pair is not hung at present), so it stands where a pair's rows witness belongs.

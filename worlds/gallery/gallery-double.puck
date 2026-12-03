@@ -1,0 +1,26 @@
+// The gallery stood at twice its size, as one value (README.md's ruling 8): the building (building/building.puck) at
+// gallery.puck's site with every module but the game stations, which take no scale yet, its frame's scale 2. A body
+// walking in through the entrance grows to the building's size across the doorway, so the hall reads as it does at full
+// size from inside and only its windows, showing the day outside at its own size, give the scale away.
+// gallery-half.puck stands it at half its size. Boot it with `--world worlds/gallery/gallery-double.puck`.
+
+schema: "puck.world.definition.v1"
+basis: "set"
+documentId: "gallery-double"
+
+import "defaults"
+import "../standard/fir-fiber"
+import "shapes"
+import "building/layout"
+import "building/root"
+import "gallery-world"
+
+metadata {
+  title: "Gallery at twice its size"
+  description: "The gallery stood at twice its size, its physics scaled with it."
+}
+
+let doubleFrame = frameOf(position: gallerySite, scale: 2)
+
+galleryStand(frame: doubleFrame, floors: galleryFloorsDebug, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: doubleFrame, floors: galleryFloorsDebug)

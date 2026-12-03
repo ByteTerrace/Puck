@@ -34,7 +34,7 @@ standard is authored"). `worlds/standard/standard.puck` composes the optional
 controls and skin; each context's controls, camera and rules live in
 `worlds/standard/contexts/` (on foot, piloting, swimming, at a tabletop, at a
 terminal). The debug world set (the debug world, the garden, the night field,
-the moon) refines the standard in `worlds/debug/set-controls.puck`, and the
+the moon) refines the standard in `worlds/gallery/set-controls.puck`, and the
 debug world's console commands refine that in `worlds/debug/controls.puck`. Avatar tuning and rig animation live in the avatar
 document. Authors override rows by id in the importing document's own body, or
 replace or omit the package through the composition path; never copy a second
@@ -92,7 +92,7 @@ materialized body takes the population's highest free slot, so a pool never
 renumbers a fixed-count inhabitant; a world that numbers bodies below a deck
 from it keeps that deck at a fixed count (`patienceStationCards(holodeck:
 false)`). A game station's chess pieces and cards are the worked pools
-([game-station.md](../../../../worlds/debug/game-station.md)).
+([game-station.md](../../../../worlds/gallery/game-station.md)).
 
 **A look's `transition` plays a form change on screen.** `WorldFormTransition`
 (`arrive`, `leave`, `switches`) holds `WorldFormEffect`s; the standard's

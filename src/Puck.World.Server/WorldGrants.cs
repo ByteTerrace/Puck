@@ -984,8 +984,8 @@ public sealed partial class WorldGrants : IWorldGrantsView {
                 : "")}"),
             WorldCapability.Observe => (trusted
             ? "observe must name a concrete body or state row (observe body:<n> | observe state:<name>) or the wildcard 'all' — screen/region/seat/adjacency are event-only subjects with no trusted-principal consumer"
-            : "observe must name a concrete body, state row, screen, region, seat, or adjacency (observe body:<n> | observe state:<name> | observe screen:<n> | observe region:<name> | observe seat:<n> | observe adjacency:<name>)"),
-            WorldCapability.Control => $"control must name a concrete screen, body, machine, or tabletop placement (control screen:<n> | control body:<n> | control machine:<name> | control placement:<id>){((trusted || (principal.Kind == PrincipalKind.Peer))
+            : "observe must name a concrete body, state row, screen, region, seat, or adjacency (observe body:<n> | observe state:<name> | observe screen:<n> | observe screen:<name> | observe region:<name> | observe seat:<n> | observe adjacency:<name>)"),
+            WorldCapability.Control => $"control must name a concrete screen, body, machine, or tabletop placement (control screen:<n> | control screen:<name> | control body:<n> | control machine:<name> | control placement:<id>){((trusted || (principal.Kind == PrincipalKind.Peer))
             ? " or the wildcard 'all'"
             : "")}",
             WorldCapability.Mutate => $"mutate must name a document section (mutate section:<name>), one creations or placements row (mutate creation:<id> | mutate placement:<id>), or a concrete state row for the cross-document write-back channel (mutate state:<name>){(trusted
@@ -1034,6 +1034,13 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         // Reservations and an operator's explicit payload-bearing rows retain their ordinary meaning.
         var held = AllowsRecipient(capability: capability, principal: principal, subject: subject);
 
+        // A screen is held by index or by the name its live row carries (screen:<name>), the subject a document can
+        // grant stably whatever index a composition gives the screen. This is the one door every screen check passes
+        // (engagement's CheckEngage, the revoke re-test, the event gates), so no caller resolves names itself.
+        if ((held.Rule == GrantRule.NoHold) && (NamedScreenOf(subject: subject) is { } named)) {
+            held = AllowsRecipient(capability: capability, principal: principal, subject: named);
+        }
+
         if (held.Rule == GrantRule.BeatenByReserver) { return held; }
         if (IsOperator(principal: principal)) { return (held.IsAllowed ? held : new GrantVerdict(Rule: GrantRule.WildcardHold)); }
 
@@ -1045,6 +1052,13 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         return held;
     }
 
+    // The named form of a positional screen subject: the name the live definition's screen at that index carries, or
+    // null for any other subject, an unnamed screen, or a host whose engagement is not yet built.
+    private GrantSubject? NamedScreenOf(GrantSubject subject) =>
+        (((subject.Kind == GrantSubjectKind.Screen) && (subject.Id is null) && (m_host?.Engagement is { } engagement) &&
+            (engagement.ScreenName(screenIndex: subject.Value) is { } name))
+            ? GrantSubject.Screen(name: name)
+            : null);
     private GrantVerdict AllowsRecipient(Principal principal, WorldCapability capability, GrantSubject subject) {
         var own = Holds(
             capability: capability,

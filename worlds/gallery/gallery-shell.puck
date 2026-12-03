@@ -1,0 +1,23 @@
+// The gallery's shell and its theme alone: the building (building/building.puck) with no module on any floor
+// (building/layout.puck's `galleryFloorsShell`), so its walls, floors, stairs, arcades, window bays, shades,
+// balustrades, entrance and forecourts, its light switches and its look are judged with nothing standing in them, under
+// the gallery's day. Every balcony edge is railed, level 1's included, since no floor stands its nets. Boot it with
+// `--world worlds/gallery/gallery-shell.puck`.
+
+schema: "puck.world.definition.v1"
+basis: "set"
+documentId: "gallery-shell"
+
+import "defaults"
+import "shapes"
+import "building/layout"
+import "building/root"
+import "gallery-world"
+
+metadata {
+  title: "Gallery shell"
+  description: "The gallery building and its theme alone, every module left out."
+}
+
+galleryStand(frame: galleryFrame, floors: galleryFloorsShell, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsShell)

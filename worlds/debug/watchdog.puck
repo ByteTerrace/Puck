@@ -5,7 +5,7 @@
 // shows the count and the last violation while there is one. addons.md beside this file says how to find a transient
 // and replay to its tick.
 
-import "shapes"
+import "../gallery/shapes"
 
 // Every population slot, including the seats, visitors, range walkers, station chess pieces, lift, companion and the two
 // development stand-ins (debug.puck's `bodies`).

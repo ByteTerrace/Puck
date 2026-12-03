@@ -168,7 +168,7 @@ on Nsight Graphics 2026.2 with the Direct3D 12 backend:
 <Nsight install>/host/windows-desktop-nomad-x64/ngfx.exe
   --activity "GPU Trace Profiler"
   --exe "C:/Program Files/dotnet/dotnet.exe" --dir <worktree>
-  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/debug/gallery-root.puck --devices none --backend directx"
+  --args "src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/gallery/gallery.puck --devices none --backend directx"
   --start-after-hotkey --limit-to-frames 3 --set-gpu-clocks base
   --architecture Ada --metric-set-name "Throughput Metrics" --real-time-shader-profiler
   --auto-export --output-dir <worktree>/.claude/scratch/<lane>-gputrace

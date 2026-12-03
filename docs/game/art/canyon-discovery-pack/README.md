@@ -100,7 +100,7 @@ its own World session so its bank changes do not replace a live visitor's
 work. The public room needs no global reset to restore one altered station.
 
 Existing source mechanisms are documented in
-[shape motion and editing](../../../../worlds/debug/shapes.md#motion-controls):
+[shape motion and editing](../../../../worlds/gallery/shapes.md#motion-controls):
 clock pause/rate/scrub, per-exhibit motion gates, colour, IK targets and blend
 tool position, plus live creation edits. Numeric geometry edits use the
 existing creation-mutation/rebuild path; colour and target controls can use
@@ -172,19 +172,19 @@ layout and link configuration are proposed authored wiring using those systems.
 
 ## Six different reasons to sit down
 
-The [board room](../../../../worlds/debug/shapes.md#the-board-game-room) becomes
+The [board room](../../../../worlds/gallery/shapes.md#the-board-game-room) becomes
 a social terrace with six distinct islands. Leave approach, seating and
 spectator space around each, with trays and controls on the table rather than
 loose pieces cluttering the public route.
 
 | Table | Visible identity |
 |---|---|
-| [Chess](../../../../worlds/debug/game-station.md) | Square board, opposing seats, chunky pieces and capture trays. |
+| [Chess](../../../../worlds/gallery/game-station.md) | Square board, opposing seats, chunky pieces and capture trays. |
 | [Go](../../../../worlds/debug/go.md) | Timber board, black/white stones and bowls. |
 | [Reversi](../../../../worlds/debug/reversi.md) | Distinct disc board and side trays. |
 | [Alchemy](../../../../worlds/debug/alchemy.md) | Discovery cauldron, two ingredient wells, element medallions and recipe-book readout. |
 | [Granary board](../../../../worlds/debug/granaries.md) | A four-by-four physical resource board with timber stores, water/power providers and a readout lectern. It demonstrates observed provider state as a small living model. |
-| [Patience](../../../../worlds/debug/game-station.md) | The game station: a table whose glass plays chess, Klondike and FreeCell, with columns, stock/waste and foundations; one playing seat. |
+| [Patience](../../../../worlds/gallery/game-station.md) | The game station: a table whose glass plays chess, Klondike and FreeCell, with columns, stock/waste and foundations; one playing seat. |
 
 Actual board topology, piece identities and game positions come from the
 authored games. The scenes establish furniture, approach and shared-room

@@ -433,7 +433,7 @@ public static class WorldCachesCommand {
         string.Concat(values: held.Select(selector: static line => $"- {line}\n")) +
         closing +
         "```text\n" +
-        "puck world player worlds/debug --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440\n" +
+        "puck world player worlds/official --output <folder> --target rtx2060@1920x1080 --target rtx4070@2560x1440\n" +
         "puck world caches produce <folder> --host azure\n" +
         "```\n";
 }

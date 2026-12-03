@@ -24,7 +24,7 @@ import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
-import "../game-stations"
+import "../../gallery/game-stations"
 
 metadata {
   title: "Board games stress lab"

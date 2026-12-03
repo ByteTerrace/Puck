@@ -28,7 +28,7 @@ major demos into connected rooms and walk-up play/learning activities.
 The existing [valley brief](../../plans/valley-and-moons.md#the-owners-rulings)
 places the gallery on the clear floor of a deep basin or caldera, with close
 slopes, an overlook, and two cratered moons, one lighter and one darker. The
-[gallery](../../../worlds/debug/shapes.md) has four storeys, exhibits on plinths,
+[gallery](../../../worlds/gallery/shapes.md) has four storeys, exhibits on plinths,
 a painting wing, stairs, a lift, and a board game room. References inform a
 redesign without silently replacing those functions.
 

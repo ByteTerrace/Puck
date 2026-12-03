@@ -159,7 +159,7 @@ public sealed class DeliveredStateConformanceLawTests {
     /// attach primer and after each of several ticks.</summary>
     [Fact]
     public void EveryStateReadOfTheGalleryWorldAnswersFromTheCellsItWasDelivered() {
-        using var fixture = Fixtures.FreshServer(definition: AuthoredGameFixtures.Load(relativePath: "worlds/debug/gallery-root.puck"), documentPath: RepositoryPaths.Resolve(relativePath: "worlds/debug/gallery-root.puck"));
+        using var fixture = Fixtures.FreshServer(definition: AuthoredGameFixtures.Load(relativePath: "worlds/gallery/gallery.puck"), documentPath: RepositoryPaths.Resolve(relativePath: "worlds/gallery/gallery.puck"));
         var server = fixture.Server;
         var client = ClientFixtures.Client(definition: server.Definition);
 

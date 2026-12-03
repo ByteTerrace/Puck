@@ -8,7 +8,7 @@
 // left in this world.
 import "../standard/lockon"
 import "../standard/marks"
-import "shapes"
+import "../gallery/shapes"
 
 // The rows the companion's guide reads (companion.puck).
 exports {

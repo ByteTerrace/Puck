@@ -313,7 +313,7 @@ the chair's side at `pitch`, near plane at the board) on the rig's dynamics
 through `WorldFramingEase`. `TabletopEngagementLawTests` (Server) and
 `WorldTabletopFramingLawTests` (Client) hold the probe, the reads and the view;
 a game station's holodeck chess (`worlds/games/chess-station.puck`,
-`worlds/debug/game-station.md`) is the worked game, and `chess-tests.puck`'s
+`worlds/gallery/game-station.md`) is the worked game, and `chess-tests.puck`'s
 seated-player test plays it headless with `body.press` and `source.pointer.*`
 steps. A tabletop has no matte or screen
 fidelity: the board view stays the in-world look.
@@ -710,8 +710,11 @@ write path for possession.
 
 ## `body.engage` grammar
 
-`body.engage <screen>|screen:<n>|body:<n> [body] [capture:on|off]`. The
-bare-integer form is a screen index; `body:<n>`/`screen:<n>` reuse
+`body.engage <screen>|screen:<n>|screen:<name>|body:<n> [body] [capture:on|off]`. The
+bare-integer form is a screen index; `screen:<name>` resolves a screen row's
+authored `name` to its index before the checks run (a document grants a
+visitor a screen by that name, `screenControls` in `worlds/standard/visitors.puck`,
+so it never hand-counts the global screen indices); `body:<n>`/`screen:<n>` reuse
 `GrantSubject.TryParse`'s own grammar (the same tokens `world.grant`/
 `world.revoke` accept). `capture:on|off`, when present, is ALWAYS the trailing
 token, and maps to `ComposeControl.Exclusive` — on drops the own-body
@@ -821,8 +824,9 @@ with one narration at commit and the reason in its screen's text decal,
 A folder that empties or vanishes
 while the World runs shows in the next listing, and the cartridge mounted from
 it keeps running from memory. No verb lists a hard-coded set or scans outside
-the authored folders. The shipped cartridges sit one folder per forge target
-(`worlds/debug/cartridges/cgb/`, `worlds/debug/cartridges/dmg/`, `worlds/debug/cartridges/agb/`),
+the authored folders. The shipped cartridges sit in the package that loads them,
+one folder per forge target (the gallery's games under `worlds/gallery/cartridges/cgb/`,
+`dmg/`, `agb/` and `deck/`; the test cartridges under `worlds/debug/cartridges/`),
 and the debug world's device row (`worlds/debug/devices.puck`, `devices.md`) lists
 each device's shipped folder, then its `roms/` folder. Provider operations, a
 swap among them, are refused while `replay.record` runs (`WhileRecording`).
@@ -873,7 +877,7 @@ its title across a machine-affecting mutation; a reload re-prepares it on its
 stock content and the next tick mounts the title again. A checkpoint row
 carries the title (`WorldMachineCheckpoint.ContentSelection`), and
 `RestoreCheckpoint` mounts it before restoring the image. The toybox decks are
-the worked example (`worlds/debug/gallery/toybox.puck`, `rentals.puck`'s
+the worked example (`worlds/gallery/building/toybox.puck`, `rentals.puck`'s
 cartridge rack, `cartridge-rentals-tests.puck`).
 
 `machine.default <instance> <name>|none` (a local console or seat only) writes
@@ -929,7 +933,7 @@ control pair: an actor holding `Control` over the target succeeds, a revoked
 actor refuses loudly. For possession, grant Drive over the target body first
 (`world.grant seatN drive body:<n>`) — Control alone moves nothing. The debug
 world's device row declares engageable machine screens 0 to 2, and the
-gallery's toybox screens 20 to 31 (`worlds/debug/gallery/toybox.puck`: one
+gallery's toybox screens 20 to 31 (`worlds/gallery/building/toybox.puck`: one
 screen a deck, its route `deckRoute` naming both controller ports, so a second
 seat engaging a station while the first plays takes the second port),
 all through the standard's `deviceRoute` (`worlds/standard/machines.puck`: the

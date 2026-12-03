@@ -1,0 +1,235 @@
+// The full walk carries one seat between floors. The quick walk poses that seat once per chapter.
+// The walker supplies the ordinary movement, camera and lift controls for both.
+import "building/layout"
+import "building/shell"
+import "building/lift-route"
+import "building/rentals"
+import "../standard/cinematic"
+
+let westBridge = bayX(1)
+let westRest = bayX(2)
+// The rest bay west of the showcase bay beside the lifts: no display stands in it on any floor.
+let eastAisle = bayX((liftBay - 2))
+let northAisle = (arcadeNorth + galleryTile)
+let southAisle = (arcadeSouth - galleryTile)
+let southTables = tileZ(1)
+let northTables = tileZ((wallRowNorth - 1))
+let liftAisle = (northAisle - naveNorth)
+let paintingTurn = (courtFin + galleryWall + galleryTile)
+let eastCourtMid = 3.075
+let cabinetBays = map(filter(toyboxPlan, station => (station.kind == "cabinet")), station => station.bay)
+let arcadeStart = bayX(cabinetBays[0])
+let arcadeEnd = bayX(cabinetBays[(length(cabinetBays) - 1)])
+let barrierX = treeLanding(toyboxLevel, "north")
+let northLift = galleryLifts[0]
+let southLift = galleryLifts[1]
+let firstPerson = { $type: "line", text: "player.camera.view first" }
+
+function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
+  galleryWorld(x, galleryFloor[level], z),
+  pace,
+  within,
+  true
+)
+
+// Level 1's south-east rental stall (gallery/rentals.puck) stands in the south aisle between `eastAisle` and the south
+// lift, so the walk to that lift goes round its back: past its west arm's south end, then north beyond its north arm's
+// east end to the lift's line. The points are in the stall's own frame, `stallClear` metres clear of its counter.
+let stallClear = 1
+let southEastStall = rentalStalls[0]
+let stallBehind = rentalPlan(southEastStall, (0 - (rentalCounterHalfDepth + stallClear)), (0 - (rentalArmLength + stallClear)))
+let stallBeyond = rentalPlan(southEastStall, (rentalArmLength + stallClear), (0 - (rentalArmLength + stallClear)))
+let roundStall = [
+  walkTo(stallBehind[0], toyboxLevel, stallBehind[1], "run")
+  walkTo(stallBeyond[0], toyboxLevel, stallBeyond[1], "run")
+  walkTo(stallBeyond[0], toyboxLevel, southAisle, "run")
+]
+
+function quickStop(name, spawn, steps) = {
+  name: name
+  steps: concat([{ $type: "pose", spawn: spawn }, firstPerson, stand(1)], steps)
+}
+
+// A lookout with no more camera or body motion. The benchmark's live measurement state owns the resulting stamp.
+let galleryRestSeconds = 20
+
+spawnPoints [
+  {
+    id: "gallery-barrier"
+    parent: gallery
+    position [(barrierX - 5), galleryFloor[toyboxLevel], northAisle]
+    yawDegrees: 270
+  }
+  {
+    id: "gallery-arcade"
+    parent: gallery
+    position [arcadeStart, galleryFloor[toyboxLevel], southAisle]
+    yawDegrees: 0
+  }
+]
+
+// The net-button shot for the showcase recording: a dolly from beside the solo time puzzle onto its floor button while
+// the look pans across the net. Its eye and look keys are read from a first-person take, measured from the button, so
+// the shot follows the layout; the middle keys are that take's rough of the path and pan, which the shot fits rather
+// than passes through. The body starts and ends where the take's did, standing on the button at the end.
+let netButtonAt = galleryAt(galleryFrame, timeButtonAt)
+let netShotStart = netButtonAt + [-1.98, 0.02, 0.31]
+let netShotEnd = netButtonAt + [0.41, -0.04, 0.04]
+let netShotLook = netButtonAt + [0.378, 1.655, 0.817]
+
+cinematicShot(name: "netShot", command: "gallery.netshot", keys: [
+  { eye: netButtonAt + [-2.066, 1.74, 0.103], target: netButtonAt + [-1.687, 1.741, 1.029] }
+  { eye: netButtonAt + [-1.876, 1.74, 0.101], target: null }
+  { eye: netButtonAt + [-1.701, 1.74, -0.063], target: null }
+  { eye: netButtonAt + [-1.107, 1.74, -0.111], target: netButtonAt + [-0.88, 1.709, 0.862] }
+  { eye: netButtonAt + [-0.679, 1.74, -0.089], target: netButtonAt + [-0.526, 1.698, 0.898] }
+  { eye: netButtonAt + [0.425, 1.68, -0.182], target: netShotLook }
+])
+
+// Seat 1 can set the gallery's existing sky clock for the quick route's night leg, play the net-button shot and take the
+// full-size pass the shot's walk needs.
+grants [
+  { capability: Edit, grantee: "seat1", subject: "state:day" }
+  { capability: Edit, grantee: "seat1", subject: "state:netShotTime" }
+  { capability: Edit, grantee: "seat1", subject: "state:netShotShown" }
+  { capability: Edit, grantee: "seat1", subject: "state:wonderpass" }
+]
+
+routes [
+  {
+    name: "gallery"
+    program: "walker"
+    chapters [
+      {
+        name: "entrance, north aisle and painting wing"
+        steps [
+          { $type: "pose", spawn: gallery }
+          firstPerson
+          walkTo(entranceInside[0], 0, naveMid)
+          // North along a rest bay, which holds no displays across the nave.
+          walkTo(westRest, 0, naveMid)
+          walkTo(westRest, 0, northAisle)
+          walkTo(eastAisle, 0, northAisle)
+          walkTo(eastAisle, 0, naveMid)
+          face(270, 2)
+          walkTo(eastAisle, 0, (naveSouth + (2 * galleryTile)))
+          walkTo(bayX(3), 0, (naveSouth + (2 * galleryTile)))
+          walkTo(bayX(3), 0, southAisle)
+          walkTo(paintingTurn, 0, southAisle)
+          face(0, 2)
+          // Cross the east court along its middle, then back across the nave.
+          walkTo(paintingTurn, 0, eastCourtMid)
+          walkTo(eastAisle, 0, eastCourtMid)
+          walkTo(eastAisle, 0, northAisle)
+        ]
+      }
+      {
+        name: "toybox and barrier glass"
+        // Two lengths of the level-1 gallery and a lift ride: longer than the default 120 s.
+        timeoutSeconds: 180
+        steps: concat(
+          rideLift(northLift, 0, 1, "walk", callSeconds: 0.75, doorsSeconds: 0.8, aisle: liftAisle),
+          [
+            walkTo(eastAisle, 1, northAisle, "run")
+            walkTo(barrierX, 1, northAisle, "run")
+            face(0, 2)
+            walkTo(westBridge, 1, northAisle, "run")
+            walkTo(westBridge, 1, southAisle, "run")
+            walkTo(arcadeEnd, 1, southAisle, "run")
+            face(0, 2)
+            walkTo(eastAisle, 1, southAisle, "run")
+          ]
+        )
+      }
+      {
+        name: "board-game room"
+        steps: concat(
+          roundStall,
+          rideLift(southLift, 1, 2, "run", callSeconds: 3, doorsSeconds: 0.8, aisle: liftAisle),
+          [
+            walkTo(eastAisle, 2, southAisle)
+            walkTo(eastAisle, 2, southTables)
+            // Across the bridge along rest bay 2: level 2's south bench ends at bay 1's middle (shell.puck's shellBenches).
+            walkTo(westRest, 2, southTables)
+            walkTo(westRest, 2, northTables)
+            walkTo(eastAisle, 2, northTables)
+            walkTo(eastAisle, 2, northAisle)
+          ]
+        )
+      }
+      {
+        name: "painting galleries and terrace"
+        steps: concat(
+          rideLift(northLift, 2, 3, "walk", callSeconds: 3, doorsSeconds: 0.8, aisle: liftAisle),
+          [
+            walkTo(eastAisle, 3, northAisle)
+            walkTo(westBridge, 3, northAisle)
+            walkTo(westBridge, 3, (terraceDoorEast - 2))
+            walkTo((terraceEast - 1.5), 3, (terraceDoorEast - 2))
+            walkTo((terraceEast - 1.5), 3, terraceDoorEast)
+            walkTo((terraceEast + 1.5), 3, terraceDoorEast, "walk", 0.2)
+            walkTo(eastAisle, 3, southAisle)
+            face(0, 2)
+            { $type: "rest", seconds: galleryRestSeconds, lookAt: galleryWorld(treeX, galleryFloor[3], treeZ) }
+          ]
+        )
+      }
+    ]
+  }
+  {
+    name: "gallery-quick"
+    program: "walker"
+    chapters [
+      quickStop("level 3 portals", "portal-south-5", [
+        { $type: "line", text: "world.state.cell.set day $value 0.5" }
+        stand(3)
+      ])
+      quickStop("tree barrier glass", "gallery-barrier", [
+        walkTo(barrierX, toyboxLevel, northAisle, "run", 0.15)
+        face(0, 3)
+        walkTo((barrierX + arcadePitch), toyboxLevel, northAisle, "run")
+      ])
+      quickStop("twelve board-game stations", "boardroom", [
+        walkTo(bayX(galleryGameBays[0]), gameStationLevel, southTables)
+        face(180, 2)
+        walkTo(bayX(galleryGameBays[(length(galleryGameBays) - 1)]), gameStationLevel, southTables)
+        face(180, 2)
+      ])
+      quickStop("arcade at night", "gallery-arcade", [
+        { $type: "line", text: "world.state.cell.set day $value 0" }
+        face(0, 2)
+        walkTo(arcadeEnd, toyboxLevel, southAisle, "run")
+        face(0, galleryRestSeconds)
+      ])
+    ]
+  }
+  // The net-button shot for a recording (`route.play net-button quiet`): the shot holds a second, dollies two seconds
+  // and settles, while the body walks onto the button and opens the net.
+  {
+    name: "net-button"
+    program: "walker"
+    chapters [
+      {
+        name: "the net button"
+        steps [
+          // The full-size pass keeps the walker its own size on the toybox floor, the size the shot's eye keys were
+          // measured at, so its feet cross the button where the eye does.
+          { $type: "line", text: "gallery.wonder pass on" }
+          { $type: "pose", point: netShotStart, yawDegrees: 202 }
+          firstPerson
+          // Long enough for a net a previous take opened to close again.
+          stand(3)
+          { $type: "line", text: "gallery.netshot" }
+          // The full-size walker reaches the button's edge about 0.55 s after setting off, and the eye passes over it
+          // about 1.17 s into the move, so the body sets off 0.6 s into the move and steps on as the eye arrives.
+          stand(1.6)
+          goTo(netShotEnd, "walk", 0.15, true)
+          // The seat's own look turns to where the shot ends, so handing the view back moves nothing.
+          { $type: "rest", seconds: 4, lookAt: netShotLook }
+          { $type: "line", text: "gallery.netshot.stop" }
+          stand(1)
+        ]
+      }
+    ]
+  }
+]

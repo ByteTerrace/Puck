@@ -5,7 +5,7 @@
 // sky goes dark first, since the moon's world lights itself from the light it has received, and the valley's own rows
 // read the change a little over half a second after the moon's.
 
-import "moon-frame"
+import "../gallery/moon-frame"
 
 references [
   { document: "sun", name: "sun" }

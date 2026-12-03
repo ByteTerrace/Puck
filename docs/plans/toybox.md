@@ -1,10 +1,10 @@
 # The toybox: the gallery's Wonderland floor
 
-Level 1 of the gallery (worlds/debug/gallery) is the toybox: a colourful, childlike gaming floor that every other
+Level 1 of the gallery (worlds/gallery) is the toybox: a colourful, childlike gaming floor that every other
 level looks into across the nave's void. A player reaches it by its corner stairs, its lift or the central tree's
 branches, and arrives Alice-sized, too small to use its game stations and rental stalls. A puzzle lets a player enter
 at full size and play. This plan holds the owner's requirements for the work still open; what is built is described
-in worlds/debug/gallery.md.
+in worlds/gallery/README.md.
 
 ## The owner's requirements
 
@@ -53,14 +53,14 @@ A proposal for the full-size puzzle, for the owner to judge. It uses only mechan
   level 0 into level 1 shrinking to 0.15 and from level 1 to level 2 growing to full size, and walks down both), and
   the spirals' risers keep the same 1.2 margin by construction, but a body walked round the south-east spiral by
   chords stalled at about 1.1 m up at size 0.65. Walk it tangentially and name the cause.
-- The rental stalls stand (worlds/debug/gallery/rentals.puck, worlds/debug/gallery.md "The rentals"): a rented
+- The rental stalls stand (worlds/gallery/building/rentals.puck, worlds/gallery/README.md "The rentals"): a rented
   device rides its renter's hip, shows its pool machine's game and plays in its renter's hands. Open: creating a pool
   machine's runtime only when its `runsWhen` first holds; reading the body's size in `rentalCanRent`, as a station's
   `needs` does (worlds/standard/contexts/terminal.puck), so a small body cannot rent.
 - The cartridge library (the owner's request: a folder of curated ROMs per console, a nice diegetic way to switch
   between them, renting known titles welcome). Built: a machine's `contentBy` cell selects a title of its
   `contentFolders` library, the rack at bay 9 lends the deck library's titles through the rentals' loan row, and a
-  station's console swaps cartridges (worlds/debug/gallery.md, "The cartridge rack"). Open:
+  station's console swaps cartridges (worlds/gallery/README.md, "The cartridge rack"). Open:
   - A cartridge's label shows the title's file name: a slot past the shipped titles is labelled by its number, since
     a creation's text is authored and no file name enters the document. It needs a presentation-side label the host
     fills from the library (the machine host knows the names; the document and state never carry them).

@@ -2,7 +2,7 @@
 
 The debug world stands the platform's storage accounts on a tabletop board in the
 gallery hall's board game room, the east end of its row of tables on level 2
-([`shapes.md`](shapes.md#the-board-game-room)): the board's centre is at
+([`shapes.md`](../gallery/shapes.md#the-board-game-room)): the board's centre is at
 (65, 9.905, 10.3), over the table's placement (`granaryTable` in
 `granaries.puck`), east of the Alchemy table ([`alchemy.md`](alchemy.md)). Each
 storage account the feed names is one small timber store dealt onto a cell of a

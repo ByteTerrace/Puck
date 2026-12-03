@@ -294,7 +294,7 @@ puck cartridges deck --output .claude/scratch/deck
 
 `deck` writes one `.nes` image per Humble Gaming Deck cartridge and reports its SHA-256 hash: each test cartridge
 assembled by `DeckProgram` in `Puck.HumbleGamingDeck.Forge` (see the [Deck's hosting page](../emulation/hgd/hosting.md#test-cartridges)),
-and each authored `*.hgd.puck` cartridge in `--source` (the checkout's `worlds/debug/cartridges/deck` when omitted),
+and each authored `*.hgd.puck` cartridge in `--source` (the checkout's `worlds/gallery/cartridges/deck` when omitted),
 compiled by the [Deck's cartridge compiler](../emulation/hgd/README.md#compiled-cartridges). Worlds commit authored
 sources and selections; native images are derived on demand and cached by the generator code and input, never
 committed or compared by a gate.
@@ -752,10 +752,11 @@ puck official serve --tree <dir> [--port 61102]
 Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
 engine (a `dotnet publish src/Puck.World.Browser -c Release`
 AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
-`puck schema --bundle` uses), the authoring workspace, the world documents it
-authors, the one fully-composed root world (the document `puck`, resolved
-through its whole basis-and-imports graph, parsed, migrated, validated, and
-re-serialized), and every off-disk asset a music/table/tune/patch row
+`puck schema --bundle` uses), the authoring workspace (every package the
+`--worlds` package's entry reads, named relative to the worlds tree that holds
+the packages), the world documents it authors, the one fully-composed root
+world (the package manifest's entry, resolved through its whole
+basis-and-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -770,15 +771,16 @@ The manifest's `build.commit` and `build.dirty` name the worlds tree the build
 read, not the build of the CLI that ran it:
 
 - `build.commit` is the HEAD commit of the git checkout that holds the worlds
-  directory. A checkout is found by a `.git` entry in the worlds directory or
-  any directory above it. It is `none` when no checkout holds the directory,
-  or when the checkout's HEAD names no commit yet. Inside a checkout, a git
-  that cannot answer refuses the build rather than guessing.
-- `build.dirty` is true when `git status` reports anything under the worlds
-  directory: a tracked file modified, staged or deleted, or an untracked or
-  ignored file. Ignored files count because the build publishes every file
-  there, whatever git ignores. A change elsewhere in the checkout does not make
-  the tree dirty. A `none` build is always dirty, since no commit holds what it
+  tree (the directory holding the packages). A checkout is found by a `.git`
+  entry in that directory or any directory above it. It is `none` when no
+  checkout holds the directory, or when the checkout's HEAD names no commit
+  yet. Inside a checkout, a git that cannot answer refuses the build rather
+  than guessing.
+- `build.dirty` is true when `git status` under the worlds tree reports a file
+  the build reads: a tracked file modified, staged or deleted, or an untracked
+  or ignored file. Ignored files count because the build publishes every file
+  it reads, whatever git ignores. A change to a file the build never reads, or
+  elsewhere in the checkout, does not make the tree dirty. A `none` build is always dirty, since no commit holds what it
   read.
 
 A dirty tree is refused unless `--allow-dirty` is given. The immutable copy is
@@ -3153,7 +3155,7 @@ drift from the shape.
 With no `--enumeration`, the console-verb vocabulary is booted rather than
 read from a file: this verb resolves the Release `Puck.World` build (see
 [where the World artifact is built](#where-the-world-artifact-is-built)) and
-runs it twice—headless, then windowed—over `worlds/debug/gallery-root.puck`,
+runs it twice—headless, then windowed—over `worlds/gallery/gallery.puck`,
 piping `help` over stdin to each and
 unioning the two vocabularies, because some command modules register only
 under one boot shape. Both boots run in the run's own scratch directory, so
@@ -3258,7 +3260,7 @@ every content search in this repo through the checkout's own `puck search` build
 (`--route`, optionally the chapters whose names start with `--chapter`) is either the name of a `routes` row of the
 world's document, each chapter a list of places to go to and how that the route's seat program plays through the seat's
 own controls, or a `.puck` source whose `test` blocks are the chapters, each block's `when` lines a controller program
-and its `expect` lines its arrival. The default world is `worlds/debug/gallery-root.puck`. Without `--route` it plays
+and its `expect` lines its arrival. The default world is `worlds/gallery/gallery.puck`. Without `--route` it plays
 `gallery-quick` and `gallery` on each backend, one fresh World per route. An explicit debug package uses its standing
 set of debug, moon, remote and four-seat legs. A leg whose dependency the World lacks reports its reason (`unrun`
 in the report). The verb boots a fresh World paused before its first tick (`--paused`), waits
@@ -3271,7 +3273,7 @@ run's start; the verb is the launcher and the comparer, holds no copy of the rou
 puck benchmark
 puck benchmark --route gallery-quick --backend directx
 puck benchmark --world worlds/minimal --route walk --remote local --headless
-puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/debug/gallery-root.puck --cache-dir <player install>/cache
+puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/gallery/gallery.puck --cache-dir <player install>/cache
 puck benchmark fold <state directory>/benchmarks/<run>/run.json
 puck benchmark --route gallery-quick --loops 2 --backend directx vulkan
 puck benchmark --route gallery-quick --chapter 'tree barrier' --backend directx vulkan
@@ -3430,7 +3432,7 @@ puck benchmark idle --attach <World process id> --ticks 1200
 puck benchmark idle --headless --no-trace
 ```
 
-- **The World.** It boots `--world` (default `worlds/debug/gallery-root.puck`) running, windowed unless `--headless`, at
+- **The World.** It boots `--world` (default `worlds/gallery/gallery.puck`) running, windowed unless `--headless`, at
   the device profile's frame bar, applies `--profile`, runs each `--setup` line (a line that pins a running clock, say),
   and waits for the [settled](../../.claude/skills/verification/SKILL.md#readings-and-measurement) stamp
   (`world.benchmark settled`, at most ten minutes; a World still moving reads partial and names what stood).
@@ -4077,7 +4079,7 @@ drift or an uncovered member, **2** usage error or missing repository root.
 ## `puck verbs`—console verb catalog
 
 Builds this checkout's `Puck.World` (Release), boots it over
-`worlds/debug/gallery-root.puck` headless and then windowed (a GPU leg), reads each boot's `world.affordances`
+`worlds/gallery/gallery.puck` headless and then windowed (a GPU leg), reads each boot's `world.affordances`
 manifest and writes the union of the engine verbs (never the world's own
 authored commands) with their bindability and audience to
 `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, which
@@ -4697,7 +4699,7 @@ puck migrate <name> <path> [--check] [--keep]
 
 `eval` reads the source's top-level `let`s, functions and library imports.
 It prints a standalone Puck value, including records and lists.
-`puck eval worlds/debug/gallery-root.puck timeButtonAt` gives the authored
+`puck eval worlds/gallery/gallery.puck timeButtonAt` gives the authored
 point in gallery coordinates. Pass `"galleryAt(galleryFrame, timeButtonAt)"`
 to read the same point in world coordinates. Diagnostics point to the authored
 source or to `<expression>` for an error in the command-line expression.

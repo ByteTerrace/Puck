@@ -25,7 +25,7 @@ schema: "puck.world.definition.v1"
 basis: "labs/tree"
 // The lab's own id (docs/authoring/testing-a-world.md#crossing-into-another-document).
 documentId: "lab-tree"
-import "gallery/layout"
+import "../gallery/building/layout"
 import "tree-walk"
 
 // The walker's contact skin, metres (set.puck's collision.contactSkin): no step may end a solve pushing this

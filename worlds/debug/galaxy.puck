@@ -21,8 +21,8 @@ basis: "stage"
 documentId: "galaxy"
 
 // The debug world's chrome, so a traveller keeps its bar and wheel here, and the Moth's size.
-import "set-controls"
-import "size"
+import "../gallery/set-controls"
+import "../standard/size"
 import "../standard/portal"
 import "../standard/place"
 import "../standard/visitors"

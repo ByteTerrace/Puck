@@ -9,7 +9,7 @@ names the run in a verification request ([who boots a World](../SKILL.md#the-liv
 [the lab book](../../../../worlds/debug/labs/README.md) says what each tests and
 how to boot it). A lab imports only what its subject needs, so it bakes in
 minutes and settles. Composition and seams run on
-`worlds/debug/gallery-root.puck`; the whole debug world is booted for
+`worlds/gallery/gallery.puck`; the whole debug world is booted for
 composition, seams and the benchmark route only once the owner lifts the
 gallery ruling.
 
@@ -19,7 +19,7 @@ both streams captured, is this recipe (add `--headless` for no window and no
 GPU; a windowed boot is a GPU leg under `puck lease gpu`):
 
 ```text
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug/gallery-root.puck --devices none --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
+dotnet run --project src/Puck.World -c Release -- --world worlds/gallery/gallery.puck --devices none --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
 ```
 
 **Read host iterations.** `host.frames` reads windowed and headless host

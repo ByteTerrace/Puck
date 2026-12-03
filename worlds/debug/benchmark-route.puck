@@ -17,8 +17,8 @@
 // room stands beside the hall's west wall (`galleryWestShift`, as wonderland.puck places it), so the walk follows the
 // plan when it changes.
 
-import "gallery/layout"
-import "gallery/lift-route"
+import "../gallery/building/layout"
+import "../gallery/building/lift-route"
 import "tree-walk"
 
 // A floor's height in the hall.

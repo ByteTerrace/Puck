@@ -74,8 +74,8 @@ let labBoardPalette = [
 ]
 
 // A sign's creation: a cream board 3 m by 1.5 m on two posts, its face toward +Z, with a title and a plain line about the
-// station. A run's position is its first baseline, and each further line steps down from it. A lab that expands
-// `labText()` can letter it.
+// station. A run's position is its first baseline, and each further line steps down from it. A lab that expands the
+// standard's `interText()` (../../standard/inter.puck) can letter it.
 template labSignBoard(title, note) {
   palette: labBoardPalette
   for side in [-1, 1] {
@@ -118,7 +118,7 @@ template labSignBoard(title, note) {
 }
 
 // One sign standing at `x`, `z` on the floor, turned by `yaw` (0 faces its text toward +z, 180 toward -z): a lab's plaque
-// saying where it is and what to do there. Expands `labText()` beside it.
+// saying where it is and what to do there. A lab expands `interText()` beside it.
 template labSign(id, title, note, x, z, yaw = 0) {
   prototypes {
     prototype $"{id}" {
@@ -136,22 +136,5 @@ template labSign(id, title, note, x, z, yaw = 0) {
       yawDegrees: yaw
       solid
     }
-  }
-}
-
-// The font a lab's lettering embosses in, as the debug world declares it (../debug.puck): a lab with a plaque, a sign or
-// floor lettering expands it.
-template labText() {
-  text {
-    defaultFont: "inter"
-    fonts [
-      {
-        name: "inter"
-        source: "../fonts/inter-regular.ttf"
-        hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-        // ASCII, and the signs the learn panel typesets formulas with (middle dot, minus, root, ≤ and ≥).
-        codePointRanges ["U+0020-U+007E", "U+00B7", "U+2212", "U+221A", "U+2264-U+2265"]
-      }
-    ]
   }
 }

@@ -100,6 +100,7 @@ public static class OfficialBuildCommand {
                 documents: out var documents,
                 reason: out var scanReason,
                 sources: out var sources,
+                workspaceRoot: out var workspaceRoot,
                 worldsDirectory: worldsDirectory,
                 writer: writer
             )) {
@@ -115,7 +116,7 @@ public static class OfficialBuildCommand {
                 return Refuse(why: assetReason!);
             }
 
-            var readFiles = sources.Select(selector: source => Path.Combine(path1: worldsDirectory, path2: source.Name)).ToList();
+            var readFiles = sources.Select(selector: source => Path.Combine(path1: workspaceRoot, path2: source.Name)).ToList();
 
             foreach (var asset in assets) {
                 if (WorldDocumentPaths.TryResolve(documentDirectory: definition!.DocumentDirectory, path: asset.Source, reason: out _, resolved: out var assetPath)) {
@@ -128,7 +129,7 @@ public static class OfficialBuildCommand {
                 dirty: out var dirty,
                 readFiles: readFiles,
                 refusal: out var treeRefusal,
-                worldsDirectory: worldsDirectory
+                worldsDirectory: workspaceRoot
             )) {
                 return Refuse(why: treeRefusal!);
             }
@@ -138,8 +139,8 @@ public static class OfficialBuildCommand {
                 !allowDirty
             ) {
                 return Refuse(why: ((commit == OfficialBuildInfo.NoCommit)
-                    ? $"no commit holds the worlds directory {CliPaths.ToDisplay(fullPath: worldsDirectory)}; pass --allow-dirty for a local dry run"
-                    : $"a file the build reads under {CliPaths.ToDisplay(fullPath: worldsDirectory)} differs from commit {commit}; pass --allow-dirty for a local dry run"
+                    ? $"no commit holds the worlds directory {CliPaths.ToDisplay(fullPath: workspaceRoot)}; pass --allow-dirty for a local dry run"
+                    : $"a file the build reads under {CliPaths.ToDisplay(fullPath: workspaceRoot)} differs from commit {commit}; pass --allow-dirty for a local dry run"
                 ));
             }
             if (!OfficialEngineScanner.TryScan(
@@ -307,7 +308,7 @@ public static class OfficialBuildCommand {
         var channelOption = new Option<string>(name: "--channel") { Description = "The channel this build belongs to: one portable directory name (e.g. dev, stable, next).", Required = true };
         var engineOption = new Option<string>(name: "--engine") { Description = "A browser-wasm AppBundle directory (main.mjs + _framework/).", Required = true };
         var treeOption = new Option<string>(name: "--tree") { Description = "The official tree's root, created if missing.", Required = true };
-        var worldsOption = new Option<string>(name: "--worlds") { Description = "The asset package whose worlds the tree publishes (the hosted one is worlds/debug).", Required = true };
+        var worldsOption = new Option<string>(name: "--worlds") { Description = "The asset package whose worlds the tree publishes (the hosted one is worlds/official).", Required = true };
         var command = new Command(
             description: "Write a puck.official.manifest.v1 tree from the shipped engine, the authoring workspace, world documents, and their assets.",
             name: "build"

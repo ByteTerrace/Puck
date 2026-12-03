@@ -1,0 +1,139 @@
+// The gallery stood as a world's own site: the building, its places, the grounds it stands on, the size register its size
+// field writes, the placement envelope its scales need and the font its labels and signs emboss in. A module library:
+// a world imports it and expands `galleryStand(frame, floors, seats, players, home)` once, and makes every world-level
+// choice itself (the gallery's own roots in ../gallery-world.puck, the official world in ../../official/official.puck):
+// its namespace, admission, body capacity, seats and spawn, sky and metadata. The functions below give the values those
+// choices read from the building:
+//
+//   galleryForecourtSpawn(frame)     the spawn point on the west forecourt, facing the entrance, for a world that seats
+//                                    its players there (`bodies.seatSpawns [forecourt]`)
+//   galleryStandBodies(floors)       the bodies the building's modules stand on their own (the game stations' cards and
+//                                    pieces), which a world adds to its players' bodies in `bodies.capacity`
+//   galleryVisitorControls(floors)   what a visitor needs Control over to work what a local seat works, for the
+//                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
+//
+// The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
+// and fir-fiber) and, while level 2 stands the game stations, declares the chess vocabularies (../game-stations.puck).
+// `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
+
+import "../../standard/frame"
+import "../../standard/bounds"
+import "../../standard/inter"
+import "../../standard/visitors"
+import "../../standard/game-station"
+import "../shapes"
+import "../game-stations"
+import "layout"
+import "look"
+import "shell"
+import "building"
+import "regions"
+
+// The grounds: a lawn with its top at the ground's level (y 0, just under the forecourts' paving), reaching
+// `galleryGroundsMargin` metres past the west forecourt, the south forecourt and the building's north and east walls,
+// so every way out of the building and round it stands on ground. It stands under the root placement, so it turns and
+// scales with the building's frame.
+let galleryGroundsMargin = 12
+let galleryGrounds = {
+  x0: (westCourtWest - galleryGroundsMargin)
+  x1: (galleryWidth + galleryGroundsMargin)
+  z0: (forecourtSouth - galleryGroundsMargin)
+  z1: (galleryDepth + galleryGroundsMargin)
+}
+// The forecourt spot: on the west forecourt, nine metres out from the entrance on the nave's line, in the building's
+// frame.
+let galleryForecourt = [(galleryWestOut - 9), galleryFloor[0], naveMid]
+
+// The spawn point `forecourt` on the forecourt spot, facing the entrance (yaw 270 faces +X, into the hall), where the
+// play wheel's Respawn (`body.pose home`) returns a seat that spawned there.
+function galleryForecourtSpawn(frame) = {
+  id: "forecourt"
+  position: galleryAt(frame, galleryForecourt)
+  yawDegrees: frameYaw(frame, 270)
+}
+
+// The bodies a building standing `floors` stands on its own: while level 2 holds the game stations, room for each
+// station's largest game.
+function galleryStandBodies(floors) = (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0)
+
+// The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
+// (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries
+// (toybox.puck), each shape display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read)
+// and each game station's table. The handheld rentals are left out: their pool is keyed by the first twelve bodies
+// (layout.puck's `rentalBodies`), which no visitor's body is.
+function galleryVisitorControls(floors) = concat(
+  (galleryModulesOf(floors).toybox ? screenControls(toyboxMachines) : []),
+  (galleryModulesOf(floors).displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
+  (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
+)
+
+// The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
+// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`).
+template galleryStand(frame, floors, seats, players, home) {
+  galleryBuilding(frame: frame, floors: floors, seats: seats, players: players, home: home)
+  // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
+  // from.
+  galleryRegions(places: galleryBuildingPlaces)
+
+  // The size register the building's size field writes, ranging over every size the field gives a body in a building
+  // stood at the scales the frame admits.
+  state {
+    body [
+      {
+        name: "size"
+        kind: "Counter"
+        initial: 1
+        envelope {
+          $type: "range"
+          maximum: galleryScaleMax
+          minimum: (0.5 * lookWonderSize * galleryScaleMin)
+        }
+      }
+    ]
+  }
+
+  prototypes {
+    prototype "gallery-grounds" {
+      document {
+        name: "gallery-grounds"
+        schema: "puck.creation.v2"
+        palette [shellBrushed({ color: lookLawn, roughness: 0.9, specular: 0.02 }, lookBrushFloor, lookBrushFloorScale)]
+        boundsBox(
+          label: "lawn",
+          x0: galleryGrounds.x0,
+          x1: galleryGrounds.x1,
+          y0: -0.4,
+          y1: 0,
+          z0: galleryGrounds.z0,
+          z1: galleryGrounds.z1,
+          slot: 0
+        )
+      }
+    }
+  }
+  placements {
+    placement "gallery-grounds" {
+      prototype: "gallery-grounds"
+      parent: "gallery"
+      position [0, 0, 0]
+      solid
+    }
+  }
+
+  // The placement policy, whose scale envelope holds a body at any size ../../standard/size.puck admits and a row of the
+  // building stood at twice its size.
+  placements {
+    policy {
+      authoringHeadroomInstances: 4096
+      authoringHeadroomScreens: 0
+      candidateCap: 1
+      candidateRadius: 1
+      maxPlacementScale: 2.5
+      minPlacementScale: 0.05
+      previewDeadlineFrames: 1
+    }
+  }
+
+  // The font the plinth labels and signs emboss in.
+  interText()
+}

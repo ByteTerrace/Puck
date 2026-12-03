@@ -12,7 +12,7 @@ recompilation.
 ## Round trip
 
 ```bash
-puck compile worlds/debug/cartridges/cgb/tetromino.cgb.puck --output .claude/scratch/example-cartridge.cartridge.json --validate
+puck compile worlds/gallery/cartridges/cgb/tetromino.cgb.puck --output .claude/scratch/example-cartridge.cartridge.json --validate
 puck decompile .claude/scratch/example-cartridge.cartridge.json --output .claude/scratch/example-cartridge.puck
 ```
 

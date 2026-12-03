@@ -1,12 +1,13 @@
-// The climbing lab (README.md): the Moth's climb (../avatars/moth/contract.puck, the standard's `climbAction`) on a
-// studio floor under a held midday, with three bays along one line, each facing the seat as she boots
-// (climbing-plan.puck holds the plan):
+// The climbing lab (README.md): the Moth's climb (../../gallery/avatars/moth/contract.puck, the standard's
+// `climbAction`) on a studio floor under a held midday, with three bays along one line, each facing the seat as she
+// boots (climbing-plan.puck holds the plan):
 //
 //   west     a practice face 6 m tall in front of a block whose top is floor: a climb, a top-out and a mantle
-//   middle   the rope net panel: the gallery's (../gallery/shell.puck), a toy-lattice frame whose net is the standard's
-//            rope net (../../standard/architecture.puck's `latticeNet`), in the `climb-net-slot` placement
-//   east     the climbing wall: the gallery's (../gallery/climbing-wall.puck), the standard's wall kit
-//            (../../standard/climbing.puck) with its routes (../gallery/climbing-routes.puck), as far up as a ledge
+//   middle   the rope net panel: the gallery's (../../gallery/building/shell.puck), a toy-lattice frame whose net is the
+//            standard's rope net (../../standard/architecture.puck's `latticeNet`), in the `climb-net-slot` placement
+//   east     the climbing wall: the gallery's (../../gallery/building/climbing-wall.puck), the standard's wall kit
+//            (../../standard/climbing.puck) with its routes (../../gallery/building/climbing-routes.puck), as far up as a
+//            ledge
 //            the height of the gallery's level 3 over level 0: its face, its frame and coping, holds and pad, and a
 //            landing past the ledge. The hall's wall runs on to its ceiling and has no ledge; the lab keeps one so a
 //            climb here ends in the climb's mantle
@@ -22,9 +23,9 @@ documentId: "lab-climbing"
 
 import "../still-noon"
 import "lab-standard"
-import "../gallery/layout"
-import "../gallery/look"
-import "../gallery/climbing-routes"
+import "../../gallery/building/layout"
+import "../../gallery/building/look"
+import "../../gallery/building/climbing-routes"
 import "../../standard/architecture"
 import "../../standard/benchmark"
 import "../../standard/climbing"

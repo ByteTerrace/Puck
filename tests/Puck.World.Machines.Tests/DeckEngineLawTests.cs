@@ -18,10 +18,7 @@ public sealed class DeckEngineLawTests {
         EngageRadius: 1f
     );
 
-    private static string Cartridge(string file) => Path.Combine(
-        path1: RepositoryPaths.Resolve(relativePath: "worlds/debug/cartridges/deck"),
-        path2: file
-    );
+    private static string Cartridge(string file) => Puck.Testing.CommittedCartridges.Find(fileName: file);
     private static WorldScreen Screen(WorldScreenSource source, WorldScreenRoute route) => new(
         Index: 0,
         Origin: Vector3.Zero,

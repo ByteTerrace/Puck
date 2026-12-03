@@ -472,7 +472,7 @@ lowerings declare.
 
 ### E12 — The shape gallery as a world
 
-The gallery already lives in `worlds/debug/shapes.puck`: primitives, lifts,
+The gallery already lives in `worlds/gallery/shapes.puck`: primitives, lifts,
 composition, blends, domain operations, motion, form, and surface exhibits,
 with plaques, spawn points, and authored gallery commands. Extend that gallery
 rather than creating a separate tool world. `WorldViewCommandModule.Isolate`
@@ -486,7 +486,7 @@ bound or an uncertified gain. The detailed cases stay in [open items](#open-item
 The dense carve exhibit follows E13. No pixel kernel walks the field to draw
 the slice.
 
-**Touches:** `worlds/debug/shapes.puck`, the existing view-isolation path, and
+**Touches:** `worlds/gallery/shapes.puck`, the existing view-isolation path, and
 the editor's selection and camera mechanisms.
 
 **Check:** tour the existing gallery and capture each added case on both

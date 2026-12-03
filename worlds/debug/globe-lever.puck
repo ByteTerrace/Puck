@@ -6,7 +6,7 @@
 // `globe.turn <0..3>` sets the turn from the console.
 
 import "../standard/bounds"
-import "shapes"
+import "../gallery/shapes"
 
 // How hard the bottle world pulls, and the four ways the lever points it.
 let globePull = 14

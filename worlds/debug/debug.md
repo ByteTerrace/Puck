@@ -174,7 +174,7 @@ key (`world.rates toggle`, F7). [range.md](range.md) says how to use it.
 
 ## Time of day
 
-[day.puck](day.puck) runs the standard's day cycle (`dayCycle` in
+[day.puck](../gallery/day.puck) runs the standard's day cycle (`dayCycle` in
 [skies.puck](../standard/skies.puck)): the sun (the `key` light, a star that
 circles the valley and is a place of its own, [sun.md](sun.md)), its colour and
 the sky follow the `day` state row, which holds the day's phase and advances one
@@ -258,8 +258,8 @@ case, `stage` when omitted:
 | `devices` | (4, 0.05, 30.5), in Wonderland 2.3 m before the deck's television, at whatever size she is ([`devices.md`](devices.md)) | -X, toward the television |
 | `wonderland` | (13.3, 0.05, 30.5), in the gallery's west hall 3 m before the big painting ([`wonderland.md`](wonderland.md)) | -X; walk ahead to come out a quarter her size |
 | `wonderland-room` | (4.5, 0, 21.5), outside the room's own doorway | +Z, through the doorway |
-| `boardroom` | At the west end of the board game room on the gallery's level 2 ([gallery.md](gallery.md#the-board-game-room)) | +X, along the room |
-| `cards` | At the near chair of the board game room's first game station, `a1` ([`game-station.md`](game-station.md)), close enough to sit | +Z, across the glass |
+| `boardroom` | At the west end of the board game room on the gallery's level 2 ([gallery.md](../gallery/README.md#the-board-game-room)) | +X, along the room |
+| `cards` | At the near chair of the board game room's first game station, `a1` ([`game-station.md`](../gallery/game-station.md)), close enough to sit | +Z, across the glass |
 | `auction`, `shedding` | South of the sealed-bid auction and shedding card tables in the board game room ([`auction.puck`](auction.puck), [`shedding.puck`](shedding.puck)) | +Z, across the table |
 | `deduction`, `skirmish` | North of the social-deduction and fog-of-war skirmish tables in the board game room ([`deduction.puck`](deduction.puck), [`skirmish.puck`](skirmish.puck)) | -Z, across the table |
 | `chess`, `go`, `reversi`, `alchemy`, `granaries` | At White's edge of the chess table, Black's of the Go and Reversi tables, and the south edge of the Alchemy and granary tables, along the projecting wing's windows; each close enough to sit | +Z, across the board |
@@ -268,9 +268,9 @@ case, `stage` when omitted:
 | `painting-room` | Where the gallery's lobby meets the painting wing | East, along the wing's south wall and its paintings |
 | `portals` | Before the west court's south wall | A little east of -Z: the garden, night and city paintings ahead of her |
 | `portal-garden`, `portal-night` | Before the garden and night paintings | -Z; walk ahead to cross |
-| `gallery` | On the west forecourt, outside the gallery's entrance ([gallery.md](gallery.md#the-entrance)) | +X, through the doorway and down the nave |
+| `gallery` | On the west forecourt, outside the gallery's entrance ([gallery.md](../gallery/README.md#the-entrance)) | +X, through the doorway and down the nave |
 | `lift`, `stairs` | In the north lift's car (call it with `gallery.lift 0`) and on the south-west stair's first half landing | +Z out of the car; -X across the landing to the second flight |
-| `climbing-wall` | On the nave's floor before the climbing wall's pad, on the nave's axis ([gallery.md](gallery.md#the-climbing-wall)) | +X, toward the wall; walk ahead to take the face |
+| `climbing-wall` | On the nave's floor before the climbing wall's pad, on the nave's axis ([gallery.md](../gallery/README.md#the-climbing-wall)) | +X, toward the wall; walk ahead to take the face |
 | `camera-course`, `camera-tunnel`, `camera-colonnade` | (-28, 0, 18.8), (-28, 0, 30.2) and (-27.5, 0, 33.8), before the course's L-corridor, tunnel and colonnade | +X, into the structure |
 | `camera-bays` | (-23.5, 0, 36.8), before the two bays and their partition | +Z |
 | `gallery-level-0` .. `gallery-level-3` | Each level's landing in the gallery, before the north lift's door | -Z, toward the lift door |
@@ -303,11 +303,11 @@ world adds no trigger page of its own; its places are reached through the
 `debug.go` console command ([`controls.puck`](controls.puck) holds the world's
 commands; the bar, its pages and the play wheel are the standard's
 [`controls.puck`](../standard/controls.puck), and the key layout is
-[`pad-kit.puck`](pad-kit.puck)):
+[`pad-kit.puck`](../gallery/pad-kit.puck)):
 
 | Hold | Page | What the twelve plates do |
 |---|---|---|
-| nothing | Move | The Moth's own controls ([moth.md](avatars/moth/moth.md#controls)): run, flight, jump, descend, fly, the context button (RB); LB opens the play wheel (`WH`) |
+| nothing | Move | The Moth's own controls ([moth.md](../gallery/avatars/moth/moth.md#controls)): run, flight, jump, descend, fly, the context button (RB); LB opens the play wheel (`WH`) |
 | LT or Z | View | Camera layouts (chase, three-quarter, front, rear, wide, face), autorun (L3), autofly (R3), recenter, free look, the frame toggle, the jetpack alone |
 | RT or X | Debug | Where, history on, console, capture (`world.screenshot` to the state root's `screenshots/`), the inspector, the debug view, frame hold and compare, stop, and the suit toggle; the pad's View button switches `world.rates` ([`range.md`](range.md)) |
 | LT and RT together | Instrument | The bard's instrument page, blank: the breath and the vents are pressed through the console (`body.press breath`) |
@@ -344,10 +344,10 @@ window renders at the power-of-two share of the screen its glass covers, as clea
 glass sampled linearly (the paintings author `filter: linear`), without shadows.
 The axis lines meet two metres to the spawn's +X side and run along +X and +Z,
 and the reference cubes and the test room stand behind the spawn on +Z and -X.
-The gallery ([gallery/gallery.puck](gallery/gallery.puck), four storeys of modules holding the shape gallery)
+The gallery ([gallery/gallery.puck](gallery-debug.puck), four storeys of modules holding the shape gallery)
 stands on the open ground at x 10 to 70, z 12 to 40, its entrance in the south
-wall facing the spawn; [gallery.md](gallery.md) draws its plan and
-[shapes.md](shapes.md) says how to get round it.
+wall facing the spawn; [gallery.md](../gallery/README.md) draws its plan and
+[shapes.md](../gallery/shapes.md) says how to get round it.
 
 ## Where a crossing lands
 

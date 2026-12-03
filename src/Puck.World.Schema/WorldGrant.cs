@@ -221,7 +221,9 @@ public enum GrantSubjectKind : byte {
     /// <summary>A single body, by 0-based entity index.</summary>
     Body,
 
-    /// <summary>A single screen, by engine screen index.</summary>
+    /// <summary>A single screen: by engine screen index (<see cref="GrantSubject.Value"/>), or by its authored
+    /// <see cref="WorldScreen.Name"/> (<see cref="GrantSubject.Id"/>), which a grant check reads as the screen that
+    /// carries the name.</summary>
     Screen,
 
     /// <summary>A single world-document section.</summary>
@@ -340,7 +342,8 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
         Kind: GrantSubjectKind.Creation,
         Value: 0
     );
-    /// <summary>Describes a short stable label for console echoes — <c>all</c>, <c>body:&lt;n&gt;</c>, <c>screen:&lt;n&gt;</c>,
+    /// <summary>Describes a short stable label for console echoes — <c>all</c>, <c>body:&lt;n&gt;</c>,
+    /// <c>screen:&lt;n&gt;</c> or <c>screen:&lt;name&gt;</c>,
     /// <c>section:&lt;name&gt;</c>, <c>state:&lt;name&gt;</c>, <c>composition</c>, <c>history</c>, <c>region:&lt;name&gt;</c>,
     /// <c>seat:&lt;n&gt;</c>, <c>creation:&lt;id&gt;</c>, <c>placement:&lt;id&gt;</c>,
     /// <c>adjacency:&lt;name&gt;</c>, <c>machine:&lt;name&gt;</c>.</summary>
@@ -348,7 +351,7 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
     public string Describe() => Kind switch {
         GrantSubjectKind.All => "all",
         GrantSubjectKind.Body => $"body:{Value}",
-        GrantSubjectKind.Screen => $"screen:{Value}",
+        GrantSubjectKind.Screen => ((Id is { } screen) ? $"screen:{screen}" : $"screen:{Value}"),
         GrantSubjectKind.Section => $"section:{((WorldSection)Value).ToString().ToLowerInvariant()}",
         GrantSubjectKind.State => $"state:{Id}",
         GrantSubjectKind.Composition => "composition",
@@ -388,6 +391,17 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
         Kind: GrantSubjectKind.Screen,
         Value: index
     );
+    /// <summary>Creates a single screen by its authored name (<see cref="WorldScreen.Name"/>). Its
+    /// <see cref="Value"/> is <see cref="UnresolvedScreen"/>, an index no screen carries, so it is never read as one:
+    /// a grant check resolves the name to the screen that carries it.</summary>
+    /// <param name="name">The screen's name; <see cref="WorldScreen.IsName"/> holds for it.</param>
+    public static GrantSubject Screen(string name) => new(
+        Id: name,
+        Kind: GrantSubjectKind.Screen,
+        Value: UnresolvedScreen
+    );
+    /// <summary>The <see cref="Value"/> of a screen subject that names its screen (<see cref="Screen(string)"/>).</summary>
+    public const int UnresolvedScreen = -1;
     /// <summary>Creates a single local seat by 0-based slot index.</summary>
     /// <param name="index">The 0-based seat index.</param>
     public static GrantSubject Seat(int index) => new(
@@ -408,7 +422,8 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
         Kind: GrantSubjectKind.State,
         Value: 0
     );
-    /// <summary>Parses a subject token (<c>all</c> | <c>composition</c> | <c>history</c> | <c>body:&lt;n&gt;</c> | <c>screen:&lt;n&gt;</c> |
+    /// <summary>Parses a subject token (<c>all</c> | <c>composition</c> | <c>history</c> | <c>body:&lt;n&gt;</c> |
+    /// <c>screen:&lt;n&gt;</c> | <c>screen:&lt;name&gt;</c> |
     /// <c>section:&lt;name&gt;</c> | <c>state:&lt;name&gt;</c> | <c>region:&lt;name&gt;</c> | <c>seat:&lt;n&gt;</c> |
     /// <c>creation:&lt;id&gt;</c> | <c>placement:&lt;id&gt;</c> | <c>adjacency:&lt;name&gt;</c> | <c>machine:&lt;name&gt;</c>) — shared by
     /// <c>Puck.World.GrantSubjectJsonConverter</c>
@@ -481,6 +496,18 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
             (screen >= 0)
         ) {
             subject = Screen(index: screen);
+
+            return true;
+        }
+
+        if (
+            token.StartsWith(
+            comparisonType: StringComparison.OrdinalIgnoreCase,
+            value: "screen:"
+        ) &&
+            WorldScreen.IsName(text: token[7..])
+        ) {
+            subject = Screen(name: token[7..].ToString());
 
             return true;
         }
