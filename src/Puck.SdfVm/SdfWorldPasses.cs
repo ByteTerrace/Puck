@@ -55,20 +55,29 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// package holds it for its lifetime, so its frame is started and captured every frame whether or not any instance
     /// renders a view of it; it is prepared while a render or the sight wants it, and parks like any other residency
     /// when neither has for a while.</param>
+    /// <param name="hostSeated">Returns whether a seat is presented in the host's world this frame, read on the frame
+    /// thread before parking is decided; <see langword="null"/> for none. A seated host is wanted by its seats before they
+    /// render it, and a host none is seated in is wanted only by what renders it or looks at it through a window.</param>
     /// <exception cref="ArgumentNullException"><paramref name="resolve"/> is <see langword="null"/>.</exception>
-    public SdfWorldPasses(Func<string, SdfWorldView?> resolve, SdfWorldResidency? host = null) {
+    public SdfWorldPasses(Func<string, SdfWorldView?> resolve, SdfWorldResidency? host = null, Func<bool>? hostSeated = null) {
         ArgumentNullException.ThrowIfNull(argument: resolve);
 
         m_resolve = resolve;
         m_host = host;
+        m_hostSeated = hostSeated;
 
         if (host is not null) {
             Hold(residency: host);
+            // The sight judges the host from its first frame, so whether it stays resident never depends on the order its
+            // seats arrived in: one routed elsewhere before any view rendered it lets it go like any other world.
+            host.JudgeBySight();
         }
     }
 
     // The residency whose capture places the frame's cameras, prepared first every frame (BeginFrame).
     private readonly SdfWorldResidency? m_host;
+    // Whether a seat is presented in the host's world this frame (the constructor's hostSeated).
+    private readonly Func<bool>? m_hostSeated;
 
     /// <inheritdoc/>
     /// <remarks>A view's screens sample them.</remarks>
@@ -535,6 +544,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             }
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.Held, amount: m_residencies.Count);
+        // A seat presented in the host's world wants it before parking is decided, and a parked host it wants builds its
+        // tables below in this same frame.
+        if ((m_host is { IsReleased: false } seated) && (m_hostSeated?.Invoke() ?? false)) {
+            seated.Want(consumer: "seats", why: "seated");
+        }
         ParkUnobserved();
         // A frame that ended before its readers were all prepared leaves captures of its own behind.
         m_packsPending.Clear();

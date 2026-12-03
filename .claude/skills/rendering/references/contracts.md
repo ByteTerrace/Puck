@@ -566,8 +566,11 @@ prepared it first, a render's staging builds the tables in the same frame; a new
 render goes through a staging, or its recording reaches `Staged` with no tables. A park while
 `OwesPreparation` would rebuild at once, so a parked residency owes nothing and has nothing arriving.
 The host residency (the boot world's) parks by the same rule. Its capture still places the cameras every frame, but its
-preparation of a parked host settles nothing. A render of it is the sight's want (`SdfWorldPasses.PrepareRender`), and a
-window onto it wants it through the sight's walk, so a presentation whose every seat is routed into another world's scene
+preparation of a parked host settles nothing. The sight judges it from construction (`SdfWorldResidency.JudgeBySight`), so
+whether it stays resident never depends on the order its seats arrived in. A seat presented in it wants it each frame before
+parking is decided (`SdfWorldPasses` `hostSeated`, from `WorldFramePresenter.SeatsHere`), a render of it is the sight's want
+(`SdfWorldPasses.PrepareRender`), and a window onto it wants it through the sight's walk, so a presentation whose every seat
+is routed into another world's scene
 (a client joined to a remote authority) lets it go, arrival included, rather than baking and lighting a world no one sees.
 Readiness and settled skip it only while `WorldScreenBinder.HostStandsAside` holds: it is parked and the last Dress
 presented no seat in it (`WorldFramePresenter.SeatsHere`).
