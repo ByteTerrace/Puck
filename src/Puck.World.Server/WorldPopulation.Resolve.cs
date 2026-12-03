@@ -124,11 +124,11 @@ public sealed partial class WorldPopulation {
             distribution: definition.Population.Distribution,
             spawnPoints: definition.SpawnPoints
         );
-        var arrivals = definition.Population.Arrivals;
-
-        m_arrivalSpawns = (arrivals?.Spawns?.Select(selector: name => FixedSpawnPoint.Compile(point: WorldDefinitionRows.FindSpawnPoint(spawnPoints: definition.SpawnPoints, id: name)!.Value)).ToArray() ?? []);
-        m_arrivalSpacing = ((arrivals?.Spacing is { } spacing) ? FixedQ4816.FromDouble(value: spacing) : null);
-        CompileArrivalOrders(visitorBodies: arrivals?.Bodies);
+        m_arrivals = FixedWorldArrivals.Compile(
+            arrivals: definition.Population.Arrivals,
+            spawnPoints: definition.SpawnPoints
+        );
+        CompileArrivalOrders(visitorBodies: definition.Population.Arrivals?.Bodies);
         m_lookAssignment = definition.LookAssignment;
         // The remote-human admission cap moves with the live document (a swap can raise or lower networkPlayers).
         m_remoteCap = definition.Population.NetworkPlayers;

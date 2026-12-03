@@ -112,12 +112,13 @@ function restoring(hold, restore) = ((restore == null) ? hold : (hold with { res
 
 // The kit a form wears: its capsule standing `height` tall from the ground on spheres of `radius`, the standard walk
 // with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them),
-// every action's shaping ahead of the walk's own, and every action's programs.
-template playerKit(form) {
+// every action's shaping ahead of the walk's own, and every action's programs. `bodyContact` is how its bodies meet
+// other bodies (`Solid` pushes two solid bodies apart, `Overlap` lets them stand inside one another).
+template playerKit(form, bodyContact = "Solid") {
   kits [
     {
       name: $"{form.kit}"
-      bodyContact: Solid
+      bodyContact: bodyContact
       bodyMotionProgram: "walk"
       collider: capsule(endpoint: [0, (form.height - (2 * form.radius)), 0], radius: form.radius)
       mass: 0
@@ -167,9 +168,10 @@ let playerSplits = [
 
 // The player: everything the module authors from one avatar's contract (see the head of this file). `rig` names the
 // chase camera's rig, `wall` its framing on a wall (../camera.puck's `wallFraming`) and `focus` its framing while the
-// menu is open (../worn-screen.puck's `wornScreenFocus`). The `suit` register holds the worn form's value, and the
-// `suit` channel's press steps it to the next the avatar owns, its own body counting as one.
-template player(avatar, rig = "player-camera", wall = wallFraming(), focus = null) {
+// menu is open (../worn-screen.puck's `wornScreenFocus`). `bodyContact` is every form's kit's (`playerKit`): players
+// push one another apart by default, and `"Overlap"` lets them pass through one another. The `suit` register holds the
+// worn form's value, and the `suit` channel's press steps it to the next the avatar owns, its own body counting as one.
+template player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid") {
   walkMotion()
 
   let worn = wornForm(avatar)
@@ -197,7 +199,7 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
   // Forms naming one kit share it: one compiled kit, and a switch between them recompiles nothing.
   for form in avatar.forms {
     if form.name == first(avatar.forms, f => (f.kit == form.kit), form).name {
-      playerKit(form)
+      playerKit(form: form, bodyContact: bodyContact)
     }
   }
 

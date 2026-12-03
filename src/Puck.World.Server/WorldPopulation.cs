@@ -249,11 +249,10 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // The compiled population distribution (fixed point). SIM-AFFECTING: SeedSimulated reads only this, never the authored floats.
     // Live for FUTURE activations, inert for bodies already standing (resetPhase: false keeps the running crowd put).
     private FixedWorldDistribution m_distribution;
-    // The authored bodies.arrivals anchors, compiled, or empty when the world arrives at its seats' spawns; and the
-    // authored spacing, or null for the seat kit's own width. Read only by TryChooseArrival.
-    private FixedSpawnPoint[] m_arrivalSpawns = [];
-    private FixedQ4816? m_arrivalSpacing;
-    // TryChooseArrival's workspace, made at the first arrival: the standing bodies' feet and the broadphase over them.
+    // The compiled bodies.arrivals policy, neutral when none is authored. Read only by TryChooseArrival.
+    private FixedWorldArrivals m_arrivals = FixedWorldArrivals.Neutral;
+    // TryChooseArrival's spread workspace, made at the first spread arrival: the standing bodies' feet and the broadphase
+    // over them.
     private FixedSweepGrid? m_arrivalGrid;
     private FixedSweepSphere[] m_arrivalStanding = [];
     private int[] m_arrivalHits = [];
@@ -561,6 +560,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // True when this entity-table occupant arrived through authority transfer rather than the destination's own
         // census/inhabitant authoring. Population edits must not reseed it; replay and abort carry this bit explicitly.
         public bool IsAuthorityTransferred { get; set; }
+        // True when the transfer placed the occupant itself (a mapped or posed arrival), so the bodies.arrivals policy
+        // chose nothing for it; replay reads it back from the PeerAdmitted event to choose as the live admission did.
+        public bool IsArrivalPlaced { get; set; }
         // Whether this slot is bound to a REMOTE-ADMITTED human connection (Server.WorldPeerHost's Hello door), as
         // opposed to a locally-simulated census stand-in. Set by TryAdmitRemotePeer/ApplyPeerAdmitted, cleared by
         // ApplyPeerDisconnected — SetSimulatedCount skips a slot carrying it exactly like an inhabited one, so a
@@ -594,6 +596,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
             Parked = false;
             ParkedUntilTick = null;
             IsAuthorityTransferred = false;
+            IsArrivalPlaced = false;
             PlacementId = null;
             SelectedKit = -1;
             SelectedLook = -1;

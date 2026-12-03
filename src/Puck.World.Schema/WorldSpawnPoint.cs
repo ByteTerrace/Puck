@@ -125,27 +125,149 @@ public sealed record WorldRowAssignment(
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
 /// <summary>Which body a remote player (a visitor, by connection or by crossing) takes and where it arrives. It takes
-/// the first free body of <see cref="Bodies"/>, then an anchor by its peer index, then the first point of the golden
-/// sunflower about that anchor that no standing body is within <see cref="Spacing"/> of and that a body of the seat kit
-/// stands on (clear of every solid, over walkable ground within the kit's step and snap), so any number of arrivals
-/// spreads out from the anchor rather than stacking on it, and none lands in a wall or over a drop. The search is
-/// bounded: when no point qualifies the admission is refused by name, never placed at the anchor.</summary>
-/// <param name="Spawns">The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw;
-/// absent anchors at the seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>).</param>
-/// <param name="Spacing">The least distance, in metres, between an arrival's foot and any standing body's, strictly
-/// positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.</param>
+/// the first free body of <see cref="Bodies"/> (absent, the lowest free peer body). Each arrival then takes an anchor
+/// by its arrival ordinal, the number of remote players already standing in the world (never the body it took), from
+/// the authored <see cref="Spawns"/> or as
+/// <see cref="WithoutSpawns"/> says, and, with nothing else authored, is placed exactly
+/// there, at the anchor's height and facing its yaw: arrivals may stand inside one another, an anchor
+/// in open air drops its arrival to fall until something catches it, and nothing is refused. Whether bodies then push
+/// one another apart is the seat kit's own <see cref="WorldKit.BodyContact"/>. Each policy on top of that is the
+/// author's to turn on: <see cref="Spread"/> searches outward from the anchor for a point clear of standing bodies,
+/// <see cref="Ground"/> keeps only a point a body of the seat kit stands on, and <see cref="Fallback"/> says what
+/// happens when no point qualifies. A traveller another authority hands over already placed (a portal or seam
+/// crossing, or an explicit pose) is not an arrival: it lands where it crossed or was posed, and none of these options
+/// applies to it. A network join, and any other handover that takes the destination's own spawn, is an arrival like
+/// any other.</summary>
+/// <param name="Spawns">The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw;
+/// absent, <paramref name="WithoutSpawns"/> says where an arrival anchors.</param>
+/// <param name="WithoutSpawns">Where an arrival anchors when <paramref name="Spawns"/> is absent:
+/// <see cref="WorldArrivalAnchors.Seats"/> (the default, and what a world with no <c>arrivals</c> block gets) at the
+/// seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>), cycled by arrival ordinal, or at the world's origin
+/// when it seats no one locally; <see cref="WorldArrivalAnchors.Refuse"/> refuses every remote join by name, since the
+/// world admits no visitors. Authoring <see cref="WorldArrivalAnchors.Refuse"/> beside <paramref name="Spawns"/> is
+/// refused.</param>
+/// <param name="Spread">Spreads arrivals over the golden sunflower about the anchor (<see cref="WorldArrivalSpread"/>);
+/// absent, the anchor is the only point an arrival is offered.</param>
+/// <param name="Ground">Offers only a point where a body of the seat kit stands: lifted its step height it is clear of
+/// every solid, and walkable ground the contact field proves lies under it no deeper than the kit settles onto (its
+/// ground snap or step height, and the contact skin). The arrival is set down on that ground, so it never starts
+/// inside the floor. A seat kit with no collider, or a world with no contact field, has nothing to test, and every point
+/// stands. Absent (false), a point is offered at the anchor's own height whatever lies there.</param>
+/// <param name="Fallback">What an arrival does when no point offered qualifies: <see cref="WorldArrivalFallback.Anchor"/>
+/// (the default) is placed at its anchor anyway, <see cref="WorldArrivalFallback.Refuse"/> is refused admission.</param>
 /// <param name="Bodies">The body indices a visitor takes, in the order it takes them, each a distinct peer body within
 /// the capacity, at least <c>bodies.networkPlayers</c> of them; they are held for visitors alone, so no census stand-in,
 /// inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a
 /// torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the
-/// lowest free peer body and no body is held for visitors.</param>
+/// lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it
+/// arrives.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldArrivals(
     [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Spawns = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Spacing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldArrivalSpread? Spread = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Ground = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldArrivalFallback Fallback = WorldArrivalFallback.Anchor,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorldArrivalAnchors WithoutSpawns = WorldArrivalAnchors.Seats,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? Bodies = null
 );
+/// <summary>Where an arrival anchors when its <see cref="WorldArrivals"/> author no spawns.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldArrivalAnchors>))]
+public enum WorldArrivalAnchors : byte {
+    /// <summary>At the seats' spawns, the author's own word on where players start. The default.</summary>
+    Seats = 0,
+
+    /// <summary>Nowhere: every remote join is refused by name, since the world admits no visitors.</summary>
+    Refuse = 1,
+}
+/// <summary>How arrivals spread out from their anchor: the anchor first, then the golden sunflower's points about it in
+/// order (<c>LowDiscrepancy.GoldenSunflower</c>, scaled so neighbouring points stand at least <see cref="Spacing"/>
+/// apart), taking the first that no standing body with a collider is within <see cref="Spacing"/> of.</summary>
+/// <param name="Spacing">The least distance, in metres, between an arrival's foot and any standing body's, strictly
+/// positive.</param>
+/// <param name="Radius">The farthest from the anchor, in metres, an arrival is placed. Absent, eight spacings
+/// (<see cref="FixedArrivalSpread.DefaultRadiusSpacings"/>): 144 points, room for about a hundred arrivals standing a
+/// spacing apart. The disc may hold at most <see cref="FixedArrivalSpread.MaximumPoints"/> points, which keeps an
+/// admission's search finite.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldArrivalSpread(
+    float Spacing,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Radius = null
+);
+/// <summary>What an arrival does when no point its <see cref="WorldArrivals"/> offer qualifies.</summary>
+[JsonConverter(typeof(StrictEnumConverter<WorldArrivalFallback>))]
+public enum WorldArrivalFallback : byte {
+    /// <summary>Placed at its anchor anyway, at the anchor's height. The default: the engine refuses no one.</summary>
+    Anchor = 0,
+
+    /// <summary>Refused admission by name, with the anchor and why each point failed.</summary>
+    Refuse = 1,
+}
+/// <summary>A <see cref="WorldArrivalSpread"/> compiled to fixed point: the one place its point count is derived, read by
+/// the validator and the authority alike.</summary>
+/// <param name="Spacing">The least distance between an arrival's foot and a standing body's.</param>
+/// <param name="Scale">The sunflower's radius scale, two thirds of <paramref name="Spacing"/>: the golden sunflower's
+/// closest points stand 1.5 scales apart.</param>
+/// <param name="Points">How many sunflower points lie within the spread's radius, beyond the anchor; more than
+/// <see cref="MaximumPoints"/> when the radius holds too many, or the spacing is too fine for fixed point.</param>
+public readonly record struct FixedArrivalSpread(FixedQ4816 Spacing, FixedQ4816 Scale, int Points) {
+    /// <summary>The most sunflower points one arrival's search may test: a capacity bound that keeps admission finite
+    /// whatever radius is authored.</summary>
+    public const int MaximumPoints = 4096;
+    /// <summary>The radius, in spacings, a spread without one searches out to.</summary>
+    public const int DefaultRadiusSpacings = 8;
+
+    /// <summary>Compiles an authored spread.</summary>
+    /// <param name="spread">The authored spread.</param>
+    /// <returns>The compiled spread.</returns>
+    public static FixedArrivalSpread Compile(WorldArrivalSpread spread) {
+        ArgumentNullException.ThrowIfNull(argument: spread);
+
+        var spacing = FixedQ4816.FromDouble(value: spread.Spacing);
+        var scale = ((spacing * FixedQ4816.FromInteger(value: 2L)) / FixedQ4816.FromInteger(value: 3L));
+        var radius = ((spread.Radius is { } authored) ? FixedQ4816.FromDouble(value: authored) : (spacing * FixedQ4816.FromInteger(value: DefaultRadiusSpacings)));
+
+        if (scale <= FixedQ4816.Zero) {
+            return new FixedArrivalSpread(Points: (MaximumPoints + 1), Scale: scale, Spacing: spacing);
+        }
+
+        // Point i stands scale · √(i + ½) from the anchor, so the disc holds every i up to (radius / scale)² − ½. A ratio
+        // past the ceiling's is refused before it is squared, where it could overflow.
+        var ratio = (radius / scale);
+
+        if (ratio > FixedQ4816.FromInteger(value: 65L)) {
+            return new FixedArrivalSpread(Points: (MaximumPoints + 1), Scale: scale, Spacing: spacing);
+        }
+
+        var last = (((ratio * ratio) - (FixedQ4816.One / FixedQ4816.FromInteger(value: 2L))).Value >> FixedQ4816.FractionBitCount);
+
+        return new FixedArrivalSpread(Points: (int)Math.Max(val1: 0L, val2: (last + 1L)), Scale: scale, Spacing: spacing);
+    }
+}
+/// <summary>A world's <see cref="WorldArrivals"/> compiled to fixed point for the authority.</summary>
+/// <param name="Spawns">The authored anchors, or empty when <paramref name="WithoutSpawns"/> decides.</param>
+/// <param name="Spread">The compiled spread, or <see langword="null"/> when arrivals are offered only their anchor.</param>
+/// <param name="Ground">Whether a point is offered only where a body of the seat kit stands.</param>
+/// <param name="Fallback">What an arrival does when no point qualifies.</param>
+/// <param name="WithoutSpawns">Where an arrival anchors when <paramref name="Spawns"/> is empty.</param>
+public sealed record FixedWorldArrivals(FixedSpawnPoint[] Spawns, FixedArrivalSpread? Spread, bool Ground, WorldArrivalFallback Fallback, WorldArrivalAnchors WithoutSpawns) {
+    /// <summary>The neutral policy: every arrival placed exactly at its anchor, the seats' spawns.</summary>
+    public static FixedWorldArrivals Neutral { get; } = new(Fallback: WorldArrivalFallback.Anchor, Ground: false, Spawns: [], Spread: null, WithoutSpawns: WorldArrivalAnchors.Seats);
+
+    /// <summary>Compiles a world's arrivals; the validator has already proved every anchor names a spawn point.</summary>
+    /// <param name="arrivals">The authored arrivals, or <see langword="null"/> for the neutral policy.</param>
+    /// <param name="spawnPoints">The world's spawn points.</param>
+    /// <returns>The compiled arrivals.</returns>
+    public static FixedWorldArrivals Compile(WorldArrivals? arrivals, IReadOnlyList<WorldSpawnPoint> spawnPoints) => ((arrivals is null)
+        ? Neutral
+        : new FixedWorldArrivals(
+            Fallback: arrivals.Fallback,
+            Ground: arrivals.Ground,
+            Spawns: (arrivals.Spawns?.Select(selector: name => FixedSpawnPoint.Compile(point: WorldDefinitionRows.FindSpawnPoint(spawnPoints: spawnPoints, id: name)!.Value)).ToArray() ?? []),
+            Spread: ((arrivals.Spread is { } spread) ? FixedArrivalSpread.Compile(spread: spread) : null),
+            WithoutSpawns: arrivals.WithoutSpawns
+        ));
+}
 
 /// <summary>The deterministic pose compiled from one authored spawn point.</summary>
 /// <param name="Position">The fixed-point world position.</param>

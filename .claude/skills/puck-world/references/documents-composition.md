@@ -327,21 +327,44 @@ document's own body or an import) declares a spawn point, that layer must also s
 world's own `hero` never silently loses to the basis's `stage`. `puck reach` checks where the seats then stand
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
-**Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
-places only world-simulated bodies. Its `bodies` are the body indices a visitor takes, in order and held for visitors
-alone (absent: the lowest free peer body; [session lifecycle](session-lifecycle.md) holds the contract). Its `spawns`
-are anchors cycled by peer index (absent: the seats' spawns), and its
-`spacing` is the clearance kept between arrivals' feet (absent: the seat kit's own width, `FixedColliderBounds.Girth`).
-`WorldPopulation.TryChooseArrival` takes the first `LowDiscrepancy.GoldenSunflower` point about the anchor that is clear
-of standing bodies (no foot within the spacing, through `FixedSweepGrid`) and standable. Standable is
-`FixedContactProbe.Stand` over the world's contact field with the seat kit's volumes: the body lifted its kit's step
-height clears every solid, ground lies below it no deeper than the kit's ground snap or step height plus the contact
-skin, and the body lowered onto it rests on walkable ground the field proves (the check `puck reach` makes of a spawn).
-A point blocked by a solid is skipped like an occupied one, and a world with no contact field or a seat kit with no
-collider has no solid to test. A solid can block any number of points, so the search ends within 144 points (eight
-spacings from the anchor) plus seven per standing body; past it the admission is refused by name with the anchor and the
-counts of occupied and blocked points, never placed at the anchor. It reads only authority state, so a replayed
-admission lands where the live one did.
+**Which body a visitor takes and where it arrives.** `bodies.arrivals` (`WorldArrivals`) is one row for a remote
+human, while `bodies.distribution` places only world-simulated bodies. Its `bodies` are the body indices a visitor
+takes, in order and held for visitors alone (absent: the lowest free peer body; [session
+lifecycle](session-lifecycle.md) holds the contract). Admission chooses the body first and the arrival second, before
+the body activates, so a refused arrival leaves the slot untouched. Its `spawns` are anchors cycled by arrival ordinal
+(how many remote players already stand in the world, never the body the arrival took, so the body choice cannot move
+where it lands). Without them, `withoutSpawns` says
+where an arrival anchors: `Seats` (the default, and what a world with no `arrivals` block gets) takes the seats' spawns
+(`bodies.seatSpawns`, or `bodies.seatPose`), or the origin in a world with no local seats, which is the author's own
+data about where players start; `Refuse` refuses
+every remote join by name ("the world admits no visitors"), before the slot is touched, and the validator refuses it
+beside authored `spawns`. How a player spawns is the author's (AGENTS.md, Authors rule), so the engine's default imposes nothing: an
+arrival is placed exactly at its anchor, at the anchor's height, overlapping whoever stands there, and an anchor in open
+air drops it to fall. Three authored options sit on top, and `WorldPopulation.TryChooseArrival` applies them:
+
+- `spread { spacing, radius }` offers the anchor and then each `LowDiscrepancy.GoldenSunflower` point within `radius`
+  (absent: eight spacings), skipping a point with a standing body's foot within `spacing` (through `FixedSweepGrid`; a
+  body with no collider takes no room). `FixedArrivalSpread.Compile` derives the point count, and the validator refuses
+  a disc holding more than `FixedArrivalSpread.MaximumPoints`, which keeps an admission's search finite.
+- `ground: true` keeps only a point where `FixedContactProbe.Stand` passes over the world's contact field with the seat
+  kit's volumes: the body lifted its kit's step height clears every solid, ground lies below it no deeper than the kit's
+  ground snap or step height plus the contact skin, and the body lowered onto it rests on walkable ground the field
+  proves (the check `puck reach` makes of a spawn). The arrival is set down at the probe's landed pose, so it never
+  starts in the floor. Without `spread`, the anchor is the only point tested. A seat kit with no collider or a world with
+  no contact field has nothing to test.
+- `fallback` says what an arrival does when no point qualifies: `Anchor` (the default) places it at its anchor's
+  authored height anyway, and `Refuse` refuses the admission by name with the anchor and the counts of occupied and
+  blocked points.
+
+Whether arrivals then push one another apart is the seat kit's `bodyContact` (`Solid` or the engine's default
+`Overlap`), which the standard player module sets through `player(..., bodyContact:)`. The standard's
+`spread-arrivals.puck` turns on a metre's spread, the ground test and the anchor fallback for a world that imports it.
+A traveller another authority hands over already placed (a `Mapped` or `Posed` transfer arrival, recorded as
+`WorldPeerEventEntry.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
+`withoutSpawns: Refuse` included, applies to it. A `Spawn` transfer arrival, which is how a network join reaches its
+authority, takes the policy, refusal included, even though it is recorded as `AuthorityTransferred`. The choice reads
+only authority state and the recorded `ArrivalPlaced`, so a replayed admission (`ApplyPeerAdmitted`) lands where the
+live one did.
 
 `WorldDefinitionFileSource.TryComposeChainBytes` returns the content pin with the composed bytes. It folds each
 distinct document's SHA-256 digest once, starting with the root, then its basis, then its imports in authored

@@ -6562,17 +6562,44 @@ export type WorldAnchorSeat = {
   partId?: string | null;
 };
 
+export type WorldArrivalAnchors = "Seats" | "Refuse";
+
+export type WorldArrivalFallback = "Anchor" | "Refuse";
+
+export type WorldArrivalSpread = {
+  /**
+   * The least distance, in metres, between an arrival's foot and any standing body's, strictly positive.
+   */
+  spacing: number;
+  /**
+   * The farthest from the anchor, in metres, an arrival is placed. Absent, eight spacings (DefaultRadiusSpacings): 144 points, room for about a hundred arrivals standing a spacing apart. The disc may hold at most MaximumPoints points, which keeps an admission's search finite.
+   */
+  radius?: number | null;
+};
+
 export type WorldArrivals = {
   /**
-   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent anchors at the seats' spawns (bodies.seatSpawns, or bodies.seatPose).
+   * The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw; absent, WithoutSpawns says where an arrival anchors.
    */
   spawns?: (string | null)[] | null;
   /**
-   * The least distance, in metres, between an arrival's foot and any standing body's, strictly positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.
+   * Spreads arrivals over the golden sunflower about the anchor (WorldArrivalSpread); absent, the anchor is the only point an arrival is offered.
    */
-  spacing?: number | null;
+  spread?: WorldArrivalSpread | null;
   /**
-   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors.
+   * Offers only a point where a body of the seat kit stands: lifted its step height it is clear of every solid, and walkable ground the contact field proves lies under it no deeper than the kit settles onto (its ground snap or step height, and the contact skin). The arrival is set down on that ground, so it never starts inside the floor. A seat kit with no collider, or a world with no contact field, has nothing to test, and every point stands. Absent (false), a point is offered at the anchor's own height whatever lies there.
+   */
+  ground?: boolean;
+  /**
+   * What an arrival does when no point offered qualifies: Anchor (the default) is placed at its anchor anyway, Refuse is refused admission.
+   */
+  fallback?: WorldArrivalFallback;
+  /**
+   * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by arrival ordinal, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
+   */
+  withoutSpawns?: WorldArrivalAnchors;
+  /**
+   * The body indices a visitor takes, in the order it takes them, each a distinct peer body within the capacity, at least bodies.networkPlayers of them; they are held for visitors alone, so no census stand-in, inhabitant, companion or autonomous traveler takes one. A world that keys a pool by the bodies its players hold (a torch or a handheld each) names them, so every visitor holds a body the pool serves. Absent, a visitor takes the lowest free peer body and no body is held for visitors. Which body a visitor takes never moves where it arrives.
    */
   bodies?: number[] | null;
 };

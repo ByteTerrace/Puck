@@ -102,6 +102,7 @@ public sealed class ParkedGrantReleaseLawTests {
         IdentityDomain: "test",
         IdentitySubject: "peer",
         AuthorityTransferred: false,
+        ArrivalPlaced: false,
         PlacementId: null,
         TravelTurn: default,
         RemoteHuman: true

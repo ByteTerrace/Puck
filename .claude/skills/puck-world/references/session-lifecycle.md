@@ -42,7 +42,9 @@ human and checks `CountRemoteHumans() >= m_remoteCap`; a parked human still
 counts.
 
 **Which body a visitor takes is authored (`bodies.arrivals.bodies`, beside the
-arrivals' `spawns` and `spacing`, which say where it stands).** A visitor,
+arrivals' `spawns`, `spread`, `ground`, `fallback` and `withoutSpawns`, which
+say where it stands; [documents composition](documents-composition.md) holds
+them).** A visitor,
 by connection or by crossing, takes the first free body of
 `WorldPopulation.ArrivalOrder(remoteHuman: true)`: the declared list in its
 order, or with none declared every peer body ascending (the neutral default:

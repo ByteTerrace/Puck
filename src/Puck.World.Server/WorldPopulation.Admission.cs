@@ -8,10 +8,6 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldPopulation {
-    // How many sunflower points a solid may take from an arrival's search. The search's radius scale is 2/3 of the
-    // spacing, so 144 points reach 8 spacings from the anchor (TryChooseArrival).
-    private const int ArrivalSolidPoints = 144;
-
     // Join one inhabited body at a claimed peer slot: mint its body from the resolved kit spawned at the placement's
     // scatter pose, seat its intent source, and tag the peer with the placement back-reference (the entry stays a
     // NetworkPeer — an inhabitant is a peer, not a separate kind).
@@ -97,30 +93,95 @@ public sealed partial class WorldPopulation {
         entry.Generation = generation;
     }
 
-    // Where remote human `index` arrives: the anchor its peer offset picks (bodies.arrivals.spawns, else the seats'
-    // spawns, else the world's origin), then the first golden-sunflower point about it that is clear and standable.
-    // Clear: no standing body's foot within the spacing, horizontally and within the spacing above or below. Standable
-    // (FixedContactProbe.Stand, with the seat kit's own step height, ground snap and volumes): clear of every solid
-    // lifted a step, over walkable ground no deeper than the kit settles onto. A world with no contact field or a seat
-    // kit with no collider has no solid or body to test, so every point is standable.
-    // The sunflower points stand at least the spacing apart, so one body blocks at most seven of them, while a solid
-    // can block any number: the search ends within ArrivalSolidPoints plus seven points per standing body, and past that
-    // it refuses by name, never falling back to the anchor. It reads only authority state, so a replay's admission at
-    // the same tick lands where the live one did, and it allocates nothing beyond the first arrival's workspace.
-    private bool TryChooseArrival(int index, out FixedSpawnPoint arrival, out string refusal) {
-        var anchors = ((m_arrivalSpawns.Length > 0) ? m_arrivalSpawns : m_seatSpawns);
+    // Where remote human `index` arrives, under the world's authored arrivals (WorldArrivals). The anchor is the one its
+    // arrival ordinal picks: bodies.arrivals.spawns, else the seats' spawns (or the world's origin when it seats no one),
+    // unless withoutSpawns refuses every join, which is refused here, before the slot is touched. With nothing authored
+    // the arrival is placed exactly there. A spread offers the anchor and then each golden-sunflower point within its
+    // radius, skipping any with a standing body's foot within its spacing (horizontally, and within the spacing above or
+    // below); a body with no collider occupies no room. The ground test keeps only a point where a body of the seat kit
+    // stands (FixedContactProbe.Stand with the kit's own step height, ground snap and volumes) and sets the arrival down
+    // on that ground; a seat kit with no collider or a world with no contact field has no solid to test. When no point
+    // qualifies the fallback places the arrival at its anchor or refuses it by name. The search is finite: a spread's
+    // points are capped (FixedArrivalSpread.MaximumPoints). It reads only authority state, so a replay's admission at
+    // the same tick lands where the live one did, and it allocates nothing beyond the first spread arrival's workspace.
+    // `placed` exempts a traveller whose transfer poses it after admission (WorldTransferredOccupant.Placed); a network
+    // join reaches admission as a transfer that is not placed, so it takes the policy like any other arrival.
+    private bool TryChooseArrival(int index, bool placed, out FixedSpawnPoint arrival, out string refusal) {
+        var policy = m_arrivals;
+
+        if (!placed && (policy.Spawns.Length == 0) && (policy.WithoutSpawns == WorldArrivalAnchors.Refuse)) {
+            arrival = default;
+            refusal = "the world admits no visitors (bodies.arrivals.withoutSpawns: Refuse)";
+
+            return false;
+        }
+
+        var anchors = ((policy.Spawns.Length > 0) ? policy.Spawns : m_seatSpawns);
+        // The arrival's ordinal is how many remote players already stand here, never its slot, so which body an
+        // arrival takes does not decide where it lands. Its own slot is still inactive, live and replayed alike.
         var anchor = ((anchors.Length > 0)
-            ? anchors[((index - LocalSeatCount) % anchors.Length)]
+            ? anchors[(CountRemoteHumans() % anchors.Length)]
             : new FixedSpawnPoint(Position: FixedVector3.Zero, YawRadians: FixedQ4816.Zero));
-        var kit = m_kits[m_seatKit];
-        var volumes = ((kit.Collider is { } collider) ? collider.Volumes : default);
-        var spacing = (m_arrivalSpacing ?? (FixedQ4816.FromInteger(value: 2L) * FixedColliderBounds.Girth(volumes: volumes).Radius));
 
         arrival = anchor;
         refusal = string.Empty;
-        if (spacing <= FixedQ4816.Zero) {
+        // A placed traveller lands where it crossed or was posed (WorldTransferEscrow.Land), so no arrival policy
+        // applies to it.
+        if (placed || ((policy.Spread is null) && !policy.Ground)) {
             return true;
         }
+
+        var spread = policy.Spread.GetValueOrDefault();
+        var points = ((policy.Spread is null) ? 0 : spread.Points);
+
+        if (policy.Spread is not null) {
+            CollectArrivalNeighbours(index: index, spacing: spread.Spacing);
+        }
+
+        var kit = m_kits[m_seatKit];
+        var volumes = ((kit.Collider is { } collider) ? collider.Volumes : default);
+        // The body stands as it will be posed, turned to the anchor's heading; a world with no solid to meet tests nothing.
+        var field = ((!policy.Ground || volumes.IsEmpty) ? null : m_contactField);
+        var orientation = ((field is null) ? FixedQuaternion.Identity : FixedQuaternion.FromAxisAngle(angle: anchor.YawRadians, axis: FixedVector3.UnitY));
+        var rise = kit.Tuning.StepHeight;
+        var fall = (FixedQ4816.Max(x: kit.Tuning.GroundSnap, y: rise) + m_contactSkin);
+        var occupied = 0;
+        var blocked = 0;
+
+        // Point -1 is the anchor itself, then the sunflower's points outward from it.
+        for (var point = -1; (point < points); point++) {
+            var candidate = anchor.Position;
+
+            if (point >= 0) {
+                var (x, z) = LowDiscrepancy.GoldenSunflower(index: point, scale: spread.Scale);
+
+                candidate = new FixedVector3(X: (candidate.X + x), Y: candidate.Y, Z: (candidate.Z + z));
+            }
+            if ((policy.Spread is not null) && ArrivalOccupied(candidate: candidate, spacing: spread.Spacing)) {
+                occupied++;
+                continue;
+            }
+            var landed = candidate;
+
+            if ((field is not null) && (FixedContactProbe.Stand(drop: out _, field: field, fall: fall, landed: out landed, orientation: in orientation, position: in candidate, reach: fall, rise: rise, up: FixedVector3.UnitY, volumes: volumes) != FixedStanding.Stands)) {
+                blocked++;
+                continue;
+            }
+
+            arrival = (anchor with { Position = landed });
+
+            return true;
+        }
+        if (policy.Fallback == WorldArrivalFallback.Anchor) {
+            return true;
+        }
+
+        refusal = $"no arrival point qualifies among the {(points + 1)} offered about the arrival anchor at {anchor.Position}: {occupied} lie within a standing body's spacing and {blocked} stand in a solid or over no walkable ground";
+
+        return false;
+    }
+    // Gathers the feet of every other active body with a collider into the spread's broadphase.
+    private void CollectArrivalNeighbours(int index, FixedQ4816 spacing) {
         if (m_arrivalGrid is null) {
             m_arrivalGrid = new FixedSweepGrid(capacity: Capacity);
             m_arrivalStanding = new FixedSweepSphere[Capacity];
@@ -130,56 +191,27 @@ public sealed partial class WorldPopulation {
         var standing = 0;
 
         for (var other = 0; (other < Capacity); other++) {
-            if ((other != index) && m_entries[other].Active && (m_entries[other].Body is { } body)) {
+            if ((other != index) && m_entries[other].Active && (m_entries[other].Body is { Collider: not null } body)) {
                 m_arrivalStanding[standing++] = new FixedSweepSphere(Index: other, Center: body.FixedPosition, Radius: FixedQ4816.Zero);
             }
         }
         m_arrivalGrid.Rebuild(minimumCellWidth: spacing, spheres: m_arrivalStanding.AsSpan(start: 0, length: standing));
-
-        var scale = ((spacing * FixedQ4816.FromInteger(value: 2L)) / FixedQ4816.FromInteger(value: 3L));
+    }
+    // Whether a standing body's foot lies within `spacing` of the candidate, across the ground plane.
+    private bool ArrivalOccupied(in FixedVector3 candidate, FixedQ4816 spacing) {
+        var hits = m_arrivalGrid!.Query(box: FixedAabb.Around(center: candidate, radius: spacing), destination: m_arrivalHits);
         var squared = (spacing * spacing);
 
-        // The body stands as it will be posed, turned to the anchor's heading; a world with no solid to meet skips the test.
-        var field = (volumes.IsEmpty ? null : m_contactField);
-        var orientation = ((field is null) ? FixedQuaternion.Identity : FixedQuaternion.FromAxisAngle(angle: anchor.YawRadians, axis: FixedVector3.UnitY));
-        var rise = kit.Tuning.StepHeight;
-        var fall = (FixedQ4816.Max(x: kit.Tuning.GroundSnap, y: rise) + m_contactSkin);
-        var limit = ((7 * standing) + ArrivalSolidPoints);
-        var occupied = 0;
-        var blocked = 0;
+        // A hit is the standing body's slot (its sphere's Index), never its sweep ordinal.
+        for (var hit = 0; (hit < hits); hit++) {
+            var foot = m_entries[m_arrivalHits[hit]].Body!.FixedPosition;
+            var dx = (foot.X - candidate.X);
+            var dz = (foot.Z - candidate.Z);
 
-        for (var point = 0; (point < limit); point++) {
-            var (x, z) = LowDiscrepancy.GoldenSunflower(index: point, scale: scale);
-            var candidate = new FixedVector3(X: (anchor.Position.X + x), Y: anchor.Position.Y, Z: (anchor.Position.Z + z));
-            var hits = m_arrivalGrid.Query(box: FixedAabb.Around(center: candidate, radius: spacing), destination: m_arrivalHits);
-            var clear = true;
-
-            // A hit is the standing body's slot (its sphere's Index), never its sweep ordinal.
-            for (var hit = 0; (hit < hits); hit++) {
-                var foot = m_entries[m_arrivalHits[hit]].Body!.FixedPosition;
-                var dx = (foot.X - candidate.X);
-                var dz = (foot.Z - candidate.Z);
-
-                if (((dx * dx) + (dz * dz)) < squared) {
-                    clear = false;
-                    break;
-                }
+            if (((dx * dx) + (dz * dz)) < squared) {
+                return true;
             }
-            if (!clear) {
-                occupied++;
-                continue;
-            }
-            if ((field is not null) && (FixedContactProbe.Stand(drop: out _, field: field, fall: fall, orientation: in orientation, position: in candidate, reach: fall, rise: rise, up: FixedVector3.UnitY, volumes: volumes) != FixedStanding.Stands)) {
-                blocked++;
-                continue;
-            }
-
-            arrival = (anchor with { Position = candidate });
-
-            return true;
         }
-
-        refusal = $"no arrival point is clear and standable within the {limit} sunflower points about the arrival anchor at {anchor.Position}: {occupied} lie within a standing body's spacing and {blocked} stand in a solid or over no walkable ground";
 
         return false;
     }
@@ -269,6 +301,7 @@ public sealed partial class WorldPopulation {
             AdmissionTrust: entry.AdmissionTrust,
             Tier: entry.AdmissionTier,
             AuthorityTransferred: entry.IsAuthorityTransferred,
+            ArrivalPlaced: entry.IsArrivalPlaced,
             PlacementId: entry.PlacementId,
             TravelTurn: entry.TravelTurn,
             RemoteHuman: entry.IsRemoteHuman
@@ -341,9 +374,10 @@ public sealed partial class WorldPopulation {
         }
 
         FixedSpawnPoint? arrival = null;
+        var placed = (occupant?.Placed ?? false);
 
         if (remoteHuman) {
-            if (!TryChooseArrival(arrival: out var chosen, index: slot, refusal: out refusal)) {
+            if (!TryChooseArrival(arrival: out var chosen, index: slot, placed: placed, refusal: out refusal)) {
                 admitted = default;
 
                 return false;
@@ -363,6 +397,7 @@ public sealed partial class WorldPopulation {
 
         entry.Active = true;
         entry.IsAuthorityTransferred = authorityTransferred;
+        entry.IsArrivalPlaced = placed;
         // Before the admitted event is taken, so the event a tape records carries the arrival's turn.
         if (occupant is { } transferred) {
             entry.TravelTurn = transferred.TravelTurn;
@@ -452,7 +487,7 @@ public sealed partial class WorldPopulation {
 
             // The live admission chose a point against the same standing bodies, so a replay that finds none has diverged.
             if (peer.RemoteHuman) {
-                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, refusal: out var refusal)
+                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, placed: peer.ArrivalPlaced, refusal: out var refusal)
                     ? chosen
                     : throw new InvalidOperationException(message: $"replayed admission of body:{peer.BodyIndex} found no arrival: {refusal}"));
             }
@@ -482,6 +517,7 @@ public sealed partial class WorldPopulation {
         }
 
         entry.IsAuthorityTransferred = peer.AuthorityTransferred;
+        entry.IsArrivalPlaced = peer.ArrivalPlaced;
         entry.PlacementId = peer.PlacementId;
         entry.TravelTurn = peer.TravelTurn;
 
@@ -957,6 +993,7 @@ public sealed partial class WorldPopulation {
 
         entry.PlacementId = placement.Id;
         entry.IsAuthorityTransferred = false;
+        entry.IsArrivalPlaced = false;
         BindInhabitant(
             entry: entry,
             kitIndex: kitIndex,

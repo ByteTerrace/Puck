@@ -1,0 +1,19 @@
+// Remote players arrive spread out and standing: each arrival takes the first point, from its anchor outward over the
+// golden sunflower, that no standing body is within a metre of and where a body of the seat kit stands on walkable
+// ground, and it is set down on that ground. With no point to offer it arrives at its anchor anyway, where the player
+// kit's solid body contact pushes it clear of whoever stands there: a crowded arrival is let in, never turned away.
+// The engine's own default places every arrival exactly at its anchor and tests nothing (`bodies.arrivals`); a world
+// opts into this by importing it, and keeps its own `arrivals.spawns`, which merge beside these members.
+bodies {
+  arrivals {
+    spread {
+      // A metre between feet: the widest standard form stands 0.7 m across (a 0.35 m capsule), so neighbours keep a
+      // hand's width clear of one another.
+      spacing: 1
+      // Eight metres out: 144 points, room for a hundred-odd arrivals before the fallback.
+      radius: 8
+    }
+    ground: true
+    fallback: Anchor
+  }
+}
