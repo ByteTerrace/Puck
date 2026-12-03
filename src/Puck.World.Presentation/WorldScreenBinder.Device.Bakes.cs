@@ -17,6 +17,8 @@ namespace Puck.World;
 public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
     /// <inheritdoc/>
     public long Frames => (Presenter?.Composed.Frames ?? 0L);
+    /// <inheritdoc/>
+    public long Work => SdfMeshPathBake.Begun;
 
     /// <inheritdoc/>
     public bool IsSettledSince(long mark) => (

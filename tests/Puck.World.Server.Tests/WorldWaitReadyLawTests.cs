@@ -22,6 +22,7 @@ public sealed partial class WorldWaitReadyLawTests {
     }
     private sealed class FlagBakes : IWorldBakeReadiness {
         public long Frames { get; set; }
+        public long Work { get; set; }
         public bool IsSettled { get; set; }
         public bool IsResident { get; set; }
         public bool IsResidentSince(long mark) => (IsSettledSince(mark) && IsResident);
