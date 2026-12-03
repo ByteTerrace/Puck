@@ -80,7 +80,7 @@ public readonly record struct OverlayThemeValues(
     /// <summary>The radial wheel: ring, active-ring and label opacities, and the hub-label gap (px).</summary>
     public readonly record struct WheelStyle(float RingAlpha, float ActiveRingAlpha, float LabelAlpha, float HubLabelGap);
     /// <summary>The toast: least height, status-square side and status-rail width, px.</summary>
-    public readonly record struct ToastStyle(float MinHeight, float IconSize, float RailWidth);
+    public readonly record struct ToastStyle(float MinHeight, float IconSize, float RailWidth, ulong HoldTicks = 0, string? OkLabel = null, string? ErrorLabel = null);
     /// <summary>The authored HUD panels' own chrome.</summary>
     public readonly record struct HudStyle(float TrackAlpha);
     /// <summary>The component styles.</summary>

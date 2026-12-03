@@ -301,10 +301,14 @@ public static class BindingVocabularyCheck {
                         );
                     } else {
                         foreach (var dispatchSource in (entry.Sources ?? [])) {
+                            _ = BindingSourceComponent.TrySplit(dispatchSource, out var source, out var component);
+                            var kind = sourceKind?.Invoke(source);
+                            var dispatched = component is null ? kind
+                                : kind == CommandValueKind.Axis2D ? CommandValueKind.Axis1D : null;
                             CheckCommand(
                                 command: command,
                                 commandName: entry.Command,
-                                dispatched: sourceKind?.Invoke(arg: dispatchSource),
+                                dispatched: dispatched,
                                 errors: errors,
                                 unknownError: $"page \"{page.Id}\" binds {label} to \"{entry.Command}\", which names no registered command",
                                 unbindableError: $"page \"{page.Id}\" binds {label} to \"{entry.Command}\", which is not bindable",

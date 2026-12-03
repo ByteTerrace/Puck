@@ -961,7 +961,7 @@ SdfShadeBinding sdfShadeBinding(int material) {
 #ifndef SDF_SHADE_EMPTY
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return binding;
-    binding.unstyled = sdfToonSuppressed() && sdfToonAuthored(asfloat(sdfWords[address + 22u]).x);
+    binding.unstyled = sdfStyleSuppressed() && sdfStyleAuthored(asfloat(sdfWords[address + 22u]).x);
     binding.range = sdfShadeMaterialRange(material);
     if (binding.range.y != 0u) binding.arm = sdfShadeArm(binding.range.xy);
     if ((SDF_SHADE_ARMS != 0u) && (binding.arm == 0u)) return (SdfShadeBinding)0;

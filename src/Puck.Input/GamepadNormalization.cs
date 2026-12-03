@@ -5,9 +5,8 @@ namespace Puck.Input;
 
 /// <summary>Provides pure normalization and decoding operations shared by gamepad drivers.</summary>
 public static class GamepadNormalization {
-    /// <summary>The radial stick deadzone, in normalized units, a driver applies when its controller reports none of its
-    /// own (or the reported one is unreadable).</summary>
-    public const float DefaultStickDeadzone = 0.12f;
+    /// <summary>Hardware normalization leaves the full calibrated travel available to the binding policy.</summary>
+    public const float DefaultStickDeadzone = 0f;
 
     /// <summary>Applies a radial deadzone and rescales the remaining unit-disc magnitude to zero through one.</summary>
     /// <param name="stick">The centered stick vector.</param>
@@ -40,6 +39,29 @@ public static class GamepadNormalization {
 
         return ((stick / magnitude) * scaled);
     }
+    /// <summary>Applies an authored response to a calibrated unit-disc stick.</summary>
+    public static Vector2 ShapeStick(Vector2 value, float deadzone, float exponent, bool axial) {
+        if (axial) {
+            return new Vector2(
+                ShapeAxis(value.X, deadzone, exponent),
+                ShapeAxis(value.Y, deadzone, exponent)
+            );
+        }
+        var shaped = ApplyRadialDeadzone(value, deadzone);
+        if ((exponent == 1f) || (shaped == Vector2.Zero)) {
+            return shaped;
+        }
+        var magnitude = shaped.Length();
+        return (shaped / magnitude) * MathF.Pow(magnitude, exponent);
+    }
+
+    private static float ShapeAxis(float value, float deadzone, float exponent) {
+        var magnitude = MathF.Abs(value);
+        return magnitude > deadzone
+            ? MathF.CopySign(MathF.Pow((MathF.Min(magnitude, 1f) - deadzone) / (1f - deadzone), exponent), value)
+            : 0f;
+    }
+
     /// <summary>Clamps a rumble or trigger-effect intensity to the unit range.</summary>
     /// <param name="intensity">The requested intensity.</param>
     /// <returns><paramref name="intensity"/> clamped to zero through one; zero when it is not finite.</returns>

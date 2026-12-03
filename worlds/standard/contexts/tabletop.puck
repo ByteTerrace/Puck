@@ -54,6 +54,7 @@ function tabletopControls() = {
               sources ["keyboard.d", "gamepad.dpadRight"]
             }
             { command: "player.move.strafe", id: "move", sources ["gamepad.leftStick"] }
+            { command: "player.profile.step", id: "profileStep", sources ["gamepad.leftStick.x"] }
             {
               channel: "confirm"
               id: "confirm"

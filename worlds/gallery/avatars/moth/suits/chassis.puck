@@ -146,7 +146,7 @@ function suitPlateWeathering(seed, under) = {
 // Smooth soft satin-matte ceramic finish (ZERO plastic gloss blobs or edge weathering noise!).
 function suitPlateSlot(color, seed, under, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = []) = {
   color: color
-  toonSelect: suitStyles
+  styleSelect: suitStyles
   roughness: roughness
   specular: specular
   sheen: sheen
@@ -222,11 +222,11 @@ function buildSuitPalette(colors, headScale, p) = [
     paints: p.lavender
   )
   // 2: matCharcoal
-  { color: "#24252F", toonSelect: suitStyles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
+  { color: "#24252F", styleSelect: suitStyles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
   // 3: matSkin
   {
     color: "#A45E37"
-    toonSelect: suitStyles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
+    styleSelect: suitStyles with { cases [plainLook, celPaint({}, celStyle with { softness: 0.24, form: 0.7 })] }
     roughness: 0.62
     specular: 0.04
     emissive: 0
@@ -236,13 +236,13 @@ function buildSuitPalette(colors, headScale, p) = [
     paints: mothSkinPaints(headScale)
   },
   // 4: matHair
-  (mothHairSurface with { toonSelect: suitStyles }),
+  (mothHairSurface with { styleSelect: suitStyles }),
   // 5: matEyeWhite
   (mothEyeWhiteSurface with { paints: mothLidPaints(headScale) })
   // 6: matSpine
   {
     color: "#24252F"
-    toonSelect: suitStyles
+    styleSelect: suitStyles
     roughness: 0.56
     specular: 0.05
     emissive: 0
@@ -259,13 +259,13 @@ function buildSuitPalette(colors, headScale, p) = [
     ]
   }
   // 7: matLip
-  { color: "#754137", toonSelect: suitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
+  { color: "#754137", styleSelect: suitStyles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
   // 8: matBrass
-  { color: colors.brass, toonSelect: suitStyles, roughness: 0.4, specular: 0.08, emissive: 0, coat: 0.1, metal: 0.35 }
+  { color: colors.brass, styleSelect: suitStyles, roughness: 0.4, specular: 0.08, emissive: 0, coat: 0.1, metal: 0.35 }
   // 9: matIris
-  { color: "#89481D", toonSelect: suitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
+  { color: "#89481D", styleSelect: suitStyles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
   // 10: matPupil
-  { color: "#110D13", toonSelect: suitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
+  { color: "#110D13", styleSelect: suitStyles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
   // 11: matCatchlight
   { color: "#FFF8EF", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
   // 12: matPauldronLeft
@@ -371,7 +371,7 @@ function buildSuitPalette(colors, headScale, p) = [
     paints: p.accent
   )
   // 28: matTorsoSuit
-  { color: "#1C1D24", toonSelect: suitStyles, roughness: 0.62, specular: 0.05 }
+  { color: "#1C1D24", styleSelect: suitStyles, roughness: 0.62, specular: 0.05 }
   // 29: matWornScreenLeft
   wornScreenGlass("left", rosterKinds, mothSuitScreenShape)
   // 30: matWornScreenRight

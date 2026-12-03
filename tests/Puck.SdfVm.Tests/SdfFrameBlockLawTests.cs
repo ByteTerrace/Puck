@@ -173,7 +173,7 @@ public sealed class SdfFrameBlockLawTests {
             IndirectTier = SdfIndirectTier.High,
             Lights = Lights(),
             Occluders = Occluders(),
-            Toon = new SdfToon { Enabled = true },
+            Styled = new SdfShadeStyle { Enabled = true },
         };
     }
     // A full table of occluders about the camera, each of whose reach the view meets, so every word of the view's occluder

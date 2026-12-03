@@ -81,9 +81,9 @@ visible arrival/change and stops on hiding, through `WorldHudSpeechFeed` and
 the existing audio director/mixer. `audio.render <panelId> <elementId>
 <output.wav>` exports that same source headlessly, ignoring visibility.
 [The audio reference](../../../../docs/reference/audio.md#text-speech) owns the
-units and articulation; `worlds/debug/guide.puck` authors the synthesized guide
-and sampled map sign. `WorldVoiceSampleLoader` loads six vowel/consonant WAV
-classes relative to their set; both sources share `TextSpeechSource`'s schedule.
+units and articulation. The voice's `sounds` sets character groups and pauses.
+`WorldVoiceSampleLoader` loads WAV clips by the set's authored character groups.
+Both sources use `TextSpeechSource` for their schedule.
 
 `WorldHudCapacity` (the DOCUMENT contract): `MaxWorldPanels = 8`,
 `MaxElementsPerPanel = 24`, `MaxSeatPanels = 1`, `MaxElementsPerSeatPanel =
