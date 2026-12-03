@@ -1,3 +1,5 @@
+using Puck.Networking;
+
 namespace Puck.World.Server;
 
 /// <summary>What a named machine's lease held when it was captured.</summary>
@@ -17,7 +19,16 @@ public enum WorldMachineCheckpointKind : byte {
 /// <param name="RuntimeState">The complete provider-owned checkpoint encoding; empty for a refused machine.</param>
 /// <param name="ContentSelection">The library title the machine ran (<see cref="WorldMachine.ContentBy"/>), 0 for its
 /// own content; a restore mounts it before the image, so the image restores onto the content it was taken from.</param>
-public sealed record WorldMachineCheckpoint(string Name, string Engine, WorldMachineCheckpointKind Kind, ulong Generation, long CompletedSteps, byte[] RuntimeState, int ContentSelection = 0) {
+[WireRecord]
+public sealed partial record WorldMachineCheckpoint(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Name,
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Engine,
+    [WireSent] WorldMachineCheckpointKind Kind,
+    [WireSent] ulong Generation,
+    [WireSent] long CompletedSteps,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionBytes)] byte[] RuntimeState,
+    [WireSent] int ContentSelection = 0
+) {
     /// <summary>Gets whether the row's image and step count fit its kind: a running row carries an image and a
     /// non-negative count, a refused row neither.</summary>
     public bool IsWellFormed => (Kind switch {
@@ -32,7 +43,8 @@ public sealed record WorldMachineCheckpoint(string Name, string Engine, WorldMac
 /// <param name="SelectedEntry">The 0-based magazine selector; zero for a screen with no magazine.</param>
 /// <param name="LinkName">The cable link the screen belongs to, one of the checkpoint's links, or
 /// <see langword="null"/> for none.</param>
-public sealed record WorldMachineSlotCheckpoint(int Index, int SelectedEntry, string? LinkName);
+[WireRecord]
+public sealed partial record WorldMachineSlotCheckpoint([WireSent] int Index, [WireSent] int SelectedEntry, [WireSent(Cap = WireLimits.MaxStringBytes)] string? LinkName);
 /// <summary>One cable link row the host holds: its name, member screens in cable order, whether the document declares
 /// it, and why it is dormant. A live coupled link refuses capture, so every captured link is dormant.</summary>
 /// <param name="Name">The link's stable name.</param>
@@ -40,7 +52,13 @@ public sealed record WorldMachineSlotCheckpoint(int Index, int SelectedEntry, st
 /// <param name="Declared">Whether the document's machine sources declare the link.</param>
 /// <param name="DormantReason">Why the link established no coupled transport, or <see langword="null"/> when its
 /// members had no machine to couple.</param>
-public sealed record WorldMachineLinkCheckpoint(string Name, IReadOnlyList<int> Members, bool Declared, string? DormantReason);
+[WireRecord]
+public sealed partial record WorldMachineLinkCheckpoint(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Name,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<int> Members,
+    [WireSent] bool Declared,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? DormantReason
+);
 /// <summary>Durable state owned by a world's machine host, captured at an authoritative world boundary.</summary>
 /// <param name="Revision">The machine inventory revision.</param>
 /// <param name="NextGeneration">The next generation available to a replacement machine.</param>
@@ -48,9 +66,39 @@ public sealed record WorldMachineLinkCheckpoint(string Name, IReadOnlyList<int> 
 /// <param name="Instances">The complete named runtime inventory.</param>
 /// <param name="Slots">Every declared screen's slot state, in index order.</param>
 /// <param name="Links">Every cable link row, in name order.</param>
-public sealed record WorldMachineHostCheckpoint(ulong Revision, ulong NextGeneration, bool AnyEverPumped,
-    IReadOnlyList<WorldMachineCheckpoint> Instances, IReadOnlyList<WorldMachineSlotCheckpoint> Slots,
-    IReadOnlyList<WorldMachineLinkCheckpoint> Links) {
+[WireRecord(Check = nameof(CheckBookkeeping))]
+public sealed partial record WorldMachineHostCheckpoint(
+    [WireSent] ulong Revision,
+    [WireSent] ulong NextGeneration,
+    [WireSent] bool AnyEverPumped,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineCheckpoint> Instances,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineSlotCheckpoint> Slots,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldMachineLinkCheckpoint> Links
+) {
+    // Refuses an inventory whose generations or names collide or run past the next generation, and slots or links
+    // that do not form one consistent cable map.
+    private static void CheckBookkeeping(ref WireReader reader, in WorldMachineHostCheckpoint host) {
+        var next = host.NextGeneration;
+        var instances = host.Instances;
+        var slots = host.Slots;
+        var links = host.Links;
+
+        if ((next == 0) ||
+            instances.Any(predicate: row => ((row.Generation == 0) || (row.Generation >= next) || !row.IsWellFormed)) ||
+            (instances.Select(selector: static row => row.Name).Distinct(comparer: StringComparer.Ordinal).Count() != instances.Count) ||
+            (instances.Select(selector: static row => row.Generation).Distinct().Count() != instances.Count)) {
+            reader.Fail(detail: "machine section has invalid inventory or generation bookkeeping", refusal: WireRefusal.PayloadMalformed);
+            return;
+        }
+        if (slots.Any(predicate: static row => ((row.Index < 0) || (row.SelectedEntry < 0))) ||
+            (slots.Select(selector: static row => row.Index).Distinct().Count() != slots.Count) ||
+            (links.Select(selector: static row => row.Name).Distinct(comparer: StringComparer.Ordinal).Count() != links.Count) ||
+            links.Any(predicate: static row => ((row.Members.Count < 2) || row.Members.Any(predicate: static member => (member < 0)) || (row.Members.Distinct().Count() != row.Members.Count))) ||
+            slots.Any(predicate: row => ((row.LinkName is { } name) && !links.Any(predicate: link => (string.Equals(a: link.Name, b: name, comparisonType: StringComparison.Ordinal) && link.Members.Contains(value: row.Index)))))) {
+            reader.Fail(detail: "machine section has invalid screen slots or links", refusal: WireRefusal.PayloadMalformed);
+        }
+    }
+
     /// <summary>An empty machine inventory for compositions without a machine host.</summary>
     public static WorldMachineHostCheckpoint Empty { get; } = new(
         AnyEverPumped: false,

@@ -1,3 +1,5 @@
+using Puck.Networking;
+
 namespace Puck.World.Server;
 
 /// <summary>One <see cref="WorldEventFeed"/>'s checkpointed state — the edge-detection tables
@@ -6,15 +8,16 @@ namespace Puck.World.Server;
 /// exactly for a checkpoint taken mid-episode to resume the same edges. Discovery policy, pending work and the
 /// listened bodies also survive: they decide which candidates the next collection senses and which consume its bounded
 /// budget.</summary>
-public sealed record WorldEventFeedCheckpoint(
-    IReadOnlyList<WorldEventEdge> Edges,
-    IReadOnlyList<WorldEventEdge> PendingRoutes,
-    bool[] SeatOccupied,
-    IReadOnlyList<(int A, int B)> Overlapping,
-    IReadOnlyList<(string Region, bool[] Occupancy)> RegionOccupancy,
-    IReadOnlyList<WorldEventLinkState> Links,
-    WorldCollisionEvents? CollisionPolicy,
-    int[] CollisionPending,
-    bool CollisionListenAll,
-    int[] CollisionListened
+[WireRecord]
+public sealed partial record WorldEventFeedCheckpoint(
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventEdge> Edges,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventEdge> PendingRoutes,
+    [WireSent(Cap = WorldBodiesLimits.LocalSeatCount)] bool[] SeatOccupied,
+    [WireSent(Cap = WorldEventFeed.MaximumTrackedPairs)] IReadOnlyList<(int A, int B)> Overlapping,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount, StringCap = WireLimits.MaxStringBytes, ElementCap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(string Region, bool[] Occupancy)> RegionOccupancy,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldEventLinkState> Links,
+    [WireSent] WorldCollisionEvents? CollisionPolicy,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] CollisionPending,
+    [WireSent] bool CollisionListenAll,
+    [WireSent(Cap = WorldBodiesLimits.IndexLimit)] int[] CollisionListened
 );

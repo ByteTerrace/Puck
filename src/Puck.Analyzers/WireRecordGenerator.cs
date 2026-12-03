@@ -129,6 +129,12 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             var malformed = name switch {
                 "WireLeafAttribute" when IsWireAttribute(attribute) && !IsAssemblyLeaf(attribute) => "the leaf type, codec, writer, reader, sizer and minimum size",
                 "WireShapeAttribute" when IsWireAttribute(attribute) && (Argument<ITypeSymbol>(attribute, 0) is null) => "the shape's type",
+                "WireShapeAttribute" when IsWireAttribute(attribute) && (attribute.NamedArguments.FirstOrDefault(static argument => argument.Key == "Check").Value.Value is string check) &&
+                    !((attribute.NamedArguments.FirstOrDefault(static argument => argument.Key == "CheckHost").Value.Value is INamedTypeSymbol host) &&
+                        host.GetMembers(check).OfType<IMethodSymbol>().Any(static method => method.IsStatic && (method.Parameters.Length == 2) && (method.Parameters[0].RefKind == RefKind.Ref))) =>
+                    $"a CheckHost declaring a static {check}(ref WireReader, in T)",
+                "WireShapeMemberAttribute" when IsWireAttribute(attribute) && !((Argument<INamedTypeSymbol>(attribute, 0) is { } owner) && (Argument<string>(attribute, 1) is { } member) && owner.GetMembers(member).Any()) =>
+                    "a shape type and the name of one of its members",
                 _ => null,
             };
 
@@ -180,7 +186,17 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
     }
 
     private enum MemberKind { Sent, Local, Derived }
-    private enum CollectionKind { Array, Memory, Immutable, List }
+
+    // Keys a shape member's declaration by its shape type, compared as symbols, and its member's name.
+    private sealed class ShapeMemberComparer : IEqualityComparer<(ITypeSymbol Type, string Member)> {
+        public static ShapeMemberComparer Instance { get; } = new();
+
+        public bool Equals((ITypeSymbol Type, string Member) x, (ITypeSymbol Type, string Member) y) =>
+            SymbolEqualityComparer.Default.Equals(x.Type, y.Type) && string.Equals(x.Member, y.Member, StringComparison.Ordinal);
+        public int GetHashCode((ITypeSymbol Type, string Member) obj) =>
+            unchecked((SymbolEqualityComparer.Default.GetHashCode(obj.Type) * 31) + StringComparer.Ordinal.GetHashCode(obj.Member));
+    }
+    private enum CollectionKind { Array, Memory, Immutable, List, MutableList }
     // The values of Puck.Networking.WireDeltaForm.
     private enum DeltaForm { Implied, Replace, Difference, Nested, Elements }
 
@@ -197,6 +213,14 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public bool Lossy { get; set; }
         public int Cap { get; set; }
         public int Count { get; set; }
+        // The caps of the strings and of the collections the member holds inside its elements and tuples.
+        public int StringCap { get; set; }
+        public int ElementCap { get; set; }
+        // Whether the member's strings are sent as UTF-16 code units rather than UTF-8.
+        public bool Utf16 { get; set; }
+        // Whether the member stands for an element of a collection the declared member holds, so the declared member's
+        // own leaf and check do not apply to it.
+        public bool Element { get; set; }
         public string Field { get; set; } = string.Empty;
         // The member's name in an access expression: a tuple element's field name, else its own.
         public string Access { get; set; } = string.Empty;
@@ -206,6 +230,8 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public List<Member> Members { get; } = members;
         public bool Positional { get; } = positional;
         public bool Tuple { get; } = tuple;
+        // A [WireShape]'s check, as "Host.Method", called on every value read; or null.
+        public string? Check { get; set; }
         public IEnumerable<Member> Sent => Members.Where(static member => member.Kind == MemberKind.Sent);
     }
 
@@ -243,9 +269,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public string Valid { get; } = valid;
         public override int MinBytes => Underlying.Bytes;
     }
-    private sealed class StringForm(int cap) : Form {
+    private sealed class StringForm(int cap, bool utf16) : Form {
         public int Cap { get; } = cap;
-        public override int MinBytes => 2;
+        public bool Utf16 { get; } = utf16;
+        public override int MinBytes => Utf16 ? 4 : 2;
         public override int FixedBytes => -1;
     }
     private sealed class Optional(Form inner, string type) : Form {
@@ -273,6 +300,17 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public int Exact { get; } = exact;
         public override int MinBytes => (Exact < 0) ? 4 : ElementBytes(Element, Exact, min: true);
         public override int FixedBytes => ((Exact >= 0) && (Element.FixedBytes >= 0)) ? ElementBytes(Element, Exact, min: false) : -1;
+    }
+    // A dictionary, written as its count and then its pairs in ascending key order, so equal maps write equal bytes.
+    private sealed class Map(Form key, Form value, string keyType, string valueType, int cap) : Form {
+        public Form Key { get; } = key;
+        public Form Value { get; } = value;
+        public string KeyType { get; } = keyType;
+        public string ValueType { get; } = valueType;
+        public int Cap { get; } = cap;
+        public string Comparer => (KeyType == "string") ? "global::System.StringComparer.Ordinal" : $"global::System.Collections.Generic.Comparer<{KeyType}>.Default";
+        public override int MinBytes => 4;
+        public override int FixedBytes => -1;
     }
     private sealed class InlineArray(Form element, string type, string elementType, int count) : Form {
         public Form Element { get; } = element;
@@ -337,7 +375,8 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         private readonly Dictionary<ITypeSymbol, Form?> m_nested = nested ?? new(SymbolEqualityComparer.Default);
         private int m_next;
         private Dictionary<ITypeSymbol, AttributeData>? m_leaves;
-        private Dictionary<ITypeSymbol, int>? m_shapes;
+        private Dictionary<ITypeSymbol, AttributeData>? m_shapes;
+        private Dictionary<(ITypeSymbol Type, string Member), AttributeData>? m_shapeMembers;
 
         public List<Problem> Problems { get; } = [];
 
@@ -356,21 +395,28 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             if (m_leaves is null) {
                 m_leaves = new(SymbolEqualityComparer.Default);
                 m_shapes = new(SymbolEqualityComparer.Default);
+                m_shapeMembers = new(ShapeMemberComparer.Instance);
                 foreach (var attribute in compilation.Assembly.GetAttributes()) {
                     var name = attribute.AttributeClass?.ToDisplayString();
 
                     if ((name == Namespace + ".WireLeafAttribute") && IsAssemblyLeaf(attribute) && (Argument<ITypeSymbol>(attribute, 0) is { } leaf)) {
                         m_leaves[leaf] = attribute;
                     } else if ((name == Namespace + ".WireShapeAttribute") && (Argument<ITypeSymbol>(attribute, 0) is { } shape)) {
-                        m_shapes[shape] = Named(attribute, "Cap") is int cap ? cap : 0;
+                        m_shapes[shape] = attribute;
+                    } else if ((name == Namespace + ".WireShapeMemberAttribute") && (Argument<ITypeSymbol>(attribute, 0) is { } owner) && (Argument<string>(attribute, 1) is { } member)) {
+                        m_shapeMembers[(owner, member)] = attribute;
                     }
                 }
             }
             return m_leaves;
         }
-        private bool IsShape(ITypeSymbol type, out int cap) {
+        private bool IsShape(ITypeSymbol type, out AttributeData? shape) {
             AssemblyLeaves();
-            return m_shapes!.TryGetValue(type.OriginalDefinition, out cap);
+            return m_shapes!.TryGetValue(type.OriginalDefinition, out shape);
+        }
+        private AttributeData? ShapeMember(ITypeSymbol type, string member) {
+            AssemblyLeaves();
+            return m_shapeMembers!.TryGetValue((type.OriginalDefinition, member), out var declared) ? declared : null;
         }
 
         private static object? Named(AttributeData attribute, string name) =>
@@ -396,19 +442,22 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
         // ---- shapes ----
 
-        private Shape? ResolveShape(INamedTypeSymbol type) {
+        // A tuple's elements take the caps the member holding it declares for what it holds (inherited).
+        private Shape? ResolveShape(INamedTypeSymbol type, Member? holder = null) {
             if (type.IsTupleType) {
                 var elements = type.TupleElements.Select(element => new Member(element.Name, element.Type, element, null)).ToList();
                 var tuple = new Shape(type, elements, positional: false, tuple: true);
 
                 foreach (var member in elements) {
-                    Classify(member, type, implied: true, impliedCap: 0);
+                    Classify(member, type, implied: true, inherited: holder);
                     member.Access = ((IFieldSymbol)member.Symbol).Name;
                 }
                 return tuple;
             }
 
-            var isShape = IsShape(type, out var shapeCap);
+            var isShape = IsShape(type, out var shapeAttribute);
+            var shapeCap = (shapeAttribute is not null) && (Named(shapeAttribute, "Cap") is int declaredCap) ? declaredCap : 0;
+            var shapeHolder = isShape ? new Member(type.Name, type, type, null) { StringCap = shapeCap, ElementCap = shapeCap } : null;
             var constructor = (type.IsRecord || isShape) ? PrimaryConstructor(type) : null;
             var members = new List<Member>();
 
@@ -448,12 +497,22 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
             var shape = new Shape(type, members, positional: constructor is not null, tuple: false);
 
+            if ((shapeAttribute is not null) && (Named(shapeAttribute, "Check") is string check)) {
+                if ((Named(shapeAttribute, "CheckHost") is INamedTypeSymbol host) &&
+                    host.GetMembers(check).OfType<IMethodSymbol>().Any(static method => method.IsStatic && (method.Parameters.Length == 2) && (method.Parameters[0].RefKind == RefKind.Ref))) {
+                    shape.Check = Name(host) + "." + check;
+                } else {
+                    Report(BadDeclaration, type, type.Name, type.Name, $"no static method '{check}(ref WireReader, in {type.Name})' of the shape's CheckHost checks it");
+                }
+            }
+
             foreach (var member in members) {
-                Classify(member, type, implied: isShape, impliedCap: shapeCap);
+                Classify(member, type, implied: isShape, inherited: shapeHolder);
                 member.Access = member.Name;
             }
             return shape;
         }
+        private static bool IsString(ITypeSymbol type) => type.SpecialType == SpecialType.System_String;
         private static IMethodSymbol? PrimaryConstructor(INamedTypeSymbol type) => type.InstanceConstructors
             .Where(constructor => (constructor.Parameters.Length > 0) &&
                 !((constructor.Parameters.Length == 1) && SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type)) &&
@@ -462,8 +521,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             .FirstOrDefault();
 
         // Classifies a member from its one classification. A tuple element or a [WireShape] member, which cannot carry an
-        // attribute, is sent by the classification of the member that holds it (implied).
-        private void Classify(Member member, INamedTypeSymbol owner, bool implied, int impliedCap) {
+        // attribute, is sent by the classification of the member that holds it (implied), taking the caps that member
+        // declares for what it holds, or for a shape's member what a [WireShapeMember] declares for it.
+        private void Classify(Member member, INamedTypeSymbol owner, bool implied, Member? inherited) {
             member.Field = owner.Name + "." + member.Name;
 
             var sent = Attribute(member, "WireSentAttribute");
@@ -496,8 +556,16 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 member.Count = Named(sent, "Count") is int count ? count : 0;
                 member.SharesMask = Named(sent, "SharesMask") is true;
                 member.Lossy = (Named(sent, "Presentation") is byte presentation) && (presentation != 0);
+                Holds(member, sent);
             } else if (implied) {
-                member.Cap = impliedCap;
+                member.StringCap = inherited?.StringCap ?? 0;
+                member.ElementCap = inherited?.ElementCap ?? 0;
+                member.Utf16 = inherited?.Utf16 ?? false;
+                member.Cap = IsString(member.Type) ? member.StringCap : member.ElementCap;
+                if (ShapeMember(owner, member.Name) is { } shapeMember) {
+                    if (Named(shapeMember, "Cap") is int shapeMemberCap) { member.Cap = shapeMemberCap; }
+                    Holds(member, shapeMember);
+                }
             }
             member.Form = Resolve(member.Type, member, owner) ?? Form.None;
             member.Delta = ResolveDelta(member, owner, (sent is null) ? DeltaForm.Implied : (Named(sent, "Delta") is byte declared ? (DeltaForm)declared : DeltaForm.Implied));
@@ -506,6 +574,22 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 member.Lossy = false;
             }
         }
+        // The caps and text form a declaration ([WireSent] or [WireShapeMember]) states for what the member holds.
+        private static void Holds(Member member, AttributeData declaration) {
+            if (Named(declaration, "StringCap") is int stringCap) { member.StringCap = stringCap; }
+            if (Named(declaration, "ElementCap") is int elementCap) { member.ElementCap = elementCap; }
+            if (Named(declaration, "Text") is byte text) { member.Utf16 = (text == 1); }
+        }
+        // The member that stands for one element of a collection the member holds: a string element takes the member's
+        // string cap and any other element its element cap, and the element holds what the member holds.
+        private static Member ElementOf(Member member, ITypeSymbol element) => new(member.Name, element, member.Symbol, member.Parameter) {
+            Cap = IsString(element) ? member.StringCap : member.ElementCap,
+            StringCap = member.StringCap,
+            ElementCap = member.ElementCap,
+            Utf16 = member.Utf16,
+            Element = true,
+            Field = member.Field,
+        };
         private DeltaForm ResolveDelta(Member member, INamedTypeSymbol owner, DeltaForm declared) {
             var form = Unchecked(member.Form);
             var elements = (form is Collection { Exact: < 0, Element: Nested { Deltas: true } });
@@ -556,7 +640,8 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         private Form? ResolveUnchecked(ITypeSymbol type, Member? member, INamedTypeSymbol owner) {
             var memberLeaf = (member is null) ? null : Attribute(member, "WireLeafAttribute");
 
-            if (memberLeaf is not null) {
+            // A member's leaf names the form of its value, or with Elements the form of each element it holds.
+            if ((memberLeaf is not null) && ((Named(memberLeaf, "Elements") is true) == member!.Element)) {
                 return MakeLeaf(memberLeaf, type, member, owner, codecIndex: 0);
             }
 
@@ -584,6 +669,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             switch (type.SpecialType) {
                 case SpecialType.System_Boolean: return Bool.Instance;
                 case SpecialType.System_Byte: return new Scalar("byte", "WriteByte", "ReadByte", 1);
+                case SpecialType.System_SByte: return new Scalar("sbyte", "WriteSByte", "ReadSByte", 1);
                 case SpecialType.System_UInt16: return new Scalar("ushort", "WriteUInt16", "ReadUInt16", 2);
                 case SpecialType.System_Int32: return new Scalar("int", "WriteInt32", "ReadInt32", 4);
                 case SpecialType.System_UInt32: return new Scalar("uint", "WriteUInt32", "ReadUInt32", 4);
@@ -593,7 +679,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 case SpecialType.System_Double: return new Scalar("double", "WriteDouble", "ReadDouble", 8);
                 case SpecialType.System_String:
                     if (member is { Cap: > 0 }) {
-                        return new StringForm(member.Cap);
+                        return new StringForm(member.Cap, member.Utf16);
                     }
                     Report(NoCap, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name);
                     return null;
@@ -626,7 +712,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 return new Nested(Name(type), min, fixedBytes, IsDeltaRecord(type));
             }
             if ((type is INamedTypeSymbol named) && (named.IsTupleType || IsShape(named, out _))) {
-                var shape = ResolveShape(named);
+                var shape = ResolveShape(named, member);
 
                 if (shape is null) { return null; }
                 foreach (var nestedMember in shape.Members.Where(static nestedMember => (nestedMember.Kind == MemberKind.Sent) && (nestedMember.Form == Form.None))) {
@@ -649,16 +735,26 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 }
                 return new InlineArray(elementForm, Name(type), Name(element), length);
             }
+            if ((type is INamedTypeSymbol { TypeArguments.Length: 2 } map) && (map.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.Dictionary<TKey, TValue>" or "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>")) {
+                if (member is not { Cap: > 0 }) {
+                    Report(NoCap, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name);
+                    return null;
+                }
+
+                var keyForm = ResolveUnchecked(map.TypeArguments[0], ElementOf(member, map.TypeArguments[0]), owner);
+                var valueForm = ResolveUnchecked(map.TypeArguments[1], ElementOf(member, map.TypeArguments[1]), owner);
+
+                return ((keyForm is null) || (valueForm is null)) ? null : new Map(keyForm, valueForm, Name(map.TypeArguments[0]), Name(map.TypeArguments[1]), member.Cap);
+            }
             if (CollectionOf(type) is { } collection) {
                 if (member is not { Cap: > 0 } and not { Count: > 0 }) {
                     Report(NoCap, member?.Symbol ?? owner, member?.Name ?? owner.Name, owner.Name);
                     return null;
                 }
 
-                var elementForm = ResolveUnchecked(collection.Element, null, owner);
+                var elementForm = ResolveUnchecked(collection.Element, ElementOf(member, collection.Element), owner);
 
                 if (elementForm is null) {
-                    Report(NoForm, member.Symbol, member.Name, owner.Name, collection.Element.ToDisplayString());
                     return null;
                 }
                 return new Collection(collection.Kind, elementForm, Name(collection.Element), member.Cap, (member.Count > 0) ? member.Count : -1);
@@ -675,6 +771,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 "System.ReadOnlyMemory<T>" => (CollectionKind.Memory, named.TypeArguments[0]),
                 "System.Collections.Immutable.ImmutableArray<T>" => (CollectionKind.Immutable, named.TypeArguments[0]),
                 "System.Collections.Generic.IReadOnlyList<T>" => (CollectionKind.List, named.TypeArguments[0]),
+                "System.Collections.Generic.List<T>" => (CollectionKind.MutableList, named.TypeArguments[0]),
                 _ => null,
             };
         }
@@ -1091,6 +1188,23 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Close();
                     break;
                 }
+                case Map map: {
+                    var source = Local("map");
+                    var key = Local("key");
+
+                    code.Open(string.Empty);
+                    code.Line($"var {source} = (global::System.Collections.Generic.IReadOnlyDictionary<{map.KeyType}, {map.ValueType}>?){value};");
+                    code.Line("text.Append('{');");
+                    code.Open($"foreach (var {key} in {Support}.SortedKeys({source}, {map.Comparer}))");
+                    code.Line("text.Append(' ');");
+                    Text(map.Key, key, code);
+                    code.Line("text.Append(\": \");");
+                    Text(map.Value, $"{source}![{key}]", code);
+                    code.Close();
+                    code.Line("text.Append(\" }\");");
+                    code.Close();
+                    break;
+                }
                 case Checked @checked:
                     Text(@checked.Inner, value, code);
                     break;
@@ -1228,6 +1342,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Line($"writer.{enumForm.Underlying.Write}({raw});");
                     break;
                 }
+                case StringForm { Utf16: true } stringForm:
+                    code.Line($"{Support}.Require(\"{field}\", (({value})?.Length ?? 0) <= {stringForm.Cap / 2}, \"holds more UTF-16 code units than its cap\");");
+                    code.Line($"writer.WriteUtf16String({value});");
+                    break;
                 case StringForm stringForm:
                     code.Line($"{Support}.RequireString(\"{field}\", {value}, {stringForm.Cap});");
                     code.Line($"writer.WriteString({value});");
@@ -1299,6 +1417,23 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Close();
                     break;
                 }
+                case Map map: {
+                    var source = Local("map");
+                    var keys = Local("keys");
+                    var key = Local("key");
+
+                    code.Open(string.Empty);
+                    code.Line($"var {source} = (global::System.Collections.Generic.IReadOnlyDictionary<{map.KeyType}, {map.ValueType}>?){value};");
+                    code.Line($"{Support}.RequireCount(\"{field}\", {source}?.Count ?? 0, {map.Cap});");
+                    code.Line($"var {keys} = {Support}.SortedKeys({source}, {map.Comparer});");
+                    code.Line($"writer.WriteArrayCount({keys}.Length);");
+                    code.Open($"foreach (var {key} in {keys})");
+                    Write(map.Key, key, field, code);
+                    Write(map.Value, $"{source}![{key}]", field, code);
+                    code.Close();
+                    code.Close();
+                    break;
+                }
                 case Leaf leaf:
                     code.Line($"{leaf.Write}(writer, {value});");
                     break;
@@ -1310,6 +1445,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         }
         private static string Span(Collection collection, string value) => collection.Kind switch {
             CollectionKind.Memory => $"{value}.Span",
+            CollectionKind.MutableList => $"global::System.Runtime.InteropServices.CollectionsMarshal.AsSpan({value})",
             CollectionKind.Immutable => $"({value}.IsDefault ? default(global::System.ReadOnlySpan<{collection.ElementType}>) : {value}.AsSpan())",
             _ => $"new global::System.ReadOnlySpan<{collection.ElementType}>({value})",
         };
@@ -1344,6 +1480,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             }
             if ((element is Scalar { Type: "byte" }) && (exact < 0)) {
                 code.Line($"writer.WriteBytes({span});");
+                return;
+            }
+            if ((element is Scalar { Type: "sbyte" }) && (exact < 0)) {
+                code.Line($"writer.WriteBytes(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes({span}));");
                 return;
             }
             code.Open($"for (var {index} = 0; {index} < {total}; {index}++)");
@@ -1405,7 +1545,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     break;
                 }
                 case StringForm stringForm:
-                    code.Line($"var {local} = reader.ReadString(\"{field}\", {stringForm.Cap});");
+                    code.Line($"var {local} = reader.{(stringForm.Utf16 ? "ReadUtf16String" : "ReadString")}(\"{field}\", {stringForm.Cap});");
                     break;
                 case Optional optional:
                     code.Line($"{optional.Type} {local} = default;");
@@ -1420,6 +1560,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     var locals = ReadMembers(inline.Shape.Sent.ToList(), code);
 
                     code.Line($"var {local} = {Construct(inline.Shape, Name(inline.Shape.Type), locals)};");
+                    if (inline.Shape.Check is { } shapeCheck) {
+                        code.Line($"if (!reader.Failed) {{ {shapeCheck}(ref reader, in {local}); }}");
+                    }
                     break;
                 }
                 case Collection collection: {
@@ -1431,7 +1574,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                             ? $"var {count} = reader.ReadFittingBitCount(\"{field}\", {collection.Cap});"
                             : $"var {count} = reader.ReadFittingCount(\"{field}\", {collection.Cap}, {collection.Element.MinBytes});");
                     }
-                    code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{collection.ElementType}>() : new {collection.ElementType}[{count}];");
+                    code.Line($"var {items} = ({count} == 0) ? global::System.Array.Empty<{collection.ElementType}>() : {NewArray(collection.ElementType, count)};");
                     ReadElements(collection.Element, items, field, code);
                     code.Line($"var {local} = {Wrap(collection, items)};");
                     break;
@@ -1443,6 +1586,23 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Open(string.Empty);
                     code.Line($"global::System.Span<{inlineArray.ElementType}> {span} = {local};");
                     ReadElements(inlineArray.Element, span, field, code);
+                    code.Close();
+                    break;
+                }
+                case Map map: {
+                    var count = Local("count");
+                    var index = Local("index");
+
+                    code.Line($"var {count} = reader.ReadFittingCount(\"{field}\", {map.Cap}, {map.Key.MinBytes + map.Value.MinBytes});");
+                    code.Line($"var {local} = new global::System.Collections.Generic.Dictionary<{map.KeyType}, {map.ValueType}>({count});");
+                    code.Line($"{map.KeyType} {local}last = default!;");
+                    code.Open($"for (var {index} = 0; ({index} < {count}) && !reader.Failed; {index}++)");
+                    var key = Read(map.Key, field, code);
+                    var item = Read(map.Value, field, code);
+
+                    // One encoding per value: keys strictly ascend.
+                    code.Line($"if (!reader.Failed && ((({index} > 0) && ({map.Comparer}.Compare({local}last, {key}) >= 0)) || !{local}.TryAdd({key}, {item}))) {{ reader.Fail({Refusal}.PayloadMalformed, \"{field} keys are not strictly ascending\"); }}");
+                    code.Line($"{local}last = {key};");
                     code.Close();
                     break;
                 }
@@ -1461,6 +1621,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         private static string Wrap(Collection collection, string items) => collection.Kind switch {
             CollectionKind.Immutable => $"global::System.Collections.Immutable.ImmutableArray.Create({items})",
             CollectionKind.Memory => $"new global::System.ReadOnlyMemory<{collection.ElementType}>({items})",
+            CollectionKind.MutableList => $"new global::System.Collections.Generic.List<{collection.ElementType}>({items})",
             _ => items,
         };
         private void ReadElements(Form element, string span, string field, Code code) {
@@ -1477,6 +1638,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             }
             if (element is Scalar { Type: "byte" }) {
                 code.Line($"reader.ReadFixedBytes({span}.Length).CopyTo({span});");
+                return;
+            }
+            if (element is Scalar { Type: "sbyte" }) {
+                code.Line($"reader.ReadFixedBytes({span}.Length).CopyTo(global::System.Runtime.InteropServices.MemoryMarshal.AsBytes((global::System.Span<sbyte>){span}));");
                 return;
             }
             code.Open($"for (var {index} = 0; ({index} < {span}.Length) && !reader.Failed; {index}++)");
@@ -1508,8 +1673,8 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 return;
             }
             switch (form) {
-                case StringForm:
-                    code.Line($"w_size += {Support}.StringSize({value});");
+                case StringForm stringForm:
+                    code.Line($"w_size += {Support}.{(stringForm.Utf16 ? "Utf16StringSize" : "StringSize")}({value});");
                     break;
                 case Optional optional: {
                     var present = Local("present");
@@ -1576,6 +1741,22 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Close();
                     break;
                 }
+                case Map map: {
+                    var source = Local("map");
+                    var pair = Local("pair");
+
+                    code.Open(string.Empty);
+                    code.Line("w_size += 4;");
+                    code.Line($"var {source} = (global::System.Collections.Generic.IReadOnlyDictionary<{map.KeyType}, {map.ValueType}>?){value};");
+                    code.Open($"if ({source} is not null)");
+                    code.Open($"foreach (var {pair} in {source})");
+                    Size(map.Key, $"{pair}.Key", code);
+                    Size(map.Value, $"{pair}.Value", code);
+                    code.Close();
+                    code.Close();
+                    code.Close();
+                    break;
+                }
                 case Leaf leaf:
                     code.Line($"w_size += {leaf.Size}({value});");
                     break;
@@ -1605,14 +1786,50 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
         // ---- equality ----
 
-        private static string Same(Form form, string left, string right) => form switch {
+        private string Same(Form form, string left, string right) => form switch {
             Nested nested => $"{nested.Type}.WireEquals({left}, {right})",
             Inline inline => "(" + string.Join(" && ", inline.Shape.Sent.Select(member => Same(member.Form, left + "." + member.Access, right + "." + member.Access)).DefaultIfEmpty("true")) + ")",
-            Collection { Kind: CollectionKind.List } list => $"{Support}.Same<{list.ElementType}>({left}, {right})",
-            Collection collection => $"{Support}.Same<{collection.ElementType}>({Span(collection, left)}, {Span(collection, right)})",
+            Collection { Kind: CollectionKind.List } list => $"{Support}.Same<{list.ElementType}>({left}, {right}{ElementComparison(list.Element)})",
+            Collection collection => $"{Support}.Same<{collection.ElementType}>({Span(collection, left)}, {Span(collection, right)}{ElementComparison(collection.Element)})",
+            Optional optional when Deep(optional.Inner) => OptionalSame(optional, left, right),
+            Map map => $"{Support}.Same<{map.KeyType}, {map.ValueType}>({left}, {right}{ElementComparison(map.Value)})",
             Checked @checked => Same(@checked.Inner, left, right),
             _ => $"global::System.Collections.Generic.EqualityComparer<{TypeOf(form)}>.Default.Equals({left}, {right})",
         };
+        // An array of `count` elements of a type that may itself be an array: C# puts the length in the first rank
+        // (`new long[count][]`), before the element type's own ranks.
+        private static string NewArray(string elementType, string count) {
+            var rank = -1;
+
+            for (int index = 0, depth = 0; (index < elementType.Length) && (rank < 0); index++) {
+                switch (elementType[index]) {
+                    case '(' or '<': depth++; break;
+                    case ')' or '>': depth--; break;
+                    case '[' when depth == 0: rank = index; break;
+                }
+            }
+            return (rank < 0) ? $"new {elementType}[{count}]" : $"new {elementType.Substring(0, rank)}[{count}]{elementType.Substring(rank)}";
+        }
+        // Whether a value's own equality would not compare what it holds, so a comparison must descend into it.
+        private static bool Deep(Form form) => Unchecked(form) switch {
+            Collection or Nested or Inline or Map => true,
+            Optional optional => Deep(optional.Inner),
+            _ => false,
+        };
+        private string ElementComparison(Form element) {
+            if (!Deep(element)) { return string.Empty; }
+
+            var a = Local("a");
+            var b = Local("b");
+
+            return $", static ({a}, {b}) => {Same(element, a, b)}";
+        }
+        private string OptionalSame(Optional optional, string left, string right) {
+            var l = Local("l");
+            var r = Local("r");
+
+            return $"((({left}) is {{ }} {l}) ? ((({right}) is {{ }} {r}) && {Same(optional.Inner, l, r)}) : (({right}) is null))";
+        }
         private static string TypeOf(Form form) => form switch {
             Bool => "bool",
             Scalar scalar => scalar.Type,

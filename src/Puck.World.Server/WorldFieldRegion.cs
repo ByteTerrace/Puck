@@ -1,9 +1,28 @@
+using Puck.Networking;
 using Puck.Physics.Fields;
 namespace Puck.World.Server;
 /// <summary>One named physical region and its independent authoritative lattice.</summary>
 public sealed record WorldFieldRegion(string Name, FieldLattice Lattice, WorldLatticeScalar? TravelResistance);
 /// <summary>A physical region image with explicit region and field identities.</summary>
-public sealed record WorldFieldRegionCheckpoint(string Region, IReadOnlyList<string> FieldNames, FieldLattice.Checkpoint Cells);
+/// <param name="Region">The region's authored name.</param>
+/// <param name="FieldNames">The region's field identities, one per lattice in <paramref name="Cells"/>.</param>
+/// <param name="Cells">The raw cells of each field, in <paramref name="FieldNames"/> order.</param>
+[WireRecord(Check = nameof(CheckRegion))]
+public sealed partial record WorldFieldRegionCheckpoint(
+    [WireSent(Cap = WireLimits.MaxStringBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Region,
+    [WireSent(Cap = WorldFieldCapacity.MaxFields, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string> FieldNames,
+    [WireSent] FieldLattice.Checkpoint Cells
+) {
+    // A region names at least one field, every field has a name, and each name pairs with one lattice.
+    private static void CheckRegion(ref WireReader reader, in WorldFieldRegionCheckpoint region) {
+        if ((region.FieldNames.Count == 0) || (region.FieldNames.Count != region.Cells.Raw.Count)) {
+            reader.Fail(detail: $"physical region '{region.Region}' pairs {region.FieldNames.Count} field names with {region.Cells.Raw.Count} lattices", refusal: WireRefusal.PayloadMalformed);
+        }
+        foreach (var name in region.FieldNames) {
+            if (string.IsNullOrEmpty(value: name)) { reader.Fail(detail: $"physical region '{region.Region}' has an unnamed field", refusal: WireRefusal.PayloadMalformed); }
+        }
+    }
+}
 public sealed partial class WorldPopulation {
     // Each region's BodyReadRevision as the sleepers last observed it (RecordSleepFieldObservation), so a change names
     // the regions it came from. Derived: a restore records the restored regions' stamps beside the sleepers' terms.

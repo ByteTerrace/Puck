@@ -567,6 +567,34 @@ public ref struct WireReader {
 
         return Encoding.UTF8.GetString(bytes: slice);
     }
+    /// <summary>Reads one string <see cref="WireWriter.WriteUtf16String"/> wrote: its UTF-16 code units exactly,
+    /// isolated surrogates included.</summary>
+    /// <param name="field">The field name used in the refusal narration.</param>
+    /// <param name="maxBytes">The hard cap on the encoded byte count.</param>
+    /// <returns>The string, or empty once a refusal has latched.</returns>
+    public string ReadUtf16String(string field, int maxBytes) {
+        var length = ReadInt32();
+
+        if (!Failed && ((length < 0) || (length > maxBytes) || ((length & 1) != 0))) {
+            Fail(detail: $"{field} declares {length} bytes, not a whole number of UTF-16 code units within its {maxBytes}-byte cap", refusal: WireRefusal.PayloadMalformed);
+        }
+        if (Failed || (length == 0)) { return string.Empty; }
+
+        var slice = Take(count: length);
+
+        if (slice.IsEmpty) { return string.Empty; }
+        if (BitConverter.IsLittleEndian) { return new string(value: MemoryMarshal.Cast<byte, char>(span: slice)); }
+
+        var characters = new char[(length / sizeof(char))];
+
+        for (var index = 0; (index < characters.Length); index++) {
+            characters[index] = ((char)BinaryPrimitives.ReadUInt16LittleEndian(source: slice[(index * sizeof(char))..]));
+        }
+        return new string(value: characters);
+    }
+    /// <summary>Reads one signed byte.</summary>
+    /// <returns>The value, or zero once a refusal has latched.</returns>
+    public sbyte ReadSByte() => unchecked((sbyte)ReadByte());
     /// <summary>Reads one little-endian unsigned 16-bit integer.</summary>
     /// <returns>The value, or zero once a refusal has latched.</returns>
     public ushort ReadUInt16() {
@@ -844,6 +872,20 @@ public sealed class WireWriter : LittleEndianWriter {
             bytes: Reserve(count: byteCount),
             chars: text
         );
+    }
+    /// <summary>Writes one string as its UTF-16 code units, little-endian, behind a 32-bit byte-length prefix: the form
+    /// for text that may hold an isolated surrogate, which UTF-8 cannot carry, so the value reads back exactly.</summary>
+    /// <param name="value">The value; <see langword="null"/> writes an empty string.</param>
+    public void WriteUtf16String(string? value) {
+        var text = (value ?? string.Empty).AsSpan();
+        var byteCount = checked(text.Length * sizeof(char));
+
+        WriteInt32(value: byteCount);
+        var bytes = Reserve(count: byteCount);
+
+        for (var index = 0; (index < text.Length); index++) {
+            BinaryPrimitives.WriteUInt16LittleEndian(destination: bytes[(index * sizeof(char))..], value: text[index]);
+        }
     }
     /// <summary>Writes one unsigned 128-bit integer as two little-endian 64-bit halves, low half first. Both halves
     /// are written explicitly: a single 64-bit lane would drop every bit above 63.</summary>
