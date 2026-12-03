@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -17,15 +18,25 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private readonly IGpuStorageBuffer m_directions;
     private readonly IGpuStorageBuffer m_zero;
     // The scatters that place each probe's rows at its own slot in one dispatch apiece, one recording each a slot: a
-    // trace's hits into the hit cache, and a batch commit's records into the feedback volume and its results into the
-    // hit cache (ScatterHits, ScatterRecords, ScatterResults). A job's host recording is then a fixed count of commands
-    // whatever its probes number.
+    // trace's hits into the hit cache, and a batch commit's records into the feedback volume, its traced-light lists into
+    // the volume's list plane and its results into the hit cache (ScatterHits, ScatterRecords, ScatterLists,
+    // ScatterResults). A job's host recording is then a fixed count of commands whatever its probes number.
     private readonly GpuBufferStridedCopy m_scatter;
     private int[] m_scatterRows = [];
     private const int ScatterHits = 0;
     private const int ScatterRecords = 1;
     private const int ScatterResults = 2;
-    internal const int ScatterRecordings = 3;
+    private const int ScatterLists = 3;
+    internal const int ScatterRecordings = 4;
+    // The occluded-light masks the commits key and write (SdfMeshProbeLightMasks, RecordLights); the tables the latest
+    // recorded keying keyed them under, null to key again at the next commit; and the mask buffer the World sets bind
+    // (SdfWorldTables.BindMeshIrradianceLights), which trails the keyed one from the moment a growth replaces it until the
+    // job that keyed the replacement completes, every commit meanwhile writing both. The recording thread's alone.
+    private readonly GpuFittedBuffer m_lights;
+    private SdfMeshProbeLightTables? m_lightsKeyed;
+    private IGpuBuffer? m_lightsBound;
+    // A commit's mask-kernel slots as RecordLights stages them, kept across commits.
+    private uint[] m_lightRows = [];
     private readonly nint m_pool;
     private readonly Slot[] m_slots = new Slot[SdfGpuWork.SlotCount];
     private readonly Lock m_gate = new();
@@ -121,6 +132,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         m_batchOutput = new(m_gpu.BufferFactory, Name("batch-output"));
         m_cameraSampleCache = new(m_gpu.BufferFactory, Name("camera-sample-cache"));
         m_hitCache = new(m_gpu.BufferFactory, Name("hit-cache"), sizing: GpuBufferSizing.Exact);
+        m_lights = new(m_gpu.BufferFactory, Name("light-masks"));
         m_tables = tables;
         using var scope = new GpuCreationScope();
         var pipeline = tables.Pipeline(SdfKernel.ProbeTrace);
@@ -194,9 +206,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // Begins the batch's call into `rows` (Begin), which Answer waits out: each probe's SdfMeshProbeRelight.ResultWords
     // words, the probes in order. The arrays the memories view stay the caller's, unchanged, until Answer returns or throws;
     // the coordinator may begin later calls, a later batch's relight among them, before it.
+    // The batch's commit converts its probes' traced-light lists into occluded-light masks under `lightTables`
+    // (RecordLights).
     internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
         int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int geometry, int window,
-        OwnedBuffer<uint> rows, Answers answer) {
+        OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables) {
         var batch = new RelightBatch(Probes: origins.Length);
 
         return Begin(count: origins.Length, parts: answer.Parts, rows: rows, rowWords: SdfMeshProbeRelight.ResultWords, next: start => {
@@ -213,6 +227,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 Input = input.Slice(start: (start * SdfMeshProbeRelight.InputWords), length: ((end - start) * SdfMeshProbeRelight.InputWords)),
                 Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken,
                 Batch = batch, Commits = last, Destinations = (last ? destinations : default), CacheInput = (last ? input : default), Geometry = geometry, Window = window,
+                LightTables = (last ? lightTables : null),
             };
         });
     }
@@ -277,7 +292,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Geometry = geometry, Window = window, Result = result });
     // One receiver can inspect eight corners at each of the three levels. No caller can ask this door for a volume.
     internal const int ReadRecordLimit = 8 * SdfMeshIrradianceProbe.Levels;
-    internal const int ReadRecordWords = SdfMeshProbeRelight.OutputWords + SdfMeshIrradianceProbe.ProbeWords;
+    // A read record's words: the cached relight output, the published record, then the slot's published traced-light list
+    // (ReadListWord), copied from the volume's list plane.
+    internal const int ReadRecordWords = ReadListWord + SdfMeshIrradianceProbe.LightWords;
+    internal const int ReadListWord = SdfMeshProbeRelight.OutputWords + SdfMeshIrradianceProbe.ProbeWords;
     internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int geometry, int window, uint[]? result = null) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(slots.Length, ReadRecordLimit);
         if (slots.Length != cacheSlots.Length) { throw new ArgumentException("Each record names its cached lighting slot."); }
@@ -599,7 +617,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 // relight job hands it its own updates (Record).
                 GpuRegion replacement;
                 try {
-                    replacement = tables.CreateProbeRegion("probe-feedback", pending.VolumeWords * 4, SdfGpuWork.SlotCount, hostCopyBytes: 0);
+                    replacement = tables.CreateProbeRegion("probe-feedback", checked((int)FeedbackBytes(volumeWords: pending.VolumeWords)), SdfGpuWork.SlotCount, hostCopyBytes: 0);
                 } catch (GpuMemoryRefusedException) {
                     m_feedbackRefusedAt = m_volume.Time.GetTimestamp();
                     return Refused(reason: "feedback-refused");
@@ -663,6 +681,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     internal static ulong CameraSampleCacheBytes(int origins) => (ulong)origins * (1 + SdfMeshProbeDepth.HitWords) * 4;
     private static ulong CameraSampleCacheBytes(Job query) => CameraSampleCacheBytes(origins: query.Origins.Length);
     internal static ulong BatchOutputBytes(int probes) => (ulong)probes * SdfMeshProbeRelight.ResultWords * sizeof(uint);
+    // The feedback table's bytes for a volume of `volumeWords` record words: every slot's record, then its traced-light
+    // list in the list plane (SdfMeshIrradianceProbe.TableWords).
+    internal static ulong FeedbackBytes(int volumeWords) => ((ulong)SdfMeshIrradianceProbe.TableWords(slots: (volumeWords / SdfMeshIrradianceProbe.ProbeWords)) * sizeof(uint));
 
     public void Record(object job, in SdfGpuWorkRecording recording) {
         if (job is StructureJob structures) { RecordStructures(job: structures, recording: in recording); return; }
@@ -696,6 +717,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var input = compute ? recording.HostBuffer(part: "input", bytes: (ulong)MemoryMarshal.AsBytes(query.Input.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
         var lighting = compute ? recording.HostBuffer(part: "lighting", bytes: (ulong)MemoryMarshal.AsBytes(query.Lighting.AsSpan()).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
         var work = compute ? recording.DeviceBuffer(part: "work", bytes: (ulong)(query.Origins.Length + 3) * 4, usage: GpuBufferUsage.Storage | GpuBufferUsage.Indirect, sizing: GpuBufferSizing.Fit) : null;
+        // A commit's mask kernel reads the volume's slot count and the batch's destinations, and a commit that keys the
+        // masks uploads their keyed words (RecordLights).
+        var lightSlots = (query.Commits ? recording.HostBuffer(part: "light-slots", bytes: (ulong)(query.Destinations.Length + 1) * sizeof(uint), usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null);
+        var keys = (query.Commits && !ReferenceEquals(objA: query.LightTables, objB: m_lightsKeyed));
+        var lightTables = (keys ? recording.HostBuffer(part: "light-tables", bytes: (ulong)query.LightTables!.Words.Length * sizeof(uint), usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null);
         recording.ReserveReadback(bytes: bytes + 4);
         var command = recording.CommandBuffer;
         if (query.CameraSample) {
@@ -710,6 +736,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         if (query.HitCapacity != 0) { FitHitCache(query, query.HitCapacity, command); }
         if (query.Batch is { } batch) { m_batchOutput.Fit(BatchOutputBytes(batch.Probes)); }
+        if (compute) { FitLights(bytes: (keys ? ((ulong)query.LightTables!.TotalWords * sizeof(uint)) : ((ulong)SdfMeshProbeLightMasks.HeaderWords * sizeof(uint)))); }
         originTable.Write<Vector4>(query.Origins.Span);
         // New device feedback reads as unwritten until measured batches commit. The first clear is exclusive and stays
         // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage.
@@ -718,7 +745,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 var buffer = m_feedback!.Buffer(0);
                 recording.Recorder.TransitionBuffer(recording.CommandBuffer, buffer.BufferHandle,
                     GpuAccess.None, GpuAccess.CopyWrite, GpuStage.TopOfPipe, GpuStage.Transfer);
-                recording.Recorder.ClearStorageBuffer(recording.CommandBuffer, buffer.BufferHandle, (ulong)m_feedbackWords * sizeof(uint));
+                recording.Recorder.ClearStorageBuffer(recording.CommandBuffer, buffer.BufferHandle, FeedbackBytes(volumeWords: m_feedbackWords));
                 recording.Recorder.TransitionBuffer(recording.CommandBuffer, buffer.BufferHandle,
                     GpuAccess.CopyWrite, GpuAccess.ShaderRead, GpuStage.Transfer, SdfWorldTables.TableReaders);
                 query.ClearsFeedback = true;
@@ -739,6 +766,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             Bind(SdfKernelInterfaces.ProbeWork, work!, 4);
             Bind(SdfKernelInterfaces.ProbeCacheWritten, query.CameraSample ? m_cameraSampleCache.Buffer! : m_hitCache.Buffer!, 4, written: true);
             Bind(SdfKernelInterfaces.ProbeCache, query.CameraSample ? m_cameraSampleCache.Buffer! : m_hitCache.Buffer!, 4);
+            Bind(SdfKernelInterfaces.ProbeLightsWritten, m_lights.Buffer!, 4, written: true);
+            Bind(SdfKernelInterfaces.ProbeTrailingLightsWritten, TrailingLights ?? m_lights.Buffer!, 4, written: true);
+            Bind(SdfKernelInterfaces.ProbeDestinations, lightSlots ?? m_directions, 4);
         } else { Bind(SdfKernelInterfaces.ProbeIdentitiesWritten, identities, 8, written: true); }
         if (top is not null) {
             m_structures!.WriteDescriptor(binding: SdfKernelInterfaces.ResourceOf(raysLayout, SdfKernelInterfaces.ProbeStructure).Binding, descriptorSetHandle: raysSet, structure: top.Structure);
@@ -837,7 +867,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: output.BufferHandle,
                 sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
                 destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer);
-            if (query.Commits) { RecordCommit(query: query, recorder: recorder, command: command, slot: recording.Slot); }
+            if (query.Commits) {
+                RecordCommit(query: query, recorder: recorder, command: command, slot: recording.Slot);
+                RecordLights(query: query, recorder: recorder, command: command, set: set, slots: lightSlots!, keyedWords: lightTables);
+            }
         }
 
         void Bind(string name, IGpuBuffer buffer, uint stride, bool written = false, ulong? sizeBytes = null) {
@@ -898,6 +931,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         _ = m_scatter.RecordScatter(commandBuffer: command, slot: slot, recording: ScatterRecords, source: source, destination: destination,
             destinationRows: destinations, rowWords: SdfMeshIrradianceProbe.ProbeWords, sourceStrideWords: SdfMeshProbeRelight.ResultWords,
             destinationStrideWords: SdfMeshIrradianceProbe.ProbeWords, sourceBaseWord: SdfMeshProbeRelight.OutputWords);
+        // Each probe's traced-light list lands in the volume's list plane, from which the mask kernel keys it.
+        _ = m_scatter.RecordScatter(commandBuffer: command, slot: slot, recording: ScatterLists, source: source, destination: destination,
+            destinationRows: destinations, rowWords: SdfMeshIrradianceProbe.LightWords, sourceStrideWords: SdfMeshProbeRelight.ResultWords,
+            destinationStrideWords: SdfMeshIrradianceProbe.LightWords, sourceBaseWord: SdfMeshProbeRelight.LightsOutputWord,
+            destinationBaseWord: (uint)SdfMeshIrradianceProbe.ListPlaneWord(slots: (query.VolumeWords / SdfMeshIrradianceProbe.ProbeWords)));
         // History changes at the same publication door as the record. A cancelled batch must not make the next batch
         // compare against an uncommitted result and prematurely certify convergence.
         _ = m_scatter.RecordScatter(commandBuffer: command, slot: slot, recording: ScatterResults, source: source, destination: cache,
@@ -924,6 +962,74 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         return m_scatterRows.AsSpan(start: 0, length: count);
     }
 
+    // The mask buffer the World sets still bind while a grown one replaces it, or null where they bind the keyed one or
+    // none.
+    private IGpuBuffer? TrailingLights => (((m_lightsBound is { } bound) && !ReferenceEquals(objA: bound, objB: m_lights.Buffer)) ? bound : null);
+    // Grows the mask buffer to hold `bytes`. A replaced buffer the World sets bind trails until the job that keys its
+    // replacement completes (Complete); one they never bound retires behind the jobs submitted before it.
+    private void FitLights(ulong bytes) {
+        if (!m_lights.NeedsFit(bytes: bytes)) { return; }
+        _ = m_lights.Fit(bytes: bytes, retirePrevious: replaced => {
+            if (!ReferenceEquals(objA: replaced, objB: m_lightsBound)) { m_tables.RetireMeshIrradianceLights(replaced: replaced); }
+        });
+    }
+    // Converts a commit's traced-light lists, which RecordCommit scattered into the list plane, into the occluded-light
+    // masks (SdfMeshProbeLightMasks). A commit whose tables are not the ones the masks were keyed under keys them first:
+    // it uploads the keyed words and rebuilds every slot's mask from the list plane, its own slots among them, in this
+    // submission, so no reader reads a mask under another map. Where the World sets still bind a trailing buffer, the
+    // commit's slots are written there as well, under its own keying, so a view whose set names it reads masks that
+    // match the records it reads. `slots` holds the volume's slot count, then the destinations.
+    private void RecordLights(Job query, IGpuRecorder recorder, nint command, nint set, IGpuStorageBuffer slots, IGpuStorageBuffer? keyedWords) {
+        var lights = m_lights.Buffer!;
+        var trailing = TrailingLights;
+        var destinations = query.Destinations.Span;
+        var volumeSlots = (query.VolumeWords / SdfMeshIrradianceProbe.ProbeWords);
+        var pipeline = m_tables.Pipeline(SdfKernel.ProbeLights);
+
+        ArrayCapacity.EnsureLength(ref m_lightRows, (destinations.Length + 1));
+        m_lightRows[0] = (uint)volumeSlots;
+        for (var row = 0; (row < destinations.Length); row++) { m_lightRows[row + 1] = unchecked((uint)destinations[row]); }
+        slots.Write<uint>(m_lightRows.AsSpan(start: 0, length: (destinations.Length + 1)));
+        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: lights.BufferHandle,
+            sourceAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), sourceStageMask: (SdfWorldTables.TableReaders | GpuStage.ComputeShader),
+            destinationAccessMask: ((keyedWords is null) ? (GpuAccess.ShaderRead | GpuAccess.ShaderWrite) : GpuAccess.CopyWrite),
+            destinationStageMask: ((keyedWords is null) ? GpuStage.ComputeShader : GpuStage.Transfer));
+        if (keyedWords is not null) {
+            keyedWords.Write<uint>(query.LightTables!.Words);
+            recorder.CopyBuffer(command, keyedWords.BufferHandle, lights.BufferHandle, (ulong)query.LightTables.Words.Length * sizeof(uint), 0UL, 0UL);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: lights.BufferHandle,
+                sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer,
+                destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader);
+            m_lightsKeyed = query.LightTables;
+            query.KeyedLights = lights;
+        }
+        recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: pipeline.Handle);
+        recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: set, group: (uint)ShaderInterfaceGroup.Pass, pipelineLayoutHandle: pipeline.LayoutHandle);
+        // A keying rebuilds every slot; otherwise the commit's destinations alone change.
+        var listed = (keyedWords is null);
+
+        Dispatch(mode: (listed ? 1u : 0u), threads: (listed ? destinations.Length : volumeSlots));
+        if (trailing is not null) {
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: trailing.BufferHandle,
+                sourceAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), sourceStageMask: (SdfWorldTables.TableReaders | GpuStage.ComputeShader),
+                destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader);
+            Dispatch(mode: 3u, threads: destinations.Length);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: trailing.BufferHandle,
+                sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+                destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: SdfWorldTables.TableReaders);
+        }
+        recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: lights.BufferHandle,
+            sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+            destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: SdfWorldTables.TableReaders);
+
+        void Dispatch(uint mode, int threads) {
+            if (threads <= 0) { return; }
+            recorder.DispatchStep(commandBufferHandle: command, pipelineLayoutHandle: pipeline.LayoutHandle, index: mode, groupCountX: (uint)threads.CeilingDivide(divisor: LightsGroupSize));
+        }
+    }
+    // The mask kernel's threads per group (SdfProbeLightsGroupSize in sdf-probe-lights.comp.hlsl).
+    private const int LightsGroupSize = 64;
+
     public void Complete(object job, SdfGpuWorkReadback readback) {
         if (job is StructureJob structures) { CompleteStructures(job: structures, readback: readback); return; }
         var query = (Job)job;
@@ -931,6 +1037,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (query.ClearsHitCache) { m_hitCacheOwed = false; }
         if (query.ClearsFeedback) { m_feedbackClearOwed = false; }
         if (query.FillsCameraSampleCache) { m_cameraSampleCacheOwed = false; }
+        // The masks the job keyed hold every slot's mask: the World sets bind them, unless a later growth replaced them.
+        if ((query.KeyedLights is { } keyed) && ReferenceEquals(objA: keyed, objB: m_lights.Buffer)) {
+            m_tables.BindMeshIrradianceLights(lights: keyed);
+            m_lightsBound = keyed;
+        }
         var words = readback.Length / sizeof(uint);
         var result = query.Result.Span;
         try {
@@ -952,7 +1063,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // A walk stopped at its step or stack bound is a scene the hierarchy cannot answer; each costs a ray its whole
         // bound, which is what makes one probe's thread group long enough to hang the device.
         if (faults != 0) {
-            Console.Error.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(FormattableString.Invariant($"[sdf.mesh-gi] traversal faults={faults} {Describe(job: query)} gpu={((readback.GpuSeconds ?? 0.0) * 1000.0):0.0}ms"));
         }
         if (query.Lighting is null) {
             m_volume.Counters.Add(SdfMeshIrradiance.GpuRays, query.Origins.Length * SdfMeshProbeDepth.HitCount);
@@ -987,6 +1098,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (job is StructureJob structures) { lock (m_gate) { AbandonStructures(job: structures); } return; }
         var query = (Job)job;
 
+        // A keying that never ran leaves the masks keyed under the tables before it: the next commit keys them again.
+        if (query.KeyedLights is not null) { m_lightsKeyed = null; }
         lock (m_gate) {
             Land(query: query);
             if (query.Batch is { } batch) { batch.Failed = true; }
@@ -1141,7 +1254,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             var device = 0UL;
             var host = m_directions.SizeBytes + m_zero.SizeBytes + m_scatter.OwnedBytes.HostVisible;
             device += m_feedback?.OwnedBytes.DeviceLocal ?? 0;
-            device += (m_hitCache.Buffer?.SizeBytes ?? 0) + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + (m_batchOutput.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
+            device += (m_hitCache.Buffer?.SizeBytes ?? 0) + (m_cameraSampleCache.Buffer?.SizeBytes ?? 0) + (m_batchOutput.Buffer?.SizeBytes ?? 0) + (m_lights.Buffer?.SizeBytes ?? 0) + (ulong)Math.Max(val1: 0L, val2: Volatile.Read(location: ref m_structureBytes));
             host += m_feedback?.OwnedBytes.HostVisible ?? 0;
             return new GpuMemoryBytes(DeviceLocal: device, HostVisible: host);
         }
@@ -1163,6 +1276,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         m_disposed = true;
         ReleaseScene();
         m_feedback?.Dispose();
+        TrailingLights?.Dispose();
+        m_lights.Dispose();
         m_hitCache.Dispose();
         m_cameraSampleCache.Dispose();
         m_batchOutput.Dispose();
@@ -1193,6 +1308,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         public ReadOnlyMemory<int> Destinations;
         public ReadOnlyMemory<uint> CacheInput;
         public ReadOnlyMemory<uint> CacheSlots;
+        // The occluded-light masks' tables a commit converts its probes' lists under (RecordLights), and the mask buffer
+        // the job keyed under them, null where it keyed none.
+        public SdfMeshProbeLightTables? LightTables;
+        public IGpuBuffer? KeyedLights;
         // The requester reserves the answer, including the fault word, before the job takes a device slot.
         public Memory<uint> Result;
         public long Rays;

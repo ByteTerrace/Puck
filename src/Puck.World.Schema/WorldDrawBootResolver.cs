@@ -1,3 +1,5 @@
+using Puck.Abstractions;
+
 namespace Puck.World;
 
 /// <summary>
@@ -33,7 +35,7 @@ public static class WorldDrawBootResolver {
         (row.IsKeyed ? ((row.DrawCursor == 0L) && (row.Cells is { Count: > 0 })) : (row.Cells is not { Count: > 0 })));
 
     private static void Narrate(string site, string instanceIdentity, string settled) =>
-        Console.Error.WriteLine(value: $"[world.draw: settled {site} instance={instanceIdentity} -> {settled}]");
+        EngineDiagnostics.For(source: "Puck.World.Schema")?.WriteLine(value: $"[world.draw: settled {site} instance={instanceIdentity} -> {settled}]");
     /// <summary>Runs one whole-field pass of a lattice row's draw fill without keeping its values: the one admission
     /// of "this row's source can draw a pass at this position" that boot admission, the <c>generate</c> compose and
     /// the live paint all rest on, so the paint never meets a refusal the others did not.</summary>

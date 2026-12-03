@@ -62,6 +62,15 @@ public sealed class SdfKernelInterfaces {
     public const string ProbeCacheWritten = "sdfProbeCacheRW";
     /// <summary>Resident hit cache read by selection and relight.</summary>
     public const string ProbeCache = "sdfProbeCache";
+    /// <summary>The occluded-light masks the views read (<see cref="SdfMeshProbeLightMasks"/>), which the mask kernel keys
+    /// and writes.</summary>
+    public const string ProbeLightsWritten = "sdfProbeLightsRW";
+    /// <summary>The masks the World sets still bind while a grown mask buffer replaces them, which a commit writes as it
+    /// writes <see cref="ProbeLightsWritten"/>, under their own keying; the same buffer where none trails.</summary>
+    public const string ProbeTrailingLightsWritten = "sdfProbeTrailingLightsRW";
+    /// <summary>The mask kernel's slots: the volume's slot count, then each committed probe's destination slot, negative
+    /// for none.</summary>
+    public const string ProbeDestinations = "sdfProbeDestinations";
     /// <summary>The bit the level of detail starts at in the index a <see cref="Mesh"/> draw call pushes, and in a counted
     /// indirect draw's identity; the bits below it name the draw. A draw of level <c>L</c> above zero draws the triangles
     /// from the one its record names (<see cref="SdfMeshRecord.LevelTableWord"/>). The occlusion kernel's pushed index
@@ -235,6 +244,9 @@ public sealed class SdfKernelInterfaces {
             Read(element: ShaderValueType.Uint, name: ProbeWork),
             Written(element: ShaderValueType.Uint, name: ProbeCacheWritten),
             Read(element: ShaderValueType.Uint, name: ProbeCache),
+            Written(element: ShaderValueType.Uint, name: ProbeLightsWritten),
+            Written(element: ShaderValueType.Uint, name: ProbeTrailingLightsWritten),
+            Read(element: ShaderValueType.Uint, name: ProbeDestinations),
         ], pushesIndex: true);
         // The ray-query variants read the same resources at the same bindings, and the scene's top level after them; only
         // a device with ray queries lays these out.

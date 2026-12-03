@@ -1057,7 +1057,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         tables.SettleMeshIrradiance();
 
         var (heldTier, heldLevels) = Reserve(frame: frame, hold: tables.Lighting, tier: tier);
-        var parameters = Stage(bakePending: bakePending, frame: frame, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
+        m_openingTables = tables;
+        SdfMeshIrradianceParameters parameters;
+
+        try {
+            parameters = Stage(bakePending: bakePending, frame: frame, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
+        } finally {
+            m_openingTables = null;
+        }
 
         // The views read the volume only through a bound table, which none is while a relayout replaces the feedback.
         return (tables.BindsMeshIrradiance ? parameters : (parameters with { Enabled = false }));
@@ -1289,7 +1296,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_fault = part;
         m_faultAt = Time.GetTimestamp();
         m_rebuildOwed = true;
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {part} failed; the volume's work stops and rebuilds in {FaultRetry.TotalSeconds:0} s: {exception.GetBaseException()}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {part} failed; the volume's work stops and rebuilds in {FaultRetry.TotalSeconds:0} s: {exception.GetBaseException()}"));
     }
     // Forgets what the device holds of the volume once a contained fault left it owed and neither the worker nor a camera
     // sample still runs, as a new probe service's attach does, so the next listing measures and publishes from the
@@ -2214,6 +2221,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // An order-independent multiset digest, updated only for cursor-named rows; packing leaves the scene standing.
     private (MultisetDigest Key, int Draws) StaticKey(SdfFrame frame) {
         var draws = frame.DrawRows;
+        var region = m_writeTables?.MeshStore;
         var whole = m_keyCursor.Collect(draws.Changes, draws.Serial, draws.Roster, draws.Count,
             draws.Revision, m_keyRuns);
 
@@ -2237,7 +2245,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
                 m_drawStatic[row] = isStatic;
                 if (isStatic) { m_staticRows.Add(item: row); } else { m_staticRows.Remove(item: row); }
-                m_drawKeys[row] = (isStatic ? DrawKey(draw: in draw) : 0);
+                m_drawKeys[row] = (isStatic ? DrawKey(draw: in draw, region: region) : 0);
                 if (isStatic) { m_keyValue = m_keyValue.Add(element: m_drawKeys[row]); m_keyStatic++; }
             }
         }
@@ -2253,9 +2261,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // to another tier while it traces its group's floor keeps the key. The mesh counts by reference, as the scene holds
     // it, the transform and material by their bits. Zero, which the digest's mix leaves out, stands for a row that
     // adds nothing to the scene.
-    private static ulong DrawKey(in SdfMeshDraw draw) => ((draw.Trace is { } trace)
+    private static ulong DrawKey(in SdfMeshDraw draw, SdfMeshRegionStore? region) => ((draw.Trace is { } trace) &&
+        ((region is null) || FloorStands(trace: trace, region: region, omitted: null)))
         ? ((draw.Piece == 0) ? DrawElement(material: draw.Material, mesh: trace, objectToWorld: draw.FixedPlacement) : 0UL)
-        : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement));
+        : DrawElement(material: draw.Material, mesh: draw.Mesh, objectToWorld: draw.FixedPlacement);
     private static ulong DrawElement(SdfMesh mesh, in Matrix4x4 objectToWorld, int material) {
         var hash = ProbeHash.Create();
 
@@ -2270,7 +2279,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // bind (SdfMeshRegionStore.TryProbeScene): a floor with a piece that does not stand gives way to the row's drawn mesh,
     // and a mesh left out is added to `omitted`, whose standing later makes the next scene build due (OmittedStands).
     private static int TraceDraws(in SdfMeshDraw draw, SdfMeshRegionStore? region, List<SdfMesh> omitted, ref SdfMeshDraw[] into, int count) {
-        if ((draw.Trace is { } trace) && ((region is null) || FloorStands(trace: trace, region: region, omitted: omitted, first: (draw.Piece == 0)))) {
+        if ((draw.Trace is { } trace) && ((region is null) || FloorStands(trace: trace, region: region, omitted: (draw.Piece == 0) ? omitted : null))) {
             if (draw.Piece != 0) { return count; }
             for (var piece = 0; (piece < trace.PieceCount); piece++) {
                 var traced = (draw with { Mesh = trace.Piece(index: piece), Piece = 0, Trace = null });
@@ -2293,7 +2302,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // Whether every static piece of a floor stands in the region; the placement's first row records the pieces that do not.
-    private static bool FloorStands(SdfMesh trace, SdfMeshRegionStore region, List<SdfMesh> omitted, bool first) {
+    private static bool FloorStands(SdfMesh trace, SdfMeshRegionStore region, List<SdfMesh>? omitted) {
         var stands = true;
 
         for (var piece = 0; (piece < trace.PieceCount); piece++) {
@@ -2301,7 +2310,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             if (region.Stands(mesh: mesh)) { continue; }
             stands = false;
-            if (!first) { break; }
+            if (omitted is null) { break; }
             omitted.Add(item: mesh);
         }
         return stands;
@@ -2403,7 +2412,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var built = clock.Elapsed.TotalSeconds;
 
             if (held) { await install.Done.Task.ConfigureAwait(continueOnCapturedContext: false); }
-            Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={count} floors={floors} omitted={omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={since:0.0} seconds={built:0.000} held={(clock.Elapsed.TotalSeconds - built):0.000}"));
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={count} floors={floors} omitted={omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={since:0.0} seconds={built:0.000} held={(clock.Elapsed.TotalSeconds - built):0.000}"));
         });
         return m_build;
     }
@@ -2468,6 +2477,35 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // radiance independently of history. A sky capture is kept or replaced by the sky texels the relight reads
     // (Lighting.SkyMatches), exactly under a converged frame or a grid.
     private readonly SdfLights m_captureLights = new();
+    // The openings the residency's tables found this frame (SdfWorldTables.OpeningLights), set while Prepare stages; none
+    // for a stage no tables drive.
+    private SdfWorldTables? m_openingTables;
+    // The openings' patches the latest refresh keyed, which its capture holds (Lighting.Capture).
+    private readonly List<TracedEmitter> m_openingEmitters = [];
+
+    // Fills m_openingEmitters with each opening that lights the room under the screens source, its picture's mean snapped
+    // on the authored openings grid (SdfIndirectLightingGrid.SnapOpening) so a playing picture recaptures the lighting only
+    // where its mean crosses a line, times the screens gain, its range sized as an emitting patch's at the world's
+    // brightest exposure; and returns their digest, which joins the local key: an opening that brightens, dims, comes or
+    // goes relights the probes it reaches without starting an epoch, as a scene's emitting patch does.
+    private ulong OpeningEmitters(SdfFrame frame, SdfIndirectLightingGrid grid) {
+        var hash = ProbeHash.Create();
+        var gain = frame.IndirectGains.Screens;
+
+        m_openingEmitters.Clear();
+        if ((m_openingTables is null) || ((frame.IndirectSources & SdfIndirectSources.Screens) == 0) || !(gain > 0f)) { return hash.Value; }
+        foreach (var opening in m_openingTables.OpeningLights) {
+            var radiance = (grid.SnapOpening(value: opening.Radiance) * gain);
+            var range = SdfPhotometry.RangeOf(exposure: frame.Exposure.BrightestGain, weight: ((SdfPhotometry.LuminanceOf(color: radiance) * opening.Patch.MostProjectedArea) / MathF.PI));
+
+            if (!(range > 0f)) { continue; }
+            m_openingEmitters.Add(item: new TracedEmitter(Patch: opening.Patch, Radiance: radiance, Range: range));
+            hash.AddBits(value: opening.Patch.Centroid.X); hash.AddBits(value: opening.Patch.Centroid.Y); hash.AddBits(value: opening.Patch.Centroid.Z);
+            hash.AddBits(value: opening.Patch.Normal.X); hash.AddBits(value: opening.Patch.Normal.Y); hash.AddBits(value: opening.Patch.Normal.Z);
+            hash.AddBits(value: radiance.X); hash.AddBits(value: radiance.Y); hash.AddBits(value: radiance.Z);
+        }
+        return hash.Value;
+    }
 
     private void RefreshLighting(SdfFrame frame, Layout layout, SdfLights lights) {
         var grid = frame.IndirectLightingGrid;
@@ -2529,6 +2567,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         local.Add(value: (m_scene?.EmitterDigest ?? 0UL));
         local.AddBits(value: frame.Exposure.BrightestGain);
         local.Add(value: faces.Value);
+        local.Add(value: OpeningEmitters(frame: frame, grid: grid));
         var localKey = local.Value;
         var whole = ProbeHash.Create();
 
@@ -2573,7 +2612,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_lightsVersion++;
         }
 
-        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []));
+        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters));
 
         if ((frame.IndirectSources & SdfIndirectSources.Sky) != 0) { Counters.Count(kind: SkyCaptures); }
         // Exposure reads the current capture's bound even when its irradiance stays in the same grid cell.
@@ -2781,7 +2820,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             words[(SdfMeshIrradianceProbe.RadianceWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: radiance, index: (2 * pair)), high: Channel(cube: radiance, index: ((2 * pair) + 1)));
             words[(SdfMeshIrradianceProbe.SkyLightWord + pair)] = VectorFunctions.PackHalf2x16(low: Channel(cube: skyLight, index: (2 * pair)), high: Channel(cube: skyLight, index: ((2 * pair) + 1)));
         }
-        probe.Lights.CopyTo(destination: words.Slice(length: SdfMeshIrradianceProbe.LightWords, start: SdfMeshIrradianceProbe.LightsWord));
         // KEEP IN SYNC with sdfMeshProbeOffset.
         words[SdfMeshIrradianceProbe.OffsetWord] = VectorFunctions.PackHalf2x16(high: probe.Offset.Y, low: probe.Offset.X);
         words[(SdfMeshIrradianceProbe.OffsetWord + 1)] = VectorFunctions.PackHalf2x16(high: probe.Inside, low: probe.Offset.Z);
@@ -2880,7 +2918,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                             }
                             if (!m_unconvergedReported) {
                                 m_unconvergedReported = true;
-                                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] unconverged sweeps={m_sweepsSince}: the bounce still moved past its bound; the volume stops until its inputs change"));
+                                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] unconverged sweeps={m_sweepsSince}: the bounce still moved past its bound; the volume stops until its inputs change"));
                             }
                         }
                         m_owed = false;
@@ -3107,7 +3145,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         foreach (var level in m_levels) { probes += level.Cache.Count; }
         m_reported = true;
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
     }
     // Lists eligible probes, every one for a drain. The shared order puts trace demand first, then the probes the views
     // are owed after a lighting jump (Candidate.Seen), then relight age relative to its bound with view/change weights,
@@ -3301,7 +3339,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if ((m_behindAt != 0L) && (Time.GetElapsedTime(endingTimestamp: now, startingTimestamp: m_behindAt) < BehindInterval)) { return; }
         m_behindAt = now;
 
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
             handler: $"[sdf.mesh-gi] behind level={worst} age-max={m_listAgeMax[worst]:0.##} target={SdfMeshProbeRelight.AgeBoundOf(level: worst, target: m_budget.Age):0.##} combined-age-p50={m_ageMedian:0.##} probes={ages.Count} unread={m_listUnread} relit-per-second={m_cycleRate:0} needed-per-second={needed:0} shortfall-per-second={MathF.Max(x: 0f, y: (needed - m_cycleRate)):0} budget-relight-per-frame={m_budget.RelightPerFrame}"));
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood
@@ -4174,7 +4212,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Reads a traced static light's or a shadowing directional's visibility using the published gather, as the
     /// views shader does (a directional's only in a view with no cascade): the
     /// weight of the slots read bounded by their probes' measured reach whose probe sees the light, so it scales with
-    /// the measured share of the answer and is zero where no measured probe answers.</summary>
+    /// the measured share of the answer and is zero where no measured probe answers. It reads each probe's traced-light
+    /// list, where the views read its occluded-light mask (<see cref="SdfMeshProbeLightMasks"/>): the two agree for every
+    /// light the probe's level keys, which is every light that can reach a receiver the probe answers.</summary>
     /// <param name="point">The receiver position.</param>
     /// <param name="normal">The receiver's unit normal.</param>
     /// <param name="lightIndex">The lights-table index.</param>
@@ -4632,7 +4672,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private readonly record struct ProbeData(int Geometry, int HitsBlock, int HitIndex, bool Invalid, Vector3 Offset, float Inside,
         int ShadingBlock = 0, int LightIndex = 0, int Lighting = 0, long LitAt = 0L, int Passes = 0, int Sweep = 0, bool Moved = false, int LocalVersion = 0, uint GpuSlot = 0, ulong GpuToken = 0,
         float Reach = 0f, bool ReceivesSurface = false, ulong OpenSkyGroups = 0, int Epoch = 0, int JumpRelights = 0, int History = 0, uint Draws = 0, int Blend = 0,
-        bool ClearsCorrection = false) {
+        bool ClearsCorrection = false, uint RelightRevision = 0) {
         // Whether the latest relight drew its quarter (Blend, SdfMeshProbeRelight.HistoryShift).
         public bool Sampled => (Blend != 0);
         public ProbeBlock? Hits => ProbeStorage.Find<ProbeBlock>(index: HitsBlock);
@@ -4985,10 +5025,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public required int[] LightIndices { get; init; }
         public required SdfMaterial[] Materials { get; init; }
         public required TracedLight[] Points { get; init; }
-        // The emitting patches of the scene installed at the capture (SdfMeshIrradianceScene.Emitters) that emit under it,
-        // which every relight samples from the probe's centre (AddEmitters); none with the emission source off.
+        // The emitting patches every relight samples from the probe's centre (AddEmitters): the scene's that emit under the
+        // capture (MaterialEmitters), then the openings' (SdfWorldTables.OpeningLights) under the screens source.
         public required TracedEmitter[] Emitters { get; init; }
-        // What Emitters were made from, which a capture of equal inputs reads Emitters again as.
+        // The emitting patches of the scene installed at the capture (SdfMeshIrradianceScene.Emitters) that emit under it;
+        // none with the emission source off.
+        public required TracedEmitter[] MaterialEmitters { get; init; }
+        // What MaterialEmitters were made from, which a capture of equal inputs reads MaterialEmitters again as.
         public required EmitterInputs EmitterInputs { get; init; }
         // The appearance the materials were copied from, which a later capture of the same appearance reuses. Never the
         // program: a capture outlives it in pending reads (a camera sample's), and would keep its words alive.
@@ -5039,8 +5082,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return (Directionals: ((delta.DirectionSquared > JumpChordSquared) || (delta.EnergyShare > JumpShare)), Sky: (delta.SkyShare > JumpShare));
         }
         // Captures a frame's lighting; the materials are the previous capture's while the program is the same one.
-        // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds.
-        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches) {
+        // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds. `openings`
+        // are the openings' patches as RefreshLighting keyed them (OpeningEmitters).
+        public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches, ReadOnlySpan<TracedEmitter> openings) {
             var lights = scratch.Lights;
             var indices = scratch.Indices;
             var points = scratch.Points;
@@ -5101,7 +5145,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             TracedEmitter[] emitters;
 
             if ((previous is not null) && (previous.EmitterInputs == emitted)) {
-                emitters = previous.Emitters;
+                emitters = previous.MaterialEmitters;
             } else {
                 var traced = scratch.Emitters;
 
@@ -5145,7 +5189,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 Appearance = frame.Program.Appearance,
                 Materials = materials,
                 Points = [.. points],
-                Emitters = emitters,
+                Emitters = (openings.IsEmpty ? emitters : [.. emitters, .. openings]),
+                MaterialEmitters = emitters,
                 EmitterInputs = emitted,
                 Sky = ((sources & SdfIndirectSources.Sky) != 0),
             };

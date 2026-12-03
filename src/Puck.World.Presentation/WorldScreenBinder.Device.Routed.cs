@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.SdfVm;
 using Puck.World.Client;
 
@@ -189,7 +190,7 @@ public sealed partial class WorldScreenBinder {
             transforms: source.MovedTransforms,
             work: residency.Work
         );
-        Console.Error.WriteLine(value: ((scene.Endpoint is null) ? $"[world.view: '{scene.Name}' renders '{scene.Authority}' for every session screen its authority proved is handed that scene]" : $"[world.view: '{scene.Name}' is shown here; its seats and windows render that world's scene]"));
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: ((scene.Endpoint is null) ? $"[world.view: '{scene.Name}' renders '{scene.Authority}' for every session screen its authority proved is handed that scene]" : $"[world.view: '{scene.Name}' is shown here; its seats and windows render that world's scene]"));
 
         return residency;
     }

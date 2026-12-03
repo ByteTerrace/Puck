@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
@@ -220,7 +221,7 @@ public sealed unsafe class VulkanDeviceAddressBindings : IDisposable {
             var key = new BindingKey(ObjectType: objectType, Handle: handle, Base: binding.BaseAddress);
 
             if (m_typesSeen.Add(item: objectType)) {
-                Console.Error.WriteLine(value: $"[device-fault] {ExtensionName} reporting: first range of a {TypeName(objectType: objectType)}, [0x{binding.BaseAddress:x16}, +{binding.Size}) of 0x{handle:x}");
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[device-fault] {ExtensionName} reporting: first range of a {TypeName(objectType: objectType)}, [0x{binding.BaseAddress:x16}, +{binding.Size}) of 0x{handle:x}");
             }
 
             if (binding.BindingType == 0u) {

@@ -100,8 +100,9 @@ public sealed unsafe class VulkanDebugOutputLifetimeLawTests {
         public VkResult CreateInstance(VulkanInstanceCreateRequest request, out VulkanInstanceCommands? instance) {
             instance = null;
             m_userData = request.DebugUserData;
-            Output = new WeakReference<TextWriter>(target: VulkanDebugOutput.Writer(userData: m_userData));
-            VulkanDebugOutput.Writer(userData: m_userData).WriteLine(value: "creation callback");
+            var writer = Assert.IsAssignableFrom<TextWriter>(@object: VulkanDebugOutput.Writer(userData: m_userData));
+            Output = new WeakReference<TextWriter>(target: writer);
+            writer.WriteLine(value: "creation callback");
             switch (failure) {
                 case "create": throw new InvalidOperationException(message: "instance command resolution failed");
                 case "loader": throw new DllNotFoundException();
@@ -129,7 +130,7 @@ public sealed unsafe class VulkanDebugOutputLifetimeLawTests {
         private void Destroy(string part) {
             Collect();
             Assert.True(condition: Output!.TryGetTarget(target: out _), userMessage: "The writer must remain rooted until native teardown returns.");
-            VulkanDebugOutput.Writer(userData: m_userData).WriteLine(value: $"{part} callback");
+            Assert.IsAssignableFrom<TextWriter>(@object: VulkanDebugOutput.Writer(userData: m_userData)).WriteLine(value: $"{part} callback");
             Destroyed.Add(item: part);
         }
     }

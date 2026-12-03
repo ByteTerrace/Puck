@@ -30,6 +30,7 @@
         <Compile Include="../Shared/FaultingDevice.cs" Link="FaultingDevice.cs" />
         <Compile Include="../Shared/ObservedPackageFactory.cs" Link="ObservedPackageFactory.cs" />
         <Compile Include="../Shared/RefusingGpuDevice.cs" Link="RefusingGpuDevice.cs" />
+        <Compile Include="../Shared/RecordingEngineDiagnostics.cs" Link="RecordingEngineDiagnostics.cs" />
         <Compile Include="../Shared/SdfTestPipelines.cs" Link="SdfTestPipelines.cs" />
         <Compile Include="../Shared/SpirvEdits.cs" Link="SpirvEdits.cs" />
         <Compile Include="../Shared/UploadModelGpu.cs" Link="UploadModelGpu.cs" />

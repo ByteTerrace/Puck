@@ -1,0 +1,41 @@
+using Puck.SdfVm;
+
+namespace Puck.World;
+
+/// <summary>
+/// Prints a World's readiness lines (<see cref="WorldReadinessLines"/>) on its own as each becomes true, so the launch that
+/// admits it, a benchmark and any other reader see readiness without anyone issuing <c>world.wait</c>. The engine-ready line
+/// prints once, the first time the engine reads ready. The bakes-settled line prints at the boot's settle and again at
+/// every later settle: the bakes read settled by the predicate <c>world.wait bakes</c> waits on
+/// (<see cref="IWorldBakeReadiness.IsSettledSince"/>), counted from the frame they were last seen unsettled, so a settle
+/// prints once and a change that unsettles them (a reload, a row edit, a camera moved to new demand) earns the next.
+/// Read on the host pump after each produced frame; allocates nothing while nothing changes.
+/// </summary>
+/// <param name="error">Receives the lines.</param>
+/// <param name="settleFrames">The frames a settle is measured over (<see cref="SdfMeshTier.SettleFrames"/>): a failing
+/// reading within that many frames of the mark is the predicate still measuring, not the bakes unsettled.</param>
+public sealed class WorldReadinessAnnouncer(TextWriter error, int settleFrames = SdfMeshTier.SettleFrames) {
+    private bool m_engine;
+    private bool m_settled;
+    private long m_mark;
+
+    /// <summary>Reads the engine and the bakes after a produced frame, and prints each line whose fact has just become
+    /// true.</summary>
+    /// <param name="engineReady">Whether the rendering engine reads ready.</param>
+    /// <param name="bakes">The presentation's mesh-path bake readiness.</param>
+    /// <param name="tick">The world's last completed tick, which the lines name.</param>
+    public void Observe(bool engineReady, IWorldBakeReadiness bakes, ulong tick) {
+        if (engineReady && !m_engine) {
+            m_engine = true;
+            error.WriteLine(value: WorldReadinessLines.EngineReady(tick: tick));
+        }
+        if (bakes.IsSettledSince(mark: m_mark)) {
+            if (m_settled) { return; }
+            m_settled = true;
+            error.WriteLine(value: WorldReadinessLines.BakesSettled(tick: tick));
+        } else if ((bakes.Frames - m_mark) >= settleFrames) {
+            m_mark = bakes.Frames;
+            m_settled = false;
+        }
+    }
+}

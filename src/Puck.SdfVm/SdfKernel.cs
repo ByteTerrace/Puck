@@ -17,6 +17,9 @@ public enum SdfKernel {
     ProbeCompact,
     /// <summary>Stores newly traced hit blocks in the resident cache before relighting.</summary>
     ProbeCache,
+    /// <summary>Converts the irradiance volume's published traced-light lists into its occluded-light masks
+    /// (<see cref="SdfMeshProbeLightMasks"/>): a commit's slots, or every slot after a table change.</summary>
+    ProbeLights,
     /// <summary>Samples the irradiance volume at view cameras, from probes or GPU-cached camera rays.</summary>
     ProbeCameraSample,
     /// <summary><see cref="ProbeTrace"/> with each ray traced by a ray query through the scene's acceleration structures

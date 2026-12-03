@@ -855,7 +855,7 @@ wherever the glass tiles show the pixel's tile:
 |---|---|
 | `glass-clear` | Zeroes the glass pool's slots (`SdfWorldPackage.GlassSumWords` words a pixel, a tile's run a slot) of the tiles the previous raster listed, keeping each one's slot word as its previous one, and the glass tiles' counts and masks. |
 | `glass` | Rasterizes the glass draws with no attachment. Integer sums hold the clipped path length, RGB optical depth, winding, and material key. The layer list holds the nearest `SdfWorldPackage.GlassLayers` front faces in distance order, the first the near interface, and a word holds the nearest back face. Every tile it writes sums in is marked in the glass tiles and claims a slot of the pool. |
-| `glass-tiles` | Lists the marked tiles in tile order and the blocks of tiles that hold a slot, and writes `glass-shade`'s indirect arguments from the tiles' count and `glass-probes`' from the blocks'. |
+| `glass-tiles` | Lists the marked tiles in tile order and the blocks of tiles that hold a slot, and writes `glass-shade`'s indirect arguments from the tiles' count and `glass-probes`' from the blocks'. Then resolves each listed pixel's nearest front face once into the sums' front words (its distance along the pixel's ray, cut at the opaque hit, and its shading and geometric normals), which `glass-probes`, the glass reflections and `glass-shade` read instead of resolving the face again. |
 | `glass-probes` | Resolves lighting at the nearest glass interfaces through the shared spatial probe lookup (`sdf-probe-lookup-stage.hlsli`), a group for each listed block: compatible 4×4 representatives with neighbouring interpolation and extra slots at discontinuities, history of its own, and resolved cubes and traced-light visibility, its records and history in the glass pool. |
 | `glass-shade` | Shades each listed tile into the glass image, writing every pixel of a tile where some pixel shows glass (the lit image's own texel where none covers it) and giving back the mark of a tile where none does; at a glass pixel, shading the layer list's faces, nearest first, each by the one loop body: the glass surface's normal and material are resolved from the face's draw and triangle as the surface pass resolves an opaque hit; the light behind is the lit image, read once where the ray, bent by Snell's law at each interface and carried through its share of the glass, carries on parallel to the pixel's ray to the opaque hit's depth, and absorbed by Beer–Lambert over the optical depth the sums hold; the interfaces compose front to back, each showing its own light under what the nearer ones pass; an emissive glass adds its emission (the material's `emissive`, scaled by its emissive lane) to what it shows; a material's flow layer (`sdfShadeFlow`, the one the light stage runs) tilts the normal it reflects and refracts by; the surroundings reflect by Fresnel as an opaque surface's do (`worldEnvironmentReflection` blurred by the roughness, then `sdfMeshReflection` from the pixel's one probe gather, the sky alone where no probe answers), and each light adds its highlight through the one light interface (`sdfLightResponse`), its shadowing the probes'; the medium and the contact (below) add their light; frost spreads the read over a disc of taps whose radius grows with each interface's roughness and its distance to what lies behind. |
 
@@ -1670,7 +1670,12 @@ loading=…`, `done residency=… loaded=…`). The start line names its cause
 (`program`, a new program; `resample`, a moved sampled field's readers; `promote`,
 a reader's waiting successor) and the first groups it began (`begun=[selector/
 slotN or unionN/bake or load, …]`), so a group that bakes again and again names
-itself.
+itself. Work that joins a bake still running prints no second start line: when it
+begins groups as bakes, the bake prints `[sdf.mesh-bake] grow residency-id=…
+groups=… baking=… added=… cause=…` with the bake's whole count of groups begun as
+bakes so far, and the bake's one done line covers the joined work too. The CLI
+that launched the World reserves a ready World's open bakes from these lines
+([host admission](../../../reference/cli.md#puck-leaseshared-machine-work)).
 It counts a batch as work when the background work takes it. A batch remembers
 the bake that took it and holds its slot until its samples are copied off, so no
 view's coming or going strands it. A batch handed back unanswered returns its

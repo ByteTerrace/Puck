@@ -184,10 +184,14 @@ render {
   // the lighting's age only while the frame has time to spare. The standard's day turns the sun a quarter of a degree a
   // second, so an eight-second age lags it two degrees; a world with a faster day or more probes in view raises
   // `relightPerFrame` and reads the lighting's age move in `world.budget`.
+  // An opening (a window or portal onto another place) lights the room through the volume, softly, from its picture's
+  // mean; a live view moves that mean every frame, so the probes follow it only across `openings` steps of a quarter of
+  // its power-of-two range, which lets the lighting settle while the picture plays.
   indirect {
     lightingGrid {
       directionDegrees: 0.5
       radiance: 0.015625
+      openings: 0.25
     }
     budget {
       relightPerFrame: 2048

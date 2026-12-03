@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-probe-relight-rays' (sha256/cb6dc53b0def4b8dfb8a28b9089005badf798b488da58e4ba6eef527e35a7fd9). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-probe-relight-rays' (sha256/8389174700a3a56cb02c954d1a3e20ae4cfb44ff9da3bbfe9cea61775b5056ae). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_PROBE_RELIGHT_RAYS
 #define PUCK_SHADER_INTERFACE_SDF_PROBE_RELIGHT_RAYS
 
@@ -15,7 +15,10 @@
 [[vk::binding(9, 3)]] StructuredBuffer<uint> sdfProbeWork : register(t9, space3);
 [[vk::binding(10, 3)]] RWStructuredBuffer<uint> sdfProbeCacheRW : register(u10, space3);
 [[vk::binding(11, 3)]] StructuredBuffer<uint> sdfProbeCache : register(t11, space3);
-[[vk::binding(12, 3)]] RaytracingAccelerationStructure sdfProbeStructure : register(t12, space3);
+[[vk::binding(12, 3)]] RWStructuredBuffer<uint> sdfProbeLightsRW : register(u12, space3);
+[[vk::binding(13, 3)]] RWStructuredBuffer<uint> sdfProbeTrailingLightsRW : register(u13, space3);
+[[vk::binding(14, 3)]] StructuredBuffer<uint> sdfProbeDestinations : register(t14, space3);
+[[vk::binding(15, 3)]] RaytracingAccelerationStructure sdfProbeStructure : register(t15, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfProbeRelightRaysPushedIndex {

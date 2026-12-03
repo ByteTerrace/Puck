@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Capture;
 using Puck.Abstractions.Presentation;
 using Puck.Maths;
@@ -230,7 +231,7 @@ public sealed class FrameCaptureController : IDisposable {
                 session.Fault = exception;
 
                 try {
-                    Console.Error.WriteLine(value: $"capture | disabled after error: {exception.Message}");
+                    EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"capture | disabled after error: {exception.Message}");
                 } catch (Exception) {
                     // The session is already disabled; there is no second error channel safe for the render thread.
                 }

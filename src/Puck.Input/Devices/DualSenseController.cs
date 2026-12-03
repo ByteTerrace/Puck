@@ -269,7 +269,7 @@ public sealed class DualSenseController : IGamepadParser, IRumbleParser, ILedPar
             return;
         }
 
-        Console.Error.WriteLine(value: $"[gamepad] DualSense IMU calibration unavailable after {CalibrationReadAttempts} attempts; using nominal scale");
+        EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: $"[gamepad] DualSense IMU calibration unavailable after {CalibrationReadAttempts} attempts; using nominal scale");
     }
     private void LoadFirmwareVersion() {
         Span<byte> report = stackalloc byte[Math.Clamp(
@@ -472,7 +472,7 @@ public sealed class DualSenseController : IGamepadParser, IRumbleParser, ILedPar
         )
         ) {
             // A readable but implausible calibration is a property of this pad, so retrying cannot fix it.
-            Console.Error.WriteLine(value: "[gamepad] DualSense IMU calibration implausible; using nominal scale");
+            EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: "[gamepad] DualSense IMU calibration implausible; using nominal scale");
 
             return true;
         }

@@ -43,6 +43,31 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
+**The current goal (the owner's ruling):** frame rate and iteration time had
+the previous week, so this campaign works on other open items, especially
+coupled areas, and solves these three fully with the whole team before
+anything else:
+
+1. **The ship path:** [failing tests to route](#failing-tests-to-route)
+   green, then [the release](#the-release) on Azure with its cache sets, then
+   each partner on a clean player install running alone and against the
+   hosted authority.
+2. **Networked play** (M1 and M2, [Next](#next) item 4): a seat on another
+   machine plays the gallery root as it plays locally, a hosted world
+   delivered whole to a client, generated replication records,
+   [a multi-seat client](#a-multi-seat-client), the bot-crowd verb, and the
+   [security review](#security-review)'s withdrawal door before the hosted
+   world admits anyone.
+3. **Cross-world composition:** avatar modules that travel (item 16),
+   transfers and federation, and the mechanisms under the portal-reached labs.
+
+Memory and state handling ([Next](#next) item 8,
+[residency](#residency-and-streaming), the scratch context) run beside the
+three. Frame time, bake time and look work wait unless they block one of the
+three; when other work exposes one, it is fixed at its cause, never run as
+its own campaign. Before a finding or a partner's report becomes a lane, the
+lead checks it against this list. The newest report doesn't set the order.
+
 **To continue where the last lead stopped**, in order:
 
 1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
@@ -308,8 +333,8 @@ projects, and push `main` once a bulk window and the Azure release pass.
 
 - `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
-- `tests/Puck.World.Tests` and `tests/Puck.SdfVm.Tests`. Among the latter,
-  26 `SdfMeshIrradianceLawTests` failures at the last reading. They split into reflection breaks
+- `tests/Puck.World.Tests` and the irradiance laws in `tests/Puck.SdfVm.Tests`.
+  The irradiance failures include reflection breaks
   (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
   (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
   waiting on `!Settling`, which no longer waits on the history fill.
@@ -371,7 +396,7 @@ On the labs and the gallery root:
     captured each frame after the reload, with `world.residency`'s `handed`
     and `ahead` and `holes` zero on the floor line.
 - **An off-view caster's shadow sweeping the floor** leaves no ghost.
-- **`SdfWorldPassesLawTests`**, items 10 and 11 below: they are laws, so
+- **SDF render-pass laws**, items 10 and 11 below: they are laws, so
   they run now, under `puck lease heavy`.
 - **The affine bounds lane's laws**, and its review-only skip review
   (`SdfMeshPathBake.Classify`, `FixedAffineForms`).
@@ -395,7 +420,7 @@ Items 1 to 9 below were written against the retired debug world
 (`worlds/debug/debug.puck`), which is never compiled, booted or validated
 (`AGENTS.md`); port any unmoved subject into `worlds/debug/gallery-root.puck`,
 a lab under `worlds/debug/labs/`, or `worlds/standard/` and run the check there
-instead (items 10 and 11 run directly against `SdfWorldPassesLawTests`):
+instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 
 1. **The two defects, read again on Vulkan and at the bar's size.** Both were
    read on Direct3D 12 in a window of 1280 by 900 on the RTX 4070.
@@ -517,24 +542,23 @@ instead (items 10 and 11 run directly against `SdfWorldPassesLawTests`):
      far wall, `world.screenshot <path>.png presented 16`) on both backends:
      the resolve reads each sample's air from views, so the haze along a
      silhouette holds as it did.
-10. **Two render-graph laws wait on one run each.** `SdfWorldPassesLawTests`
-    holds both, and each fails on the head after the plan changes of the GPU
-    leap, with a cause no reading has named:
+10. **Two render-graph laws wait on one run each.** Both failed after the plan
+    changes of the GPU leap:
     - `CadenceRunsExactlyTheChangedClass(palette, both)`: the cadence
-      assertion in its `Cadence` file fails.
+      assertion in `SdfPassCadenceLawTests` fails.
     - `PickingCopiesOnePixelOnlyOnDemandAndWaitsForCompletion`: three copies
-      where none was asked for.
+      where none was asked for in `SdfPassPickingLawTests`.
 
     Run them by `--filter-method`, with
     `AMovingPointerGetsAnAnswerEveryRoundTripWithOneCopyInFlight` beside the
     picking law, and read the failing assertion before changing either.
-11. **`SdfWorldPassesLawTests` run whole: one re-run owed.** A rig whose
+11. **SDF render-pass laws.** A rig whose
     irradiance volume never settled used to fail about fifty laws and leave the
     process holding about 15 GB. The stuck term was `worker`: the probe scene's
     root was never uploaded while views stood, which
     `SdfWorldPasses.StageOwedCopies` now stages. `TemporalRig` releases its
     residencies, runtime and feed when its constructor throws, so a failing law
-    no longer leaves native storage held. Run the class once under
+    no longer leaves native storage held. Run the render-pass laws under
     `puck lease heavy` and read what still fails; a law that still waits out a
     volume names its cause in the `settling=` term of `world.probe`.
 

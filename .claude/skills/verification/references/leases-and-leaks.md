@@ -86,8 +86,13 @@ them.
   booting a build made some other way.
 - `gate` and `affected` hold the heavy lease through each heavy suite, and
   `puck test` holds it whenever it runs more than one world; a single world
-  stays unleased. A child of a process that already holds a lease is admitted
-  beside its parent's slot, so a run does not wait on itself.
+  stays unleased. The verbs that bake or trace in their own process
+  (`mesh audit`, `mesh preview`, `mesh scene`) hold it through their work,
+  sized from their selection (one creation group is a `Step`, anything more a
+  `OfflineBake`, judged by its own peak, never a measured test suite's), and take `--wait` like `puck lease heavy`, defaulting to two
+  hours. None of these is wrapped by hand. A child of a process that already
+  holds a lease is admitted beside its parent's slot, so a run does not wait
+  on itself.
 - A GPU lease does not reserve CPU or memory. Parallel headless replay workers
   can starve startup and decoding while no other windowed World owns the GPU.
   Keep such a functional boot separate from a performance comparison: require
@@ -108,7 +113,7 @@ its own `puck lease heavy` call.
 Focused CPU-only laws with small fixtures can run directly; the heavy lease is
 for memory-heavy or broad suite runs, not every invocation of a test assembly.
 A whole class of rig laws is a suite run, however it is started: each law of
-`SdfWorldPassesLawTests` builds a residency and an irradiance volume on the
+The render-pass laws build a residency and an irradiance volume on the
 fake device, and the class run as one process (`--filter-class` on the test
 assembly) holds many gigabytes with no lease to admit it. Name one law by
 `--filter-method`, or run the class under `puck lease heavy`.

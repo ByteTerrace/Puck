@@ -243,8 +243,6 @@ public static partial class SdfWorldPackage {
     public const uint SurfaceTileEdge = 16;
     /// <summary>The screen standby colour and key-light share.</summary>
     public const string ScreenStandby = "screenStandby";
-    /// <summary>The pass-group value set to one to skip the screens' area lights (<c>uint</c>).</summary>
-    public const string DisableScreenLights = "disableScreenLights";
     /// <summary>The pass-group value set to one to publish premultiplied geometry color and coverage without background sky
     /// (<c>uint</c>), for a far sky layer.</summary>
     public const string GeometryOnly = "geometryOnly";
@@ -467,7 +465,6 @@ public static partial class SdfWorldPackage {
         Value(name: AmbientObscurance, type: ShaderValueType.Float3),
         Value(name: SurfaceQuality, type: ShaderValueType.Uint4),
         Value(name: ScreenStandby, type: ShaderValueType.Float4),
-        Value(name: DisableScreenLights, type: ShaderValueType.Uint),
         Value(name: GeometryOnly, type: ShaderValueType.Uint),
         Value(name: ScreenReflections, type: ShaderValueType.Uint),
         Value(name: ReflectionSteps, type: ShaderValueType.Uint),
@@ -521,6 +518,7 @@ public static partial class SdfWorldPackage {
         Table(element: ShaderValueType.Uint, name: MeshIrradiance),
         Table(element: ShaderValueType.Uint, name: FrameSampled),
         Table(element: ShaderValueType.Uint, name: MeshDrawRecords),
+        Table(element: ShaderValueType.Uint, name: MeshIrradianceLights),
     ];
     /// <summary>Gets the values the mesh bake's two kernels, the instance mask and the field sampler, read from their own
     /// pass block beside the extent: the live program's instance-mask width, the dispatch's lattices and their

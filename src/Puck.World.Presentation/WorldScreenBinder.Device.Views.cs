@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.Shaders;
@@ -36,7 +37,7 @@ public sealed partial class WorldScreenBinder {
             transforms: source.MovedTransforms,
             work: residency.Work
         );
-        Console.Error.WriteLine(value: $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]");
 
         return new ViewResidency(
             Residency: residency,

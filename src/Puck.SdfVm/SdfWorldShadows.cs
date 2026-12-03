@@ -1736,10 +1736,9 @@ internal sealed class SdfWorldShadows : IDisposable {
                     destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader);
             }
 
-            recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer,
+            recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
                 index: ((firstX | (firstY << 8)) | (flagsOnly ? (1u << SdfKernelInterfaces.MeshShadowBlockFlagsOnlyShift) : 0u)),
-                pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
-            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: ((lastX - firstX) + 1u), groupCountY: ((lastY - firstY) + 1u), groupCountZ: 1u);
+                groupCountX: ((lastX - firstX) + 1u), groupCountY: ((lastY - firstY) + 1u));
             m_blockReductions++;
             m_blocksReduced += (long)(((lastX - firstX) + 1u) * ((lastY - firstY) + 1u));
         }

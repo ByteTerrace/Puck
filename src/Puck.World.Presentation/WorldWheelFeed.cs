@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.Overlays;
@@ -202,7 +203,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
         );
 
         if (state.CommitSector != hoverSector) {
-            Console.Error.WriteLine(value: $"[player.wheel] hover -> {hoverSector} ({hoverReason}) axisKnown={state.Gesture.AxisKnown} axisNeutral={state.Gesture.AxisNeutral} axis={state.Gesture.Axis} axisSeq={state.Gesture.AxisSequence} pointerSeq={state.PointerSequence}");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] hover -> {hoverSector} ({hoverReason}) axisKnown={state.Gesture.AxisKnown} axisNeutral={state.Gesture.AxisNeutral} axis={state.Gesture.Axis} axisSeq={state.Gesture.AxisSequence} pointerSeq={state.PointerSequence}");
         }
 
         state.CommitArmed = true;
@@ -276,7 +277,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
     }
     private static void Close(int slot, SeatState state) {
         if (state.Wheel is not null) {
-            Console.Error.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} closed (armed={state.CommitArmed}, sector={state.CommitSector}, '{state.CommitLabel}')");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} closed (armed={state.CommitArmed}, sector={state.CommitSector}, '{state.CommitLabel}')");
         }
 
         state.Wheel = null;
@@ -471,7 +472,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
 
         var state = m_state[slot];
 
-        Console.Error.WriteLine(value: $"[player.wheel] commit requested (armed={state.CommitArmed}, open={(m_bindings.WheelView(slot: slot) is not null)}, sector={state.CommitSector}, '{state.CommitLabel}')");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] commit requested (armed={state.CommitArmed}, open={(m_bindings.WheelView(slot: slot) is not null)}, sector={state.CommitSector}, '{state.CommitLabel}')");
 
         if (state.Gesture.Cancelled) {
             return BindingWheelCommitResult.Cancelled(
@@ -534,7 +535,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
         state.CommitArmed = false;
 
         if (state.CommitActivation is not { } activation) {
-            Console.Error.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} release cancelled ({state.CommitReason})");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} release cancelled ({state.CommitReason})");
             Flash(
                 outcome: OverlayWheelOutcome.Cancelled,
                 sector: -1,
@@ -558,7 +559,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
         );
 
         if (outcome.Status == BindingWheelCommitStatus.Dispatched) {
-            Console.Error.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} committed ring {(state.CommitRing + 1)} sector {(state.CommitSector + 1)} '{state.CommitLabel}' -> {activation.Command}");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} committed ring {(state.CommitRing + 1)} sector {(state.CommitSector + 1)} '{state.CommitLabel}' -> {activation.Command}");
         }
 
         Flash(
@@ -806,7 +807,7 @@ public sealed class WorldWheelFeed : IWorldWheelConsumer {
             );
 
             if (opened) {
-                Console.Error.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} opened '{wheel.Id}' (armed={state.CommitArmed}, carried='{state.CommitLabel}', grace={wheel.Style.SelectionGraceSeconds}s)");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[player.wheel] seat {PlayerRoster.DisplayNumber(slot: slot)} opened '{wheel.Id}' (armed={state.CommitArmed}, carried='{state.CommitLabel}', grace={wheel.Style.SelectionGraceSeconds}s)");
 
                 if (!ReferenceEquals(
                     objA: state.GestureWheel,

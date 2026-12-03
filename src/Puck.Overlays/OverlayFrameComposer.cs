@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Shaders;
 
@@ -215,7 +216,7 @@ public sealed class OverlayFrameComposer {
 
         m_frameSlotOverflowEpisodeOpen = true;
 
-        Console.Error.WriteLine(value: $"[unified-overlay] more than {OverlayFrameSlots.SlotCount} distinct HUD frame source bindings were requested this frame; the additional element was omitted because every shader-backed frame slot was occupied. Each HUD document is capped at {OverlayFrameSlots.SlotCount}, and a cross-fading element occupies two slots (its incoming and outgoing sources) until the fade completes; reduce the combined world-plus-seat source set.");
+        EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[unified-overlay] more than {OverlayFrameSlots.SlotCount} distinct HUD frame source bindings were requested this frame; the additional element was omitted because every shader-backed frame slot was occupied. Each HUD document is capped at {OverlayFrameSlots.SlotCount}, and a cross-fading element occupies two slots (its incoming and outgoing sources) until the fade completes; reduce the combined world-plus-seat source set.");
     }
     // Loud once per episode, per channel, per cause: a channel exceeding its own reservation
     // (OverlayFrameBuilder.Dropped) and a writer refusing its own excess at a self-declared cap
@@ -266,7 +267,7 @@ public sealed class OverlayFrameComposer {
 
         m_refusalEpisodeOpen[index] = true;
 
-        Console.Error.WriteLine(value: $"[unified-overlay] channel \"{OverlayChannelLeases.NameOf(channel: channel)}\" refused its own excess at a writer-declared cap (NOT a reservation overflow — its reservation is fine): {Describe(
+        EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[unified-overlay] channel \"{OverlayChannelLeases.NameOf(channel: channel)}\" refused its own excess at a writer-declared cap (NOT a reservation overflow — its reservation is fine): {Describe(
             counts: refused,
             reservation: reservation,
             verb: "refused",
@@ -288,7 +289,7 @@ public sealed class OverlayFrameComposer {
 
         m_overflowEpisodeOpen[index] = true;
 
-        Console.Error.WriteLine(value: $"[unified-overlay] channel \"{OverlayChannelLeases.NameOf(channel: channel)}\" exceeded its own reservation and refused whole records: {Describe(
+        EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[unified-overlay] channel \"{OverlayChannelLeases.NameOf(channel: channel)}\" exceeded its own reservation and refused whole records: {Describe(
             counts: dropped,
             reservation: reservation,
             verb: "dropped",

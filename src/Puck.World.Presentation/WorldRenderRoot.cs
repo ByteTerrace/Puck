@@ -26,7 +26,7 @@ public sealed class WorldOverlayGlyphs {
         Pack = new OverlayGlyphAtlasSet(fontsDirectory: fontsDirectory).LoadOverlayPack(extraCodePoints: icons.ExtraCodePoints);
 
         if (Pack is null) {
-            Console.Error.WriteLine(value: $"[unified-overlay] skipped: no usable glyph atlas under '{fontsDirectory}' (restore the committed fixed-UI assets).");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable glyph atlas under '{fontsDirectory}' (restore the committed fixed-UI assets).");
         }
     }
 
@@ -339,7 +339,7 @@ public static class WorldRenderRoot {
                         presets: sp.GetService<IWorldQualityPresets>(),
                         profile: WorldDeviceProfiles.Select(adapterName: identity.AdapterName, render: render),
                         render: render,
-                        report: static applied => Console.Error.WriteLine(value: applied.Output)
+                        report: static applied => EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: applied.Output)
                     );
                 }
                 display.Follow(

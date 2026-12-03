@@ -36,13 +36,15 @@ public static class MeshPreviewCommand {
         var shadingOption = new Option<string>(name: "--shading") { DefaultValueFactory = static _ => "smooth", Description = "smooth lights each pixel by the mesh's normals interpolated across the triangle; flat lights each triangle by its own face normal, which shows the tessellation." };
         var openOption = new Option<bool>(name: "--open-edges") { DefaultValueFactory = static _ => true, Description = "Tint red each triangle that holds an edge no other triangle shares; false leaves every triangle in its material's colour." };
         var levelOption = CliOptions.Count(defaultValue: 0, description: "Draw each group at this level of its collapse chain, clamped to its last, as a view whose pixels allow that level's error draws it; zero draws the merged surface.", minimum: 0, name: "--level");
+        var waitOption = HeavyLease.WaitOption();
         var command = new Command(
             description: "Bakes a prototype's rest mesh on the CPU (the bake mesh audit --cpu measures), joins its groups in the creation's frame and draws it from standard views (front, back, both sides, four three-quarter views, top, below) and any named view as lit, palette-coloured PNGs and one contact sheet, with no device. Paints, insets and wear are omitted and each image says so; an animated creation is drawn at its pooled rest pose. Reports triangles, groups and open edges.",
             name: "preview"
-        ) { worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption, levelOption };
+        ) { worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption, levelOption, waitOption };
 
         command.SetAction(action: parseResult => Run(
             level: parseResult.GetValue(option: levelOption),
+            wait: parseResult.GetValue(option: waitOption),
             openEdges: parseResult.GetValue(option: openOption),
             output: parseResult.GetValue(option: outputOption)!,
             prototype: parseResult.GetValue(option: prototypeOption)!,
@@ -55,7 +57,7 @@ public static class MeshPreviewCommand {
         return command;
     }
 
-    private static int Run(string world, string prototype, string output, string[] views, string size, string shading, bool openEdges, int level) {
+    private static int Run(string world, string prototype, string output, string[] views, string size, string shading, bool openEdges, int level, int wait) {
         var parts = size.Split(separator: ['x', 'X']);
 
         if ((parts.Length != 2) || !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var width, s: parts[0], style: NumberStyles.None) || !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var height, s: parts[1], style: NumberStyles.None) || (width < 64) || (height < 64) || (width > 4096) || (height > 4096)) {
@@ -88,6 +90,10 @@ public static class MeshPreviewCommand {
         var first = Instance(group: named[0], scene: scene);
         var selected = named.Where(predicate: group => (Instance(group: group, scene: scene) == first)).ToArray();
         var anchor = selected.FirstOrDefault(predicate: static group => group.Dynamic);
+        // The bake time it reports leaves out the wait for admission.
+        clock.Stop();
+        using var heavy = WorldAdmission.HoldHeavy(kind: MeshCommand.PeakOf(selected: selected), verb: Verb, waitSeconds: wait);
+        clock.Start();
         var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene, surfaceOnly: level == 0);
         var bakeSeconds = clock.Elapsed.TotalSeconds;
         var subject = Join(anchor: anchor, baked: baked, level: level, scene: scene, selected: selected, openEdges: openEdges, report: out var report);

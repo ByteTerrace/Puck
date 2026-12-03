@@ -23,7 +23,8 @@ public sealed partial class WorldEnvironmentResolve {
                 Tint: Rgb(mirror, indirect?.Apply?.Tint, Vector3.One),
                 Contact: Scalar(mirror, indirect?.Apply?.Contact, 1f, WorldValueFields.IndirectContact, applySite)),
             new SdfIndirectBudget(RelightPerFrame: (indirect?.Budget?.RelightPerFrame ?? 0), TracePerFrame: (indirect?.Budget?.TracePerFrame ?? 0), Age: (indirect?.Budget?.Age ?? 0f)),
-            new SdfIndirectLightingGrid(indirect?.LightingGrid?.DirectionDegrees ?? 0, indirect?.LightingGrid?.Radiance ?? 0));
+            new SdfIndirectLightingGrid(DirectionDegrees: (indirect?.LightingGrid?.DirectionDegrees ?? 0), Radiance: (indirect?.LightingGrid?.Radiance ?? 0),
+                Openings: (indirect?.LightingGrid?.Openings ?? 0)));
     }
 }
 /// <summary>The immutable indirect controls resolved through the environment's existing bindings and clocks.</summary>

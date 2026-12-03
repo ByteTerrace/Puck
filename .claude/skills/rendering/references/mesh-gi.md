@@ -419,7 +419,7 @@ read again is refilled and republished whole.
   the camera sample's light (`sdfMeshAnswers`, below).
   `SdfMeshIrradianceGatherDeviceLawTests` runs both gathers on one published
   volume and requires the same sixteen slots, weights, share and measured flags
-  on both backends; `SdfMeshIrradianceLawTests.FarField.cs` holds the four-storey
+  on both backends; `SdfIrradianceFarFieldLawTests` holds the four-storey
   hall's segment-test counts.
 - Each level's window centres on the box of the cameras of every view the
   residency renders when the box fits in the window's middle, and on the first
@@ -504,7 +504,7 @@ read again is refilled and republished whole.
   probe that read zero before the light reached it is relit by the next sweep,
   and a geometry change wakes every probe. Never retire a probe on its own
   small change (the baffled-rooms and red-to-green laws in
-  `SdfMeshIrradianceLawTests.Relight.cs`). A switched-off lamp's bounce decays
+  `SdfIrradianceRelightLawTests`). A switched-off lamp's bounce decays
   over the sweeps, under a thousandth of the lit value in the point-light law.
   `render.indirect.bounces` zero switches the bounce off; any other value
   switches it on.
@@ -584,7 +584,15 @@ read again is refilled and republished whole.
   `E = L·P·cos / (d² + P/π)` windowed at its range, as a screen's face lights
   (`AddEmitters`, `sdfProbeEmitters`, shared by the relight and the camera
   sample); the bounce of that light reaches other probes through the probes
-  about their hits. The rows carry the patches after the lights
+  about their hits. An opening (a window or portal, `SdfScreenFace.Opening`)
+  lights only this way: it is no face light, and each bound, uncarried opening is
+  one more patch (`SdfWorldTables.OpeningLights`), whose radiance is its
+  picture's mean read back from the screens' reduction
+  (`SdfSkyEnvironmentRecorder`'s `screen-means` copy), snapped on the
+  `openings` grid and times the screens gain under the screens source
+  (`SdfMeshIrradiance.OpeningEmitters`). Its patches join the local key, so a
+  picture whose mean crosses a grid line relights the probes it reaches without
+  starting an epoch. The rows carry the patches after the lights
   (`SdfMeshProbeRelight.EmitterRows`, their count in the epoch row's fourth
   lane), and `RelightRays` prices one ray a patch in range. A group whose
   shapes emit traces what it draws, never its floor, so its patches are its
@@ -871,10 +879,27 @@ read again is refilled and republished whole.
   that resolves a scene (`RefreshScene`), as a faulted worker or meter fails
   `Stage`.
 - A record is `SdfMeshIrradianceProbe.ProbeWords` words: the key, sky shares,
-  radiance cube, light bits, origin and sky-light cube before
+  radiance cube, origin and sky-light cube before
   `SdfMeshIrradianceProbe.DepthWord`, then the packed first-hit surface words and
   packed normal-gradient words; `world.budget` and `world.probe` print the
-  table's bytes per tier. The GPU runtime releases its trace payload once the batch is relit.
+  table's bytes per tier. A probe's traced-light list is no part of its record:
+  the feedback table holds every slot's list in a plane after the records
+  (`SdfMeshIrradianceProbe.ListPlaneWord`, `TableWords`), which a batch's commit
+  scatters, `ReadRecords` copies back and the CPU's `Lights` keep. The readers
+  read occluded-light masks instead (`SdfMeshProbeLightMasks`, the World table
+  `sdfMeshIrradianceLights`): each level keys a sorted table of every light a
+  probe of its window can trace and a receiver it answers can be lit by
+  (`SdfMeshIrradiance.LightTablesOf`), with a reverse map from light index to
+  rank, and a slot's mask sets rank r's bit when the probe traced that light and
+  found it occluded; an unkeyed or untraced light reads visible. A mask is read
+  only under the map it was written with: a batch whose tables differ from the
+  keyed ones uploads the keyed words and rebuilds every slot's mask from the list
+  plane (`sdfProbeLightsKey`, `passes/sdf-probe-lights.hlsli`) in the commit's submission, before any later
+  reader. A grown mask buffer is bound only when the job that keyed it
+  completes; until then each commit writes its slots into the bound one too, and
+  no background job is taken between that bind and its upload
+  (`BindsBackgroundWork`), so a view never reads a mask keyed under another map
+  than the records it reads. The GPU runtime releases its trace payload once the batch is relit.
   Its retained `LightBlock` holds only visibility metadata and captured input identity;
   previous light remains in the GPU hit cache. The CPU reference keeps complete blocks.
   `world.budget` reports actual CPU key/block bytes, the bounded query limit and the added device history.
@@ -957,7 +982,7 @@ read again is refilled and republished whole.
   final shading and `world.exposure`. Check an outdoor view and move across
   the volume boundary as well as examining stills inside it.
 
-`SdfMeshIrradianceLawTests` holds the live two-room/slab trace scene. A law makes
+`SdfIrradiancePointLightLawTests` uses the two-room trace scene with a separating slab. A law makes
 its volumes through `Volume()`, which disposes them when the law ends: a volume
 subscribes to the shared memory account's trim event until `Dispose`, which
 otherwise keeps every law's traced probes alive (the class reached 9 GB; disposed,
@@ -987,7 +1012,8 @@ relight reads it, and it moved past the bound authored for it.
   its zero.
 - **Each read value is measured on the authored grid**
   (`render.indirect.lightingGrid`, `SdfIndirectLightingGrid`): a direction on
-  `directionDegrees`, a colour, a weight and a sky texel on `radiance`. The grid
+  `directionDegrees`, a colour, a weight and a sky texel on `radiance`, an
+  opening's picture mean on `openings`. The grid
   is stateless, a function of the current frame and never of the last capture,
   so a drain stays a function of the scene, the windows and the captured values.
   Steady motion then recaptures when it crosses a grid line, a few times a

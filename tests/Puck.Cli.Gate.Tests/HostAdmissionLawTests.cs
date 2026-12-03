@@ -234,7 +234,7 @@ public sealed class HostAdmissionLawTests {
         using var directory = new Puck.Testing.TemporaryDirectory();
         var clock = new GateClock();
         var tracker = new HostStartTracker(directory.RootPath);
-        var ticks = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+        var ticks = ProcessInspection.StartTicks(processId: Environment.ProcessId);
         var cpu = 100.0;
 
         HostRunningStart Start(DateTimeOffset? idleSince = null) => new(Id: Environment.ProcessId, Kind: HostStartKind.HeavySuite, PrivateGb: 3.9, StartTicks: ticks, CpuSeconds: cpu, IdleSince: idleSince);
@@ -687,6 +687,7 @@ public sealed class HostAdmissionLawTests {
         Assert.Equal(actual: crowded.ToString().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Select(selector: static line => line.TrimEnd()).ToArray(), expected: [
             "gate: waiting for host capacity before lease heavy b (at most 120 minutes): no CPU headroom: cpu=95% with 1 other heavy holder(s) running (other-lane run PID 41); a further heavy start needs cpu under 50%.",
             "gate: still waiting before lease heavy b after 10 minutes: no CPU headroom: cpu=95% with 1 other heavy holder(s) running (other-lane run PID 41); a further heavy start needs cpu under 50%.",
+            "gate: admitted lease heavy b: free memory 64.0GB covers 7.0GB (7.0GB expected private working set plus 0.0GB growth in 0 start(s)), and no commit limit is enforced; this machine has not measured a heavy suite, so this start teaches it.",
             "gate: capacity returned for lease heavy b.",
         ]);
         Assert.Equal(expected: TimeSpan.FromMinutes(minutes: 15), actual: clock.GetElapsedTime(startingTimestamp: started));
@@ -732,6 +733,50 @@ public sealed class HostAdmissionLawTests {
         // The tree stops growing for a plateau while it keeps using CPU: the hold counts only what it holds.
         clock.Advance(HostStartTracker.Plateau);
         Assert.Equal(expected: 0, actual: tracker.Judge(clock: clock, kind: HostStartKind.HeavySuite, reading: Reading(1.0, replica with { CpuSeconds = 60 }), reserve: false, thresholds: Thresholds).GrowthGb, precision: 6);
+    }
+
+    // Two offline bakes (a whole-world `mesh audit --cpu`) started together on a 16 GB machine with 11.5 GB free and no commit
+    // limit enforced (Linux without strict overcommit): the first is admitted, saying what admitted it, and the second, beside
+    // the first's hold still holding 1.5 GB, waits and is refused at its bound. A heavy test suite this machine measured at
+    // 2.4 GB resident does not stand in for a bake's peak: judged by that window, both bakes were admitted at once.
+    [Fact]
+    public void ASecondOfflineBakeBesideAFirstsHoldWaitsWhenFreeMemoryCannotHoldBothPeaks() {
+        using var directory = new Puck.Testing.TemporaryDirectory();
+        var peaks = Path.Combine(directory.RootPath, HostStartTracker.ObservationDirectory);
+
+        Directory.CreateDirectory(peaks);
+        File.WriteAllText(Path.Combine(peaks, nameof(HostStartKind.HeavySuite)), "1 1 3.2 2.4 2.5\n");
+
+        var machine = HostLoadThresholds.For(installedRamGb: 16, logicalProcessors: 6);
+        var clock = new GateClock();
+        var tracker = new HostStartTracker(directory.RootPath);
+        using var alone = new StringWriter();
+
+        Assert.True(condition: HostAdmission.Wait("mesh audit", false, false, () => Sample(ram: 11.5), clock, _ => Assert.Fail(message: "a lone bake with room must not wait"), alone, CancellationToken.None, machine, TimeSpan.Zero, null, HostStartKind.OfflineBake, tracker));
+        Assert.Contains(actualString: alone.ToString(), expectedSubstring: "gate: admitted mesh audit: free memory 11.5GB covers 7.0GB");
+        Assert.Contains(actualString: alone.ToString(), expectedSubstring: "no commit limit is enforced");
+        // The lease's first pass only waits for headroom; the reserving pass after it prints the one admitted line.
+        using var waited = new StringWriter();
+
+        Assert.True(condition: HostAdmission.Wait("mesh audit", false, false, () => Sample(ram: 11.5), clock, _ => Assert.Fail(message: "a lone bake with room must not wait"), waited, CancellationToken.None, machine, TimeSpan.Zero, null, HostStartKind.OfflineBake, new HostStartTracker(directory.RootPath), reserve: false));
+        Assert.Equal(expected: string.Empty, actual: waited.ToString());
+        Assert.False(condition: Admits(boundSeconds: 0, clock: clock, kind: HostStartKind.OfflineBake, on: machine, reading: Sample(ram: 11.5, holds: [HeavyHold(kind: HostStartKind.OfflineBake, privateGb: 1.5)]), tracker: new HostStartTracker(directory.RootPath)));
+    }
+
+    // A ready windowed World counts only what it holds, until it opens a bake: that bake's share of a whole cold bake is
+    // reserved at once, at the cold profile's expected peak (22 GB here, 15.4 GB resident), never past that peak above what
+    // the World already holds, and nothing once the bake is done.
+    [Fact]
+    public void AReadyWorldsOpenBakeReservesItsShareOfAColdBakeFromTheFirstReading() {
+        var clock = new GateClock();
+        var tracker = new HostStartTracker();
+        var world = new HostRunningStart(Id: 31, Kind: HostStartKind.WindowedWorld, PrivateGb: 6, PrivateResidentGb: 4, Ready: true, StartTicks: 31);
+        double Growth(HostRunningStart start) => tracker.Judge(clock: clock, kind: HostStartKind.Step, reading: Sample(commit: 25, starts: [start]), reserve: false, thresholds: Thresholds).GrowthGb;
+
+        Assert.Equal(expected: 0, actual: Growth(start: world));
+        Assert.Equal(expected: 5.5, actual: Growth(start: (world with { BakeShare = 0.25 })), precision: 6);
+        Assert.Equal(expected: 16, actual: Growth(start: (world with { BakeShare = 1.25 })), precision: 6);
+        Assert.Equal(expected: 0, actual: Growth(start: world));
     }
 
     private static string HostAdmissionReason(double ram) {

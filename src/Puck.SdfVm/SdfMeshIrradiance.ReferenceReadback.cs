@@ -69,7 +69,7 @@ public sealed partial class SdfMeshIrradiance {
             if (scratch.Slots[i] < 0) { continue; }
             var record = result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords + SdfMeshProbeRelight.OutputWords, SdfMeshIrradianceProbe.ProbeWords);
             if (!Holds(record, scratch.Cells[i].Cell)) { continue; }
-            DecodeRecord(record, scratch.Hits, scratch.Lights, i);
+            DecodeRecord(result.Span.Slice(i * SdfMeshProbeGpuWork.ReadRecordWords, SdfMeshProbeGpuWork.ReadRecordWords), scratch.Hits, scratch.Lights, i);
             var xy = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord]);
             var zi = VectorFunctions.UnpackHalf2x16(record[SdfMeshIrradianceProbe.OffsetWord + 1]);
             scratch.Probes.Add(scratch.Cells[i], new ProbeData(Geometry: geometry, HitsBlock: scratch.Hits.Index, HitIndex: i,

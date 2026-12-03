@@ -44,17 +44,19 @@ uint2 sdfGlassProbeBlockCell(uint entry) {
     return (sdfGlassBlockPixel(block, passGroup.imageExtent) / SDF_VIEWS_PROBE_RATE);
 }
 
-// The glass lookup's receiver at a pixel: its nearest visible glass front face (frame/sdf-glass-front.hlsli) and that
-// face's ray distance; false for a pixel of a tile the pool holds no slot for, or one with no glass face before its
-// opaque hit.
-bool sdfGlassProbeFront(SdfPixel p, uint2 pixel, uint viewIndex, out SdfMeshHit hit, out float t) {
-    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
-    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(p.view));
+// The glass lookup's receiver at a pixel: its nearest visible glass front face's ray distance and packed shading normal,
+// as the glass tiles pass resolved them into the sums' front words (frame/sdf-glass-front.hlsli); false for a pixel of a
+// tile the pool holds no slot for, or one with no glass face before its opaque hit.
+bool sdfGlassProbeFront(uint2 pixel, out float t, out uint packedNormal) {
     uint word;
 
-    hit = (SdfMeshHit)0;
-    t = opaque;
-    return (sdfGlassPixelWord(pixel, passGroup.imageExtent, word) && sdfGlassFrontAt(word, p.rayOrigin, p.rayDirection, opaque, hit, t));
+    t = 0.0;
+    packedNormal = SDF_VISIBILITY_ZERO_NORMAL;
+    if (!sdfGlassPixelWord(pixel, passGroup.imageExtent, word) || !sdfGlassFrontDistanceOf(word, 0.0, t)) {
+        return false;
+    }
+    packedNormal = sdfGlassFrontPackedNormalAt(word);
+    return true;
 }
 #endif
 
@@ -136,16 +138,11 @@ bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int 
     packedNormal = 0u;
     tolerance = 0.0;
     if (!sdfDebugComposesFinal(passGroup.debugMode)) { return false; }
-    SdfPixel p = sdfPixelAt(view, pixel, viewIndex);
-    SdfMeshHit hit;
     float t;
-    if (!sdfGlassProbeFront(p, pixel, viewIndex, hit, t)) { return false; }
+    if (!sdfGlassProbeFront(pixel, t, packedNormal)) { return false; }
+    SdfPixel p = sdfPixelAt(view, pixel, viewIndex);
     surfacePoint = sdfPixelSurfacePoint(p, t);
-    float3 face;
-    float curvature;
-    int frameSlot;
-    normal = sdfMeshSurfaceNormal(hit, surfacePoint, p.rayDirection, face, curvature, frameSlot);
-    packedNormal = sdfVisibilityPackNormal(normal);
+    normal = sdfVisibilityUnpackNormal(packedNormal);
     tolerance = sdfViewsProbeTolerance(p.pixelFootprint * t, abs(dot(p.rayDirection, normal)));
     return true;
 #else
@@ -282,11 +279,11 @@ SdfMeshProbes sdfProbeGatherOf(uint at) {
 void sdfProbeJobBox(SdfProbeJob job, ViewportData view, uint viewIndex, out float3 low, out float3 high) {
     SdfPixel p = sdfPixelAt(view, job.pixel, viewIndex);
 #if defined(SDF_GLASS_PROBES_PASS)
-    SdfMeshHit front;
     float t;
+    uint packedNormal;
 
     // A job's pixel is a receiver, which holds a front face (sdfProbeWantedReceiver).
-    sdfGlassProbeFront(p, job.pixel, viewIndex, front, t);
+    sdfGlassProbeFront(job.pixel, t, packedNormal);
 #else
     float t = asfloat(sdfVisibilityRecordBuffer[worldVisibilityRecord(job.pixel, viewIndex) + SdfVisibilityTWord]);
 #endif

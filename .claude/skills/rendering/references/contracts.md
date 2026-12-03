@@ -1237,11 +1237,14 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   the half segment, and the irradiance volume traces it as a point at its
   midpoint carrying its whole intensity (`SdfMeshIrradiance`'s capture), so a
   long tube is a chain of segments cut where walls or slabs close it off.
-  A bound screen is a light of its own, a face light of the lights table
+  A bound display is a light of its own, a face light of the lights table
   (`SdfLight.Face`: centre, unit facing in `SpotAxis`, area over π in `Weight`,
-  range in `Param`, slot in `SpotOffset`): its colour is its face's mean
+  range in `Param`, slot in `SpotOffset`). An opening is not: its slot holds a
+  record that lights nothing, and its light reaches the room only through the
+  irradiance volume as an emitting patch (`SdfWorldTables.OpeningLights`; see
+  [mesh GI](mesh-gi.md)). A display's colour is its face's mean
   luminance, which `passes/sdf-screen-emission.comp.hlsl` reduces from the
-  picture on the GPU with no readback (`sdfFaceLight`), a static one is traced
+  picture on the GPU (`sdfFaceLight`), a static one is traced
   by the irradiance volume for its visibility alone (no bounce; its place joins
   the volume's local key, so a face coming or moving relights the probes'
   bits without starting an epoch, and a slot a new screen claims reads the
@@ -1340,7 +1343,7 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   viewer's. A point or spot light's falloff is exactly zero at its range, each
   cluster shades only the lights from `SdfLightGrid` its depth box reaches (`SdfLightSelection`,
   `sdfViewsTileLights`), and a static one is occluded by the irradiance
-  volume's nearest-traced-lights list (`SdfLight.IsTraced`, `SdfMeshIrradianceProbe.TracedLights`, `sdfMeshLightVisibility`): a
+  volume's nearest traced lights, read as each probe's occluded-light mask (`SdfLight.IsTraced`, `SdfMeshIrradianceProbe.TracedLights`, `SdfMeshProbeLightMasks`, `sdfMeshLightVisibility`): a
   fixture that lights through a slab is an anchored light or a volume that
   holds no probe there. `world.exposure` reads each view's EV, its image
   meter's reading, target and band state, and its camera sample's source. An
@@ -1613,7 +1616,10 @@ the bake's (`SdfWorldTables.BindsBackgroundWork`, `BackgroundProgram`).
   per-face terms cancel badly against the far sky. Transmission integrates every
   glass material before the opaque hit; the nearest `SdfWorldPackage.GlassLayers`
   interfaces reflect, refract, emit and scatter: the sums’ layer list, nearest first, its first entry the near
-  interface (`frame/sdf-glass-front.hlsli`, `sdfGlassFrontAt`, the probe lookup's receiver too) and the rest
+  interface (`frame/sdf-glass-front.hlsli`), which the `glass-tiles` pass resolves once a pixel into the sums'
+  front words (`sdfGlassResolveFront`: the plane distance cut at the opaque hit, the shading and geometric
+  normals) and every later reader takes from them (`sdfGlassFrontAt`, `sdfGlassFrontDistanceOf`; the probe
+  lookup's receiver, the reflections and the shading alike), never resolving the plane again, and the rest
   after it (`sdfGlassNextLayer`), one loop composing front to back. The raster draws with no attachment
   (`SdfMeshRasterPass.GlassRenderPass`, a framebuffer of the allocated render extent): an interface's distance
   is its triangle's plane along the pixel's ray (`sdfGlassInterfaceAt`), the entry's distance code where the ray

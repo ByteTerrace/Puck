@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Puck.Abstractions;
 using Puck.DirectX.Interfaces;
 using Puck.DirectX.Interop;
 using Windows.Win32;
@@ -501,7 +502,7 @@ public static unsafe partial class DirectXCommandCalls {
             // Nothing more can be waited on: a removed device counts as drained, and a hung one is reported rather than
             // waited on forever, so the teardown that called goes on to release its objects.
             if (HResultExtensions.DxgiErrorDeviceHung == stalled) {
-                Console.Error.WriteLine(value: $"[d3d12] {StalledMessage(reason: stalled)}");
+                EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: $"[d3d12] {StalledMessage(reason: stalled)}");
             }
 
             return false;

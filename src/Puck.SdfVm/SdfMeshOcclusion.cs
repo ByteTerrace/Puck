@@ -553,18 +553,11 @@ internal sealed class SdfMeshOcclusion : IDisposable {
             return;
         }
 
-        recorder.PushIndex(
-            bindPoint: GpuBindPoint.Compute,
-            commandBufferHandle: commandBuffer,
-            index: ((step << SdfKernelInterfaces.MeshLevelShift) | level),
-            pipelineLayoutHandle: pipeline.LayoutHandle,
-            stageFlags: GpuShaderStage.Compute
-        );
         var groups = invocations.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupSize);
 
-        recorder.Dispatch(commandBufferHandle: commandBuffer,
+        recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: ((step << SdfKernelInterfaces.MeshLevelShift) | level),
             groupCountX: Math.Min(val1: groups, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow),
-            groupCountY: groups.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountZ: 1u);
+            groupCountY: groups.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow));
     }
     // The first word of each phase's compact list in the draws buffer, past every phase's slots, and of the group counts,
     // past every compact list, each the commands a phase can emit long (sdfOcclusionCompact).
