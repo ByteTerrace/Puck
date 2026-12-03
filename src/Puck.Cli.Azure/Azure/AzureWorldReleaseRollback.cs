@@ -57,7 +57,7 @@ public static partial class AzureCommand {
                 ).ConfigureAwait(continueOnCapturedContext: false);
                 var runner = new WorldReleaseQualificationRunner(
                     fixture,
-                    Path.GetFullPath(path: "artifacts/world-release-qualification"),
+                    AzurePaths.WorldReleaseQualification,
                     activeEngine,
                     previousEngine,
                     archive: context.Archive,
