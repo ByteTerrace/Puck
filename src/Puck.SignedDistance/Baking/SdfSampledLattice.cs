@@ -446,7 +446,8 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// meeting at it rather than as a band of blended normals. Any other vertex gives such a vertex to the corners of the
     /// quads that face more than 25 degrees from its own normal: a vertex on a rounding narrower than its cell carries the
     /// rounding's normal, which the faces beyond it would otherwise blend across a cell. A quad folded against its own
-    /// vertices' normals neither splits nor lends its facing.</summary>
+    /// vertices' normals neither splits nor lends its facing. At a closing line the lattice can establish which way
+    /// the face points because the shared vertex represents both walls.</summary>
     /// <param name="workspace">The workspace owner charged for the split's native scratch, or null for unmetered work.</param>
     /// <returns>The contour with the split vertices appended and its quads renumbered to them; this contour when nothing
     /// splits.</returns>
@@ -504,9 +505,22 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             var outward = (((At(values: normals.Span, vertex: quads.Span[(4 * quad)]) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 1)])) +
                 At(values: normals.Span, vertex: quads.Span[((4 * quad) + 2)])) + At(values: normals.Span, vertex: quads.Span[((4 * quad) + 3)]));
 
-            // A quad folded against its own vertices' normals has no facing to shade by: it keeps their normals and
-            // lends its facing to no split.
-            facings[quad] = ((Vector3.Dot(vector1: facing, vector2: outward) > 0f) ? facing : Vector3.Zero);
+            var facesOut = (Vector3.Dot(vector1: facing, vector2: outward) > 0f);
+
+            if (!facesOut && HasBeside && (quad < axisList.Length)) {
+                var corners = quads.Span.Slice(start: (4 * quad), length: 4);
+
+                foreach (var vertex in corners) {
+                    if (Beside.Span[vertex] != ClosingGap) { continue; }
+
+                    // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
+                    // a face that meets it can supply a shading normal for its side of the line.
+                    facesOut = SdfContourFacing.Splits(axis: axisList[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
+                    break;
+                }
+            }
+
+            facings[quad] = (facesOut ? facing : Vector3.Zero);
         }
 
         // The quads around each vertex, as compressed rows.
