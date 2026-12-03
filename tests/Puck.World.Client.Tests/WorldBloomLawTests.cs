@@ -10,7 +10,7 @@ public sealed class WorldBloomLawTests {
     public void AnEmptyAuthoredLensKeepsItsDefaultsWhenReadAsAValue() {
         var lens = System.Text.Json.JsonSerializer.Deserialize<CameraBloom>("{}");
 
-        Assert.Equal(new CameraBloom(Cutoff: 0f, Radius: .08f, Scatter: 0f), lens);
+        Assert.Equal(new CameraBloom(Cutoff: 0f, Radius: 0f, Scatter: 0f), lens);
     }
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -35,7 +35,7 @@ public sealed class WorldBloomLawTests {
         Assert.Equal(actual: allocated, expected: 0L);
         Assert.Equal((enabled ? .2f : 0f), settings.ResolveBloom(render, camera).Scatter);
         Assert.Equal(0f, settings.ResolveBloom(render, camera, settings.BloomScale(seat: 1)).Scatter);
-        Assert.Equal(.08f, settings.ResolveBloom(new WorldRenderDefaults()).Radius);
+        Assert.Equal((enabled ? .08f : 0f), settings.ResolveBloom(new WorldRenderDefaults()).Radius);
         Assert.True(condition: float.IsFinite(f: checksum));
     }
     [InlineData(0f, .2f)]

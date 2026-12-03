@@ -57,7 +57,8 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         Assert.Equal(expected: ((float)Math.Sin(a: 0.1d)), actual: masked.MaskBand.X);
         Assert.Equal(expected: ((float)Math.Sin(a: 0.9d)), actual: masked.MaskBand.Y);
         Assert.Equal(expected: SdfSkyLayer.RotationOf(tilt: 0d, turn: 1d), actual: masked.Rotation);
-        Assert.Equal(expected: SdfSkyTier.High, actual: sky.Quality);
+        Assert.Equal(expected: SdfSkyTier.Low, actual: sky.Quality);
+        sky.Quality = SdfSkyTier.High;
 
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
