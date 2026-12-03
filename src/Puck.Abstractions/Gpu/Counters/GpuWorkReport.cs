@@ -126,10 +126,15 @@ public static partial class GpuWorkReport {
     /// <param name="node">The node to write.</param>
     /// <param name="sample">The caller's sample, overwritten by the read.</param>
     /// <param name="selection">The passes and counts to write.</param>
+    /// <param name="fold">Where to fold what did nothing, or <see langword="null"/> to write every line. With a fold, a node
+    /// with no completed submission, or none of whose selected passes (nor the work outside them, unless the selection
+    /// names passes) counted anything and which the selection prints no lifetime count or owned bytes for, is written as
+    /// no lines and one fold entry; in a node that is written, a pass that
+    /// did not execute or counted only zeros, and a detail row of zeros, is a fold entry instead of a line.</param>
     /// <returns><see langword="false"/> and nothing appended when the selection names passes and the node's newest
-    /// completed submission has none of them; otherwise <see langword="true"/>.</returns>
+    /// completed submission has none of them; otherwise <see langword="true"/>, including a node folded whole.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static bool TryAppendNode(StringBuilder builder, GpuWorkNode node, GpuWorkSample sample, GpuWorkSelection selection) {
+    public static bool TryAppendNode(StringBuilder builder, GpuWorkNode node, GpuWorkSample sample, GpuWorkSelection selection, IdleFold? fold = null) {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(sample);
         ArgumentNullException.ThrowIfNull(selection);
@@ -144,15 +149,42 @@ public static partial class GpuWorkReport {
             return false;
         }
 
+        if ((fold is not null) && !(completed && (sample.Submission != 0L))) {
+            fold.Add(name: node.Name, reason: "unavailable");
+
+            return true;
+        }
+
+        var start = builder.Length;
+        var mark = (fold?.Mark() ?? 0);
+        var live = 0;
+
         _ = builder.Append(value: "node ").Append(value: node.Name).Append(value: ' ');
         _ = (completed
             ? AppendSample(
                 builder: builder,
+                fold: fold,
+                live: out live,
+                name: node.Name,
                 sample: sample,
                 selection: selection
             )
             : builder.Append(value: "work unavailable\n")
         );
+
+        if ((fold is not null) && (live == 0) && (selection.NamesPasses || (OutsideIdle(
+            sample: sample,
+            selection: selection
+        ) && !ShowsNodeCounts(
+            node: node,
+            selection: selection
+        )))) {
+            builder.Length = start;
+            fold.Rewind(mark: mark);
+            fold.Add(name: node.Name, reason: "idle");
+
+            return true;
+        }
 
         if (selection.NamesPasses) { return true; }
 
@@ -179,10 +211,12 @@ public static partial class GpuWorkReport {
     /// <param name="node">The node to summarize.</param>
     /// <param name="sample">The caller's sample, overwritten by the read.</param>
     /// <param name="selection">The passes to sum.</param>
+    /// <param name="fold">Where to fold a node with no completed submission or four zero sums, or <see langword="null"/>
+    /// to write its line.</param>
     /// <returns><see langword="false"/> and nothing appended when the selection names passes and the node has none of
-    /// them; otherwise <see langword="true"/>.</returns>
+    /// them; otherwise <see langword="true"/>, including a node folded.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static bool TryAppendSummary(StringBuilder builder, GpuWorkNode node, GpuWorkSample sample, GpuWorkSelection selection) {
+    public static bool TryAppendSummary(StringBuilder builder, GpuWorkNode node, GpuWorkSample sample, GpuWorkSelection selection, IdleFold? fold = null) {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(sample);
         ArgumentNullException.ThrowIfNull(selection);
@@ -197,10 +231,14 @@ public static partial class GpuWorkReport {
             return false;
         }
 
-        _ = builder.Append(value: "node ").Append(value: node.Name);
+        if (!completed && (fold is not null)) {
+            fold.Add(name: node.Name, reason: "unavailable");
+
+            return true;
+        }
 
         if (!completed) {
-            _ = builder.Append(value: " work unavailable\n");
+            _ = builder.Append(value: "node ").Append(value: node.Name).Append(value: " work unavailable\n");
 
             return true;
         }
@@ -212,6 +250,14 @@ public static partial class GpuWorkReport {
             selection: selection,
             totals: totals
         );
+
+        if ((fold is not null) && (totals.IndexOfAnyExcept(value: 0L) < 0)) {
+            fold.Add(name: node.Name, reason: "zero");
+
+            return true;
+        }
+
+        _ = builder.Append(value: "node ").Append(value: node.Name);
 
         for (var index = 0; (index < SummaryNames.Length); index++) {
             _ = builder.Append(value: ' ').Append(value: SummaryNames[index]).Append(value: '=');
@@ -391,11 +437,23 @@ public static partial class GpuWorkReport {
     /// passes omits the work outside passes.</param>
     /// <returns><paramref name="builder"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="sample"/> is <see langword="null"/>.</exception>
-    public static StringBuilder AppendSample(StringBuilder builder, GpuWorkSample sample, GpuWorkSelection? selection = null) {
+    public static StringBuilder AppendSample(StringBuilder builder, GpuWorkSample sample, GpuWorkSelection? selection = null) =>
+        AppendSample(
+            builder: builder,
+            fold: null,
+            live: out _,
+            name: string.Empty,
+            sample: sample,
+            selection: selection
+        );
+    // Writes the sample's lines as AppendSample does; with a fold, a pass that did not execute or counted only zeros, and
+    // a detail row of zeros, is folded under the node's name instead, and live counts the passes written.
+    private static StringBuilder AppendSample(StringBuilder builder, GpuWorkSample sample, GpuWorkSelection? selection, IdleFold? fold, string name, out int live) {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(sample);
 
         selection ??= GpuWorkSelection.All;
+        live = 0;
 
         if (sample.Submission == 0L) {
             return builder.Append(value: "work unavailable\n");
@@ -423,6 +481,20 @@ public static partial class GpuWorkReport {
             if (!selection.IncludesPass(label: labels[pass])) { continue; }
             var state = sample.GetPassState(pass: pass);
 
+            if (fold is not null) {
+                if (state != GpuPassState.Executed) {
+                    fold.Add(name: name, reason: EnumWireName<GpuPassState>.Of(value: state));
+
+                    continue;
+                }
+                if (!Counted(sample: sample, selection: selection, pass: pass, detail: -1)) {
+                    fold.Add(name: name, reason: "zero");
+
+                    continue;
+                }
+            }
+
+            live++;
             _ = builder.Append(value: "work ").Append(value: labels[pass]).Append(value: ' ').Append(value: EnumWireName<GpuPassState>.Of(value: state));
 
             if (state == GpuPassState.Executed) {
@@ -448,6 +520,11 @@ public static partial class GpuWorkReport {
                 var identity = sample.Details[detail];
 
                 if (identity.Pass != pass) { continue; }
+                if ((fold is not null) && !Counted(sample: sample, selection: selection, pass: pass, detail: detail)) {
+                    fold.Add(name: name, reason: "zero");
+
+                    continue;
+                }
                 _ = builder.Append(value: "work ").Append(value: labels[pass]).Append(value: " detail=").Append(value: identity.Detail)
                     .Append(value: ' ').Append(value: EnumWireName<GpuPassState>.Of(value: state));
                 if (state == GpuPassState.Executed) {
@@ -570,6 +647,59 @@ public static partial class GpuWorkReport {
 
         writer.WriteEndObject();
         writer.WriteEndObject();
+    }
+    // Whether an executed pass's row (detail -1) or one detail row counted anything in a selected column.
+    private static bool Counted(GpuWorkSample sample, GpuWorkSelection selection, int pass, int detail) {
+        var kinds = GpuWork.SubmissionKinds;
+
+        for (var column = 0; (column < kinds.Length); column++) {
+            if (!selection.IncludesColumn(column: column)) { continue; }
+
+            var counted = ((detail < 0)
+                ? sample.TryGetPassCount(column: column, pass: pass, value: out var value)
+                : sample.TryGetDetailCount(column: column, detail: detail, value: out value));
+
+            if (counted && (value != 0L)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // Whether the selection prints a count the node keeps outside its newest submission (a lifetime kind or its owned
+    // bytes), which keeps the node's lines even when its submission did nothing.
+    private static bool ShowsNodeCounts(GpuWorkNode node, GpuWorkSelection selection) {
+        if (selection.NamesPasses) {
+            return false;
+        }
+
+        if ((selection.Counter is null) && (node.OwnedBytes is not null)) {
+            return true;
+        }
+
+        if (node.Lifetime is not { } lifetime) {
+            return false;
+        }
+
+        foreach (var kind in lifetime.WorkKinds) {
+            if (selection.IncludesLifetime(kind: kind.Name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+    // Whether the work between the passes counted nothing in a selected column.
+    private static bool OutsideIdle(GpuWorkSample sample, GpuWorkSelection selection) {
+        var kinds = GpuWork.SubmissionKinds;
+
+        for (var column = 0; (column < kinds.Length); column++) {
+            if (selection.IncludesColumn(column: column) && (sample.GetOutsidePassCount(column: column) != 0L)) {
+                return false;
+            }
+        }
+
+        return true;
     }
     // Whether the sample has a pass the selection includes.
     private static bool SelectsAnyPass(GpuWorkSample sample, GpuWorkSelection selection) {
