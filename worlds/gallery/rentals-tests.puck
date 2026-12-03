@@ -62,6 +62,7 @@ state {
       mask = -1
       inserted = 0
       titleOut = -1
+      cartridgeOut = -1
       maskOut = -1
       heldOut = -1
       ballA = 0
@@ -112,6 +113,7 @@ rule "probe-cartridge-ejected" {
   when $tick == 245
   mode: Edge
   cartridgeProbe.titleOut = toyboxTitle[rentalTestStation.id]
+  cartridgeProbe.cartridgeOut = toyboxCartridge[rentalTestStation.id]
   cartridgeProbe.maskOut = machine(toyboxScreen, 18)
   cartridgeProbe.heldOut = rentalCartridgeLoan["1"]
   cartridgeProbe.ballA = machine(toyboxScreen, 32)
@@ -153,11 +155,13 @@ test "a rented brick runs while held and stops back in its cubby, and a rented c
       seat1: body.pose {pose}
     }
     ticks 10
-    seat1: body.engage {toyboxScreen}
-    ticks 40
-    seat1: body.disengage
-    ticks 5
-    seat1: body.engage {toyboxScreen}
+    for screen in [toyboxScreen] {
+      seat1: body.engage {screen}
+      ticks 40
+      seat1: body.disengage
+      ticks 5
+      seat1: body.engage {screen}
+    }
     ticks 40
     seat1: body.disengage
     ticks 5
@@ -180,7 +184,8 @@ test "a rented brick runs while held and stops back in its cubby, and a rented c
     cartridgeProbe.title == 1
     cartridgeProbe.mask == 10
     cartridgeProbe.inserted == -2
-    cartridgeProbe.titleOut == 0
+    cartridgeProbe.titleOut == toyboxPick[rentalTestStation.id]
+    cartridgeProbe.cartridgeOut == 0
     cartridgeProbe.maskOut == 0
     cartridgeProbe.heldOut == 0
     cartridgeProbe.ballA != cartridgeProbe.ballB
