@@ -146,6 +146,11 @@ internal sealed class UploadModelGpu :
         func: static (total, buffer) => (total + buffer.SizeBytes),
         seed: 0UL
     );
+    /// <summary>Gets every live buffer as its object-name part and created size (<c>part:bytes</c>), in a stable order, so
+    /// two readings name the buffers that came or went between them.</summary>
+    public IReadOnlyList<string> LiveBuffers => [.. m_buffers.Values
+        .Select(selector: static buffer => $"{buffer.Part ?? "unnamed"}:{buffer.SizeBytes}")
+        .Order(comparer: StringComparer.Ordinal)];
     /// <summary>Gets the host-visible buffers created in host memory and still live.</summary>
     public int HostBuffers => m_buffers.Values.Count(predicate: static buffer => (buffer.HostVisible && !buffer.Aperture));
 
