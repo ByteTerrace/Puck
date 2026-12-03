@@ -7,7 +7,7 @@ namespace Puck.World.Server;
 /// <summary>A local producer's actual authorizing actor and stable source, independent of its input session identity.</summary>
 [WireRecord]
 public readonly partial record struct WorldInputControllerOrigin([WireSent] Principal Actor,
-    [WireSent(Cap = WorldInputControllerOrigin.MaxSourceBytes)] string Source, [WireSent] ulong ActivationSequence = 0, [WireSent] ulong ObservationTick = 0) {
+    [WireSent(Cap = WorldInputControllerOrigin.MaxSourceBytes), WireCheck(typeof(WireRecordSupport), nameof(WireRecordSupport.IsNonEmpty))] string Source, [WireSent] ulong ActivationSequence = 0, [WireSent] ulong ObservationTick = 0) {
     /// <summary>The longest source name, in UTF-8 bytes, a producer is admitted under: a source names one producer
     /// within its actor and body, refused past this where the producer first publishes.</summary>
     public const int MaxSourceBytes = 256;
