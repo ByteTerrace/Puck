@@ -74,18 +74,22 @@ public static partial class SdfFieldBlends {
     };
 
     /// <summary>Returns the operator a blend is at a zero radius: the hard union, intersection or subtraction whose seam a
-    /// smooth, cubic, chamfer, groove or pipe blend rounds, bevels or beads. The field graph admits a zero radius as that
-    /// operator (<see cref="SdfFieldGraph"/>), with its material and distance rules: the smooth families floor their radius
-    /// above zero and so still round the seam, and a chamfer's zero bevel keeps the hard seam's surface but deepens its
-    /// field where both operands lie on one side of it.</summary>
+    /// smooth, cubic or chamfer blend rounds or bevels. The field graph admits a zero radius as that operator
+    /// (<see cref="SdfFieldGraph"/>), and every emitter's decision about a shape's blend reads the same answer, with its
+    /// material and distance rules: the smooth families floor their radius above zero and so still round the seam, and a
+    /// chamfer's zero bevel keeps the hard seam's surface but deepens its field where both operands lie on one side of it.
+    /// A groove or pipe blend keeps its own operator: at a zero radius its seam's certificate still combines its operands'
+    /// slopes as a round seam does, which a scope's pop scales its whole field by, so the hard operator would move the
+    /// scope's field at ordinary distances.</summary>
     /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
-    /// <returns>The hard operator, or <paramref name="value"/> for a blend that is hard already or composes only at a
-    /// scope's pop with parameters of its own.</returns>
+    /// <returns>The hard operator, or <paramref name="value"/> for a blend that is hard already, keeps its seam at a zero
+    /// radius, or composes only at a scope's pop with parameters of its own.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is a blend no arm classifies.</exception>
     public static SdfBlendOp ZeroRadiusFormOf(SdfBlendOp value) => value switch {
-        SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion or SdfBlendOp.ChamferUnion or SdfBlendOp.GrooveUnion or SdfBlendOp.PipeUnion => SdfBlendOp.Union,
+        SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion or SdfBlendOp.ChamferUnion => SdfBlendOp.Union,
         SdfBlendOp.SmoothIntersection or SdfBlendOp.CubicSmoothIntersection or SdfBlendOp.ChamferIntersection => SdfBlendOp.Intersection,
-        SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction or SdfBlendOp.ChamferSubtraction or SdfBlendOp.GrooveSubtraction or SdfBlendOp.PipeSubtraction => SdfBlendOp.Subtraction,
+        SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction or SdfBlendOp.ChamferSubtraction => SdfBlendOp.Subtraction,
+        SdfBlendOp.GrooveUnion or SdfBlendOp.PipeUnion or SdfBlendOp.GrooveSubtraction or SdfBlendOp.PipeSubtraction => value,
         _ when (Contains(value: value) && (HardOf(value: value) || ScopeOnlyOf(value: value))) => value,
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(value), message: $"Blend '{value}' has no zero-radius form; classify it in ZeroRadiusFormOf."),
     };

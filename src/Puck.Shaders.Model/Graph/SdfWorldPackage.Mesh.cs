@@ -24,13 +24,8 @@ public static partial class SdfWorldPackage {
     /// rendered entries (<c>uint4</c>): the world's shadow quality selects the cascades' and the authored distant map the
     /// distant entry's.</summary>
     public const string MeshShadowTexels = "meshShadowTexels";
-    /// <summary>The pass-block value holding the lattices one bake dispatch samples, <see cref="MeshBakeLatticeRows"/> rows
-    /// each: the first sample's world position and, as bits, the lattice's first sample in the dispatch; the spacing along
-    /// each axis and, as bits, the selector (a dynamic-transform slot whose instances it samples when non-negative, the one
-    /// instance <c>-(selector + 1)</c> otherwise); then, as bits, the samples along each axis and whether it measures
-    /// gradients; then, as bits, the point table entry the poses its group bakes through start at, their first slot and how
-    /// many slots they cover; then the cell its group's glyphs are thickened to and the thinnest stroke they are taken to
-    /// have, in units of a glyph's distance scale (the lettering stroke rule, zero cell for none) (<c>float4</c>,
+    /// <summary>The pass-block value holding the lattices one bake dispatch samples, one record of
+    /// <see cref="MeshBakeLatticeRows"/> rows each, whose words <c>SdfMeshBakeLattice</c> tables (<c>uint4</c>,
     /// <see cref="MeshBakeLatticeRows"/> per lattice of <see cref="MeshBakeBatch"/>).</summary>
     public const string MeshBakeLattices = "meshBakeLattices";
     /// <summary>The pass-block value holding the lattices in <see cref="MeshBakeLattices"/> (<c>uint</c>).</summary>

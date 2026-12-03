@@ -43,8 +43,16 @@ float4 sdfDynamicTransformRow(uint index) {
     if (index >= count) { return 0.0; }
     return sdfDynamicTransforms[index];
 }
-// A dynamic bound's center: its offset, along world axes as the program was emitted, from the position of the slot it
-// rides. The bake reads it in the group's frame, so it turns the offset into that frame as it reads the slot's pose.
+// A chain's dynamic skip sphere's center (a segment's or a shape's bound record): its chain translates the point by the
+// offset before TransformDynamic carries it into the slot, so the shape stands at the offset from the slot's position
+// along the frame's own axes. The bake evaluates that chain through its staged poses, so the same translation holds in
+// the group's frame and no turn applies: the skip reads the field the walk evaluates.
+float3 sdfDynamicChainCenter(float3 offset, uint slot) {
+    return (offset + sdfDynamicTransformRow(3u * slot).xyz);
+}
+// A dynamic instance's bound center (the instance directory's record): its offset, along world axes as the program was
+// emitted, from the position of the slot it rides. The bake reads it in the group's frame, so it turns the offset into
+// that frame by the staged turn, which the group's geometry keys wherever an instance's offset is not zero.
 float3 sdfDynamicBoundCenter(float3 offset, uint slot) {
 #ifdef SDF_MESH_BAKE_POSES
     if ((slot - sdfBakePoseFirst) < sdfBakePoseCount) {

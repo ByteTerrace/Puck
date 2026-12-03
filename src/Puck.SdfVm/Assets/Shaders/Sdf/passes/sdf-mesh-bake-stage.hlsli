@@ -9,17 +9,21 @@
 // four tetrahedral taps around it, through the same call site, and differences them.
 //
 // Every transform the walk reads comes from the poses the lattice's group bakes through (the lattice's fourth row,
-// SDF_MESH_BAKE_POSES in field/sdf-program.hlsli), never from this frame's: a lattice whose selector names a
+// SDF_MESH_BAKE_POSES in field/sdf-program.hlsli), never from this frame's: a lattice whose frame slot (offset 60) names a
 // dynamic-transform slot lies in that slot's frame, which those poses hold at the identity, and its gradient comes back
 // along that frame's axes. The host meshes the samples (SdfMeshPathBake). This is bake-time work: the mesh path's frame
 // dispatches it only while a bake is pending.
 //
-// A final lattice's slab samples either every sample of its planes (mode 0) or only the blocks its interval bounds could
-// not prove the surface stays clear of (mode 1, SdfMeshPathBake.Bounds.cs); the host fills every skipped sample.
+// Every word of a lattice's record is tabled by SdfMeshBakeLattice, which SdfMeshBakeBlock.WriteLattice writes word for
+// word; the record's shared constants (SDF_MESH_BAKE_*) are generated from it.
 //
-// A surface lattice (a gradient lattice whose mode word sets bit 2, SdfMeshBakeBlock.WriteLattice) answers the rows the
-// contour reads (SdfSampledLattice.SurfaceRows): each row's point is its edge's start, and its edge row lies from dims.y
-// in the point table. A row whose edge row is zero is a plain sample, the gradient kernel's like any other gradient
+// A final lattice's slab samples either every sample of its planes (SDF_MESH_BAKE_MODE_GRID) or only the blocks its
+// interval bounds could not prove the surface stays clear of (SDF_MESH_BAKE_MODE_BLOCKS, SdfMeshPathBake.Bounds.cs); the
+// host fills every skipped sample.
+//
+// A surface lattice (a gradient lattice whose plane field carries SDF_MESH_BAKE_SEARCH_FLAG) answers the rows the
+// contour reads (SdfSampledLattice.SurfaceRows): each row's point is its edge's start, and its edge row lies in the point
+// table from the row its record's height word names (dims.y, offset 36), since its rows are one wide. A row whose edge row is zero is a plain sample, the gradient kernel's like any other gradient
 // lattice's; every other row is searched along its edge by a third kernel, sdf-mesh-bake-surface.comp.hlsl
 // (SDF_BAKE_SURFACE), through the edge-root search both readers lower from one definition (isa/sdf-edge-root.hlsli,
 // SdfFieldFormulas.EdgeRoot): the whole search runs there, one probe a field walk, so the host reads its root back in
@@ -34,6 +38,9 @@
 // the order the contour consumes them.
 #ifndef SDF_MESH_BAKE_STAGE_HLSLI
 #define SDF_MESH_BAKE_STAGE_HLSLI
+// The walk answers from the lattice's selected instances and its staged poses alone, which its group's key covers: no
+// whole-program admission (mapCore's root-union skip) reaches a sample.
+#define SDF_GROUP_LOCAL_WALK
 #define SDF_DYNAMIC_TRANSFORMS
 #define SDF_MESH_BAKE_POSES
 #define SDF_INSTANCE_MASKS
@@ -81,6 +88,16 @@ float3 sdfBakeAlong(float3 start, uint axis, float distance) {
 }
 #endif
 
+// A lattice's mode word's plane field: a grid slab's first plane, a block slab's depth or a gradient lattice's flags.
+uint sdfBakePlaneField(uint modeWord) {
+    return ((modeWord >> SDF_MESH_BAKE_PLANE_SHIFT) & SDF_MESH_BAKE_PLANE_MASK);
+}
+
+// Whether a lattice searches its rows' edges: a gradient lattice whose plane field carries the search flag.
+bool sdfBakeSearches(uint modeWord) {
+    return (((modeWord & SDF_MESH_BAKE_MODE_MASK) == SDF_MESH_BAKE_MODE_GRADIENTS) && ((sdfBakePlaneField(modeWord) & SDF_MESH_BAKE_SEARCH_FLAG) != 0u));
+}
+
 // The lattice of the dispatch's batch a sample belongs to: the samples are packed in dispatch order
 // (SdfMeshBakeBlock.Write), each lattice's from its first.
 uint sdfBakeLatticeOf(uint sample, uint count) {
@@ -110,8 +127,8 @@ bool sdfBakeEnter(uint rowBase, out float4 orientation, out float3 translation) 
     sdfBakePoseFirst = poses.y;
     sdfBakePoseCount = poses.z;
     sdfBakeLivePoses = ((glyphs.z & 1u) != 0u);
-    // Only the world selector samples segments outside every instance.
-    sdfMapOmitWorldSegments = (cellRow.w != 0x80000000u);
+    // Only the world lattice samples segments outside every instance.
+    sdfMapOmitWorldSegments = (cellRow.w != SDF_MESH_BAKE_WORLD_SELECTION);
 
     orientation = float4(0.0, 0.0, 0.0, 1.0);
     translation = 0.0;
@@ -137,16 +154,16 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     uint samples = dims.z;
     if (local >= samples) { return; }
 
-    // Mode 3 is a points lattice that measures gradients: the gradient and surface kernels'. A surface lattice's row of
-    // the edge table is all zero for a plain sample, which the search settles at its point with no flags
-    // (sdfEdgeRootStart), so the gradient kernel answers it, and the surface kernel searches every other row.
-    uint mode = dims.w & 3u;
+    // A gradient lattice is the gradient and surface kernels'. A surface lattice's row of the edge table is all zero for
+    // a plain sample, which the search settles at its point with no flags (sdfEdgeRootStart), so the gradient kernel
+    // answers it, and the surface kernel searches every other row.
+    uint mode = dims.w & SDF_MESH_BAKE_MODE_MASK;
 #ifdef SDF_FIELD_DUAL
-    if (mode != 3u) { return; }
-    bool surface = ((dims.w >> 2u) & 1u) != 0u;
+    if (mode != SDF_MESH_BAKE_MODE_GRADIENTS) { return; }
+    bool surface = sdfBakeSearches(dims.w);
     if (surface && any(sdfMeshBakePoints[dims.y + local] != 0.0)) { return; }
 #else
-    if (mode == 3u) { return; }
+    if (mode == SDF_MESH_BAKE_MODE_GRADIENTS) { return; }
 #endif
 
     uint4 cellRow = passGroup.meshBakeLattices[rowBase + 1u];
@@ -154,12 +171,12 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
     uint gridSample = local + (glyphs.z >> 1u);
     float3 cell = asfloat(cellRow.xyz);
     float3 position = 0.0;
-    if (mode >= 2u) {
+    if (mode >= SDF_MESH_BAKE_MODE_POINTS) {
         position = sdfMeshBakePoints[sample].xyz;
-    } else if (mode == 1u) {
+    } else if (mode == SDF_MESH_BAKE_MODE_BLOCKS) {
         // A block slab: blocks of dims.x by dims.y by the packed depth, back to back along z, each placed by its row of
         // the point table (from the lattice's first sample) at its low corner on the final lattice's grid.
-        uint depth = (dims.w & 0xFFFFu) >> 2u;
+        uint depth = sdfBakePlaneField(dims.w);
         uint perBlock = dims.x * dims.y * depth;
         uint block = gridSample / perBlock;
         uint within = gridSample - block * perBlock;
@@ -168,7 +185,7 @@ void sdfBakeSample(uint sample, uint count, uint slot) {
         position = origin + (corner + float3(grid)) * cell;
     } else {
         // A slab shares the final lattice's origin. Its packed first plane places it on that grid.
-        uint plane = (dims.w & 0xFFFFu) >> 2u;
+        uint plane = sdfBakePlaneField(dims.w);
         uint3 grid = uint3(gridSample % dims.x, (gridSample / dims.x) % dims.y, gridSample / (dims.x * dims.y) + plane);
         position = origin + float3(grid) * cell;
     }
@@ -245,9 +262,8 @@ bool sdfBakeSurfaceStart(uint sample, uint count, uint slot, inout float4 orient
     uint first = passGroup.meshBakeLattices[rowBase].w;
     uint4 dims = passGroup.meshBakeLattices[rowBase + 2u];
     uint local = sample - first;
-    // Only a surface lattice's (mode 3, bit 2) rows whose edge row is not zero are searched; the gradient kernel answers
-    // the rest.
-    if ((local >= dims.z) || ((dims.w & 3u) != 3u) || (((dims.w >> 2u) & 1u) == 0u)) { return false; }
+    // Only a surface lattice's rows whose edge row is not zero are searched; the gradient kernel answers the rest.
+    if ((local >= dims.z) || !sdfBakeSearches(dims.w)) { return false; }
     float4 edge = sdfMeshBakePoints[dims.y + local];
     if (all(edge == 0.0)) { return false; }
 

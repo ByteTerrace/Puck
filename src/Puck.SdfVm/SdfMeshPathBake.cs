@@ -21,8 +21,9 @@ namespace Puck.SdfVm;
 /// non-negative <paramref name="Selector"/>.</param>
 /// <param name="Cell">The spacing between samples along each axis, in world units.</param>
 /// <param name="Dims">The samples along each axis.</param>
-/// <param name="Selector">A dynamic-transform slot whose instances the bake samples when non-negative, the run of
-/// <see cref="Instances"/> instances from <c>-(Selector + 1)</c> on otherwise.</param>
+/// <param name="Selector">The selector of the group the lattice answers (<see cref="SdfMeshBakeGroup.Selector"/>), which
+/// names the group to its answerer; the instances it samples are its <see cref="Selection"/>, and
+/// <see cref="SdfMeshBakeGroup.WorldSelector"/> samples the segments no instance owns.</param>
 /// <param name="Gradients">Whether the sampler measures the field's gradient at each sample: a points lattice's, at the
 /// samples of the final lattice its contour reads one at.</param>
 public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (int X, int Y, int Z) Dims, int Selector, bool Gradients) {
@@ -209,10 +210,13 @@ public readonly record struct SdfMeshBakeRequest(Vector3 Origin, Vector3 Cell, (
         return (block, (within % Dims.X), ((within / Dims.X) % Dims.Y), (within / (Dims.X * Dims.Y)));
     }
 
-    /// <summary>Gets the run of instances a static selector names, from the instance <c>-(Selector + 1)</c> on: the
-    /// instances of one rigid copy, which bake as one mesh (<see cref="SdfInstanceRange.BakeUnion"/>). One for
-    /// every other selector.</summary>
-    public int Instances { get; init; } = 1;
+    /// <summary>Gets the instances the lattice samples, which its mask selects alone: its group's
+    /// (<see cref="SdfMeshBakeGroup.Selection"/>), none for the world selector, whose lattice samples the segments no
+    /// instance owns.</summary>
+    public SdfMeshBakeSelection Selection { get; init; } = SdfMeshBakeSelection.None;
+    /// <summary>Gets whether the lattice samples the segments no instance owns (<see cref="SdfMeshBakeGroup.WorldSelector"/>)
+    /// rather than its selected instances.</summary>
+    public bool SamplesWorld => (Selector == SdfMeshBakeGroup.WorldSelector);
 
     /// <summary>Gets the cell the bake kernel thickens the lattice's glyphs to and the thinnest stroke it takes them to
     /// have, in units of a glyph's distance scale (the lettering stroke rule, <c>sdfGlyph</c>): its group's
@@ -274,31 +278,10 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         }
     }
 
-    /// <summary>Gets the input prefix the batch reads: explicit points and block corners at their lattices' first sample offsets, then saved poses after
-    /// all samples, then each surface lattice's edge rows (<see cref="EdgeBase"/>). Grid samples without poses need no
-    /// input rows, including trailing grid samples.</summary>
-    public int InputRows {
-        get {
-            var first = 0;
-            var required = 0;
-
-            foreach (var lattice in Lattices) {
-                if (!lattice.TableRows.IsEmpty) { required = Math.Max(val1: required, val2: checked((first + lattice.TableRows.Length))); }
-                first = checked((first + lattice.Samples));
-            }
-            foreach (var (_, rows) in Poses) {
-                first = checked((first + rows.Length));
-                if (!rows.IsEmpty) { required = Math.Max(val1: required, val2: first); }
-            }
-            foreach (var lattice in Lattices) {
-                if (!lattice.Searches) { continue; }
-                first = checked((first + lattice.Edges.Length));
-                required = Math.Max(val1: required, val2: first);
-            }
-
-            return required;
-        }
-    }
+    /// <summary>Gets the input prefix the batch reads: the end of its last non-empty point-table run
+    /// (<see cref="PointRuns"/>). Grid samples without poses, edge rows or a selection need no input rows, including
+    /// trailing grid samples.</summary>
+    public int InputRows => Runs(into: null);
     /// <summary>Gets the bake whose groups the batch's lattices answer, which its readback completes or abandons whatever
     /// residency the pass that dispatched it records by then; <see langword="null"/> for a batch no bake took.</summary>
     public SdfMeshPathBake? Bake { get; internal init; }
@@ -326,27 +309,75 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         if (Bake is not { } bake) { return States[lattice]; }
         return bake.TicketOf(batch: this, lattice: lattice);
     }
-    /// <summary>Returns the runs of the batch's point table: each points lattice's points or block slab's corners at its first sample's place in
-    /// the dispatch, then each lattice's poses from <see cref="PoseBase"/>, then each surface lattice's edge rows from
-    /// <see cref="EdgeBase"/>, in table rows of one <see cref="Vector4"/>. The rows between the runs are never read, so a
-    /// table that holds the runs alone leaves no row the bake kernel reads stale.</summary>
+    /// <summary>Returns the runs of the batch's point table, in table rows of one <see cref="Vector4"/>, in this order:
+    /// each points lattice's points or block slab's corners at its first sample's place in the dispatch; then each
+    /// lattice's poses from <see cref="PoseBase"/>; then each surface lattice's edge rows from <see cref="EdgeBase"/>; then
+    /// each lattice's selected instances' runs from <see cref="SelectionBase"/>. The rows between the runs are never read,
+    /// so a table that holds the runs alone leaves no row the bake kernels read stale. KEEP IN SYNC with the readers of
+    /// those bases: <c>sdf-mesh-bake-stage.hlsli</c> (edge rows at the lattice record's offset 36) and
+    /// <c>sdf-mesh-bake-mask.comp.hlsl</c> (selection runs at offset 28), as <see cref="SdfMeshBakeBlock"/> lays the
+    /// record out.</summary>
     /// <returns>The first table row of each run and its rows, in table order; empty when the batch reads no table.</returns>
     public (int Row, ReadOnlyMemory<Vector4> Rows)[] PointRuns() {
         var runs = new List<(int Row, ReadOnlyMemory<Vector4> Rows)>();
-        var first = 0;
 
-        foreach (var lattice in Lattices) {
-            if (!lattice.TableRows.IsEmpty) { runs.Add(item: (first, lattice.TableRows)); }
-            first += lattice.Samples;
-        }
-        for (var index = 0; (index < Poses.Length); index++) {
-            if (!Poses[index].Rows.IsEmpty) { runs.Add(item: (PoseBase(lattice: index), Poses[index].Rows)); }
-        }
-        for (var index = 0; (index < Lattices.Length); index++) {
-            if (Lattices[index].Searches) { runs.Add(item: (EdgeBase(lattice: index), Lattices[index].Edges)); }
-        }
-
+        _ = Runs(into: runs);
         return [.. runs];
+    }
+    // The walk of the point table's layout that InputRows and PointRuns read: the samples' own rows, then the poses, the
+    // edge rows and the selections, each section starting at its base's first entry (PoseBase(0), EdgeBase(0),
+    // SelectionBase(0)) and advancing by the same rows each base sums, its lattices in dispatch order. Adds each non-empty
+    // run to `into` when given and returns the end of the last one, zero for none.
+    private int Runs(List<(int Row, ReadOnlyMemory<Vector4> Rows)>? into) {
+        var required = 0;
+
+        void Add(int row, ReadOnlyMemory<Vector4> rows) {
+            if (rows.IsEmpty) { return; }
+            into?.Add(item: (row, rows));
+            required = Math.Max(val1: required, val2: checked((row + rows.Length)));
+        }
+
+        var first = 0;
+        foreach (var lattice in Lattices) {
+            Add(row: first, rows: lattice.TableRows);
+            first = checked((first + lattice.Samples));
+        }
+        first = PoseBase(lattice: 0);
+        foreach (var (_, rows) in Poses) {
+            Add(row: first, rows: rows);
+            first = checked((first + rows.Length));
+        }
+        first = EdgeBase(lattice: 0);
+        foreach (var lattice in Lattices) {
+            var edges = EdgeRowsOf(lattice: lattice);
+
+            Add(row: first, rows: edges);
+            first = checked((first + edges.Length));
+        }
+        first = SelectionBase(lattice: 0);
+        foreach (var lattice in Lattices) {
+            Add(row: first, rows: lattice.Selection.Rows);
+            first = checked((first + lattice.Selection.RunCount));
+        }
+
+        return required;
+    }
+    // The edge rows a lattice puts in the point table: a surface lattice's, none for any other.
+    private static ReadOnlyMemory<Vector4> EdgeRowsOf(in SdfMeshBakeRequest lattice) => (lattice.Searches ? lattice.Edges : ReadOnlyMemory<Vector4>.Empty);
+    /// <summary>Returns the point table entry a lattice's selected instances' runs start at
+    /// (<see cref="SdfMeshBakeRequest.Selection"/>, one run a row): after every sample's point, every lattice's poses,
+    /// every surface lattice's edge rows and every earlier lattice's selection (<see cref="PointRuns"/>). The mask kernel
+    /// reads it from the lattice's record (<see cref="SdfMeshBakeBlock.Write"/>).</summary>
+    /// <param name="lattice">The lattice's index in <see cref="Lattices"/>.</param>
+    /// <returns>The entry.</returns>
+    public int SelectionBase(int lattice) {
+        var entry = EdgeBase(lattice: Lattices.Length);
+
+        for (var index = 0; (index < lattice); index++) {
+            entry = checked((entry + Lattices[index].Selection.RunCount));
+        }
+
+        return entry;
     }
     /// <summary>Writes the batch's point table (<see cref="PointRuns"/>) into a table of rows, as an answerer on the CPU
     /// reads it.</summary>
@@ -380,7 +411,7 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
         var entry = PoseBase(lattice: Poses.Length);
 
         for (var index = 0; (index < lattice); index++) {
-            if (Lattices[index].Searches) { entry += Lattices[index].Edges.Length; }
+            entry = checked((entry + EdgeRowsOf(lattice: Lattices[index]).Length));
         }
 
         return entry;
@@ -2411,14 +2442,14 @@ public sealed partial class SdfMeshPathBake {
 
         return RequestOf(cell: cell, dims: dims, gradients: gradients, group: group, origin: group.Low);
     }
-    // A lattice of a group: the one place a request takes its group's selector, frame, instance run and glyph
+    // A lattice of a group: the one place a request takes its group's selector, frame, selected instances and glyph
     // thickening (SdfMeshBakeRequest.Glyphs), so every lattice of the group samples one field.
     private static SdfMeshBakeRequest RequestOf(Group group, Vector3 cell, (int X, int Y, int Z) dims, bool gradients, Vector3 origin) =>
         new(Cell: cell, Dims: dims, Gradients: gradients, Origin: origin, Selector: group.Selector) {
             FrameSlot = (group.Dynamic ? group.Slot : -1),
             Glyphs = (group.GlyphCell, group.Geometry.GlyphStroke),
-            Instances = group.Instances,
             Instructions = group.FieldInstructions,
+            Selection = group.Selection,
         };
     // Whether a sheet thinner than the spacing passes between any two samples of a lattice (SdfSampledLattice.SheetsBetween).
     private static bool SheetBetween(in SdfMeshBakeRequest lattice, ReadOnlySpan<float> values) => Array.Exists(array: SdfSampledLattice.SheetsBetween(cell: lattice.Cell, dims: lattice.Dims, values: values), match: static mask => (mask != 0));
@@ -2680,7 +2711,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // A final lattice over a group's box with cubic cells past the per-axis cap: `finest` apart where that fits
     // UnionSamples and coarser where it does not, never coarser than `widest`; then no plane along Z holds more than
-    // UnionPlaneSamples and no axis more samples than a slab's first plane can name (SdfMeshBakeBlock.MaxSlabPlanes),
+    // UnionPlaneSamples and no axis more samples than a slab's first plane can name (SdfMeshBakeLattice.MaxSlabPlanes),
     // whatever `widest` says. Every axis keeps `minimum` samples.
     private static SdfMeshBakeRequest BudgetedLattice(Group group, float widest, float finest, int minimum = FinalMinimum) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
@@ -2690,7 +2721,7 @@ public sealed partial class SdfMeshPathBake {
                 x: MathF.Min(x: widest, y: MathF.Max(x: finest, y: MathF.Cbrt(x: (((extent.X * extent.Y) * extent.Z) / UnionSamples)))),
                 y: MathF.Sqrt(x: ((extent.X * extent.Y) / UnionPlaneSamples))
             ),
-            y: (longest / (SdfMeshBakeBlock.MaxSlabPlanes - 2))
+            y: (longest / (SdfMeshBakeLattice.MaxSlabPlanes - 2))
         );
 
         return Spanning(dims: SdfMeshLattice.Dims(cell: cell, extent: extent, minimum: minimum), extent: extent, gradients: false, group: group);

@@ -197,7 +197,7 @@ internal static class WorldShapeDetail {
             var shape = shapes[index];
 
             parts.Add(item: PartOf(document: document, index: index, transform: transform, slot: slot, grow: grow));
-            surface = SdfBoundAlgebra.ComposeBox(accumulated: surface, blend: (shape.Blend ?? SdfBlendOp.Union), operand: BoxOf(document: document, index: index, transform: transform), radius: (shape.SmoothRadius * transform.Scale));
+            surface = SdfBoundAlgebra.ComposeBox(accumulated: surface, blend: shape.ComposedBlend, operand: BoxOf(document: document, index: index, transform: transform), radius: (shape.SmoothRadius * transform.Scale));
         }
 
         if ((relief is not null) && (relief.DetailSpacing() is > 0f and var spacing)) {

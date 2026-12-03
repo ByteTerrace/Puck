@@ -412,12 +412,12 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         var (first, rows) = Assert.Single(collection: near.Poses);
         var farRows = Assert.Single(collection: far.Poses).Rows;
 
-        // The slots' rows agree; only the first row, the turn a dynamic bound's world-axis offset takes into the group's
-        // frame, follows where the frame turned the pair.
+        // Every row agrees, the first included: it holds the turn a dynamic bound's world-axis offset takes into the
+        // group's frame only where the geometry keys that turn, and this bound sits at its slot, so it holds the identity
+        // however the frame turned the pair (SdfMeshGeometryBuilder.StagePoseRows).
         Assert.Equal(actual: first, expected: 1);
-        Assert.Equal(expected: rows.Span[1..].ToArray(), actual: farRows.Span[1..].ToArray());
+        Assert.Equal(expected: rows.ToArray(), actual: farRows.ToArray());
         Assert.Equal(expected: new Vector4(w: 1f, x: 0f, y: 0f, z: 0f), actual: rows.Span[0]);
-        Assert.Equal(expected: Quaternion.Inverse(value: turn).W, actual: farRows.Span[0].W, tolerance: 0.0001f);
         Assert.Equal(expected: [Vector4.Zero, new Vector4(w: 1f, x: 0f, y: 0f, z: 0f), Vector4.Zero], actual: rows.Span[1..4].ToArray());
         Assert.Equal(expected: 0.3f, actual: rows.Span[4].X, tolerance: 0.001f);
         Assert.Equal(expected: hinge.X, actual: rows.Span[5].X, tolerance: 0.001f);
@@ -637,15 +637,15 @@ public sealed partial class SdfMeshPathBakeLawTests : IClassFixture<SdfMeshPathB
         });
     }
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points, over the instances its
-    // selector names.
+    // selection names (one run: every group here is one static instance or one union of neighbours).
     private static byte[] Answer(SdfMeshBakeBatch batch, int[] materials, Shape[] shapes) {
         var bytes = new byte[batch.OutputBytes];
         var offset = 0;
 
         foreach (var lattice in batch.Lattices) {
-            var first = -(lattice.Selector + 1);
+            Assert.Equal(expected: 1, actual: lattice.Selection.RunCount);
+            var (first, count) = lattice.Selection.RunAt(index: 0);
             var spacing = lattice.TapSpacing;
-            var count = lattice.Instances;
 
             if (lattice.Searches) {
                 _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: point => Nearest(count: count, first: first, point: point, shapes: shapes).Value, spacing: spacing));
