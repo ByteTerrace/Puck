@@ -18,12 +18,12 @@ namespace Puck.World.Server;
 /// <param name="Scale">The body's scale.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyPoseSection(
-    FixedVector3 Position,
-    FixedQ4816 Yaw,
-    FixedQuaternion Orientation,
-    FixedVector3 Up,
-    FixedVector3 PreviousPosition,
-    FixedQ4816 Scale
+    [WireSent] FixedVector3 Position,
+    [WireSent] FixedQ4816 Yaw,
+    [WireSent] FixedQuaternion Orientation,
+    [WireSent] FixedVector3 Up,
+    [WireSent] FixedVector3 PreviousPosition,
+    [WireSent] FixedQ4816 Scale
 ) : IContinuationSection<BodyPoseSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Pose;
@@ -83,56 +83,56 @@ public readonly partial record struct BodyPoseSection(
 /// <param name="Kinematics">What the body's contact phase decided over its life.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionSection(
-    FixedVector3 PlanarVelocity,
-    FixedQ4816 VerticalVelocity,
-    FixedVector3 BallisticTangent,
-    (long X, long Y, long Z) BallisticTangentRemainder,
-    FixedQ4816 DrivePitch,
-    FixedVector3 OverlayVelocity,
-    WorldTimedBodyMove TimedMove,
-    FixedVector3 RigidVelocity,
-    FixedVector3 RigidAngularVelocity,
-    bool RigidResting,
-    bool Grounded,
-    bool InMedium,
-    bool AtMediumBand,
-    int AffectingSubject,
-    FixedVector3 Home,
-    int Carrying,
-    int CarriedBy,
-    (long X, long Y, long Z) PositionRemainder,
-    (long X, long Y, long Z) RotationRemainder,
-    long VerticalVelocityRemainder,
-    FixedQ4816 DirectVerticalVelocity,
-    long PlanarRampRemainder,
-    long DriveLongRemainder,
-    long DriveLatRemainder,
-    long DriveResidualRemainder,
-    long MediumThrustRampRemainder,
-    (long X, long Y, long Z) OverlayRemainder,
-    long HoldSpendRemainder,
-    long HoldRestoreRemainder,
-    ulong HoldDriveDwellTicks,
-    long AttitudeTurnRemainder,
-    (long X, long Y, long Z) PlanarFollowerPosition,
-    (long X, long Y, long Z) PlanarFollowerVelocity,
-    FixedVector3 PlanarFollowerPreviousTarget,
-    bool PlanarFollowerSeeded,
-    long VerticalFollowerPositionRaw,
-    long VerticalFollowerVelocityRaw,
-    FixedQ4816 VerticalFollowerPreviousTarget,
-    bool VerticalFollowerSeeded,
-    int HoldIndex,
-    FixedVector3 HoldAnchor,
-    FixedVector3 HoldNormal,
-    FixedVector3 AttitudeUp,
-    bool AttitudeLeaned,
-    bool AttachPreviousBit,
-    bool DetachPreviousBit,
-    FixedTetherConstraintState? Tether,
-    int TetherAnchorBodyIndex,
-    FixedVector3 TetherAnchorPointOrLocalOffset,
-    BodyKinematicsWitness Kinematics
+    [WireSent] FixedVector3 PlanarVelocity,
+    [WireSent] FixedQ4816 VerticalVelocity,
+    [WireSent] FixedVector3 BallisticTangent,
+    [WireSent] (long X, long Y, long Z) BallisticTangentRemainder,
+    [WireSent] FixedQ4816 DrivePitch,
+    [WireSent] FixedVector3 OverlayVelocity,
+    [WireSent] WorldTimedBodyMove TimedMove,
+    [WireSent] FixedVector3 RigidVelocity,
+    [WireSent] FixedVector3 RigidAngularVelocity,
+    [WireSent] bool RigidResting,
+    [WireSent] bool Grounded,
+    [WireSent] bool InMedium,
+    [WireSent] bool AtMediumBand,
+    [WireSent] int AffectingSubject,
+    [WireSent] FixedVector3 Home,
+    [WireSent] int Carrying,
+    [WireSent] int CarriedBy,
+    [WireSent] (long X, long Y, long Z) PositionRemainder,
+    [WireSent] (long X, long Y, long Z) RotationRemainder,
+    [WireSent] long VerticalVelocityRemainder,
+    [WireSent] FixedQ4816 DirectVerticalVelocity,
+    [WireSent] long PlanarRampRemainder,
+    [WireSent] long DriveLongRemainder,
+    [WireSent] long DriveLatRemainder,
+    [WireSent] long DriveResidualRemainder,
+    [WireSent] long MediumThrustRampRemainder,
+    [WireSent] (long X, long Y, long Z) OverlayRemainder,
+    [WireSent] long HoldSpendRemainder,
+    [WireSent] long HoldRestoreRemainder,
+    [WireSent] ulong HoldDriveDwellTicks,
+    [WireSent] long AttitudeTurnRemainder,
+    [WireSent] (long X, long Y, long Z) PlanarFollowerPosition,
+    [WireSent] (long X, long Y, long Z) PlanarFollowerVelocity,
+    [WireSent] FixedVector3 PlanarFollowerPreviousTarget,
+    [WireSent] bool PlanarFollowerSeeded,
+    [WireSent] long VerticalFollowerPositionRaw,
+    [WireSent] long VerticalFollowerVelocityRaw,
+    [WireSent] FixedQ4816 VerticalFollowerPreviousTarget,
+    [WireSent] bool VerticalFollowerSeeded,
+    [WireSent] int HoldIndex,
+    [WireSent] FixedVector3 HoldAnchor,
+    [WireSent] FixedVector3 HoldNormal,
+    [WireSent] FixedVector3 AttitudeUp,
+    [WireSent] bool AttitudeLeaned,
+    [WireSent] bool AttachPreviousBit,
+    [WireSent] bool DetachPreviousBit,
+    [WireSent] FixedTetherConstraintState? Tether,
+    [WireSent] int TetherAnchorBodyIndex,
+    [WireSent] FixedVector3 TetherAnchorPointOrLocalOffset,
+    [WireSent] BodyKinematicsWitness Kinematics
 ) : IContinuationSection<BodyMotionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;
@@ -156,20 +156,20 @@ public readonly partial record struct BodyMotionSection(
 /// <param name="ProducerRests">Whether the body's producer was found at rest at its last run with no wake since.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyClocksSection(
-    FixedQuaternion Frame,
-    bool UpNeedsReseat,
-    long FieldUpTurnRemainder,
-    long ContactUpTurnRemainder,
-    FixedVector3? IdleSleepGravity,
-    ulong AsleepSinceTick,
-    ulong SleepIdleTicks,
-    int RigidSleepRootPlusOne,
-    bool OrdinaryAdvanceAdmitted,
-    ulong? ContinuumConsumedThroughEngineTick,
-    ulong OverlayRemainingTicks,
-    ulong RigidRestingHoldTicks,
-    bool ProducerRests = false,
-    ushort LocalTimeFraction = 0
+    [WireSent] FixedQuaternion Frame,
+    [WireSent] bool UpNeedsReseat,
+    [WireSent] long FieldUpTurnRemainder,
+    [WireSent] long ContactUpTurnRemainder,
+    [WireSent] FixedVector3? IdleSleepGravity,
+    [WireSent] ulong AsleepSinceTick,
+    [WireSent] ulong SleepIdleTicks,
+    [WireSent] int RigidSleepRootPlusOne,
+    [WireSent] bool OrdinaryAdvanceAdmitted,
+    [WireSent] ulong? ContinuumConsumedThroughEngineTick,
+    [WireSent] ulong OverlayRemainingTicks,
+    [WireSent] ulong RigidRestingHoldTicks,
+    [WireSent] bool ProducerRests = false,
+    [WireSent] ushort LocalTimeFraction = 0
 ) : IContinuationSection<BodyClocksSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Clocks;
@@ -178,7 +178,7 @@ public readonly partial record struct BodyClocksSection(
 /// <param name="Clocks">The clocks, in the table's slot order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionRecencySection(
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
 ) : IContinuationTableSection<BodyMotionRecencySection, ulong> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.MotionRecency;
@@ -190,27 +190,27 @@ public readonly partial record struct BodyMotionRecencySection(
 [WireRecord(Deltas = true)]
 public partial record struct BodyInputImagesSection : IContinuationSection<BodyInputImagesSection> {
     /// <summary>The live stream's submitted image.</summary>
-    public PlayerIntent Submitted;
+    [WireSent] public PlayerIntent Submitted;
     /// <summary>Whether a submission is staged for the next advance.</summary>
-    public bool HasSubmitted;
+    [WireSent] public bool HasSubmitted;
     /// <summary>The live-held device image.</summary>
-    public PlayerIntent Held;
+    [WireSent] public PlayerIntent Held;
     /// <summary>The server-side producer's staged image.</summary>
-    public PlayerIntent Producer;
+    [WireSent] public PlayerIntent Producer;
     /// <summary>Whether a producer image is staged for the next advance.</summary>
-    public bool HasProducer;
+    [WireSent] public bool HasProducer;
     /// <summary>The held image a restore keeps until the next input publication.</summary>
-    public PlayerIntent TransferHeld;
+    [WireSent] public PlayerIntent TransferHeld;
     /// <summary>Whether <see cref="TransferHeld"/> is live.</summary>
-    public bool HasTransferHeld;
+    [WireSent] public bool HasTransferHeld;
     /// <summary>What fills the intent between tape segments.</summary>
-    public IntentSource Source;
+    [WireSent] public IntentSource Source;
     /// <summary>Whether the resolved intent is diverted from the avatar.</summary>
-    public bool Engaged;
+    [WireSent] public bool Engaged;
     /// <summary>The compiled input mapping the images are addressed in.</summary>
-    public ushort Mapping;
+    [WireSent] public ushort Mapping;
     /// <summary>The input epoch the mapping was selected at.</summary>
-    public ulong Epoch;
+    [WireSent] public ulong Epoch;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.InputImages;
@@ -222,15 +222,15 @@ public partial record struct BodyInputImagesSection : IContinuationSection<BodyI
 [WireRecord(Deltas = true)]
 public partial struct BodyInputReadbacksSection : IContinuationSection<BodyInputReadbacksSection>, IEquatable<BodyInputReadbacksSection> {
     /// <summary>The intent resolved on the most recent advance.</summary>
-    public PlayerIntent EngagedIntent;
+    [WireSent] public PlayerIntent EngagedIntent;
     /// <summary>The held overlay the last advance admitted.</summary>
-    public PlayerIntent ReadHeld;
+    [WireSent] public PlayerIntent ReadHeld;
     /// <summary>The intent after the held overlay composed with the movement tier.</summary>
-    public PlayerIntent ReadComposed;
+    [WireSent] public PlayerIntent ReadComposed;
     /// <summary>The step's scalar projection.</summary>
-    public PlayerIntent ReadScalar;
+    [WireSent] public PlayerIntent ReadScalar;
     /// <summary>The conserved Q32.32 fractions, one per axis, inline; zeros for a body with no relative channel.</summary>
-    public ChannelAxes RelativeRemainders;
+    [WireSent] public ChannelAxes RelativeRemainders;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.InputReadbacks;
@@ -268,19 +268,19 @@ public struct PerChannel<T> : IEquatable<PerChannel<T>> where T : unmanaged {
 [WireRecord(Deltas = true)]
 public partial struct BodyActionSection : IContinuationSection<BodyActionSection>, IEquatable<BodyActionSection> {
     /// <summary>The ticks left on each channel's timed press.</summary>
-    public PerChannel<ulong> TimerTicks;
+    [WireSent] public PerChannel<ulong> TimerTicks;
     /// <summary>The value each timed press holds while live.</summary>
-    public PerChannel<FixedQ4816> TimerValues;
+    [WireSent] public PerChannel<FixedQ4816> TimerValues;
     /// <summary>Each channel's previous threshold-crossing bit.</summary>
-    public PerChannel<bool> PreviousBit;
+    [WireSent] public PerChannel<bool> PreviousBit;
     /// <summary>Whether a tap is staged on each channel and not yet a timer.</summary>
-    public PerChannel<bool> PendingPress;
+    [WireSent] public PerChannel<bool> PendingPress;
     /// <summary>The value each staged tap holds.</summary>
-    public PerChannel<FixedQ4816> PendingValue;
+    [WireSent] public PerChannel<FixedQ4816> PendingValue;
     /// <summary>Each lane's press latch.</summary>
-    public PerChannel<ulong> LaneLatch;
+    [WireSent] public PerChannel<ulong> LaneLatch;
     /// <summary>Each lane's previous-evaluation fact bits.</summary>
-    public PerChannel<ulong> LaneFactHeld;
+    [WireSent] public PerChannel<ulong> LaneFactHeld;
 
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Action;
@@ -297,7 +297,7 @@ public partial struct BodyActionSection : IContinuationSection<BodyActionSection
 /// <param name="Clocks">The clocks, lane by lane.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyLaneRecencySection(
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<ulong> Clocks
 ) : IContinuationTableSection<BodyLaneRecencySection, ulong> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.LaneRecency;
@@ -307,13 +307,13 @@ public readonly partial record struct BodyLaneRecencySection(
 /// <param name="Kind">The staged write's kind.</param>
 /// <param name="Operand">The staged write's operand.</param>
 [WireRecord]
-public readonly partial record struct WorldRegisterWriteImage(bool Dirty, WorldDocumentWriteKind Kind, FixedQ4816 Operand);
+public readonly partial record struct WorldRegisterWriteImage([WireSent] bool Dirty, [WireSent] WorldDocumentWriteKind Kind, [WireSent] FixedQ4816 Operand);
 /// <summary>The durable register writes staged for the profile and not yet drained, one row per register of the kit's
 /// register file.</summary>
 /// <param name="Rows">The rows, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyRegisterWritesSection(
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldRegisterWriteImage> Rows
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldRegisterWriteImage> Rows
 ) : IContinuationTableSection<BodyRegisterWritesSection, WorldRegisterWriteImage> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.RegisterWrites;
@@ -324,7 +324,7 @@ public readonly partial record struct BodyRegisterWritesSection(
 /// <param name="Timer">The staged timer ticks.</param>
 /// <param name="Writer">The staged writer id.</param>
 [WireRecord]
-public readonly partial record struct WorldDurableInputImage(bool Present, FixedQ4816 Value, ulong Timer, [WireCap(WireLimits.MaxStringBytes)] string Writer);
+public readonly partial record struct WorldDurableInputImage([WireSent] bool Present, [WireSent] FixedQ4816 Value, [WireSent] ulong Timer, [WireSent(Cap = WireLimits.MaxStringBytes)] string Writer);
 /// <summary>An incoming durable register write staged for a tick and not yet applied, one row per register of the
 /// kit's register file. A row names its writer, so the table is immutable and a change replaces it: a body keeps the
 /// section behind a <see cref="VersionedRecord{T}"/>.</summary>
@@ -332,8 +332,8 @@ public readonly partial record struct WorldDurableInputImage(bool Present, Fixed
 /// <param name="Rows">The rows, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyDurableInputSection(
-    ulong Tick,
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ImmutableArray<WorldDurableInputImage> Rows
+    [WireSent] ulong Tick,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ImmutableArray<WorldDurableInputImage> Rows
 ) : IContinuationSection<BodyDurableInputSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.DurableInput;
@@ -353,8 +353,8 @@ public readonly partial record struct BodyDurableInputSection(
 /// <param name="Pending">The actor of each channel's pending tap.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyScriptActorsSection(
-    [WireCount(ChannelLimits.MaxChannels)] ImmutableArray<Principal> Timers,
-    [WireCount(ChannelLimits.MaxChannels)] ImmutableArray<Principal> Pending
+    [WireSent(Count = ChannelLimits.MaxChannels)] ImmutableArray<Principal> Timers,
+    [WireSent(Count = ChannelLimits.MaxChannels)] ImmutableArray<Principal> Pending
 ) : IContinuationSection<BodyScriptActorsSection> {
     /// <summary>Gets the section of a body with no scripted input: one unset actor per channel in both tables.</summary>
     public static BodyScriptActorsSection Empty { get; } = new(
@@ -389,12 +389,12 @@ public readonly partial record struct BodyScriptActorsSection(
 /// <param name="RemainingTicks">The engine ticks the segment has left.</param>
 /// <param name="Actor">The actor who authorized the segment.</param>
 [WireRecord]
-public readonly partial record struct WorldTapeSegmentImage(PlayerIntent Intent, ulong RemainingTicks, Principal Actor);
+public readonly partial record struct WorldTapeSegmentImage([WireSent] PlayerIntent Intent, [WireSent] ulong RemainingTicks, [WireSent] Principal Actor);
 /// <summary>The scripted tape: its live segments, oldest first.</summary>
 /// <param name="Segments">The segments, in dequeue order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyTapeSection(
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTapeSegmentImage> Segments
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTapeSegmentImage> Segments
 ) : IContinuationSection<BodyTapeSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Tape;
@@ -405,8 +405,8 @@ public readonly partial record struct BodyTapeSection(
 /// <see langword="null"/> when the body may advance normally.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyProgramSection(
-    [WireCap(WireLimits.MaxStringBytes)] string BodyMotionProgramName,
-    WorldContinuumTrajectory? PendingContinuum
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string BodyMotionProgramName,
+    [WireSent] WorldContinuumTrajectory? PendingContinuum
 ) : IContinuationSection<BodyProgramSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Program;
@@ -416,40 +416,42 @@ public readonly partial record struct BodyProgramSection(
 /// <param name="Slots">The occupied slots.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyContactsSection(
-    [WireCap(WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlotImage> Slots
+    [WireSent(Cap = WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlotImage> Slots
 ) : IContinuationTableSection<BodyContactsSection, WorldRigidContactSlotImage> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Contacts;
 }
 /// <summary>The sections a body owns of its slot's continuation, as one capture
-/// (<see cref="WorldBody.CaptureSections"/>).</summary>
-public struct WorldBodySections {
+/// (<see cref="WorldBody.CaptureSections"/>). Its fields, in order, are those sections' place in the continuation
+/// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>).</summary>
+[WireRecord(Deltas = true)]
+public partial struct WorldBodySections {
     /// <summary>Where the body is and how it stands.</summary>
-    public BodyPoseSection Pose;
+    [WireSent] public BodyPoseSection Pose;
     /// <summary>How the body moves.</summary>
-    public BodyMotionSection Motion;
+    [WireSent] public BodyMotionSection Motion;
     /// <summary>The counts and frames that tick while the body idles.</summary>
-    public BodyClocksSection Clocks;
+    [WireSent] public BodyClocksSection Clocks;
     /// <summary>The motion program's Recently-gate clocks.</summary>
-    public BodyMotionRecencySection MotionRecency;
+    [WireSent] public BodyMotionRecencySection MotionRecency;
     /// <summary>The input images that arrive and their routing.</summary>
-    public BodyInputImagesSection InputImages;
+    [WireSent] public BodyInputImagesSection InputImages;
     /// <summary>The images the last advance resolved.</summary>
-    public BodyInputReadbacksSection InputReadbacks;
+    [WireSent] public BodyInputReadbacksSection InputReadbacks;
     /// <summary>The action track.</summary>
-    public BodyActionSection Action;
+    [WireSent] public BodyActionSection Action;
     /// <summary>The action lanes' Recently-gate clocks.</summary>
-    public BodyLaneRecencySection LaneRecency;
+    [WireSent] public BodyLaneRecencySection LaneRecency;
     /// <summary>The staged durable register writes.</summary>
-    public BodyRegisterWritesSection RegisterWrites;
+    [WireSent] public BodyRegisterWritesSection RegisterWrites;
     /// <summary>The staged incoming durable write.</summary>
-    public BodyDurableInputSection DurableInput;
+    [WireSent] public BodyDurableInputSection DurableInput;
     /// <summary>The actors of the channels' scripted input.</summary>
-    public BodyScriptActorsSection ScriptActors;
+    [WireSent] public BodyScriptActorsSection ScriptActors;
     /// <summary>The scripted tape.</summary>
-    public BodyTapeSection Tape;
+    [WireSent] public BodyTapeSection Tape;
     /// <summary>The motion program and the pending adjacency segment.</summary>
-    public BodyProgramSection Program;
+    [WireSent] public BodyProgramSection Program;
     /// <summary>The owned rigid contacts.</summary>
-    public BodyContactsSection Contacts;
+    [WireSent] public BodyContactsSection Contacts;
 }

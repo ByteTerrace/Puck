@@ -34,7 +34,7 @@ public static partial class WorldAuthorityCheckpointCodec {
             projection: member.Identity,
             writer: writer
         );
-        WorldWireLeaves.WriteIntentSource(
+        WorldWireCodec.WriteIntentSource(
             writer: writer,
             source: member.Source
         );

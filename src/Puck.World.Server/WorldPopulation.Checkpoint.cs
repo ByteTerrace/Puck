@@ -15,7 +15,7 @@ public sealed partial class WorldPopulation {
     /// does not read (a velocity, an integration remainder, a channel timer) still separates two runs. Called where
     /// <see cref="Capture"/> may be, between a completed step and the next; the authoritative hash takes it on every
     /// tick a replay records or a history captures. Each active slot's digest folds the digests of its sections
-    /// (<see cref="WorldPopulationEntryCheckpoint.VisitSections"/>), each section encoded by its own static encoder
+    /// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>), each section encoded by its own generated encoder
     /// from a view of the live slot; every slot folds into its segment of <see cref="HashSegmentSlots"/>, and the
     /// segments into the hash. What no slot digest holds is folded beside the segments, read afresh on every fold:
     /// the resting bodies' contact-field observations and each profiled slot's projection, by content. The register
@@ -200,13 +200,12 @@ public sealed partial class WorldPopulation {
             }
 
             EntryCheckpoint(alias: false, body: body, entry: entry, held: false, image: out var image, index: index);
-            MeasureOwnBodyDelta(image: ref image, index: index);
             attached ??= (MovingSolids?.CaptureAttached() ?? []);
             carriers ??= CaptureCarriers();
             bodies.Add(item: new(
                 Body: index,
                 EngineTick: engineTick,
-                Entry: WorldAuthorityCheckpointCodec.EncodeOwnBody(attached: attached, carriers: carriers, entry: in image),
+                Entry: WorldOwnBodyContinuation.Create(image: new WorldOwnBodyImage(Attached: attached, Carriers: carriers, Entry: image)).Memory,
                 Generation: entry.Generation,
                 Owner: PeerPrincipal(index: index),
                 Tick: tick
@@ -214,19 +213,6 @@ public sealed partial class WorldPopulation {
         }
 
         return [.. bodies];
-    }
-    // Counts the seat's sections whole and as deltas against its previous capture, then keeps this capture as the
-    // next one's baseline. A seat's first capture, or its first under a new occupant, has no baseline and counts
-    // nothing.
-    private void MeasureOwnBodyDelta(ref WorldPopulationEntryCheckpoint image, int index) {
-        var baselines = (m_ownBodyBaselines ??= new WorldPopulationEntryCheckpoint[Capacity]);
-        var live = (m_ownBodyBaselineLive ??= new bool[Capacity]);
-
-        if (live[index] && (baselines[index].Admission.Generation == image.Admission.Generation)) {
-            WorldAuthorityCheckpointCodec.MeasureSectionDeltas(baseline: ref baselines[index], current: ref image, writer: (m_ownBodyDeltaWriter ??= new WireWriter()));
-        }
-        baselines[index] = image;
-        live[index] = true;
     }
     // The entries of the bodies carrying attached solid rows, which a prediction steps beside its own body so the rows
     // move as they do here. A body a human occupies is never one of them: its entry is its owner's alone to receive.

@@ -618,11 +618,13 @@ is a real divergence, never rounding.
 **The design.**
 
 - *The continuation.* After every tick the authority captures, for each remote
-  human, the body's population entry (the sections
-  `WorldPopulationEntryCheckpoint.VisitSections` orders and its registers) and
-  the poses of the world's attached solids, encoded by the checkpoint's own
-  entry codec (`WorldAuthorityCheckpointCodec.EncodeOwnBody`). It rides the
-  snapshot as `WorldOwnBody`, an owner-scoped record beside `WorldInputAnswer`,
+  human, the body's population entry (its sections, in the order
+  `WorldPopulationEntryCheckpoint.Walk` visits, and its registers), the poses of
+  the world's attached solids and the bodies carrying them
+  (`WorldOwnBodyImage`, encoded by its generated wire record codec). It rides the
+  snapshot as `WorldOwnBody`, an owner-scoped record beside `WorldInputAnswer`;
+  each stream sends it as its difference from the continuation the owner holds
+  (`WorldOwnBodyStream`), checked against the authority's digest on arrival,
   so the federation sink discloses each to its owner alone
   (`WorldOwnedRecords.ForOwner`) and every other sink drops it.
 - *The predictor.* The composition root, which can reach the step, holds one

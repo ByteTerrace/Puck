@@ -278,8 +278,8 @@ fixed-point values, so every record gets deltas that still hash and verify.
 The same record form carries a seat's own-body continuation, which client
 prediction needs. [Replication and the wire](replication.md#decision-1-one-definition-generates-every-codec)
 settles what a definition states for each member (sent, derived or local; its
-wire form and cap; its mask bit and delta form) and holds
-[the first lane's brief](replication.md#the-first-step-as-a-brief).
+wire form and cap; its mask bit and delta form), and its
+[build order](replication.md#the-build-order) records what the first lane built.
 
 **Escapes.** A record whose layout an external format fixes (the attestation
 CBOR, the Matroska muxer) stays hand-written.
@@ -594,10 +594,10 @@ checkpoint form re-records what it invalidates in the same change.
 
 3. **Wire records, the checkpoint first (`wire-records`).** Build the
    generator and convert `WorldAuthorityCheckpointCodec`. The replication
-   plan splits this in two: [its first step](replication.md#the-first-step-as-a-brief)
-   builds the generator with masks and exact deltas already in the definition
-   and converts the body's continuation sections, and its second converts the
-   rest of the checkpoint.
+   plan splits this in two: [its first step](replication.md#the-build-order),
+   built, made the generator with exact deltas in the definition and converted
+   the body's continuation sections, the entry and the population checkpoint,
+   and its second converts the rest of the checkpoint.
    *Check:* the count of field reads and writes in `Puck.World.Server`, taken
    as this page took it, falls by at least half; the converted files lose at
    least 3,500 lines; a checkpoint taken and restored on the debug world gives

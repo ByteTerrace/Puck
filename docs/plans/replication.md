@@ -54,7 +54,7 @@ measured on the traffic the earlier steps produce.
   The mask is the result of that comparison, which is also what the disclosure guarantee requires.
 - **The unit of replication already exists.** A body's simulation state is already cut into
   sections that are digested one by one and folded into a slot digest
-  (`WorldPopulationEntryCheckpoint.VisitSections`). Observers, the player's own continuation,
+  (`WorldPopulationEntryCheckpoint.Walk`). Observers, the player's own continuation,
   neighbours and checkpoints can all be views of those same sections
   ([decision 5](#decision-5-what-a-sample-holds)).
 - **Bodies can travel as anchors, as state clocks already do.** Puck already sends a state clock
@@ -66,10 +66,10 @@ measured on the traffic the earlier steps produce.
   that steps a body, and nothing yet states everything that step reads
   ([decision 7](#decision-7-the-seats-own-body)).
 
-**Build first:** the wire-records generator of [code size](code-size.md#1-wire-and-checkpoint-records),
-with field classification, caps, change masks and exact deltas in its definition surface from the
-start, converting the body's continuation sections first. [The first step](#the-first-step-as-a-brief)
-is written tightly enough to brief.
+**Built first:** the wire-records generator of [code size](code-size.md#1-wire-and-checkpoint-records)
+(`WireRecordGenerator`), with field classification, caps, exact deltas, digests, the text form and
+the presentation form in its definition surface, and the body's continuation sections, the entry
+and the population checkpoint converted to it ([step 1](#the-build-order)).
 
 **The bar:** replication gets one, set from step 3's measurement
 ([owner questions](#owner-questions) holds the decision).
@@ -235,7 +235,11 @@ handshake and a checkpoint carries in its envelope. A mismatch is then refused b
 misparsed, and nobody bumps a number. This is an identity computed from inputs and recorded
 nowhere, which is the rule derived products already follow; the lead confirms that reading
 against the ruling that deleted recorded format fingerprints before a step adopts it
-([owner questions](#owner-questions)).
+([owner questions](#owner-questions)). `WireIdentityGenerator` stays its own generator: it hashes
+the source tokens of every wire file in an assembly, hand-written codecs included, into one
+handshake key, while a record family's identity would be computed from the record definitions
+alone. The inputs, the purpose and the technique differ, so folding one into the other would make
+neither simpler.
 
 **At MMO scale.** A world at that scale adds records continually. The cost of the next field falls
 from three edits to one, and the three defect classes above cannot be written.
@@ -262,7 +266,8 @@ arithmetic coder beating his best bit-packing by a quarter, so bit-packing is no
 Compressors that match byte sequences lose matches on bit-shifted input (the Gemini report, from
 vendor documentation it did not open). Puck's writer is byte-oriented today
 (`WireWriter` over `LittleEndianWriter`, `src/Puck.Networking/WireCodec.cs:575`), and section
-digests hash the encoded bytes (`WorldAuthorityCheckpointCodec.SectionDigest`).
+digests hash the encoded bytes (the generated `Digest` of each section record, through
+`WireRecordSupport.Digest`).
 
 **Favoured.**
 
@@ -598,7 +603,7 @@ until corrected.
 **Favoured: the Gemini report's digest-first form inside the Codex report's limit.**
 
 - The continuation is the set of body sections the step reads, taken from the one list that
-  already orders them (`WorldPopulationEntryCheckpoint.VisitSections`), less the sections that
+  already orders them (`WorldPopulationEntryCheckpoint.Walk`), less the sections that
   hold other principals or authority-only state.
 - Every input answer carries the slot digest of those sections at the answered tick. A match
   costs eight bytes and no rollback. On a mismatch the client sends its per-section digests and
@@ -710,7 +715,7 @@ it pays; each names the step that finds out.
 |---|---|---|---|
 | Exact differences that hash and verify | Fixed-point state is an integer lattice | None in a state-replicating engine; lockstep engines hash state but send only inputs | 3 |
 | Baselines with no acknowledgement, checked by digest | Exact differences, a reliable stream | Games on reliable connections send changed values with no acknowledgement (no report opened a source for this); the digest check has no precedent found | 3 |
-| Sections as the unit of replication, their digests as fragment hashes | `VisitSections`, `SectionDigest`, the slot and segment folds | Iris's fragments, without the digests | 1, 3, 6 |
+| Sections as the unit of replication, their digests as fragment hashes | The generated `Walk` and per-section `Digest`, the slot and segment folds | Iris's fragments, without the digests | 1, 3, 6 |
 | Bodies as anchors with an exact shared predictor | `WorldClockAnchorLedger`; integer extrapolation | Dead reckoning (lossy); Unity's three-baseline predictor | 8 |
 | Priority as an authored `.puck` program | `ExpressionProgram`; the recipient view | None found: every engine computes priority in native code | 5 |
 | Encodings shared per body across recipients | Samples computed once; cadence tied to the body | Iris quantizes once and still encodes per connection | 3, 5 |
@@ -722,20 +727,30 @@ it pays; each names the step that finds out.
 ## The build order
 
 Each step is one assignment's worth and closes on a check that shows it worked. Every check runs
-on the debug world. Counts are read from `world.counters`, never timed. A step that changes a
-wire or checkpoint form re-records what it invalidates in the same change.
+on a gallery root, a lab or a world based on them, never on the quarantined debug world
+([AGENTS.md](../../AGENTS.md#pucks-purpose)), wherever a step below still says "the debug world".
+Counts are read from `world.counters`, never timed. A step that changes a wire or checkpoint form
+re-records what it invalidates in the same change.
 
-1. **The generator, and the body's sections (`wire-records`).** [The brief](#the-first-step-as-a-brief)
-   is below. It is [code size](code-size.md#the-build-order)'s step 3, begun at the sections.
+1. **The generator, and the body's sections (`wire-records`): built.** `WireRecordGenerator`
+   writes each `[WireRecord]`'s codec from its declaration: the writer and reader, an exact sizer
+   from each leaf's declared minimum and sizer, the digest and per-member digests, the text form,
+   the lossy presentation form, the delta writer and reader, and for the continuation entry the
+   one walk the fold visits. An unclassified member fails the build (`WIRE006`). The body and
+   entry sections, the entry, its tail and the population checkpoint are converted, and the
+   seat's own continuation travels as its exact difference from the one its owner holds
+   ([decision 4](#decision-4-what-a-delta-is-a-difference-against)'s held image, per stream,
+   `WorldOwnBodyStream`), checked by digest at the recipient.
 2. **The rest of the checkpoint (`wire-checkpoint`).** Convert the remaining partials of
    `WorldAuthorityCheckpointCodec`. The work is mechanical once step 1's definitions exist.
-   *Check:* code size's own for its step 3; a checkpoint taken and restored on the debug world
+   *Check:* code size's own for its step 3; a checkpoint taken and restored on a gallery root
    gives the same state hash; no collection in the codec reads under
    `WorldAuthorityCheckpointCodec.MaxCollectionCount` where a domain cap exists.
 3. **Exact samples against a held image (`body-samples`).** Replace `WriteEntity`, `ReadEntity`,
    `WorldBodyImage.Encode`, `WorldBodyHistory` and `WorldSnapshotReceiver` with a generated
    sample record, the held image, derived masks and the record digest. Split state from events.
-   Number the repeated strings.
+   Number the repeated strings. The own-body stream (`WorldOwnBodyStream`, `WorldOwnBodyReceiver`)
+   is the held image's first form, and the body samples reuse it rather than building a second.
    *Check:* on `worlds/debug/garden-crowd.puck`, `world.tick.interest-bytes` over
    `world.tick.interest-bodies` falls by at least five times, the low end of every estimate; the
    recipient's reconstructed samples digest equal to the authority's across a run with a delayed
@@ -785,65 +800,6 @@ Step 1 comes first. Steps 2, 3, 6's design and 7 follow it and do not depend on 
 Step 5 needs step 3's held image and step 1's sizer. Steps 8 and 10 need step 3's trace. Step 4
 needs step 7's row records or converts them itself.
 
-### The first step, as a brief
-
-**Outcome.** One incremental generator in `Puck.Analyzers`, beside `SdfFieldCatalogueGenerator`,
-that turns an attributed record into its codecs; and every body and entry continuation section
-converted to it, with the hand-written pairs deleted.
-
-**The definition surface.** Attributes live in `Puck.Networking`, where `WireReader` and
-`WireWriter` live. A record opts in as a whole; its members are then classified one by one, in
-declaration order, which is the wire order:
-
-- **Sent**, with a wire form the member's type implies or the member declares: a fixed-width
-  integer, a boolean (packed with its neighbours), an enum (always validated on read), a
-  fixed-point scalar, vector or quaternion, a string or collection with its cap, an optional
-  value, a nested record, a closed union with its cases.
-- **Derived**, naming the function of sent members that rebuilds it on read.
-- **Local**, with a stated reason, never sent and defaulted on read.
-- For a record that opts into deltas: the mask bit each member owns or shares, and its delta
-  form. Fixed-point members default to the exact difference of
-  [decision 2](#decision-2-the-wire-form-of-a-value); everything else defaults to replacement.
-  A lossy presentation form is declarable and unused in this step.
-
-**What the generator emits,** as straight-line code with no delegate per field: the writer; the
-reader, keeping `WireReader`'s latch-and-refuse behaviour and checking each count against the
-remaining bytes before allocating; the exact sizer; the digest over the canonical bytes, so
-`SectionDigest` keeps its meaning; the text form; the delta writer and reader; and one block copy
-for a record of only fixed-width members.
-
-**What refuses to build:** a member with no classification; a string, block or collection with
-no cap; a union case with no tag or a repeated tag; a type the generator has no form for.
-
-**What it converts.** `WorldBodySections.cs`, `WorldEntrySections.cs`, the entry's tail and the
-population codec that frames them. The sections keep their order, which stays stated once in
-`VisitSections`.
-
-**Invariant and enforcement:** as [decision 1](#decision-1-one-definition-generates-every-codec)
-states them. The step names both in its commit.
-
-**Checks.**
-
-- A search for a hand-written `Write(WireWriter` on a type implementing `IContinuationSection`
-  finds none.
-- Three small records, each breaking one rule above, fail to compile with the named diagnostic.
-  This is the one place a test earns its keep, because running cannot show a refusal to build.
-- A checkpoint taken and restored on the debug world gives the same state hash, and
-  `puck test --reproduce` agrees on a crossing scenario.
-- For every converted section, captured from the running debug world at two ticks: reading the
-  delta of the second against the first gives the second exactly, and changing one member
-  changes that member and the digest and nothing else. Delta bytes and whole bytes per section
-  kind are counted beside the existing `world.tick.section-*` kinds, and the counts go in the
-  commit. That table is [the trace](#measurements-to-take)'s first reading.
-- An edit to an unrelated file does not rerun the generator's output step.
-- The lines added and removed, which should be a net fall.
-
-**Reuse.** `SdfFieldCatalogueGenerator`'s pipeline shape; `IStateTransfer`'s block copy;
-`WireReader`'s refusal vocabulary; the section holders and their digest cache, untouched.
-
-**Not in this step:** any change to what a recipient is sent. The delta code is built and proven,
-and step 3 puts it on a wire.
-
 ## Measurements to take
 
 Every row names the step that takes it and what it decides. Timing rows wait for the lead's quiet
@@ -854,7 +810,7 @@ window; the rest are counts.
 | Bytes per moving body per sample | `world.tick.interest-bytes` over `world.tick.interest-bodies` on the crowd world, before and after | 3 | Whether the derived 6 to 11 times holds |
 | Megabits a second for one recipient at 200 visible moving bodies | A per-stream count of bytes written, framing included, which step 3 adds beside the two counters above | 3, 5 | The budget's default and the owner's bar |
 | Registers per body, and their share of a sample's bytes | A count over the debug world's kits | 1 | Whether registers need their own per-slot mask first |
-| How often each member changes, per sample | The delta table from step 1's check, extended to the sample record | 1, 3 | One mask bit per member or per group |
+| How often each member changes, per sample | The own-body counters (`world.projection.own-body-*`: wholes, deltas, and their bytes beside the whole bytes), extended to the sample record | 1, 3 | One mask bit per member or per group |
 | Size of first-order and second-order differences per axis | A histogram from a recorded crowd run | 3 | The width classes, and whether step 8 is worth building |
 | How often a body's attitude differs from what its heading implies | A count on the crowd world | 3 | Whether attitude is derived for most bodies |
 | Full tables sent against acknowledgement lag | Count full and delta snapshots with a reader delayed by 100, 300 and 500 milliseconds | 3, before the change | Confirms the cliff argued in [how the reports were weighed](#how-the-reports-were-weighed) |
@@ -919,8 +875,11 @@ Each mechanism a step would otherwise invent already exists:
 - `SdfFieldCatalogueGenerator`: the incremental generator pattern, in the project the new one joins.
 - `IStateTransfer`: one field list run in both directions, and the block copy.
 - `WireReader`, `WireWriter`, `WireRefusal`: the bounded reader, the latch and the refusal names.
-- `WorldPopulationEntryCheckpoint.VisitSections`: the one statement of a slot's sections.
-- `WorldAuthorityCheckpointCodec.SectionDigest`, `ContinuationSlotDigest` and
+- `WireRecordGenerator` and the `[WireRecord]` declarations: every codec, digest, delta and walk
+  of a record, from its one definition; `WorldPopulationEntryCheckpoint`'s field order is the one
+  statement of a slot's sections.
+- `WorldOwnBodyStream` and `WorldOwnBodyReceiver`: a held image per stream, checked by digest.
+- Each section's generated `Digest`, `ContinuationSlotDigest` and
   `FoldContinuationSegments`: fragment hashes and their folds, with `WorldBody.HeldDigests` as
   the cache that makes an unchanged section free. [A body's state behind one write door](body-state-door.md)
   owns those holders.

@@ -37,23 +37,23 @@ namespace Puck.World.Server;
 /// <param name="RefusalPosition">Where the body stood, in its instance's frame, when its latest step-up was refused.</param>
 [WireRecord]
 public readonly partial record struct BodyKinematicsWitness(
-    long StepUps,
-    long StepRefusals,
-    FixedQ4816 StepRise,
-    long Snaps,
-    long Leaves,
-    long Landings,
-    ulong AirborneTicks,
-    ulong AirborneLongest,
-    ulong StuckTicks,
-    ulong StuckLongest,
-    long SlopeRefusals,
-    FixedQ4816 Penetration,
-    FixedQ4816 Depth,
-    long RefusalOutcome = 0L,
-    FixedQ4816 RefusalHeight = default,
-    FixedVector3 RefusalNormal = default,
-    FixedVector3 RefusalPosition = default
+    [WireSent] long StepUps,
+    [WireSent] long StepRefusals,
+    [WireSent] FixedQ4816 StepRise,
+    [WireSent] long Snaps,
+    [WireSent] long Leaves,
+    [WireSent] long Landings,
+    [WireSent] ulong AirborneTicks,
+    [WireSent] ulong AirborneLongest,
+    [WireSent] ulong StuckTicks,
+    [WireSent] ulong StuckLongest,
+    [WireSent] long SlopeRefusals,
+    [WireSent] FixedQ4816 Penetration,
+    [WireSent] FixedQ4816 Depth,
+    [WireSent] long RefusalOutcome = 0L,
+    [WireSent] FixedQ4816 RefusalHeight = default,
+    [WireSent] FixedVector3 RefusalNormal = default,
+    [WireSent] FixedVector3 RefusalPosition = default
 ) {
     /// <summary>Reads one witness as a rule's cell holds it, in the kind <see cref="WorldKinematicsVocabulary.KindOf"/>
     /// gives it: a count as the integer itself, a time in seconds or a length in metres as the raw bits of its

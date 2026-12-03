@@ -45,7 +45,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <summary>The one envelope version this codec writes and reads. An envelope of any other version is refused
     /// before its payload is read; there is no compatibility reader. Raise it whenever the envelope or body layout
     /// changes, and never reuse an earlier value.</summary>
-    public const ushort SupportedVersion = 47;
+    public const ushort SupportedVersion = 48;
 
     /// <summary>Encodes a full checkpoint.</summary>
     /// <param name="checkpoint">The checkpoint to encode.</param>
@@ -58,7 +58,7 @@ public static partial class WorldAuthorityCheckpointCodec {
 
         body.WriteString(value: WorldDefinitionFileSource.ComputeContentHash(content: checkpoint.Server.DefinitionJson));
         WriteSection(body, EncodeServer(section: checkpoint.Server), MaxServerSectionBytes);
-        WriteSection(body, EncodePopulation(section: checkpoint.Population), MaxSectionBytes);
+        WriteSection(body, WireRecordSupport.Encode(value: checkpoint.Population), MaxSectionBytes);
         WriteSection(body, EncodeGrants(section: checkpoint.Grants), MaxSectionBytes);
         WriteSection(body, EncodeEscrow(section: checkpoint.Escrow), MaxSectionBytes);
         WriteSection(body, EncodeInputHold(section: checkpoint.InputHold), MaxSectionBytes);
@@ -252,8 +252,10 @@ public static partial class WorldAuthorityCheckpointCodec {
         }
 
 
-        if (!TryDecodePopulation(
+        if (!TryDecodeSection(
             bytes: populationBytes,
+            name: "population",
+            read: WorldPopulationCheckpoint.Read,
             reason: out reason,
             section: out var population
         )) {

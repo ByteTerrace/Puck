@@ -21,7 +21,7 @@ public static partial class WorldAuthorityCheckpointCodec {
         var writer = new WireWriter();
 
         writer.WriteOptionalClass(value: scope.Start, writeValue: WriteScopeStart);
-        writer.WriteArray(items: scope.Bodies, writeItem: WritePopulationEntry);
+        writer.WriteArray(items: scope.Bodies, writeItem: static (w, entry) => WorldPopulationEntryCheckpoint.Write(value: in entry, writer: w));
         WriteScopeRules(scope: scope, writer: writer);
         return ProbeHash.Compute(values: writer.WrittenSpan);
     }
@@ -50,7 +50,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     private static void WriteScopedReplay(WireWriter writer, WorldScopedReplayCheckpoint scope) {
         writer.WriteString(value: scope.Name);
         writer.WriteOptionalClass(value: scope.Start, writeValue: WriteScopeStart);
-        writer.WriteArray(items: scope.Bodies, writeItem: WritePopulationEntry);
+        writer.WriteArray(items: scope.Bodies, writeItem: static (w, entry) => WorldPopulationEntryCheckpoint.Write(value: in entry, writer: w));
         writer.WriteUInt64(value: scope.StartHash);
         WriteScopeRules(scope: scope, writer: writer);
         writer.WriteArray(items: scope.Inputs, writeItem: static (w, input) => {
@@ -73,7 +73,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     private static WorldScopedReplayCheckpoint ReadScopedReplay(ref WireReader reader) {
         var name = reader.ReadString(field: "scope name", maxBytes: MaxStringBytes);
         var start = reader.ReadOptionalClass(readValue: ReadScopeStart);
-        var bodies = reader.ReadArray(field: "scope bodies", maximum: MaxCollectionCount, readItem: ReadPopulationEntry);
+        var bodies = reader.ReadArray(field: "scope bodies", maximum: MaxCollectionCount, readItem: static (ref WireReader r) => WorldPopulationEntryCheckpoint.Read(reader: ref r));
         var startHash = reader.ReadUInt64();
         var ruleLatch = reader.ReadArray(field: "scope rule latches", maximum: MaxCollectionCount, readItem: static (ref WireReader r) => ReadRuleLatchEntry(field: "scope rule latch", reader: ref r));
         var interactionLatch = reader.ReadArray(field: "scope interaction latches", maximum: MaxCollectionCount, readItem: static (ref WireReader r) => ReadRuleLatchEntry(field: "scope interaction latch", reader: ref r));

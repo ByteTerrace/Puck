@@ -287,6 +287,23 @@ public ref struct WireReader {
         }
         return count;
     }
+    /// <summary>Reads a declared count of booleans packed eight to a byte, refusing one above its cap or one whose
+    /// bytes could not fit in what remains, before anything is allocated for them.</summary>
+    /// <param name="field">The field name used in the refusal narration.</param>
+    /// <param name="maximum">The largest admitted count.</param>
+    /// <returns>The count, or zero once a refusal has latched.</returns>
+    public int ReadFittingBitCount(string field, int maximum) {
+        var count = ReadCount(field: field, maximum: maximum, minimum: 0);
+
+        if (!Failed && (((count + 7L) >> 3) > Remaining)) {
+            Fail(
+                detail: $"{field} declares {count} packed flags; {Remaining} bytes remain",
+                refusal: WireRefusal.PayloadTruncated
+            );
+            return 0;
+        }
+        return count;
+    }
     /// <summary>Reads one byte of packed flags, refusing a set bit at or above <paramref name="count"/>: an unused bit
     /// has one spelling, zero.</summary>
     /// <param name="field">The field name used in the refusal narration.</param>

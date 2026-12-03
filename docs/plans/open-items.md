@@ -270,9 +270,11 @@ the full text):
   and wait for a quiet re-reading.
 - **Steam Machine:** client/server play. `lane/remote-seat` adds
   `--authority-namespace` and waits to merge. `lane/wire-records` (generated
-  wire codecs for the 22 body and entry sections) is work in progress with
-  seven workarounds listed in its commit, the first being that an
-  unclassified member is sent rather than refused. A loopback join of
+  wire codecs for the body and entry sections, the entry, its tail and the
+  population checkpoint, and the seat's own body sent as its difference from
+  the continuation the owner holds) waits to merge; its verification runs
+  (a headless gallery-root boot, a checkpoint round-trip state hash, own-body
+  prediction over a remote seat) are the lead's. A loopback join of
   gallery-root shows four red steps: the visitor spawns at the world origin,
   driving moves the remote body almost nowhere, the client draws no gallery
   geometry (the capture was partial, while baking), and a plain `--connect`
@@ -4312,8 +4314,8 @@ Federation and transfers:
   withholds the step's code; a world the boot document does not reference, or
   a copy that differs from what the authority runs, needs the document resolved
   from the client's package by pin, as creations are (`WorldProjectionContent`).
-  The continuation is sent whole every
-  delivery; the digest-first form of
+  The continuation is sent every delivery, as its exact difference from the
+  one the owner holds (`WorldOwnBodyStream`); the digest-first form of
   [replication's decision 7](replication.md#decision-7-the-seats-own-body)
   cuts it to eight bytes while the client's digest matches. Other bodies and a
   moving solid's motion after the continuation's tick (a lift's car, moved by

@@ -559,6 +559,42 @@ public static partial class WorldWireCodec {
     /// <param name="intent">The intent to write.</param>
     /// <exception cref="ArgumentNullException"><paramref name="writer"/> is <see langword="null"/>.</exception>
     public static void WriteIntent(WireWriter writer, PlayerIntent intent) => WriteInputImage(intent: intent, numericCount: ChannelLimits.MaxAxes, writer: writer);
+    /// <summary>Returns the bytes <see cref="WriteIntent"/> writes for an intent.</summary>
+    /// <param name="intent">The intent.</param>
+    /// <returns>The byte count: <see cref="IntentMinimumBytes"/>, and the ray's six lanes when it is present.</returns>
+    public static int IntentSize(PlayerIntent intent) => (IntentMinimumBytes + (intent.SourceRay.HasValue ? (6 * sizeof(long)) : 0));
+    /// <summary>The bytes <see cref="WriteIntent"/> writes for an intent with no pointer ray: the numeric lanes, the
+    /// button word and the ray flag.</summary>
+    public const int IntentMinimumBytes = ((ChannelLimits.MaxAxes * sizeof(long)) + sizeof(ulong) + 1);
+    /// <summary>Returns the bytes <see cref="WriteCapability"/> writes: its tag byte.</summary>
+    /// <param name="capability">The capability.</param>
+    /// <returns>The byte count.</returns>
+    public static int CapabilitySize(WorldCapability capability) => 1;
+    /// <summary>Returns the bytes <see cref="WriteSubject"/> writes for a subject.</summary>
+    /// <param name="subject">The subject.</param>
+    /// <returns>The byte count.</returns>
+    public static int SubjectSize(GrantSubject subject) =>
+        (1 + ((subject.Kind == GrantSubjectKind.Section) ? 1 : sizeof(int)) + WireRecordSupport.NullableStringSize(value: subject.Id));
+    /// <summary>Returns the bytes <see cref="WritePrincipal"/> writes for a principal.</summary>
+    /// <param name="principal">The principal.</param>
+    /// <returns>The byte count.</returns>
+    public static int PrincipalSize(Principal principal) => (1 + sizeof(int) + sizeof(int) + WireRecordSupport.NullableStringSize(value: principal.Name));
+    /// <summary>Writes an intent source as <see cref="TryWriteIntentSource"/> does, refusing by exception for a codec
+    /// whose encoder has no refusal channel.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="source">The source.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="writer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="WorldWireEncodeException"><paramref name="source"/> names no declared shape.</exception>
+    public static void WriteIntentSource(WireWriter writer, IntentSource source) {
+        if (!TryWriteIntentSource(writer, source)) {
+            throw new WorldWireEncodeException(message: $"intent source '{source}' is not defined");
+        }
+    }
+    /// <summary>Returns the bytes <see cref="TryWriteIntentSource"/> writes for a source with a wire shape.</summary>
+    /// <param name="source">The source.</param>
+    /// <returns>The byte count.</returns>
+    public static int IntentSourceSize(IntentSource source) =>
+        (1 + ((source.IsLive || source.IsIdle || (source.ProducerName is not { } name)) ? 0 : WireRecordSupport.StringSize(value: name)));
 
     private static void WriteInputImage(WireWriter writer, in PlayerIntent intent, int numericCount) {
         ArgumentNullException.ThrowIfNull(argument: writer);

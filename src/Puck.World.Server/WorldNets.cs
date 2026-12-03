@@ -8,7 +8,13 @@ namespace Puck.World.Server;
 /// <param name="State">The kernel's state.</param>
 /// <param name="TimeFraction">The unspent fraction of a local tick.</param>
 /// <param name="LastStepTicks">Local ticks in the most recent net displacement.</param>
-public sealed record WorldNetCheckpoint(string Placement, FixedNetState State, ushort TimeFraction = 0, ulong LastStepTicks = 0);
+[Puck.Networking.WireRecord]
+public sealed partial record WorldNetCheckpoint(
+    [Puck.Networking.WireSent(Cap = Puck.Networking.WireLimits.MaxStringBytes)]
+    [Puck.Networking.WireCheck(typeof(Puck.Networking.WireRecordSupport), nameof(Puck.Networking.WireRecordSupport.IsNonEmpty))] string Placement,
+    [Puck.Networking.WireSent] FixedNetState State,
+    [Puck.Networking.WireSent] ushort TimeFraction = 0,
+    [Puck.Networking.WireSent] ulong LastStepTicks = 0);
 
 /// <summary>
 /// The authority's nets: one <see cref="FixedNet"/> for each placement carrying a net facet

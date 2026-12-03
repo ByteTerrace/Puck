@@ -1,35 +1,111 @@
+using System.Text;
+using Puck.Maths;
+
 namespace Puck.Networking;
+
+/// <summary>A type whose wire codec the record generator (<c>WireRecordGenerator</c>) writes from its declaration
+/// (<see cref="WireRecordAttribute"/>): the generated members implement this interface, so generic code (a section
+/// holder, a checkpoint walk) can encode, size, compare, digest and print any record through its static members.</summary>
+/// <typeparam name="TSelf">The record type.</typeparam>
+public interface IWireRecord<TSelf> where TSelf : IWireRecord<TSelf> {
+    /// <summary>Gets how many members the record sends: the length <see cref="MemberDigests"/> fills.</summary>
+    static abstract int MemberCount { get; }
+
+    /// <summary>Writes the record in its wire form. Two records that write the same bytes are the same value.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="value">The record.</param>
+    static abstract void Write(WireWriter writer, in TSelf value);
+    /// <summary>Reads a record <see cref="Write"/> wrote. A malformed value latches the reader's refusal.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <returns>The record.</returns>
+    static abstract TSelf Read(ref WireReader reader);
+    /// <summary>Returns the bytes <see cref="Write"/> writes for a value, computed without writing it.</summary>
+    /// <param name="value">The record.</param>
+    /// <returns>The byte count.</returns>
+    static abstract int Size(in TSelf value);
+    /// <summary>Returns whether two values write the same bytes, comparing collections by content.</summary>
+    /// <param name="left">The first record.</param>
+    /// <param name="right">The second record.</param>
+    /// <returns><see langword="true"/> when every sent member is equal.</returns>
+    static abstract bool WireEquals(in TSelf left, in TSelf right);
+    /// <summary>Returns the digest of the record's canonical bytes: <see cref="ProbeHash"/> over what
+    /// <see cref="Write"/> writes.</summary>
+    /// <param name="scratch">The writer the record is encoded into; its contents are replaced.</param>
+    /// <param name="value">The record.</param>
+    /// <returns>The digest.</returns>
+    static abstract ulong Digest(WireWriter scratch, in TSelf value);
+    /// <summary>Fills one digest per sent member, in wire order: each member's own encoding, hashed alone, so two
+    /// values whose digests differ at a position differ in that member.</summary>
+    /// <param name="scratch">The writer each member is encoded into; its contents are replaced.</param>
+    /// <param name="value">The record.</param>
+    /// <param name="digests">The digests, <see cref="MemberCount"/> long.</param>
+    static abstract void MemberDigests(WireWriter scratch, in TSelf value, Span<ulong> digests);
+    /// <summary>Appends the record's text form: each sent member by name, in wire order, in invariant notation.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="value">The record.</param>
+    static abstract void AppendText(StringBuilder text, in TSelf value);
+}
+/// <summary>A wire record that also has a delta codec (<see cref="WireRecordAttribute.Deltas"/>).</summary>
+/// <typeparam name="TSelf">The record type.</typeparam>
+public interface IWireDeltaRecord<TSelf> : IWireRecord<TSelf> where TSelf : IWireDeltaRecord<TSelf> {
+    /// <summary>Writes a value as its difference from a baseline the reader holds: a mask of the members that changed,
+    /// then each changed member in its delta form.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="baseline">The value the reader holds.</param>
+    /// <param name="value">The value.</param>
+    static abstract void WriteDelta(WireWriter writer, in TSelf baseline, in TSelf value);
+    /// <summary>Reads a difference <see cref="WriteDelta"/> wrote against the same baseline: the value exactly.</summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="baseline">The value the writer differenced against.</param>
+    /// <returns>The value.</returns>
+    static abstract TSelf ReadDelta(ref WireReader reader, in TSelf baseline);
+}
 
 /// <summary>Marks a type whose wire codec the record generator (<c>WireRecordGenerator</c>) writes from its declaration:
 /// a top-level or nested <see langword="partial"/> struct or class whose members, in declaration order, are its wire
 /// order. A positional record's members are its primary constructor's parameters; any other type's are its instance
-/// fields and auto-properties. Every member is sent in the form its type implies unless it is marked
-/// <see cref="WireLocalAttribute"/> or <see cref="WireDerivedAttribute"/>, so no member is ever left out silently; a
-/// member with no form fails the build.</summary>
-/// <remarks>The generator adds <c>Write</c>, <c>Read</c>, an exact <c>Size</c> and <c>WireEquals</c>, and with
-/// <see cref="Deltas"/> a <c>WriteDelta</c> and <c>ReadDelta</c> against a baseline. A type whose only member is a
-/// counted collection also gains <c>WriteTable</c>, which writes the same bytes from a span.</remarks>
+/// fields and auto-properties. Every member is classified: <see cref="WireSentAttribute"/>,
+/// <see cref="WireLocalAttribute"/> or <see cref="WireDerivedAttribute"/>, and a member with none fails the build
+/// (<c>WIRE006</c>), so no member is ever sent or left out by default.</summary>
+/// <remarks>The generator implements <see cref="IWireRecord{TSelf}"/>, and with <see cref="Deltas"/>
+/// <see cref="IWireDeltaRecord{TSelf}"/>. It also writes the record's text form as its <c>ToString</c> (a record's
+/// <c>PrintMembers</c>), a <c>WritePresentation</c>/<c>ReadPresentation</c> pair when a member declares a lossy
+/// <see cref="WireSentAttribute.Presentation"/>, and with <see cref="Walk"/> a walk over its sections. A type whose only
+/// member is a counted collection also gains <c>WriteTable</c>, which writes the same bytes from a span.</remarks>
 [AttributeUsage(validOn: (AttributeTargets.Struct | AttributeTargets.Class), Inherited = false)]
 public sealed class WireRecordAttribute : Attribute {
     /// <summary>Gets a value indicating whether the generator also writes the record's delta codec: a mask with one
     /// bit per member (or per group of members sharing one), then each changed member in its delta form.</summary>
     public bool Deltas { get; init; }
+    /// <summary>Gets the name of a static method of the record, taking the <see cref="WireReader"/> by reference and
+    /// the read value by <see langword="in"/>, that refuses what is consistent only across members. The reader and the
+    /// delta reader call it on every value they read.</summary>
+    public string? Check { get; init; }
+    /// <summary>Gets a visitor interface with one generic method <c>Visit&lt;T&gt;(ref T)</c>. The generator writes
+    /// <c>Walk&lt;TVisitor&gt;(ref TSelf, ref TVisitor)</c>, which visits, in declaration order, every member whose type
+    /// meets the method's constraints, descending into a member that is itself a wire record struct: one walk, stated
+    /// once by the declaration.</summary>
+    public Type? Walk { get; init; }
 }
-/// <summary>Bounds a string's encoded bytes or a collection's element count. The writer throws above it, as a caller
-/// defect, and the reader refuses above it before it allocates.</summary>
-/// <param name="maximum">The largest admitted byte count of a string, or element count of a collection.</param>
+/// <summary>Classifies a member as sent: written in the form its type implies, or the form a <see cref="WireLeafAttribute"/>
+/// names.</summary>
 [AttributeUsage(validOn: (AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter), Inherited = false)]
-public sealed class WireCapAttribute(int maximum) : Attribute {
-    /// <summary>Gets the largest admitted byte count of a string, or element count of a collection.</summary>
-    public int Maximum { get; } = maximum;
-}
-/// <summary>Gives a collection an exact element count, written with no count before it: the elements present, then
-/// default elements up to the count. The writer throws on a longer collection.</summary>
-/// <param name="count">The element count.</param>
-[AttributeUsage(validOn: (AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter), Inherited = false)]
-public sealed class WireCountAttribute(int count) : Attribute {
-    /// <summary>Gets the element count.</summary>
-    public int Count { get; } = count;
+public sealed class WireSentAttribute : Attribute {
+    /// <summary>Gets the largest admitted byte count of a string, or element count of a counted collection. The writer
+    /// throws above it, as a caller defect, and the reader refuses above it before it allocates. Every string and
+    /// collection declares this or <see cref="Count"/>.</summary>
+    public int Cap { get; init; }
+    /// <summary>Gets a collection's exact element count, written with no count before it: the elements present, then
+    /// default elements up to the count. The writer throws on a longer collection.</summary>
+    public int Count { get; init; }
+    /// <summary>Gets a value indicating whether the member travels under the delta mask bit of the member declared
+    /// before it.</summary>
+    public bool SharesMask { get; init; }
+    /// <summary>Gets the member's delta form, where its type's default is not wanted.</summary>
+    public WireDeltaForm Delta { get; init; }
+    /// <summary>Gets the lossy form the member takes in the record's presentation codec, for a member no simulator
+    /// reads. <see cref="WirePresentation.Exact"/>, the default, sends it as the binary codec does.</summary>
+    public WirePresentation Presentation { get; init; }
 }
 /// <summary>Marks a member that is never sent: a reader defaults it.</summary>
 /// <param name="reason">The reason the member is not part of the record's wire form.</param>
@@ -46,23 +122,30 @@ public sealed class WireDerivedAttribute(string method) : Attribute {
     /// <summary>Gets the name of the static method that rebuilds the member.</summary>
     public string Method { get; } = method;
 }
-/// <summary>Puts a member under the delta mask bit of the member declared before it, so the two travel together.</summary>
-[AttributeUsage(validOn: (AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter), Inherited = false)]
-public sealed class WireSharesMaskAttribute : Attribute;
 /// <summary>How a changed member travels in a record's delta.</summary>
 public enum WireDeltaForm : byte {
-    /// <summary>The member is written whole. The default for every member but a fixed-point one.</summary>
+    /// <summary>The form the member's type implies: <see cref="Difference"/> for a fixed-point member,
+    /// <see cref="Nested"/> for a record with deltas, <see cref="Elements"/> for a counted collection of them, and
+    /// <see cref="Replace"/> for everything else.</summary>
+    Implied,
+    /// <summary>The member is written whole.</summary>
     Replace,
     /// <summary>Each 64-bit lane travels as its wrapping difference from the baseline at a variable width; the reader
-    /// adds it back, which is exact for every pair of values. The default for a fixed-point member.</summary>
+    /// adds it back, which is exact for every pair of values.</summary>
     Difference,
+    /// <summary>A record with deltas travels as its own delta against the baseline's.</summary>
+    Nested,
+    /// <summary>A counted collection of records with deltas travels, when its count equals the baseline's, as a mask of
+    /// the elements that changed and each changed element's delta; otherwise whole.</summary>
+    Elements,
 }
-/// <summary>Declares a member's delta form where its type's default is not wanted.</summary>
-/// <param name="form">The delta form.</param>
-[AttributeUsage(validOn: (AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter), Inherited = false)]
-public sealed class WireDeltaAttribute(WireDeltaForm form) : Attribute {
-    /// <summary>Gets the delta form.</summary>
-    public WireDeltaForm Form { get; } = form;
+/// <summary>The lossy form a member takes in a record's presentation codec.</summary>
+public enum WirePresentation : byte {
+    /// <summary>The member is sent exactly, as the binary codec sends it.</summary>
+    Exact,
+    /// <summary>Each fixed-point lane is sent as a single-precision float: a relative error of at most 2^-24 of the
+    /// lane's magnitude, presentation only.</summary>
+    Single,
 }
 /// <summary>Bounds a member's value by a predicate: the writer throws on a value it refuses, and the reader refuses one
 /// after reading or reconstructing it.</summary>
@@ -77,31 +160,40 @@ public sealed class WireCheckAttribute(Type type, string method) : Attribute {
 }
 /// <summary>Names the hand-written codec of a type whose form a record cannot state (a validated or conditional
 /// encoding, or a type converted in a later step), so a member of that type is sent through it. On an assembly it
-/// declares the form of <see cref="Type"/> for every record in the assembly; on a member, for that member alone.</summary>
+/// declares the form of <see cref="Type"/> for every record in the assembly; on a sent member, for that member alone.</summary>
 /// <remarks>The writer is a static method taking the <see cref="WireWriter"/> first and the value second; the reader a
 /// static method taking the <see cref="WireReader"/> by reference, and optionally a <c>string field</c> the generator
-/// fills with the member's name. A codec whose value parameter is nullable writes its own presence.</remarks>
+/// fills with the member's name; the sizer a static method taking the value and returning the exact bytes the writer
+/// writes. A codec whose value parameter is nullable writes its own presence.</remarks>
 [AttributeUsage(validOn: (AttributeTargets.Assembly | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter), AllowMultiple = true, Inherited = false)]
 public sealed class WireLeafAttribute : Attribute {
     /// <summary>Initializes a new instance of the <see cref="WireLeafAttribute"/> class for a member.</summary>
-    /// <param name="codec">The type that declares the writer and the reader.</param>
+    /// <param name="codec">The type that declares the writer, the reader and the sizer.</param>
     /// <param name="write">The writer's name.</param>
     /// <param name="read">The reader's name.</param>
-    public WireLeafAttribute(Type codec, string write, string read) {
+    /// <param name="size">The sizer's name.</param>
+    /// <param name="minimumBytes">The fewest bytes the writer writes for any value, which a reader checks a count of
+    /// these against before it allocates.</param>
+    public WireLeafAttribute(Type codec, string write, string read, string size, int minimumBytes) {
         Codec = codec;
         Write = write;
         Read = read;
+        Size = size;
+        MinimumBytes = minimumBytes;
     }
     /// <summary>Initializes a new instance of the <see cref="WireLeafAttribute"/> class for an assembly.</summary>
     /// <param name="type">The type whose form this declares.</param>
-    /// <param name="codec">The type that declares the writer and the reader.</param>
+    /// <param name="codec">The type that declares the writer, the reader and the sizer.</param>
     /// <param name="write">The writer's name.</param>
     /// <param name="read">The reader's name.</param>
-    public WireLeafAttribute(Type type, Type codec, string write, string read) : this(codec: codec, read: read, write: write) => Type = type;
+    /// <param name="size">The sizer's name.</param>
+    /// <param name="minimumBytes">The fewest bytes the writer writes for any value.</param>
+    public WireLeafAttribute(Type type, Type codec, string write, string read, string size, int minimumBytes) : this(codec: codec, minimumBytes: minimumBytes, read: read, size: size, write: write) => Type = type;
 
     /// <summary>Gets the type whose form an assembly-level declaration states, or <see langword="null"/> on a member.</summary>
     public Type? Type { get; }
-    /// <summary>Gets the type that declares the writer, and the reader unless <see cref="ReadCodec"/> names another.</summary>
+    /// <summary>Gets the type that declares the writer and the sizer, and the reader unless <see cref="ReadCodec"/>
+    /// names another.</summary>
     public Type Codec { get; }
     /// <summary>Gets the type that declares the reader when it is not <see cref="Codec"/>.</summary>
     public Type? ReadCodec { get; init; }
@@ -109,14 +201,20 @@ public sealed class WireLeafAttribute : Attribute {
     public string Write { get; }
     /// <summary>Gets the reader's name.</summary>
     public string Read { get; }
+    /// <summary>Gets the sizer's name.</summary>
+    public string Size { get; }
+    /// <summary>Gets the fewest bytes the writer writes for any value.</summary>
+    public int MinimumBytes { get; }
 }
 /// <summary>Declares that a positional record of another assembly, which cannot carry <see cref="WireRecordAttribute"/>
-/// here, is sent as a nested record of its primary constructor's members, in their order.</summary>
+/// here, is sent as a nested record of its primary constructor's members, in their order, each one sent.</summary>
 /// <param name="type">The positional record type.</param>
 [AttributeUsage(validOn: AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
 public sealed class WireShapeAttribute(Type type) : Attribute {
     /// <summary>Gets the positional record type.</summary>
     public Type Type { get; } = type;
+    /// <summary>Gets the cap of every string and collection member of the shape, which its declaration cannot carry.</summary>
+    public int Cap { get; init; }
 }
 /// <summary>Gives a case of a closed union its tag. A union is an abstract <see cref="WireRecordAttribute"/> record
 /// whose cases are the record types nested in it that derive from it; each case is itself a wire record and carries a
@@ -127,12 +225,9 @@ public sealed class WireTagAttribute(byte tag) : Attribute {
     /// <summary>Gets the case's tag.</summary>
     public byte Tag { get; } = tag;
 }
-/// <summary>What generated record codecs share: content comparisons a delta mask is computed with, and the size of a
-/// hand-written leaf, measured by writing it.</summary>
+/// <summary>What generated record codecs share: the content comparisons a delta mask is computed with, the digest of an
+/// encoding, the size of a string, and the writer-side refusals that mirror the reader's.</summary>
 public static class WireRecordSupport {
-    [ThreadStatic]
-    private static WireWriter? Scratch;
-
     /// <summary>Returns whether two spans hold equal elements, compared by their type's default equality.</summary>
     /// <typeparam name="T">The element type.</typeparam>
     /// <param name="left">The first span.</param>
@@ -162,25 +257,45 @@ public static class WireRecordSupport {
         }
         return true;
     }
-    /// <summary>Returns the bytes a hand-written codec writes for a value, by writing it into a scratch writer owned by
-    /// the calling thread.</summary>
-    /// <typeparam name="T">The value type.</typeparam>
-    /// <param name="value">The value.</param>
-    /// <param name="write">The codec's writer.</param>
-    /// <returns>The byte count.</returns>
-    public static int Measure<T>(T value, Action<WireWriter, T> write) {
-        ArgumentNullException.ThrowIfNull(argument: write);
+    /// <summary>Returns the digest of what a writer holds: <see cref="ProbeHash.Compute(ReadOnlySpan{byte})"/> over its
+    /// written bytes, the one digest a record's encoding is folded by.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <returns>The digest.</returns>
+    public static ulong Digest(WireWriter writer) {
+        ArgumentNullException.ThrowIfNull(argument: writer);
+        return ProbeHash.Compute(values: writer.WrittenSpan);
+    }
+    /// <summary>Encodes a record into an array of exactly the bytes its writer writes, sized before it is written.</summary>
+    /// <typeparam name="T">The record type.</typeparam>
+    /// <param name="value">The record.</param>
+    /// <returns>The encoding.</returns>
+    public static byte[] Encode<T>(in T value) where T : IWireRecord<T> {
+        var writer = new WireWriter(capacity: T.Size(value: in value));
 
-        var scratch = (Scratch ??= new WireWriter());
-
-        scratch.Reset();
-        write(scratch, value);
-        return scratch.Length;
+        T.Write(writer: writer, value: in value);
+        return writer.ToArray();
     }
     /// <summary>Returns the bytes a UTF-8 string takes behind its 16-bit length.</summary>
     /// <param name="value">The string; <see langword="null"/> takes what an empty string takes.</param>
     /// <returns>The byte count.</returns>
-    public static int StringSize(string? value) => (sizeof(ushort) + System.Text.Encoding.UTF8.GetByteCount(s: (value ?? string.Empty)));
+    public static int StringSize(string? value) => (sizeof(ushort) + Encoding.UTF8.GetByteCount(s: (value ?? string.Empty)));
+    /// <summary>Returns the bytes <see cref="WireWriter.WriteNullableString"/> writes: its presence byte, then the
+    /// string when present.</summary>
+    /// <param name="value">The string, or <see langword="null"/>.</param>
+    /// <returns>The byte count.</returns>
+    public static int NullableStringSize(string? value) => (1 + ((value is null) ? 0 : StringSize(value: value)));
+    /// <summary>Returns whether a string holds at least one character: the predicate a member that must name something
+    /// declares (<see cref="WireCheckAttribute"/>).</summary>
+    /// <param name="value">The string.</param>
+    /// <returns><see langword="true"/> when the string is neither <see langword="null"/> nor empty.</returns>
+    public static bool IsNonEmpty(string? value) => !string.IsNullOrEmpty(value: value);
+    /// <summary>Appends a string's text form: quoted, or <c>null</c>.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="value">The string.</param>
+    public static void AppendString(StringBuilder text, string? value) {
+        ArgumentNullException.ThrowIfNull(argument: text);
+        _ = ((value is null) ? text.Append(value: "null") : text.Append(value: '"').Append(value: value).Append(value: '"'));
+    }
     /// <summary>Throws for a collection longer than its cap: the reader would refuse it, so writing it is a defect.</summary>
     /// <param name="field">The member's name.</param>
     /// <param name="count">The collection's element count.</param>
@@ -197,7 +312,7 @@ public static class WireRecordSupport {
     /// <param name="maximum">The cap, in encoded bytes.</param>
     /// <exception cref="InvalidOperationException"><paramref name="value"/> encodes to more than <paramref name="maximum"/> bytes.</exception>
     public static void RequireString(string field, string? value, int maximum) {
-        if ((value is not null) && (System.Text.Encoding.UTF8.GetByteCount(s: value) > maximum)) {
+        if ((value is not null) && (Encoding.UTF8.GetByteCount(s: value) > maximum)) {
             throw new InvalidOperationException(message: $"{field} encodes to more than its {maximum}-byte cap");
         }
     }

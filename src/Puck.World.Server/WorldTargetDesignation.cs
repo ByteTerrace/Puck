@@ -9,7 +9,7 @@ namespace Puck.World.Server;
 /// <see cref="PointIndex"/> when <paramref name="Point"/> carries the target.</param>
 /// <param name="Point">The designated world-space point (meaningful only when <see cref="IsPoint"/>).</param>
 [Puck.Networking.WireRecord]
-public readonly partial record struct WorldTargetDesignation(int Index, FixedVector3 Point) {
+public readonly partial record struct WorldTargetDesignation([Puck.Networking.WireSent] int Index, [Puck.Networking.WireSent] FixedVector3 Point) {
     /// <summary>The <see cref="Index"/> sentinel marking a point designation.</summary>
     public const int PointIndex = -2;
 

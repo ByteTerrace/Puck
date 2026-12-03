@@ -32,26 +32,26 @@ namespace Puck.World.Server;
 /// <param name="AdmissionTier">The connection's independent disclosure entitlement.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryAdmissionSection(
-    int Generation,
-    bool IsAuthorityTransferred,
-    bool IsRemoteHuman,
-    byte KitIndex,
-    int SelectedKit,
-    WorldMobilityIdentity? Mobility,
-    int MobilityGeneration,
-    bool Parked,
-    long? ParkedUntilTick,
-    [WireCap(WireLimits.MaxStringBytes)] string? PlacementId,
-    bool Titled,
-    FixedVector3 SpawnPosition,
-    FixedQ4816 SpawnYaw,
-    [WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn,
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
-    [WireCap(WireLimits.MaxStringBytes)] string IdentityDomain,
-    [WireCap(WireLimits.MaxStringBytes)] string IdentitySubject,
-    WorldAdmissionTrustIdentity? AdmissionTrust,
-    WorldDisclosureTier AdmissionTier = WorldDisclosureTier.Frames
+    [WireSent] int Generation,
+    [WireSent] bool IsAuthorityTransferred,
+    [WireSent] bool IsRemoteHuman,
+    [WireSent] byte KitIndex,
+    [WireSent] int SelectedKit,
+    [WireSent] WorldMobilityIdentity? Mobility,
+    [WireSent] int MobilityGeneration,
+    [WireSent] bool Parked,
+    [WireSent] long? ParkedUntilTick,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? PlacementId,
+    [WireSent] bool Titled,
+    [WireSent] FixedVector3 SpawnPosition,
+    [WireSent] FixedQ4816 SpawnYaw,
+    [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
+    [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
+    [WireSent] WorldDisclosureTier AdmissionTier = WorldDisclosureTier.Frames
 ) : IContinuationSection<EntryAdmissionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Admission;
@@ -60,7 +60,7 @@ public readonly partial record struct EntryAdmissionSection(
 /// <param name="Targets">The designations, in register order.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryDesignationsSection(
-    [WireCap(WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTargetDesignation> Targets
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxCollectionCount)] ReadOnlyMemory<WorldTargetDesignation> Targets
 ) : IContinuationTableSection<EntryDesignationsSection, WorldTargetDesignation> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Designations;
@@ -71,8 +71,8 @@ public readonly partial record struct EntryDesignationsSection(
 /// <param name="BodyColor">The rendered body colour.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryLookSection(
-    int SelectedLook,
-    Vector3 BodyColor
+    [WireSent] int SelectedLook,
+    [WireSent] Vector3 BodyColor
 ) : IContinuationSection<EntryLookSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Look;
@@ -98,21 +98,21 @@ public readonly partial record struct EntryLookSection(
 /// <param name="StandDown">Why the producer stands down, or <see cref="BodyProducerStandDown.None"/> while it runs.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryProducerSection(
-    int AcquiredTarget,
-    FixedQ4816 ActivityPhase,
-    long ActivityPhaseRemainder,
-    FixedQ4816 ActivityRate,
-    FixedQ4816 Phase,
-    long PhaseRemainder,
-    FixedQ4816 PreferredAltitude,
-    FixedQ4816 WeaveFrequency,
-    long CurveArcRaw,
-    long CurveArcRemainder,
-    [WireCap(WireLimits.MaxStringBytes)] string? ActiveName,
-    int ActiveCurveIndex,
-    int ActiveNavigationDomainIndex,
-    WorldPopulationFlockCheckpoint Flock,
-    BodyProducerStandDown StandDown = BodyProducerStandDown.None
+    [WireSent] int AcquiredTarget,
+    [WireSent] FixedQ4816 ActivityPhase,
+    [WireSent] long ActivityPhaseRemainder,
+    [WireSent] FixedQ4816 ActivityRate,
+    [WireSent] FixedQ4816 Phase,
+    [WireSent] long PhaseRemainder,
+    [WireSent] FixedQ4816 PreferredAltitude,
+    [WireSent] FixedQ4816 WeaveFrequency,
+    [WireSent] long CurveArcRaw,
+    [WireSent] long CurveArcRemainder,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string? ActiveName,
+    [WireSent] int ActiveCurveIndex,
+    [WireSent] int ActiveNavigationDomainIndex,
+    [WireSent] WorldPopulationFlockCheckpoint Flock,
+    [WireSent] BodyProducerStandDown StandDown = BodyProducerStandDown.None
 ) : IContinuationSection<EntryProducerSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Producer;
@@ -121,7 +121,7 @@ public readonly partial record struct EntryProducerSection(
 /// <param name="Intent">The cached steering intent.</param>
 /// <param name="Seeded">Whether <paramref name="Intent"/> has been computed.</param>
 [WireRecord(Deltas = true)]
-public readonly partial record struct EntrySteeringSection(PlayerIntent Intent, bool Seeded) : IContinuationSection<EntrySteeringSection> {
+public readonly partial record struct EntrySteeringSection([WireSent] PlayerIntent Intent, [WireSent] bool Seeded) : IContinuationSection<EntrySteeringSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Steering;
 }
@@ -134,12 +134,12 @@ public readonly partial record struct EntrySteeringSection(PlayerIntent Intent, 
 /// <param name="SteeringRemainingTicks">The ticks until the next steering update.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryCadenceSection(
-    ulong MotionPeriodTicks,
-    ulong MotionElapsedTicks,
-    ulong MotionRemainingTicks,
-    ulong SteeringPeriodTicks,
-    ulong SteeringElapsedTicks,
-    ulong SteeringRemainingTicks
+    [WireSent] ulong MotionPeriodTicks,
+    [WireSent] ulong MotionElapsedTicks,
+    [WireSent] ulong MotionRemainingTicks,
+    [WireSent] ulong SteeringPeriodTicks,
+    [WireSent] ulong SteeringElapsedTicks,
+    [WireSent] ulong SteeringRemainingTicks
 ) : IContinuationSection<EntryCadenceSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Cadence;
@@ -152,11 +152,11 @@ public readonly partial record struct EntryCadenceSection(
 /// <param name="Status">The route's status.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryNavigationSection(
-    int DomainIndex,
-    int GoalCell,
-    int Waypoint,
-    int ExpandedLast,
-    NavigationStatus Status
+    [WireSent] int DomainIndex,
+    [WireSent] int GoalCell,
+    [WireSent] int Waypoint,
+    [WireSent] int ExpandedLast,
+    [WireSent] NavigationStatus Status
 ) : IContinuationSection<EntryNavigationSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Navigation;
@@ -165,7 +165,7 @@ public readonly partial record struct EntryNavigationSection(
 /// <param name="Path">The path's cells, from the start to the goal.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryRouteSection(
-    [WireCap(WorldNavigationCapacity.MaxPathNodes)] ReadOnlyMemory<int> Path
+    [WireSent(Cap = WorldNavigationCapacity.MaxPathNodes)] ReadOnlyMemory<int> Path
 ) : IContinuationTableSection<EntryRouteSection, int> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Route;
