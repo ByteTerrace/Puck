@@ -438,19 +438,6 @@ the behaviour it now meets, and delete it only when the behaviour it pins is
 gone. Then run full-solution Release verification across the remaining
 projects, and push `main` once a bulk window and the Azure release pass.
 
-- **Unproven until their test worlds pass; author nothing on them yet.** Each
-  landed with passing engine laws but fails its first world run. The
-  `first-runs` lane owns all three:
-  - Long-list folds (`minimum`, `maximum`, `sum`, `count` over an authored list
-    of any length, lowered in `WorldDocumentEmitter.OperandExpansion.cs`):
-    `puck test worlds/debug/labs/rules-fold-tests.puck --reproduce` reads every
-    fold as 0 at tick 7, at 1 and at 4 workers.
-  - Rentals that attach by state cell: `worlds/gallery/rentals-tests.puck`
-    fails its cartridge step at tick 291 (`cartridgeProbe.inserted` reads 0,
-    not -2); the handheld rent and return steps pass.
-  - `TestCommandLawTests.EveryScenarioStartsPristineInItsOwnHost`: a
-    scenario's `world.state.cell.set` is refused ("no grant names it") though
-    the world grants it.
 - `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
   clock-spelling, LSP basis, constant-fold and projection laws.
 - `tests/Puck.World.Tests` and the irradiance laws in `tests/Puck.SdfVm.Tests`.
