@@ -119,7 +119,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 
     if (useFinalShading && !sampledScreen) {
         // The surface sample's K row, which views filtered (sdfViewsFilter): each shadow role's cascade visibility and
-        // coverage, which the light walk answers through (sdfShadowRoleAnswer); with shadows off every light takes the
+        // coverage, which the light walk answers through (sdfLightVisibility); with shadows off every light takes the
         // probes' answer. A screen on standby can read the primary shadow role.
         float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
         bool cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());

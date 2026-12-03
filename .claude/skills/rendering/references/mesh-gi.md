@@ -394,7 +394,7 @@ read again is refilled and republished whole.
   `Shadows` flag) has a bit too, the probe's own ray toward it at the hits' reach,
   marked on every relight (`Relight`, a reused local part included, since a moving
   sun moves it): `sdfLightResponse` reads it wherever no cascade holds the point
-  (`sdfShadowRoleAnswer`): past the cascades, blended across the band at their
+  (`sdfLightVisibility`): past the cascades, blended across the band at their
   edge by the cascades' coverage, on glass, and in a view that draws none
   (`SdfShadeSurface.cascaded`: `meshShadowCount` zero, or soft shadows disabled,
   as `world.shadows off` and a nested view whose `render.nested` row drops its
@@ -843,7 +843,7 @@ read again is refilled and republished whole.
   sample measured it, never white and blue-washed under the unoccluded sky. `world.indirect high` (or back to medium) resets the layout,
   which reproduces the unpublished state on a warm boot. Before the sample's first reading `meterLight` reads W zero,
   so the first frames of a boot light unanswered surfaces by the open sky, diffuse and reflection alike
-  (`sdfMeshReflectionUnanswered`), while `airLight` reads zero and the air takes no sky.
+  (`sdfMeshReflectionUnansweredShare`), while `airLight` reads zero and the air takes no sky.
   Only pixel passes read it; a relight never does. `world.probe` answers `unsettled` only while geometry is owed (a scene
   build, a trace, a refill, a traced probe not yet published); a relight in
   progress reads as `relighting=1` on its first line.

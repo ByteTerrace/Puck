@@ -684,7 +684,7 @@ them; its checks in build step 1 are owed to a GPU leg.
   no shadow maps* (one flag per view decided whether cascades were read). Now
   the surface pass writes each role's cascade visibility and its coverage,
   falling to zero over a band one widest filter wide at the edge of the role's
-  outermost entry, and `sdfShadowRoleAnswer` blends the probes' answer in by
+  outermost entry, and `sdfLightVisibility` blends the probes' answer in by
   coverage, so a point past the cascades, glass and a view with no cascade all
   take the probes' record of that light.
 - *The wrong light held the maps.* `WorldShadowAllocator` compared the shadow
@@ -930,7 +930,7 @@ cascade, whose one home is the terrain pass's far-shadow step, and that step
 builds on the shadow roles of the rendering plan's decision 6
 (`SdfLights.RoleSlot`): the distant map is built as the indexed cascade set's
 fourth entry of the primary role (`SdfMeshShadowCascades.DistantEntry`), and a
-point past it takes the probes' answer (`sdfShadowRoleAnswer`).
+point past it takes the probes' answer (`sdfLightVisibility`).
 Gap 12, the former 128-light table cap, is closed by `SdfLights` and
 `SdfLightGrid` (`worlds/debug/labs/lights.puck`); step 5's LTC and local shadow
 residency remain.

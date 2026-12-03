@@ -57,7 +57,7 @@ float3 sdfRateTint(SdfPixel p, SdfSurfaceSample s, float3 color) {
 // past the terminator) reads violet: its cascades read the exit layer, where a wall's own room face is where the light
 // leaves it and so reads visible, though only a wrapped response takes any light there. A side the key light does not
 // reach, whose lanes the surface pass left unqueried, reads dark blue: its answer is zero whatever the cascades hold
-// (sdfShadowRoleAnswer), where the record's decoded lane alone would read fully lit. With shadows off every receiver
+// (sdfLightVisibility), where the record's decoded lane alone would read fully lit. With shadows off every receiver
 // takes the probes' share.
 float3 sdfDebugKeyShadow(SdfPixel p, SdfSurfaceSample s) {
     int key = worldShadowRoleLight(0u);
@@ -83,7 +83,8 @@ float3 sdfDebugKeyShadow(SdfPixel p, SdfSurfaceSample s) {
 
     bool traced = (surface.probed && (sdfLights[(uint)key].Shadows != 0u));
     SdfLightShadowing shadowing = sdfLightShadowingOf(key);
-    float visibility = sdfLightVisibility(surface, shadowing, key, traced, -1.0);
+    float share = ((traced && sdfLightVisibilityReadsProbes(surface, shadowing)) ? sdfLightProbeVisibility(surface.probes, (uint)key) : 1.0);
+    float visibility = sdfLightVisibility(surface, shadowing, traced, share);
     float cascadeShare = (surface.cascaded ? saturate(s.shadows.z) : 0.0);
 
     if (dot(s.normal, sdfLights[(uint)key].Direction) <= 0.0) {
