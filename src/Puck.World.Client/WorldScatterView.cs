@@ -21,8 +21,8 @@ internal readonly record struct ScatterTemplate(SdfMeshTemplateRange Range, int 
 /// lattices when a row's mirror value moves, so a cell is generated from the same values the authority holds and lands in
 /// the store under the same stamp. A cell whose stamp moved stays drawn until its regenerated cell swaps in. Cells
 /// missing from the store are generated across the job pool between one frame's update and the next, reading lattices
-/// that stay unchanged until the fork is joined. State overrides are applied when copies are laid out, and re-read only
-/// when the override row's version moves.
+/// that stay unchanged until the fork is joined. State overrides are applied when copies are laid out, using the
+/// mirror's row versions and the delivered clocks for rows with time traits.
 /// </summary>
 public sealed class WorldScatterView {
     // The most cells one fork generates; the rest wait for the next frame's fork.
@@ -90,6 +90,8 @@ public sealed class WorldScatterView {
     private WorldScatterFields m_fields = WorldScatterFields.None;
     private DeliveredLattice[] m_lattices = [];
     private ulong[] m_overrideVersions = [];
+    private (ulong Tick, ulong EngineTick) m_overrideTime;
+    private bool m_hasTimedOverrides;
     // Each placement's stream radius, and the radius a drawn cell is kept within, in fixed point, by placement.
     private FixedQ4816[] m_streamRadii = [];
     private FixedQ4816[] m_keepRadii = [];
@@ -148,7 +150,9 @@ public sealed class WorldScatterView {
         cellsMoved |= Stream(generator: generator, store: store);
         cellsMoved |= OpenGeneration(jobs: jobs, store: store);
 
-        var overridesMoved = false;
+        var overrideTime = (mirror is null ? default : (mirror.Tick, mirror.EngineTick));
+        var overridesMoved = (!ReferenceEquals(objA: mirror, objB: m_mirror) || (m_hasTimedOverrides && (overrideTime != m_overrideTime)));
+        m_overrideTime = overrideTime;
 
         foreach (var placement in generator.Placements) {
             if (generator.StateTable(placement: placement) is not { } row) { continue; }
@@ -171,7 +175,9 @@ public sealed class WorldScatterView {
 
     private void Reset(WorldDefinition definition) {
         m_definition = definition;
+        m_mirror = null;
         m_shown.Clear();
+        m_pool.Clear();
         m_wanted.Clear();
         m_streamedCells.Clear();
         m_streamStale = true;
@@ -179,6 +185,7 @@ public sealed class WorldScatterView {
         m_laidOutViewers.Clear();
         m_missing = false;
         m_templatesMissing = false;
+        m_hasTimedOverrides = false;
         if (!WorldScatterGenerator.Declares(definition: definition)) {
             m_store = null;
             m_fields = WorldScatterFields.None;
@@ -203,6 +210,10 @@ public sealed class WorldScatterView {
         foreach (var placement in generator.Placements) {
             var scatter = generator.Placement(placement: placement).Scatter!;
 
+            if ((generator.StateTable(placement: placement) is { } rowName) &&
+                (WorldDefinitionRows.FindStateRow(name: rowName, rows: definition.State) is { } row)) {
+                m_hasTimedOverrides |= ArenaLayout.HasTraits(row: row);
+            }
             m_streamRadii[placement] = FixedQ4816.FromDouble(value: scatter.StreamRadius);
             m_keepRadii[placement] = FixedQ4816.FromDouble(value: (scatter.StreamRadius + scatter.CellSize));
             m_thins |= ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to) && (to > from));
@@ -320,36 +331,54 @@ public sealed class WorldScatterView {
         m_generation.Store = store;
         m_generation.Fields = m_fields;
         m_forkOpen = true;
-        if (jobs is not null) {
-            jobs.Open(body: m_generation, fork: ref m_fork, jobClass: JobClass.Frame, partitions: count);
-            m_forkPool = jobs;
-            return false;
+        m_forkPool = jobs;
+        try {
+            if (jobs is not null) {
+                jobs.Open(body: m_generation, fork: ref m_fork, jobClass: JobClass.Frame, partitions: count);
+                return false;
+            }
+            for (var partition = 0; (partition < count); partition++) { m_generation.Run(partition: partition); }
+        } catch when (m_fork.Equals(default(JobPool.ForkOperation))) {
+            ReleaseGeneration();
+            throw;
         }
-        for (var partition = 0; (partition < count); partition++) { m_generation.Run(partition: partition); }
         return JoinGeneration();
     }
     // Settles the open generation and swaps its cells in over the ones they regenerate; true when any landed.
     private bool JoinGeneration() {
         if (!m_forkOpen) { return false; }
-        if ((m_forkPool is { } pool) && (pool.Join(deadline: WaitDeadline.Synchronous(), fork: ref m_fork) != WaitOutcome.Completed)) {
-            throw new TimeoutException(message: "A scatter generation outran the synchronous join budget.");
+        try {
+            if ((m_forkPool is { } pool) && (pool.Join(deadline: WaitDeadline.Synchronous(), fork: ref m_fork) != WaitOutcome.Completed)) {
+                throw new TimeoutException(message: "A scatter generation outran the synchronous join budget.");
+            }
+        } catch when (m_fork.Equals(default(JobPool.ForkOperation))) {
+            ReleaseGeneration();
+            throw;
         }
-        m_forkPool = null;
-        m_fork = default;
-        m_forkOpen = false;
 
         var landed = false;
 
-        for (var partition = 0; (partition < m_generation.Keys.Count); partition++) {
-            if (m_generation.Cells[partition] is not { } cell) { continue; }
-            m_generation.Cells[partition] = null;
-            if ((m_store is not { } store) || !ReferenceEquals(objA: store.Generator, objB: m_generation.Store?.Generator) || !m_wanted.Contains(item: cell.Key)) { continue; }
-            m_shown[cell.Key] = new Shown(cell: cell);
-            landed = true;
+        try {
+            for (var partition = 0; (partition < m_generation.Keys.Count); partition++) {
+                if (m_generation.Cells[partition] is not { } cell) { continue; }
+                if ((m_store is not { } store) || !ReferenceEquals(objA: store.Generator, objB: m_generation.Store?.Generator) || !m_wanted.Contains(item: cell.Key)) { continue; }
+                m_shown[cell.Key] = new Shown(cell: cell);
+                landed = true;
+            }
+            return landed;
+        } finally {
+            ReleaseGeneration();
         }
+    }
+    // A returned or failed fork leaves no live partition. A deadline leaves the fork and its buffers with the joiner.
+    private void ReleaseGeneration() {
+        m_forkPool = null;
+        m_forkOpen = false;
+        m_generation.Store = null;
+        m_generation.Fields = null;
+        Array.Clear(array: m_generation.Cells, index: 0, length: m_generation.Keys.Count);
         m_generation.Keys.Clear();
         m_generation.Stamps.Clear();
-        return landed;
     }
     private bool ThinningMoved() {
         if (!m_thins) { return false; }
@@ -443,6 +472,7 @@ public sealed class WorldScatterView {
             }
         }
         m_store?.Retain(cells: CollectionsMarshal.AsSpan(list: m_retain));
+        m_retain.Clear();
         m_laidOutTemplates = templateVersion;
         m_laidOutViewers.Clear();
         m_laidOutViewers.AddRange(collection: m_viewers);

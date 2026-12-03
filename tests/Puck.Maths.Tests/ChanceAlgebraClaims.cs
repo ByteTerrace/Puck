@@ -519,6 +519,29 @@ internal static class ChanceAlgebraClaims {
             return "FromBagDraw with C(70,35) > Modulus did not throw OverflowException";
         }
 
+        var high = (long.MaxValue / 2);
+        var upperBag = new BagDrawAccumulator(drawCount: 2, minimum: high, maximum: (high + 2L));
+        for (var value = high; value <= (high + 2L); value++) { upperBag.Add(value: value); }
+        if (!Throws<OverflowException>(action: () => _ = upperBag.Distribution()) ||
+            !Throws<OverflowException>(action: () => _ = GeneratingFunction.FromBagDraw(values: [high, high + 1L, high + 2L], drawCount: 2))) {
+            return "A bag with sums above Int64.MaxValue was admitted.";
+        }
+        var low = (long.MinValue / 2);
+        var lowerBag = new BagDrawAccumulator(drawCount: 2, minimum: (low - 1L), maximum: (low + 2L));
+        lowerBag.Add(value: (low - 1L));
+        lowerBag.Add(value: (low + 1L));
+        lowerBag.Add(value: (low + 2L));
+        var lower = lowerBag.Distribution();
+        if ((lower != GeneratingFunction.FromBagDraw(values: [low - 1L, low + 1L, low + 2L], drawCount: 2)) ||
+            (lower.CountAt(exponent: long.MinValue) != 1UL) || (lower.CountAt(exponent: long.MinValue + 1L) != 1UL) ||
+            (lower.CountAt(exponent: long.MinValue + 3L) != 1UL) ||
+            (lower.CountAtLeast(minimum: long.MaxValue) != 0UL) || (lower.CountAtMost(maximum: long.MaxValue) != 3UL)) {
+            return "A bag anchored below Int64.MinValue lost representable sums or wrapped a cumulative query.";
+        }
+        if (GeneratingFunction.FromBagDraw(values: [long.MinValue, -1L, long.MaxValue], drawCount: 3).CountAt(exponent: -2L) != 1UL) {
+            return "A whole-bag draw lost its representable sum after an intermediate crossed Int64.MinValue.";
+        }
+
         // Invalid arguments
         if (!Throws<ArgumentOutOfRangeException>(action: () => _ = d6.Pow(exponent: -1))) {
             return "Pow(-1) did not throw ArgumentOutOfRangeException";

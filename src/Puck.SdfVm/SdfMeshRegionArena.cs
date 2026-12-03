@@ -28,7 +28,8 @@ namespace Puck.SdfVm;
 /// <para>A mesh named ahead is placed and kept like a mesh a draw names, so its words can land while the draws still
 /// read the mesh it replaces. One no free run holds is refused ahead (<see cref="AheadRefused"/>), which refuses no
 /// draw. A mesh can be named both ways, and holds at most one placement either way: a placed mesh is in neither refusal
-/// set, whichever name placed it.</para>
+/// set, whichever name placed it. A plan places the floors named ahead before the draws' meshes, and those before the
+/// products named ahead, whose words a draw's mesh takes before it is refused (<see cref="Plan"/>).</para>
 /// <para>Not thread-safe: the store serializes every call under its gate.</para>
 /// </summary>
 public sealed class SdfMeshRegionArena : IDisposable {
@@ -101,6 +102,9 @@ public sealed class SdfMeshRegionArena : IDisposable {
     // one writer, keeps it.
     private long m_coveredChunks;
     private readonly List<(long Words, SdfMesh Mesh)> m_shedOrder = [];
+    // The meshes a plan places for the draws, in the order it tries them, and their ranks when it orders them by priority.
+    private readonly List<SdfMesh> m_order = [];
+    private readonly List<(float Priority, int Index)> m_ranks = [];
 
     /// <summary>Gets whether the counts were taken afresh (<see cref="TrackChunks"/>) since the region last took the
     /// crossed chunks, so every chunk's backing is to be fitted again rather than only the crossed ones.</summary>
@@ -417,11 +421,28 @@ public sealed class SdfMeshRegionArena : IDisposable {
         m_aheadChanged = true;
     }
 
+    /// <summary>Gets how many products named ahead a draw's mesh took the words of because no free run held it
+    /// (<see cref="Plan"/>), over the arena's life: speculative storage that gave way before a draw was refused.</summary>
+    public long Displaced { get; private set; }
+    /// <summary>Gets how many plans placed the meshes draws newly name by priority, because their words passed the room
+    /// the limit left (<see cref="Plan"/>), over the arena's life.</summary>
+    public long PriorityPlans { get; private set; }
+
     /// <summary>Places what the names ask: a mesh already placed keeps its words, and a newly named one takes the lowest
     /// free run that holds it; the meshes no name holds are forgotten once they pass the retained slack or a named mesh
     /// needs their words; a held limit the region passes takes back what the draws can do without; and the arena
-    /// compacts where that makes room (<see cref="Compact"/>). The results stand until the next plan.</summary>
-    public void Plan() {
+    /// compacts where that makes room (<see cref="Compact"/>). The results stand until the next plan.
+    /// <para>What gives way when the names do not all fit is decided here, in one order (the streaming plan's decision
+    /// 5): the floors named ahead are placed first, so a draw that falls back to its floor finds its words standing;
+    /// then the meshes draws name, highest priority first when their words pass the room the limit leaves; and the
+    /// products named ahead last. A draw's mesh that finds no free run takes the words of the placed products, largest
+    /// first, before it is refused, so speculative storage (a replacement waiting beside the mesh it replaces, a held
+    /// form) gives way before observed detail does. A refused draw's group falls back to the floor it keeps
+    /// (<see cref="SdfMeshPathBake"/>'s eviction), so under pressure the lowest-priority detail is what is evicted.</para></summary>
+    /// <param name="priorityOf">How a named mesh ranks among those the plan places: the pixels a metre its nearest draw
+    /// covers at its demand, higher first (<see cref="SdfMeshPriorityOrder"/>); <see langword="null"/> places them in the
+    /// order they were named.</param>
+    public void Plan(Func<SdfMesh, float>? priorityOf = null) {
         var changes = m_placementChanges;
 
         m_placed.Clear(); m_moved.Clear(); m_movedFrom.Clear(); m_forgotten.Clear();
@@ -432,14 +453,12 @@ public sealed class SdfMeshRegionArena : IDisposable {
 
         if (m_trimmed) { foreach (var mesh in m_refused) { _ = m_toPlace.Add(item: mesh); } m_trimmed = false; }
         m_aheadChanged = false;
-        foreach (var mesh in m_toPlace) {
-            if (m_placements.ContainsKey(key: mesh) || !m_named.ContainsKey(key: mesh)) { continue; }
-            if (TryPlace(mesh: mesh)) { continue; }
-            _ = ForgetUnnamed();
-            if (!TryPlace(mesh: mesh)) { _ = m_refused.Add(item: mesh); }
+        if (placeAhead) {
+            m_aheadRefused.Clear();
+            PlaceAhead(floors: true);
         }
-        m_toPlace.Clear();
-        if (placeAhead) { PlaceAhead(); }
+        PlaceNamed(priorityOf: priorityOf);
+        if (placeAhead) { PlaceAhead(floors: false); }
 
         var packedFits = ((m_refused.Count > 0) && (NamedWords <= LimitWords) && (m_placementChanges != changes));
 
@@ -530,13 +549,87 @@ public sealed class SdfMeshRegionArena : IDisposable {
         } else if (m_unused.Remove(item: mesh)) { m_unusedWords -= SdfMeshRegion.PlacedWordsOf(mesh: mesh); }
     }
 
-    // Places each mesh named ahead that holds no words.
-    private void PlaceAhead() {
-        m_aheadRefused.Clear();
+    // Places each mesh draws newly name, or the plan tries again: in the order they were named, or, when their words pass
+    // the room the limit leaves (the free words under it and those of the meshes no name holds), highest priority first,
+    // so the meshes refused are the least wanted. One no free run holds takes the unnamed meshes' words, then the
+    // products', before it is refused.
+    private void PlaceNamed(Func<SdfMesh, float>? priorityOf) {
+        var need = 0L;
+
+        m_order.Clear();
+        foreach (var mesh in m_toPlace) {
+            if (m_placements.ContainsKey(key: mesh) || !m_named.ContainsKey(key: mesh)) { continue; }
+            m_order.Add(item: mesh);
+            need += Math.Max(val1: 1, val2: SdfMeshRegion.PlacedWordsOf(mesh: mesh));
+        }
+        m_toPlace.Clear();
+        if ((priorityOf is not null) && (m_order.Count > 1) && (need > ((LimitWords - m_placedWords) + m_unusedWords))) {
+            m_ranks.Clear();
+            for (var index = 0; (index < m_order.Count); index++) { m_ranks.Add(item: (priorityOf(arg: m_order[index]), index)); }
+            CollectionsMarshal.AsSpan(list: m_ranks).Sort(comparer: new SdfMeshPriorityOrder());
+            m_scratch.Clear();
+            foreach (var (_, index) in m_ranks) { m_scratch.Add(item: m_order[index]); }
+            m_order.Clear();
+            m_order.AddRange(collection: m_scratch);
+            m_scratch.Clear();
+            m_ranks.Clear();
+            PriorityPlans++;
+        }
+        foreach (var mesh in m_order) {
+            if (TryPlace(mesh: mesh)) { continue; }
+            _ = ForgetUnnamed();
+            if (TryPlace(mesh: mesh) || TryPlaceDisplacing(mesh: mesh)) { continue; }
+            _ = m_refused.Add(item: mesh);
+        }
+        m_order.Clear();
+    }
+    // Places a draw's mesh in words the placed products give up, largest first, until a free run holds it: each product
+    // given up is forgotten and refused ahead, as a held limit sheds one (ShedOverLimit), and takes its draws without
+    // waiting beside the mesh it replaces. False, with no product given up, when the products' words and the free words
+    // under the limit together cannot hold the mesh; false after giving them up when the free runs stay too scattered.
+    private bool TryPlaceDisplacing(SdfMesh mesh) {
+        var words = Math.Max(val1: 1L, val2: SdfMeshRegion.PlacedWordsOf(mesh: mesh));
+        var given = 0L;
+
+        m_shedOrder.Clear();
+        foreach (var placed in m_placements.Keys) {
+            if (!IsProduct(mesh: placed)) { continue; }
+
+            var placedWords = SdfMeshRegion.PlacedWordsOf(mesh: placed);
+
+            m_shedOrder.Add(item: (placedWords, placed));
+            given += placedWords;
+        }
+        if ((m_shedOrder.Count == 0) || ((given + (LimitWords - m_placedWords)) < words)) {
+            m_shedOrder.Clear();
+            return false;
+        }
+        m_shedOrder.Sort(comparison: static (left, right) => right.Words.CompareTo(value: left.Words));
+
+        var placedIt = false;
+
+        foreach (var (_, product) in m_shedOrder) {
+            _ = Forget(mesh: product);
+            _ = m_placed.Remove(item: product);
+            m_forgotten.Add(item: product);
+            _ = m_aheadRefused.Add(item: product);
+            Displaced++;
+            if (TryPlace(mesh: mesh)) {
+                placedIt = true;
+                break;
+            }
+        }
+        m_shedOrder.Clear();
+        return placedIt;
+    }
+    // Places each mesh named ahead that holds no words: the floors (a mesh some residency names ahead as a floor), or the
+    // rest, the products.
+    private void PlaceAhead(bool floors) {
         foreach (var mesh in m_ahead.Keys) {
             // A product no draw names yet is storage the draws can do without: the held limit refuses it.
             var product = IsProduct(mesh: mesh);
 
+            if ((m_ahead[mesh].Floors > 0) != floors) { continue; }
             if (m_placements.ContainsKey(key: mesh) || TryPlace(mesh: mesh, product: product)) { continue; }
             // The set names meshes without claiming them, so a mesh its owner has since released is not placed.
             if (mesh.IsReleased) { continue; }
