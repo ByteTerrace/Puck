@@ -75,7 +75,10 @@ public sealed class WorldFrameComparisonLawTests {
 
         // The display's root, what the overlay draws over, and the width the scene is scheduled at through that chain.
         (string Root, string Beneath, int SceneWidth) Composed() {
+            // As a presented frame does: compose, then publish the panes, which completes the frame's footprints (the
+            // overlay's read of what it draws over among them) before the scheduler reads them.
             host.BeginFrame(views: views);
+            host.PublishPanes(displayHeight: 144, displayWidth: 256);
             var set = instances.Instances;
             var overlay = set.Instances[set.IndexOf(name: WorldRootGraph.OverlayInstance)];
             var schedule = new RenderGraphSchedule(set: set);

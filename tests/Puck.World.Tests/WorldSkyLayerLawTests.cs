@@ -42,10 +42,11 @@ public sealed class WorldSkyLayerLawTests {
         }
         var full = Resolve().Sky;
 
+        // A scene starts with an empty sky, so the resolved stack is the authored layers alone, in their order.
         Assert.Equal(0.125f, full.Atmosphere.FogDensity);
-        Assert.Equal(4, full.LayerCount);
-        Assert.Equal(0.25f, full.Parameters<SdfSkyStars>(index: 1).Brightness);
-        Assert.Equal(2f, full.Parameters<SdfSkyStars>(index: 2).Brightness);
+        Assert.Equal(3, full.LayerCount);
+        Assert.Equal(0.25f, full.Parameters<SdfSkyStars>(index: 0).Brightness);
+        Assert.Equal(2f, full.Parameters<SdfSkyStars>(index: 1).Brightness);
         Apply(WorldSessionLevers.SkySolo, 1);
         var solo = Resolve().Sky;
 
@@ -58,13 +59,13 @@ public sealed class WorldSkyLayerLawTests {
         Apply(WorldSessionLevers.SkySolo, -1);
         var muted = Resolve().Sky;
 
-        Assert.Equal(3, muted.LayerCount);
-        Assert.Equal("faint", muted.LabelAt(index: 1));
+        Assert.Equal(2, muted.LayerCount);
+        Assert.Equal("faint", muted.LabelAt(index: 0));
         Assert.Equal(0.25f, muted.First<SdfSkyStars>().Brightness);
         Assert.Equal(0.125f, muted.Atmosphere.FogDensity);
         Assert.Equal(0.75f, muted.First<SdfSkyClouds>().Coverage);
         Apply(WorldSessionLevers.SkyMute, 1);
-        Assert.Equal(2f, Resolve().Sky.Parameters<SdfSkyStars>(index: 2).Brightness);
+        Assert.Equal(2f, Resolve().Sky.Parameters<SdfSkyStars>(index: 1).Brightness);
         var resolutions = resolver.Resolutions;
 
         _ = Resolve();
@@ -77,7 +78,11 @@ public sealed class WorldSkyLayerLawTests {
     [Fact]
     public void MutedAutomaticDiscStaysMutedAfterShadowSelection() {
         var definition = Fixtures.BuildDocument() with {
-            RenderRaw = new WorldRenderDefaults(Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: 1f)])),
+            // A scene starts with no light, so the sun the disc follows is authored: the disc takes the first directional.
+            RenderRaw = new WorldRenderDefaults(
+                Lighting: new WorldRenderLighting(Lights: [new WorldRenderLight.Directional(Illuminance: new BindableScalar(literal: 1f), Name: "sun")]),
+                Sky: new WorldRenderSky(Layers: [new WorldRenderSkyLayer.Disc(Intensity: 1f)])
+            ),
         };
         var mirror = ClientFixtures.StateMirror(definition);
         var layers = new WorldSkyAudition();

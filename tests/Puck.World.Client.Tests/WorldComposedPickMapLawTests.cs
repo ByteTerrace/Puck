@@ -21,14 +21,19 @@ public sealed class WorldComposedPickMapLawTests {
         var target = Assert.IsType<WorldPickTarget>(@object: captured.Resolve(identity: identity));
 
         Assert.Equal(expected: name, actual: target.Prototype);
-        Assert.Equal(expected: $"{name}.palette[0]", actual: captured.MaterialName(identity: identity, material: selected.Material));
+        Assert.Equal(expected: $"{name}.palette[0]", actual: MaterialName(map: captured, identity: identity, material: selected.Material));
         selected.Replace(name: "replacement");
         var replacement = source.CaptureFrame(deltaSeconds: 0, height: 32, interpolationAlpha: 0, width: 32)!.PickMap!;
 
         Assert.NotSame(actual: replacement, expected: captured);
-        Assert.Equal(expected: $"{name}.palette[0]", actual: captured.MaterialName(identity: identity, material: selected.Material));
-        Assert.Equal(expected: "replacement.palette[0]", actual: replacement.MaterialName(identity: identity, material: selected.Material));
-        Assert.Null(@object: captured.MaterialName(identity: 0, material: selected.Material));
+        Assert.Equal(expected: $"{name}.palette[0]", actual: MaterialName(map: captured, identity: identity, material: selected.Material));
+        Assert.Equal(expected: "replacement.palette[0]", actual: MaterialName(map: replacement, identity: identity, material: selected.Material));
+        Assert.Null(@object: MaterialName(map: captured, identity: 0, material: selected.Material));
+    }
+    private static string? MaterialName(ISdfPickMap map, uint identity, int material) {
+        Span<char> name = stackalloc char[SdfPickResult.MaterialNameCapacity];
+
+        return (map.TryWriteMaterialName(identity: identity, material: material, destination: name, written: out var written) ? new string(value: name[..written]) : null);
     }
 
     [Fact]

@@ -36,7 +36,7 @@ public sealed class WorldReadinessAnnouncerLawTests {
                 announcer.Observe(bakes: bakes, engineReady: engine, promised: 0L, tick: tick);
             }
         }
-        string[] Lines() => error.ToString().Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
+        string[] Lines() => error.ToString().Split(separator: Environment.NewLine, options: StringSplitOptions.RemoveEmptyEntries);
 
         // The boot: the engine comes ready while the bakes still run, then the bakes settle and stay settled.
         Frames(count: 6);

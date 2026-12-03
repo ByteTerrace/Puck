@@ -218,7 +218,8 @@ public sealed class UnsupportedOperationLawTests {
             Legal: static twin => (Undo(count: 1, twin: twin).Length == 0),
             Operate: static twin => Undo(count: (UndoDepth + 1), twin: twin),
             OperationSteps: 1,
-            Witness: static twin => $"journal={twin.Server.JournalLength}"
+            // An undo marks the console's entry undone in place, so its depths move while the journal's length holds.
+            Witness: static twin => $"journal={twin.Server.JournalLength} depths={twin.Server.JournalDepths(principal: Principal.Console)}"
         ),
         ["state.rule.compile/VectorEffectNotAdmitted"] = new(
             Arrange: static _ => { },
