@@ -158,7 +158,7 @@
       ],
       "properties": {
         "spawns": {
-          "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent anchors at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose), or at the world\u0027s origin when neither is authored.",
+          "description": "The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor\u0027s yaw; absent, WithoutSpawns says where an arrival anchors.",
           "type": [
             "array",
             "null"
@@ -214,6 +214,19 @@
           "x-enumDescriptions": {
             "Anchor": "Placed at its anchor anyway, at the anchor\u0027s height. The default: the engine refuses no one.",
             "Refuse": "Refused admission by name, with the anchor and why each point failed."
+          }
+        },
+        "withoutSpawns": {
+          "description": "Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats\u0027 spawns (bodies.seatSpawns, or bodies.seatPose), cycled by peer index, or at the world\u0027s origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.",
+          "enum": [
+            "Seats",
+            "Refuse"
+          ],
+          "default": "Seats",
+          "title": "WorldArrivalAnchors",
+          "x-enumDescriptions": {
+            "Seats": "At the seats\u0027 spawns, the author\u0027s own word on where players start. The default.",
+            "Refuse": "Nowhere: every remote join is refused by name, since the world admits no visitors."
           }
         }
       },

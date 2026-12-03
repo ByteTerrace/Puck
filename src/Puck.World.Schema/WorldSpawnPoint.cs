@@ -124,8 +124,9 @@ public sealed record WorldRowAssignment(
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
-/// <summary>Where remote players arrive. Each arrival takes an anchor by its peer index (the authored
-/// <see cref="Spawns"/>, else as <see cref="WithoutSpawns"/> says) and, with nothing else authored, is placed exactly
+/// <summary>Where remote players arrive. Each arrival takes an anchor by its arrival ordinal, the number of remote
+/// players already standing in the world (never the body slot it takes), from the authored <see cref="Spawns"/> or as
+/// <see cref="WithoutSpawns"/> says, and, with nothing else authored, is placed exactly
 /// there, at the anchor's height and facing its yaw: arrivals may stand inside one another, an anchor
 /// in open air drops its arrival to fall until something catches it, and nothing is refused. Whether bodies then push
 /// one another apart is the seat kit's own <see cref="WorldKit.BodyContact"/>. Each policy on top of that is the
@@ -133,11 +134,11 @@ public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float
 /// <see cref="Ground"/> keeps only a point a body of the seat kit stands on, and <see cref="Fallback"/> says what
 /// happens when no point qualifies. A traveller handed over by another authority (a portal or seam crossing) is not
 /// an arrival: it lands where it crossed, and none of these options applies to it.</summary>
-/// <param name="Spawns">The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw;
+/// <param name="Spawns">The spawn points arrivals anchor at, cycled by arrival ordinal, each arrival facing its anchor's yaw;
 /// absent, <paramref name="WithoutSpawns"/> says where an arrival anchors.</param>
 /// <param name="WithoutSpawns">Where an arrival anchors when <paramref name="Spawns"/> is absent:
 /// <see cref="WorldArrivalAnchors.Seats"/> (the default, and what a world with no <c>arrivals</c> block gets) at the
-/// seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>), cycled by peer index, or at the world's origin
+/// seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>), cycled by arrival ordinal, or at the world's origin
 /// when it seats no one locally; <see cref="WorldArrivalAnchors.Refuse"/> refuses every remote join by name, since the
 /// world admits no visitors. Authoring <see cref="WorldArrivalAnchors.Refuse"/> beside <paramref name="Spawns"/> is
 /// refused.</param>

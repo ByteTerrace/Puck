@@ -2947,6 +2947,7 @@ public static partial class WorldModelShape {
                 M("spread", typeof(global::Puck.World.WorldArrivalSpread), typeof(global::Puck.World.WorldArrivals), "Spread", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Spread),
                 M("ground", typeof(global::System.Boolean), typeof(global::Puck.World.WorldArrivals), "Ground", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Ground),
                 M("fallback", typeof(global::Puck.World.WorldArrivalFallback), typeof(global::Puck.World.WorldArrivals), "Fallback", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).Fallback),
+                M("withoutSpawns", typeof(global::Puck.World.WorldArrivalAnchors), typeof(global::Puck.World.WorldArrivals), "WithoutSpawns", Read | Write, static value => ((global::Puck.World.WorldArrivals)value).WithoutSpawns),
             ],
             []),
         T(typeof(global::Puck.World.WorldAudioCue), true, JsonTypeInfoKind.Object, null,

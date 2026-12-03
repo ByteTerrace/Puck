@@ -6562,6 +6562,8 @@ export type WorldAnchorSeat = {
   partId?: string | null;
 };
 
+export type WorldArrivalAnchors = "Seats" | "Refuse";
+
 export type WorldArrivalFallback = "Anchor" | "Refuse";
 
 export type WorldArrivalSpread = {
@@ -6577,7 +6579,7 @@ export type WorldArrivalSpread = {
 
 export type WorldArrivals = {
   /**
-   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent anchors at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), or at the world's origin when neither is authored.
+   * The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw; absent, WithoutSpawns says where an arrival anchors.
    */
   spawns?: (string | null)[] | null;
   /**
@@ -6592,6 +6594,10 @@ export type WorldArrivals = {
    * What an arrival does when no point offered qualifies: Anchor (the default) is placed at its anchor anyway, Refuse is refused admission.
    */
   fallback?: WorldArrivalFallback;
+  /**
+   * Where an arrival anchors when Spawns is absent: Seats (the default, and what a world with no arrivals block gets) at the seats' spawns (bodies.seatSpawns, or bodies.seatPose), cycled by peer index, or at the world's origin when it seats no one locally; Refuse refuses every remote join by name, since the world admits no visitors. Authoring Refuse beside Spawns is refused.
+   */
+  withoutSpawns?: WorldArrivalAnchors;
 };
 
 export type WorldAttention = "Unobserved" | "Glimpsed" | "Watched" | "Occupied";

@@ -329,7 +329,9 @@ world's own `hero` never silently loses to the basis's `stage`. `puck reach` che
 ([cli](../../../../docs/reference/cli.md#puck-reachspawn-and-walk-reach)).
 
 **Where remote players arrive.** `bodies.arrivals` (`WorldArrivals`) places a remote human, while `bodies.distribution`
-places only world-simulated bodies. Its `spawns` are anchors cycled by peer index. Without them, `withoutSpawns` says
+places only world-simulated bodies. Its `spawns` are anchors cycled by arrival ordinal (how many
+remote players already stand in the world, never the body slot the arrival takes, so the body choice cannot move where
+it lands). Without them, `withoutSpawns` says
 where an arrival anchors: `Seats` (the default, and what a world with no `arrivals` block gets) takes the seats' spawns
 (`bodies.seatSpawns`, or `bodies.seatPose`), or the origin in a world with no local seats, which is the author's own
 data about where players start; `Refuse` refuses

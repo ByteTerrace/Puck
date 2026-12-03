@@ -94,7 +94,7 @@ public sealed partial class WorldPopulation {
     }
 
     // Where remote human `index` arrives, under the world's authored arrivals (WorldArrivals). The anchor is the one its
-    // peer offset picks: bodies.arrivals.spawns, else the seats' spawns (or the world's origin when it seats no one),
+    // arrival ordinal picks: bodies.arrivals.spawns, else the seats' spawns (or the world's origin when it seats no one),
     // unless withoutSpawns refuses every join, which is refused here, before the slot is touched. With nothing authored
     // the arrival is placed exactly there. A spread offers the anchor and then each golden-sunflower point within its
     // radius, skipping any with a standing body's foot within its spacing (horizontally, and within the spacing above or
@@ -115,8 +115,10 @@ public sealed partial class WorldPopulation {
         }
 
         var anchors = ((policy.Spawns.Length > 0) ? policy.Spawns : m_seatSpawns);
+        // The arrival's ordinal is how many remote players already stand here, never its slot, so which body an
+        // arrival takes does not decide where it lands. Its own slot is still inactive, live and replayed alike.
         var anchor = ((anchors.Length > 0)
-            ? anchors[((index - LocalSeatCount) % anchors.Length)]
+            ? anchors[(CountRemoteHumans() % anchors.Length)]
             : new FixedSpawnPoint(Position: FixedVector3.Zero, YawRadians: FixedQ4816.Zero));
 
         arrival = anchor;
