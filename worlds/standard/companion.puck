@@ -389,8 +389,7 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
     local oz = bodyPosition(body, owner, z)
     local interest = argmin(
       companionInterests,
-      i -
-        > (companionInterestX[i] - ox) * (companionInterestX[i] - ox) +
+      i => (companionInterestX[i] - ox) * (companionInterestX[i] - ox) +
         (companionInterestY[i] - oy) * (companionInterestY[i] - oy) +
         (companionInterestZ[i] - oz) * (companionInterestZ[i] - oz)
     ) ?? -1
