@@ -1,10 +1,11 @@
-// The debug world set: what every world of the set shares, whatever ground it stands on. The bodies, gravity, collision
-// and pacing, a clear midday sun under a pale studio sky with light studio air, and the set's player (player.puck: the
-// standard player module wearing the Moth). It brings no ground, spawn point or camera: a world built on it stands its
-// own ground, names the spawn point its seats boot at (`bodies.seatSpawns`) and overrides what it needs of the rest by
-// id. The labs' stage (labs/stage.puck) is this set on an 18 m inspection floor, with the inspection cameras round it; a
-// world that stands its own site, such as the gallery (gallery/root.puck) and the tree's lab, is built on the set
-// directly.
+// The debug world set: what every world of the set shares, whatever ground it stands on and whoever plays it. The
+// bodies, gravity, collision and pacing, a clear midday sun under a pale studio sky with light studio air. It seats no
+// character and brings no ground, spawn point or camera: a world built on it composes its player (player.puck, the
+// standard player module wearing the Moth, or another avatar such as the standard's walker), stands its own ground,
+// names the spawn point its seats boot at (`bodies.seatSpawns`) and overrides what it needs of the rest by id. The labs'
+// stage (labs/stage.puck) is this set on an 18 m inspection floor, seating the Moth, with the inspection cameras round
+// her; a world that stands its own site, such as the gallery (gallery/root.puck) and the tree's lab, or seats another
+// character, such as the avatar lab's home, is built on the set directly.
 schema: "puck.world.definition.v1"
 import "../standard/inputs"
 import "../standard/quality"
@@ -14,7 +15,6 @@ import "../standard/kits"
 import "../standard/collision-policy"
 import "../standard/stars"
 import "../standard/panel"
-import "player"
 
 bodies {
   capacity: 8
@@ -25,17 +25,7 @@ bodies {
   sleepAfterSeconds: idleSleepAfter
 }
 
-collision {
-  bodyContacts: rigidSettling
-  events: overlapSensing
-  contactSkin: 0.02
-  defaultHold: false
-  gradientProbe: 0
-  gridCellSize: 0
-  maxIterations: 4
-  maxSlopeDegrees: 60
-  requirements []
-}
+collision: bodyCollision with { bodyContacts: rigidSettling, events: overlapSensing }
 gravity {
   attractors []
   gravitationalConstant: 0

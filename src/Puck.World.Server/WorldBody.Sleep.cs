@@ -18,6 +18,10 @@ public sealed partial class WorldBody {
     // same fact by root, so the two can never describe different islands.
     private int m_rigidSleepRootPlusOne;
 
+    /// <summary>Gets the name of the kit row the body runs, or <see langword="null"/> for a body bound to no population.</summary>
+    public string? KitName => m_population?.KitName(index: m_populationIndex);
+    /// <summary>Gets the name of the look row the body wears, or <see langword="null"/> for a body bound to no population.</summary>
+    public string? LookName => m_population?.LookName(index: m_populationIndex);
     internal bool PopulationSleeping => (m_rigidSleepRootPlusOne != 0);
     internal int RigidSleepRootPlusOne => m_rigidSleepRootPlusOne;
     internal ulong LastContactFieldVersion => m_lastContactFieldVersion;

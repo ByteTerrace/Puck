@@ -1327,14 +1327,14 @@ public sealed partial class PlayerRoster : IInputSlotResolver, IPrincipalResolve
                 ? owners
                 : OriginWord(origin: participant.Origin)
             );
-            (IntentSource Source, string Pose)? live = null;
+            BodyWhere? live = null;
 
             // WorldQuery.PlayerWhere.Index is the 0-based body index — identical to slot for a local seat, so no
             // display-number conversion is needed here (the body.* verb family's addressing convention).
             m_link.Query(
                 principal: caller,
                 query: new WorldQuery.PlayerWhere(Index: slot),
-                completion: answer => live = (answer.Payload as (IntentSource Source, string Pose)?)
+                completion: answer => live = (answer.Payload as BodyWhere)
             );
 
             // A compact source marker beside the seat state, so a world.players glance shows a seat whose gaps are not

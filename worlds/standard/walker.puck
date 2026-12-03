@@ -12,6 +12,7 @@ import "standard"
 import "occlusion"
 import "camera"
 import "kits"
+import "collision-policy"
 import "player/player"
 import "player/actions"
 
@@ -33,16 +34,8 @@ player(avatar: playerAvatar(name: "walker", body: walkerBody), rig: "walker-came
 // The standard's screen material, re-exported so a world importing the walker names it.
 export binding crt
 
-// How bodies meet the world: a 2 cm contact skin, slopes walkable to 60 degrees.
-collision {
-  contactSkin: 0.02
-  defaultHold: false
-  gradientProbe: 0
-  gridCellSize: 0
-  maxIterations: 4
-  maxSlopeDegrees: 60
-  requirements []
-}
+// How bodies meet the world: the standard's body collision.
+collision: bodyCollision
 
 looks [
   {
