@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 // residency neither wakes the thread nor keeps its volume reachable. A parked residency hands over its tables through the
 // same call (SdfWorldResidency.Park); the fake device completes a frame's checkpoint within the frame, so only a release
 // that no frame follows can read the registry between the hand-over and the disposal.
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void AReleasedResidencyLeavesTheHostsWaitsBeforeAnyDrain() {
         var baseline = HostWaits.RegisteredServices;

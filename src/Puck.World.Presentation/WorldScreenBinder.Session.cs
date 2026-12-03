@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.SdfVm;
 using Puck.Commands;
@@ -98,7 +99,7 @@ public sealed partial class WorldScreenBinder {
             feed.InstanceGone = true;
             feed.Route.Access.Close();
 
-            Console.Error.WriteLine(value: $"[world.screen: session {slot.Index} -> destination '{feed.Destination}' instance '{feed.InstanceName}' retired — its picture is withdrawn]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {slot.Index} -> destination '{feed.Destination}' instance '{feed.InstanceName}' retired — its picture is withdrawn]");
         }
     }
     // The session the boot world's authority holds for a screen, when it holds one for this very source, or, for a face
@@ -148,7 +149,7 @@ public sealed partial class WorldScreenBinder {
         m_feedsMoved = true;
 
         if (reason is not null) {
-            Console.Error.WriteLine(value: $"[world.screen: session {index} -> destination '{feed.Destination}' released ({reason})]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {index} -> destination '{feed.Destination}' released ({reason})]");
         }
     }
     // The registered session feed a view instance name names, at any depth, or null.
@@ -195,7 +196,7 @@ public sealed partial class WorldScreenBinder {
             }
         }
 
-        Console.Error.WriteLine(value: $"[world.screen: session {index} -> destination '{destinationName}' names unknown camera '{name}' — falling back to the default projection]");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {index} -> destination '{destinationName}' names unknown camera '{name}' — falling back to the default projection]");
 
         return null;
     }
@@ -223,7 +224,7 @@ public sealed partial class WorldScreenBinder {
             if (slot.RefusedSession is { } refused && ReferenceEquals(refused.Token, hosted.Token) && refused.Source == session && refused.Refusal == hosted.Refusal) { return null; }
             slot.RefusedSession = (hosted.Token, session, hosted.Refusal);
 
-            Console.Error.WriteLine(value: $"[world.screen: session {slot.Index} refused ({slot.DeclaredFault})]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {slot.Index} refused ({slot.DeclaredFault})]");
 
             return null;
         }

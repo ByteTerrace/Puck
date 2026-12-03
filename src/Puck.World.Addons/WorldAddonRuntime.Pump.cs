@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.Scripting;
@@ -346,7 +347,7 @@ public sealed partial class WorldAddonRuntime {
 
                 if (!addon.QuotaDropReported) {
                     addon.QuotaDropReported = true;
-                    Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} filled its {budget}-cell answer budget — {droppedGroupCount} request group(s) this tick got no verdict cell at all (lifetime total {addon.TotalAnswersDropped}, see world.addons); shrink the batch or grow puck_in_cap]");
+                    EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} filled its {budget}-cell answer budget — {droppedGroupCount} request group(s) this tick got no verdict cell at all (lifetime total {addon.TotalAnswersDropped}, see world.addons); shrink the batch or grow puck_in_cap]");
                 }
             }
         } finally {
@@ -365,7 +366,7 @@ public sealed partial class WorldAddonRuntime {
         }
 
         addon.FaultReported = true;
-        Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Fault.Detail}]");
+        EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Fault.Detail}]");
     }
     // Insertion sort by (ordinal, part). The answers arrive as at most three already-ascending runs (act refusals, ask
     // answers, query parts), so this is near-linear in practice and never allocates; a stable order matters because a
@@ -404,7 +405,7 @@ public sealed partial class WorldAddonRuntime {
         if (addon.ResponseChannel < 0) {
             if (!addon.UndeliverableReported) {
                 addon.UndeliverableReported = true;
-                Console.Error.WriteLine(value: $"[world.addon: {addon.Instance.Name} declares no response channel (first seen at tick {tick}) — every verdict and every grant disclosure is undeliverable and is dropped, so it can never learn a handle and can never reach a body; declare a response channel beside its request channel]");
+                EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[world.addon: {addon.Instance.Name} declares no response channel (first seen at tick {tick}) — every verdict and every grant disclosure is undeliverable and is dropped, so it can never learn a handle and can never reach a body; declare a response channel beside its request channel]");
             }
 
             addon.AnswerCount = 0;
@@ -464,7 +465,7 @@ public sealed partial class WorldAddonRuntime {
         if (!m_server.Input.TryPublishSnapshot(addon.Principal, bodyIndex, "addon", new PlayerIntent(contribution.Values), tick,
             out var inputOwner, out var input, out var inputReason)) {
             contribution.Outcome = AddonVerdict.MalformedPayload;
-            Console.Error.WriteLine(value: $"[input.refused: {inputReason}]");
+            EngineDiagnostics.For(source: "Puck.World.Addons")?.WriteLine(value: $"[input.refused: {inputReason}]");
             return;
         }
         var submission = new IntentSubmission(

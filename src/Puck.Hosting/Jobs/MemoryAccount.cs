@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Waiting;
@@ -2039,7 +2040,7 @@ public sealed class MemoryAccount {
                 SetRung(atFloor: (rung == (peaks.Length - 1)), key: (keys.IsEmpty ? peaks[rung] : keys[rung]), rung: rung);
             }
             if (rung != from) {
-                Console.Error.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.step] owner={Owner} pool={((m_entry.Pool == PhysicalMemory.Device) ? "device" : "host")} rung={rung}/{(peaks.Length - 1)} from={from} peak={peaks[rung]} floor={peaks[^1]} room={(room?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}"));
+                EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[memory.step] owner={Owner} pool={((m_entry.Pool == PhysicalMemory.Device) ? "device" : "host")} rung={rung}/{(peaks.Length - 1)} from={from} peak={peaks[rung]} floor={peaks[^1]} room={(room?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}"));
             }
             return rung;
         }

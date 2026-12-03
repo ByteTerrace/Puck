@@ -449,7 +449,7 @@ read instance) from history carrying an earlier read (`the temporal history,
 which read …`): the first is a source the fills do not reach, which no discard
 can cure, the second what the discard restarts. The glass fragment
 (`SdfWorldPackage.WithGlass`) keeps the same taint and discard
-(`SdfWorldPassesLawTests.ACaptureOfTheGlassFragmentDiscardsTaintedHistoryAndCompletes`).
+(`SdfPassCaptureLawTests.ACaptureOfTheGlassFragmentDiscardsTaintedHistoryAndCompletes`).
 
 `RenderGraphRuntime.OfferCaptureSource` offers an aliased output under its own
 lease. A node serving it without rendering copies it before readback
@@ -562,7 +562,7 @@ keeps its samples. The window shows the reset as one period of reconvergence
 (a single-sample image refining over eight frames) of a view that had an
 external screen in it, while that screen shows its capture fill.
 
-**Laws.** `SdfWorldPassesLawTests.Temporal`, the runtime's convergence laws,
+**Laws.** `SdfPassTemporalLawTests`, the runtime's convergence laws,
 `RenderGraphRuntimeLawTests.RetainedCapture` and
 `RenderGraphSchedulerLawTests.History`.
 

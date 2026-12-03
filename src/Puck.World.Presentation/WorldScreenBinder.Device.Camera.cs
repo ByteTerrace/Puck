@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Collections;
 using System.Diagnostics;
 using System.Globalization;
@@ -113,7 +114,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
         m_cameraDeviceScanFailed = decision.IsFailing;
 
         if (decision.Narrate) {
-            Console.Error.WriteLine(value: $"[camera] device scan failed: {((CameraDeviceScanOutcome.Failure)outcome).Message}");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[camera] device scan failed: {((CameraDeviceScanOutcome.Failure)outcome).Message}");
         }
 
         if (outcome is CameraDeviceScanOutcome.Failure) {
@@ -363,7 +364,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
             // graph before every requested stream publishes, refuse the shared tier for exactly the next open so the
             // ladder actually reaches CPU pixels instead of recreating the same failed GPU graph forever.
             if (sharedStartFailed) {
-                Console.Error.WriteLine(value: $"[camera] {device.Name}: GPU tier ended before every stream produced a frame; opening the CPU tier.");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[camera] {device.Name}: GPU tier ended before every stream produced a frame; opening the CPU tier.");
                 device.SharedRefused = true;
             }
 
@@ -498,7 +499,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
             } else {
                 // Target provisioning is render-device work the platform cannot foresee; the next attempt, at once,
                 // skips the shared tier.
-                Console.Error.WriteLine(value: $"[camera] GPU tier start refused ({fault}); opening the CPU tier.");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[camera] GPU tier start refused ({fault}); opening the CPU tier.");
                 shared.Dispose();
                 device.SharedRefused = true;
 

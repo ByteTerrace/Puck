@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -521,7 +522,7 @@ public sealed partial class SdfWorldPipelines : IDisposable {
         try {
             return (lease.Poll(), null);
         } catch (Exception failure) when ((failure is not DeviceLostException)) {
-            Console.Error.WriteLine(value: $"[{name}] pipeline build refused, retried on a kernel reload or a device loss: {failure.Message}");
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{name}] pipeline build refused, retried on a kernel reload or a device loss: {failure.Message}");
 
             return (null, failure);
         }

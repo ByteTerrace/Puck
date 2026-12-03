@@ -8,7 +8,7 @@ namespace Puck.SdfVm.Tests;
 
 /// <summary>The sky light's law: a probe's open rays carry the sky's radiance along each of them, so a receiver reads the
 /// sky its probes see, not a share of the whole hemisphere's irradiance.</summary>
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
     // A day sky: grey below the horizon, a pale horizon, a deep blue zenith, in nits.
     private static SdfSky DaySky() {
         var sky = new SdfSky();

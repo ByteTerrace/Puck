@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Waiting;
 
@@ -879,7 +880,7 @@ public sealed class SdfGpuWork : IDisposable {
     private void ReportInFlight() {
         for (var index = 0; (index < SlotCount); index++) {
             if ((m_slots[index].Job is { } job) && (m_slots[index].Client is { } client)) {
-                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] lost in flight: {m_name} slot={index} {client.Category} {client.Describe(job: job)} estimate={(m_slots[index].Estimate * 1000.0):0.0}ms"));
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] lost in flight: {m_name} slot={index} {client.Category} {client.Describe(job: job)} estimate={(m_slots[index].Estimate * 1000.0):0.0}ms"));
             }
         }
     }
@@ -1025,7 +1026,7 @@ public sealed class SdfGpuWork : IDisposable {
                     m_mostJob = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{client.Category} {client.Describe(job: job)} estimate={(slot.Estimate * 1000.0):0.00}ms");
                 }
                 if (seconds >= SlowJobSeconds) {
-                    Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] slow {m_name} slot={index} {client.Category} {client.Describe(job: job)} gpu={(seconds * 1000.0):0.0}ms estimate={(slot.Estimate * 1000.0):0.0}ms"));
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.gpu-work] slow {m_name} slot={index} {client.Category} {client.Describe(job: job)} gpu={(seconds * 1000.0):0.0}ms estimate={(slot.Estimate * 1000.0):0.0}ms"));
                 }
             }
             var readback = slot.Lease.Issue(buffer: slot.Readback, gpuSeconds: m_timestamps is null ? null : seconds,

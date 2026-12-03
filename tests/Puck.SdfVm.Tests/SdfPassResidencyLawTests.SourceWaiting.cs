@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     // THE LAW (C0.4): a frame source that waits on a build answers through the residency, never by blocking. Before its
     // first frame the residency's not-ready reason names the build; once it renders, a capture that films nothing keeps
     // the frame standing, the view is withheld, and the graph answers waiting with the build's reason, which is what a

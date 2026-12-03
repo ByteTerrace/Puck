@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfIrradianceRowsLawTests : SdfMeshIrradianceTestBase {
     [Fact]
     public void ACanonicalPackKeepsTheStaticSceneAndItsDiagnosticMultisetIncludingDuplicates() {
         var input = Frame() with { ConvergesLighting = true };

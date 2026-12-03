@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -85,7 +86,7 @@ public sealed partial class SdfWorldTables {
     private void RowMismatch(WorkKind kind, int row, object? owner, string comparison) {
         SdfRowChecks.ProcessWork.Count(kind: kind);
         RowCheckFailure ??= $"{comparison}: row {row}, identity {owner}";
-        Console.Error.WriteLine(value: $"[sdf.rows.check] {RowCheckFailure}");
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.rows.check] {RowCheckFailure}");
     }
 
     // The service owns the readback slot until completion. A replaced region's buffer retires only after a later

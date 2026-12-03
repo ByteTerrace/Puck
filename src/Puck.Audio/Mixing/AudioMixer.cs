@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Machines;
 using Puck.Maths;
 
@@ -777,7 +778,7 @@ public sealed class AudioMixer {
 
         if (m_patchCount >= MaxPatches) {
             DroppedRegistrationCount++;
-            Console.Error.WriteLine(value: $"[world.audio: patch table full ({MaxPatches}); '{id}' dropped — its voice renders silent]");
+            EngineDiagnostics.For(source: "Puck.Audio")?.WriteLine(value: $"[world.audio: patch table full ({MaxPatches}); '{id}' dropped — its voice renders silent]");
 
             return;
         }
@@ -832,7 +833,7 @@ public sealed class AudioMixer {
         if (slot < 0) {
             if (m_sourceCount >= MaxSources) {
                 DroppedRegistrationCount++;
-                Console.Error.WriteLine(value: $"[world.audio: source table full ({MaxSources}); {key.Kind} '{(key.Id ?? key.Slot.ToString())}' dropped — its emitters render silent]");
+                EngineDiagnostics.For(source: "Puck.Audio")?.WriteLine(value: $"[world.audio: source table full ({MaxSources}); {key.Kind} '{(key.Id ?? key.Slot.ToString())}' dropped — its emitters render silent]");
 
                 return;
             }

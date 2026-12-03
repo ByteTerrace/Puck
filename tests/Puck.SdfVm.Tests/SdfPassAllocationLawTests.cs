@@ -1,23 +1,19 @@
-using System.Numerics;
 using System.Text.RegularExpressions;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
-using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
+
 
 /// <summary>
 /// CONTRACT UNDER TEST: a view of a residency renders as a render-graph instance of the <c>sdf.world</c> fragment over
 /// <c>FakeGpuDevice</c>, and allocates each of its scratch buffers once, whatever its frames in flight, and one
 /// viewport-row region, the sky part's, which every later part binds.
 /// </summary>
-public sealed partial class SdfWorldPassesLawTests {
-    private const uint Extent = 32;
+public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
 
     [GeneratedRegex(pattern: @"\[\d+\]$")]
     private static partial Regex SlotSuffix();
@@ -147,58 +143,5 @@ public sealed partial class SdfWorldPassesLawTests {
             Assert.Equal(actual: captures, expected: produced);
             Assert.Same(expected: host.Frame, actual: filmed);
         }
-    }
-
-    // The frame's sphere in a glass material, so a view of it runs the glass fragment (SdfWorldPackage.WithGlass).
-    private static SdfProgram GlassProgram() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One, Glass: new SdfGlass(Depth: 0.004f, Ior: 1.49f))),
-            radius: 1f
-        );
-
-        return builder.Build();
-    }
-    private static SdfFrame Frame() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return new SdfFrame(
-            Program: builder.Build(),
-            ProgramChanged: false,
-            Time: 0f,
-            Views: [new SdfViewSnapshot(
-                Camera: CameraSnapshot.LookAt(
-                    fieldOfViewRadians: 1f,
-                    position: new Vector3(x: 0f, y: 0f, z: -5f),
-                    target: Vector3.Zero,
-                    viewportHeight: Extent,
-                    viewportWidth: Extent
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
-                )
-            )]
-        ) {
-            // This fixture installs ordinary view/cache factories only. Environment laws add their actual producer
-            // and explicitly enable Sky; a finite solve must never pretend an absent producer supplied its map.
-            IndirectSources = SdfIndirectSources.Direct | SdfIndirectSources.Feedback | SdfIndirectSources.Emission,
-            // The views read only the coarsest level, so a view's first lighting traces that far window, not every probe
-            // of all three: these laws count the passes, buffers and pools a change runs, which no finer level changes.
-            IndirectLevels = 1,
-        };
-    }
-
-    private sealed class CapturingFrameSource(Func<SdfFrame> capture) : ISdfFrameSource {
-        public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) =>
-            capture();
     }
 }

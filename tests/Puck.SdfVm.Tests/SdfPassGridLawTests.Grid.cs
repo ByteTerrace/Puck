@@ -13,7 +13,7 @@ namespace Puck.SdfVm.Tests;
 /// native reconstructs nothing, so it renders its output grid through the dip. And a reduced view builds its resolve
 /// pipeline from the deployed kernel with no shader toolchain, as boot builds every other kernel.
 /// </summary>
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
     // The resolve pipeline's creation is held for the whole dip, as a driver compiling it on a cold cache holds it, so a
     // dip that asked for another graph would leave frames to the installed one while that graph builds.
     [InlineData(0.5f)]

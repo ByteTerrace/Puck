@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -370,7 +371,7 @@ public sealed partial class ShaderPipelineRenderNode {
         // A new reason names the line that failed: the exception's whole text, its stack and inner exceptions included,
         // once, so a class of failure that repeats every frame is diagnosable from the log without a debugger.
         if (!string.Equals(a: reason, b: LastRecordError, comparisonType: StringComparison.Ordinal)) {
-            Console.Error.WriteLine(value: $"[render.record] instance '{m_name}' {reason}{Environment.NewLine}{error}");
+            EngineDiagnostics.For(source: "Puck.Shaders")?.WriteLine(value: $"[render.record] instance '{m_name}' {reason}{Environment.NewLine}{error}");
         }
         LastRecordError = reason;
     }

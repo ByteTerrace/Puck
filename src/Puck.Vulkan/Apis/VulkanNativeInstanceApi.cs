@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -88,7 +89,7 @@ public unsafe sealed class VulkanNativeInstanceApi : IVulkanInstanceApi {
         MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value: ((byte*)messageIdName)).StartsWith(value: "BestPractices"u8)
     );
     // The VK_EXT_debug_utils callback: it writes each validation message to the instance's writer (userData, through
-    // VulkanDebugOutput), or to the process's standard error when it has none, mirroring the Direct3D 12 info-queue
+    // VulkanDebugOutput), or to the engine diagnostic sink when it has none, mirroring the Direct3D 12 info-queue
     // drain, and returns VK_FALSE so the triggering Vulkan call still proceeds.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint OnDebugMessage(uint messageSeverity, uint messageTypes, VkDebugUtilsMessengerCallbackDataExt* callbackData, void* userData) {
@@ -117,7 +118,8 @@ public unsafe sealed class VulkanNativeInstanceApi : IVulkanInstanceApi {
                         : "general"
             )));
 
-            VulkanDebugOutput.Writer(userData: ((nint)userData)).WriteLine(value: $"[vulkan-debug] {type} {label}: {Marshal.PtrToStringUTF8(ptr: callbackData->Message)}");
+            EngineDiagnostics.For(source: "Puck.Vulkan", writer: VulkanDebugOutput.Writer(userData: ((nint)userData)))
+                ?.WriteLine(value: $"[vulkan-debug] {type} {label}: {Marshal.PtrToStringUTF8(ptr: callbackData->Message)}");
         }
 
         return 0;

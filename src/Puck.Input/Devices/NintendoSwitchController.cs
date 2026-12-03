@@ -288,7 +288,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             cancellationToken: cancellationToken,
             destination: data
         )) {
-            Console.Error.WriteLine(value: "[gamepad] Switch Pro IMU calibration unavailable; using nominal scale");
+            EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: "[gamepad] Switch Pro IMU calibration unavailable; using nominal scale");
 
             return;
         }
@@ -316,7 +316,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             (0f == accelerometerSpan.X) || (0f == accelerometerSpan.Y) || (0f == accelerometerSpan.Z) ||
             (0f == gyroSpan.X) || (0f == gyroSpan.Y) || (0f == gyroSpan.Z)
         ) {
-            Console.Error.WriteLine(value: "[gamepad] Switch Pro IMU calibration implausible; using nominal scale");
+            EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: "[gamepad] Switch Pro IMU calibration implausible; using nominal scale");
 
             return;
         }
@@ -334,7 +334,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             value: gyroScale
         )
         ) {
-            Console.Error.WriteLine(value: "[gamepad] Switch Pro IMU calibration implausible; using nominal scale");
+            EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: "[gamepad] Switch Pro IMU calibration implausible; using nominal scale");
 
             return;
         }
@@ -400,7 +400,7 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
             return factoryCalibration;
         }
 
-        Console.Error.WriteLine(value: $"[gamepad] Switch Pro {stickName} stick calibration unavailable; using nominal scale");
+        EngineDiagnostics.For(source: "Puck.Input")?.WriteLine(value: $"[gamepad] Switch Pro {stickName} stick calibration unavailable; using nominal scale");
 
         return default;
     }

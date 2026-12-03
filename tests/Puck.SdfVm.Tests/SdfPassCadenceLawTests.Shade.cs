@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void PaletteOnlyShadeDemandChangesRunTheSurfacePass() {
         using var rig = new TemporalRig(views: 1, cadence: true);

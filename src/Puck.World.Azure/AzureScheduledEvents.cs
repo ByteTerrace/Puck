@@ -101,7 +101,7 @@ public sealed class AzureScheduledEvents(HttpClient client, TimeProvider? timePr
                     break;
                 }
             } catch (Exception ex) when (((ex is HttpRequestException or JsonException or IOException) || ((ex is OperationCanceledException) && !cancellationToken.IsCancellationRequested))) {
-                Console.Error.WriteLine(value: $"[azure.events: metadata unavailable ({ex.GetType().Name})]");
+                EngineDiagnostics.For(source: "Puck.World.Azure")?.WriteLine(value: $"[azure.events: metadata unavailable ({ex.GetType().Name})]");
             }
             // Retirement errors, including HTTP and timeout errors from persistence, must escape the metadata retry.
             // Do not acknowledge a VM-wide event on behalf of other processes that may still be saving.

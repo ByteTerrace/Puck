@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
@@ -416,7 +417,13 @@ internal static class SdfMeshBakeReport {
     [ThreadStatic]
     private static int GatesHeld;
     [ThreadStatic]
-    private static List<Func<string>>? HeldLines;
+    private static List<ReportLine>? HeldLines;
+
+    private readonly record struct ReportLine(string? Text, Func<string>? Format = null) {
+        public string Read() => Text ?? Format!();
+    }
+
+    private static EngineDiagnostics.Destination? Output => EngineDiagnostics.For(source: "Puck.SdfVm");
 
     /// <summary>Notes that the calling thread took a bake's gate, so the lines it writes meanwhile wait for the gate's
     /// release (<see cref="GateLeft"/>).</summary>
@@ -425,18 +432,24 @@ internal static class SdfMeshBakeReport {
     /// other: after the lock is released, never under it.</summary>
     public static void GateLeft() {
         if ((--GatesHeld > 0) || (HeldLines is not { Count: > 0 } held)) { return; }
+        if (Output is not { } output) { held.Clear(); return; }
 
         var lines = held.ToArray();
 
         held.Clear();
-        foreach (var line in lines) { Console.Error.WriteLine(value: line()); }
+        foreach (var line in lines) { output.WriteLine(value: line.Read()); }
     }
-    private static void Say(string line) => Say(line: () => line);
+    private static void Say(EngineDiagnostics.Destination output, string line) =>
+        Say(output: output, line: new ReportLine(Text: line));
+
     // A line whose text is read where it is written, so a line that samples the process (the memory account) reads it
     // outside the gate.
-    private static void Say(Func<string> line) {
+    private static void Say(EngineDiagnostics.Destination output, Func<string> line) =>
+        Say(output: output, line: new ReportLine(Text: null, Format: line));
+
+    private static void Say(EngineDiagnostics.Destination output, ReportLine line) {
         if (GatesHeld > 0) { (HeldLines ??= []).Add(item: line); return; }
-        Console.Error.WriteLine(value: line());
+        output.WriteLine(value: line.Read());
     }
 
     /// <summary>Records that the bake's pool took work with more still queued, so every worker was busy.</summary>
@@ -504,14 +517,15 @@ internal static class SdfMeshBakeReport {
     /// <param name="stencil">The ops of the program whose gradient samples take the stencil's taps instead of one
     /// forward-mode walk, by name, or <c>none</c>.</param>
     public static void Start(string residency, string residencyId, int groups, int dynamic, int instances, string cause, int baking, int loading, int shared, int joined, IReadOnlyList<Begun>? named, SdfMeshStore? disk, SdfMeshBakeIdentity identity, string stencil) {
-        var names = string.Join(separator: ',', values: (named ?? []).Select(selector: static group => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{group.Selector}/{(group.Dynamic ? $"slot{group.Place}" : $"union{group.Place}")}/{(group.Loading ? "load" : "bake")}")));
-
-        Say(line: $"[sdf.mesh-bake] start residency={residency} residency-id={residencyId} groups={groups} baking={baking} loading={loading} shared={shared} joined={joined} dynamic={dynamic} instances={instances} cause={cause} begun=[{names}{(((baking + loading) > NamedMost) ? ",…" : "")}] stencil-ops=[{stencil}]");
+        if (Output is { } output) {
+            var names = string.Join(separator: ',', values: (named ?? []).Select(selector: static group => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{group.Selector}/{(group.Dynamic ? $"slot{group.Place}" : $"union{group.Place}")}/{(group.Loading ? "load" : "bake")}")));
+            Say(output: output, line: $"[sdf.mesh-bake] start residency={residency} residency-id={residencyId} groups={groups} baking={baking} loading={loading} shared={shared} joined={joined} dynamic={dynamic} instances={instances} cause={cause} begun=[{names}{(((baking + loading) > NamedMost) ? ",…" : "")}] stencil-ops=[{stencil}]");
+        }
         // The store's account reads its directory, so it runs off the frame's thread.
-        if (disk is not null) {
+        if ((disk is not null) && ((baking == 0) || Output.HasValue)) {
             _ = Task.Run(action: () => {
                 if (baking > 0) {
-                    Console.Error.WriteLine(value: $"[sdf.mesh-bake] miss residency={residency} baking={baking}: {disk.ExplainMisses(identity: identity)}");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] miss residency={residency} baking={baking}: {disk.ExplainMisses(identity: identity)}");
                 } else {
                     disk.Record(identity: identity);
                 }
@@ -526,6 +540,8 @@ internal static class SdfMeshBakeReport {
     /// <param name="seconds">The bake's wall time.</param>
     /// <param name="dispatches">What the dispatches that answered the bake report, or <see langword="null"/>.</param>
     public static void Done(string residency, string residencyId, IReadOnlyList<Finished> groups, Accounts accounts, double seconds, Func<string>? dispatches) {
+        if (Output is not { } output) { return; }
+
         var meshes = groups.Count(predicate: static group => (group.Mesh is not null));
         var triangles = groups.Sum(selector: static group => ((long)(group.Mesh?.TriangleCount ?? 0)));
         var vertices = groups.Sum(selector: static group => ((long)(group.Mesh?.VertexCount ?? 0)));
@@ -540,7 +556,7 @@ internal static class SdfMeshBakeReport {
         // The groups that finished with no mesh, each with why: a group the bake drops renders nothing.
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
 
-        Say(line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + Provenance(seconds: seconds)));
+        Say(output: output, line: (($"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + Provenance(seconds: seconds)));
     }
     // The done line's provenance, last on the line: the build, machine and the foreign load over the bake's own seconds. A
     // bake has nothing that settles, so a load over the limit (or unknown) is what marks its seconds partial.
@@ -556,7 +572,7 @@ internal static class SdfMeshBakeReport {
     /// <param name="ticks">The Stopwatch ticks the stage took.</param>
     /// <param name="detail">What the stage measured.</param>
     public static void Slow(string residency, int selector, bool dynamic, int instances, Stage stage, long ticks, in Detail detail) {
-        if (ticks <= (SlowStageSeconds * Stopwatch.Frequency)) { return; }
+        if ((ticks <= (SlowStageSeconds * Stopwatch.Frequency)) || (Output is not { } output)) { return; }
 
         var text = stage switch {
             Stage.Prepare or Stage.Crossings => $"dims={detail.Dims} factor={detail.Factor} measured={detail.Measured} points={detail.Count}",
@@ -565,7 +581,7 @@ internal static class SdfMeshBakeReport {
             _ => string.Empty,
         };
 
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] slow residency={residency} group={selector} {(dynamic ? "dynamic" : $"instances={instances}")} stage={stage.ToString().ToLowerInvariant()} seconds={(ticks / ((double)Stopwatch.Frequency)):0.00} {text}"));
+        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] slow residency={residency} group={selector} {(dynamic ? "dynamic" : $"instances={instances}")} stage={stage.ToString().ToLowerInvariant()} seconds={(ticks / ((double)Stopwatch.Frequency)):0.00} {text}"));
     }
     // The bake's own room, which its admissions are refused on: the machine's limit on play and authoring together and
     // what authoring has left of the machine's measured room past its margin (play's room in a player's build).
@@ -580,20 +596,26 @@ internal static class SdfMeshBakeReport {
     /// <param name="selector">The group's selector.</param>
     /// <param name="peak">The group's peak bytes.</param>
     /// <param name="admitted">The groups admitted this take.</param>
-    public static void Deferred(MemoryAccount account, string residency, int selector, long peak, int admitted) => Say(line: () => $"[sdf.mesh-bake] deferred residency={residency} group={selector} peak={peak} admitted={admitted} {AuthoringRoom(account: account)}");
+    public static void Deferred(MemoryAccount account, string residency, int selector, long peak, int admitted) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] deferred residency={residency} group={selector} peak={peak} admitted={admitted} {AuthoringRoom(account: account)}"); }
+    }
     /// <summary>Writes the line for a group admitted alone as the process's one forced job, whatever the account's host
     /// pool holds.</summary>
     /// <param name="account">The account the bake reserves in.</param>
     /// <param name="residency">The residency's name.</param>
     /// <param name="selector">The group's selector.</param>
     /// <param name="peak">The group's peak bytes.</param>
-    public static void AdmittedAlone(MemoryAccount account, string residency, int selector, long peak) => Say(line: () => $"[sdf.mesh-bake] admitted alone residency={residency} group={selector} peak={peak} {AuthoringRoom(account: account)}");
+    public static void AdmittedAlone(MemoryAccount account, string residency, int selector, long peak) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] admitted alone residency={residency} group={selector} peak={peak} {AuthoringRoom(account: account)}"); }
+    }
     /// <summary>Writes the line for a bake whose take found no room to promise the readback that answers a lattice; the
     /// lattice waits for a later take.</summary>
     /// <param name="account">The account the bake reserves in.</param>
     /// <param name="residency">The residency's name.</param>
     /// <param name="bytes">The readback the bake would have promised, in bytes.</param>
-    public static void ReadbackDeferred(MemoryAccount account, string residency, long bytes) => Say(line: () => $"[sdf.mesh-bake] readback deferred residency={residency} bytes={bytes} {AuthoringRoom(account: account)}");
+    public static void ReadbackDeferred(MemoryAccount account, string residency, long bytes) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] readback deferred residency={residency} bytes={bytes} {AuthoringRoom(account: account)}"); }
+    }
     /// <summary>Writes the line for a group whose refinement waits at the head of the refinement queue for room for its
     /// peak; no refinement queued behind it starts before it.</summary>
     /// <param name="account">The account the bake reserves in.</param>
@@ -602,7 +624,9 @@ internal static class SdfMeshBakeReport {
     /// <param name="peak">The refinement's peak bytes.</param>
     /// <param name="waiting">The refinements queued, every bake's.</param>
     /// <param name="refining">The refinements holding their peak, every bake's.</param>
-    public static void RefinementDeferred(MemoryAccount account, string residency, int selector, long peak, int waiting, int refining) => Say(line: () => $"[sdf.mesh-bake] refinement deferred residency={residency} group={selector} peak={peak} waiting={waiting} refining={refining} {AuthoringRoom(account: account)}");
+    public static void RefinementDeferred(MemoryAccount account, string residency, int selector, long peak, int waiting, int refining) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] refinement deferred residency={residency} group={selector} peak={peak} waiting={waiting} refining={refining} {AuthoringRoom(account: account)}"); }
+    }
     /// <summary>Writes the line for a group whose copy into the mesh library (its published mesh, or its renumbered take
     /// of its leader's) the host memory account refused; it waits where it stands until the group can reserve the copy's
     /// bytes.</summary>
@@ -611,7 +635,9 @@ internal static class SdfMeshBakeReport {
     /// <param name="selector">The group's selector.</param>
     /// <param name="owner">The memory owner the account refused.</param>
     /// <param name="bytes">The bytes the copy waits for.</param>
-    public static void CopyDeferred(MemoryAccount account, string residency, int selector, string owner, long bytes) => Say(line: () => $"[sdf.mesh-bake] copy deferred residency={residency} group={selector} owner={owner} bytes={bytes} room={account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Room}");
+    public static void CopyDeferred(MemoryAccount account, string residency, int selector, string owner, long bytes) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] copy deferred residency={residency} group={selector} owner={owner} bytes={bytes} room={account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Room}"); }
+    }
     /// <summary>Writes the line for a group whose stage the host memory account refused, which starts its final lattice
     /// again under an admission of at least <paramref name="floor"/> bytes.</summary>
     /// <param name="residency">The residency's name.</param>
@@ -620,13 +646,19 @@ internal static class SdfMeshBakeReport {
     /// <param name="bytes">The bytes refused.</param>
     /// <param name="floor">The peak the group's next admission reserves at least.</param>
     /// <param name="refusal">The refusal, whose stack names the allocation no admission covered.</param>
-    public static void Readmitted(string residency, int selector, string owner, long bytes, long floor, Exception refusal) => Say(line: () => $"[sdf.mesh-bake] readmitted residency={residency} group={selector} owner={owner} refused={bytes} floor={floor}\n{refusal.StackTrace}");
+    public static void Readmitted(string residency, int selector, string owner, long bytes, long floor, Exception refusal) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] readmitted residency={residency} group={selector} owner={owner} refused={bytes} floor={floor}\n{refusal.StackTrace}"); }
+    }
     /// <summary>Writes the line for a group whose bake refused.</summary>
     /// <param name="selector">The group's selector.</param>
     /// <param name="refusal">Why.</param>
-    public static void Refused(int selector, string refusal) => Say(line: $"[sdf.mesh-bake] group {selector} refused: {refusal}");
+    public static void Refused(int selector, string refusal) {
+        if (Output is { } output) { Say(output: output, line: $"[sdf.mesh-bake] group {selector} refused: {refusal}"); }
+    }
     /// <summary>Names a rest skin that fell back to rigid owner contours.</summary>
-    public static void SkinSplit(int selector, SdfMeshGeometry geometry, string? reason) => Say(line: $"[sdf.mesh-bake] group {selector} geometry={geometry.Hash:x32} bakes as a crease: {reason}");
+    public static void SkinSplit(int selector, SdfMeshGeometry geometry, string? reason) {
+        if (Output is { } output) { Say(output: output, line: $"[sdf.mesh-bake] group {selector} geometry={geometry.Hash:x32} bakes as a crease: {reason}"); }
+    }
     /// <summary>Writes the line for a tier a bake that starts from stored tiers asked and the store lacked
     /// (<see cref="SdfMeshCache.RungsMissed"/>), naming the group so the cache's producer can be asked why.</summary>
     /// <param name="residency">The residency's name.</param>
@@ -639,7 +671,9 @@ internal static class SdfMeshBakeReport {
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
     public static void RungMissed(string residency, SdfMeshBakeGroup group, int drawn, string why) {
         ArgumentNullException.ThrowIfNull(argument: group);
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} {group.Keys} reads={group.Reads} {why} asked={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier}"));
+        if (Output is { } output) {
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} {group.Keys} reads={group.Reads} {why} asked={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier}"));
+        }
     }
     /// <summary>Writes the line for a group that began baking because neither the library nor its store held its
     /// geometry (<see cref="SdfMeshCache.GroupsBaked"/>), naming why the bake asked for that tier, so a boot over a warm
@@ -655,19 +689,26 @@ internal static class SdfMeshBakeReport {
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
     public static void BakeBegun(string residency, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
         ArgumentNullException.ThrowIfNull(argument: group);
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
+        if (Output is { } output) {
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
+        }
     }
     /// <summary>Writes the line for the tiers missed of a sampled field's reader geometry that its field then moved past
     /// (<see cref="SdfMeshCache.RungsMissedLive"/>): its earlier <c>rung-missed</c> lines name live geometry.</summary>
     /// <param name="residency">The residency's name.</param>
     /// <param name="geometry">The reader's geometry, as its <c>rung-missed</c> lines name it.</param>
     /// <param name="misses">The tiers missed of it.</param>
-    public static void RungsMissedLive(string residency, SdfMeshGeometry geometry, int misses) =>
-        Say(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed-live residency={residency} geometry={geometry.Hash:x32} misses={misses}"));
+    public static void RungsMissedLive(string residency, SdfMeshGeometry geometry, int misses) {
+        if (Output is { } output) {
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-missed-live residency={residency} geometry={geometry.Hash:x32} misses={misses}"));
+        }
+    }
     /// <summary>Writes the line for a group whose store entry the store refused.</summary>
     /// <param name="selector">The group's selector.</param>
     /// <param name="refusal">Why.</param>
-    public static void StoreRefused(int selector, string refusal) => Say(line: $"[sdf.mesh-bake] group {selector} store refused: {refusal}");
+    public static void StoreRefused(int selector, string refusal) {
+        if (Output is { } output) { Say(output: output, line: $"[sdf.mesh-bake] group {selector} store refused: {refusal}"); }
+    }
     /// <summary>Writes the lines for a group whose stage threw: the group's geometry, the box and lattice it had reached,
     /// and the exception with its stack, so the failure can be found again and baked alone.</summary>
     /// <param name="residency">The residency's name.</param>
@@ -678,11 +719,17 @@ internal static class SdfMeshBakeReport {
     /// <param name="refinements">The narrowing passes the group had taken.</param>
     /// <param name="lattice">The group's final lattice and its refinement factor, once it has one.</param>
     /// <param name="exception">What was thrown.</param>
-    public static void Failed(string residency, int selector, SdfMeshGeometry geometry, Vector3 low, Vector3 high, int refinements, (SdfMeshBakeRequest Request, int Factor)? lattice, Exception exception) => Say(line: string.Create(
-        provider: CultureInfo.InvariantCulture,
-        handler: $"[sdf.mesh-bake] residency={residency} group={selector} geometry={geometry.Hash:x32} failed: {exception.GetType().Name}: {exception.Message} box=({low.X:R}, {low.Y:R}, {low.Z:R})..({high.X:R}, {high.Y:R}, {high.Z:R}) refinements={refinements} {((lattice is { } final) ? $"dims={final.Request.Dims} cell=({final.Request.Cell.X:R}, {final.Request.Cell.Y:R}, {final.Request.Cell.Z:R}) factor={final.Factor}" : "no final lattice")}\n{exception}"
-    ));
+    public static void Failed(string residency, int selector, SdfMeshGeometry geometry, Vector3 low, Vector3 high, int refinements, (SdfMeshBakeRequest Request, int Factor)? lattice, Exception exception) {
+        if (Output is not { } output) { return; }
+
+        Say(output: output, line: string.Create(
+            provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.mesh-bake] residency={residency} group={selector} geometry={geometry.Hash:x32} failed: {exception.GetType().Name}: {exception.Message} box=({low.X:R}, {low.Y:R}, {low.Z:R})..({high.X:R}, {high.Y:R}, {high.Z:R}) refinements={refinements} {((lattice is { } final) ? $"dims={final.Request.Dims} cell=({final.Request.Cell.X:R}, {final.Request.Cell.Y:R}, {final.Request.Cell.Z:R}) factor={final.Factor}" : "no final lattice")}\n{exception}"
+        ));
+    }
     /// <summary>Writes the line for a pool work item that threw past its own settling.</summary>
     /// <param name="exception">What was thrown.</param>
-    public static void WorkFailed(Exception exception) => Say(line: $"[sdf.mesh-bake] work failed: {exception}");
+    public static void WorkFailed(Exception exception) {
+        if (Output is { } output) { Say(output: output, line: $"[sdf.mesh-bake] work failed: {exception}"); }
+    }
 }

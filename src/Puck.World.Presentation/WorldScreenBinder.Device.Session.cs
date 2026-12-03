@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Presentation;
 using Puck.SdfVm;
@@ -167,7 +168,7 @@ public sealed partial class WorldScreenBinder {
         if (refusal is not null) {
             if (!string.Equals(a: refusal, b: m_narratedAudienceRefusal, comparisonType: StringComparison.Ordinal)) {
                 m_narratedAudienceRefusal = refusal;
-                Console.Error.WriteLine(value: $"[world.screen: session {feed.ScreenIndex} draws its own scene: the World's residency cannot draw its disclosed placements for it alone ({refusal})]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {feed.ScreenIndex} draws its own scene: the World's residency cannot draw its disclosed placements for it alone ({refusal})]");
             }
             return 0;
         }
@@ -188,7 +189,7 @@ public sealed partial class WorldScreenBinder {
 
             m_narratedOverlays[mirror] = (delivered, count, carried);
             if ((narrated.Delivered is null) || (narrated.Count != count) || (narrated.Carried != carried)) {
-                Console.Error.WriteLine(value: $"[world.screen: session {feed.ScreenIndex} draws the World's residency for audience {audience}, with the {count} placements its disclosure varies as its session is dealt them ({(carried ? "drawn" : "none drawn yet")})]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.screen: session {feed.ScreenIndex} draws the World's residency for audience {audience}, with the {count} placements its disclosure varies as its session is dealt them ({(carried ? "drawn" : "none drawn yet")})]");
             }
         }
         if (m_overlaidMirrors.Add(item: mirror)) { m_overlays.Add(item: new WorldAudienceOverlay(Audience: audience, Definition: delivered)); }

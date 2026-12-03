@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.Shaders;
 using Puck.SignedDistance;
@@ -57,7 +58,7 @@ public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMes
 
                 foreach (var kernel in SdfShadeKernels.Specialized) {
                     if (kernels.SourceRefusalOf(kernel: kernel) is { } refusal) {
-                        Console.Error.WriteLine(value: $"[world.shaders: {SdfKernelSet.StemOf(kernel: kernel)} source refused, its specializations stay interpreted: {refusal}]");
+                        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.shaders: {SdfKernelSet.StemOf(kernel: kernel)} source refused, its specializations stay interpreted: {refusal}]");
                     }
                 }
 

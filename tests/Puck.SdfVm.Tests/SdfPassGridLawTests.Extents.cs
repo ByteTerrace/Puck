@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void VariableRenderGridKeepsOutputAndCeilingStorageWhilePickingUsesTheActiveStride() {
         // The view's three shadow cascades hold about 250 MB, so a rebuild's replacement peak needs a device that reports

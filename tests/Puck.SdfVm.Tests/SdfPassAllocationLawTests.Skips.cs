@@ -11,7 +11,7 @@ namespace Puck.SdfVm.Tests;
 
 // A view's frame runs the mesh part only when it draws: a frame with a mesh draw. A part that skips records nothing, so its
 // pass line binds no pipeline. The shadows are the residency's (SdfWorldShadows), drawn by its upload.
-public sealed partial class SdfWorldPassesLawTests {
+public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
     // Whether the mesh part bound its pipeline in a view's latest completed frame.
     private static bool MeshRan(SdfFrame frame) {
         var gpu = new FakeGpuDevice(trackObjects: true) { DistinctBuffers = true };
@@ -168,9 +168,4 @@ public sealed partial class SdfWorldPassesLawTests {
         Assert.True(condition: MeshRan(frame: DrawnFrame()));
     }
 
-    // The fixture's frame with one triangle drawn.
-    private static SdfFrame DrawnFrame() => Frame() with {
-        MeshDraws = [new SdfMeshDraw(identity: "triangle", material: 0, objectToWorld: System.Numerics.Matrix4x4.Identity,
-            mesh: new SdfMesh(indices: new uint[] { 0, 1, 2 }, positions: new System.Numerics.Vector3[] { System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY }))],
-    };
 }

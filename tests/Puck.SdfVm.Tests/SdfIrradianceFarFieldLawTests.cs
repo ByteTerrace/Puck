@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 
 /// <summary>The far field's laws, over a four-storey hall seen from one end at the High tier: what the coarse levels'
 /// probes may answer at receivers past the finest window's reach.</summary>
-public sealed partial class SdfMeshIrradianceLawTests {
+public sealed class SdfIrradianceFarFieldLawTests : SdfMeshIrradianceTestBase {
     // The hall: storeys 4.5 m apart over 0.3 m slabs, 12 m wide and 70 m long, a 2 m doorway in each side wall of every
     // storey, over a sunlit ground; the camera stands at its west end.
     private const float StoreyHeight = 4.5f;
