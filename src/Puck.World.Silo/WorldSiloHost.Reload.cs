@@ -130,10 +130,10 @@ public sealed partial class WorldSiloHost {
                 } catch (Exception error) { applied.TrySetException(exception: error); }
             });
             await applied.Task.WaitAsync(cancellationToken: cancellationToken);
-            if (!await CheckpointNowCoreAsync(
+            if (await CheckpointNowCoreAsync(
                 ct: cancellationToken,
                 identity: identity
-            )) { throw new IOException(message: "Reload applied but its checkpoint failed; release remains uncommitted."); }
+            ) is { Ok: false } checkpoint) { throw new IOException(message: $"Reload applied but its checkpoint failed ({checkpoint.Detail}); release remains uncommitted."); }
             var written = await m_blobStore.WriteAsync(
                 m_storageTarget,
                 address,

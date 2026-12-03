@@ -816,8 +816,10 @@ device refuse any other path by name, and a machine with no folders keeps its
 authored content. An admitted path is mounted in its folder's own spelling, so
 `machine.content` marks it mounted however the operation spelled it. A
 machine whose authored content file is absent boots with no cartridge (named
-once on stderr, `screen.state … no cartridge`), never refusing the world; an
-operation naming absent content is refused. Other machine preparation failures
+once on stderr, `screen.state … no cartridge`), never refusing the world, and a
+checkpoint records it as an `Empty` row with no runtime image
+(`WorldMachineCheckpointKind.Empty`); an operation naming absent content is
+refused. Other machine preparation failures
 stay on the named instance as `Refused` (`WorldMachineHost.TryPrepareInstances`),
 with one narration at commit and the reason in its screen's text decal,
 `screen.state`, `machine.state` and `world.status`; the other machines still boot.
