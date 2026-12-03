@@ -109,8 +109,8 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
 
         residency.Retain();
         try {
-            await residency.WaitReadyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            return new Built(residency: residency, tables: residency.Tables!, view: registration.View);
+            var tables = await residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            return new Built(residency: residency, tables: tables, view: registration.View);
         } catch { residency.Release(); throw; }
     }
     /// <inheritdoc/>
