@@ -58,20 +58,16 @@ public sealed partial class WorldPopulation {
             return position;
         }
 
-        var sampleCount = (disc.SampleCount ?? count);
-        var fraction = (FixedQ4816.FromInteger(value: ((2L * ordinal) + 1L)) / FixedQ4816.FromInteger(value: (2L * sampleCount)));
-        var angle = WorldSequenceSampling.FixedAngle(
-            sequence: distribution.Fill,
-            index: ordinal
+        var (x, z) = LowDiscrepancy.Sunflower(
+            angle: WorldSequenceSampling.FixedAngle(sequence: distribution.Fill, index: ordinal),
+            index: ordinal,
+            scale: (radius / FixedQ4816.Sqrt(value: FixedQ4816.FromInteger(value: (disc.SampleCount ?? count))))
         );
-        var r = (radius * FixedQ4816.Sqrt(value: fraction));
-
-        var (sin, cos) = FixedQ4816.SinCos(angle: angle);
 
         return new FixedVector3(
-            X: (position.X + (r * cos)),
+            X: (position.X + x),
             Y: position.Y,
-            Z: (position.Z + (r * sin))
+            Z: (position.Z + z)
         );
     }
     private FixedQ4816 PreferredAltitudeFor(in FixedWorldKit kit, CompiledBodyProducer producer, FixedQ4816 altitudeUnit) {
@@ -577,48 +573,9 @@ public sealed partial class WorldPopulation {
                 altitudeUnit: altitudeUnit
             )
         );
-        // A remote human is a player, not a census stand-in: it arrives where the world's seats arrive, cycling its
-        // seat spawns by peer offset, as it already drives the world's seat kit. The census distribution places only
-        // the bodies the world itself simulates.
-        if (entry.IsRemoteHuman && (m_seatSpawns.Length > 0)) {
-            var seatSpawn = m_seatSpawns[(offset % m_seatSpawns.Length)];
-
-            entry.SpawnPosition = seatSpawn.Position;
-            entry.SpawnYaw = seatSpawn.YawRadians;
-        } else if (m_distribution.Points is { Length: > 0 } points) {
-            var basePoint = points[(offset % points.Length)];
-
-            entry.ProducerState.PreferredAltitude = basePoint.Position.Y;
-            entry.SpawnPosition = SpawnAtPoint(
-                basePoint: basePoint.Position,
-                halfExtent: m_distribution.Radius,
-                fill: m_distribution.Fill,
-                ordinal: offset
-            );
-            entry.SpawnYaw = basePoint.YawRadians;
-        } else {
-            var sampleCount = ((m_distribution.SampleCount > 0)
-                ? m_distribution.SampleCount
-                : Math.Max(
-                    val1: m_remoteCap,
-                    val2: 1
-                )
-            );
-            var fraction = (FixedQ4816.FromInteger(value: ((2L * offset) + 1L)) / FixedQ4816.FromInteger(value: (2L * sampleCount)));
-            var spawnRadius = (m_distribution.Radius * FixedQ4816.Sqrt(value: fraction));
-            var spawnAngle = WorldSequenceSampling.FixedAngle(
-                sequence: m_distribution.Fill,
-                index: offset
-            );
-
-            var (sin, cos) = FixedQ4816.SinCos(angle: spawnAngle);
-
-            entry.SpawnPosition = new FixedVector3(
-                X: (spawnRadius * cos),
-                Y: entry.ProducerState.PreferredAltitude,
-                Z: (spawnRadius * sin)
-            );
-            entry.SpawnYaw = spawnAngle;
+        // A remote human's spawn is the arrival PlaceArrival chose against the bodies standing when it was admitted.
+        if (!entry.IsRemoteHuman) {
+            SeedCensusSpawn(entry: entry, offset: offset);
         }
         entry.BodyColor = WorldColor.HsvToRgb(
             h: hue,
@@ -635,6 +592,47 @@ public sealed partial class WorldPopulation {
                 weaveUnit: weaveUnit
             );
         }
+    }
+    // The census distribution's spawn for the body at peer offset `offset`: a point region's square scatter, or the
+    // disc's sunflower of the distribution's sample count.
+    private void SeedCensusSpawn(Entry entry, int offset) {
+        if (m_distribution.Points is { Length: > 0 } points) {
+            var basePoint = points[(offset % points.Length)];
+
+            entry.ProducerState.PreferredAltitude = basePoint.Position.Y;
+            entry.SpawnPosition = SpawnAtPoint(
+                basePoint: basePoint.Position,
+                halfExtent: m_distribution.Radius,
+                fill: m_distribution.Fill,
+                ordinal: offset
+            );
+            entry.SpawnYaw = basePoint.YawRadians;
+            return;
+        }
+
+        var sampleCount = ((m_distribution.SampleCount > 0)
+            ? m_distribution.SampleCount
+            : Math.Max(
+                val1: m_remoteCap,
+                val2: 1
+            )
+        );
+        var spawnAngle = WorldSequenceSampling.FixedAngle(
+            sequence: m_distribution.Fill,
+            index: offset
+        );
+        var (x, z) = LowDiscrepancy.Sunflower(
+            angle: spawnAngle,
+            index: offset,
+            scale: (m_distribution.Radius / FixedQ4816.Sqrt(value: FixedQ4816.FromInteger(value: sampleCount)))
+        );
+
+        entry.SpawnPosition = new FixedVector3(
+            X: x,
+            Y: entry.ProducerState.PreferredAltitude,
+            Z: z
+        );
+        entry.SpawnYaw = spawnAngle;
     }
     // A peer slot's producer variation, sampled from its index alone through the independent peer sequences.
     private (FixedQ4816 Phase, FixedQ4816 WeaveUnit, FixedQ4816 ActivityUnit, FixedQ4816 AltitudeUnit) PeerVariation(int index) {

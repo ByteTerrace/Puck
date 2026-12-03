@@ -1120,6 +1120,11 @@ public static partial class WorldDefinitionValidator {
             localSeats: localSeats,
             errors: errors
         );
+        ValidateArrivals(
+            arrivals: definition.Population.Arrivals,
+            spawnPointIds: spawnPointIds,
+            errors: errors
+        );
         // Validated in the AUTHORED seconds, not definition.CompiledInputHold: every compiled *Ticks field
         // collapses to 0 at simulation.rateHz 0 (a legal, non-stepping world), so a ticks-domain check would refuse
         // an ordinary input-hold section on such a world. The rate is threaded through so ValidateInputHold can also

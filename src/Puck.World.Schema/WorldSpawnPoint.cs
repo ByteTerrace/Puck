@@ -1,6 +1,7 @@
 using Puck.Abstractions.Documents;
 using Puck.Assets.Documents;
 using Puck.Maths;
+using System.Text.Json.Serialization;
 
 namespace Puck.World;
 
@@ -123,6 +124,19 @@ public sealed record WorldRowAssignment(
 /// <param name="Position">The world-space position.</param>
 /// <param name="YawDegrees">Yaw in degrees.</param>
 public readonly record struct WorldSeatSpawnPose(DocumentVector3 Position, float YawDegrees = 0f);
+/// <summary>Where remote players arrive. Each arrival takes an anchor by its peer index, then the first point of the
+/// golden sunflower about that anchor that no standing body is within <see cref="Spacing"/> of, so any number of
+/// arrivals spreads out from the anchor rather than stacking on it.</summary>
+/// <param name="Spawns">The spawn points arrivals anchor at, cycled by peer index, each arrival facing its anchor's yaw;
+/// absent anchors at the seats' spawns (<c>bodies.seatSpawns</c>, or <c>bodies.seatPose</c>).</param>
+/// <param name="Spacing">The least distance, in metres, between an arrival's foot and any standing body's, strictly
+/// positive; absent keeps the seat kit's own width, the widest its collider stands about its foot.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldArrivals(
+    [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Spawns = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Spacing = null
+);
 
 /// <summary>The deterministic pose compiled from one authored spawn point.</summary>
 /// <param name="Position">The fixed-point world position.</param>

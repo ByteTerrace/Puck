@@ -2,6 +2,7 @@ using Puck.Commands;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Puck.Maths;
+using Puck.Physics;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -92,6 +93,66 @@ public sealed partial class WorldPopulation {
         entry.Generation = generation;
     }
 
+    // Where remote human `index` arrives: the anchor its peer offset picks (bodies.arrivals.spawns, else the seats'
+    // spawns, else the world's origin), then the first golden-sunflower point about it with no standing body's foot
+    // within the spacing, horizontally and within the spacing above or below. The points stand at least the spacing
+    // apart, so one body blocks at most seven of them and the search ends within seven points per standing body. It
+    // reads only authority state, so a replay's admission at the same tick lands where the live one did.
+    private void PlaceArrival(int index) {
+        var entry = m_entries[index];
+        var anchors = ((m_arrivalSpawns.Length > 0) ? m_arrivalSpawns : m_seatSpawns);
+        var anchor = ((anchors.Length > 0)
+            ? anchors[((index - LocalSeatCount) % anchors.Length)]
+            : new FixedSpawnPoint(Position: FixedVector3.Zero, YawRadians: FixedQ4816.Zero));
+        var spacing = (m_arrivalSpacing ?? (FixedQ4816.FromInteger(value: 2L) * FixedColliderBounds.Girth(volumes: ((m_kits[m_seatKit].Collider is { } collider) ? collider.Volumes : default)).Radius));
+
+        entry.SpawnYaw = anchor.YawRadians;
+        entry.SpawnPosition = anchor.Position;
+        if (spacing <= FixedQ4816.Zero) {
+            return;
+        }
+        if (m_arrivalGrid is null) {
+            m_arrivalGrid = new FixedSweepGrid(capacity: Capacity);
+            m_arrivalStanding = new FixedSweepSphere[Capacity];
+            m_arrivalHits = new int[Capacity];
+        }
+
+        var standing = 0;
+
+        for (var other = 0; (other < Capacity); other++) {
+            if ((other != index) && m_entries[other].Active && (m_entries[other].Body is { } body)) {
+                m_arrivalStanding[standing++] = new FixedSweepSphere(Index: other, Center: body.FixedPosition, Radius: FixedQ4816.Zero);
+            }
+        }
+        m_arrivalGrid.Rebuild(minimumCellWidth: spacing, spheres: m_arrivalStanding.AsSpan(start: 0, length: standing));
+
+        var scale = ((spacing * FixedQ4816.FromInteger(value: 2L)) / FixedQ4816.FromInteger(value: 3L));
+        var squared = (spacing * spacing);
+
+        for (var point = 0; (point <= (7 * standing)); point++) {
+            var (x, z) = LowDiscrepancy.GoldenSunflower(index: point, scale: scale);
+            var candidate = new FixedVector3(X: (anchor.Position.X + x), Y: anchor.Position.Y, Z: (anchor.Position.Z + z));
+            var hits = m_arrivalGrid.Query(box: FixedAabb.Around(center: candidate, radius: spacing), destination: m_arrivalHits);
+            var clear = true;
+
+            for (var hit = 0; (hit < hits); hit++) {
+                var foot = m_arrivalGrid.Sphere(ordinal: m_arrivalHits[hit]).Center;
+                var dx = (foot.X - candidate.X);
+                var dz = (foot.Z - candidate.Z);
+
+                if (((dx * dx) + (dz * dz)) < squared) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) {
+                entry.SpawnPosition = candidate;
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(message: $"no arrival point clear of {standing} standing bodies within {(7 * standing) + 1} sunflower points, which their spacing makes impossible");
+    }
     // Activate a simulated entry: re-seed its canonical pose/color/producer state from its index, then mint its own body from
     // its kit row (tuning + primary-action binding) spawned at that pose with the stored peer-source default. The
     // Warp/Face is a server-authoritative spawn (a one-time write into the sim); from here the pose flows only out.
@@ -102,6 +163,10 @@ public sealed partial class WorldPopulation {
         SeedSimulated(index: index);
         if (remoteHuman) {
             SeedSeatSteeringProducer(slot: index);
+        }
+
+        if (remoteHuman) {
+            PlaceArrival(index: index);
         }
 
         var entry = m_entries[index];

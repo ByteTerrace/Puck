@@ -133,7 +133,8 @@ public static class WorldWalkReach {
         }
 
         var volumes = collider.Volumes.ToArray();
-        var (radius, height) = Girth(volumes: volumes);
+        var (fixedRadius, fixedTop) = FixedColliderBounds.Girth(volumes: volumes);
+        var (radius, height) = ((float)fixedRadius, (float)fixedTop);
         var step = Math.Max(val1: 0f, val2: kit.Motion.StepHeight);
         var (seats, seatPoints, seatYaws) = Seats(definition: definition);
         var starts = new List<Vector3>(collection: seatPoints);
@@ -266,19 +267,6 @@ public static class WorldWalkReach {
 
     private static Report Skip(string reason) => new(Bands: [], CellSize: 0f, Cells: 0L, Findings: [], Reached: 0, Seats: [], Skipped: reason, Targets: 0, WalkableCells: 0L);
 
-    // The seat kit's girth: the radius of the vertical cylinder round its volumes and the height of their top above its
-    // foot.
-    private static (float Radius, float Height) Girth(ReadOnlySpan<FixedBodyColliderVolume> volumes) {
-        var bounds = FixedAabb.Empty;
-
-        foreach (ref readonly var volume in volumes) {
-            bounds = bounds.Enclose(other: FixedColliderBounds.WorldBounds(orientation: FixedQuaternion.Identity, position: FixedVector3.Zero, volume: in volume));
-        }
-
-        var radius = FixedQ4816.Max(x: FixedQ4816.Max(x: -bounds.Minimum.X, y: bounds.Maximum.X), y: FixedQ4816.Max(x: -bounds.Minimum.Z, y: bounds.Maximum.Z));
-
-        return ((float)radius, (float)bounds.Maximum.Y);
-    }
     private static (List<string> Ids, List<Vector3> Points, List<float?> Yaws) Seats(WorldDefinition definition) {
         var ids = new List<string>();
         var points = new List<Vector3>();
