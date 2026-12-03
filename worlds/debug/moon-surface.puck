@@ -10,7 +10,7 @@
 
 import "../standard/terrain"
 import "../standard/styles"
-import "moon-frame"
+import "../gallery/moon-frame"
 
 let moonDegree = pi / 180
 

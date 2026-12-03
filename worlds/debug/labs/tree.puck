@@ -1,4 +1,4 @@
-// The tree's lab: the gallery tree (../gallery/tree.puck) and its walkway alone, with just enough of the building for every
+// The tree's lab: the gallery tree (../../gallery/building/tree.puck) and its walkway alone, with just enough of the building for every
 // branch to land: the hall's floor about the trunk, a stretch of balcony at each landing, the magic barrier behind each
 // level-1 landing and the doorway at each level-2 and level-3 landing, under the debug world's day. It bakes and settles
 // in a fraction of the debug world's time, so the tree is built, walked and judged here (AGENTS.md, the labs ruling);
@@ -7,21 +7,21 @@
 // Its document id is `lab-tree`.
 
 schema: "puck.world.definition.v1"
-basis: "../set"
+basis: "../../gallery/set"
 documentId: "lab-tree"
 
 // The Moth walks the tree, noclip ahead of her so its kit selector reads before her suits'.
 import "../../standard/noclip"
-import "../player"
-import "../day-alone"
+import "../../gallery/player"
+import "../../gallery/day-alone"
 import "lab-standard"
-import "../size"
-import "../gallery/layout"
-import "../gallery/shell"
-import "../gallery/look"
-import "../gallery/tree"
-import "../gallery/wonder"
-import "../gallery/building"
+import "../../standard/size"
+import "../../gallery/building/layout"
+import "../../gallery/building/shell"
+import "../../gallery/building/look"
+import "../../gallery/building/tree"
+import "../../gallery/building/wonder"
+import "../../gallery/building/building"
 import "../tree-walk"
 import "../../standard/place"
 import "../../standard/size-hold"

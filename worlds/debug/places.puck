@@ -19,9 +19,9 @@
 // places list smallest first: a display's guide region (guide.puck) inside the nave, inside the gallery's level 0,
 // inside the hall, inside the valley.
 
-import "shapes"
-import "gallery/layout"
-import "gallery/regions"
+import "../gallery/shapes"
+import "../gallery/building/layout"
+import "../gallery/building/regions"
 import "../standard/place"
 import "labs/lab-kit"
 import "../standard/game-station"

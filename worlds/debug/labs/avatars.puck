@@ -15,7 +15,7 @@
 // `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
 
 schema: "puck.world.definition.v1"
-basis: "../set"
+basis: "../../gallery/set"
 documentId: "lab-avatars"
 
 import "../still-noon"
@@ -23,6 +23,7 @@ import "lab-standard"
 import "../../standard/walker"
 import "../../standard/portal"
 import "lab-kit"
+import "../../standard/inter"
 
 metadata {
   title: "Avatar lab"
@@ -30,7 +31,7 @@ metadata {
 }
 
 labFloor(halfX: 12, halfZ: 12)
-labText()
+interText()
 
 // Where a seat boots: facing the door to the visit, with a sign ahead on its left saying what the home is.
 labSign(

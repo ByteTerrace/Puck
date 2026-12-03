@@ -3,7 +3,7 @@ schema: "puck.world.definition.v1"
 basis: "debug"
 documentId: "machine-debugger-tests"
 
-import "gallery/layout"
+import "../gallery/building/layout"
 
 // Schedules act as seat1. Positioning another body requires the same explicit Drive grant as live play.
 grants: map(range(14, 17), i => { grantee: "seat1", budget: 64, capability: Drive, subject: $"body:{i}" })

@@ -1,12 +1,14 @@
 // What a world that boots the gallery alone stands beside the building: the grounds it stands on, the seat's spawn on
-// the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population the building's
-// modules ask for, the building's places (regions.puck), and the font its labels and signs emboss in. A module library: gallery-root.puck, gallery-shell.puck
-// and the scaled roots (gallery-half.puck, gallery-double.puck) each expand `galleryRoot(frame, floors)` with their own
-// frame and floors over the debug world set (../set.puck), beside the documents the building reads (gallery.md, "The
-// modules").
+// the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population
+// the building's modules ask for, the building's places (regions.puck), and the font its labels and signs emboss in. A
+// module library: the gallery roots (../../debug/gallery-root.puck, gallery-shell.puck and the scaled roots
+// gallery-half.puck and gallery-double.puck) each expand `galleryRoot(frame, floors, home)` with their own frame and
+// floors over the gallery set (../set.puck), beside the documents the building reads (../README.md, "The modules").
+// `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
 
 import "../../standard/frame"
 import "../../standard/bounds"
+import "../../standard/inter"
 import "../shapes"
 import "../game-stations"
 import "layout"
@@ -35,7 +37,7 @@ let galleryForecourtSpawn = [(galleryWestOut - 9), galleryFloor[0], naveMid]
 function galleryRootBodies(floors) = (galleryPopulation +
   (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
-template galleryRoot(frame, floors) {
+template galleryRoot(frame, floors, home) {
   // Sample the body around the viewport centre under this world's chase framing.
   views {
     patrolSamples [
@@ -56,7 +58,7 @@ template galleryRoot(frame, floors) {
       mode: FederatedAuthority
     }
   ]
-  galleryBuilding(frame: frame, floors: floors, home: "gallery/")
+  galleryBuilding(frame: frame, floors: floors, home: home)
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.
   galleryRegions(places: galleryBuildingPlaces)
@@ -117,8 +119,8 @@ template galleryRoot(frame, floors) {
     }
   }
 
-  // The debug world's placement policy, whose scale envelope holds a body at any size ../size.puck admits and a row of
-  // the building stood at twice its size.
+  // The placement policy, whose scale envelope holds a body at any size ../../standard/size.puck admits and a row of the
+  // building stood at twice its size.
   placements {
     policy {
       authoringHeadroomInstances: 4096
@@ -131,17 +133,6 @@ template galleryRoot(frame, floors) {
     }
   }
 
-  // The font the plinth labels and signs emboss in, as the debug world declares it.
-  text {
-    defaultFont: "inter"
-    fonts [
-      {
-        name: "inter"
-        source: "../fonts/inter-regular.ttf"
-        hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-        // ASCII, and the signs the shape stations' learn panels typeset formulas with (middle dot, minus, root, ≤ and ≥).
-        codePointRanges ["U+0020-U+007E", "U+00B7", "U+2212", "U+221A", "U+2264-U+2265"]
-      }
-    ]
-  }
+  // The font the plinth labels and signs emboss in.
+  interText()
 }

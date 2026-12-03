@@ -2,9 +2,9 @@
 // stations. A display is a large display plinth whose turntable shows one exhibit at a time, at first one of its own
 // group (primitives, stretched, extruded, revolved, and so on); its console is one interactive screen listing every
 // exhibit in the catalog, and a tap on one shows it on the turntable, with its name and what it shows beside the list.
-// The debug world expands `galleryPrototypes()` inside its `prototypes` block and `galleryState()` (the displays' selections and screens and
-// the motion exhibits' console controls) inside its `state.world` block. The displays stand inside the gallery
-// (gallery/gallery.puck), where its plan puts them (gallery/layout.puck, gallery.md):
+// A world expands `galleryPrototypes()` inside its `prototypes` block and `galleryState()` (the displays' selections and
+// screens and the motion exhibits' console controls) inside its `state.world` block. The displays stand inside the
+// gallery (building/displays.puck), where its plan puts them (building/layout.puck, README.md):
 //
 //   level 0  shape and surface, in six pairs from the west (`galleryDisplayRows` says which two stand in each bay):
 //            glass and warps, surfaces and shading styles, tubes and shape variations, basic shapes and pulled
@@ -17,9 +17,9 @@
 // after its turntable's placement, and each exhibit one at the same place named after it (gallerySpawns says how she
 // stands there so the chase camera frames the exhibit); the gallery.* commands (galleryCommands) walk to, show, frame,
 // inspect and flag exhibits through them. shapes.md beside this file holds the displays, the coverage table and the
-// console controls the motion exhibits answer to. This file is a library: debug.puck and gallery/gallery.puck expand
-// its templates and lets, and gallery/gallery.puck holds the displays' rules.
-import "gallery/layout"
+// console controls the motion exhibits answer to. This file is a library: the building's modules and the worlds that
+// stand displays expand its templates and lets.
+import "building/layout"
 import "../standard/frame"
 import "../standard/reach"
 import "../standard/styles"

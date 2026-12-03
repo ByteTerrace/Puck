@@ -1,5 +1,6 @@
-// The labs' stage: the debug world set (../set.puck: its bodies, gravity, collision, pacing, sun, sky and air) on an 18 m
-// inspection floor, seating the Moth (../player.puck), with the inspection cameras round the stage's centre and the seats
+// The labs' stage: the gallery set (../../gallery/set.puck: its bodies, gravity, collision, pacing, sun, sky and air) on an
+// 18 m inspection floor, seating the Moth (../../gallery/player.puck), with the inspection cameras round the stage's
+// centre and the seats
 // booting there, at the `stage` spawn point. A lab built on it seats her and overrides what it needs by id: its own
 // light, air, draw distance or floor; a lab that seats another character builds on the set instead. A lab that declares
 // spawn points of its own names the one its seats boot at in `bodies.seatSpawns`, since composition refuses a document
@@ -8,9 +9,9 @@
 // Noclip (../../standard/noclip.puck) comes ahead of her: its kit selector must read before her suits' `form` selector,
 // which would otherwise give a suit's kit to a body that has switched noclip on.
 schema: "puck.world.definition.v1"
-basis: "../set"
+basis: "../../gallery/set"
 import "../../standard/noclip"
-import "../player"
+import "../../gallery/player"
 import "../../standard/camera"
 
 documentId: "lab-stage"
@@ -75,7 +76,8 @@ spawnPoints [
   { id: "stage", position [0, 0, 0], yawDegrees: 0 }
 ]
 
-// The inspection layouts, each one of the cameras above alone. They follow the player's own play layout (../player.puck),
+// The inspection layouts, each one of the cameras above alone. They follow the player's own play layout
+// (../../gallery/player.puck),
 // which a boot shows first.
 views {
   cameraLayout("three-quarter")

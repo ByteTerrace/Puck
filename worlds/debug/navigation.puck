@@ -23,7 +23,7 @@
 // hall and the spawn ground's 0.5 m cells pass the 2 m doorways with the Moth's 0.35 m radius clear of both jambs, and
 // the valley's 2 m cells cross its open floor.
 
-import "shapes"
+import "../gallery/shapes"
 import "walkers"
 
 // A stair domain's grid over a plan rectangle, its origin and far edge snapped out to the 0.25 m grid in world

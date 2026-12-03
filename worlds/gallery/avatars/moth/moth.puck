@@ -17,6 +17,7 @@ import "../../../standard/menu"
 import "../../../standard/companion-roster"
 import "../../companion-roster"
 import "../../../standard/player/player"
+import "../../../standard/inter"
 import "contract"
 
 // What an importer binds: the cell her body's hold pose reads, which a world's rules write to have her hold the
@@ -37,17 +38,7 @@ companionRoster(kinds: rosterKinds, granted: [1, 2])
 rosterCreatures()
 
 // The font her worn screen letters the menu in.
-text {
-  defaultFont: "inter"
-  fonts [
-    {
-      name: "inter"
-      source: "../../fonts/inter-regular.ttf"
-      hash: "sha256/40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
-      codePointRanges ["U+0020-U+007E"]
-    }
-  ]
-}
+interText(ranges: interAscii)
 
 // Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
 // 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their parts name

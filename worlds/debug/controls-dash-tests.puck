@@ -4,7 +4,7 @@ schema: "puck.world.definition.v1"
 basis: "stage"
 documentId: "controls-dash-tests"
 
-import "set-controls"
+import "../gallery/set-controls"
 
 prototypes {
   prototype "burst-wall" {

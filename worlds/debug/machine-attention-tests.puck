@@ -16,7 +16,7 @@ documentId: "machine-attention-tests"
 
 import "../standard/machines"
 import "../standard/place"
-import "set-controls"
+import "../gallery/set-controls"
 
 machines [
   (brickMachine("brick", "cartridges/cgb/tetromino.cgb.puck") with {

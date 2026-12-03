@@ -40,6 +40,7 @@ import "../../standard/quests"
 import "../../standard/seat-programs"
 import "../../standard/worn-screen"
 import "lab-kit"
+import "../../standard/inter"
 import "companion-plan"
 import "companion-guides"
 
@@ -73,7 +74,7 @@ spawnPoints [
   { id: "guides", position [8, 0, 2], yawDegrees: 270 }
 ]
 
-labText()
+interText()
 labFloor(halfX: 40, halfZ: 56)
 
 // The basis's own floor is dropped for the lab's larger one.

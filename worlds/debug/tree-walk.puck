@@ -9,7 +9,7 @@
 // `treeBranchLanding`, `treeLimbs`, `galleryFloor`), in the building's frame and stood where the world stands the
 // building (`galleryWorld`), so the walk follows the tree when the tree changes.
 
-import "gallery/layout"
+import "../gallery/building/layout"
 import "../standard/paths"
 
 // The walk takes a waypoint every `treeWalkTreadStride` treads: each step between two is still one riser at a time, and
