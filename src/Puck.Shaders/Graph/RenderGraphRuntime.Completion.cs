@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.Abstractions.Presentation;
 
@@ -26,10 +27,10 @@ public sealed partial class RenderGraphRuntime {
 
     /// <summary>Gets or sets where the runtime narrates an instance's refusal, a wait that outlasts
     /// <see cref="StallFrames"/>, their clearing and a failed capture, one line each; <see langword="null"/>, the
-    /// default, narrates on standard error as it stands when each line is written.</summary>
+    /// default, uses the engine diagnostic sink.</summary>
     public TextWriter? Narration { get; set; }
 
-    private void Narrate(string line) => (Narration ?? Console.Error).WriteLine(value: line);
+    private void Narrate(string line) => EngineDiagnostics.For(source: "Puck.Shaders", writer: Narration)?.WriteLine(value: line);
 
     /// <summary>The render attempts in a row an instance may wait without showing its frame before the runtime narrates
     /// why: about thirty seconds at the simulation's default rate, far past a cold boot's pipeline builds.</summary>

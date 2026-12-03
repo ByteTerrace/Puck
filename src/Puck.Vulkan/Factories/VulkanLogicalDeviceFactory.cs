@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
@@ -204,7 +205,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             featureStructureTypes.Add(item: StructureTypePhysicalDeviceSubgroupSizeControlFeatures);
         }
 
-        Console.Error.WriteLine(value: $"[capability-floor] shaderFloat16 {(shaderFloat16
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[capability-floor] shaderFloat16 {(shaderFloat16
             ? "ENABLED"
             : "unavailable")}, storageBuffer16BitAccess {(storage16Bit
             ? "ENABLED"
@@ -328,7 +329,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         if (drawIndirectCount) {
             extensions.Add(item: VulkanDeviceCommands.DrawIndirectCountExtension);
         }
-        Console.Error.WriteLine(value: $"[draw-indirect-count] {VulkanDeviceCommands.DrawIndirectCountExtension} {(drawIndirectCount ? "ENABLED" : "unavailable")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[draw-indirect-count] {VulkanDeviceCommands.DrawIndirectCountExtension} {(drawIndirectCount ? "ENABLED" : "unavailable")}");
 
         var deviceFault = SupportsExtensionFeature(extension: VulkanDeviceFault.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceFault.FeatureStructureType);
 
@@ -336,7 +337,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             extensions.Add(item: VulkanDeviceFault.ExtensionName);
             featureStructureTypes.Add(item: VulkanDeviceFault.FeatureStructureType);
         }
-        Console.Error.WriteLine(value: $"[device-fault] VK_EXT_device_fault {(deviceFault ? "ENABLED" : "unavailable")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[device-fault] VK_EXT_device_fault {(deviceFault ? "ENABLED" : "unavailable")}");
 
         // A budget and usage per heap; without it the memory reading's budgets are the heap sizes, marked estimates.
         var memoryBudget = m_physicalDeviceApi.HasDeviceExtension(
@@ -345,7 +346,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         if (memoryBudget) {
             extensions.Add(item: VulkanLogicalDevice.MemoryBudgetExtension);
         }
-        Console.Error.WriteLine(value: $"[memory-budget] {VulkanLogicalDevice.MemoryBudgetExtension} {(memoryBudget ? "ENABLED" : "unavailable (estimated from heap sizes)")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[memory-budget] {VulkanLogicalDevice.MemoryBudgetExtension} {(memoryBudget ? "ENABLED" : "unavailable (estimated from heap sizes)")}");
 
         var checkpoints = m_physicalDeviceApi.HasDeviceExtension(
             extensionName: VulkanDeviceCheckpoints.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle);
@@ -353,7 +354,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         if (checkpoints) {
             extensions.Add(item: VulkanDeviceCheckpoints.ExtensionName);
         }
-        Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceCheckpoints.ExtensionName} {(checkpoints ? "ENABLED" : "unavailable")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[device-fault] {VulkanDeviceCheckpoints.ExtensionName} {(checkpoints ? "ENABLED" : "unavailable")}");
 
         // A fault's addresses name the objects they fall in only through the instance's address record.
         var addressBindings = (reportsAddresses && SupportsExtensionFeature(extension: VulkanDeviceAddressBindings.ExtensionName, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: VulkanDeviceAddressBindings.FeatureStructureType));
@@ -362,7 +363,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             extensions.Add(item: VulkanDeviceAddressBindings.ExtensionName);
             featureStructureTypes.Add(item: VulkanDeviceAddressBindings.FeatureStructureType);
         }
-        Console.Error.WriteLine(value: $"[device-fault] {VulkanDeviceAddressBindings.ExtensionName} {(addressBindings ? "ENABLED" : "unavailable")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[device-fault] {VulkanDeviceAddressBindings.ExtensionName} {(addressBindings ? "ENABLED" : "unavailable")}");
         if (SupportsExtensionFeature(extension: PipelineExecutablePropertiesExtension, instance: instance, physicalDeviceHandle: physicalDeviceHandle, structureType: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr)) {
             extensions.Add(item: PipelineExecutablePropertiesExtension);
             featureStructureTypes.Add(item: StructureTypePhysicalDevicePipelineExecutablePropertiesFeaturesKhr);
@@ -404,7 +405,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             featureStructureTypes.Add(item: StructureTypePhysicalDevicePresentWaitFeaturesKhr);
         }
 
-        Console.Error.WriteLine(value: $"[present-timing] VK_KHR_present_wait/present_id {(presentTiming
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] VK_KHR_present_wait/present_id {(presentTiming
             ? "ENABLED (closed-loop pacing)"
             : "unavailable (open-loop pacing)")}");
 
@@ -426,7 +427,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             extensions.Add(item: MemoryPriorityExtension);
             featureStructureTypes.Add(item: StructureTypePhysicalDeviceMemoryPriorityFeatures);
         }
-        Console.Error.WriteLine(value: $"[memory-priority] {MemoryPriorityExtension} {(memoryPriority ? "ENABLED" : "unavailable")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[memory-priority] {MemoryPriorityExtension} {(memoryPriority ? "ENABLED" : "unavailable")}");
 
         return (extensions, featureStructureTypes);
     }
@@ -594,9 +595,9 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
 
         var featureIndices = FeatureIndicesOf(support: support, sparseBuffers: sparseFamily.HasValue);
 
-        Console.Error.WriteLine(value: $"[gpu-optional] {GpuOptionalCapabilitiesSpelling.Of(capabilities: capabilities.Optional)} withheld={GpuOptionalCapabilitiesSpelling.Of(capabilities: capabilities.Withheld)}");
-        Console.Error.WriteLine(value: $"[backing] {GpuDeviceCapabilities.BackingSpelling(backing: (capabilities.Backing ?? GpuBackingSupport.None))} sparse.address-space={capabilities.SparseAddressSpaceBytes} storage-buffer.offset-alignment={capabilities.StorageBufferOffsetAlignment}");
-        Console.Error.WriteLine(value: $"[backing] sparse-buffer-features={(sparseFamily.HasValue ? "enabled" : "unavailable")} binding-queue-family={(sparseFamily?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[gpu-optional] {GpuOptionalCapabilitiesSpelling.Of(capabilities: capabilities.Optional)} withheld={GpuOptionalCapabilitiesSpelling.Of(capabilities: capabilities.Withheld)}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[backing] {GpuDeviceCapabilities.BackingSpelling(backing: (capabilities.Backing ?? GpuBackingSupport.None))} sparse.address-space={capabilities.SparseAddressSpaceBytes} storage-buffer.offset-alignment={capabilities.StorageBufferOffsetAlignment}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[backing] sparse-buffer-features={(sparseFamily.HasValue ? "enabled" : "unavailable")} binding-queue-family={(sparseFamily?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "none")}");
 
         var (extensionNames, featureStructureTypes) = ComposeExtensionsAndFeatures(
             instance: instance.Commands,

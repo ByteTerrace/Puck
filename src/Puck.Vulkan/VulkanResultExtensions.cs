@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interop;
 
@@ -34,7 +35,7 @@ public static class VulkanResultExtensions {
 
             if (result == VkResult.ErrorDeviceLost) {
                 message += $"\n{(device?.Fault.ReadAfterDeviceLoss() ?? "Device fault diagnostics unavailable: no logical device for this operation.")}";
-                Console.Error.WriteLine(value: message);
+                EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: message);
             }
             throw new DeviceLostException(
                 message: message,

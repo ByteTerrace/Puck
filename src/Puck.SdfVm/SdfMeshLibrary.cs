@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using System.Collections.Concurrent;
 using Puck.Abstractions.Memory;
@@ -709,7 +710,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
         // An evicted set loses every geometry it held at once: the first and each doubling are named.
         if ((lost & (lost - 1)) == 0) {
-            Console.Error.WriteLine(value: $"[sdf.mesh-bake] lost identity={identity:x32} geometry={geometry.Hash:x32} lost={lost}: the store could not restore its normals and levels ({reason}); its groups bake again");
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] lost identity={identity:x32} geometry={geometry.Hash:x32} lost={lost}: the store could not restore its normals and levels ({reason}); its groups bake again");
         }
     }
 

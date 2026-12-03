@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Confinement;
 
 namespace Puck.Machines;
@@ -61,7 +62,7 @@ public sealed class BatterySaveFile {
     /// <summary>Reports a refusal to load an existing save to stderr, for a core that finds the file unusable.</summary>
     /// <param name="message">The refusal, naming the file and what the core does instead.</param>
     public void Report(string message) {
-        Console.Error.WriteLine(value: $"[{m_reportTag}] {message}");
+        EngineDiagnostics.For(source: "Puck.Machines")?.WriteLine(value: $"[{m_reportTag}] {message}");
     }
     /// <summary>Replaces the file atomically with <paramref name="data"/>. A failure leaves the previous file intact, is
     /// reported to stderr, and leaves <see cref="IsStale"/> set so the next flush retries.</summary>

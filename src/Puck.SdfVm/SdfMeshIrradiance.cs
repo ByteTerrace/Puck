@@ -1289,7 +1289,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_fault = part;
         m_faultAt = Time.GetTimestamp();
         m_rebuildOwed = true;
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {part} failed; the volume's work stops and rebuilds in {FaultRetry.TotalSeconds:0} s: {exception.GetBaseException()}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {part} failed; the volume's work stops and rebuilds in {FaultRetry.TotalSeconds:0} s: {exception.GetBaseException()}"));
     }
     // Forgets what the device holds of the volume once a contained fault left it owed and neither the worker nor a camera
     // sample still runs, as a new probe service's attach does, so the next listing measures and publishes from the
@@ -2405,7 +2405,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var built = clock.Elapsed.TotalSeconds;
 
             if (held) { await install.Done.Task.ConfigureAwait(continueOnCapturedContext: false); }
-            Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={count} floors={floors} omitted={omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={since:0.0} seconds={built:0.000} held={(clock.Elapsed.TotalSeconds - built):0.000}"));
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] scene draws={count} floors={floors} omitted={omitted.Length} triangles={scene.TriangleCount} geometries={scene.GeometryCount} built={scene.GeometriesBuilt} built-triangles={scene.TrianglesBuilt} reused={scene.GeometriesReused} retained-triangles={scene.TrianglesRetained} prefix-words={scene.PrefixWords} emitters={scene.Emitters.Length} changed={((changed is null) ? "all" : changed.Boxes.ToString(provider: CultureInfo.InvariantCulture))} change-nodes={(changed?.Nodes.Length ?? 0)} since={since:0.0} seconds={built:0.000} held={(clock.Elapsed.TotalSeconds - built):0.000}"));
         });
         return m_build;
     }
@@ -2881,7 +2881,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                             }
                             if (!m_unconvergedReported) {
                                 m_unconvergedReported = true;
-                                Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] unconverged sweeps={m_sweepsSince}: the bounce still moved past its bound; the volume stops until its inputs change"));
+                                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] unconverged sweeps={m_sweepsSince}: the bounce still moved past its bound; the volume stops until its inputs change"));
                             }
                         }
                         m_owed = false;
@@ -3108,7 +3108,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         foreach (var level in m_levels) { probes += level.Cache.Count; }
         m_reported = true;
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] done probes={probes} traced={m_traced} relit={m_relit} rays={m_rays} triangles={snapshot.Scene.TriangleCount} lights={snapshot.Lighting.Points.Length} seconds={m_clock.Elapsed.TotalSeconds:0.000}"));
     }
     // Lists eligible probes, every one for a drain. The shared order puts trace demand first, then the probes the views
     // are owed after a lighting jump (Candidate.Seen), then relight age relative to its bound with view/change weights,
@@ -3302,7 +3302,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if ((m_behindAt != 0L) && (Time.GetElapsedTime(endingTimestamp: now, startingTimestamp: m_behindAt) < BehindInterval)) { return; }
         m_behindAt = now;
 
-        Console.Error.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
             handler: $"[sdf.mesh-gi] behind level={worst} age-max={m_listAgeMax[worst]:0.##} target={SdfMeshProbeRelight.AgeBoundOf(level: worst, target: m_budget.Age):0.##} combined-age-p50={m_ageMedian:0.##} probes={ages.Count} unread={m_listUnread} relit-per-second={m_cycleRate:0} needed-per-second={needed:0} shortfall-per-second={MathF.Max(x: 0f, y: (needed - m_cycleRate)):0} budget-relight-per-frame={m_budget.RelightPerFrame}"));
     }
     // Traces and relights one batch of the listed probes on the pool, then lands it. The batch reads the cache as it stood

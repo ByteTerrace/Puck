@@ -3,6 +3,8 @@ using System.Runtime.Versioning;
 using Windows.Media.Capture;
 using Windows.Media.Capture.Frames;
 
+using Puck.Abstractions;
+
 namespace Puck.Platform.Windows;
 
 /// <summary>
@@ -237,7 +239,7 @@ internal sealed class Win32FaceAuthenticationCapture : IDisposable {
                 }
             }
         } catch (Exception exception) {
-            Console.Error.WriteLine(value: $"[camera] could not inspect video profiles for '{videoDeviceId}': {exception.Message}");
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] could not inspect video profiles for '{videoDeviceId}': {exception.Message}");
         }
 
         return null;

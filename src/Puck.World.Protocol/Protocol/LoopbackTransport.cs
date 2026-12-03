@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Commands;
 
 namespace Puck.World.Protocol;
@@ -102,7 +103,7 @@ public sealed class LoopbackTransport : IServerLink {
             !WorldFrameCodec.TryDecode(frame, out var canonical, out var decodedId, out failure) ||
             (canonical is null)) {
             if (completion is null) {
-                Console.Error.WriteLine($"[world.codec refused: {failure}]");
+                EngineDiagnostics.For(source: "Puck.World.Protocol")?.WriteLine($"[world.codec refused: {failure}]");
                 console?.RefusedCodec();
             } else {
                 completion(new WorldSubmissionResult.Refusal(

@@ -1028,8 +1028,13 @@ Facts a script needs:
   cache can hold the first frame back for many ticks. `world.wait bakes
   <seconds>` holds until every residency the presentation renders (the world's
   own, each session view's, routed scene's and infinity layer's) has baked every
-  group of the program it last drew, and reports `[bakes: settled at tick T]`,
-  or on the deadline the residencies still baking. `world.wait captures
+  group of the program it last drew, and reports
+  `[bakes: settled at tick T, world.wait released]`, or on the deadline the
+  residencies still baking. A World that renders prints the same facts on its
+  own (`WorldReadinessAnnouncer`): `[engine: ready at tick T]` once, when the
+  engine first reads ready, and `[bakes: settled at tick T]` at the boot's
+  settle and again at every later settle, by the predicate `world.wait bakes`
+  waits on; only a wait's answer carries `world.wait released`. `world.wait captures
   <seconds>` holds until every capture `world.screenshot` armed on the render
   graph's root has written its file or been refused, and reports
   `[captures: settled at tick T]` on standard error. A script that takes one

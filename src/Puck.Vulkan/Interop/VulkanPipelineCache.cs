@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Puck.Abstractions;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
@@ -153,7 +154,7 @@ public sealed unsafe class VulkanPipelineCache : IDisposable {
             }
         }
 
-        Console.Error.WriteLine(value: $"[pipeline-cache] not written {cache.m_file.Path}: vkGetPipelineCacheData returned {result}");
+        EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[pipeline-cache] not written {cache.m_file.Path}: vkGetPipelineCacheData returned {result}");
 
         return ReadOnlyMemory<byte>.Empty;
     }
@@ -196,7 +197,7 @@ public sealed unsafe class VulkanPipelineCache : IDisposable {
         }
 
         if (0 == handle) {
-            Console.Error.WriteLine(value: $"[pipeline-cache] vulkan: vkCreatePipelineCache failed ({result}); pipelines are created uncached");
+            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[pipeline-cache] vulkan: vkCreatePipelineCache failed ({result}); pipelines are created uncached");
         }
 
         var cache = new VulkanPipelineCache(

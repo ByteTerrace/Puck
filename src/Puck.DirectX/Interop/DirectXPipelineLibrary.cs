@@ -4,6 +4,8 @@ using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
 using Windows.Win32.System.Com;
 
+using Puck.Abstractions;
+
 namespace Puck.DirectX.Interop;
 
 /// <summary>
@@ -70,7 +72,7 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                 );
             }
         } catch (COMException exception) {
-            Console.Error.WriteLine(value: $"[pipeline-cache] not written {owner.m_file.Path}: Serialize failed (0x{exception.HResult:X8})");
+            EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: $"[pipeline-cache] not written {owner.m_file.Path}: Serialize failed (0x{exception.HResult:X8})");
 
             return ReadOnlyMemory<byte>.Empty;
         }
@@ -87,7 +89,7 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: file);
 
         if (((IUnknown*)deviceHandle)->QueryInterface(ppvObject: out ID3D12Device1* device).Failed) {
-            Console.Error.WriteLine(value: "[pipeline-cache] directx: the device has no ID3D12Device1; pipelines are created uncached");
+            EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: "[pipeline-cache] directx: the device has no ID3D12Device1; pipelines are created uncached");
 
             return new DirectXPipelineLibrary(
                 blob: null,
@@ -134,7 +136,7 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                     )
                 );
             } catch (COMException exception) {
-                Console.Error.WriteLine(value: $"[pipeline-cache] directx: CreatePipelineLibrary failed (0x{exception.HResult:X8}); pipelines are created uncached");
+                EngineDiagnostics.For(source: "Puck.DirectX")?.WriteLine(value: $"[pipeline-cache] directx: CreatePipelineLibrary failed (0x{exception.HResult:X8}); pipelines are created uncached");
 
                 return new DirectXPipelineLibrary(
                     blob: null,

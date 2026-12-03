@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Audio.Mixing;
 
 namespace Puck.World.Client;
@@ -12,13 +13,13 @@ public sealed partial class WorldAudioDirector {
             error: out var loadError,
             row: tune
         )) {
-            Console.Error.WriteLine(value: $"[world.audio: tune[{tune.Name}] skipped: {loadError}]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: tune[{tune.Name}] skipped: {loadError}]");
 
             return null;
         }
 
         if (TuneSources is not { } tuneSources) {
-            Console.Error.WriteLine(value: $"[world.audio: tune[{tune.Name}] skipped: this host composes no tune synthesizer]");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: tune[{tune.Name}] skipped: this host composes no tune synthesizer]");
 
             return null;
         }

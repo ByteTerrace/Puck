@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Puck.Abstractions;
 using Puck.SdfVm;
 using Puck.World.Protocol;
 
@@ -153,7 +154,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
     // Prints the line of a loop that settled while another held the latest and became the latest again.
     private void Report(WorldIterationLoop? resumed) {
-        if ((resumed is not null) && (m_probe is { } probe)) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
+        if ((resumed is not null) && (m_probe is { } probe)) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
     }
 
     // The residency the first seat's view renders through, the world's own when no other answers.
@@ -181,7 +182,11 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
+        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, tick: feed.CompletedTick);
     }
+
+    // The World's own readiness lines, read over the same produced frames.
+    private readonly WorldReadinessAnnouncer m_readiness = new(error: Console.Error);
 
     // Advances a loop over the frame ObserveFrame is following.
     private void Followed(WorldIterationLoop loop, bool report) => Advance(bakes: m_bakes!, loop: loop, now: m_followed.Now, previous: m_followed.Previous, probe: m_probe!, report: report);
@@ -241,7 +246,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (!Lit(loop: loop, volume: residency.MeshIrradiance)) { return; }
         loop.Lit = now;
         loop.WorkAtLit = ReadWork();
-        if (report) { Console.Error.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
+        if (report) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
     }
 
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured

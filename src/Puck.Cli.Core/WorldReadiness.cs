@@ -7,7 +7,8 @@ namespace Puck.Cli;
 /// reads it. The launch that started a World watches its output (<see cref="Observe"/>) and marks it ready on the World's
 /// own readiness: a headless World once it serves its console (its first answer on standard output, or its operator
 /// attachment), a World that opens a device once its renderer is ready or its bakes settle (<c>[engine: ready at tick</c>,
-/// <c>[bakes: settled at tick</c>). From then on the host admission counts the World's actual usage instead of reserving
+/// <c>[bakes: settled at tick</c>, lines the World prints on its own as each becomes true and again in answer to
+/// <c>world.wait</c>). From then on the host admission counts the World's actual usage instead of reserving
 /// the growth to its expected peak; each bake it begins after that reserves its own share of a cold bake from its start line
 /// to its done line (<see cref="BakeReservations"/>). A mark is a file under the shared lease directory named by the World's
 /// process id and start time, so a recycled process id never reads as ready, and a reader removes the marks of Worlds that
@@ -18,6 +19,7 @@ namespace Puck.Cli;
 public sealed class WorldReadiness {
     private const string AttachmentLine = "[world.control: operator attachment ";
     private const string BakeLine = "[sdf.mesh-bake] start ";
+    private const string BakeGrowLine = "[sdf.mesh-bake] grow ";
     private const string BakeDoneLine = "[sdf.mesh-bake] done ";
     private const string Folder = "world-ready";
 
@@ -90,6 +92,9 @@ public sealed class WorldReadiness {
                 if (Ready) { Reserve(baking: baking, groups: CliLineFields.Count(line: line, name: "groups"), residency: CliLineFields.Field(line: line, name: "residency-id")); }
                 else { MarkCold(); }
             }
+        } else if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeGrowLine)) {
+            // The bake's whole count so far replaces its residency's entry, as a start line's would.
+            if (Ready) { Reserve(baking: CliLineFields.Count(line: line, name: "baking"), groups: CliLineFields.Count(line: line, name: "groups"), residency: CliLineFields.Field(line: line, name: "residency-id")); }
         } else if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: BakeDoneLine)) {
             Release(residency: CliLineFields.Field(line: line, name: "residency-id"));
         }
@@ -110,7 +115,9 @@ public sealed class WorldReadiness {
     }
     // A bake a ready World begins (a reload or row edit restarting its program, demand resampling groups finer as the view
     // reaches a new area, a promotion) reserves its own share of the World's cold bake from the moment its start line is
-    // read until its done line, whatever the next host reading shows (BakeReservations). A bake begun before ready is
+    // read until its done line, whatever the next host reading shows (BakeReservations); work that joins the running bake
+    // prints a grow line with the bake's new whole count, which replaces the entry. A bake prints one done line, after every
+    // group it began, joined ones included, has finished. A bake begun before ready is
     // already inside the growth reserved toward the World's expected peak.
     private void Reserve(int baking, int groups, string? residency) {
         if ((residency is null) || (m_process is not { } identity)) { return; }

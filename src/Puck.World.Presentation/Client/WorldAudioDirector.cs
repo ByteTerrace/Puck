@@ -90,7 +90,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
     private readonly WorldSpeechClock? m_speech;
     private readonly WorldStateMirror m_gainMirror;
 
-    private readonly WorldValueDomainGuard m_gainDomains = new() { Report = static report => Console.Error.WriteLine(value: report) };
+    private readonly WorldValueDomainGuard m_gainDomains = new() { Report = static report => EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: report) };
 
     // The cumulative babble-syllable fire count this session — the voice.state echo's one monotone fact (never
     // reset), so a caller can prove multiple distinct syllables fired without racing the live transient pool's own
@@ -1920,7 +1920,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
                     error: out var loadError,
                     row: patch
                 )) {
-                    Console.Error.WriteLine(value: $"[world.audio: patch[{patch.Name}] skipped: {loadError}]");
+                    EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: patch[{patch.Name}] skipped: {loadError}]");
 
                     continue;
                 }
@@ -1948,7 +1948,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
 
             // Speech and cues publish before the plan, each with a bounded reserved pool.
             if (m_plan.Count > ((AudioSnapshot.DefaultMaxEmitters - TransientCueCapacity) - SpeechCapacity)) {
-                Console.Error.WriteLine(value: $"[world.audio: {m_plan.Count} derived emitters exceed the {((AudioSnapshot.DefaultMaxEmitters - TransientCueCapacity) - SpeechCapacity)}-row plan budget ({AudioSnapshot.DefaultMaxEmitters}-row snapshot table minus {TransientCueCapacity} cue and {SpeechCapacity} speech slots) — the overflow renders silent]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: {m_plan.Count} derived emitters exceed the {((AudioSnapshot.DefaultMaxEmitters - TransientCueCapacity) - SpeechCapacity)}-row plan budget ({AudioSnapshot.DefaultMaxEmitters}-row snapshot table minus {TransientCueCapacity} cue and {SpeechCapacity} speech slots) — the overflow renders silent]");
             }
 
             // Validate the WHOLE derived plan against the mixer's bounded registries at the compose
@@ -1956,13 +1956,13 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
             // taps — so an overfull registry is a loud, contained warn here rather than a silent drop the mixer only
             // discovers row-by-row at bind time.
             if (m_patchSet.Count > AudioMixer.MaxPatches) {
-                Console.Error.WriteLine(value: $"[world.audio: {m_patchSet.Count} derived synth patches exceed the {AudioMixer.MaxPatches}-slot mixer patch table — the overflow renders silent]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: {m_patchSet.Count} derived synth patches exceed the {AudioMixer.MaxPatches}-slot mixer patch table — the overflow renders silent]");
             }
 
             var distinctSources = CountDistinctExternalSources();
 
             if (distinctSources > AudioMixer.MaxSources) {
-                Console.Error.WriteLine(value: $"[world.audio: {distinctSources} derived machine/tune sources exceed the {AudioMixer.MaxSources}-slot mixer source table — the overflow renders silent]");
+                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.audio: {distinctSources} derived machine/tune sources exceed the {AudioMixer.MaxSources}-slot mixer source table — the overflow renders silent]");
             }
 
             m_gainsInitialized = false;

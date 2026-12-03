@@ -29,7 +29,7 @@ public static class Retry {
                 return await action();
             } catch (Exception error) when (((attempt < attempts) && ((retryable is null) || retryable(error)))) {
                 if (report is not null) {
-                    Console.Error.WriteLine(value: report(
+                    EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: report(
                         error,
                         attempt
                     ));

@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.Text;
 
@@ -104,14 +105,14 @@ public sealed class OverlayGlyphAtlasSet {
                 pngBytes: File.ReadAllBytes(path: imagePath)
             );
         } catch (Exception exception) when ((exception is IOException or InvalidDataException or NotSupportedException)) {
-            Console.Error.WriteLine(value: $"[Puck.Overlays] combined font image '{imagePath}' failed to decode ({exception.Message}).");
+            EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[Puck.Overlays] combined font image '{imagePath}' failed to decode ({exception.Message}).");
 
             return null;
         }
     }
     private FontAtlas? TryLoadFallback(Func<FontAtlas?>? fallback) {
         if (fallback is null) {
-            Console.Error.WriteLine(value: $"[Puck.Overlays] pre-baked glyph atlas 'jetbrains-mono-regular' is missing under '{m_fontsDirectory}' and no fallback was supplied; overlay text degrades to blank until the fixed-UI atlas assets are restored.");
+            EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[Puck.Overlays] pre-baked glyph atlas 'jetbrains-mono-regular' is missing under '{m_fontsDirectory}' and no fallback was supplied; overlay text degrades to blank until the fixed-UI atlas assets are restored.");
 
             return null;
         }
@@ -146,7 +147,7 @@ public sealed class OverlayGlyphAtlasSet {
                 jsonContent: File.ReadAllBytes(path: jsonPath)
             );
         } catch (Exception exception) when ((exception is IOException or InvalidDataException or NotSupportedException)) {
-            Console.Error.WriteLine(value: $"[Puck.Overlays] pre-baked atlas '{name}' failed to load ({exception.Message}).");
+            EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[Puck.Overlays] pre-baked atlas '{name}' failed to load ({exception.Message}).");
 
             return null;
         }
@@ -207,7 +208,7 @@ public sealed class OverlayGlyphAtlasSet {
                 destination: extraHash
             );
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            Console.Error.WriteLine(value: $"[Puck.Overlays] could not key the overlay glyph pack ({exception.Message}); building it from the atlas.");
+            EngineDiagnostics.For(source: "Puck.Overlays")?.WriteLine(value: $"[Puck.Overlays] could not key the overlay glyph pack ({exception.Message}); building it from the atlas.");
 
             return OverlayGlyphSdfPack.TryCreate(
                 extraCodePoints: extraCodePoints,

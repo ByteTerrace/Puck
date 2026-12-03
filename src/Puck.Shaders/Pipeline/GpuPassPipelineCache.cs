@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
@@ -150,7 +151,7 @@ public sealed class GpuPassPipelineCache {
         // A creation the driver's cache answered takes milliseconds; one it translated is the cold path's cost, named so
         // a boot's log orders it against the first frame and the bake (host.log's seconds).
         if (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started) is { TotalSeconds: >= SlowCreationSeconds } elapsed) {
-            Console.Error.WriteLine(value: $"[gpu.pass-pipelines] created {key.Name} seconds={elapsed.TotalSeconds:F3}");
+            EngineDiagnostics.For(source: "Puck.Shaders")?.WriteLine(value: $"[gpu.pass-pipelines] created {key.Name} seconds={elapsed.TotalSeconds:F3}");
         }
 
         return built;

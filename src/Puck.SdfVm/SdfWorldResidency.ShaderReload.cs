@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -205,7 +206,7 @@ public sealed partial class SdfWorldResidency {
                     ShaderBatchesInstalled++;
                     var kernels = string.Join(separator: ",", values: SdfKernelSet.Kernels.Where(predicate: kernel => !previous[kernel].Span.SequenceEqual(other: m_kernels[kernel].Span)).Select(selector: SdfKernelSet.StemOf));
 
-                    Console.Error.WriteLine(value: $"[shaders.reload: request={m_reloadRequest!.RequestId} installed pipelines={changed} kernels={kernels}{((m_reloadLoad is { IsCompleted: false }) ? " more=compiling" : "")}]");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[shaders.reload: request={m_reloadRequest!.RequestId} installed pipelines={changed} kernels={kernels}{((m_reloadLoad is { IsCompleted: false }) ? " more=compiling" : "")}]");
                 }
             }
         } catch (Exception exception) {
@@ -252,7 +253,7 @@ public sealed partial class SdfWorldResidency {
                 value: result
             );
         }
-        Console.Error.WriteLine(value: $"[shaders.reload: request={result.RequestId} {result.State} generation={result.Generation} pipelines={result.ChangedPipelines} shared={result.Shared}{((result.Error is { } error)
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[shaders.reload: request={result.RequestId} {result.State} generation={result.Generation} pipelines={result.ChangedPipelines} shared={result.Shared}{((result.Error is { } error)
             ? $" error={error}"
             : "")}]");
     }

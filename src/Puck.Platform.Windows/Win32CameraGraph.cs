@@ -1,5 +1,7 @@
 using System.Runtime.Versioning;
 
+using Puck.Abstractions;
+
 namespace Puck.Platform.Windows;
 
 /// <summary>
@@ -81,7 +83,7 @@ internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where 
             (m_thread is { } thread) &&
             !thread.Join(millisecondsTimeout: StopTimeoutMilliseconds)
         ) {
-            Console.Error.WriteLine(value: $"[camera] '{Name}' did not stop within {StopTimeoutMilliseconds} ms; its worker retains its native resources until the driver call returns.");
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{Name}' did not stop within {StopTimeoutMilliseconds} ms; its worker retains its native resources until the driver call returns.");
         }
     }
     private void Worker() {
@@ -89,7 +91,7 @@ internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where 
             Work();
         } catch (Exception exception) {
             if (!m_stop) {
-                Console.Error.WriteLine(value: $"[camera] '{Name}' stopped: {exception.Message}");
+                EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{Name}' stopped: {exception.Message}");
             }
 
             Fail(message: exception.Message);

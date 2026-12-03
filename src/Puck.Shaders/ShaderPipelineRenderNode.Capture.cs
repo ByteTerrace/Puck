@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 
@@ -107,7 +108,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
                 var stamp = m_capture.Serving?.MeasurementStamp;
 
-                Console.Error.WriteLine(value: ((stamp is { Length: > 0 })
+                EngineDiagnostics.For(source: "Puck.Shaders")?.WriteLine(value: ((stamp is { Length: > 0 })
                     ? $"[capture] {m_name} ({stamp}) -> {path}"
                     : $"[capture] {m_name} -> {path}"));
                 companion?.Invoke(path);
