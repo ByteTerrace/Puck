@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace Puck.Abstractions;
 
@@ -24,6 +25,15 @@ public readonly record struct Sha256Digest(ulong A, ulong B, ulong C, ulong D) {
         ContentDigest.Hash(content: content, digest: digest);
 
         return Of(digest: digest);
+    }
+    /// <summary>Hashes consecutive digests in their canonical byte order.</summary>
+    /// <param name="digests">The digests to hash.</param>
+    /// <returns>The digest of their concatenated bytes.</returns>
+    public static Sha256Digest Fold(ReadOnlySpan<Sha256Digest> digests) {
+        if (BitConverter.IsLittleEndian) { return Compute(content: MemoryMarshal.AsBytes(digests)); }
+        var bytes = new byte[checked(digests.Length * SizeInBytes)];
+        for (var index = 0; index < digests.Length; index++) { digests[index].CopyTo(bytes.AsSpan(index * SizeInBytes)); }
+        return Compute(content: bytes);
     }
     /// <summary>Reads a digest's bytes.</summary>
     /// <param name="digest">The digest, <see cref="SizeInBytes"/> bytes long.</param>
