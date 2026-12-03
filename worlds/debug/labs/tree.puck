@@ -45,7 +45,12 @@ spawnPoints [
   { id: "hero", parent: gallery, position: treeWalkFloor(treeWalkApproach), yawDegrees: treeWalkStartYaw }
 ]
 
+// One seat walks the tree, and no visitor joins: the wonder shortcuts keep a cell for that seat alone.
+let treeSeats = 1
+
 bodies {
+  localSeats: treeSeats
+  networkPlayers: 0
   seatSpawns [hero]
 }
 
@@ -86,7 +91,7 @@ prototypes {
 galleryTree(frame: galleryFrame)
 galleryWonderRegisters()
 gallerySizeField(frame: galleryFrame, has: galleryModulesOf([galleryFloorOf(1, ["wonder"])]))
-galleryWonder(frame: galleryFrame, aisle: false)
+galleryWonder(frame: galleryFrame, seats: treeSeats, players: treeSeats, aisle: false)
 
 placements {
   frameRoot(id: "gallery", frame: galleryFrame)

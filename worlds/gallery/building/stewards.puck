@@ -9,8 +9,9 @@
 // Asking "Help me back to my normal size" gives the asking body its full size (`stewardScript` below says how). What a
 // steward says is shown on its slate, to everyone near.
 //
-// A module library: `galleryStewards(frame)` stands the stewards in the frame the building stands in, and building.puck
-// expands it on a floor that enables `stewards`.
+// A module library: `galleryStewards(frame, seats, players)` stands the stewards in the frame the building stands in, with
+// a conversation cell for each of the world's `seats` local seats from boot and room for every body its `players` hold
+// at once, and building.puck expands it on a floor that enables `stewards`.
 import "../../standard/frame"
 import "../../standard/architecture"
 import "../../standard/occlusion"
@@ -364,7 +365,7 @@ let stewardScript = {
   ]
 }
 
-template galleryStewards(frame) {
+template galleryStewards(frame, seats, players) {
 
   prototypes {
     for c in stewardCrew {
@@ -444,7 +445,7 @@ template galleryStewards(frame) {
     script: stewardScript,
     radius: frameLength(frame, stewardReach),
     height: frameLength(frame, 2),
-    seats: seatPopulation,
-    capacity: (seatPopulation + visitorPopulation)
+    seats: seats,
+    capacity: players
   )
 }

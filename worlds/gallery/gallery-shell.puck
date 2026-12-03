@@ -9,12 +9,15 @@ basis: "set"
 documentId: "gallery-shell"
 
 import "defaults"
+import "shapes"
 import "building/layout"
 import "building/root"
+import "gallery-world"
 
 metadata {
   title: "Gallery shell"
   description: "The gallery building and its theme alone, every module left out."
 }
 
-galleryRoot(frame: galleryFrame, floors: galleryFloorsShell, home: "building/")
+galleryStand(frame: galleryFrame, floors: galleryFloorsShell, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsShell)

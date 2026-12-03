@@ -12,12 +12,17 @@ documentId: "gallery-half"
 
 import "defaults"
 import "../standard/fir-fiber"
+import "shapes"
 import "building/layout"
 import "building/root"
+import "gallery-world"
 
 metadata {
   title: "Gallery at half size"
   description: "The gallery stood at half its size, its physics scaled with it."
 }
 
-galleryRoot(frame: frameOf(position: gallerySite, scale: 0.5), floors: galleryFloorsDebug, home: "building/")
+let halfFrame = frameOf(position: gallerySite, scale: 0.5)
+
+galleryStand(frame: halfFrame, floors: galleryFloorsDebug, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: halfFrame, floors: galleryFloorsDebug)

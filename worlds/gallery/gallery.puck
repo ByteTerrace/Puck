@@ -1,11 +1,13 @@
-// The gallery package's entry (manifest.json): the whole building (building/building.puck) with every module the owner
-// laid out on its floors (building/layout.puck's `galleryFloorsAll`, the board game room's twelve stations included), at
-// full size, on the gallery set (set.puck) with the world-level defaults every gallery root takes (defaults.puck: the
-// Moth, the day, the controls). The painting wing's room (painting-room.puck) stands its fins with nothing hung in them,
-// and level 3's twelve portals are mirrors (building/portals.puck): the gallery links to no other world.
-// gallery-shell.puck boots the shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole
-// building at half and twice its size. A world that stands the gallery and changes it bases on this document (the
-// official world, ../official/official.puck). Boot it with `--world worlds/gallery`.
+// The gallery package's entry (manifest.json), the gallery's own proof root: a world that imports the package's modules
+// and composes them as any author's world does. It stands the whole building (building/root.puck's `galleryStand`) with
+// every module the owner laid out on its floors (building/layout.puck's `galleryFloorsAll`, the board game room's twelve
+// stations included), at full size, on the gallery set (set.puck), and makes the gallery's world-level choices
+// (gallery-world.puck's `galleryWorldChoices`: its seats, population, spawn and admission; defaults.puck: the Moth, the day,
+// the controls). The painting wing's room (painting-room.puck) stands its fins with nothing hung in them, and level 3's
+// twelve portals are mirrors (building/portals.puck): the gallery links to no other world. gallery-shell.puck boots the
+// shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole building at half and twice its
+// size. The official world (../official/official.puck) composes the same modules its own way. Boot it with
+// `--world worlds/gallery`.
 
 schema: "puck.world.definition.v1"
 basis: "set"
@@ -14,8 +16,10 @@ documentId: "gallery"
 import "defaults"
 import "../standard/benchmark"
 import "../standard/fir-fiber"
+import "shapes"
 import "building/layout"
 import "building/root"
+import "gallery-world"
 import "painting-room"
 import "route"
 
@@ -24,7 +28,8 @@ metadata {
   description: "The gallery and its exhibits, every floor stood."
 }
 
-galleryRoot(frame: galleryFrame, floors: galleryFloorsAll, home: "building/")
+galleryStand(frame: galleryFrame, floors: galleryFloorsAll, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsAll)
 
 // The board game room's chess vocabularies (game-stations.puck's header), which the stations' rules fold.
 state {

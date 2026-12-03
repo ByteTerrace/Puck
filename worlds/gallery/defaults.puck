@@ -1,7 +1,8 @@
-// The world-level defaults of a world that stands the gallery: who plays it and how, under which sky. Every gallery
-// root (gallery.puck and its variants) imports this beside the set (set.puck, its basis) and the building's libraries,
-// and a world that imports the gallery package takes the same defaults by importing this fragment or basing on one of
-// those roots. It holds imports alone, so it is a document fragment that composes what it imports.
+// The gallery's own worlds' choice of who plays them and how, under which sky: every gallery root (gallery.puck and its
+// variants) imports this beside the set (set.puck, its basis), its world-level rows (gallery-world.puck) and the
+// building's libraries. Another world that stands the gallery imports the documents it chooses itself, as the official
+// world does (../official/official.puck). It holds imports alone, so it is a document fragment that composes what it
+// imports.
 //
 //   noclip ahead of the Moth's player, so its kit selector reads before her suits' (the standard's noclip.puck)
 //   the Moth, who seats every local player (player.puck)

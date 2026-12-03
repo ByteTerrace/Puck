@@ -6,10 +6,18 @@
 
 import "../standard/place"
 import "../standard/fir-fiber"
+import "../gallery/shapes"
 import "../gallery/building/layout"
 import "../gallery/building/building"
 
-galleryBuilding(frame: galleryFrame, floors: galleryFloorsDebug, home: "../gallery/building/")
+// The debug world's seats and visitors (debug.puck's `bodies`).
+galleryBuilding(
+  frame: galleryFrame,
+  floors: galleryFloorsDebug,
+  seats: seatPopulation,
+  players: (seatPopulation + visitorPopulation),
+  home: "../gallery/building/"
+)
 
 // The companion hears the lifts' authored door edges through its read-only sensory projection, and the debug world binds
 // its camera to the inspection lever's cells (../gallery/exposure.puck). Its lamp over the context button reads which

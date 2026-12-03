@@ -3,7 +3,7 @@
 // (layout.puck's `wonderPasses`): the full-size pass, the `wonderPass` body register a puzzle sets, or the wonder key
 // lent on level 3 and carried switched on, the `wonderKey` register (rentals.puck); then the floor keeps it its full
 // size and the games are in its reach, and the magic barrier filling each level-1 branch's arch (shell.puck) lets it
-// through. A module library: `galleryWonder(frame)` holds the passes' mailboxes and shortcuts, and building.puck expands
+// through. A module library: `galleryWonder(frame, seats, players)` holds the passes' mailboxes and shortcuts, and building.puck expands
 // it on a floor that enables `wonder` and lays this file's zones and sizes (`wonderZones`, `wonderSizes`) into the
 // building's one size field (`gallerySizeField`). The zones are written in the building's frame and the sizes are the
 // building's, so the field stands, turns and scales with the frame (../../standard/size-field.puck's `frame`): in a
@@ -100,12 +100,14 @@ let wonderSizes = [{ key: "full", value: 1 }, { key: "small", value: lookWonderS
 
 // The shortcuts' mailboxes, keyed by body index: `gallery.wonder` writes its value to the row named for its setting
 // (`wonder` and the setting's name) under the body it acts on, and the rules below apply it and empty the cell. The
-// seats' and visitors' bodies hold a cell each.
-let wonderAskBodies = map(range(0, (seatPopulation + visitorPopulation)), body => $"{body}")
+// world's `seats` local seats' bodies (0 to seats - 1) hold a cell from boot, and each row has room for `players` cells,
+// so every body a player holds at once (a visitor's included) can take one.
+function wonderAskBodies(seats) = map(range(0, seats), body => $"{body}")
 
 // `aisle` says level 1's south aisle stands, which the toybox's spawn point stands on: a world that stands the size field
-// without level 1's floor (the tree's lab) leaves it out.
-template galleryWonder(frame, aisle = true) {
+// without level 1's floor (the tree's lab) leaves it out. `seats` and `players` are the world's: its local seats, and
+// every body its players hold at once.
+template galleryWonder(frame, seats, players, aisle = true) {
   // The pass's mailbox (`wonderpass`) is the door every grant of the pass goes through: the shortcut writes it, and so
   // does a puzzle that grants the pass (mouse-house.puck's cake).
   state {
@@ -120,20 +122,20 @@ template galleryWonder(frame, aisle = true) {
         name: "wonderpass"
         kind: Int
         enum: "WonderSwitch"
-        capacity: length(wonderAskBodies)
-        cells: map(wonderAskBodies, body => { key: body, value: 0 })
+        capacity: players
+        cells: map(wonderAskBodies(seats), body => { key: body, value: 0 })
       }
       row {
         name: "wondersize"
         kind: Fixed
-        capacity: length(wonderAskBodies)
-        cells: map(wonderAskBodies, body => { key: body, value: "0" })
+        capacity: players
+        cells: map(wonderAskBodies(seats), body => { key: body, value: "0" })
       }
       row {
         name: "wondersmall"
         kind: Fixed
-        capacity: length(wonderAskBodies)
-        cells: map(wonderAskBodies, body => { key: body, value: "0" })
+        capacity: players
+        cells: map(wonderAskBodies(seats), body => { key: body, value: "0" })
       }
     }
   }

@@ -1,0 +1,41 @@
+// The gallery's own worlds' world-level choices: what gallery.puck and its variant roots (gallery-shell.puck,
+// gallery-half.puck, gallery-double.puck) decide beside the building they stand (building/root.puck's `galleryStand`).
+// Its seats and visitors, the body capacity they and the building's own bodies sum to, the spawn its seats boot at, who
+// it admits, and the patrol tool's samples. A module library of the gallery's worlds, not of the building: another world
+// that stands the gallery makes these choices itself (../official/official.puck).
+
+import "../standard/visitors"
+import "shapes"
+import "building/root"
+
+// The bodies the gallery's players hold at once: its local seats and its visitors (shapes.puck's populations).
+let galleryPlayers = (seatPopulation + visitorPopulation)
+
+// The world-level rows of a gallery world standing the building in `frame` with `floors`.
+template galleryWorldChoices(frame, floors) {
+  // Sample the body around the viewport centre under this world's chase framing.
+  views {
+    patrolSamples [
+      { x: 0.5, y: 0.3 }
+      { x: 0.46, y: 0.68 }
+      { x: 0.54, y: 0.68 }
+      { x: 0.42, y: 0.38 }
+      { x: 0.58, y: 0.38 }
+    ]
+  }
+
+  // Sessions observe the whole world at the replica tier; the gallery admits no visitor's body of its own.
+  admission [sessionAdmissionRow(domain: "*")]
+
+  // The seats boot on the west forecourt facing the entrance, with the hall's length beyond it.
+  spawnPoints [galleryForecourtSpawn(frame)]
+
+  // The gallery's population (shapes.puck's `galleryPopulation`: its seats, its visitors and the further slots it keeps),
+  // and the bodies the building stands on its own.
+  bodies {
+    capacity: (galleryPopulation + galleryStandBodies(floors))
+    localSeats: seatPopulation
+    networkPlayers: visitorPopulation
+    seatSpawns [forecourt]
+  }
+}

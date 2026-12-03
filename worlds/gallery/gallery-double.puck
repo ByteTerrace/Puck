@@ -10,12 +10,17 @@ documentId: "gallery-double"
 
 import "defaults"
 import "../standard/fir-fiber"
+import "shapes"
 import "building/layout"
 import "building/root"
+import "gallery-world"
 
 metadata {
   title: "Gallery at twice its size"
   description: "The gallery stood at twice its size, its physics scaled with it."
 }
 
-galleryRoot(frame: frameOf(position: gallerySite, scale: 2), floors: galleryFloorsDebug, home: "building/")
+let doubleFrame = frameOf(position: gallerySite, scale: 2)
+
+galleryStand(frame: doubleFrame, floors: galleryFloorsDebug, seats: seatPopulation, players: galleryPlayers, home: "building/")
+galleryWorldChoices(frame: doubleFrame, floors: galleryFloorsDebug)

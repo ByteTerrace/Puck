@@ -1,30 +1,45 @@
-// The official world: the one the release builds, hosts and ships to players. It imports the gallery package alone,
-// basing on its entry (../gallery/gallery.puck: the whole building on the gallery set, the Moth seating every local
-// player), and changes what a hosted world needs:
+// The official world: the one the release builds, hosts and ships to players. It stands alone, on the gallery's set,
+// and composes the gallery package's modules the way any author's world does: it stands the building with every floor
+// the owner laid out (../gallery/building/root.puck's `galleryStand`) and its painting wing, and makes every
+// world-level choice itself:
 //
 //   who it is      its authority namespace, which a client joining from another machine names its authority by
-//   who it seats   one to four local players in split screen (the gallery's four seats, the standard player's
-//                  per-seat-count panes), and up to `officialVisitors` networked players, each in a body of its own
-//                  above every body the gallery stands
+//   who plays      the Moth (the gallery's player module), under the gallery's day and moon, with the set's controls
+//   who it seats   one to four local players in split screen (the standard player's per-seat-count panes), and up to
+//                  `officialVisitors` networked players, each in a body of its own
 //   who it admits  sessions that watch it whole, and visitors from any authority that completes the federation
 //                  handshake, each granted its own body and Control over what a local seat works in the building
-//                  (the gallery's `galleryVisitorControls`)
+//                  (`galleryVisitorControls`)
 //
 // A client joins it by booting this same document with `--connect`: its local seats cross to the hosted authority as
 // one party, each with its own pane. Boot it with `--world worlds/official`.
 
 schema: "puck.world.definition.v1"
-basis: "../gallery/gallery"
+basis: "../gallery/set"
 documentId: "official"
 
+import "../standard/noclip"
+import "../gallery/player"
+import "../gallery/day-alone"
+import "../gallery/moon-frame"
+import "../gallery/set-controls"
+import "../gallery/exposure"
+import "../standard/place"
+import "../standard/flashlight"
+import "../standard/size"
+import "../standard/fir-fiber"
+import "../standard/benchmark"
 import "../standard/visitors"
-import "../gallery/shapes"
 import "../gallery/building/layout"
 import "../gallery/building/root"
+import "../gallery/painting-room"
+import "../gallery/route"
 
-// The most networked players one authority admits: a scaling target, raised as the engine's per-body costs fall,
-// toward a capital city's crowd.
+// The local seats one machine plays in split screen, and the most networked players one authority admits: a scaling
+// target, raised as the engine's per-body costs fall.
+let officialSeats = 4
 let officialVisitors = 64
+let officialPlayers = (officialSeats + officialVisitors)
 
 metadata {
   title: "Puck"
@@ -35,18 +50,51 @@ host {
   authorityNamespace: "official"
 }
 
-// The gallery's population holds `visitorPopulation` visitors; this world holds `officialVisitors`. A visitor takes the
-// highest free body, so the bodies added above the gallery's are the visitors' and no body the building stands moves.
-// A visitor whose connection drops keeps its body parked for a while, so a client that reconnects resumes it.
+galleryStand(frame: galleryFrame, floors: galleryFloorsAll, seats: officialSeats, players: officialPlayers, home: "../gallery/building/")
+
+// The seats boot on the forecourt facing the entrance.
+spawnPoints [galleryForecourtSpawn(galleryFrame)]
+
+// A body for each player at once, local or visiting, and the bodies the building stands on its own. A visitor takes the
+// highest free body; one whose connection drops keeps its body parked for a while, so a client that reconnects resumes
+// it.
 bodies {
-  capacity: ((galleryRootBodies(galleryFloorsAll) - visitorPopulation) + officialVisitors)
+  capacity: (officialPlayers + galleryStandBodies(galleryFloorsAll))
+  localSeats: officialSeats
   networkPlayers: officialVisitors
   reconnectGraceSeconds: 30
+  seatSpawns [forecourt]
 }
 
-// Sessions observe the whole world at the replica tier, as the gallery's do. Visitors receive the standard visitor row
-// with Control over the toybox's decks, the shape displays' consoles and the game stations' tables.
+// Sessions observe the whole world at the replica tier. Visitors receive the standard visitor row with Control over
+// the toybox's decks, the shape displays' consoles and the game stations' tables.
 admission [
   sessionAdmissionRow(domain: "*")
   visitorAdmissionRow(domain: "*", controls: galleryVisitorControls(galleryFloorsAll))
 ]
+
+// The board game room's chess vocabularies (../gallery/game-stations.puck's header), which the stations' rules fold.
+state {
+  enum PieceKind {
+    None
+    Pawn
+    Knight
+    Bishop
+    Rook
+    Queen
+    King
+  }
+
+  enum MoveKind {
+    Illegal
+    Quiet
+    Capture
+    EnPassant
+    Castle
+  }
+
+  enum TurnColor {
+    White
+    Black
+  }
+}

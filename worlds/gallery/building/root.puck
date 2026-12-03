@@ -1,10 +1,19 @@
-// What a world that boots the gallery alone stands beside the building: the grounds it stands on, the seat's spawn on
-// the west forecourt facing the entrance (where the play wheel's Respawn, `body.pose home`, returns too), the population
-// the building's modules ask for, the building's places (regions.puck), and the font its labels and signs emboss in. A
-// module library: the gallery roots (../gallery.puck, ../gallery-shell.puck and the scaled roots ../gallery-half.puck
-// and ../gallery-double.puck) each expand `galleryRoot(frame, floors, home)` with their own frame and floors over the
-// gallery set (../set.puck), beside the documents the building reads (../README.md, "The modules"). A world that
-// changes what a root stands bases on that root and refines its rows (../../official/official.puck).
+// The gallery stood as a world's own site: the building, its places, the grounds it stands on, the size register its size
+// field writes, the placement envelope its scales need and the font its labels and signs emboss in. A module library:
+// a world imports it and expands `galleryStand(frame, floors, seats, players, home)` once, and makes every world-level
+// choice itself (the gallery's own roots in ../gallery-world.puck, the official world in ../../official/official.puck):
+// its namespace, admission, body capacity, seats and spawn, sky and metadata. The functions below give the values those
+// choices read from the building:
+//
+//   galleryForecourtSpawn(frame)     the spawn point on the west forecourt, facing the entrance, for a world that seats
+//                                    its players there (`bodies.seatSpawns [forecourt]`)
+//   galleryStandBodies(floors)       the bodies the building's modules stand on their own (the game stations' cards and
+//                                    pieces), which a world adds to its players' bodies in `bodies.capacity`
+//   galleryVisitorControls(floors)   what a visitor needs Control over to work what a local seat works, for the
+//                                    standard's `visitorAdmissionRow` (../../standard/visitors.puck)
+//
+// The world also imports the documents the building's modules read (building.puck's header: the standard's place, size
+// and fir-fiber) and, while level 2 stands the game stations, declares the chess vocabularies (../game-stations.puck).
 // `home` is the path from the expanding document to this folder (building.puck's `galleryBuilding`).
 
 import "../../standard/frame"
@@ -31,14 +40,21 @@ let galleryGrounds = {
   z0: (forecourtSouth - galleryGroundsMargin)
   z1: (galleryDepth + galleryGroundsMargin)
 }
-// The seat's spawn: on the west forecourt, nine metres out from the entrance on the nave's line, facing it (yaw 270
-// faces +X, into the hall).
-let galleryForecourtSpawn = [(galleryWestOut - 9), galleryFloor[0], naveMid]
+// The forecourt spot: on the west forecourt, nine metres out from the entrance on the nave's line, in the building's
+// frame.
+let galleryForecourt = [(galleryWestOut - 9), galleryFloor[0], naveMid]
 
-// The bodies a building's floors ask for: the gallery's own (the lift cars, the seats and the visitors,
-// shapes.puck's `galleryPopulation`) and, while level 2 holds the game stations, room for each station's largest game.
-function galleryRootBodies(floors) = (galleryPopulation +
-  (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
+// The spawn point `forecourt` on the forecourt spot, facing the entrance (yaw 270 faces +X, into the hall), where the
+// play wheel's Respawn (`body.pose home`) returns a seat that spawned there.
+function galleryForecourtSpawn(frame) = {
+  id: "forecourt"
+  position: galleryAt(frame, galleryForecourt)
+  yawDegrees: frameYaw(frame, 270)
+}
+
+// The bodies a building standing `floors` stands on its own: while level 2 holds the game stations, room for each
+// station's largest game.
+function galleryStandBodies(floors) = (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0)
 
 // The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
 // (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries
@@ -51,24 +67,16 @@ function galleryVisitorControls(floors) = concat(
   (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
 )
 
-template galleryRoot(frame, floors, home) {
-  // Sample the body around the viewport centre under this world's chase framing.
-  views {
-    patrolSamples [
-      { x: 0.5, y: 0.3 }
-      { x: 0.46, y: 0.68 }
-      { x: 0.54, y: 0.68 }
-      { x: 0.42, y: 0.38 }
-      { x: 0.58, y: 0.38 }
-    ]
-  }
-
-  admission [sessionAdmissionRow(domain: "*")]
-  galleryBuilding(frame: frame, floors: floors, home: home)
+// The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
+// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`).
+template galleryStand(frame, floors, seats, players, home) {
+  galleryBuilding(frame: frame, floors: floors, seats: seats, players: players, home: home)
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.
   galleryRegions(places: galleryBuildingPlaces)
 
+  // The size register the building's size field writes, ranging over every size the field gives a body in a building
+  // stood at the scales the frame admits.
   state {
     body [
       {
@@ -82,19 +90,6 @@ template galleryRoot(frame, floors, home) {
         }
       }
     ]
-  }
-
-  // The seats boot on the west forecourt facing the entrance, with the hall's length beyond it; the building declares its
-  // own spawn points.
-  spawnPoints [
-    { id: "forecourt", position: galleryAt(frame, galleryForecourtSpawn), yawDegrees: frameYaw(frame, 270) }
-  ]
-
-  bodies {
-    capacity: galleryRootBodies(floors)
-    localSeats: seatPopulation
-    networkPlayers: visitorPopulation
-    seatSpawns [forecourt]
   }
 
   prototypes {
