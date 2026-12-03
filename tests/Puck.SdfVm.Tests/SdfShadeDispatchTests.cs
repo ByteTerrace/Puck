@@ -11,6 +11,8 @@ using Xunit;
 
 namespace Puck.SdfVm.Tests;
 
+// The light selection law reads the process-wide cadence counts as a delta, so the class runs alone.
+[Collection(name: ProcessWorkCollection.Name)]
 public sealed class SdfShadeDispatchTests {
     [Theory]
     [InlineData(false)]

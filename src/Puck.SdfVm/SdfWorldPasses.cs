@@ -505,7 +505,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// (<see cref="SdfUpdateRates.Views"/>, no locked tick, no converging capture, a host paced to a display) one
     /// residency, the one that has gone longest past the slowest tier's period without a capture, so the worlds nothing
     /// shows cost a frame at most one capture; on any other frame every owed residency. Each residency the minimum serves
-    /// is staged once the frame's packs are done (<see cref="ReadsPrepared"/>). Every other residency is
+    /// is staged once the frame's packs are done (<see cref="ReadsPrepared"/>), and so is the host while it owes its
+    /// minimum, whether or not a view renders it. Every other residency is
     /// prepared only for an instance the frame reads (<see cref="PrepareRead"/>), or when a recording or a new binding
     /// reaches it.</remarks>
     public void BeginFrame(in FrameContext context, JobPool? jobs = null) {
@@ -580,6 +581,12 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Minimum);
             CaptureForPack(residency: due, context: in context);
             m_minimumServed.Add(item: due);
+        }
+        // The host was captured above, every frame. Its pack can move what its World set binds as any residency's can, so
+        // a host that owes its minimum is staged with the rest (StageMinimum): a frame whose views all stand renders
+        // nothing that would stage it, and its background work would wait unbound for an upload that never comes.
+        if (m_host is { IsReleased: false, OwesPreparation: true } owed) {
+            m_minimumServed.Add(item: owed);
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.MinimumHeld, amount: held);
         // The host's pack needs nothing the readers' rounds resolve: its screens' sources were published before the frame
