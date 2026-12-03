@@ -248,8 +248,8 @@ Example:
 
 ```text
 worlds/gallery/building/hall.puck(3,1): error PUCK016: The imported source 'shell' does not parse, so the importer cannot tell whether it is a library or a document. It reports:
-  worlds/debug/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
-  Fix the error in 'worlds/debug/shell.puck' and compile again.
+  worlds/gallery/building/shell.puck(12,5): error PUCK001: Expected '}' closing block for 'rule', but found 'let'.
+  Fix the error in 'worlds/gallery/building/shell.puck' and compile again.
   imported from worlds/gallery/gallery.puck(2,1): Imported 'gallery/hall' here.
 ```
 

@@ -78,7 +78,7 @@ The debug world authors these: its paintings and arrival frames carry
 the night field step from `Glimpsed`, the hearth from `Watched`, the
 standard citizen and vehicle kits carry a far tier, and the toybox's twelve
 decks and the range's three televisions carry an attention
-(`worlds/gallery/building/toybox.puck`, `worlds/debug/range.puck`). The device
+(`worlds/gallery/building/toybox.puck`, the prior-art `experimental/debug-world/range.puck`). The device
 row's three machines author none: the machine debugger drives them from bodies
 no human occupies.
 
@@ -118,7 +118,7 @@ Each step names the check that shows it worked.
    reads this world's ticks one by one; lapse the pair as one unit when both
    stand below their bars. Check: `world.rate` on the moon reads lapsed ticks
    while nobody stands near either side of the seam, and
-   `worlds/debug/moon-seam-tests.puck` still reproduces.
+   the prior-art `experimental/debug-world/moon-seam-tests.puck` still reproduces.
 2. **A lapsed body coasts by its producer's law.** A lapsed body stands where
    it stood. A curve follower's station has an exact closed form already
    (`WorldPopulation`'s `AdvanceCurveArc`, which carries its remainder); a
