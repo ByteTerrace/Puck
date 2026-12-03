@@ -1,7 +1,7 @@
 // An agreement between two worlds, each owning its half: one world offers, the other grants, and the agreement stands
 // only while both do. No world writes the other's state: each half publishes the row it owns, follows the other's
 // (a state row's `follows`), and decides by its own rules what the other's row means for it. A door onto another world
-// is one (the debug world's moon doors, worlds/debug/moon-door.puck and worlds/debug/moon.puck); so is a trade, a
+// is one (the old debug world's moon doors, prior art in experimental/debug-world/moon-door.puck and moon.puck); so is a trade, a
 // duel's challenge or any handshake across worlds. A module library: it hands its importers templates and emits no
 // document.
 //

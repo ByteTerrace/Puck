@@ -58,7 +58,11 @@ runs on those worlds.
 
 **Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
 lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges
-each one as it hands back (the owner's ruling, after a lead messaged its lanes to stop early).
+each one as it hands back (the owner's ruling, after a lead messaged its lanes to stop early). The
+machine stays winding down until the owner says otherwise: findings a lane, partner or review hands in
+are recorded as open work, never turned into new lanes, and a new lane starts only when the owner
+explicitly asks for that lane (the owner's ruling, after a lead read "take care of the rest" as leave
+to restart lanes).
 
 **Owner questions.** When the owner asks what the lead thinks (a direction, a priority, a plan), the
 lead answers and waits; it launches lanes on that direction only when the owner says to. A standing

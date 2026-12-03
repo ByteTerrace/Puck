@@ -83,8 +83,8 @@ states the traits to hit, so the next reader can find the same images.
 **Who decides.** Look intent is the lead's and the lanes' artistic freedom
 (the owner's ruling): they draft it from these references and their own
 knowledge and hold work to it; the owner corrects a specific miss and never has
-to point out the obvious. Each place's guide (`worlds/debug/<place>.md` or its
-section of `worlds/debug/debug.md`) names its reference panels and its look
+to point out the obvious. Each place's guide (the old debug world's `experimental/debug-world/<place>.md`, prior art, or
+the gallery's `worlds/gallery/*.md`) names its reference panels and its look
 intent in a sentence or two.
 
 **How it is judged.** References come before the build: the place's panels,

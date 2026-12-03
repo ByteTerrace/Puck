@@ -136,8 +136,8 @@ the presentation side.
   press's row has not been watched writing a file.
 - **`LinearResampler` is linear**, not polyphase or anti-aliased.
 - **No gallery root or lab carries a voiced HUD sign.** The guide panel
-  (`worlds/debug/guide.puck`) is imported only by the debug world, which no
-  agent boots while the gallery is the focus (AGENTS.md).
+  (prior art in `experimental/debug-world/guide.puck`) belonged to the old debug
+  world, which nothing builds or boots (AGENTS.md).
 - The references' and README's canaries (`voice-babble`,
   `music-conditional-layer-and-embellishment`, `instrument-clock-source`) sit
   under `experimental/`, which is prior art: never run them.
@@ -152,8 +152,8 @@ the lead runs (AGENTS.md, "Code first, verification after").
 - Headless speech: on a gallery root or lab whose HUD carries a voiced `Text`
   element, run the reference's `audio.render` recipe
   ([text speech](../../../docs/reference/audio.md#text-speech)) twice; two
-  exports of unchanged text and voice are byte-identical. The guide panel in
-  `worlds/debug/guide.puck` is the authored example (see Open gaps).
+  exports of unchanged text and voice are byte-identical. The prior-art guide panel in
+  `experimental/debug-world/guide.puck` is the authored example (see Open gaps).
 - Live sound needs a windowed World with an audio device: read `audio.state`
   (device, frames, faults, `peak`), `audio.emitters`, `audio.mix`,
   `speaker.state` (including `lastCue:<token>`) and `voice.state` over stdin.

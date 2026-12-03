@@ -460,7 +460,8 @@ one boundary.
 
 **Evidence.** [Cross-world interaction](../plans/cross-world.md);
 [portals in play, section 4](../plans/portals-in-play.md#4-a-door-onto-another-world-opened-in-play);
-`worlds/debug/follows-tests.puck`; `worlds/debug/moon-door-tests.puck`.
+`worlds/debug/follows-tests.puck`; the old debug world's moon doors,
+`experimental/debug-world/moon-door-tests.puck` (prior art).
 
 ## Influence between worlds is a delayed value and a tide
 

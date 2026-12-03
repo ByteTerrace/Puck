@@ -829,11 +829,11 @@ is in `sdf.rows.check` unless the table names another reading.
 | Lockstep packing | `world.lockstep on`, which exists, across a hand-over that changes a count | Start overs on locked frames; and a locked frame with no allocation or free adds none | R1b |
 | A straddle by a host-drawn body and by a rigid copy | A tour stop that holds one of each across the gallery glass and then withdraws it | Clipped rows by owner kind (host, copy, in place), each non-zero; rows whose clip ended and that stage their base draw again | R1c |
 
-`worlds/debug/portal-rows.puck` supplies the missing host-mesh witness: the brass
+`experimental/debug-world/portal-rows.puck` (prior art) supplies the missing host-mesh witness: the brass
 authored diamond is a host draw, and its teal field keel is an in-place draw.
 Its neutral timeline keeps it in `WorldCreationInstances`; the added highest
 population slot leaves existing indices intact. The idle fuzzer stand-in
-(`worlds/debug/stand-in.puck`, placed by `worlds/debug/fuzzer.puck`) is a rigid
+(`worlds/debug/stand-in.puck`, placed by the prior-art `experimental/debug-world/fuzzer.puck`) is a rigid
 copy by `WorldRigidAssets.IsRigid`. The tour holds and withdraws each at the
 linked paintings. These are source-confirmed owner kinds; the straddle,
 its picks and its appearance still require the [windowed check](#windowed-r1c-verification-request).
@@ -1223,7 +1223,7 @@ so giving clipping its slot does not change its material frame. The debug
 world's `portal-row-witness` combines a brass authored diamond (host) and a teal
 field keel (in place) under a neutral timeline. It occupies the extra highest
 population slot, body 560; existing bodies, including the rigid stand-in 44,
-keep their indices. `worlds/debug/sweep.json` adds paired straddle/withdrawal
+keep their indices. the old debug world's `experimental/debug-world/sweep.json` (prior art) added paired straddle/withdrawal
 stops for both witnesses.
 
 `SdfMeshRowsLawTests` covers all three source-owner kinds, an authored plane

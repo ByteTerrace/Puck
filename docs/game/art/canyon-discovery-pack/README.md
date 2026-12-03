@@ -111,7 +111,7 @@ do not copy the old hall switches' seat-one shortcut.
 
 ## Portals as spatial experiments
 
-The [actual painting wing](../../../../worlds/debug/paintings.md) has distinct
+The [old painting wing](../../../../experimental/debug-world/paintings.md) (prior art) has distinct
 experiments. Give each enough room to make its effect visible:
 
 - Garden and night are separate destinations. Their canvases reach the floor,
@@ -130,7 +130,7 @@ decorative wall area. Keep all return paths readable.
 
 ## Wonderland and linked-device play
 
-[Wonderland](../../../../worlds/debug/wonderland.md) changes the player's scale
+[Wonderland](../../../../experimental/debug-world/wonderland.md) (prior art) changes the player's scale
 to one quarter. Devices and furniture remain ordinary size. Keep two ways into
 the same annex: an ordinary doorway and the large painting whose counterpart
 is the floor-level mouse-hole. A visitor who already played at full size can
@@ -151,7 +151,7 @@ small. A compact content/model selector belongs beside the relevant machine,
 not on an enormous generic arcade shell. Screen images use the shipped
 homebrew/test content. Each player has a clear position and input route.
 
-Use the [authored devices](../../../../worlds/debug/devices.md#the-devices)
+Use the [authored devices](../../../../experimental/debug-world/devices.md#the-devices) (prior art)
 as the dimensional authority: the portrait Brick is 75 by 133 by 27.5 mm; the
 Advanced clamshell is 84.6 by 82 by 23.7 mm closed, with a 150-degree opening;
 the Deck is 160 by 168 by 64 mm beside its 27-inch tube television. At quarter
@@ -180,9 +180,9 @@ loose pieces cluttering the public route.
 | Table | Visible identity |
 |---|---|
 | [Chess](../../../../worlds/gallery/game-station.md) | Square board, opposing seats, chunky pieces and capture trays. |
-| [Go](../../../../worlds/debug/go.md) | Timber board, black/white stones and bowls. |
-| [Reversi](../../../../worlds/debug/reversi.md) | Distinct disc board and side trays. |
-| [Alchemy](../../../../worlds/debug/alchemy.md) | Discovery cauldron, two ingredient wells, element medallions and recipe-book readout. |
+| [Go](../../../../experimental/debug-world/go.md) (prior art) | Timber board, black/white stones and bowls. |
+| [Reversi](../../../../experimental/debug-world/reversi.md) (prior art) | Distinct disc board and side trays. |
+| [Alchemy](../../../../experimental/debug-world/alchemy.md) (prior art) | Discovery cauldron, two ingredient wells, element medallions and recipe-book readout. |
 | [Granary board](../../../../worlds/debug/granaries.md) | A four-by-four physical resource board with timber stores, water/power providers and a readout lectern. It demonstrates observed provider state as a small living model. |
 | [Patience](../../../../worlds/gallery/game-station.md) | The game station: a table whose glass plays chess, Klondike and FreeCell, with columns, stock/waste and foundations; one playing seat. |
 
@@ -195,18 +195,18 @@ props replacing two of the games.
 
 The upper studio pairs the existing avatar turntable and multi-angle views with
 a small, legible pose/motion console. A nearby
-[desktop nook](../../../../worlds/debug/desktop.md) lets a player engage a normal
+[desktop nook](../../../../experimental/debug-world/desktop.md) (prior art) lets a player engage a normal
 computer and see the live recursive desktop capture. The proximity guide and
 voice provide short explanations along the route; the companion and addons
 remain part of the visit rather than becoming extra empty exhibit rooms.
 
-The [camera course](../../../../worlds/debug/debug.md#the-camera-course) becomes
+The [camera course](../../../../experimental/debug-world/debug.md#the-camera-course) (prior art) becomes
 a connected passage: tight turn, low soffit, columns and warm/cool neighbouring
 bays, with the recorded probe screen at its end. These remain real clearances,
 lighting conditions and viewing routes, not arbitrary scenery. The lift and
 stair landings also give useful camera comparisons during the normal visit.
 
-The [rate range](../../../../worlds/debug/range.md) stays outside with a long,
+The [rate range](../../../../experimental/debug-world/range.md) (prior art) stays outside with a long,
 unbroken sight line and its near/far bodies, screens and garden windows. Nearby
 steps, ramps and open ground lead into the flight route, slopes and overlook.
 Keep the valley floor spacious; do not turn every outdoor surface into a prop

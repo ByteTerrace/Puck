@@ -1,5 +1,8 @@
 # The valley, the moons and the flight between
 
+Paths under `experimental/debug-world/` name the old debug world, prior art that
+nothing builds; its places are rebuilt in the gallery, the labs and the standard.
+
 The owner's direction: the gallery and its surroundings sit in a relatively
 deep valley, under a sky with moons that carry portals and can be reached by
 flying up through the atmosphere into space, by ship or through a portal. Phases 2 onward wait for
@@ -28,7 +31,7 @@ work in the debug world; quarantined worlds stay quarantined.
 
 ## Phases
 
-The valley itself is built: `worlds/debug/valley.puck` is eight separately
+The valley itself is built: `experimental/debug-world/valley.puck` is eight separately
 editable terrain sectors from `worlds/standard/terrain.puck` around a clear
 floor that keeps every exhibit, with an overlook, a 6000 m draw distance and
 local fall recovery in place of the global fall floor. Each sector collides as
@@ -99,7 +102,7 @@ The phases above stay the long plan; this feature builds the parts of phases
 
 ### What it is made of
 
-The moon is a world of its own, `worlds/debug/moon.puck`: a cratered sphere
+The moon is a world of its own, `experimental/debug-world/moon.puck`: a cratered sphere
 about its origin, with a pull toward its centre inside a reach and none beyond
 it. The debug world and the moon share one frame up to a shift
 (`moon-frame.puck`'s `moonCentre`), and that one relation places everything:
@@ -119,7 +122,7 @@ what a federated world is for.
 | The air's height | Keyed sky layers and the height fog; `timeline.clocks` | A view clock (`WorldClockView`): a clock whose phase is how far the viewer stands from a point |
 | The ship | A kit and a `fly` program in `worlds/standard/ship.puck`: three holds (`WorldHold`) over the walk program's operations | None |
 | The pilot's camera | A camera program in `worlds/standard/ship.puck` (`shipCamera`) | The kit's rider camera (`WorldMount.Camera`), and the ridden body delivered with its rider (`EntitySnapshot.Mount`) |
-| The flight as one line | A `routes` row (`worlds/debug/moon-route.puck`) played by the standard's walk-and-fly seat program (`flightSeatProgram`) | A route's flight step (`WorldRouteStep.Fly`) and a seat program's climb and sink buttons (`WorldSeatProgramOp.Rise`) |
+| The flight as one line | A `routes` row (`experimental/debug-world/moon-route.puck`) played by the standard's walk-and-fly seat program (`flightSeatProgram`) | A route's flight step (`WorldRouteStep.Fly`) and a seat program's climb and sink buttons (`WorldSeatProgramOp.Rise`) |
 | Boarding | `ControlApplication` and `WorldEngagement.Compose` (possession), `WorldPerceptionAnchor`, the context button's engage probe | The kit's `mount` facet (`WorldMount`): the pilot's own body rides the body it drives, and `mount.board` (`WorldMountBoard`) boards it on a press from beside it |
 | The seam | `WorldAdjacency` rows, `WorldAdjacencyOwnership.Sweep`, the transfer escrow | A rider crosses behind the body it rides, and the destination hands it that body to drive again; past an edge authored `Apart` the seat is presented in the neighbour's own scene |
 | A ship that stays a ship | `kits.assignment.select` and `looks.assignment.select` by a body register, as the Moth's suit crosses | None |
