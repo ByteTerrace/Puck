@@ -52,9 +52,10 @@ function galleryForecourtSpawn(frame) = {
   yawDegrees: frameYaw(frame, 270)
 }
 
-// The bodies a building standing `floors` stands on its own: while level 2 holds the game stations, room for each
-// station's largest game.
-function galleryStandBodies(floors) = (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0)
+// The bodies a building standing `floors` stands on its own: its lift cars when `lifts` is enabled, and room for each
+// level-2 game station's largest game when `gameStations` is enabled.
+function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
+  (galleryModulesOf(floors).gameStations ? (gameStationBodies * galleryRoomStood) : 0))
 
 // The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
 // (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries
@@ -68,9 +69,18 @@ function galleryVisitorControls(floors) = concat(
 )
 
 // The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
-// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`).
-template galleryStand(frame, floors, seats, players, home) {
-  galleryBuilding(frame: frame, floors: floors, seats: seats, players: players, home: home)
+// `players` bodies for its players at once (seats and visitors, building.puck's `galleryBuilding`). `portalLibrary`
+// and `portalWiring` default to empty (mirrors, linking to no other world) so each world chooses its own destinations.
+template galleryStand(frame, floors, seats, players, home, portalLibrary = [], portalWiring = []) {
+  galleryBuilding(
+    frame: frame,
+    floors: floors,
+    seats: seats,
+    players: players,
+    home: home,
+    portalLibrary: portalLibrary,
+    portalWiring: portalWiring
+  )
   // The building's places (regions.puck): the storeys a scripted route reads, and the inside the toybox's decks attend
   // from.
   galleryRegions(places: galleryBuildingPlaces)
