@@ -20,8 +20,9 @@ public enum SeatActivationPolicy : byte {
     /// <summary>The seat stays empty at boot; its body is minted the first time something claims it.</summary>
     OnDemand,
 }
-/// <summary>The built-in session census. Local players occupy the split-screen seats; network players are represented
-/// by authoritative local stand-ins until a transport supplies their intent stream. Every field except
+/// <summary>The built-in session census. Local players occupy the split-screen seats; a remote human arrives at the
+/// seats' spawns (<see cref="SeatSpawns"/>, or <see cref="SeatPose"/>), cycled by its peer index, while
+/// <see cref="Distribution"/> places only the bodies the world itself simulates. Every field except
 /// <see cref="NetworkPlayers"/> and <see cref="ReconnectGraceSeconds"/> is optional; the resolved (non-"Raw")
 /// property of each field's own name states its ABSENT semantics. Seat 0 (player 1) must be
 /// <see cref="SeatActivationPolicy.Eager"/> when any local seat is declared — the session always needs a first

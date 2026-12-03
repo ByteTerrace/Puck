@@ -577,7 +577,15 @@ public sealed partial class WorldPopulation {
                 altitudeUnit: altitudeUnit
             )
         );
-        if (m_distribution.Points is { Length: > 0 } points) {
+        // A remote human is a player, not a census stand-in: it arrives where the world's seats arrive, cycling its
+        // seat spawns by peer offset, as it already drives the world's seat kit. The census distribution places only
+        // the bodies the world itself simulates.
+        if (entry.IsRemoteHuman && (m_seatSpawns.Length > 0)) {
+            var seatSpawn = m_seatSpawns[(offset % m_seatSpawns.Length)];
+
+            entry.SpawnPosition = seatSpawn.Position;
+            entry.SpawnYaw = seatSpawn.YawRadians;
+        } else if (m_distribution.Points is { Length: > 0 } points) {
             var basePoint = points[(offset % points.Length)];
 
             entry.ProducerState.PreferredAltitude = basePoint.Position.Y;
