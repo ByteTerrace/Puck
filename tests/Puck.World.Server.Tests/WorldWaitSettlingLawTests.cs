@@ -186,12 +186,20 @@ public sealed class WorldWaitSettlingLawTests {
         console.Clock.Advance(by: TimeSpan.FromSeconds(seconds: 5));
         console.Source.Collect();
 
-        Assert.Equal(
-            actual: console.Answered,
-            expected: [
-                ("world.wait ready 600", true, "[engine: not ready when this call's answer was due, so world.wait released: the pipeline set is building]"),
-                ("probe", false, "[probe]"),
-            ]
+        // The refusal names the engine's reason first; what else stands in the process's door (HostWaits, which other
+        // tests in this process may be holding) follows it, so only the engine's part is pinned.
+        Assert.Collection(
+            console.Answered,
+            refused => {
+                Assert.Equal(expected: ("world.wait ready 600", true), actual: (refused.Item1, refused.Item2));
+                Assert.StartsWith(
+                    expectedStartString: "[engine: not ready when this call's answer was due, so world.wait released: the pipeline set is building",
+                    actualString: refused.Item3,
+                    comparisonType: StringComparison.Ordinal
+                );
+                Assert.EndsWith(expectedEndString: "]", actualString: refused.Item3, comparisonType: StringComparison.Ordinal);
+            },
+            probe => Assert.Equal(expected: ("probe", false, "[probe]"), actual: probe)
         );
     }
     // THE LAW (C0.4): a wait that releases before its condition holds names what stands, never the bare timeout: while a
