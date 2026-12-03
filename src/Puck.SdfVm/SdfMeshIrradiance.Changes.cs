@@ -240,6 +240,33 @@ public sealed partial class SdfMeshIrradiance {
         }
         return true;
     }
+    // The directional lights whose visibility from each fixed hit a device relight of a probe that keeps its hits takes
+    // from the probe's cache (SdfMeshProbeRelight.KeptWord): bit d for light d below KeptLights where it casts now and
+    // cast at the probe's last relight along the same direction, under the same local inputs (so the same materials,
+    // which decide whether a hit faces the light), and where no geometry change since that relight meets the light's
+    // shadow rays: every one starts at a hit within the probe's reach of `origin` and runs `rayReach` along the light, so
+    // the segment from `origin` along it, grown by that reach, bounds them all (MeetsSegment). A probe whose hits a change
+    // reached is traced again and keeps nothing. The device keeps a light only where its cached run was traced along the
+    // direction it holds now.
+    private static uint KeptLights(in ProbeData previous, Lighting lighting, Vector3 origin, float rayReach, (int Geometry, ChangeTree? Tree)[] changes, int geometry) {
+        if (previous.Invalid || (previous.Shading is not { Device: true } shading) ||
+            (previous.LocalVersion != lighting.LocalVersion) || (shading.Inputs.Roles != lighting.Inputs.Roles)) { return 0u; }
+
+        var before = shading.Inputs.Directions;
+        var after = lighting.Inputs.Directions;
+        var margin = (previous.Reach + SdfMeshIrradianceProbe.BoxMargin);
+        var kept = 0u;
+
+        if (before.Length != after.Length) { return 0u; }
+        for (var light = 0; (light < Math.Min(after.Length, SdfMeshProbeRelight.KeptLights)); light++) {
+            var direction = after[light].Direction;
+
+            if (!after[light].CastsShadow || !before[light].CastsShadow || (direction != before[light].Direction)) { continue; }
+            if ((previous.Geometry != geometry) && MeetsSegment(changes: changes, from: origin, margin: margin, since: previous.Geometry, to: (origin + (direction * rayReach)))) { continue; }
+            kept |= (1u << light);
+        }
+        return kept;
+    }
     // A selection's rows as sdf-probe-select reads them, exactly sized: the header rows (the volume's geometry; the
     // change count, node count, oldest change's geometry and reach; each level's spacing), then a row a change (its
     // geometry, its first node's row, its node count, and its flags: bit 0 a change of every probe, the deepest leaf from

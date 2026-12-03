@@ -384,18 +384,23 @@ public sealed partial class SdfMeshIrradiance {
             record[SdfMeshIrradianceProbe.CellWord + 1] = (uint)candidate.Cell.Y;
             record[SdfMeshIrradianceProbe.CellWord + 2] = (uint)candidate.Cell.Z;
             var reuses = false;
+            var kept = 0u;
             var probeOrigin = new Vector3(origins[i].X, origins[i].Y, origins[i].Z);
-            if (!candidate.Trace && m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var previous, hold: in hold) &&
-                ReusesLocal(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, trace: false)) {
-                row[0] |= 2;
-                reuses = true;
-                if (previous.Geometry != snapshot.Geometry) { Counters.Count(kind: LocalKept); }
+            if (!candidate.Trace && m_levels[candidate.Level].Cache.TryGetValue(candidate.Cell, out var previous, hold: in hold)) {
+                if (ReusesLocal(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, trace: false)) {
+                    row[0] |= 2;
+                    reuses = true;
+                    if (previous.Geometry != snapshot.Geometry) { Counters.Count(kind: LocalKept); }
+                }
+                kept = KeptLights(changes: snapshot.Changes, geometry: snapshot.Geometry, lighting: lighting, origin: probeOrigin, previous: in previous, rayReach: snapshot.Layout.Reach);
+                row[SdfMeshProbeRelight.KeptInputWord] = kept;
             }
             if (!probe.Invalid) {
                 var selected = row.Slice(start: SdfMeshProbeRelight.SelectedLightsWord, length: SdfMeshIrradianceProbe.LightWords);
                 var receiverReach = SurfaceReachOf(spacing: snapshot.Layout.SpacingOf(level: candidate.Level));
                 var centreRays = SelectProbeLights(lighting: lighting, origin: probeOrigin, receiverReach: receiverReach, reuseLocal: reuses, selectedRows: selected);
-                relightRays[i] = RelightRays(lighting: lighting, origin: probeOrigin, reuses: reuses, sampled: probe.Sampled, centreRays: centreRays);
+                relightRays[i] = RelightRays(lighting: lighting, origin: probeOrigin, reuses: reuses, kept: kept, sampled: probe.Sampled, centreRays: centreRays);
+                if (kept != 0u) { Counters.Add(kind: VisibilityKept, amount: BitOperations.PopCount(value: kept)); }
             }
         }
         int volumeWords;
@@ -445,10 +450,14 @@ public sealed partial class SdfMeshIrradiance {
     // correction, for each jittered ray of its quarter (SdfMeshProbeDepth.QuarterCount), its closest hit and one toward each shadowing
     // directional light from it; then `centreRays` toward the probe's selected traced lights, and one toward each
     // emitting patch in range of its centre (sdfProbeEmitters).
-    private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses, bool sampled, int centreRays) {
+    // The rays one probe's relight traces: each casting directional's shadow ray from every hit but the kept ones
+    // (KeptLights), the quarter's jittered rays and their shadow rays toward every casting directional, its centre's rays,
+    // and unless it reuses its local cube, a shadow ray from every hit toward each point light in range and one toward
+    // each emitting patch in range.
+    private static long RelightRays(Lighting lighting, Vector3 origin, bool reuses, uint kept, bool sampled, int centreRays) {
         var lights = 0L;
         foreach (var light in lighting.Lights) { if (light.CastsShadow) { lights++; } }
-        var rays = (((lights * SdfMeshProbeDepth.HitCount) + (sampled ? ((1L + lights) * SdfMeshProbeDepth.QuarterCount) : 0L)) + centreRays);
+        var rays = ((((lights - BitOperations.PopCount(value: kept)) * SdfMeshProbeDepth.HitCount) + (sampled ? ((1L + lights) * SdfMeshProbeDepth.QuarterCount) : 0L)) + centreRays);
         if (!reuses) {
             foreach (var point in lighting.Points) {
                 if (Vector3.DistanceSquared(point.Position, origin) < (point.Range * point.Range)) {

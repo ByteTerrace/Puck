@@ -281,9 +281,11 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     };
     // A point light's anchor rides the live dynamic-transform slot every call, never the cached resolution: an anchored
     // placement's pool slot can differ from frame to frame independently of the definition. A light anchored to the
-    // root of a row no body carries stands where the document puts that row, so it is static as an unanchored light is
-    // (SdfLight.IsTraced): a group of fixtures placed under one root placement is traced and occluded wherever the
-    // root stands.
+    // root of a row whose root never moves (no body carries it, it neither turns nor shifts: WorldPlacement.MovesRoot)
+    // stands where the document puts that row, so it is static as an unanchored light is (SdfLight.IsTraced): a group of
+    // fixtures placed under one root placement is traced and occluded wherever the root stands. A light on a turning
+    // row moves every frame, so tracing it would owe the irradiance volume a relight of every probe it reaches each
+    // frame; it lights as an untraced light does.
     private static void ApplyAnchors(WorldDefinition definition, SdfLights output, WorldRenderLighting? lighting, Func<WorldAnchor, SdfAnchor?>? resolveLightAnchor) {
         if (lighting?.Lights is not { } lights) {
             return;
@@ -306,7 +308,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             var standing = (
                 (anchor is WorldAnchor.Placement { ShapeId: null } placed) &&
                 light.IsRanged &&
-                (WorldDefinitionRows.FindPlacement(placements: definition.Placements, id: placed.PlacementId) is { Attach: null, Inhabit: null, Deal: null })
+                (WorldDefinitionRows.FindPlacement(placements: definition.Placements, id: placed.PlacementId) is { MovesRoot: false, Inhabit: null, Deal: null })
             );
 
             // An anchored spot's aim, and an anchored tube's half segment, turn with its anchor, as its position does.
