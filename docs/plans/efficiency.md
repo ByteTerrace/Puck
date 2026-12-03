@@ -30,7 +30,8 @@ samples, so a cold bake's taps fall by three times its gradient samples
 (`kinds=[…surface:…,crease:…]`). Walks of the field are `samples-dispatched=`
 plus four for each gradient sample whose program the start line lists ops for;
 a surface row's search takes as many walks as its probes, which
-`samples-dispatched=` counts as one. Both count what was dispatched, retried
+`samples-dispatched=` counts as one and `kernels=[…surface:…/walks=…]` counts
+from each row's answer. Both count what was dispatched, retried
 and retired work included, after the bounds skipped what they could in the
 time their measured rate allowed, so they vary with machine load; `refined=`
 and `merged=` count what landed.

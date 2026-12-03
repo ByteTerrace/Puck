@@ -54,10 +54,13 @@ public partial struct SdfEdgeRoot {
     /// and its flags.</param>
     /// <param name="tapped">One byte a row, set to one where any of its probes took the four-tap stencil and left alone
     /// elsewhere; empty to mark none.</param>
+    /// <param name="stepScale">The field's step scale in the rows' frame: the reciprocal of its Lipschitz bound, so a
+    /// value times it bounds the distance to the surface from below; zero where none is known. A measured end whose
+    /// value proves no root lies within the edge ends the row's search at once.</param>
     /// <returns>The probes taken.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="probe"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The rows' tables differ in length, or an output is shorter than they ask.</exception>
-    public static long Search(ReadOnlySpan<Vector4> points, ReadOnlySpan<Vector4> edges, SdfEdgeRootProbe probe, Span<float> values, Span<float> answers, Span<byte> tapped = default) {
+    public static long Search(ReadOnlySpan<Vector4> points, ReadOnlySpan<Vector4> edges, SdfEdgeRootProbe probe, Span<float> values, Span<float> answers, Span<byte> tapped = default, float stepScale = 0f) {
         ArgumentNullException.ThrowIfNull(argument: probe);
 
         var count = points.Length;
@@ -75,12 +78,13 @@ public partial struct SdfEdgeRoot {
         Span<float> probed = scope.Buffer<float>(length: count);
         Span<Vector3> gradients = scope.Buffer<Vector3>(length: count);
         Span<byte> marks = scope.Buffer<byte>(length: count);
+        Span<uint> walks = scope.Buffer<uint>(clear: true, length: count);
         var probes = 0L;
 
         for (var row = 0; (row < count); row++) {
             var code = (uint)edges[row].W;
 
-            Start(state: ref states[row], startValue: edges[row].X, endValue: edges[row].Y, startMeasured: ((code & StartMeasuredCode) != 0u), endMeasured: ((code & EndMeasuredCode) != 0u));
+            Start(state: ref states[row], startValue: edges[row].X, endValue: edges[row].Y, startMeasured: ((code & StartMeasuredCode) != 0u), endMeasured: ((code & EndMeasuredCode) != 0u), stepScale: stepScale, length: edges[row].Z);
             live[row] = row;
         }
         for (var searching = count; (searching > 0);) {
@@ -102,6 +106,8 @@ public partial struct SdfEdgeRoot {
                 var along = ((axis == 0u) ? gradient.X : ((axis == 1u) ? gradient.Y : gradient.Z));
 
                 if (Take(state: ref states[row], value: probed[index], gradient: along, length: edges[row].Z)) { kept[row] = gradient; }
+                // A probe is one walk, or five where it took the four taps, as the kernel's loop walks it.
+                walks[row] += ((marks[index] != 0) ? 5u : 1u);
                 if ((marks[index] != 0) && !tapped.IsEmpty) { tapped[row] = 1; }
                 if (!states[row].Settled) { live[still++] = row; }
             }
@@ -113,7 +119,8 @@ public partial struct SdfEdgeRoot {
             values[row] = states[row].Value;
             (answer[0], answer[1], answer[2]) = (kept[row].X, kept[row].Y, kept[row].Z);
             answer[3] = states[row].Position;
-            answer[4] = Flags(state: ref states[row]);
+            // A plain sample is the gradient kernel's row, not a search, and counts no walks.
+            answer[4] = (Flags(state: ref states[row]) + ((edges[row] == Vector4.Zero) ? 0u : (WalkUnit * walks[row])));
         }
 
         return probes;

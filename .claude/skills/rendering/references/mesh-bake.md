@@ -318,7 +318,19 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   64th of the edge the second-order error that two trials agreeing on one
   quadratic give it (their secant matches the mean of their slopes, which a
   kink between them breaks; the mismatch itself enters the error, so a slope
-  read from taps rather than a dual walk lands no farther off than it shows).
+  read from taps rather than a dual walk lands no farther off than it shows),
+  or, for the first trial of a bracket whose ends were both measured, the error
+  the curvatures each end's value gives the trial's quadratic (the larger, plus
+  their difference across the bracket as a first-order term, so a crease
+  between the trial and one end is never taken as converged). That ends most
+  smooth roots in one trial; the three values and one slope cannot tell
+  uniform curvature from curvature gathered at the trial, the same blind spot
+  the two-trial estimate has over its trials' span. A bracket with one
+  interpolated end ends at that end once its measured end's value times the
+  field's step scale (`SdfProgram.StepScale`, which the surface lattice carries
+  in its record, `SdfMeshBakeRequest.StepScale`) passes the bracket's width:
+  the Lipschitz bound proves the edge holds no root, which the rounds would
+  otherwise close on one at a time.
   A Newton estimate outside the bracket, or with the wrong slope, bisects
   instead, and once the thirdings the bracket still needs fill its remaining
   rounds it is cut in thirds, two trials a round, so no search passes eleven
@@ -332,13 +344,22 @@ device sampling. Do not infer a GPU race from a whole-store hash alone.
   whose fixed-point taps fail the quadratic check, about 3.5), and
   `SdfEdgeRootLawTests` the bracket, the round limit and the plain row. The
   rounds now cost the kernel's loop, not readbacks: a row's probes run through
-  the gradient kernel's one `mapCore` call site, at most
+  the surface kernel's one `mapCore` call site, at most
   `SdfEdgeRoot.MostProbes` times five walks (a probe whose walk keeps no
-  derivatives takes the four taps too), and a wave waits for its slowest row,
-  so a search must still not trade fewer samples for more rounds than its
-  worst root needs (a one-trial secant search's worst roots took up to 37).
-  The bake prices a surface row at `SdfMeshBakeRequest.SurfaceProbes` probes,
-  and the batch rate it measures absorbs the rest.
+  derivatives takes the four taps too). Each answer's flags word carries the
+  row's walks above its flag bits, in units of the machine's `WalkUnit` count
+  (`SDF_EDGE_ROOT_WALK_UNIT`), so both readers
+  count the search's field work. A surface workgroup searches
+  the machine's `GroupRows` count of rows (`SDF_EDGE_ROOT_GROUP_ROWS`): each thread starts on its own and takes the
+  workgroup's next as its search settles, so a long row (a tapped probe's five
+  walks, a bisection to an end) holds one thread rather than its wave, which
+  otherwise ran until its slowest row was done (counted on law shapes: the
+  waves stood for 1.6 to 6.4 times the walks their rows took). The bake prices
+  a searched row at its own unit (`SdfMeshPathBake.BakePrice`): a plain
+  gradient sample at `SdfMeshBakeRequest.GradientCost` walks and a searched row
+  at that times `SurfaceProbes` before any measurement, each then scaled by
+  how its kernel's measured time a unit compares with the value kernel's, and
+  a split surface lattice's windows are sized by the rows they hold.
 - **Signs are read once.** `SdfSampledLattice.FineInside` keeps each fine
   sample's sign in a bit once read (`AnswerRefinement` clears them, and
   `CloseSample` forgets every sign its closing changes: the closed sample's and
@@ -1696,8 +1717,16 @@ laws exercise that boundary.
   (`services`, `service-jobs`), the drives of held frames and their waits, the
   steps the World set could not be bound in, those the budget held, the jobs
   handed back for want of device room (`deferred`) and the waits a lease made
-  the tables take (`lease-waits`, zero on one queue);
-  `world.gpu-timing` does not see the work. A slot's buffers are the
+  the tables take (`lease-waits`, zero on one queue), and `estimate-error`
+  each client's measured GPU time (`gpu:`). The bake's own `kernels=[…]`
+  splits its measured jobs by part, each marked on the job's timestamps
+  (`SdfGpuWorkRecording.Mark`) with the kernels run one after another so a span
+  is one kernel's: the masks, the value, gradient and surface kernels and the
+  copy, each with its GPU milliseconds, rows, prior-priced work and
+  nanoseconds a thousand units; the surface part adds its searches, their
+  walks, the longest row, the threads' walks with rows taken as threads free
+  (`lane-walks`) and as one row a thread to the end (`unpulled`), and their
+  ratio (`busy`); `world.gpu-timing` does not see the work. A slot's buffers are the
   service's, created through one door that reserves them before the device is
   asked (`SdfGpuWorkRecording.HostBuffer`, `DeviceBuffer`, `CopyToReadback`,
   `ReserveReadback`; workspace under `SdfResidencySelector.WorkOwner`) and that

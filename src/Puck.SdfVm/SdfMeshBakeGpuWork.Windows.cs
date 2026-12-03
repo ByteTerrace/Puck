@@ -48,9 +48,12 @@ internal sealed partial class SdfMeshBakeGpuWork {
     // (a window a slot holds) or answered, and the storage is written only at in-flight windows' ranges, which are
     // disjoint. The one gate (m_gate) moves a range between those states; the lattice completes when the answered count
     // reaches its samples, and is abandoned only once no window is in flight, so no reader writes freed storage.
-    private sealed class Sampling(SdfProgram field, SdfMeshBakeBatch logicalBatch) {
+    private sealed class Sampling(SdfProgram field, SdfMeshBakeBatch logicalBatch, SdfMeshPathBake.BakePrice price) {
         private readonly Lock m_gate = new();
         private readonly SdfMeshBakeRequest m_request = logicalBatch.Lattices[0];
+        // A surface lattice's plain and searched rows' work under the price the lattice was taken at: its windows are
+        // sized by the rows they hold, the searched rows standing after the plain ones.
+        private readonly (long Plain, long Searched) m_rowWork = price.RowWork(in logicalBatch.Lattices[0], logicalBatch.SplitSampleWork);
         private readonly List<(int First, int Count)> m_returned = [];
         private SdfMeshPathBake.AnsweredSamples? m_samples;
         private int m_next;
@@ -74,17 +77,21 @@ internal sealed partial class SdfMeshBakeGpuWork {
         public BakeWindow Take(long work) {
             int first;
             int count;
+            long taken;
 
             lock (m_gate) {
-                var most = (int)Math.Clamp(work / LogicalBatch.SplitSampleWork, 1L, int.MaxValue);
+                int left;
 
                 if (m_returned.Count > 0) {
-                    (first, var left) = m_returned[^1];
-                    count = Math.Min(val1: most, val2: left);
-                    if (count == left) { m_returned.RemoveAt(index: m_returned.Count - 1); } else { m_returned[^1] = ((first + count), (left - count)); }
+                    (first, left) = m_returned[^1];
                 } else {
                     first = m_next;
-                    count = Math.Min(val1: most, val2: (m_request.Samples - m_next));
+                    left = (m_request.Samples - m_next);
+                }
+                (count, taken) = Fit(first: first, left: left, work: work);
+                if (m_returned.Count > 0) {
+                    if (count == left) { m_returned.RemoveAt(index: m_returned.Count - 1); } else { m_returned[^1] = ((first + count), (left - count)); }
+                } else {
                     m_next += count;
                 }
                 m_inFlight++;
@@ -95,10 +102,31 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 Poses = LogicalBatch.Poses,
                 Sampled = LogicalBatch.Sampled,
                 SampledHandles = LogicalBatch.SampledHandles,
-                GpuWork = count * LogicalBatch.SplitSampleWork,
+                GpuWork = taken,
             };
 
             return new BakeWindow(this, dispatch, first);
+        }
+        // The samples from `first`, at least one and at most `left`, whose work fits `work`, and their work: a surface
+        // lattice's rows each at its own kind's work, every other lattice's at the lattice's average.
+        private (int Count, long Work) Fit(int first, int left, long work) {
+            if (!m_request.Searches) {
+                var most = (int)Math.Clamp(work / LogicalBatch.SplitSampleWork, 1L, left);
+
+                return (most, (most * LogicalBatch.SplitSampleWork));
+            }
+
+            var edges = m_request.Edges.Span.Slice(start: first, length: left);
+            var count = 0;
+            var taken = 0L;
+
+            for (; count < edges.Length; count++) {
+                var row = ((edges[count] == System.Numerics.Vector4.Zero) ? m_rowWork.Plain : m_rowWork.Searched);
+
+                if ((count > 0) && ((taken + row) > work)) { break; }
+                taken += row;
+            }
+            return (count, taken);
         }
 
         // Copies one window's samples into the lattice's storage at the window's own range, from a reader of its own:
@@ -125,6 +153,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
                 if (extraStride != 0) {
                     var offset = m_request.Samples * sizeof(uint) + window.First * extraStride;
                     readback.ReadRange(destination.Slice(offset, count * extraStride), primaryBytes);
+                    if (m_request.Searches) { TallySearches(answers: System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(destination.Slice(offset, count * extraStride)), bake: bake, rows: count); }
                 }
             } catch {
                 Fail(bake: bake);

@@ -255,6 +255,10 @@ Optional start arguments, where advertised:
   `[d3d12-debug]` lines `host.log` reads. All three require windowed. Without
   them, `puck sweep --tour --backend directx --capture-tool pix` with a plan
   that invokes `gpu.capture` after settlement takes a capture.
+- `environment: {"RADV_THREAD_TRACE": "1"}` hands the World driver and
+  profiler variables (a RADV thread trace, Mesa and ACO debug switches, Vulkan
+  layer settings, AMD profiling); only names under `RADV_`, `ACO_`, `MESA_`,
+  `VK_` and `AMD_` pass, and any other is refused.
 
 **Changing the adapter.** A hook installs completed CLI builds through the
 launcher's signed local development channel under `.claude/mcp-install`

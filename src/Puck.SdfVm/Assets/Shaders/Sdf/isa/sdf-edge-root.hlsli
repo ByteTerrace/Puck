@@ -32,6 +32,10 @@
 #define SDF_EDGE_ROOT_END_MEASURED 8u
 // The words of a row's answer past its value: the gradient's three components, the root's position along the edge and the row's flags.
 #define SDF_EDGE_ROOT_ANSWER_WORDS 5u
+// The rows one workgroup of the bake's surface kernel searches: its 64 threads each start on one and take the next as their searches settle, so a long search holds one thread rather than its wave.
+#define SDF_EDGE_ROOT_GROUP_ROWS 256u
+// What a searched row's answered flags word adds for each walk of the field its probes took (one a probe, five a probe whose walk kept no derivatives and took the four taps), above Flags' bits: the readers' count of the search's field work.
+#define SDF_EDGE_ROOT_WALK_UNIT 4u
 
 // One lattice edge's root search (SdfFieldFormulas.EdgeRoot): its bracket, its rounds' trials and the trial nearest its root.
 struct SdfEdgeRoot {
@@ -85,13 +89,20 @@ struct SdfEdgeRoot {
     bool Settled;
     // The field's value at the root, once Settled.
     float Value;
+    // How far along the edge, as a share of it, a measured value proves the field keeps its sign, per field unit of its magnitude: the field's step scale (the reciprocal of its Lipschitz bound) over the edge's length; zero proves nothing.
+    float Reach;
 };
 
-// Starts a row's search from its edge's end values and whether each was measured; a row whose ends both read zero is settled by one probe at its start.
-void sdfEdgeRootStart(inout SdfEdgeRoot state, float startValue, float endValue, bool startMeasured, bool endMeasured) {
+// Starts a row's search from its edge's end values, whether each was measured, the field's step scale (the reciprocal of its Lipschitz bound, zero for none known) and the edge's length; a row with an end reading zero, or whose measured end proves the field keeps its sign across the whole edge, is settled by one probe.
+void sdfEdgeRootStart(inout SdfEdgeRoot state, float startValue, float endValue, bool startMeasured, bool endMeasured, float stepScale, float length) {
     bool startZero = (startValue == 0.0);
     bool ends = (startZero || (endValue == 0.0));
     precise float linearAt = (startValue / (startValue - endValue));
+    precise float edgeReach = (stepScale / length);
+    precise float proven = ((((asuint(edgeReach) & 0x7F800000u) != 0x7F800000u) && (edgeReach > 0.0)) ? edgeReach : 0.0);
+    bool startClear = ((startMeasured && (!endMeasured)) && ((abs(startValue) * proven) > 1.0));
+    bool endClear = ((endMeasured && (!startMeasured)) && ((abs(endValue) * proven) > 1.0));
+    bool clear = ((!ends) && (startClear || endClear));
     state.Low = 0.0;
     state.High = 1.0;
     state.LowValue = startValue;
@@ -112,11 +123,12 @@ void sdfEdgeRootStart(inout SdfEdgeRoot state, float startValue, float endValue,
     state.PreviousSlope = 0.0;
     state.PreviousValue = 0.0;
     state.Rounds = 0.0;
-    state.Done = ends;
-    state.Final = ends;
+    state.Done = (ends || clear);
+    state.Final = (ends || clear);
     state.Settled = false;
     state.Value = 0.0;
-    { precise float computed = (startZero ? 0.0 : 1.0); state.Position = computed; }
+    { precise float computed = (startZero ? 0.0 : (clear ? (endClear ? 0.0 : 1.0) : 1.0)); state.Position = computed; }
+    state.Reach = proven;
 }
 
 // Returns how far along the edge from its start the row's next probe lies, in the edge's own units.
@@ -151,6 +163,11 @@ bool sdfEdgeRootTake(inout SdfEdgeRoot state, float value, float gradient, float
     if (firstZero) { precise float computed = clamp(state.First, state.Low, state.High); state.Position = computed; }
     if (secondZero) { precise float computed = clamp(state.Second, state.Low, state.High); state.Position = computed; }
     bool going = ((closing && (!firstZero)) && (!secondZero));
+    precise float bracketLow = state.Low;
+    precise float bracketHigh = state.High;
+    precise float bracketLowValue = state.LowValue;
+    precise float bracketHighValue = state.HighValue;
+    bool bracketMeasured = ((state.LowMeasured && state.HighMeasured) && (state.PreviousAt < 0.0));
     bool lowFirst = (((going && (state.First > state.Low)) && (state.First < state.High)) && (((roundValue < 0.0) && (state.LowValue < 0.0)) || ((!(roundValue < 0.0)) && (!(state.LowValue < 0.0)))));
     bool highFirst = (((going && (state.First > state.Low)) && (state.First < state.High)) && (!(((roundValue < 0.0) && (state.LowValue < 0.0)) || ((!(roundValue < 0.0)) && (!(state.LowValue < 0.0))))));
     if (lowFirst) { state.Low = state.First; }
@@ -170,7 +187,11 @@ bool sdfEdgeRootTake(inout SdfEdgeRoot state, float value, float gradient, float
     precise float targetFirst = (state.First - (roundValue / roundSlope));
     precise float landingStepFirst = abs((targetFirst - state.First));
     precise float mismatchFirst = abs((((roundValue - state.PreviousValue) / (state.First - state.PreviousAt)) - (0.5 * (roundSlope + state.PreviousSlope))));
-    precise float errorFirst = ((landingStepFirst <= SDF_EDGE_ROOT_CONVERGED) ? landingStepFirst : ((landingStepFirst <= SDF_EDGE_ROOT_ASYMPTOTIC) ? ((((state.PreviousAt >= 0.0) && (!(state.PreviousAt == state.First))) && (mismatchFirst <= (SDF_EDGE_ROOT_QUADRATIC * max(abs(roundSlope), abs(state.PreviousSlope))))) ? min(((((0.5 * abs(((roundSlope - state.PreviousSlope) / (state.First - state.PreviousAt)))) * landingStepFirst) + mismatchFirst) * (landingStepFirst / abs(roundSlope))), SDF_EDGE_ROOT_HUGE) : SDF_EDGE_ROOT_HUGE) : SDF_EDGE_ROOT_HUGE));
+    precise float lowSpanFirst = (bracketLow - state.First);
+    precise float highSpanFirst = (bracketHigh - state.First);
+    precise float lowCurvatureFirst = ((2.0 * ((bracketLowValue - roundValue) - (roundSlope * lowSpanFirst))) / (lowSpanFirst * lowSpanFirst));
+    precise float highCurvatureFirst = ((2.0 * ((bracketHighValue - roundValue) - (roundSlope * highSpanFirst))) / (highSpanFirst * highSpanFirst));
+    precise float errorFirst = ((landingStepFirst <= SDF_EDGE_ROOT_CONVERGED) ? landingStepFirst : ((landingStepFirst <= SDF_EDGE_ROOT_ASYMPTOTIC) ? ((((state.PreviousAt >= 0.0) && (!(state.PreviousAt == state.First))) && (mismatchFirst <= (SDF_EDGE_ROOT_QUADRATIC * max(abs(roundSlope), abs(state.PreviousSlope))))) ? ((((state.PreviousAt >= 0.0) && (!(state.PreviousAt == state.First))) && (mismatchFirst <= (SDF_EDGE_ROOT_QUADRATIC * max(abs(roundSlope), abs(state.PreviousSlope))))) ? min(((((0.5 * abs(((roundSlope - state.PreviousSlope) / (state.First - state.PreviousAt)))) * landingStepFirst) + mismatchFirst) * (landingStepFirst / abs(roundSlope))), SDF_EDGE_ROOT_HUGE) : SDF_EDGE_ROOT_HUGE) : (((bracketMeasured && ((asuint(lowCurvatureFirst) & 0x7F800000u) != 0x7F800000u)) && ((asuint(highCurvatureFirst) & 0x7F800000u) != 0x7F800000u)) ? min(((0.5 * ((max(abs(lowCurvatureFirst), abs(highCurvatureFirst)) * landingStepFirst) + (abs((lowCurvatureFirst - highCurvatureFirst)) * max(abs(lowSpanFirst), abs(highSpanFirst))))) * (landingStepFirst / abs(roundSlope))), SDF_EDGE_ROOT_HUGE) : SDF_EDGE_ROOT_HUGE)) : SDF_EDGE_ROOT_HUGE));
     bool landedFirst = (((going && (((asuint(roundSlope) & 0x7F800000u) != 0x7F800000u) && (((roundSlope > 0.0) && (state.HighValue > state.LowValue)) || ((roundSlope < 0.0) && (!(state.HighValue > state.LowValue)))))) && (targetFirst >= state.Low)) && (targetFirst <= state.High));
     precise float landingErrorFirst = (landedFirst ? errorFirst : SDF_EDGE_ROOT_HUGE);
     bool rememberedFirst = (going && (((asuint(roundSlope) & 0x7F800000u) != 0x7F800000u) && (((roundSlope > 0.0) && (state.HighValue > state.LowValue)) || ((roundSlope < 0.0) && (!(state.HighValue > state.LowValue))))));
@@ -193,10 +214,14 @@ bool sdfEdgeRootTake(inout SdfEdgeRoot state, float value, float gradient, float
     precise float middle = ((state.Low + state.High) * 0.5);
     bool ending = (going && ((width <= SDF_EDGE_ROOT_TOLERANCE) || (state.Rounds >= SDF_EDGE_ROOT_MOST_ROUNDS)));
     bool converging = ((going && (!ending)) && (landingErrorSecond <= SDF_EDGE_ROOT_CONVERGED));
+    bool clearToHigh = ((state.LowMeasured && (!state.HighMeasured)) && ((abs(state.LowValue) * state.Reach) > width));
+    bool clearToLow = ((state.HighMeasured && (!state.LowMeasured)) && ((abs(state.HighValue) * state.Reach) > width));
+    bool clearing = (((going && (!ending)) && (!converging)) && (clearToHigh || clearToLow));
     if (ending) { precise float computed = clamp((landedSecond ? landingSecond : middle), state.Low, state.High); state.Position = computed; }
     if (converging) { precise float computed = clamp(landingSecond, state.Low, state.High); state.Position = computed; }
-    if ((((firstZero || secondZero) || ending) || converging)) { state.Done = true; }
-    bool continuing = ((going && (!ending)) && (!converging));
+    if (clearing) { precise float computed = (clearToHigh ? state.High : state.Low); state.Position = computed; }
+    if (((((firstZero || secondZero) || ending) || converging) || clearing)) { state.Done = true; }
+    bool continuing = (((going && (!ending)) && (!converging)) && (!clearing));
     bool cutsThirds = (width > ((state.Rounds == 1.0) ? 2.40271 : ((state.Rounds == 2.0) ? 0.8009033 : ((state.Rounds == 3.0) ? 0.26696777 : ((state.Rounds == 4.0) ? 0.08898926 : ((state.Rounds == 5.0) ? 0.029663086 : ((state.Rounds == 6.0) ? 0.009887695 : ((state.Rounds == 7.0) ? 0.0032958984 : ((state.Rounds == 8.0) ? 0.0010986328 : ((state.Rounds == 9.0) ? 0.00036621094 : 0.00012207031))))))))));
     if (continuing) { state.Thirds = cutsThirds; }
     if (continuing) { precise float computed = (cutsThirds ? (state.Low + (width * 0.33333334)) : (landedSecond ? clamp(landingSecond, (state.Low + SDF_EDGE_ROOT_INSET), (state.High - SDF_EDGE_ROOT_INSET)) : middle)); state.First = computed; }

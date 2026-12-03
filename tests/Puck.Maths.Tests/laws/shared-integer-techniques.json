@@ -160,6 +160,7 @@
     "Members": [
       { "Type": "Puck.Maths.BoxCells3", "Name": "Clamp" },
       { "Type": "Puck.Maths.BoxCells3", "Name": "IndexOf" },
+      { "Type": "Puck.Maths.BoxCells3", "Name": "Flatten" },
       { "Type": "Puck.Maths.BoxCells3", "Name": "IsFirstVisit" }
     ],
     "Legs": [

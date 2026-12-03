@@ -19,15 +19,20 @@ namespace Puck.SignedDistance;
 // at Newton's estimate (the linear estimate first), and the search ends at a trial's Newton landing once that landing's
 // error is under Converged: its step itself, or, for a step under Asymptotic, the error two trials whose values and
 // slopes agree on one quadratic give it (the curvature their slopes measure, and the mismatch between their slopes and
-// their values). Every trial stays inside the bracket the edge's end signs and the trials' signs keep, and a Newton
+// their values), or, for the first trial of a bracket whose ends were both measured, the error the curvatures each end's
+// value gives the trial's quadratic (the larger, and their difference across the bracket as a first-order term, so a
+// crease between the trial and an end is never taken as converged). Every trial stays inside the bracket the edge's end
+// signs and the trials' signs keep, and a Newton
 // estimate is followed only while it stays inside the bracket with the slope the bracket's ends give; otherwise the
 // round bisects. A bracket whose remaining thirdings fill its remaining rounds is cut in thirds by two trials a round, so
 // no search takes more than MostRounds rounds, and one cut to Tolerance ends at its middle (or at a Newton landing
-// inside it).
+// inside it). A bracket with one interpolated end (a transition ring's coarse corner, whose sign need not be the
+// field's) ends at that end as soon as its measured end's value, times the field's step scale (the reciprocal of its
+// Lipschitz bound, Reach), proves the field cannot reach zero across the bracket: the bound, not the rounds, closes it.
 //
 // Invariant: a search's Position lies inside its final bracket, whose ends differ in sign, and is either within Tolerance
 // of every point of a bracket at most Tolerance wide, or a Newton landing from a measured trial whose estimated error is
-// under Converged. Enforced here alone: Take is the one door a probe's answer passes, and its finishing steps the only
+// under Converged, or the interpolated end of a bracket the Lipschitz bound proves holds no root. Enforced here alone: Take is the one door a probe's answer passes, and its finishing steps the only
 // ones that set Position. Where it stops: the landing's error is estimated from curvature measured over the trials'
 // spacing, so a field that turns sharply between the trial and its landing (a kink inside the last step) can leave the
 // root farther than the estimate, still inside the bracket.
@@ -73,6 +78,10 @@ internal static partial class SdfFieldFormulas {
         machine.Count("StartMeasuredCode", "SDF_EDGE_ROOT_START_MEASURED", 4u, "The code an edge row adds where its start's value was measured.");
         machine.Count("EndMeasuredCode", "SDF_EDGE_ROOT_END_MEASURED", 8u, "The code an edge row adds where its end's value was measured.");
         machine.Count("AnswerWords", "SDF_EDGE_ROOT_ANSWER_WORDS", 5u, "The words of a row's answer past its value: the gradient's three components, the root's position along the edge and the row's flags.");
+        machine.Count("GroupRows", "SDF_EDGE_ROOT_GROUP_ROWS", 256u,
+            "The rows one workgroup of the bake's surface kernel searches: its 64 threads each start on one and take the next as their searches settle, so a long search holds one thread rather than its wave.");
+        machine.Count("WalkUnit", "SDF_EDGE_ROOT_WALK_UNIT", 4u,
+            "What a searched row's answered flags word adds for each walk of the field its probes took (one a probe, five a probe whose walk kept no derivatives and took the four taps), above Flags' bits: the readers' count of the search's field work.");
 
         var low = machine.Field<SdfScalar>("Low", "The bracket's low end, as a share of the edge.");
         var high = machine.Field<SdfScalar>("High", "The bracket's high end, as a share of the edge.");
@@ -99,6 +108,8 @@ internal static partial class SdfFieldFormulas {
         var final = machine.Field<SdfCondition>("Final", "Whether the next probe is the final one, at Position.");
         var settled = machine.Field<SdfCondition>("Settled", "Whether the row's answer is ready: Value, Position and the kept gradient.");
         var answer = machine.Field<SdfScalar>("Value", "The field's value at the root, once Settled.");
+        var reach = machine.Field<SdfScalar>("Reach",
+            "How far along the edge, as a share of it, a measured value proves the field keeps its sign, per field unit of its magnitude: the field's step scale (the reciprocal of its Lipschitz bound) over the edge's length; zero proves nothing.");
 
         var zero = Literal(0.0);
         var half = Literal(0.5);
@@ -112,14 +123,26 @@ internal static partial class SdfFieldFormulas {
         }
 
         {
-            var start = machine.Procedure("Start", "Starts a row's search from its edge's end values and whether each was measured; a row whose ends both read zero is settled by one probe at its start.");
+            var start = machine.Procedure("Start",
+                "Starts a row's search from its edge's end values, whether each was measured, the field's step scale (the reciprocal of its Lipschitz bound, zero for none known) and the edge's length; a row with an end reading zero, or whose measured end proves the field keeps its sign across the whole edge, is settled by one probe.");
             var startValue = start.ParameterOf<SdfScalar>("startValue");
             var endValue = start.ParameterOf<SdfScalar>("endValue");
             var startMeasured = start.ParameterOf<SdfCondition>("startMeasured");
             var endMeasured = start.ParameterOf<SdfCondition>("endMeasured");
+            var stepScale = start.ParameterOf<SdfScalar>("stepScale");
+            var startLength = start.ParameterOf<SdfScalar>("length");
             var startZero = start.Bind("startZero", Equal(startValue, zero));
             var ends = start.Bind("ends", (startZero | Equal(endValue, zero)));
             var linear = start.Bind("linearAt", (startValue / (startValue - endValue)));
+            // An interpolated end's sign need not be the field's (a transition ring's coarse corners interpolate across a
+            // layer thinner than their cell): where the measured end's value proves the field cannot reach zero within
+            // the edge, the edge holds no root, and the search ends at the interpolated end at once rather than closing
+            // its bracket on it round by round.
+            var edgeReach = start.Bind("edgeReach", (stepScale / startLength));
+            var proven = start.Bind("proven", Select((Finite(edgeReach) & (edgeReach > zero)), edgeReach, zero));
+            var startClear = start.Bind("startClear", (startMeasured & !endMeasured & ((Abs(startValue) * proven) > Literal(1.0))));
+            var endClear = start.Bind("endClear", (endMeasured & !startMeasured & ((Abs(endValue) * proven) > Literal(1.0))));
+            var clear = start.Bind("clear", (!ends & (startClear | endClear)));
 
             start.Set(low, zero);
             start.Set(high, Literal(1.0));
@@ -141,12 +164,14 @@ internal static partial class SdfFieldFormulas {
             start.Set(previousSlope, zero);
             start.Set(previousValue, zero);
             start.Set(rounds, zero);
-            // An end reading zero is the root, measured by the final probe.
-            start.Set(done, ends);
-            start.Set(final, ends);
+            // An end reading zero is the root, measured by the final probe; so is the interpolated end of an edge its
+            // measured end proves clear.
+            start.Set(done, (ends | clear));
+            start.Set(final, (ends | clear));
             start.Set(settled, SdfFormulaMachine.Truth(value: false));
             start.Set(answer, zero);
-            start.Set(position, Select(startZero, zero, Literal(1.0)));
+            start.Set(position, Select(startZero, zero, Select(clear, Select(endClear, zero, Literal(1.0)), Literal(1.0))));
+            start.Set(reach, proven);
         }
         {
             var probe = machine.Procedure<SdfScalar>("Probe", "Returns how far along the edge from its start the row's next probe lies, in the edge's own units.");
@@ -201,6 +226,14 @@ internal static partial class SdfFieldFormulas {
             take.Set(position, Clamp(second, low, high), when: secondZero);
 
             var going = take.Bind("going", (closing & !firstZero & !secondZero));
+            // The bracket as the round found it, before its trials narrow it: where both its ends were measured and no
+            // earlier trial measured a slope, a lone trial's landing reads its error from the curvature the two ends give
+            // it (Land).
+            var bracketLow = take.Bind("bracketLow", low);
+            var bracketHigh = take.Bind("bracketHigh", high);
+            var bracketLowValue = take.Bind("bracketLowValue", lowValue);
+            var bracketHighValue = take.Bind("bracketHighValue", highValue);
+            var bracketMeasured = take.Bind("bracketMeasured", (lowMeasured & highMeasured & (previousAt < zero)));
 
             // Narrows the bracket by one trial: it takes the end whose sign it shares.
             void Narrow(string name, Scalar trial, Scalar trialValue, Condition when) {
@@ -238,6 +271,23 @@ internal static partial class SdfFieldFormulas {
                 var smooth = ((previousAt >= zero) & !Equal(previousAt, trial) & (mismatch <= (quadratic * Max(Abs(trialSlope), Abs(previousSlope)))));
                 var curvature = Abs(((trialSlope - previousSlope) / span));
                 var estimated = Select(smooth, Min((((half * curvature * landingStep) + mismatch) * (landingStep / Abs(trialSlope))), huge), huge);
+
+                if (prior is null) {
+                    // A first trial with no earlier slope beside it reads the field's curvature from the bracket's two
+                    // measured ends instead: the second derivative of the quadratic through the trial's value and slope and
+                    // each end's value. The larger of the two is the second-order term; their difference, over the farther
+                    // end's distance, is first order, as a kink between the trial and an end shows (a field linear on the
+                    // trial's side reads no curvature from that end and all of the kink's from the other), so a landing
+                    // across a crease is never taken as converged on this estimate.
+                    var lowSpan = take.Bind("lowSpan" + name, (bracketLow - trial));
+                    var highSpan = take.Bind("highSpan" + name, (bracketHigh - trial));
+                    var lowCurvature = take.Bind("lowCurvature" + name, ((Literal(2.0) * ((bracketLowValue - trialValue) - (trialSlope * lowSpan))) / (lowSpan * lowSpan)));
+                    var highCurvature = take.Bind("highCurvature" + name, ((Literal(2.0) * ((bracketHighValue - trialValue) - (trialSlope * highSpan))) / (highSpan * highSpan)));
+                    var ends = (half * ((Max(Abs(lowCurvature), Abs(highCurvature)) * landingStep) + (Abs((lowCurvature - highCurvature)) * Max(Abs(lowSpan), Abs(highSpan)))));
+                    var endsKnown = (bracketMeasured & Finite(lowCurvature) & Finite(highCurvature));
+
+                    estimated = Select(smooth, estimated, Select(endsKnown, Min((ends * (landingStep / Abs(trialSlope))), huge), huge));
+                }
                 var error = take.Bind("error" + name, Select((landingStep <= converged), landingStep, Select((landingStep <= asymptotic), estimated, huge)));
                 var lands = (when & Agrees(trialSlope) & (target >= low) & (target <= high));
 
@@ -277,14 +327,21 @@ internal static partial class SdfFieldFormulas {
             var ending = take.Bind("ending", (going & ((width <= tolerance) | (rounds >= mostRounds))));
             var converging = take.Bind("converging", (going & !ending & (landingError <= converged)));
 
+            // A bracket with one interpolated end whose measured end proves the field keeps its sign up to it holds no root
+            // (Start): the search ends at the interpolated end, as closing the bracket on it would.
+            var clearToHigh = take.Bind("clearToHigh", (lowMeasured & !highMeasured & ((Abs(lowValue) * reach) > width)));
+            var clearToLow = take.Bind("clearToLow", (highMeasured & !lowMeasured & ((Abs(highValue) * reach) > width)));
+            var clearing = take.Bind("clearing", (going & !ending & !converging & (clearToHigh | clearToLow)));
+
             take.Set(position, Clamp(Select(landed, landing, middle), low, high), when: ending);
             take.Set(position, Clamp(landing, low, high), when: converging);
-            take.Set(done, yes, when: (firstZero | secondZero | ending | converging));
+            take.Set(position, Select(clearToHigh, high, low), when: clearing);
+            take.Set(done, yes, when: (firstZero | secondZero | ending | converging | clearing));
 
             // The thirdings the bracket still needs, ceil(log3(width / Tolerance)), fill the rounds left once the width
             // passes Tolerance times three to the rounds left less one: then every round cuts the bracket in thirds. The
             // thresholds are exact singles, so both readers decide alike.
-            var continuing = take.Bind("continuing", (going & !ending & !converging));
+            var continuing = take.Bind("continuing", (going & !ending & !converging & !clearing));
             var thirdsWidth = Literal(ToleranceShare);
 
             for (var closed = (MostRoundCount - 2); (closed >= 1); closed--) {

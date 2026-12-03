@@ -389,7 +389,7 @@ internal static class SdfDualContouring {
         coarseVertices.GetSpan().Fill(value: -1);
 
         long FineKey(int x, int y, int z) => (x + (((long)cellsX) * (y + (((long)cellsY) * z))));
-        int CoarseIndex(int x, int y, int z) => (x + (coarseX * (y + (coarseY * z))));
+        int CoarseIndex(int x, int y, int z) => BoxCells3.Flatten(x: x, y: y, z: z, width: coarseX, height: coarseY);
         // The faces of the cell whose low corner is fine corner (x, y, z), `stride` fine cells a side (one for a fine cell,
         // the refinement for a coarse cell that contours whole), whose cell across contours at the same resolution: a fine
         // cell across which lies in a refined coarse cell, a whole cell across which lies in one that is not (TopologyAt).
