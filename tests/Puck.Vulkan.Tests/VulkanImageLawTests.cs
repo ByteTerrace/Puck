@@ -18,8 +18,9 @@ public sealed class VulkanImageLawTests {
     [InlineData(GpuPixelFormat.R8G8B8A8Unorm, GpuImageUsage.Storage | GpuImageUsage.Sampled, 0x0000000Fu, 0x1u)]
     [InlineData(GpuPixelFormat.R8G8B8A8Unorm, GpuImageUsage.ColorAttachment | GpuImageUsage.Sampled, 0x00000017u, 0x1u)]
     [InlineData(GpuPixelFormat.R16G16B16A16Float, GpuImageUsage.ColorAttachment | GpuImageUsage.Sampled | GpuImageUsage.Storage, 0x0000001Fu, 0x1u)]
-    [InlineData(GpuPixelFormat.D32Float, GpuImageUsage.DepthAttachment, 0x00000020u, 0x2u)]
-    [InlineData(GpuPixelFormat.D32Float, GpuImageUsage.DepthAttachment | GpuImageUsage.Sampled, 0x00000024u, 0x2u)]
+    // Every image, a depth one included, is also a transfer source and destination (VulkanGpuFormats.ToVkImageUsage).
+    [InlineData(GpuPixelFormat.D32Float, GpuImageUsage.DepthAttachment, 0x00000023u, 0x2u)]
+    [InlineData(GpuPixelFormat.D32Float, GpuImageUsage.DepthAttachment | GpuImageUsage.Sampled, 0x00000027u, 0x2u)]
     [Theory]
     public void AnImageIsCreatedWithTheVulkanUsageAndAspectItsDeclaredUsagesNeed(GpuPixelFormat format, GpuImageUsage usage, uint vulkanUsage, uint aspect) {
         var images = new RecordingOffscreenImageApi();

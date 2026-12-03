@@ -72,8 +72,10 @@ public sealed unsafe class VulkanIndirectCountLawTests {
                 maxDrawCount: 3U,
                 pipelineLayoutHandle: 0x7000
             );
-            Assert.Equal(expected: [10u, 15u, 20u], actual: Bases);
-            Assert.Equal(expected: [44UL, 64UL, 84UL], actual: Draws.Select(static draw => draw.Offset));
+            // Each record's pushed base is its first word, and its draw reads from its index count word on.
+            Assert.Equal(expected: [.. Enumerable.Range(start: 0, count: 3).Select(static record => ((uint)(10 + (record * GpuDrawIndirectCommand.Words))))], actual: Bases);
+            Assert.Equal(expected: [.. Enumerable.Range(start: 0, count: 3).Select(static record => ((ulong)(40 + (GpuDrawIndirectCommand.IndexCountWord * sizeof(uint)) + (record * GpuDrawIndirectCommand.StrideBytes))))],
+                actual: Draws.Select(static draw => draw.Offset));
             Assert.All(collection: Draws, action: static draw => Assert.Equal(expected: 1u, actual: draw.MaxDrawCount));
         } finally {
             Draws = null;

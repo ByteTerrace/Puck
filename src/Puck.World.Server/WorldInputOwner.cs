@@ -279,9 +279,8 @@ public sealed partial class WorldInputOwner {
         foreach (var contact in batch.Contacts.Span) {
             if (!contact.IsWellFormed()) { reason = "input.contacts: a contact names an unknown device or phase, or a number outside its device's range"; return false; }
         }
-        // The steady case changes no hashed state: it admits no event, so the step's event count stands as it is, and a
-        // world's own producer skips the admission altogether when it holds steady (WorldInputRuntime.AdmitProgramSnapshot),
-        // which a restored authority, holding no standing record yet, only matches if this branch writes nothing either.
+        // The steady case changes no hashed state, as a world's own producer skips the admission altogether when it holds
+        // steady (WorldInputRuntime.AdmitProgramSnapshot).
         if (m_steadyImageVerified && batch.Events.IsEmpty && (batch.Image == Image) && ContributionsMatchAccepted(contributions: batch.Contributions.Span)) {
             AdmitContacts(batch: in batch, tick: admission.Tick);
             return true;
@@ -503,8 +502,12 @@ public sealed partial class WorldInputOwner {
             m_eventId += ((ulong)eventCount);
             RetimedEvents += moved;
         }
-        m_step = admission.Tick;
-        m_stepEvents = (stepEvents + eventCount);
+        // The step's count moves only with an event: a batch without one leaves it as the steady branch does, so an owner
+        // that folds a held image afresh (a restored one, whose steadiness is not yet verified) hashes as one that skipped it.
+        if (eventCount > 0) {
+            m_step = admission.Tick;
+            m_stepEvents = (stepEvents + eventCount);
+        }
         Image = folded;
         m_steadyImageVerified = true;
         if (hasEvents || imageChanged) {

@@ -407,7 +407,7 @@ bodies {
   localSeats: 4
   networkPlayers: 4
   reconnectGraceSeconds: 3
-  seatSpawns ["city-arrival"]
+  seatSpawns [`city-arrival`]
 }
 
 citizenDesign(domain: "city-square", profile: "citizen")

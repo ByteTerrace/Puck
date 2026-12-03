@@ -23,6 +23,9 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
     [ThreadStatic] private static List<string>? Calls;
     [ThreadStatic] private static List<string>? SparseCalls;
     [ThreadStatic] private static bool FailSparse;
+    // The semaphores the driver creates take distinct handles from 55 on, and the last binary join a bind signaled.
+    [ThreadStatic] private static int Semaphores;
+    [ThreadStatic] private static nint Joined;
 
     [InlineData(31)]
     [InlineData(32)]
@@ -54,8 +57,8 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         Assert.Equal(3UL, queue.Timeline.Checkpoint());
         Assert.Equal(actual: SparseCalls, expected: [
             "submit 31 commands=0 wait=0 signal=1",
-            $"bind {bindingQueue} wait=1 signal=2 buffer=77 range=65536+65536 memory=88+131072",
-            "submit 31 commands=0 wait=2 signal=0", "submit 31 commands=1 wait=0 signal=0", "submit 31 commands=1 wait=0 signal=0",
+            $"bind {bindingQueue} wait=1 signal=2+join buffer=77 range=65536+65536 memory=88+131072",
+            "submit 31 commands=0 wait=join signal=0", "submit 31 commands=1 wait=0 signal=0", "submit 31 commands=1 wait=0 signal=0",
             "submit 31 commands=0 wait=0 signal=3",
         ]);
         SparseCalls.Clear();
@@ -72,8 +75,8 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         Assert.Equal(actual: SparseCalls, expected: [
             "submit 31 commands=0 wait=0 signal=4",
             $"bind {bindingQueue} wait=4 signal=5 buffer=77 range=65536+65536 memory=0+0",
-            $"bind {bindingQueue} wait=5 signal=6 buffer=77 range=65536+65536 memory=89+0",
-            "submit 31 commands=0 wait=6 signal=0",
+            $"bind {bindingQueue} wait=5 signal=6+join buffer=77 range=65536+65536 memory=89+0",
+            "submit 31 commands=0 wait=join signal=0",
         ]);
         Assert.Equal(actual: (unmapped, checkpointed, rebound), expected: (6UL, 6UL, 6UL));
 
@@ -220,7 +223,10 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
             var info = submits[index];
             var timeline = ((VkTimelineSemaphoreSubmitInfo*)info.PNext);
 
-            SparseCalls?.Add(item: $"submit {queue} commands={info.CommandBufferCount} wait={((info.WaitSemaphoreCount == 0) ? 0 : *((ulong*)timeline->PWaitSemaphoreValues))} signal={((info.SignalSemaphoreCount == 0) ? 0 : *((ulong*)timeline->PSignalSemaphoreValues))}");
+            var wait = ((info.WaitSemaphoreCount == 0) ? "0"
+                : ((((nint*)info.PWaitSemaphores)[0] == Joined) ? "join" : $"{*((ulong*)timeline->PWaitSemaphoreValues)}"));
+
+            SparseCalls?.Add(item: $"submit {queue} commands={info.CommandBufferCount} wait={wait} signal={((info.SignalSemaphoreCount == 0) ? 0 : *((ulong*)timeline->PSignalSemaphoreValues))}");
             infos.Add(item: $"{submits[index].CommandBufferCount}:{((submits[index].CommandBufferCount == 0) ? 0 : ((nint*)submits[index].PCommandBuffers)[0])}");
         }
         Calls!.Add(item: $"submit fence={fence} infos={string.Join(separator: ",", values: infos)}");
@@ -228,7 +234,7 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         return VkResult.Success;
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static VkResult CreateSemaphore(nint device, nint info, nint allocator, nint* semaphore) { *semaphore = 55; return VkResult.Success; }
+    private static VkResult CreateSemaphore(nint device, nint info, nint allocator, nint* semaphore) { *semaphore = (55 + Semaphores++); return VkResult.Success; }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DestroySemaphore(nint device, nint semaphore, nint allocator) { }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -237,7 +243,9 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         var buffers = ((VkSparseBufferMemoryBindInfo*)info->PBufferBinds);
         var range = ((VkSparseMemoryBind*)buffers->PBinds);
 
-        SparseCalls!.Add(item: $"bind {queue} wait={*((ulong*)timeline->PWaitSemaphoreValues)} signal={*((ulong*)timeline->PSignalSemaphoreValues)} buffer={buffers->Buffer} range={range->ResourceOffset}+{range->Size} memory={range->Memory}+{range->MemoryOffset}");
+        // A second signal is the binary semaphore the graphics queue's join waits on.
+        if (info->SignalSemaphoreCount == 2) { Joined = ((nint*)info->PSignalSemaphores)[1]; }
+        SparseCalls!.Add(item: $"bind {queue} wait={*((ulong*)timeline->PWaitSemaphoreValues)} signal={*((ulong*)timeline->PSignalSemaphoreValues)}{((info->SignalSemaphoreCount == 2) ? "+join" : "")} buffer={buffers->Buffer} range={range->ResourceOffset}+{range->Size} memory={range->Memory}+{range->MemoryOffset}");
         return (FailSparse ? VkResult.ErrorOutOfDeviceMemory : VkResult.Success);
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
