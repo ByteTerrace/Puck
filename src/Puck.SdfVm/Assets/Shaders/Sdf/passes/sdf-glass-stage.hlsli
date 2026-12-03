@@ -428,6 +428,13 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float start = ((winding > 0) ? startRay : nearT);
     float thickness = (glass ? clamp(sdfGlassThicknessAt(word, start, opaque) - insideDistance, 0.0, opaque - nearT) : 0.0);
     bool hasInsideScatter = ((insideDistance > 0.0) && any(insideScattered > 0.0));
+    // A pixel inside glass that shows no glass face has no near layer to take the scatter's light from, so the layer
+    // loop runs one scatter iteration for it: the light walk is a whole inlined copy, and the loop's is its one site.
+    bool scatterAlone = (!glass && hasInsideScatter);
+    float3 scatterNormal = -rayDirection;
+    float3 scatterPoint = (origin + (rayDirection * (startRay + (0.5 * insideDistance))));
+    float3 scatterReceived = float3(0.0, 0.0, 0.0);
+    float scatterIncoming = 0.0;
 
     bool hasNearLight = false;
     uint4 nearShadeRange = uint4(0u, 0u, 0u, 0u);
@@ -448,7 +455,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float nearIncoming = 0.0;
     float nearAnalyticOcclusion = 1.0;
 
-    if (glass) {
+    if (glass || scatterAlone) {
         float3 depth = max(sdfGlassOpticalDepthAt(word) - insideDepth, 0.0);
         float footprint = ((2.0 * view.right.w) / max(float(extent.y), 1.0));
         uint layers = min((1u + sdfGlassLayersBeyond(word)), SDF_GLASS_LAYERS);
@@ -457,7 +464,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         float t = nearT;
         SdfMeshHit nextHit;
         float nextT;
-        bool hasNext = ((layers > 1u) && sdfGlassNextLayer(word, cursor, origin, rayDirection, t, opaque, nextHit, nextT));
+        bool hasNext = (!scatterAlone && (layers > 1u) && sdfGlassNextLayer(word, cursor, origin, rayDirection, t, opaque, nextHit, nextT));
         float back = sdfGlassNearestBackAt(word);
         float remaining = thickness;
         float3 depthLeft = depth;
@@ -472,93 +479,110 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         for (uint layer = 0u; (layer < SDF_GLASS_LAYERS); layer++) {
             bool isNear = (layer == 0u);
             bool last = !hasNext;
-            float share = sdfGlassShare(isNear, last, t, (hasNext ? nextT : opaque), back, remaining, (layers - layer));
-            float3 surfacePoint = (origin + (rayDirection * t));
-            float3 face;
-            float curvature;
-            int frameSlot;
-            float4 barycentric;
-            float3 normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot, barycentric);
-            if (isNear) {
-                transmissionPlane = float4(face, (t * dot(face, rayDirection)));
-            }
-            int materialId = sdfMeshMaterial(hit);
-            SdfMaterialData material = sdfMaterialLoad(materialId);
-            SdfShadeBinding shadeBinding = sdfShadeBinding(materialId);
-            bool boundShade = sdfShadeBound(shadeBinding);
-            float ior = max(material.ior, 1.0);
-            float ratio = (ior - 1.0) / (ior + 1.0);
-            float f0 = ratio * ratio;
-            float3 baseAlbedo = material.albedo;
-            if (boundShade) { material.specular = f0; material.metal = 0.0; material.coat = 0.0; }
-            float roughness = material.roughness;
-
-            float3 layerPoint;
-            float3 layerNormal;
-            float3 layerRay;
-            float4 layerRotation;
-            float4 lanes;
-            float revealed;
-
-            sdfLayerFrame(hit, frameSlot, surfacePoint, normal, rayDirection, barycentric, layerPoint, layerNormal, layerRay, layerRotation, lanes);
-            sdfApplyEmissiveLane(lanes, material);
-            uint paintFirst;
-            uint paintCount;
-            float3 painted = sdfMaterialPaints(materialId, paintFirst, paintCount);
-            float paintCoverage;
-            sdfApplyPaints(surfacePoint, layerPoint, footprint * t, paintFirst, paintCount,
-                (boundShade && ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u)), painted, paintCoverage);
-            material.albedo = painted;
-
+            float share = 0.0;
+            float3 surfacePoint = scatterPoint;
+            float3 face = scatterNormal;
+            float3 normal = scatterNormal;
+            int materialId = 0;
+            SdfMaterialData material = insideMaterial;
+            SdfShadeBinding shadeBinding = (SdfShadeBinding)0;
+            bool boundShade = false;
+            float f0 = 0.0;
+            float3 baseAlbedo = float3(0.0, 0.0, 0.0);
+            float roughness = 0.0;
+            float revealed = 0.0;
             SdfShadeStamp shadeStamp = (SdfShadeStamp)0;
-            if (boundShade) {
-                bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
-                shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
-                    curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
-                    hit, reuseDir, nearDrawDirection);
-                sdfShadeSet_surface_geometricNormal(shadeStamp, face);
-                sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
-                if (!hasNearDirection) {
-                    nearRecord = hit.record;
-                    nearDrawDirection = sdfShadeStampDrawDirection(shadeStamp);
-                    hasNearDirection = true;
+            float3 medium = float3(0.0, 0.0, 0.0);
+            float3 transmittance = float3(0.0, 0.0, 0.0);
+            float fresnel = 0.0;
+            float air = 1.0;
+
+            // The scatter iteration lights the inside material at the scatter point, unbound, and prepares no surface.
+            if (!scatterAlone) {
+                share = sdfGlassShare(isNear, last, t, (hasNext ? nextT : opaque), back, remaining, (layers - layer));
+                surfacePoint = (origin + (rayDirection * t));
+                float curvature;
+                int frameSlot;
+                float4 barycentric;
+                normal = sdfMeshSurfaceNormal(hit, surfacePoint, rayDirection, face, curvature, frameSlot, barycentric);
+                if (isNear) {
+                    transmissionPlane = float4(face, (t * dot(face, rayDirection)));
                 }
-            }
-
-            if (boundShade && sdfShadeHas(shadeBinding, 0u)) {
-                sdfShadeSurfacePhase(shadeBinding, shadeStamp, material, normal, revealed);
+                materialId = sdfMeshMaterial(hit);
+                material = sdfMaterialLoad(materialId);
+                shadeBinding = sdfShadeBinding(materialId);
+                boundShade = sdfShadeBound(shadeBinding);
+                float ior = max(material.ior, 1.0);
+                float ratio = (ior - 1.0) / (ior + 1.0);
+                f0 = ratio * ratio;
+                baseAlbedo = material.albedo;
+                if (boundShade) { material.specular = f0; material.metal = 0.0; material.coat = 0.0; }
                 roughness = material.roughness;
-            } else {
-                normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, layerRotation, frameSlot, hit, (footprint * t), lanes,
-                    sdfGlassContact(material, (opaque - t)), materialId, material, revealed);
-                if (boundShade) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
-            }
-            // The emission as this view shows it (sdfEmissionAdaptationGain), which the bound program's inputs below take.
-            material.emissive *= sdfEmissionAdaptationGain(material.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(materialId));
 
-            float3 absorbed = (last ? depthLeft : min((material.absorption * share), depthLeft));
-            float3 medium;
-            float3 transmittance = sdfGlassTransmission(material, absorbed, share, medium);
+                float3 layerPoint;
+                float3 layerNormal;
+                float3 layerRay;
+                float4 layerRotation;
+                float4 lanes;
 
-            depthLeft = max((depthLeft - absorbed), 0.0);
-            remaining = max((remaining - share), 0.0);
-            offset += ((refract(rayDirection, normal, (1.0 / ior)) - rayDirection) * share);
-            // Perceptual roughness maps to the microfacet slope as roughness squared. Independent layer blur widths
-            // combine in quadrature, so adding clear interfaces cannot turn them into a wide frost kernel.
-            float spread = ((roughness * roughness) * max(((opaque - t) - share), 0.0));
-            spreadSquared += (spread * spread);
+                sdfLayerFrame(hit, frameSlot, surfacePoint, normal, rayDirection, barycentric, layerPoint, layerNormal, layerRay, layerRotation, lanes);
+                sdfApplyEmissiveLane(lanes, material);
+                uint paintFirst;
+                uint paintCount;
+                float3 painted = sdfMaterialPaints(materialId, paintFirst, paintCount);
+                float paintCoverage;
+                sdfApplyPaints(surfacePoint, layerPoint, footprint * t, paintFirst, paintCount,
+                    (boundShade && ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u)), painted, paintCoverage);
+                material.albedo = painted;
 
-            float cosine = saturate(dot(normal, -rayDirection));
-            float fresnel = (f0 + ((1.0 - f0) * pow((1.0 - cosine), 5.0)));
-            float air = sdfAirTransmittance(origin, rayDirection, t);
+                if (boundShade) {
+                    bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
+                    shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
+                        curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
+                        hit, reuseDir, nearDrawDirection);
+                    sdfShadeSet_surface_geometricNormal(shadeStamp, face);
+                    sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
+                    if (!hasNearDirection) {
+                        nearRecord = hit.record;
+                        nearDrawDirection = sdfShadeStampDrawDirection(shadeStamp);
+                        hasNearDirection = true;
+                    }
+                }
 
-            if (!boundShade) {
-                material.specular = f0;
-                material.metal = 0.0;
-                material.coat = 0.0;
-                material.roughness = roughness;
-            } else {
-                sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed);
+                if (boundShade && sdfShadeHas(shadeBinding, 0u)) {
+                    sdfShadeSurfacePhase(shadeBinding, shadeStamp, material, normal, revealed);
+                    roughness = material.roughness;
+                } else {
+                    normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, layerRotation, frameSlot, hit, (footprint * t), lanes,
+                        sdfGlassContact(material, (opaque - t)), materialId, material, revealed);
+                    if (boundShade) { sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed); }
+                }
+                // The emission as this view shows it (sdfEmissionAdaptationGain), which the bound program's inputs below take.
+                material.emissive *= sdfEmissionAdaptationGain(material.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(materialId));
+
+                float3 absorbed = (last ? depthLeft : min((material.absorption * share), depthLeft));
+                transmittance = sdfGlassTransmission(material, absorbed, share, medium);
+
+                depthLeft = max((depthLeft - absorbed), 0.0);
+                remaining = max((remaining - share), 0.0);
+                offset += ((refract(rayDirection, normal, (1.0 / ior)) - rayDirection) * share);
+                // Perceptual roughness maps to the microfacet slope as roughness squared. Independent layer blur widths
+                // combine in quadrature, so adding clear interfaces cannot turn them into a wide frost kernel.
+                float spread = ((roughness * roughness) * max(((opaque - t) - share), 0.0));
+                spreadSquared += (spread * spread);
+
+                float cosine = saturate(dot(normal, -rayDirection));
+                fresnel = (f0 + ((1.0 - f0) * pow((1.0 - cosine), 5.0)));
+                air = sdfAirTransmittance(origin, rayDirection, t);
+
+                if (!boundShade) {
+                    material.specular = f0;
+                    material.metal = 0.0;
+                    material.coat = 0.0;
+                    material.roughness = roughness;
+                } else {
+                    sdfShadeSurfaceInputs(shadeStamp, material, normal, revealed);
+                }
             }
 
             float3 highlights;
@@ -629,6 +653,11 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             if (readsIndirect) {
                 received = sdfGlassWithIndirect(material, radiance, sdfGlassIndirectAt(nearProbes, normal), occlusion, indirect, incoming);
             }
+            if (scatterAlone) {
+                scatterReceived = received;
+                scatterIncoming = incoming;
+                break;
+            }
 
             float3 ownEnvironment = float3(0.0, 0.0, 0.0);
 
@@ -683,79 +712,73 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         }
         sdfWorkSteps += shaded;
 
-        float4 through = float4(0.0, 0.0, 0.0, 1.0);
-        float2 own = (float2(pixel) + 0.5);
-        float2 at = own;
+        // The scatter iteration shows no layer: the pixel keeps the lit colour, which the scatter below covers.
+        if (!scatterAlone) {
+            float4 through = float4(0.0, 0.0, 0.0, 1.0);
+            float2 own = (float2(pixel) + 0.5);
+            float2 at = own;
 
-        if (any(passedSoFar >= 1.0e-4)) {
-            float3 samplePoint = ((origin + (rayDirection * opaque)) + offset);
-            float forward;
+            if (any(passedSoFar >= 1.0e-4)) {
+                float3 samplePoint = ((origin + (rayDirection * opaque)) + offset);
+                float forward;
 
-            at = sdfGlassProject(view, samplePoint, extent, forward);
-            if (forward <= 0.0) {
-                at = own;
-            }
+                at = sdfGlassProject(view, samplePoint, extent, forward);
+                if (forward <= 0.0) {
+                    at = own;
+                }
 
-            // Frost blur: below one pixel of spread, bilinear sampling on `lit` spans the sub-pixel footprint;
-            // wider blur circles scale tap count with radius up to the authored `glassFrostTaps` cap.
-            float radius = min(((GlassFrostSpread * sqrt(spreadSquared)) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
-            uint maxFrostTaps = clamp(((passGroup.surfaceQuality.z >> 8u) & 0xFFu), 1u, 16u);
-            uint taken = 0u;
+                // Frost blur: below one pixel of spread, bilinear sampling on `lit` spans the sub-pixel footprint;
+                // wider blur circles scale tap count with radius up to the authored `glassFrostTaps` cap.
+                float radius = min(((GlassFrostSpread * sqrt(spreadSquared)) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
+                uint maxFrostTaps = clamp(((passGroup.surfaceQuality.z >> 8u) & 0xFFu), 1u, 16u);
+                uint taken = 0u;
 
-            through = float4(0.0, 0.0, 0.0, 0.0);
-            if ((radius >= 1.0) && (maxFrostTaps > 1u)) {
-                uint frostTaps = clamp(uint(ceil(radius * 1.25)), 2u, maxFrostTaps);
-                float rotation = (frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853);
+                through = float4(0.0, 0.0, 0.0, 0.0);
+                if ((radius >= 1.0) && (maxFrostTaps > 1u)) {
+                    uint frostTaps = clamp(uint(ceil(radius * 1.25)), 2u, maxFrostTaps);
+                    float rotation = (frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853);
 
-                [loop]
-                for (uint tap = 0u; (tap < frostTaps); tap++) {
-                    float reach = (sqrt((float(tap) + 0.5) / float(frostTaps)) * radius);
-                    float angle = ((float(tap) * PuckGoldenAngle) + rotation);
-                    float2 tapAt = (at + (float2(cos(angle), sin(angle)) * reach));
+                    [loop]
+                    for (uint tap = 0u; (tap < frostTaps); tap++) {
+                        float reach = (sqrt((float(tap) + 0.5) / float(frostTaps)) * radius);
+                        float angle = ((float(tap) * PuckGoldenAngle) + rotation);
+                        float2 tapAt = (at + (float2(cos(angle), sin(angle)) * reach));
 
-                    float4 sampleColor;
-                    if (sdfGlassLitAt(tapAt, view, extent, transmissionPlane, sampleColor)) {
-                        through += sampleColor;
-                        taken++;
+                        float4 sampleColor;
+                        if (sdfGlassLitAt(tapAt, view, extent, transmissionPlane, sampleColor)) {
+                            through += sampleColor;
+                            taken++;
+                        }
                     }
                 }
+                if (taken > 0u) {
+                    through /= float(taken);
+                } else if (!sdfGlassLitAt(at, view, extent, transmissionPlane, through)) {
+                    through = lit.Load(int3(pixel, 0));
+                }
+                through.rgb /= storedScale;
             }
-            if (taken > 0u) {
-                through /= float(taken);
-            } else if (!sdfGlassLitAt(at, view, extent, transmissionPlane, through)) {
-                through = lit.Load(int3(pixel, 0));
-            }
-            through.rgb /= storedScale;
-        }
 
-        skyBehind = (1.0 - through.a);
-        skyFilter = passedSoFar;
-        color = float4((shownSoFar + (passedSoFar * through.rgb)), (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance))));
+            skyBehind = (1.0 - through.a);
+            skyFilter = passedSoFar;
+            color = float4((shownSoFar + (passedSoFar * through.rgb)), (1.0 - (skyBehind * dot(skyFilter, PuckRec709Luminance))));
+        }
     }
 
     if (insideDistance > 0.0) {
         float3 added = float3(0.0, 0.0, 0.0);
 
         if (hasInsideScatter) {
-            float3 normal = -rayDirection;
-            float3 scatterPoint = (origin + (rayDirection * (startRay + (0.5 * insideDistance))));
-            float3 radiance;
-            float occlusion = nearAnalyticOcclusion;
+            // The scatter takes the near layer's light where a layer was shaded, and otherwise the scatter iteration's.
+            float3 received = scatterReceived;
+            float incoming = scatterIncoming;
 
             if (hasNearLight) {
-                radiance = (nearRadiance * lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(normal, nearNormal)))));
-            } else {
-                float3 highlights, rim;
-                float attenuation, linework;
+                float3 radiance = (nearRadiance * lerp(0.35, 1.0, saturate(0.5 + (0.5 * dot(scatterNormal, nearNormal)))));
+                float3 indirect;
 
-                sdfGlassDirect(insideMaterial, scatterPoint, normal, rayDirection, nearProbes, tileLights,
-                    (SdfShadeBinding)0, (SdfShadeStamp)0, highlights, radiance, occlusion, rim, attenuation, linework);
+                received = sdfGlassWithIndirect(insideMaterial, radiance, sdfGlassIndirectAt(nearProbes, scatterNormal), nearAnalyticOcclusion, indirect, incoming);
             }
-
-            float3 indirect;
-            float incoming;
-            float3 received = sdfGlassWithIndirect(insideMaterial, radiance, sdfGlassIndirectAt(nearProbes, normal), occlusion, indirect, incoming);
-
             added = (insideScattered * received * sdfLocalAdaptationGain(incoming));
         }
         color.rgb = (added + (insideTransmitted * color.rgb));
