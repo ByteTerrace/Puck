@@ -1,8 +1,8 @@
 // The shape lab (README.md): one shape station on a bare floor, booted alone so a change to the station, its console or
-// an exhibit boots and bakes without the building. It is the station the gallery stands twelve of: shapes.puck's
-// plinth, turntable and console, and shape-station.puck's terminal and rules, expanded here for one display whose
+// an exhibit boots and bakes without the building. It is the station the gallery stands twelve of: ../shapes.puck's
+// plinth, turntable and console, and ../shape-station.puck's terminal and rules, expanded here for one display whose
 // console lists the whole catalog, so `gallery.show <exhibit>` reaches every exhibit, the blends and cubic blends among
-// them. Boot it with `--world worlds/debug/labs/shapes.puck`; shapes.md says how to iterate on it.
+// them. Boot it with `--world worlds/debug/labs/shapes.puck`; ../shapes.md says how to iterate on it.
 //
 // The seat boots at the console, on the `hero` spawn point (one `gallery` too, and one per exhibit, which `gallery.go`
 // walks to): stand there, press the context button (E, or the pad's RB) and the camera eases to the station view. Every
