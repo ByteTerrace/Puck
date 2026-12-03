@@ -239,10 +239,10 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
                     palettes: palettes
                 );
                 // The faces the caller reconciled this delivery against, so the field's screen slabs are the ones its frame
-                // composes.
+                // composes, less the glass of every door.
                 WorldStaticSceneEmit.Emit(
                     builder: builder!,
-                    derivedFaces: faces,
+                    derivedFaces: WithoutDoorGlass(definition: definition, faces: faces),
                     screens: definition.ScreenFrames
                 );
                 // Regional: a probe or a sweep walks the chains near its samples, not the whole static world.
@@ -263,6 +263,27 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             // not delivered.
             return new Build(Excluded: excluded, Field: null, Refusal: exception);
         }
+    }
+    // The faces less the glass of every portal door (WorldFaceCatalog.PortalDoors). A door's glass fills the opening a body
+    // walks through, so it is no obstacle to the camera that follows the body: the boom of a body standing just past a
+    // door would otherwise stop against the glass behind it. A same-world door carries a boom that passes it
+    // (WorldPortalStraddle.CarryBoom), which needs the boom to reach the glass's far side; the walls and the frame round
+    // the opening stay in the field.
+    private static IReadOnlyList<WorldScreen> WithoutDoorGlass(WorldDefinition definition, IReadOnlyList<WorldScreen> faces) {
+        var catalog = WorldFaceCatalog.For(definition: definition);
+        var doors = catalog.PortalDoors(definition: definition);
+        HashSet<int>? glass = null;
+
+        foreach (var door in doors) {
+            if (
+                catalog.TryFind(placementId: definition.Placements[door.Row].Id, faceName: door.Face.Face, row: out var row) &&
+                (row.ScreenIndex >= 0)
+            ) {
+                (glass ??= []).Add(item: row.ScreenIndex);
+            }
+        }
+
+        return ((glass is null) ? faces : [.. faces.Where(predicate: face => !glass.Contains(item: face.Index))]);
     }
     // A finished build: its field, or the refusal that left none, and the placements it excluded. A build that kept a held
     // fixed part read only the responding part's inputs, which join the fixed part's.

@@ -362,6 +362,12 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD", value: SdfMeshProbeRelight.PartialCorrectionWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_CORRECTION_WORD", value: SdfMeshProbeRelight.CorrectionWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD", value: SdfMeshProbeRelight.SkyOutputWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_LIGHTS", value: SdfMeshProbeRelight.KeptLights);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_HIT_WORDS", value: SdfMeshProbeRelight.KeptHitWords);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_RUN_WORDS", value: SdfMeshProbeRelight.KeptRunWords);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_WORD", value: SdfMeshProbeRelight.KeptWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_KEPT_INPUT_WORD", value: SdfMeshProbeRelight.KeptInputWord);
+        declarations.Count(name: "SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD", value: SdfMeshProbeRelight.PartialKeptWord);
         declarations.Count(name: "SDF_PROBE_RELIGHT_SKY_ROW", value: SdfMeshProbeRelight.SkyRow);
         declarations.Count(name: "SDF_PROBE_RELIGHT_EPOCH_ROW", value: SdfMeshProbeRelight.EpochRow);
         declarations.Real(name: "SDF_MESH_IRRADIANCE_CLEARANCE", value: SdfMeshIrradianceProbe.Clearance);
@@ -654,7 +660,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SKY_ENVIRONMENT_COEFFICIENTS", value: SdfSkyEnvironment.CoefficientCount);
         declarations.Real(name: "SDF_SKY_ENVIRONMENT_MAX_RADIANCE", value: SdfSkyEnvironment.MaxRadiance);
         declarations.Count(name: "SDF_MAX_VOLUMES", value: SdfProgramBuilder.MaxVolumes);
-        declarations.Tuning(name: "SDF_VOLUME_SCATTER_ANISOTROPY", value: SdfVolume.ScatterAnisotropy);
         declarations.Section(title: "The surface transport's word (SdfSurfaceTransport) and the atmosphere's guards and flags (SdfAir).");
         declarations.Real(name: "SDF_TRANSPORT_INVERSE_DISTANCE_SCALE", value: SdfSurfaceTransport.InverseDistanceScale);
         declarations.Bits(name: "SDF_TRANSPORT_SAMPLE_BIT", value: SdfSurfaceTransport.SampleBit);

@@ -45,6 +45,7 @@ public sealed partial class WorldRigidAssets {
     private readonly Dictionary<string, StaticAsset> m_staticVariantsNext = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, int> m_staticUnsupported = new(comparer: StringComparer.Ordinal);
     private readonly List<SdfVolume> m_staticVolumes = [];
+    private readonly List<object?> m_staticVolumeOwners = [];
 
     private WorldDefinition? m_staticDefinition;
     private IReadOnlyList<WorldPlacement>? m_staticRows;
@@ -472,6 +473,7 @@ public sealed partial class WorldRigidAssets {
         var isolation = m_isolation;
 
         m_staticVolumes.Clear();
+        m_staticVolumeOwners.Clear();
         m_ridingCopies.Clear();
         Array.Clear(array: m_carriedAudiences);
         StaticVisibleCopies = 0;
@@ -507,6 +509,7 @@ public sealed partial class WorldRigidAssets {
 
                 StaticVisibleCopies++;
                 WorldPlacementStamper.AppendStaticVolumes(asset.Creation.EngineDocument, occurrence.Position, occurrence.Orientation, occurrence.Scale, m_staticVolumes, hidden);
+                WorldVolumeOwners.Fill(count: m_staticVolumes.Count, owner: occurrence.Target, owners: m_staticVolumeOwners);
             }
         }
         m_volumesDirty = true;

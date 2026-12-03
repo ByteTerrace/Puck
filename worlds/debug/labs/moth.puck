@@ -18,7 +18,7 @@
 //   suits        four pads, one for each form she owns (her body, the mech, scout and bell suits), a ledge to try each
 //                form's mantle on and a board of what each grants; `moth.suit` or the suit press switches her
 //
-// Her player and her abilities are the set's (../set.puck: the standard player module wearing the Moth, whose
+// Her player and her abilities are the stage's (../player.puck: the standard player module wearing the Moth, whose
 // contract, avatars/moth/contract.puck, lists what each form grants): nothing here adds or re-authors one.
 // `moth.frame <station>` poses her at a station and shows it from a fixed overview camera. Boot it with
 // `--world worlds/debug/labs/moth.puck`.

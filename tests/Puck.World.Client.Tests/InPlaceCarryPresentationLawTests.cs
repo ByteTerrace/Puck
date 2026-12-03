@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Abstractions.Waiting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
@@ -107,11 +108,12 @@ public sealed class InPlaceCarryPresentationLawTests {
 
         return new WorldPrototype(Id: id, Document: canonical.Document, HashRaw: canonical.Hash);
     }
-    private static WorldPlacement Glass(string id, string prototype, float height, float yaw, string counterpart) => new(
+    // A door's face, with no picture unless `source` gives it one; a face with no `portal` is a display and no door.
+    private static WorldPlacement Glass(string id, string prototype, float height, float yaw, string counterpart, WorldScreenSource? source = null, bool portal = true) => new(
         FaceSources: [new WorldPlacementFace(
             Face: "glass",
-            Portal: new WorldPlacementPortal(Arrival: WorldPortalArrival.Mapped, Counterpart: counterpart, Destination: "self", Travel: WorldPortalTravel.Body),
-            Source: new WorldScreenSource.None()
+            Portal: (portal ? new WorldPlacementPortal(Arrival: WorldPortalArrival.Mapped, Counterpart: counterpart, Destination: "self", Travel: WorldPortalTravel.Body) : null),
+            Source: (source ?? new WorldScreenSource.None())
         )],
         Id: id,
         Position: new Vector3(x: 0f, y: height, z: 0f),
@@ -121,13 +123,13 @@ public sealed class InPlaceCarryPresentationLawTests {
     );
     // A shaft in the world itself: a floor door at the origin facing up whose counterpart is a ceiling door six metres
     // above facing down, through a destination whose reference names the world's own document.
-    private static WorldDefinition Shaft(WorldDefinition definition) => (definition with {
+    private static WorldDefinition Shaft(WorldDefinition definition, WorldScreenSource? source = null, bool portal = true) => (definition with {
         CreationsRaw = [.. definition.Creations, Door(angle: (-MathF.PI / 2f), id: "floor-door"), Door(angle: (MathF.PI / 2f), id: "ceiling-door")],
         Destinations = [new WorldDestination(Durability: WorldDestinationDurability.Persisted, Name: SafeName.Parse(candidate: "self"), Reference: "self", Scope: WorldDestinationScope.Global)],
         DocumentId = "shaft",
         PlacementRowsRaw = [
-            Glass(counterpart: "ceiling/glass", height: 0f, id: "floor", prototype: "floor-door", yaw: 0f),
-            Glass(counterpart: "floor/glass", height: 6f, id: "ceiling", prototype: "ceiling-door", yaw: 180f),
+            Glass(counterpart: "ceiling/glass", height: 0f, id: "floor", portal: portal, prototype: "floor-door", source: source, yaw: 0f),
+            Glass(counterpart: "floor/glass", height: 6f, id: "ceiling", portal: portal, prototype: "ceiling-door", source: source, yaw: 180f),
         ],
         References = [new WorldReference(Document: "shaft", Name: SafeName.Parse(candidate: "self"))],
     });
@@ -246,6 +248,39 @@ public sealed class InPlaceCarryPresentationLawTests {
         Assert.False(condition: WorldPortalStraddle.CarryBoom(anchor: new Vector3(x: 0f, y: 3f, z: 0f), doors: doors, eye: ref clearEye, target: ref clearTarget));
         Assert.False(condition: WorldPortalStraddle.CarryBoom(anchor: body, doors: doors, eye: ref wideEye, target: ref wideTarget));
         Assert.Equal(actual: wideEye.Y, expected: 7f);
+    }
+    /// <summary>A body just past a door has the door's glass behind it, and the chase boom runs back through that opening:
+    /// the camera keeps no distance from a door's glass, while a display face of the same shape and picture stops it. The
+    /// laws build the presentation query field of the shaft with window glass and measure the room behind a head 1.5 m above
+    /// the floor door, along its boom straight down through the glass.</summary>
+    [Fact]
+    public void ACameraKeepsNoDistanceFromADoorsGlassButKeepsItFromADisplay() {
+        var window = new WorldScreenSource.Session(Destination: "self", Projection: WorldScreenProjection.Window);
+        var head = new Vector3(x: 0f, y: 1.5f, z: 0f);
+        const float Boom = 4.2f;
+
+        float Room(bool portal) {
+            // The fixture's own test-pattern screen stands at the origin, in the boom's way.
+            var definition = Shaft(definition: (Fixtures.BuildDocument() with { ScreensRaw = [] }), portal: portal, source: window);
+            var field = new WorldPresentationField();
+
+            field.Rebuild(definition: definition, faces: WorldPrototypeFacets.Seated(definition: definition));
+            field.Adopt(wait: WaitDeadline.Synchronous(budget: TimeSpan.FromSeconds(30)));
+            Assert.NotNull(@object: field.Field);
+
+            return new WorldCameraClearance().AvailableRoom(
+                backward: -Vector3.UnitY,
+                eyeRadius: 0.3f,
+                field: field.Field,
+                head: head,
+                length: Boom,
+                retractionSkin: 0.05f,
+                scale: 1f
+            );
+        }
+
+        Assert.Equal(expected: Boom, actual: Room(portal: true));
+        Assert.True(condition: (Room(portal: false) < 1.5f));
     }
     [Fact]
     public void ACorrectionEasingThroughACrossingTurnsWithIt() {

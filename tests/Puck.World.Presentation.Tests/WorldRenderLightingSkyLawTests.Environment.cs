@@ -52,19 +52,19 @@ public sealed partial class WorldRenderLightingSkyLawTests {
             ]),
         });
 
-        Assert.Equal(3, resolved.Sky.LayerCount);
-        Assert.Equal(SdfSkyLayerKind.Panel, resolved.Sky.LayerAt(index: 1).Kind);
-        Assert.Equal(SdfSkyVisibility.Lighting, resolved.Sky.LayerAt(index: 1).Visibility);
-        Assert.Equal(SdfSkyBlend.Add, resolved.Sky.LayerAt(index: 1).Blend);
-        var panel = resolved.Sky.Parameters<SdfSkyPanel>(index: 1);
+        Assert.Equal(2, resolved.Sky.LayerCount);
+        Assert.Equal(SdfSkyLayerKind.Panel, resolved.Sky.LayerAt(index: 0).Kind);
+        Assert.Equal(SdfSkyVisibility.Lighting, resolved.Sky.LayerAt(index: 0).Visibility);
+        Assert.Equal(SdfSkyBlend.Add, resolved.Sky.LayerAt(index: 0).Blend);
+        var panel = resolved.Sky.Parameters<SdfSkyPanel>(index: 0);
 
         Assert.Equal(Vector3.UnitZ, panel.Direction);
         Assert.Equal(new Vector2(x: .2f, y: .4f), panel.Size);
         Assert.Equal(Fixtures.SceneLight(red: 64, green: 128, blue: 255), panel.Color);
         Assert.Equal(actual: panel.Intensity, expected: (2f * SdfSky.DefaultLuminance));
         Assert.Equal(actual: panel.Blur, expected: .1f);
-        Assert.Equal(SdfSkyVisibility.Camera, resolved.Sky.LayerAt(index: 2).Visibility);
-        Assert.Equal(.5f, resolved.Sky.LayerAt(index: 2).Opacity);
+        Assert.Equal(SdfSkyVisibility.Camera, resolved.Sky.LayerAt(index: 1).Visibility);
+        Assert.Equal(.5f, resolved.Sky.LayerAt(index: 1).Opacity);
     }
     [Fact]
     public void PanelGeometryAndEnvironmentGainsRefuseInvalidValues() {

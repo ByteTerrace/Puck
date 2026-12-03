@@ -532,10 +532,10 @@ public sealed class CreationAnimationLawTests {
             actual: CreationFixtures.EmitPool(bodyScale: 1f, creation: animatedCreation).Instructions.Where(i => (i.Op == SdfOp.ShapeBlend))
         );
 
-        // The limb's engine-frame centre is the author frame's half turn of (0.5, 0.9, 0); its capsule radius is 0.1,
+        // A creation is authored in the engine frame, so the limb's centre is (0.5, 0.9, 0); its capsule radius is 0.1,
         // so its −X surface sits here.
         var probe = new FixedVector3(
-            X: FixedQ4816.FromDouble(value: -0.6),
+            X: FixedQ4816.FromDouble(value: 0.4),
             Y: FixedQ4816.FromDouble(value: 0.9),
             Z: FixedQ4816.Zero
         );

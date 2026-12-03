@@ -7,8 +7,9 @@ using Xunit;
 namespace Puck.World.Client.Tests;
 
 /// <summary>A creation's render bound composes through its shapes' blends the way the program's instance bound does
-/// (<see cref="SdfBoundAlgebra"/>): one scoped instance holds the whole creation, so an unbounded lattice a box clips
-/// is as bounded as the box, a box minus a lattice keeps the box's, and a lattice with a box unioned in has none. An
+/// (<see cref="SdfBoundAlgebra"/>): one scoped instance holds a creation whose shapes carve each other, so an unbounded
+/// lattice a box clips is as bounded as the box and a box minus a lattice keeps the box's, while a lattice with a box
+/// unioned in has none, and the static stamper gives each of its shapes a tight instance of its own. An
 /// infinite repeat has no reach, as an unbounded wallpaper has none, and no radius of 1e6 cells stands in for it.</summary>
 public sealed class CreationBoundComposeLawTests {
     private static readonly Vector3 BoxScale = new(x: 3f, y: 1f, z: 2f);
@@ -75,25 +76,30 @@ public sealed class CreationBoundComposeLawTests {
         }
     }
     // End to end through the static stamper: the one scoped instance of a lattice clipped by a box packs the box's bound
-    // and stays cullable; the same lattice with the box unioned in is uncullable.
+    // and stays cullable, as does a box minus the lattice; the same lattice with the box unioned in is a scope-free
+    // creation, one tight instance a shape, and the lattice's is uncullable while the box's keeps its own bound.
     [Fact]
     public void AStampedLatticeClippedByABoxIsCullableAndOneUnionedWithItIsNot() {
         var box = Box(blend: SdfBlendOp.Union);
         var boxReach = Reach(composed: true, shapes: [box]);
 
         foreach (var lattice in Lattices()) {
-            var clipped = Stamp(shapes: [lattice, (box with { Blend = SdfBlendOp.Intersection })]);
+            var clipped = Assert.Single(collection: Stamp(shapes: [lattice, (box with { Blend = SdfBlendOp.Intersection })]));
+            var unioned = Stamp(shapes: [lattice, box]);
 
             Assert.False(condition: clipped.Unmaskable, userMessage: $"{lattice.Domain![0]} ∩ box");
             Assert.InRange(actual: clipped.BoundRadius, low: boxReach, high: (boxReach + 1f));
-            Assert.True(condition: Stamp(shapes: [lattice, box]).Unmaskable, userMessage: $"{lattice.Domain![0]} ∪ box");
-            Assert.False(condition: Stamp(shapes: [box, (lattice with { Blend = SdfBlendOp.Subtraction })]).Unmaskable, userMessage: $"box − {lattice.Domain![0]}");
+            Assert.Equal(expected: 2, actual: unioned.Count);
+            Assert.Single(collection: unioned, predicate: static cost => cost.Unmaskable);
+            Assert.Single(collection: unioned, predicate: cost => (!cost.Unmaskable && (cost.BoundRadius >= boxReach) && (cost.BoundRadius <= (boxReach + 1f))));
+            Assert.False(condition: Assert.Single(collection: Stamp(shapes: [box, (lattice with { Blend = SdfBlendOp.Subtraction })])).Unmaskable, userMessage: $"box − {lattice.Domain![0]}");
         }
     }
     // Unbounded is a state, never a number a scale can overflow: a P6M lattice of 0.001 cells at a placement scale of 1e9
     // reaches as far as nothing contains, where the sentinel times the scale ran to infinity and BeginInstance refused it;
     // the placement is admitted and packs the unmaskable bound, and the same lattice clipped by a box is as bounded as the
-    // box at that scale.
+    // box at the scale the placement's fixed-point frame holds (a scale past its range saturates there, and the shapes and
+    // their bound both read that one scale).
     [Fact]
     public void AnUnboundedLatticeAtAHugeScaleIsAdmittedAndPacksTheUnmaskableBound() {
         var lattice = (CreationFixtures.UnitSphereShape with { Domain = [new ShapeDomainOp.Wallpaper(Cell: new Vector2(value: 0.001f), Group: SdfWallpaperGroup.P6M)] });
@@ -105,13 +111,13 @@ public sealed class CreationBoundComposeLawTests {
 
             SdfInstanceCost cost = default;
 
-            Assert.Null(@object: Record.Exception(testCode: () => cost = Stamp(scale: scale, shapes: [lattice])));
+            Assert.Null(@object: Record.Exception(testCode: () => cost = Assert.Single(collection: Stamp(scale: scale, shapes: [lattice]))));
 
             Assert.True(condition: cost.Unmaskable, userMessage: $"scale {scale}");
             Assert.Equal(expected: SdfProgram.UnmaskableBoundRadius, actual: cost.BoundRadius);
 
-            var clipped = Stamp(scale: scale, shapes: [lattice, box]);
-            var boxReach = Reach(composed: true, scale: scale, shapes: [box with { Blend = SdfBlendOp.Union }]);
+            var clipped = Assert.Single(collection: Stamp(scale: scale, shapes: [lattice, box]));
+            var boxReach = Reach(composed: true, scale: new CompiledPlacementFrame(Position: Vector3.Zero, YawDegrees: 0f, Scale: scale).Scale, shapes: [box with { Blend = SdfBlendOp.Union }]);
 
             Assert.False(condition: clipped.Unmaskable, userMessage: $"clipped, scale {scale}");
             Assert.InRange(actual: clipped.BoundRadius, low: boxReach, high: ((boxReach * 1.05f) + 1f));
@@ -131,7 +137,8 @@ public sealed class CreationBoundComposeLawTests {
         fontFor: null,
         scale: scale
     );
-    private static SdfInstanceCost Stamp(IReadOnlyList<ShapeDocument> shapes, float scale = 1f) {
+    // Each instance the static stamper emits for the creation, in program order.
+    private static List<SdfInstanceCost> Stamp(IReadOnlyList<ShapeDocument> shapes, float scale = 1f) {
         var definition = CreationFixtures.RigWorld(creation: Document(shapes: shapes));
         var builder = new SdfProgramBuilder();
 
@@ -148,6 +155,8 @@ public sealed class CreationBoundComposeLawTests {
             )]
         );
 
-        return builder.Build().InspectInstance(index: 0);
+        var program = builder.Build();
+
+        return [.. Enumerable.Range(count: program.Instances.Count, start: 0).Select(selector: index => program.InspectInstance(index: index))];
     }
 }

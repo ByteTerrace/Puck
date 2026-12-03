@@ -1,9 +1,11 @@
 // Bounded flow/cloud volumes (Puck.SignedDistance.SdfVolume, a participating medium, never a distance-field shape):
 // sdfVolumes, SDF_VOLUME_VECTORS_PER_ENTRY float4 rows a volume, paired with SdfWorldTables.PackVolumes, which bakes each medium's motion from
 // the frame's presented tick, so no pass reads a clock. The composite pass alone integrates them, after the surface and
-// the sky, clipping the pixel's surface share at its surface and its sky share at the far distance. A medium with a
-// scatter scatters the light-casting bodies' light toward the eye, the sky block's air lights by a mildly forward phase
-// (sdf-atmosphere.hlsli), as the haze does.
+// the sky, clipping the pixel's surface share at its surface and its sky share at the far distance. A medium is lit by
+// the scene: each sample scatters, by its albedo (scatter, tinted by the ramp's colour), the light the irradiance volume
+// measured about the medium (the host's camera sample at its centre, SdfVolumeLight) and the light-casting bodies' light
+// by its authored phase (sdf-atmosphere.hlsli's air lights), scaled by the sky the medium sees open; its ramp's
+// emission adds on top.
 #ifndef SDF_SHADE_VOLUMES_HLSLI
 #define SDF_SHADE_VOLUMES_HLSLI
 #include "Shared/low-discrepancy.hlsli"
@@ -12,8 +14,7 @@
 #include "sdf-atmosphere.hlsli"
 #include "../isa/sdf-render.hlsli"
 #include "../frame/sdf-lanes.hlsli"
-// The table's capacity in volumes is SDF_MAX_VOLUMES (SdfProgramBuilder.MaxVolumes) and the phase anisotropy a medium
-// scatters the bodies' light by SDF_VOLUME_SCATTER_ANISOTROPY (SdfVolume.ScatterAnisotropy).
+// The table's capacity in volumes is SDF_MAX_VOLUMES (SdfProgramBuilder.MaxVolumes).
 struct SdfVolumeData {
     float3 position;
     int dynamicSlot;
@@ -33,7 +34,12 @@ struct SdfVolumeData {
     float advectionZ;   // a cloud's host-baked drift along Z, in noise cells
     float coverage;
     float softness;
-    float scatter;      // the share of each sample's extinction that scatters the bodies' light toward the eye
+    float scatter;      // the medium's albedo: the share of each sample's extinction that scatters the scene's light
+    float phase;        // the Henyey-Greenstein anisotropy it scatters the bodies' light by; zero is isotropic
+    float3 lightUp;     // the light the irradiance volume measured at the medium's centre along +Y, -Y and the mean of
+    float3 lightDown;   // the four sides, in nits (SdfVolumeLight); zero until the medium's first sample lands
+    float3 lightSide;
+    float skyOpen;      // the share of the sky the medium's centre sees open, which the bodies' light is scaled by
     float spread;       // a flow's radius at the far end of its axis, as a share of its width at the mouth
     float fade;         // the power of the remaining axial share a flow's density falls by
     float noiseScale;   // the noise-cell size in world units
@@ -54,7 +60,12 @@ SdfVolumeData sdfLoadVolume(uint index) {
     v.intensity = r4.x; v.extinction = r4.y; v.pulse = r4.z;
     float4 r5 = sdfVolumes[b + 5u];
     v.intensityLane = (int)r5.x; v.rampCount = (uint)r5.y; v.kind = (uint)r5.z; v.advectionZ = r5.w;
-    v.coverage = sdfVolumes[b + 10u].x; v.softness = sdfVolumes[b + 10u].y; v.scatter = sdfVolumes[b + 10u].z;
+    float4 r10 = sdfVolumes[b + 10u];
+    v.coverage = r10.x; v.softness = r10.y; v.scatter = r10.z; v.phase = r10.w;
+    float4 r12 = sdfVolumes[b + 12u];
+    v.lightUp = r12.xyz; v.skyOpen = r12.w;
+    v.lightDown = sdfVolumes[b + 13u].xyz;
+    v.lightSide = sdfVolumes[b + 14u].xyz;
     float4 r11 = sdfVolumes[b + 11u];
     v.spread = r11.x; v.fade = r11.y; v.noiseScale = r11.z; v.noiseDepth = r11.w;
     [unroll] for (uint i = 0u; i < 4u; i++) v.ramp[i] = sdfVolumes[b + 6u + i];
@@ -141,8 +152,18 @@ float sdfCloudDensity(SdfVolumeData v, float3 p) {
         0.15 * sdfPeriodicNoise3(q * 4.0 - 3.7, v.seed + 53u));
     return envelope * smoothstep(1.0 - v.coverage - v.softness, 1.0 - v.coverage + v.softness, noise);
 }
-// `bodies` is the bodies' light the medium scatters toward the eye along the ray, by its phase, times its scatter: each
-// sample adds it by its extinction.
+// The scene's light a sample at local height `p.y` scatters toward the eye per unit of albedo, in nits: the bodies' light
+// along the ray by the medium's phase (`bodies`, already scaled by the sky it sees open) and the isotropic phase's share
+// of the measured light about it. A cube face holds the irradiance along its axis, and a field of uniform radiance L gives
+// pi L along every axis, so the mean over the sphere is the faces' mean over pi; the vertical faces lean toward the side
+// the sample stands on, so a medium's top reads the light from above.
+float3 sdfVolumeIncoming(SdfVolumeData v, float3 p, float3 bodies) {
+    float height = saturate(0.5 + 0.5 * p.y / max(v.halfExtent.y, 1.0e-6));
+    float3 vertical = lerp(v.lightDown, v.lightUp, height);
+    return bodies + ((4.0 * v.lightSide + 2.0 * vertical) / (6.0 * 3.14159265));
+}
+// `bodies` is the bodies' light along the ray by the medium's phase, scaled by the sky it sees open
+// (sdfVolumeIncoming): each sample scatters it and the measured light by its albedo and extinction.
 void sdfIntegrateVolume(SdfVolumeData v, float3 localOrigin, float3 localDirection, float tBegin, float tEnd,
     float dither, float3 bodies, out float3 radianceOut, out float transmissionOut) {
     int steps = (int)v.steps;
@@ -177,13 +198,13 @@ void sdfIntegrateVolume(SdfVolumeData v, float3 localOrigin, float3 localDirecti
             }
             density = saturate(column * v.pulse);
         }
-        float3 emission = sdfVolumeRamp(v, density) * (density * v.intensity);
+        float3 color = sdfVolumeRamp(v, density);
+        float3 emission = color * (density * v.intensity);
         float extinction = density * v.extinction;
         if (v.kind == 1u) {
-            float heightLight = lerp(0.52, 1.0, saturate(0.5 + 0.5 * p.y / v.halfExtent.y));
-            emission *= v.extinction * heightLight;
+            emission *= v.extinction;
         }
-        emission += (bodies * extinction);
+        emission += (color * v.scatter * extinction) * sdfVolumeIncoming(v, p, bodies);
         float segment = exp(-extinction * stepLength);
         // The zero-absorption limit is stepLength, so pure emissive media remain visible.
         float integral = extinction > 1.0e-5 ? (1.0 - segment) / extinction : stepLength;
@@ -335,7 +356,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         v.intensity *= gain;
         v.extinction *= gain;
         if (gain > 0.0) {
-            float3 bodies = ((v.scatter > 0.0) ? (v.scatter * sdfAirBodies(rayDirection, SDF_VOLUME_SCATTER_ANISOTROPY)) : float3(0.0, 0.0, 0.0));
+            float3 bodies = (((v.scatter > 0.0) && (v.skyOpen > 0.0)) ? (v.skyOpen * sdfAirBodies(rayDirection, v.phase)) : float3(0.0, 0.0, 0.0));
             float3 radiance = float3(0.0, 0.0, 0.0);
             float transmission = 1.0;
             if (skyShare) {

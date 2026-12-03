@@ -456,7 +456,7 @@ public sealed class CreationEffectorLawTests {
         Assert.True(condition: (rig.Drivers[39].Phase > 0f), userMessage: $"driver 40 phase {rig.Drivers[39].Phase}");
         Assert.Equal(expected: 10, actual: rig.Effectors.Count);
         for (var leg = 8; (leg < 10); leg++) {
-            AssertNear(actual: pool.BodyShapePose(bodyIndex: 0, shapeIndex: ((3 * leg) + 2)).Position, expected: new Vector3(x: -((0.2f * leg) + 0.3f), y: 0.4f, z: -0.2f), what: $"effector {leg + 1}'s tip, in the engine frame");
+            AssertNear(actual: pool.BodyShapePose(bodyIndex: 0, shapeIndex: ((3 * leg) + 2)).Position, expected: new Vector3(x: ((0.2f * leg) + 0.3f), y: 0.4f, z: 0.2f), what: $"effector {leg + 1}'s tip");
         }
     }
     /// <summary>Contact influence releases outside stance instead of dragging the authored swing onto the floor;

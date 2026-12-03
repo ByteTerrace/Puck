@@ -18,7 +18,10 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-sky-preset-");
         var source = Path.Combine(path1: scratch.RootPath, path2: "probe.puck");
 
-        File.Copy(destFileName: Path.Combine(path1: scratch.RootPath, path2: "skies.puck"), sourceFileName: RepositoryPaths.Resolve(relativePath: SkiesSource));
+        // The library and the one it imports, which places the sun as a star.
+        foreach (var library in new[] { "skies", "stars" }) {
+            File.Copy(destFileName: Path.Combine(path1: scratch.RootPath, path2: $"{library}.puck"), sourceFileName: RepositoryPaths.Resolve(relativePath: $"{ShippedWorldDocuments.WorldDirectory}/standard/{library}.puck"));
+        }
         File.WriteAllText(
             contents: $"schema: \"puck.world.definition.v1\"\ndocumentId: \"probe\"\n\nimport \"skies\"\n\nrender {{\n  {section} {{\n    {call}\n  }}\n}}\n",
             path: source

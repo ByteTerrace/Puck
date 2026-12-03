@@ -241,6 +241,15 @@ void sdfViewsSetInsert(inout uint4 cache, inout uint cursor, uint id) {
 // turned up to about 75 degrees from the ray: a pixel blends the representatives of the four cells about it, each within
 // two cells of it on each axis, and an extra is read only within its own cell.
 static const float SdfViewsProbeReachPixels = (4.0 * 1.41421356 * (2.0 * SDF_VIEWS_PROBE_RATE));
+// The lights that can reach some slot the lookup's group resolves, a bit a light index below SdfProbeGroupLightBits,
+// which the group marks before any slot judges its own (sdfProbeGroupCull in sdf-probe-lookup-stage.hlsli): a slot tests
+// only the lights its group admits. A light at or past SdfProbeGroupLightBits is tested by each slot alone.
+static const uint SdfProbeGroupLightWords = 64u;
+static const uint SdfProbeGroupLightBits = (SdfProbeGroupLightWords * 32u);
+groupshared uint sdfProbeGroupLights[SdfProbeGroupLightWords];
+bool sdfProbeGroupAdmits(uint lightIndex) {
+    return ((lightIndex >= SdfProbeGroupLightBits) || ((sdfProbeGroupLights[lightIndex >> 5u] & (1u << (lightIndex & 31u))) != 0u));
+}
 
 // Resolves a gather into `slot`: its share and flags with `state` (a representative's cell bits, zero for an extra), its
 // blended cubes, the measured corners' summed weight (`allWeight`) and up to SdfViewsProbeListedLights reaching traced
@@ -312,11 +321,12 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
                 sdfViewsListedAdd(ids0, ids1, ids2, occ0, occ1, occ2, matched, id, cornerWeight);
                 continue;
             }
-            if (sdfViewsSetContains(rejected, id)) {
+            uint lightIndex = (id - 1u);
+
+            if (!sdfProbeGroupAdmits(lightIndex) || sdfViewsSetContains(rejected, id)) {
                 continue;
             }
 
-            uint lightIndex = (id - 1u);
             bool reaches = (lightIndex < lightLimit);
 
             if (reaches) {

@@ -93,7 +93,7 @@ void sdfReflectGatherPlane(uint2 dims, uint level, uint2 texel, SdfReflectPlane 
         return;
     }
 
-    uint3 keys = uint3(sdfReflectOrderedKey(plane.centre + dot(plane.slope, offset)), sdfReflectOrderedKey(plane.slope.x), sdfReflectOrderedKey(plane.slope.y));
+    uint3 keys = uint3(puckOrderedFromFloat(plane.centre + dot(plane.slope, offset)), puckOrderedFromFloat(plane.slope.x), puckOrderedFromFloat(plane.slope.y));
 
     InterlockedOr(sdfReflectionDepthRW[word], 2u, previous);
     InterlockedMax(sdfReflectionDepthRW[word + 1u], keys.x, previous);

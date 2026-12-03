@@ -9,12 +9,13 @@ using Puck.Physics.Motion;
 namespace Puck.World;
 
 /// <summary>The owned-world identity console surface.</summary>
-internal sealed class IdentityCommandModule(WorldOwnedWorlds worlds, PlayerRoster roster, WorldServer server) : ICommandModule {
+internal sealed class IdentityCommandModule(WorldOwnedWorlds worlds, PlayerRoster roster, WorldServer server, WorldSeatAuthorityRouter seatRouter) : ICommandModule {
     private const string DeliverForm = "<source-id> <owner-id> <row> <set|add> <text...>";
     private const string HudForm = "<panel-json> [player]";
     private readonly WorldOwnedWorlds m_worlds = worlds;
     private readonly PlayerRoster m_roster = roster;
     private readonly WorldServer m_server = server;
+    private readonly WorldSeatAuthorityRouter m_seatRouter = seatRouter;
     private static readonly CommandForms IdentityShowForms = CommandForms.Of(verb: "identity.show", "[player]");
     private static readonly CommandForms IdentityFactsForms = CommandForms.Of(verb: "identity.facts", "[player]");
     private static readonly CommandForms IdentityCreateForms = CommandForms.Of(verb: "identity.create", "<id> [#RRGGBB]");
@@ -438,19 +439,43 @@ internal sealed class IdentityCommandModule(WorldOwnedWorlds worlds, PlayerRoste
             return CommandResult.Error(output: error);
         }
         var hud = DescribeHudSummary(identity: identity!);
-        // moveEffective is WorldBody's OWN read-back (EffectiveMoveSpeed), never a re-derivation here, so this line
-        // can never disagree with what the body is really doing — WorldBody's own
-        // resolve decides which envelope (if any) clamps which base rate. No live body (not yet seated) reports the
-        // claimed rate, or "kit" for an identity claiming none.
-        var effectiveMoveSpeed = ((m_server.Body(index: PlayerRoster.SlotFromDisplay(number: player)) is { } body)
-            ? DescribeRate(rate: body.EffectiveMoveSpeed)
+        // The body's kit, look and walk rate are read from the authority holding it (WorldBody's own resolve, through
+        // its PlayerWhere answer), never re-derived here. A body that has not yet arrived anywhere reports the claimed
+        // rate, or "kit" for an identity claiming none, and no kit or look.
+        var body = ReadBody(context: context, slot: PlayerRoster.SlotFromDisplay(number: player));
+        var effectiveMoveSpeed = ((body is { } where)
+            ? DescribeRate(rate: where.MoveSpeed)
             : DescribeRate(rate: identity!.FixedMoveSpeed)
+        );
+        var wear = ((body is { Kit.Length: > 0 } worn)
+            ? $" kit={worn.Kit} look={worn.Look}"
+            : string.Empty
         );
 
         return new CommandResult(Output: string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[identity.show: p{player} world={identity!.Id} name={identity.Name} color={identity.ColorHex} move={DescribeRate(rate: identity.FixedMoveSpeed)} moveEffective={effectiveMoveSpeed} turn={DescribeRate(rate: identity.FixedTurnSpeed)} hud={hud} path={m_worlds.FilePath}]"
+            handler: $"[identity.show: p{player} world={identity!.Id} name={identity.Name} color={identity.ColorHex} move={DescribeRate(rate: identity.FixedMoveSpeed)} moveEffective={effectiveMoveSpeed}{wear} turn={DescribeRate(rate: identity.FixedTurnSpeed)} hud={hud} path={m_worlds.FilePath}]"
         ));
+    }
+    // A seat's body as the authority holding it answers: the instance its route names after a crossing, else the boot
+    // server. Null when the seat has no body yet, or when its authority runs in another process and answers later.
+    private BodyWhere? ReadBody(CommandContext context, int slot) {
+        var answer = default(BodyWhere);
+
+        if (m_seatRouter.TryRoute(slot: slot) is { } route) {
+            route.Endpoint.Submissions.Query(
+                completion: reply => answer = (reply.Payload as BodyWhere),
+                principal: context.Principal,
+                query: new WorldQuery.PlayerWhere(Index: route.EntityIndex)
+            );
+
+            return answer;
+        }
+
+        return ((m_server.Body(index: slot) is not null)
+            ? m_server.AnswerSubmittedQuery(principal: context.Principal, query: new WorldQuery.PlayerWhere(Index: slot)).Payload as BodyWhere
+            : null
+        );
     }
     private bool TryPlayer(CommandContext context, in WireArgs args, int optionalAt, string verb, out int player, out WorldIdentity? identity, out string error) {
         identity = null;
@@ -504,7 +529,7 @@ internal sealed class IdentityCommandModule(WorldOwnedWorlds worlds, PlayerRoste
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "identity.show",
-            description: $"Shows the identity driving a seat, including its private HUD panel (id/layer/style/rect/element count, or 'none') and its move rate BOTH as claimed and as actually applied: {IdentityShowForms.Spelling}. move= is the profile's own claimed rate, or 'kit' for an identity claiming none (the kit's authored rate then drives, until identity.motion mints a claim); moveEffective= is what the sim integrates under — the claimed-or-kit rate after the kit's own speed.envelope clamps it, so a kit whose envelope pins min == max reads its own pinned rate regardless of what the profile claims.",
+            description: $"Shows the identity driving a seat, including its private HUD panel (id/layer/style/rect/element count, or 'none') and its move rate BOTH as claimed and as actually applied: {IdentityShowForms.Spelling}. move= is the profile's own claimed rate, or 'kit' for an identity claiming none (the kit's authored rate then drives, until identity.motion mints a claim); moveEffective= is the walk the sim integrates under — the claimed-or-kit rate after the kit's own speed.envelope (which a visited world's admission narrows) clamps it, before a held run multiplies it, so a kit whose envelope pins min == max reads its own pinned rate regardless of what the profile claims. kit= and look= name the kit and look rows the seat's body runs and wears. All three are read from the instance holding the body, the one a crossing carried it into included.",
             forms: IdentityShowForms,
             handler: Show
         );

@@ -51,9 +51,9 @@ public sealed partial class WorldCreationInstances {
             client: client,
             live: live
         ).Scale;
-        // The box's own axes, which the creation frame's half turn about up leaves as authored: its front face (the
-        // side a body holding it looks at) is -Z, so the picture's right as that body looks is -X and its up +Y; its back
-        // face (a worn device's glass, facing out) is +Z, read with +X to its right.
+        // The box's own axes: its front face (the side a body holding it looks at) is -Z, so the picture's right as that
+        // body looks is -X and its up +Y; its back face (a worn device's glass, facing out) is +Z, read with +X to its
+        // right.
         var half = (((Vector3)shapes[slot].Scale) * scale);
         var outward = ((carry.Face == WorldScreenCarryFace.Back) ? 1f : -1f);
         var normal = Vector3.Transform(value: (Vector3.UnitZ * outward), rotation: pose.Orientation);

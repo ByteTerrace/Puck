@@ -5,3 +5,16 @@ let rigidSettling = {
   rigidPairRestitutionSpeed: 0.05
 }
 let overlapSensing = { candidateBudget: 32, maxPairsPerBody: 8, beginBudget: 1024 }
+
+// How bodies meet the world: a 2 cm contact skin, four solver passes, and slopes walkable to 60 degrees. A world takes it
+// whole (`collision: bodyCollision`) or with its own contact and event policies beside it
+// (`bodyCollision with { bodyContacts: rigidSettling, events: overlapSensing }`).
+let bodyCollision = {
+  contactSkin: 0.02
+  defaultHold: false
+  gradientProbe: 0
+  gridCellSize: 0
+  maxIterations: 4
+  maxSlopeDegrees: 60
+  requirements []
+}

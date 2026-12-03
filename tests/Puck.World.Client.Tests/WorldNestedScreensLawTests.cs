@@ -271,8 +271,9 @@ public sealed class WorldNestedScreensLawTests {
     );
 
     // THE LAW: a session cannot read an undisclosed machine merely because its screen row names that machine.
-    // A presentation projection keeps the screen but withholds the machine table; the replica control opens its own
-    // reader. Re-delivery into the same level revokes that reader and its reads, then restores it with the declaration.
+    // A delivery that keeps the screen but withholds the machine table opens no reader; the replica control opens its
+    // own reader. Re-delivery into the same level revokes that reader and its reads, then restores it with the
+    // declaration. A presentation projection carries the machine's presentation half, so its delivery is the control.
     [Fact]
     public void AScreenCannotOpenAReaderForAMachineItsSessionDoesNotDisclose() {
         var replica = (Fixtures.BuildDocument() with {
@@ -291,9 +292,10 @@ public sealed class WorldNestedScreensLawTests {
             projection: projection!,
             reason: out var reason
         ), userMessage: reason);
-        var disclosed = Assert.IsType<WorldDefinition>(@object: presentation);
+        Assert.Equal(expected: "cabinet", actual: Assert.Single(collection: Assert.IsType<WorldDefinition>(@object: presentation).Machines).Name);
 
-        Assert.Empty(collection: disclosed.Machines);
+        var disclosed = (replica with { MachinesRaw = null });
+
         Assert.IsType<WorldScreenSource.Machine>(@object: disclosed.Screens[0].Source);
 
         var delivered = replica;
@@ -386,8 +388,8 @@ public sealed class WorldNestedScreensLawTests {
         // beyond it.
         Assert.True(condition: WorldPortalVisibility.Sees(camera: Looking(towardZ: -1f, z: 0.1f), glass: glass));
     }
-    // THE LAW: a glass covers the share of a camera's image its face projects to, unclipped by the image's edges, and the
-    // whole image once its face reaches the near plane, so a window renders one texel for each pixel its glass covers.
+    // THE LAW: a glass covers the share of a camera's image the part of its slab the camera sees projects to, up to the
+    // whole image, so a window renders one texel for each pixel its glass covers.
     [Fact]
     public void AGlassCoversTheShareOfTheImageItsFaceProjectsTo() {
         var glass = Screen(source: new WorldScreenSource.None());
@@ -411,7 +413,8 @@ public sealed class WorldNestedScreensLawTests {
             viewportHeight: 64,
             viewportWidth: 64
         ), glass: glass));
-        Assert.Equal(expected: (1.0, 1.0), actual: WorldPortalVisibility.Coverage(camera: (camera with { Near = 6f }), glass: glass));
+        // A glass wholly nearer than the near plane is not seen.
+        Assert.Equal(expected: (0.0, 0.0), actual: WorldPortalVisibility.Coverage(camera: (camera with { Near = 6f }), glass: glass));
     }
     [Fact]
     public void GlassCoverageIncludesTheBackAndTheNearPlaneInsideTheSlab() {
@@ -428,8 +431,11 @@ public sealed class WorldNestedScreensLawTests {
 
         Assert.Equal(expected: (glass.HalfWidth / (depth * MathF.Tan(0.5f))), actual: coverage.Width, precision: 4);
         Assert.Equal(expected: (glass.HalfHeight / (depth * MathF.Tan(0.5f))), actual: coverage.Height, precision: 4);
-        // Only the back, not the front face, intersects this near plane.
-        Assert.Equal(expected: (1.0, 1.0), actual: WorldPortalVisibility.Coverage(camera: (camera with { Near = 4.9f }), glass: glass));
+        // A near plane inside the slab cuts off its back: what is left is widest where the near plane cuts it.
+        var cut = WorldPortalVisibility.Coverage(camera: (camera with { Near = 4.9f }), glass: glass);
+
+        Assert.Equal(expected: (glass.HalfWidth / (4.9 * MathF.Tan(0.5f))), actual: cut.Width, precision: 4);
+        Assert.Equal(expected: (glass.HalfHeight / (4.9 * MathF.Tan(0.5f))), actual: cut.Height, precision: 4);
     }
     // THE LAW: an authority can keep a session while its screen changes projection, camera or resolution. Its view
     // must reopen with those settings even when the session provider still holds the same destination.

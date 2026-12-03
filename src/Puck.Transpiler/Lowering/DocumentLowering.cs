@@ -247,9 +247,7 @@ public static partial class DocumentLowering {
                 // A dotted name whose head is a binding holding an object (or an array with a component suffix) reads
                 // down its members through the same index path as `binding["member"]` / `binding[0]`; any other dotted
                 // name stays the name it spells.
-                if ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path) &&
-                    scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var head) &&
-                    ((head is JsonObject) || ((head is JsonArray) && TryComponentIndex(member: path.Segments[1], index: out _)))) {
+                if (TryReadQualifiedHead(name: ident.Name, scope: scope, head: out var head, path: out var path)) {
                     var walked = head;
 
                     foreach (var segment in path.Segments.Skip(count: 1)) {
@@ -933,6 +931,19 @@ public static partial class DocumentLowering {
             (!Puck.State.ExpressionSpelling.IsReservedName(name: name) || call.Arguments.Any(predicate: static argument => (argument.Value is LambdaExpressionNode)))
         );
     }
+    // Whether a dotted name reads down a binding: its head is a binding holding an object, or an array with a component
+    // suffix. The one test that evaluation and the member-spelling refusal share, so a name one evaluates is never
+    // refused by the other as an unbound word.
+    private static bool TryReadQualifiedHead(string name, DocumentScope scope, out JsonNode? head, out QualifiedName path) {
+        path = QualifiedName.Parse(text: name);
+        head = null;
+
+        return (
+            path is { IsQualified: true, Head.Length: > 0 } &&
+            scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out head) &&
+            ((head is JsonObject) || ((head is JsonArray) && TryComponentIndex(member: path.Segments[1], index: out _)))
+        );
+    }
     // Its own method so the closure is built only for an array, never for every member value on the way past.
     private static ArrayExpressionNode OperandElements(ArrayExpressionNode array, DocumentValueForm form) =>
         (array with { Elements = [.. array.Elements.Select(selector: element => Operand(form: form, value: element))] });
@@ -983,7 +994,8 @@ public static partial class DocumentLowering {
         if (form == DocumentValueForm.Text) {
             if (
                 (value is IdentifierExpressionNode { Name: not ("null" or "true" or "false" or "auto") } word) &&
-                !scope.TryEvaluateBinding(fieldKey: null, name: word.Name, value: out _)
+                !scope.TryEvaluateBinding(fieldKey: null, name: word.Name, value: out _) &&
+                !TryReadQualifiedHead(name: word.Name, scope: scope, head: out _, path: out _)
             ) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.ArgumentWrittenQuoted,

@@ -234,7 +234,9 @@ internal sealed class CrossingWorld : IDisposable {
         );
         return WorldAuthorityCheckpointCodec.Encode(checkpoint: checkpoint!);
     }
-    private static HostRow Restore(byte[] image, string name) {
+    // A restored row reopens the account the row it replaces saved to: a checkpoint carries no owned identity, and a
+    // restore rebinds home seats to the account as it stands on disk, as a restarted process does.
+    private static HostRow Restore(byte[] image, string name, string account) {
         Assert.True(
             condition: WorldAuthorityCheckpointCodec.TryDecode(
                 bytes: image,
@@ -248,19 +250,13 @@ internal sealed class CrossingWorld : IDisposable {
             engines: [],
             screens: definition.Screens
         );
-        // The restored row composes a host whose background work may still hold a file as the row is disposed, so the
-        // scratch delete is best-effort.
-        var scratch = new TemporaryDirectory(
-            bestEffortDelete: true,
-            prefix: $"puck-crossing-durability-{name}-"
-        );
-
+        // The account directory belongs to the first row built under this name, which deletes it.
         var (server, _) = WorldServer.FromCheckpoint(
             checkpoint: checkpoint,
             instanceIdentity: name,
             machines: machines,
             profiles: new WorldOwnedWorlds(
-                directory: scratch.RootPath,
+                directory: account,
                 machineId: Guid.NewGuid(),
                 template: definition
             )
@@ -269,7 +265,6 @@ internal sealed class CrossingWorld : IDisposable {
         return HostRow.Wrap(
             machines: machines,
             name: name,
-            scratch: scratch,
             server: server
         );
     }
@@ -415,6 +410,7 @@ internal sealed class CrossingWorld : IDisposable {
         ));
 
         var destination = Restore(
+            account: Destination.Server.Profiles.FilePath,
             image: DestinationImage,
             name: "row-b"
         );
@@ -459,10 +455,12 @@ internal sealed class CrossingWorld : IDisposable {
             root: m_root
         );
         var source = Restore(
+            account: Source.Server.Profiles.FilePath,
             image: sourceImage,
             name: "row-a"
         );
         var destination = Restore(
+            account: Destination.Server.Profiles.FilePath,
             image: destinationImage,
             name: "row-b"
         );

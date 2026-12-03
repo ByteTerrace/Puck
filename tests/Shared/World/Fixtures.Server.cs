@@ -27,6 +27,18 @@ internal static partial class Fixtures {
         fixture.Step();
         return Assert.IsType<WorldSubmissionResult.Mutation>(@object: Assert.Single(collection: results)).Outcome;
     }
+    /// <summary>Sends a federation sink's pending first document without stepping the world: waits for the composition a
+    /// pool thread runs off the tick, then delivers it under the authority gate as the next delivery would. Does nothing
+    /// when no document is pending.</summary>
+    /// <param name="server">The world the sink is attached to.</param>
+    /// <param name="sink">The sink.</param>
+    public static void DeliverComposedDocument(WorldServer server, WorldFederationProjectionSink sink) {
+        if (server.ExecuteAuthorityOperation(operation: () => sink.PendingDocument) is not { } pending) {
+            return;
+        }
+        Assert.True(condition: SpinWait.SpinUntil(condition: () => pending.IsCompleted, timeout: TimeSpan.FromMinutes(minutes: 1)), userMessage: "the sink's first document never finished composing");
+        server.ExecuteAuthorityOperation(operation: sink.DeliverComposedDocument);
+    }
     /// <summary>Starts a world with a live replica peer, and room to admit three more through <see cref="AdmitPeer(WorldFixture)"/>.
     /// The admission grants no mutation or row access.</summary>
     public static WorldFixture FreshServerWithPeer(WorldDefinition definition, out Principal peer) {

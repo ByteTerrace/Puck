@@ -34,6 +34,17 @@ public sealed record WorldPickTarget(string? Placement, int? BodyIndex) {
         ((Prototype is { } prototype) ? $"creation={prototype}" : null),
     }.Where(predicate: static part => (part is not null)));
 }
+/// <summary>Keeps the owner list beside a bounded-volume list (<see cref="Puck.SdfVm.SdfFrame.VolumeOwners"/>), index
+/// for index.</summary>
+internal static class WorldVolumeOwners {
+    /// <summary>Names every volume appended since the owner list was last filled.</summary>
+    /// <param name="owners">The owner list, never longer than the volume list.</param>
+    /// <param name="count">The volume list's count after the append.</param>
+    /// <param name="owner">The identity the appended volumes stand for.</param>
+    public static void Fill(List<object?> owners, int count, object? owner) {
+        while (owners.Count < count) { owners.Add(item: owner); }
+    }
+}
 /// <summary>Builds the host lookup alongside program emission and publishes immutable snapshots for delayed GPU
 /// picks. Several SDF ordinals can name one placement, and meshes use their own draw ordinal table.</summary>
 public sealed class WorldPickMapBuilder {

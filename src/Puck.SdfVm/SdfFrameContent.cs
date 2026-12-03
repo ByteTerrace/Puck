@@ -66,6 +66,10 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// one call site at the end of the views stage (<c>sdfViewsStage</c>), after the surface color is final. Empty (the default) uploads an
     /// all-zero table whose first bound ends the shader's scan.</summary>
     public IReadOnlyList<SdfVolume> Volumes { get; init; } = [];
+    /// <summary>The host identity each of <see cref="Volumes"/> stands for, index for index, or a shorter list (empty by
+    /// default) whose missing and <see langword="null"/> entries name nothing. Presentation-only: a pick reads it to name a
+    /// volume its ray crosses (<see cref="SdfPickVolumes.Capture"/>), and nothing renders from it.</summary>
+    public IReadOnlyList<object?> VolumeOwners { get; init; } = [];
     /// <summary>The frame's opaque triangle meshes: every placement and stamp of a prototype that carries a mesh. Empty by
     /// default; rasterized per view before primary traversal. A residency's tables repack them when the list is a different one or
     /// <see cref="MeshDrawsRevision"/> moved, so a producer that reuses one list rewrites it in place and moves the

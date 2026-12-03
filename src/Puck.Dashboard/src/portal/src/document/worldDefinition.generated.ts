@@ -6280,6 +6280,7 @@ export type VolumeDocument = {
   fade?: number | null;
   noiseScale?: number | null;
   noiseDepth?: number | null;
+  phase?: number | null;
   /**
    * Whether the family is supported.
    */

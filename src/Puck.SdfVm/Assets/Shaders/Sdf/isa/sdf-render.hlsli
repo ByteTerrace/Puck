@@ -19,17 +19,17 @@
 #define SDF_PROBE_STACK_DEPTH                        64u
 #define SDF_PROBE_MAX_WALK_STEPS                     65536u
 #define SDF_PROBE_GROUP_SIZE                         32u
-#define SDF_PROBE_RELIGHT_OUTPUT_WORDS               106u
-#define SDF_PROBE_RELIGHT_INPUT_WORDS                385u
+#define SDF_PROBE_RELIGHT_OUTPUT_WORDS               138u
+#define SDF_PROBE_RELIGHT_INPUT_WORDS                418u
 #define SDF_PROBE_RELIGHT_HEADER_ROWS                155u
 #define SDF_PROBE_RELIGHT_MATERIAL_ROWS              1u
 #define SDF_PROBE_RELIGHT_LIGHT_ROWS                 4u
 #define SDF_PROBE_RELIGHT_EMITTER_ROWS               3u
 #define SDF_PROBE_SELECT_INPUT_WORDS                 8u
 #define SDF_PROBE_SELECT_HEADER_ROWS                 5u
-#define SDF_PROBE_CACHE_WORDS                        396u
+#define SDF_PROBE_CACHE_WORDS                        428u
 #define SDF_PROBE_CACHE_RESULT_WORD                  290u
-#define SDF_PROBE_RELIGHT_MOVED_WORD                 365u
+#define SDF_PROBE_RELIGHT_MOVED_WORD                 397u
 #define SDF_PROBE_RELIGHT_CLEAR_CORRECTION_FLAG      0x00000010u
 #define SDF_PROBE_RELIGHT_HISTORY_SHIFT              5u
 #define SDF_PROBE_RELIGHT_DRAW_SHIFT                 9u
@@ -39,19 +39,25 @@
 #define SDF_PROBE_RELIGHT_RADIANCE_STRIDE            3u
 #define SDF_PROBE_CONVERGED_SHARE                    0.02
 #define SDF_PROBE_CONVERGED_FLOOR                    0.001
-#define SDF_PROBE_RELIGHT_RESULT_WORDS               366u
+#define SDF_PROBE_RELIGHT_RESULT_WORDS               398u
 #define SDF_PROBE_CAMERA_SAMPLE_OUTPUT_WORDS         20u
 #define SDF_PROBE_CAMERA_SAMPLE_CLOSURE_PASSES       16u
-#define SDF_PROBE_RECORD_INPUT_WORD                  110u
-#define SDF_PROBE_SELECTED_LIGHTS_WORD               369u
+#define SDF_PROBE_RECORD_INPUT_WORD                  142u
+#define SDF_PROBE_SELECTED_LIGHTS_WORD               401u
 #define SDF_PROBE_RELIGHT_PREVIOUS_WORD              4u
 #define SDF_PROBE_SELECT_GROUP_SIZE                  64u
 #define SDF_PROBE_RELIGHT_SLICES                     6u
-#define SDF_PROBE_RELIGHT_PARTIAL_WORDS              106u
+#define SDF_PROBE_RELIGHT_PARTIAL_WORDS              110u
 #define SDF_PROBE_RELIGHT_PARTIAL_SKY_WORD           52u
 #define SDF_PROBE_RELIGHT_PARTIAL_CORRECTION_WORD    70u
 #define SDF_PROBE_RELIGHT_CORRECTION_WORD            70u
 #define SDF_PROBE_RELIGHT_SKY_OUTPUT_WORD            52u
+#define SDF_PROBE_RELIGHT_KEPT_LIGHTS                4u
+#define SDF_PROBE_RELIGHT_KEPT_HIT_WORDS             5u
+#define SDF_PROBE_RELIGHT_KEPT_RUN_WORDS             8u
+#define SDF_PROBE_RELIGHT_KEPT_WORD                  106u
+#define SDF_PROBE_RELIGHT_KEPT_INPUT_WORD            417u
+#define SDF_PROBE_RELIGHT_PARTIAL_KEPT_WORD          106u
 #define SDF_PROBE_RELIGHT_SKY_ROW                    11u
 #define SDF_PROBE_RELIGHT_EPOCH_ROW                  10u
 #define SDF_MESH_IRRADIANCE_CLEARANCE                0.1
@@ -103,7 +109,7 @@
 #define SDF_EXPOSURE_METER_BINS_PER_STOP 8.0
 #define SDF_EXPOSURE_METER_PIXEL_WEIGHT  64u
 #define SDF_MINIMUM_NEAR                 0.02
-#define SDF_VOLUME_VECTORS_PER_ENTRY     12u
+#define SDF_VOLUME_VECTORS_PER_ENTRY     15u
 
 // Puck.SdfVm.GridOverlayFlags.
 #define SDF_GRID_NONE    0u
@@ -383,7 +389,6 @@
 #define SDF_SKY_ENVIRONMENT_COEFFICIENTS 9u
 #define SDF_SKY_ENVIRONMENT_MAX_RADIANCE 65504.0
 #define SDF_MAX_VOLUMES                  64u
-#define SDF_VOLUME_SCATTER_ANISOTROPY    0.3
 
 // The surface transport's word (SdfSurfaceTransport) and the atmosphere's guards and flags (SdfAir).
 #define SDF_TRANSPORT_INVERSE_DISTANCE_SCALE 1024.0

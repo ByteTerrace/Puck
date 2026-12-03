@@ -233,13 +233,15 @@ let rentalCartridgeItems = map(
 // A cartridge in a station's deck is on loan to the station: its loan reads `rentalStationLoan` plus the station's place
 // in toyboxStations.
 let rentalStationLoan = 1000
-// The rack stands on level 1's south gallery in bay 9, its back `rentalRackWall` off the wall's inner face and its front
-// toward the nave (+z); its cartridges stand on its top 0.14 m apart, the first at its west end, and the returns tray is
-// its east end. A customer stands in the floor before it.
+// The rack stands on level 1's south gallery in bay 9, before a window: its back `rentalRackWall` off the window's sill
+// (`windowSillProud` proud of the wall's inner face) and its front toward the nave (+z). It is low enough that its
+// cartridges, standing on its top 0.14 m apart, the first at its west end, stay below the sill and hide none of the
+// window. The returns tray is its east end, and a customer stands in the floor before it.
 let rentalRackDepth = 0.22
 let rentalRackWall = 0.03
-let rentalRackAt = [bayX(9), (galleryWall + rentalRackWall + rentalRackDepth)]
-let rentalRackTop = 0.9
+let rentalRackAt = [bayX(9), (galleryWall + windowSillProud + rentalRackWall + rentalRackDepth)]
+let rentalCartridgeHeight = 0.135
+let rentalRackTop = (baySill - rentalCartridgeHeight - 0.04)
 let rentalRackHalfWidth = (((length(rentalCartridgeItems) + 2) * 0.14) / 2)
 function rentalRackX(n) = ((rentalRackAt[0] - rentalRackHalfWidth) + (0.14 * (n + 1)))
 function rentalRackReach(x0, x1) = {
@@ -1006,8 +1008,8 @@ template galleryRentals(frame, home = "") {
           ]
           shape Box "shell" {
             material: 0
-            position [0, 0.0675, 0]
-            scale [0.06, 0.0675, 0.01]
+            position [0, (rentalCartridgeHeight / 2), 0]
+            scale [0.06, (rentalCartridgeHeight / 2), 0.01]
             rounding: 0.003
           }
           shape Box "label" {

@@ -2525,6 +2525,7 @@ public static partial class WorldModelShape {
                 M("fade", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.VolumeDocument), "Fade", Read | Write, static value => ((global::Puck.World.Authoring.VolumeDocument)value).Fade),
                 M("noiseScale", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.VolumeDocument), "NoiseScale", Read | Write, static value => ((global::Puck.World.Authoring.VolumeDocument)value).NoiseScale),
                 M("noiseDepth", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.VolumeDocument), "NoiseDepth", Read | Write, static value => ((global::Puck.World.Authoring.VolumeDocument)value).NoiseDepth),
+                M("phase", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.VolumeDocument), "Phase", Read | Write, static value => ((global::Puck.World.Authoring.VolumeDocument)value).Phase),
                 M("isKnownKind", typeof(global::System.Boolean), typeof(global::Puck.World.Authoring.VolumeDocument), "IsKnownKind", Read, static value => ((global::Puck.World.Authoring.VolumeDocument)value).IsKnownKind),
             ],
             []),
