@@ -164,29 +164,15 @@ public sealed partial class SdfMeshRegionStore {
         AddOwedWords(mesh: mesh, words: -rank.Words);
         return true;
     }
-    // Measures a rank: the asking residency measures its own rows naming the mesh (the highest priority among them and
-    // the first row at it), and the rank takes the highest priority any residency last measured, zero where none has.
-    // A rank that joined, or whose priority or row the measure changed, moves at the next merge; every one is queued to
-    // be measured again in turn. The rows it measured.
+    // Measures a rank by the store's one measure (MeasureUse): the asking residency measures its own rows naming the
+    // mesh unless its staging has already, and the rank takes the highest priority any residency last measured. A rank
+    // that joined, or whose priority or row the measure changed, moves at the next merge; every one is queued to be
+    // measured again in turn. The rows it measured.
     private int MeasureLanding(LandingRank rank, SdfWorldTables? client) {
-        var best = float.NegativeInfinity;
+        var best = 0f;
         var first = -1;
-        var rows = 0;
+        var rows = (m_uses.TryGetValue(key: rank.Mesh, value: out var use) ? MeasureUse(best: out best, client: client, first: out first, mesh: rank.Mesh, use: use) : 0);
 
-        if (m_uses.TryGetValue(key: rank.Mesh, value: out var use)) {
-            if ((client is not null) && (use.IndexOf(client: client) is var own and >= 0)) {
-                var priority = float.NegativeInfinity;
-                var row = -1;
-
-                rows = client.MeasureLanding(best: ref priority, first: ref row, mesh: rank.Mesh);
-                use.Priority[own] = priority;
-                use.First[own] = row;
-            }
-            for (var index = 0; (index < use.Count); index++) {
-                if ((first < 0) || (use.Priority[index] > best)) { best = use.Priority[index]; first = use.First[index]; }
-            }
-        }
-        if (float.IsNegativeInfinity(f: best)) { best = 0f; }
         if (((rank.Measures == 0) || (best != rank.Priority) || (first != rank.Row)) && !rank.Moved) {
             rank.Moved = true;
             m_landingMoved.Add(item: rank);
