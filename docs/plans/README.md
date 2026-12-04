@@ -177,3 +177,6 @@ Decisions: [UI](../decisions/ui.md),
   constructs awaiting owner review.
 - [Editor](editor.md): in-world editing, live `.puck` console expressions and
   debugger tools.
+- [Construction](construction.md): building on grids and sockets, digging and
+  filling terrain in play, and what an edit costs the bake, renderer and
+  contact.
