@@ -364,8 +364,9 @@ public sealed partial class WorldScreenBinder {
         // ReadBy, the only read of a reader's union: it registers the reader, answers the slot's current label joined
         // with every label written since the reader's last read, and consumes the union. EndWrite adds each written
         // label to every registered reader's union; Forget drops a reader whose ring is released, since a new ring
-        // samples only frames written from then on.
-        private readonly Dictionary<object, DeliveryLabelUnion> m_unread = new(comparer: ReferenceEqualityComparer.Instance);
+        // samples only frames written from then on; Unlink hands every reader its last union as the export retires,
+        // after which no reader acquires the slot again (SingleSlotPublication.Retire).
+        private readonly Dictionary<ProbeFeed, DeliveryLabelUnion> m_unread = new(comparer: ReferenceEqualityComparer.Instance);
 
         public IGpuExportableImage Create(IGpuDeviceContext device) => Factory(arg: device);
         public bool TryBeginWrite() => Slots.TryBeginWrite();
@@ -386,7 +387,7 @@ public sealed partial class WorldScreenBinder {
         }
         // The union of the slot's current label and every label written since the reader last read, which the read
         // consumes; the first read registers the reader. A reader that has seen no completed frame reads public.
-        public DeliveryLabel ReadBy(object reader) {
+        public DeliveryLabel ReadBy(ProbeFeed reader) {
             if (!m_unread.TryGetValue(key: reader, value: out var unread)) {
                 unread = new DeliveryLabelUnion();
                 m_unread.Add(key: reader, value: unread);
@@ -400,7 +401,17 @@ public sealed partial class WorldScreenBinder {
             return label;
         }
         // Stops collecting labels for a reader whose ring is released.
-        public void Forget(object reader) => m_unread.Remove(key: reader);
+        public void Forget(ProbeFeed reader) => m_unread.Remove(key: reader);
+        // Called once the export's publication is retired (Detach): folds into every reader's ring what that reader may
+        // have sampled and not yet read (its union, and the slot's frame when one completed) and unlinks the export from
+        // it (ProbeFeed.TakeRetired), so a long-lived ring lists only the exports that still stand.
+        public void Unlink() {
+            foreach (var (reader, unread) in m_unread) {
+                if (CompletedGeneration is not null) { unread.Add(label: Label); }
+                reader.TakeRetired(view: this, label: unread.Build());
+            }
+            m_unread.Clear();
+        }
     }
     // The ring a view export's latest rendered frame reads through, or null until a frame has rendered into this image
     // under spans the latch still allows. A slot whose frame's label the latch refuses is withheld (ViewExportFeed.Withheld):
