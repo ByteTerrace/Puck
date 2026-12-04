@@ -1519,7 +1519,7 @@ its interval instead ([the CPU frame](../plans/open-items.md#the-cpu-frame)).
 by the frame's architecture, never by a lower quality, so the architecture
 has to make each kind of work follow its own rate of change. Four rules do,
 ordered across [the engine job system](../plans/engine-job-system.md) and
-[the GPU frame's budget](../plans/frame-budget.md):
+[the GPU frame's budget](../plans/frame-budget.md#the-frames-architecture-what-is-left):
 
 - The scene is resident on the device and changes by deltas. A transform slot
   has one writer, chosen when its creation is registered: the host for a
@@ -2133,7 +2133,7 @@ sky view of another world are many and small, and a hub shows dozens, so one
 instance a view makes the frame thread's recording, the device's fixed
 storage and the installs on a window's growth all scale with the views a
 client holds. Three rules replace that, tracked in
-[the GPU frame's budget](../plans/frame-budget.md):
+[the GPU frame's budget](../plans/frame-budget.md#the-frames-architecture-what-is-left):
 
 - A view's cadence follows the motion in its image under the perceptible
   step (`SdfUpdateRateTiers.PerceptibleStepPixels`): its camera's measured

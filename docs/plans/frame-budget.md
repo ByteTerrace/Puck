@@ -12,6 +12,89 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 6. **Packed integer mesh target:** shrink the mesh visibility target to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
 
+## The frame's architecture, what is left
+
+The rules [the rendering register](../decisions/rendering.md#the-pipeline-foundation)
+sets for a frame that costs what changed. In the order that moves the bars
+most for the least risk, each with its check:
+
+1. **The Vulkan defects.** The device's pipeline caches already live in the
+   device cache root, and a cache write never makes a creation wait. Two are
+   left:
+   - *The capture's CPU route.* An HDR display on Vulkan, and a device that
+     refuses the shared-texture import, still pay the frame thread three passes
+     over a desktop capture. A lane of the capture's own (`JobLane`) copies each
+     frame into a buffer the capture owns and finds the runs of words that
+     differ from the frame before (`GpuUploadRuns.AddDifferences`); the frame
+     thread hands the region the runs alone (`GpuRegion.WriteRuns`). Runs are
+     applied only to a region that holds the frame they were found against: the
+     converter says whether its region holds the last pixels handed to it, and
+     the capture posts its next unit only once the frame it collected was
+     written. *Check:* a desktop that changes only a caret costs the frame
+     thread a caret, read in `host.frames` and a frame-thread trace.
+   - *The record fork.* Not diagnosed. A window read Record at 8 to 9 ms in
+     motion on Vulkan against Direct3D 12's 3 to 4, inside
+     `RenderGraphRuntime.RecordWave`'s fork. It needs a frame-thread trace of
+     a settled Vulkan route (`puck host samples --focus RecordWave --depth 5`)
+     on a warm mesh store. For the trace to weigh: every image transition a
+     recording makes takes a gate the whole recorder shares
+     (`VulkanGpuRecorder.BeginBarriers` and the batch lookup beside it) on
+     every thread of the fork, where a batch kept with its command buffer's
+     recording would take none. *Check:* Record on Vulkan in motion reads
+     within reach of Direct3D 12's on the same route.
+2. **The main view in motion.** The resolve's previous point read from the
+   sample record (step 4) behind one door that every pose write passes, the
+   shadow classification, and the world-space probe cache (step 5). A moved
+   bit that reads unmoved for a draw that moved would keep a stale window on a
+   moving body, so it is trusted only behind that door. *Check:*
+   `world.gpu-timing` turning at the stage (`player.signal gamepad.rightStick
+   0.03 0` holds a slow turn) and over the route.
+3. **Cadence by motion for secondary views.** A view's rate comes from what
+   moves in it, its camera's measured motion across its image and the fastest
+   content its world reports, under the perceptible step
+   (`SdfUpdateRateTiers.PerceptibleStepPixels`). *Check:* `world.rates` reads the
+   garden window at the slowest tier with the viewer standing and at the
+   parallax's tier walking past it; a presented burst shows no step over the
+   perceptible bound.
+4. **Pooled working storage for secondary views.** A secondary view owns its
+   published image and its history; its working storage (visibility and probe
+   records, filter and glass scratch) is leased by extent octave from one pool
+   a device for the frames it renders, through `GpuImageLeases`, so a window's
+   growth stops installing a graph beside the old one on the frame thread
+   (`ShaderPipelineRenderNode.InstallPending`). *Check:* `host.memory families 0`
+   reads the `session` family near its published images, and no
+   `InstallPending` sample on the route's frame thread.
+5. **The motion kernel (programmed slots).** A transform slot has one writer,
+   fixed at registration: the host for a still or simulated slot, and for
+   authored presentation motion that reads only time, state cells and
+   constants a GPU kernel that interprets the compiled motion program's rows,
+   writing each slot's current and previous transform before selection, with a
+   swept box from its program for culling and the shadows. Picking evaluates
+   one slot on the CPU on demand; nothing in simulation reads a programmed
+   pose. *Check:* `sdf.transforms.packed-rows` over `sdf.creations.packs` falls
+   to the simulated slots at the spawn, and a presented burst at the meadow
+   shows the blades moving as before.
+6. **The view atlas.** The views of one residency due in a frame are packed
+   into rects of one atlas at their earned extents, and each pass kind
+   dispatches once over it, a tile naming its view, so recording costs a
+   residency, not a view. *Check:* `render.record.jobs` over
+   `render.record.frames` does not move when a second painting of one world
+   comes into sight.
+7. **The pipeline with its latch.** Capture frame N+1 on the frame thread while
+   frame N's recordings run on the pool, double-buffering what a capture
+   writes and a recording reads by the frame's parity (`SdfFrame.Writer`; the
+   graph host's placements, footprints and roots; the package's resolved
+   views; the composition's transform table, which `SdfFrame.Writer.CopyFrom`
+   borrows by reference today), and late-latch the camera from the latest look
+   input just before `RenderGraphRuntime.RenderWaves` submits. A recording reads
+   only its own parity's buffers. Look latency stays one frame; world state
+   becomes two. *Check:* `host.frames` produce falls to the larger of capture
+   plus pack and prepare plus record, rather than their sum.
+
+For all of them, a view's image comes from one camera and one frame of its
+residency whatever storage it shares; the lease a view holds from its
+recording to its submission's retirement is the door.
+
 ## Reconstruction
 
 The temporal history is split into double-buffered motion-following metadata (`HistorySurfaceWords`, 3 words/px) and one retained eight-phase colour window (`HistoryWindowWords`, updated in place for stationary pixels and restarted on motion), with air written once per render sample (`SdfWorldPackage.SampleAir`). Moving per-pixel motion into the surface sample record (step 4 above) removes the remaining mesh-table reprojection walks in `resolve`.

@@ -29,8 +29,7 @@ Before tuning smaller costs, collect on the RTX 4070:
 11. **M3 native movers 4 and 5.** Unmanaged scratch leases, split journal, numeric columns, and tick deliveries. *Check:* `puck bench world` unregressed; rule text-cell overwrite + `world.undo` restores exact text.
 12. **Ordinary follow-ups (independent of J1):**
     - **Replay-burst hook barrier:** bound `WorldServerStepShell` / `WorldReplayTape.Drive` fast-forward bursts by `min(FastForwardBurst, nextBarrier - completedTick)` over `world.at`, wait gates, schedules and capture rows so hooks fire on their exact tick.
-    - **Camera late-latch pipeline** (optional, once produce is fast): bind a tiny late-latch camera uniform buffer after GPU submission so mouse rotation after frame-prepare updates the submitted view without re-recording.
-    - **HDR CPU capture delta-runs fallback:** if HDR capture copy cost shows up in benchmarks, pack changed scanline runs instead of full-frame copies.
+    - The camera late-latch pipeline and the capture's CPU route for HDR on Vulkan are items 7 and 1 of [the frame's architecture](frame-budget.md#the-frames-architecture-what-is-left), which holds their designs and checks.
 
 ## The scheduler
 
