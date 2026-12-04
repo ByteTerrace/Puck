@@ -144,12 +144,6 @@ over but this repository:
      never relocating every column. Reserving room for the player ceiling at
      layout can then be an authored option, not the fix. Then check that a
      `row[$each]` text row mints per body in the live gallery.
-   - **The moon world is its own package** (the owner's direction), owned by
-     neither the gallery nor the debug world: the moon world, rebuilt from its
-     prior art in `experimental/debug-world/`, and the shared frame now in
-     `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
-     destination. The gallery's own moon view was removed (the owner agreed),
-     since the gallery links no other world until world linking.
 5. An agent goes through the `puck` verbs: keep what the team uses (`test
    --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
    what does not pull its weight with its docs and tests, fixing AGENTS.md
@@ -226,7 +220,9 @@ Older readings that still frame the bars:
   and not continuously: the valley's exposure blew out above about 1,500 m,
   the valley dropped out of view below at the seam, and the crossing stalled
   ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)). The
-  moon package (the wave's goal 3) rebuilds it.
+  moon package (`worlds/moon`) now stands, and the fresh debug world links it
+  by sky, door, day, beacon and seam; the ship and its route are not rebuilt,
+  so no live world has flown the trip.
 - **The last release on Azure** predates every change of this campaign. The
   player channel is held with no mesh cache set ([the release](#the-release)).
 

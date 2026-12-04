@@ -102,23 +102,31 @@ The phases above stay the long plan; this feature builds the parts of phases
 
 ### What it is made of
 
-The moon is a world of its own, `experimental/debug-world/moon.puck`: a cratered sphere
+The moon is a world of its own, the moon package (`worlds/moon/`, its guide
+[README](../../worlds/moon/README.md)): a cratered sphere
 about its origin, with a pull toward its centre inside a reach and none beyond
 it. The debug world and the moon share one frame up to a shift
-(`moon-frame.puck`'s `moonCentre`), and that one relation places everything:
+(`worlds/moon/frame.puck`'s `moonCentre`), and that one relation places everything:
 the moon's image in the valley's sky, the valley's image in the moon's sky,
 and both sides of the seam a ship crosses. Each world stays within a few
 kilometres of its own origin, so presentation float is exact enough everywhere
 without a render origin: the seam is where the coordinates change, which is
 what a federated world is for.
 
+The package is rebuilt from the old debug world's moon, and the fresh debug
+world links it (`worlds/debug/moon-link.puck`): the moon in its sky, a door onto
+the pole, the `day` the moon follows, the beacon switch and the sky seam. The
+ship, its launch pad and the `moon` route are still prior art only
+(`experimental/debug-world/launch.puck`, `moon-route.puck`), so the stages below
+that fly are not yet checked in a live world.
+
 | Part | Built from | New engine work |
 |---|---|---|
-| The moon's ground | The standard terrain program with a radial mode; eight octant sectors of one description (`moon-surface.puck`) | None |
+| The moon's ground | The standard terrain program with a radial mode; eight octant sectors of one description (`worlds/moon/surface.puck`) | None |
 | Its pull and a body's up | `WorldGravityArea` (a radial sphere), `WorldBodyUpPolicy`, `WorldUpTurnRates` | None |
 | The portal | The standard portal module's `portalFace` and `portalFrame` (`worlds/standard/portal.puck`); references, destinations and sessions | None |
 | The moon in the sky | `WorldRenderSkyLayer.View` and the infinity-view machinery (`InfinityViewSpec`, `InfinityViewFit`) | A view that moves with the viewer, bounds itself by a sphere and draws geometry alone |
-| One sun | The standard's day cycle on both worlds from one start and rate (`moon-frame.puck`'s shared day) | None |
+| One sun | The standard's day cycle on both worlds from one start and rate (`worlds/moon/frame.puck`'s system day) | None |
 | The air's height | Keyed sky layers and the height fog; `timeline.clocks` | A view clock (`WorldClockView`): a clock whose phase is how far the viewer stands from a point |
 | The ship | A kit and a `fly` program in `worlds/standard/ship.puck`: three holds (`WorldHold`) over the walk program's operations | None |
 | The pilot's camera | A camera program in `worlds/standard/ship.puck` (`shipCamera`) | The kit's rider camera (`WorldMount.Camera`), and the ridden body delivered with its rider (`EntitySnapshot.Mount`) |
@@ -157,7 +165,7 @@ Built by this feature:
   (`WorldPopulation.SeatRider`).
 - An adjacency that resolves its neighbours at a host boundary (`WorldAdjacencyFields.ResolveNeighbours`), so two
   adjacent worlds step in one wave.
-- The moon lit in the valley's sky. Both worlds run one day (`moon-frame.puck`), so the moon's lit side is the side
+- The moon lit in the valley's sky. Both worlds run one day (`worlds/moon/frame.puck`), so the moon's lit side is the side
   the valley's sun is on and its phase tells the hour.
 - A view clock (`WorldClockView`): a `timeline.clocks` row whose phase is how far the frame's first view stands from
   a point, along an axis or in any direction. The debug world's `altitude` clock keys the day's air, the clouds and

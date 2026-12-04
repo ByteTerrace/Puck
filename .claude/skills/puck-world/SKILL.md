@@ -90,7 +90,8 @@ or retarget them, and read the references' mentions of them as prior art
 **Where proof runs.** Proof runs on the fresh debug world
 (`worlds/debug/debug.puck`), the gallery package `worlds/gallery` (its entry
 `gallery.puck` and variant roots `gallery-shell.puck`, `gallery-half.puck`,
-`gallery-double.puck`), the official world `worlds/official`, the labs
+`gallery-double.puck`), the official world `worlds/official`, the moon
+package `worlds/moon` (which the debug world links), the labs
 (`worlds/debug/labs/`) and test worlds based on those. Nothing in `src/`,
 `tests/` or `worlds/` imports from or references `experimental/` (including
 `experimental/debug-world/`). A new rule or feature is authored in the package
@@ -100,10 +101,13 @@ takes the smallest basis its subject needs: the bare `stage`, a lab, or a
 gallery root. `build/HeldWorlds.txt` is available whenever a root must be held
 out of validation (`WorldSemanticValidator.ValidateReachedDocuments` refuses any
 root whose references reach a held document), and is currently empty. Under the
-gallery isolation ruling, gallery roots and the fresh debug world link to no
-other world for now (level-3 portals stay mirrors), and a lab links to no world
-unless crossing is its subject (the avatar lab, `labs/avatars.puck` and
-`labs/avatars-visit.puck`).
+gallery isolation ruling, gallery roots link to no other world for now
+(level-3 portals stay mirrors). The fresh debug world links one, the moon
+package (`worlds/moon/`, entry `moon.puck`, a world of its own composed from
+the standard and the gallery's modules): `worlds/debug/moon-link.puck` shows it
+in the sky, stands a door onto its pole, and shares its `day`, a beacon switch
+and the sky seam with it. A lab links to no world unless crossing is its
+subject (the avatar lab, `labs/avatars.puck` and `labs/avatars-visit.puck`).
 
 **Who boots a World.** A delegated lane boots no World, headless or windowed
 (AGENTS.md, "Code first, verification after"): it builds what it touched, runs

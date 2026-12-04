@@ -1,0 +1,198 @@
+// The debug world's moon: the moon package's world (../moon/moon.puck) linked as a destination and shown, as a planet
+// world shows the moon that circles it. A document fragment debug.puck imports; the moon is composed by its frame
+// (../moon/frame.puck) and reached by reference, never based on. Five links, each the engine's own mechanism:
+//
+//   the sky        the day cycle (../standard/skies.puck) under the moon system's sun, with the moon hanging in it
+//                  where `moonCentre` puts it, drawn from the moon's own world (`moonView`: a sky view of its far
+//                  product), so its lit side is the side this sun is on
+//   the door       a standing frame on the west lawn (`moon-door`), its glass a window onto the moon's pole and a door
+//                  that sets a traveller down out of the arrival frame there; the moon's frame leads back out of this one
+//   the day        this world's `day` row, which the moon's own `day` follows, so writing it here moves the moon's sun
+//   the beacon     a switch beside the door (`moonBeacon`), which the moon follows and answers by its own rule,
+//                  lighting the beacon on its pad
+//   the seam       the `sky` adjacency `skySeamAltitude` metres up: a body that climbs through it is the moon's, at the
+//                  same point of the frame the two share, and the moon's seam hands it back on the way down
+//
+// The door stands where a traveller facing its glass looks north-east, toward the moon, so the moon hangs over it.
+
+import "../standard/skies"
+import "../standard/portal"
+import "../standard/panel"
+import "../standard/reach"
+import "../moon/frame"
+
+// The moon, as this world's destinations name it: the world the door opens, and the face a traveller steps out of there.
+let moonEntry = portalEntry(
+  destination: "moon",
+  document: "../moon/moon",
+  title: "THE MOON",
+  arrival: moonArrival,
+  fallback: "#CFC8BC"
+)
+
+// The sky: the moon system's sun on a nearly still day (frame.puck's `systemDay*`), whose `day` the moon follows.
+dayCycle(
+  daySeconds: systemDaySeconds,
+  start: systemDayStart,
+  noonElevation: systemNoonElevation,
+  heading: systemSunHeading,
+  daystar: sunStar,
+  cloudiness: 0.15,
+  bodies: [moonView(destination: moonEntry.destination)]
+)
+
+// The lab's sky mode reads this clock, and debug.sky.* writes it.
+exports {
+  reads [day]
+  actions [day]
+}
+
+// What the moon's sky draws of this world: its settled static scene, in four-metre cells, without the parts under two
+// metres, which no viewer on the moon resolves.
+render {
+  farProduct {
+    cell: 4
+    minimumSize: 2
+  }
+}
+
+// The door: on the west lawn beyond the forecourt, its glass facing south-west, wired to the moon for good.
+let moonDoors = [
+  portalOf(
+    id: "moon-door",
+    x: -12,
+    z: 46,
+    yaw: 40,
+    look: portalStanding(
+      color: portalGiltRow.color,
+      roughness: portalGiltRow.roughness,
+      specular: portalGiltRow.specular,
+      post: 0.12
+    ),
+    to: moonEntry
+  )
+]
+portalsPlaced(portals: moonDoors)
+// `debug.go moon-door` stands a body before the glass, facing it and the moon over it.
+spawnPoints: portalSpawns(moonDoors)
+
+// The beacon switch: a plate on a post at the door's right as a traveller faces its glass, and the ground before it,
+// where a press of the context button flips it.
+let moonBeaconSwitch = moonDoors[0] with {
+  x: facingWorld(moonDoors[0], [2.6, 0, 0.2])[0]
+  z: facingWorld(moonDoors[0], [2.6, 0, 0.2])[2]
+}
+let moonBeaconReachAt = facingWorld(moonBeaconSwitch, [0, 0, 0.9])
+// The indicator: a green locator glow while the beacon is dark, the beacon's own amber while it burns.
+let moonBeaconLocator = "#3A6B4A"
+let moonBeaconStates = [
+  { name: "off", indicator: moonBeaconLocator, glow: 40 }
+  { name: "on", indicator: beaconAmber, glow: 300 }
+]
+
+state {
+  world [
+    { name: "moonBeacon", kind: "Int", value: 0, min: 0, max: 1 }
+  ]
+}
+
+// A press in the reach flips the switch, a seat's or a visitor's: one rule over whoever stands there.
+rule "moon-beacon-switch" {
+  when pressing()
+  mode: Edge
+  forEach: region("moon-beacon-reach")
+  moonBeacon = 1 - moonBeacon
+}
+
+placements {
+  reach(id: "moon-beacon-reach", box: {
+    x0: (moonBeaconReachAt[0] - 0.7)
+    x1: (moonBeaconReachAt[0] + 0.7)
+    y0: -0.5
+    y1: 1
+    z0: (moonBeaconReachAt[2] - 0.7)
+    z1: (moonBeaconReachAt[2] + 0.7)
+  })
+
+  placement "moon-beacon-switch" {
+    prototype: "moon-beacon-switch-off"
+    position [moonBeaconSwitch.x, 0, moonBeaconSwitch.z]
+    yawDegrees: moonBeaconSwitch.yaw
+    respond [
+      {
+        when: state(state: moonBeacon, comparison: Equal, value: 1)
+        prototypeId: "moon-beacon-switch-on"
+      }
+    ]
+  }
+}
+
+prototypes {
+  // The post in the door's gilt, its plate lettered with what it does, the rocker and the indicator. The plate's face is
+  // the creation's front (-Z), the side the door's glass faces.
+  for lamp in moonBeaconStates {
+    prototype $"moon-beacon-switch-{lamp.name}" {
+      document {
+        name: $"moon-beacon-switch-{lamp.name}"
+        schema: "puck.creation.v2"
+        palette [
+          portalGiltRow
+          portalBoardRow
+          portalInkRow
+          { color: lamp.indicator, roughness: 0.4, emissive: lamp.glow }
+        ]
+        shape Box "post" {
+          material: 0
+          position [0, 0.6, 0]
+          scale [0.04, 0.6, 0.04]
+        }
+        shape Box "plate" {
+          material: 1
+          position [0, 1.28, -0.06]
+          scale [0.17, 0.22, 0.02]
+        }
+        shape Box "rocker" {
+          material: 2
+          position [0, 1.3, -0.1]
+          scale [0.035, 0.05, 0.025]
+        }
+        shape Box "indicator" {
+          material: 3
+          position [0, 1.42, -0.085]
+          scale [0.02, 0.015, 0.008]
+        }
+        textRuns [
+          {
+            text: "MOON BEACON"
+            position [0, 1.15, -0.08]
+            rotation [0, 1, 0, 0]
+            emHeight: 0.032
+            depth: 0.003
+            mode: "emboss"
+            material: 2
+            align: "center"
+            maxWidth: 0.3
+          }
+        ]
+      }
+    }
+  }
+}
+
+// The seam: a level plane over the valley floor, derived from the two worlds' masses (frame.puck). The moon is another
+// place, so past the seam a seat sees the moon's own scene, not this world's with a band of it.
+adjacencies [
+  {
+    name: "sky"
+    destination: moonEntry.destination
+    counterpart: "sky"
+    presentation: Apart
+    boundary {
+      center [0, skySeamAltitude, 0]
+      outwardYawDegrees: 0
+      outwardPitchDegrees: 90
+      width: skySeamSpan
+      height: skySeamSpan
+    }
+  }
+]
