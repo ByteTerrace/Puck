@@ -142,10 +142,17 @@ let blendFirstRow = -2
 function blendColumnX(column) = ((column - 1) * blendColumnStep)
 function blendRowZ(row) = (blendFirstRow - (row * blendRowStep))
 
-// The seat boots before the rows, looking down them; each row's spawn point stands in the aisle on its right.
+// Each row's spawn point stands in the aisle on its right, this far right of the row's middle exhibit and toward the
+// seat, facing that exhibit so a view from it frames the row's three: a yaw θ faces (−sin θ, −cos θ) in x and z, so the
+// yaw is atan2 of the offset, in degrees.
+let blendAisleX = 4
+let blendAisleZ = 1.4
+let blendAisleYaw = (atan2(blendAisleX, blendAisleZ) * 57.29577951308232)
+
+// The seat boots before the rows, looking down them.
 spawnPoints: concat(
   [{ id: "hero", position [0, 0, 4], yawDegrees: 0 }],
-  map(range(0, length(blendRows)), r => { id: blendRows[r].name, position [4, 0, (blendRowZ(r) + 1.4)], yawDegrees: 0 })
+  map(range(0, length(blendRows)), r => { id: blendRows[r].name, position [blendAisleX, 0, (blendRowZ(r) + blendAisleZ)], yawDegrees: blendAisleYaw })
 )
 
 commands [
