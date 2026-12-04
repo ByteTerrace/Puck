@@ -239,6 +239,10 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     /// <inheritdoc/>
     public bool OwnsMaterialScope => false;
     /// <inheritdoc/>
+    /// <remarks>Every neighbour's geometry drawn across a seam is the neighbour's own, never this world's: its copies
+    /// (<see cref="StaticProjection"/>'s catalog) and its mesh draws are marked so too.</remarks>
+    public bool Incidental => true;
+    /// <inheritdoc/>
     /// <remarks>Two components: neighbour reachability/revision, and the per-band selected-body set. The second
     /// exists because a band renders the bodies inside its own overlap — a purely positional fact no delivered
     /// revision moves for, so without it a body would enter or leave a border only when something unrelated
@@ -465,6 +469,8 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             includeEntities: true,
             meshDraws: meshDraws
         );
+        // A neighbour's authored meshes drawn here are incidental to this world (SdfMeshDraw.Incidental).
+        for (var index = 0; (index < meshDraws.Count); index++) { meshDraws[index] = (meshDraws[index] with { Incidental = true }); }
         m_meshDraws = meshDraws;
     }
     /// <summary>Emits the currently reachable live adjacency geometry without the capacity-probe branch. Camera

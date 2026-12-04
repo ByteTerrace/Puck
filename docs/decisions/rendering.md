@@ -1940,10 +1940,19 @@ level it carries, placed in the world, its vertices gathered into cells (`SdfMes
 facing so thin walls keep both faces), then chunked and levelled (`SdfMeshChunks.Bake`) so the view's draws pick a level
 by the pixels they cover. Its materials are the ones its placed groups' triangles carry, in ascending order of the
 source program's ids. Dynamic content (bodies, skinned or displaced meshes, glass, screens, a copy one audience alone
-is shown) is absent: a far viewer sees ground and standing masses, never motion. Scatter is absent too
-(`SdfMeshInstance.Streamed`): it is laid out only within its stream radius of the world's own views, so a viewer far
-enough to be shown the product sees none of it, as the world's own residency shows none of it from there, and a
-product holding it would be named by where the world's viewers stand.
+is shown) is absent: a far viewer sees ground and standing masses, never motion. So is everything incidental to the
+world, drawn in its residency but not placed by its own document where it stands. One marker covers it, because the
+product's question is the same for every case: does the world's document alone put this here? A copy or a draw says so
+of itself (`SdfMeshInstance.Incidental`, `SdfMeshDraw.Incidental`), and an emitter whose whole emission is incidental
+says so once (`ISdfSceneEmitter.Incidental`); the composition records the program instances such an emitter declared
+(`SdfFrame.IncidentalInstances`), so the product leaves out its static groups as well as its copies and draws. Two
+things are incidental today:
+
+- Scatter, which is laid out only within its stream radius of the world's own views. A viewer far enough to be shown
+  the product sees none of it, as the world's own residency shows none of it from there, and a product holding it
+  would be named by where the world's viewers stand.
+- A neighbour's geometry projected across a seam (`WorldAdjacencySceneEmitter`). It is the neighbour's own, which the
+  neighbour's product shows, and a product holding it would be named by which neighbours are reachable.
 
 **It is a cache kept in the mesh store, named by the world's plan before anything is baked.** A product is answered
 once per document version of the world (`WorldDocumentVersion`). Its name is computed from a frame of the world alone
@@ -2000,10 +2009,12 @@ the surface area over the cell squared. Keying scatter by its seed and placement
 copy of the world in the product, which the world itself never draws from that far. Invariants: a far entry draws only
 a product built from the document version its source's world holds now, enforced at
 `WorldScreenBinder.FarProductOf`; and a product's name is a function of its world's document and options alone, never
-of a viewer, enforced at `SdfFarProduct.Take`, which plans at the options' far distance and keeps no copy a viewer
-decides. Where it stops: the boot world's product is answered at boot when its document offers one, whether or not a
-view will ask for it; and the boot world's frame holds the static geometry its adjacencies project across a seam
-(`WorldAdjacencySceneEmitter`), which its product takes as its own.
+of a viewer or a neighbour, enforced at `SdfFarProduct.Take`, which plans at the options' far distance and keeps
+nothing incidental and no copy one audience alone is shown. Where it stops: the boot world's product is answered at boot
+when its document offers one, whether or not a view will ask for it; an emitter that draws another world's geometry
+must declare itself incidental, which nothing but its own code holds it to (`WorldAdjacencySceneEmitter` is the one
+today); and while a product is derived, its source's far demand (`SdfMeshPathBake.FarDemand`) still asks the far tier
+of a neighbour's projected groups, which the product then leaves out.
 
 ## The frame graph and nesting
 

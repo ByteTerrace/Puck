@@ -463,7 +463,7 @@ public sealed class WorldScatterView {
                 } else {
                     m_pool.Add(item: new SdfMeshInstance(AssetSlot: 0, Identity: target, IsDynamic: false, Scale: scale, Transform: transform) {
                         MaterialOffset = offset,
-                        Streamed = true,
+                        Incidental = true,
                         TemplateRange = template.Range,
                         UsesRootMaterialFrame = template.UsesRootMaterialFrame,
                     });

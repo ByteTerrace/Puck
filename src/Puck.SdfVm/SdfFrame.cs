@@ -359,6 +359,7 @@ public sealed record SdfFrame(
         public IReadOnlyList<int>? MeshAssetSlots;
         public IReadOnlyList<SdfMeshInstance>? MeshInstances;
         public IReadOnlyList<SdfMeshTemplateRange>? MeshTemplateRanges;
+        public IReadOnlyList<SdfInstanceSpan>? IncidentalInstances;
         public IReadOnlyList<SdfMeshFormRange>? MeshForms;
         public SdfSampledSet? Sampled;
         public GpuRowChanges? MeshCopyChanges;
@@ -433,12 +434,15 @@ public sealed record SdfFrame(
     /// none.</param>
     /// <param name="formBands">The form bands every emitter's forms sweep this frame, or <see langword="null"/> for
     /// none.</param>
+    /// <param name="incidentalInstances">The program instances incidental emitters declared, or <see langword="null"/>
+    /// for none.</param>
     internal void Compose(IReadOnlyList<int> meshAssetSlots, IReadOnlyList<SdfMeshInstance> meshInstances, IReadOnlyList<SdfMeshTemplateRange> meshTemplateRanges, SdfSampledSet sampled,
         IReadOnlyList<SdfSlotClip> slotClips, GpuRowChanges? copyChanges = null, long copyChangesSerial = 0, IReadOnlyList<SdfMeshFormRange>? meshForms = null,
-        IReadOnlyList<SdfFormBand>? formBands = null) {
+        IReadOnlyList<SdfFormBand>? formBands = null, IReadOnlyList<SdfInstanceSpan>? incidentalInstances = null) {
         m_composition.MeshAssetSlots = meshAssetSlots;
         m_composition.MeshInstances = meshInstances;
         m_composition.MeshTemplateRanges = meshTemplateRanges;
+        m_composition.IncidentalInstances = incidentalInstances;
         m_composition.MeshForms = meshForms;
         m_composition.Sampled = sampled;
         m_composition.MeshCopyChanges = copyChanges;
@@ -531,6 +535,14 @@ public sealed record SdfFrame(
     public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges {
         get => (m_composition.MeshTemplateRanges ?? []);
         init => m_composition.MeshTemplateRanges = value;
+    }
+    /// <summary>Gets the runs of the program's instances that an incidental emitter declared
+    /// (<see cref="ISdfSceneEmitter.Incidental"/>): geometry drawn in the frame's world that its own document does not
+    /// place, which the world's far product (<see cref="SdfFarProduct"/>) leaves out. Describes the program the frame
+    /// carries.</summary>
+    public IReadOnlyList<SdfInstanceSpan> IncidentalInstances {
+        get => (m_composition.IncidentalInstances ?? []);
+        init => m_composition.IncidentalInstances = value;
     }
     /// <summary>Gets the dynamic slots each form of an owner with several forms rides (a body that can switch looks),
     /// of which the bake draws one an owner and keeps the rest baked and resident (<see cref="SdfMeshFormRange"/>).
