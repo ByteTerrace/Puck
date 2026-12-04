@@ -1443,7 +1443,7 @@ plate rims into pale and dark fringes. Pieces of the surface apart from the rest
 under two lattice cells across and a hundredth of the largest piece's quads, are
 dropped: the specks a shell leaves where it thins to a knife edge (the top of the
 Moth's shins). The inner band of the Moth's face opening still shows jagged
-slivers at the fine spacing ([open item](../../../plans/rendering.md#bake-quality)).
+slivers at the fine spacing ([bake detail](../../../plans/open-items.md#bake-detail)).
 
 The material is then sampled where a field hit would read it, at points lifted
 half a millimetre off the surface, in rounds a job writes into its slot's

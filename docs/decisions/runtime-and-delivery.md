@@ -115,7 +115,7 @@ developer's own copy; it records no accepted hash and refuses nothing.
 
 **`roms/` (planned) holds the engine's verification ROMs; cartridges live in the
 package that ships them.** The directory does not exist yet; the
-[ledger](../plans/runtime-and-delivery.md#the-ledger) creates it. House
+[runtime and delivery plan](../plans/runtime-and-delivery.md) creates it. House
 cartridges are package content, not evidence, and `roms/` is never copied into a
 build, publish or image. The ledger splits firmware by origin: a hand-authored
 image is source and its bytes stay committed; a generated image is a derived
@@ -835,6 +835,13 @@ rewrote, in the same rewrite**; splitting them separately would have rewritten
 them twice. The facades are `WorldDocument`, `WorldTick`, `WorldRuleHost`,
 `WorldExtensions`, `WorldGrants` and `WorldPersistence`, and `WorldServer`
 keeps its public API, constructor and phase order.
+
+**Live authoring uses journaled deltas and file-driven reloads.** Granted
+authors may live-edit a published world through ordinary grant-checked journal
+deltas, and a release refuses to overwrite a conflicting live row. Locally,
+saved `.puck` files drive a running World first (`world.watch` on by default
+for local source-tree boots), and World Studio stays a browser sandbox rather
+than the live-World editor.
 
 ## The presentation view
 

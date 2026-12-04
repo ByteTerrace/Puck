@@ -547,12 +547,10 @@ bridges, hammocks, cargo nets, banners and sails.
 ## Where the physics stands against the state of the art
 
 An audit of Puck's algorithms against published and shipped practice
-([the record](../plans/state-of-the-art/audit.md#13-physics-is-exact-but-single-threaded-and-has-no-joints))
 placed the rigid solver, a Box2D v3 soft step, and field contact ahead on
 exactness: contact against the exact field is fixed-point, so a result is the
 same on every machine and thread count. It found two gaps that are open work,
-neither a decision: the solve is single-threaded (the colouring that parallelises
-it is [lesson 7](../plans/physics-and-kernels-lessons.md#7-graph-colouring-for-a-parallel-rigid-solve)),
+neither a decision: the solve is single-threaded (graph-coloured parallel solve),
 and there is no joint constraint ([the rigid-bodies packet](../plans/open-items.md#rigid-bodies-and-physics)).
 
 ## A box is sharp unless its document rounds it
@@ -612,7 +610,7 @@ The enforcement is the primitive builder and the evaluator contract it shares
 with the kernels, never a gallery exception. Until a primitive has its solve,
 `puck creation shape` reports its gain as a bound, the fixed-point evaluator
 refuses it for solid contact, and a cutter so scaled can fray the surface it
-cuts. The [rendering plan](../plans/rendering.md#bake-quality) holds the work
+cuts. The [rendering plan](../plans/rendering.md) holds the work
 and its check.
 
 ## The creation library is this repository
@@ -675,7 +673,7 @@ selects, an interval joins both branches, a bool returns), a constant operand
 would be lifted into the carrier on every call, and the fixed reader's code
 would rest on the JIT specialising every instantiation. Rendering per carrier
 keeps every reader monomorphic with its constants plain, at one emitter branch
-per carrier class. Recorded in [the efficiency plan](../plans/efficiency.md#5-one-lowering-over-a-carrier).
+per carrier class.
 
 ## A bake samples only what its field leaves undecided
 
@@ -699,8 +697,7 @@ not one of the points the material cut samples, so it would cost every dual
 walk material tracking and spare no sample. Bounding the refinement's fine
 samples at the grid's band was left too: only a sixth of them lie past it on
 the Moth, and a sparse final lattice that never lays out a block proved off the
-surface is the structural answer. Recorded in
-[the efficiency plan](../plans/efficiency.md#2-bounds-that-skip-a-grid-lattices-empty-blocks).
+surface is the structural answer.
 
 ## A derived product is a cache, never the truth
 
@@ -748,8 +745,7 @@ never again becomes a slave to a recorded artifact, as it did with the deleted
 ledgers and the bake derivation fingerprint.
 
 A product that leaves the machine that made it carries a second name beside its
-local key (the owner's ruling, confirming the rendering plan's
-[design](../plans/rendering-research.md#how-a-shared-product-is-named-and-trusted)).
+local key (the owner's ruling, tracked in [iteration](../plans/iteration.md)).
 The local key stays as above, computed from everything including the deriving
 code. The shared name says what the product means: its source program, its
 authored parameters, and a format version that covers what the bytes mean, not
@@ -787,7 +783,7 @@ product. The store keeps a bake's intermediates (stage checkpoints and sample
 sets) in their own directory under their own bound, so a producer's bakes never
 evict finished meshes and a shipped store holds meshes alone. A read-only
 package cache ahead of the user's store, holding only the entries a package
-uses, is the later shape ([the rendering plan](../plans/rendering.md#bake-quality));
+uses, is the later shape ([the rendering plan](../plans/rendering.md));
 today an installed version reads and fills the store inside its own version
 directory.
 Mesh derivation and drawing have separate owners. `SdfMeshPathBake` reconciles

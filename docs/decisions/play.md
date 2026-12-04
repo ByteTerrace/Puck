@@ -110,7 +110,7 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md#10-pause-is-a-world-policy) designs
+  [The hub plan](../plans/hub-and-saves.md) designs
   it and records what is built.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged
@@ -864,6 +864,18 @@ ceilings at a few dozen players.
 `replay.verify` claims only what it ran; the Group wire tag and mutation
 ordinals are checked against the live catalog; the bridge's affordance reads
 stay advisory; app-only MCP callers get no separate mode.
+
+**Compiled rigs and owning-seat pose guesses.** `CreationRig` compiles every
+shape writer (swings, slides, pose clips, effectors) once so skinning, motion
+bounds, delivery and wake checks read one list through `WorldRigReads`. A
+seat's early input guess (`WorldSeatInput.TryLead`) packs into a view-local
+pose overlay read only by the owning seat's own view and never enters cameras,
+anchors or simulation state.
+
+**Climbability resolves at contact by precedence.** World default
+(`collision.defaultHold`), overridden by material or surface class, overridden
+by placement (`grip { holdable }`), at constant per-contact cost regardless of
+whether one wall or a whole world is climbable.
 
 ---
 

@@ -208,7 +208,7 @@ companion's population slot to the driver's grants.
 
 The faerie's lasting state moves into registers, and its driver grants are
 placement- or group-keyed rather than by body slot. The
-[companion protocol plan](../plans/companion-redesign.md#9-build-plan) owns the
+[companion protocol plan](../plans/companion-redesign.md) owns the
 remaining custody transitions, lifetime handling, and debug-world trip; the
 [Transfers, federation and server packet](../plans/open-items.md#transfers-federation-and-server)
 ranks that work.

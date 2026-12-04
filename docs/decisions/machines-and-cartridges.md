@@ -118,7 +118,7 @@ machines there and they show nothing here
 ([worlds](../architecture/worlds.md#observation-and-display)), so the wire
 carries no machine video at all. The stamped queue above is what makes either
 path below show native-rate video from tick-rate messages, and neither is
-built yet ([open item](../plans/machines-and-cartridges.md#open-items)).
+built yet ([machines and cartridges](../plans/machines-and-cartridges.md)).
 
 | Option | What crosses, per machine | What a viewer learns | Cost |
 |---|---|---|---|
