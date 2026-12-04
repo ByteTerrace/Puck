@@ -183,6 +183,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         var seen = new Dictionary<(string Domain, string? Subject, WorldAdmissionTrustMode Mode), byte>();
+        var reached = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         for (var index = 0; (index < rows.Count); index++) {
             var row = rows[index];
@@ -192,6 +193,19 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path} is required.");
 
                 continue;
+            }
+
+            // An endpoint says where the one authority a row names is reached, so a row naming none carries none, and one
+            // authority is reached at one endpoint (WorldAdmissionEntry.ReachedAt).
+            if (row.Endpoint is { } endpoint) {
+                if (row.NamedAuthority is not { Length: > 0 } named) {
+                    errors.Add(item: $"{path}.endpoint is only valid on a row that names one authority: a '{WorldAdmissionTrustMode.SignsDirectly}' row's subject, or a '{WorldAdmissionTrustMode.FederatedAuthority}' row's exact domain.");
+                } else if (reached.TryGetValue(key: named, value: out var earlier) && !string.Equals(a: earlier, b: endpoint, comparisonType: StringComparison.Ordinal)) {
+                    errors.Add(item: $"{path}.endpoint '{endpoint}' names a second endpoint for authority '{named}', which an earlier row reaches at '{earlier}'.");
+                } else {
+                    reached[named] = endpoint;
+                }
+                ValidateHostEndpoint(errors: errors, minimumPort: 1, path: $"{path}.endpoint", value: endpoint);
             }
 
             byte arrivalMask = 0b11;

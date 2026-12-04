@@ -34,11 +34,14 @@ public sealed partial class WorldAdjacencyFields {
     private readonly Dictionary<string, FollowLease> m_followLeases = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, FollowState> m_follows = new(comparer: StringComparer.Ordinal);
 
-    // Where a followed row stands against its leader: the leader's ticks ahead of this authority's (fixed at each
-    // adoption), the tick and delivery it was last compared at (a boundary that meets both again has nothing new, and an
-    // adoption it wrote has yet to drain), the one refusal narrated for a delivery it cannot adopt, and the line last
-    // adopted at a tick's value because this authority's clock could not carry it yet.
-    private sealed class FollowState {
+    // Where a followed row stands against its leader: the leader it was measured against, the leader's ticks ahead of
+    // this authority's (fixed at each adoption), the tick and delivery it was last compared at (a boundary that meets both
+    // again has nothing new, and an adoption it wrote has yet to drain), the one refusal narrated for a delivery it cannot
+    // adopt, and the line last adopted at a tick's value because this authority's clock could not carry it yet. The
+    // leader, the measure, the lines and the queue decide what the row reads next, so the row's checkpoint slice carries
+    // them (CaptureFollows, PrepareFollows); the comparison and the narration are re-derived at the next boundary.
+    private sealed class FollowState(FollowLeader leader) {
+        public readonly FollowLeader Leader = leader;
         public bool Adopted;
         public long LeaderAhead;
         public ulong ComparedTick = ulong.MaxValue;
@@ -50,6 +53,10 @@ public sealed partial class WorldAdjacencyFields {
         public FollowLine? Observed;
     }
 
+    // The leader a followed row is read from: the instance or remote authority name and the generation it answers under,
+    // the identity a lease or an adjacency handle holds.
+    private readonly record struct FollowLeader(string InstanceName, ulong GenerationId);
+
     // The leader's line as one boundary reads it: its stored base and epoch on the leader's engine ticks, the advance and
     // envelope a row of this world carries it with (no advance for a line that holds still, or one moved by a trait no
     // row here can carry, which Uncarried marks), the leader's value at the tick standing beside the one it is adopted
@@ -59,6 +66,37 @@ public sealed partial class WorldAdjacencyFields {
         // a trait no row here carries, the same value.
         public bool Same(FollowLine other) => ((Base == other.Base) && (Epoch == other.Epoch) && Equals(objA: Advance, objB: other.Advance) &&
             (Uncarried == other.Uncarried) && (Min == other.Min) && (Max == other.Max) && (!Uncarried || (Value == other.Value)));
+
+        // A carried advance is never nested (Adopt keeps only one that is not), so its rate is all it holds.
+        public WorldFollowLineCheckpoint Capture() => new(
+            AdvanceDenominator: (Advance?.PerSecondDenominator ?? 0L),
+            AdvanceNumerator: Advance?.PerSecondNumerator,
+            Base: Base,
+            Epoch: Epoch,
+            Max: Max,
+            Min: Min,
+            Shift: unchecked((UInt128)Shift),
+            Uncarried: Uncarried,
+            Value: Value
+        );
+
+        public static FollowLine Restore(WorldFollowLineCheckpoint line) {
+            if ((line.AdvanceNumerator is not null) ? (line.AdvanceDenominator <= 0L) : (line.AdvanceDenominator != 0L)) {
+                throw new ArgumentException(message: "a followed row's checkpointed line carries an advance with no positive denominator, or a denominator with no advance", paramName: nameof(line));
+            }
+            return new FollowLine(
+                Advance: ((line.AdvanceNumerator is { } numerator)
+                    ? new StateAdvance(PerSecondNumerator: numerator, PerSecondDenominator: line.AdvanceDenominator)
+                    : null),
+                Base: line.Base,
+                Epoch: line.Epoch,
+                Max: line.Max,
+                Min: line.Min,
+                Shift: unchecked((Int128)line.Shift),
+                Uncarried: line.Uncarried,
+                Value: line.Value
+            );
+        }
     }
 
     /// <summary>The most values one delayed follow holds in flight. A leader that writes more often than that inside
@@ -81,15 +119,19 @@ public sealed partial class WorldAdjacencyFields {
 
             followed = true;
             if (source.Tape?.DriveProgress is not null) { continue; }
-            if (FollowMirror(source: source, destination: follows.Destination) is not { } mirror) { continue; }
-            Adopt(server: server, definition: definition, row: row, follows: follows, mirror: mirror);
+            if (FollowMirror(source: source, destination: follows.Destination, leader: out var leader) is not { } mirror) { continue; }
+            Adopt(answering: leader, server: server, definition: definition, row: row, follows: follows, mirror: mirror);
         }
         if (!followed && (m_followLeases.Count > 0)) { ReleaseFollows(); }
     }
 
-    private void Adopt(WorldServer server, WorldDefinition definition, WorldStateRow row, WorldStateFollow follows, WorldSessionMirror mirror) {
+    private void Adopt(WorldServer server, WorldDefinition definition, WorldStateRow row, WorldStateFollow follows, WorldSessionMirror mirror, FollowLeader answering) {
         var name = row.Name.Value;
-        var state = (m_follows.GetValueOrDefault(key: name) ?? (m_follows[name] = new FollowState()));
+        // Where the row stood against another leader means nothing against this one: an adjacency's handle replaced, or a
+        // restore that finds another leader answering, measures afresh.
+        var state = ((m_follows.GetValueOrDefault(key: name) is { } held) && (held.Leader == answering))
+            ? held
+            : (m_follows[name] = new FollowState(leader: answering));
         var delivered = mirror.Tick;
 
         if ((mirror.SnapshotRevision < 1) || (mirror.StepTicks == 0UL) || (definition.SimulationRateHz <= 0)) { return; }
@@ -252,15 +294,21 @@ public sealed partial class WorldAdjacencyFields {
     // one held for the follows, attached at this boundary. A leader nothing runs is not started for a follow unless its
     // destinations row starts for reads (WorldDestination.Starts): the row holds the line it last adopted, or its
     // authored one, and the observation of a leader that stopped is let go.
-    private WorldSessionMirror? FollowMirror(WorldInstance source, string destination) {
+    private WorldSessionMirror? FollowMirror(WorldInstance source, string destination, out FollowLeader leader) {
         foreach (var handle in m_handles.Values) {
-            if (string.Equals(a: handle.Identity.Destination, b: destination, comparisonType: StringComparison.Ordinal)) { return handle.Mirror; }
+            if (string.Equals(a: handle.Identity.Destination, b: destination, comparisonType: StringComparison.Ordinal)) {
+                leader = new FollowLeader(GenerationId: handle.Identity.GenerationId, InstanceName: handle.Identity.InstanceName);
+                return handle.Mirror;
+            }
         }
         if (!m_instances.TryResolveObservedProjection(source, destination, out var instanceName, out var generation,
             out var definition, out var attach, out var pending, out _) || (definition is null) || (attach is null)) {
             if (!pending) { ForgetLeader(source: source, destination: destination); }
+            m_followAdmitting |= pending;
+            leader = default;
             return null;
         }
+        leader = new FollowLeader(GenerationId: generation, InstanceName: instanceName);
         if (m_followLeases.TryGetValue(key: destination, value: out var held)) {
             if ((held.InstanceName == instanceName) && (held.GenerationId == generation)) { return held.Mirror; }
             ForgetLeader(source: source, destination: destination);
@@ -271,6 +319,87 @@ public sealed partial class WorldAdjacencyFields {
 
         m_followLeases.Add(key: destination, value: lease);
         return mirror;
+    }
+
+    // Whether a leader a followed row reads is still being admitted, set by the boundary reads FollowsPrimed makes.
+    private bool m_followAdmitting;
+
+    // Whether every leader a followed row reads, and that answers, has delivered its first snapshot: a restored row held
+    // back from stepping (WorldInstance.AwaitingMirrors) waits for its leaders as for its neighbours, so the first tick it
+    // steps reads its leaders where the run it was captured from read them. A boundary read, as AdoptFollows is.
+    private bool FollowsPrimed(WorldInstance source) {
+        m_followAdmitting = false;
+        foreach (var row in source.Server.Configuration.State) {
+            if ((row?.Follows is { } follows) &&
+                (FollowMirror(source: source, destination: follows.Destination, leader: out _) is { SnapshotRevision: < 1 })) {
+                return false;
+            }
+        }
+        return !m_followAdmitting;
+    }
+
+    // Captures where each followed row stands against its leader, ordinal by row, for the row's checkpoint slice.
+    internal IReadOnlyList<WorldFollowCheckpoint> CaptureFollows() {
+        var rows = new List<WorldFollowCheckpoint>(capacity: m_follows.Count);
+
+        foreach (var (name, state) in m_follows) {
+            rows.Add(item: new WorldFollowCheckpoint(
+                Adopted: state.Adopted,
+                InFlight: ((state.InFlight is { } inFlight)
+                    ? [.. inFlight.Select(selector: static line => new WorldFollowArrivalCheckpoint(DueTick: line.DueTick, Line: line.Line.Capture()))]
+                    : []),
+                Inexact: state.Inexact?.Capture(),
+                LeaderAhead: state.LeaderAhead,
+                LeaderGeneration: state.Leader.GenerationId,
+                LeaderInstance: state.Leader.InstanceName,
+                Observed: state.Observed?.Capture(),
+                Row: name
+            ));
+        }
+        rows.Sort(comparison: static (a, b) => string.CompareOrdinal(strA: a.Row, strB: b.Row));
+        return rows;
+    }
+
+    // Builds the follow states a checkpoint slice carried, refusing one that names no followed row of the definition,
+    // repeats a row, or holds its lines in flight out of arrival order, and returns what installs them, replacing where
+    // every followed row stood. Nothing is installed until the caller runs it, so a refusal here, or of another part of
+    // the slice, leaves the row as it was. The leases stay: the next boundary reads each leader, and a row whose leader
+    // answers under another identity measures afresh (Adopt).
+    internal Action PrepareFollows(WorldDefinition definition, IReadOnlyList<WorldFollowCheckpoint> rows) {
+        var prepared = new Dictionary<string, FollowState>(comparer: StringComparer.Ordinal);
+
+        foreach (var row in rows) {
+            if (
+                (WorldDefinitionRows.FindStateRow(rows: definition.State, name: row.Row)?.Follows is null) ||
+                prepared.ContainsKey(key: row.Row)
+            ) {
+                throw new ArgumentException(message: $"followed row '{row.Row}' is not a followed row of this world, or repeats", paramName: nameof(rows));
+            }
+
+            var inFlight = new Queue<(ulong DueTick, FollowLine Line)>(capacity: row.InFlight.Count);
+            var due = 0UL;
+
+            foreach (var arrival in row.InFlight) {
+                if (arrival.DueTick < due) {
+                    throw new ArgumentException(message: $"followed row '{row.Row}' holds its lines in flight out of arrival order", paramName: nameof(rows));
+                }
+                due = arrival.DueTick;
+                inFlight.Enqueue(item: (arrival.DueTick, FollowLine.Restore(line: arrival.Line)));
+            }
+            prepared[row.Row] = new FollowState(leader: new FollowLeader(GenerationId: row.LeaderGeneration, InstanceName: row.LeaderInstance)) {
+                Adopted = row.Adopted,
+                InFlight = ((inFlight.Count > 0) ? inFlight : null),
+                Inexact = ((row.Inexact is { } inexact) ? FollowLine.Restore(line: inexact) : null),
+                LeaderAhead = row.LeaderAhead,
+                Observed = ((row.Observed is { } observed) ? FollowLine.Restore(line: observed) : null),
+            };
+        }
+        return () => {
+            m_follows.Clear();
+            foreach (var (name, state) in prepared) {
+                m_follows[name] = state;
+            }
+        };
     }
 
     // Lets go of the observation held onto a leader that stopped or was replaced, and of where each row following it

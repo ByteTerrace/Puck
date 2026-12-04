@@ -851,7 +851,6 @@ public static partial class WorldFederationCodec {
         writer.WriteBoolean(value: request.PartyAllOrNothing);
         writer.WriteUInt64(value: request.SourceFloor);
         writer.WriteNullableString(value: request.Counterpart);
-        writer.WriteNullableString(value: request.SourceEndpoint);
         writer.WriteBoolean(value: request.ReturnsToOrigin);
         writer.WriteInt32(value: request.Members.Count);
 
@@ -1535,7 +1534,6 @@ public static partial class WorldFederationCodec {
         var party = reader.ReadBoolean();
         var floor = reader.ReadUInt64();
         var counterpart = reader.ReadNullableString(field: "reservation counterpart");
-        var sourceEndpoint = reader.ReadNullableString(field: "reservation source endpoint");
         var returnsToOrigin = reader.ReadBoolean();
         var count = reader.ReadCount(
             field: "reservation traveler count",
@@ -1573,7 +1571,6 @@ public static partial class WorldFederationCodec {
             PeerAdmission: true,
             ReturnsToOrigin: returnsToOrigin,
             SourceAuthority: sourceAuthority,
-            SourceEndpoint: sourceEndpoint,
             SourceFloor: floor,
             SourceRateHz: sourceRate,
             SourceTick: sourceTick,

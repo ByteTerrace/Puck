@@ -119,6 +119,7 @@ public sealed partial class WorldTransferEscrow {
         foreach (var incarnation in m_incarnationSources.Keys) { _ = incarnations.Add(item: incarnation); }
         foreach (var incarnation in m_mobilityLeases.Keys) { _ = incarnations.Add(item: incarnation); }
         foreach (var incarnation in m_latestCommittedTransfer.Keys) { _ = incarnations.Add(item: incarnation); }
+        foreach (var incarnation in m_departures.Keys) { _ = incarnations.Add(item: incarnation); }
         foreach (var incarnation in incarnations) {
             if (!group.Contains(item: incarnation.Authority)) {
                 DropCommittedMember(incarnation: incarnation);

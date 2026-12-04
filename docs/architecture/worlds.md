@@ -669,7 +669,7 @@ choose the triggering seat's user world or split one allegedly atomic cohort acr
 For an ephemeral destination, passive observation neither mints a new generation on every lookup nor
 keeps a completed generation alive forever:
 
-1. the target issues a candidate on first scoped resolution;
+1. the target issues a candidate on first scoped resolution, minted only once its instance runs;
 2. display and entry reservations address that candidate;
 3. first committed entry claims it, and later entries in the scope join it;
 4. target-authored completion/abandonment policy makes it terminal once no entry reservation or
@@ -1484,9 +1484,12 @@ restarts, and until then a source beside it keeps its doubt; routing that doubt 
 authority directory instead is [open work](../plans/open-items.md#transfers-federation-and-server). A desktop process installs no log, so
 its crossings live only as long as the process.
 
-Resolution and transfer are ordered authority events, not untaped host side effects. Generation ids
-issue from a counter in the target resolver's ordered domain, recorded before they are exposed—a
-pure function of event order. Wall time, UUIDs and discovery order never decide identity. A
+Resolution and transfer are ordered authority events, not untaped host side effects. A resolution
+issues a candidate generation from a counter in the target resolver's ordered domain, and the
+counter moves only when the candidate's instance comes to run, so a start that fails, an activation
+that adopts a running instance and a passive read leave it where it was. Each host row's checkpoint
+carries the resolver's generations for that instance and the counter, so a restored host mints what
+the uninterrupted one would: generation ids are a pure function of event order. Wall time, UUIDs and discovery order never decide identity. A
 remote-issued id enters the source as a verified foreign value at a named tape boundary.
 
 A departure is taped by its source where the source detached the body, and a rollback where it put

@@ -239,10 +239,10 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
         return handle;
     }
 
-    /// <summary>Checks whether every reachable direct neighbour has delivered its first snapshot to a held row. It
-    /// resolves each neighbour first, so it is a boundary read as <see cref="ResolveNeighbours"/> is: the host calls it
-    /// for a row it holds back from stepping, while no authority it steps holds a tick. A neighbour whose document is
-    /// still being admitted has delivered nothing yet.</summary>
+    /// <summary>Checks whether every reachable direct neighbour, and every leader a followed row reads, has delivered its
+    /// first snapshot to a held row. It resolves each first, so it is a boundary read as <see cref="ResolveNeighbours"/>
+    /// is: the host calls it for a row it holds back from stepping, while no authority it steps holds a tick. A neighbour
+    /// or leader whose document is still being admitted has delivered nothing yet.</summary>
     public bool MirrorsPrimed() {
         if (!m_instances.TryGet(instance: out var source, name: m_sourceInstanceName) || source is null) { return true; }
 
@@ -254,6 +254,9 @@ public sealed partial class WorldAdjacencyFields : IWorldAdjacencySource, IDispo
                     handle.Read(source.Server.Configuration, ImmutableHashSet<Protocol.WorldEntityAddress>.Empty, pin: true) is { SnapshotRevision: < 1 }) {
                     return false;
                 }
+            }
+            if (!FollowsPrimed(source: source)) {
+                return false;
             }
         } finally {
             m_resolving = false;

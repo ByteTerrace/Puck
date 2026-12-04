@@ -47,6 +47,14 @@ public sealed partial class StateArena {
         }
 
         m_windowOpen = false;
+        var changed = WindowDiffers(rows: rows);
+
+        // A closed window holds no entries, so no change of room re-addresses or prices what it no longer reads.
+        m_windowEntries.Clear();
+        m_windowOpaqueRows.Clear();
+        return changed;
+    }
+    private bool WindowDiffers(CellSet rows) {
         foreach (var row in m_windowOpaqueRows) {
             m_changeWindowProbes.Increment();
             if (rows.Contains(index: row)) {

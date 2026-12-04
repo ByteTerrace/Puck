@@ -109,13 +109,10 @@ public readonly record struct WorldMemberRefusal(int MemberId, WorldCompanionRef
 /// <c>&lt;placementId&gt;/&lt;face&gt;</c>, which the destination resolves against its own document and answers with
 /// (<see cref="WorldTransferReservationReply.CounterpartFrame"/>), refusing the reservation when it names no face there;
 /// <see langword="null"/> for any other arrival.</param>
-/// <param name="SourceEndpoint">The <c>host:port</c> the source says it is reached at, which a destination writes into
-/// the way back of each traveller that crossed a door (<see cref="WorldTravelOrigin.Endpoint"/>); <see langword="null"/>
-/// for a source that listens nowhere. It is only where to dial: a return there is held to
-/// <paramref name="SourceAuthority"/> at the handshake.</param>
 /// <param name="ReturnsToOrigin">Whether the travellers come back the way they came (an origin door,
-/// <see cref="WorldFaceRoutes.OriginDestination"/>): the destination admits such a member only if it held that
-/// traveller before, so a way back that names a world which never sent the traveller lands nothing there.</param>
+/// <see cref="WorldFaceRoutes.OriginDestination"/>): the destination admits such a member only if it recorded that
+/// member's departure and the member comes back at a later epoch than it left at, so a way back that names a world which
+/// never sent the traveller lands nothing there.</param>
 [WireRecord]
 public sealed partial record WorldTransferReservationRequest(
     [WireSent] ulong TransferId,
@@ -130,7 +127,6 @@ public sealed partial record WorldTransferReservationRequest(
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<WorldTransferReservationMember> Members,
     [WireSent] ulong SourceFloor = 0UL,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string? Counterpart = null,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string? SourceEndpoint = null,
     [WireSent] bool ReturnsToOrigin = false
 ) {
     /// <summary>The border of a transfer that crosses no authored border: a join, a console transfer, a pose home. A
@@ -519,7 +515,8 @@ public sealed partial class WorldTransferEscrow {
             SpentKeys: [.. m_spent.Select(selector: static pair => (pair.Key, pair.Value.Committed, pair.Value.Durable))],
             Floors: [.. m_floors.Select(selector: static pair => (pair.Key, pair.Value))],
             Custody: [.. Custody.History],
-            Guests: [.. m_sources.Where(predicate: static pair => pair.Value.Guest).Select(selector: static pair => pair.Key).Order(comparer: StringComparer.Ordinal)]
+            Guests: [.. m_sources.Where(predicate: static pair => pair.Value.Guest).Select(selector: static pair => pair.Key).Order(comparer: StringComparer.Ordinal)],
+            Departures: CaptureDepartures()
         );
     }
     /// <summary>Restores every table this escrow owns from a previously captured checkpoint. Every table is cleared
@@ -558,6 +555,7 @@ public sealed partial class WorldTransferEscrow {
             m_floors[row.SourceAuthority] = row.Floor;
         }
         Custody.Restore(history: checkpoint.Custody);
+        RestoreDepartures(departures: checkpoint.Departures);
 
         // Commit's own "definition moved after reservation" guard is a REFERENCE check against the live
         // m_server.Definition object a live Reserve captured verbatim. A restored lease whose destination content
@@ -856,7 +854,6 @@ public sealed partial class WorldTransferEscrow {
             (left.PeerAdmission != right.PeerAdmission) ||
             (left.SourceFloor != right.SourceFloor) ||
             !string.Equals(a: left.Counterpart, b: right.Counterpart, comparisonType: StringComparison.Ordinal) ||
-            !string.Equals(a: left.SourceEndpoint, b: right.SourceEndpoint, comparisonType: StringComparison.Ordinal) ||
             (left.ReturnsToOrigin != right.ReturnsToOrigin) ||
             (left.Members.Count != right.Members.Count)
         ) {
@@ -1480,6 +1477,8 @@ public sealed partial class WorldTransferEscrow {
                 }
             }
             SetCredential(admission: landed, incarnation: mobility.Incarnation, sourceAuthority: lease.Request.SourceAuthority);
+            // The traveler stands here again, by whatever route: its departure from here is spent.
+            ForgetDeparture(incarnation: mobility.Incarnation);
             // The route this authority kept from the traveler's last departure, if any, is behind the traveler now.
             m_server.TransferForwarder?.TravelerLanded(destination: m_server, mobility: in mobility);
         }
@@ -1581,7 +1580,6 @@ public sealed partial class WorldTransferEscrow {
                 bodyColor: reservationMember.BodyColor,
                 border: arrival.Request.Border,
                 from: arrival.Request.SourceAuthority,
-                fromEndpoint: arrival.Request.SourceEndpoint,
                 member: member,
                 mobility: reservationMember.Mobility!.Value.Advance(),
                 profile: profile,
@@ -1856,10 +1854,10 @@ public sealed partial class WorldTransferEscrow {
 
     // Writes an admitted occupant's carried state onto its slot: the profile, appearance and arrival turn, its committed
     // mobility identity with the way back it holds here, and the commit's pose: with its carried motion for a mapped
-    // arrival, standing still for a posed one. The way back is folded here and nowhere else, from the authenticated source,
-    // the endpoint it stated and the reservation's border, all read from the recorded lease request, so a crossing log's
-    // re-landing and a replay's land the same way the live one did without asking the source anything.
-    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, in WorldMobilityIdentity mobility, string border, string from, string? fromEndpoint, WorldTransferCommitMember member) {
+    // arrival, standing still for a posed one. The way back is folded here and nowhere else, from the authenticated source
+    // and the reservation's border, both read from the recorded lease request, so a crossing log's re-landing and a
+    // replay's land the same way the live one did without asking the source anything.
+    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, in WorldMobilityIdentity mobility, string border, string from, WorldTransferCommitMember member) {
         if (profile is not null) {
             m_server.Population.SetSeatProfile(
                 profile: profile,
@@ -1881,7 +1879,6 @@ public sealed partial class WorldTransferEscrow {
             mobility: mobility with {
                 Origins = WorldTravelOrigins.Arrive(
                     door: ((member.CrossedDoor && !string.Equals(a: border, b: WorldTransferReservationRequest.Unbordered, comparisonType: StringComparison.Ordinal)) ? border : null),
-                    endpoint: fromEndpoint,
                     from: from,
                     held: mobility.Origins,
                     here: m_server.AuthorityIdentity
@@ -2161,6 +2158,7 @@ public sealed partial class WorldTransferEscrow {
                     consumed: consumed,
                     key: key,
                     member: member,
+                    returnsToOrigin: request.ReturnsToOrigin,
                     slot: out var companionSlot
                 ) is { } companionRefusal) {
                     refusals.Add(item: new WorldMemberRefusal(
@@ -2309,7 +2307,7 @@ public sealed partial class WorldTransferEscrow {
     };
     /// <summary>Returns the hop tickets this destination asks home to confirm before it decides
     /// <paramref name="request"/>: one per companion it would otherwise take (a role declared here, no body or live lease
-    /// here naming its incarnation) whose ticket names this very hop. None when the key already holds a lease, an arrival
+    /// here naming its incarnation, and in a return a departure from here) whose ticket names this very hop. None when the key already holds a lease, an arrival
     /// or a death here or this authority is latched, since each of those answers without home's word; a companion coming
     /// home is decided from this authority's own records and asks nobody. The caller holds the authority gate.</summary>
     /// <param name="request">The reservation request.</param>
@@ -2333,6 +2331,7 @@ public sealed partial class WorldTransferEscrow {
                 (ticket.Hop == key) &&
                 (member.Mobility is { } mobility) &&
                 !string.Equals(a: mobility.Incarnation.Authority, b: m_server.AuthorityIdentity, comparisonType: StringComparison.Ordinal) &&
+                (!request.ReturnsToOrigin || Departed(mobility: mobility)) &&
                 (m_server.Definition.FindRole(name: companion.Role) is not null) &&
                 !m_mobilityLeases.ContainsKey(key: mobility.Incarnation) &&
                 !EmbodiesIncarnation(incarnation: mobility.Incarnation)
@@ -2358,8 +2357,10 @@ public sealed partial class WorldTransferEscrow {
     // Decides one companion of a reservation on its own: its role declared here, no body or live lease here naming its
     // incarnation, a ticket for this very hop at the epoch above the one it leaves, home's confirmation that the grant is
     // current (asked for this reservation by this destination's own host, never taken from the sender), and a free peer
-    // slot its source can occupy. A companion coming home is a return, decided by home's own custody records.
-    private (WorldCompanionRefusal Reason, string Detail)? CompanionRefusal(WorldTransferCompanion companion, WorldTransferReservationMember member, WorldTransferKey key, bool[] consumed, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed, out int slot) {
+    // slot its source can occupy. A companion coming home is decided by home's own custody records, which hold it away
+    // with exactly this custodian at exactly this epoch. Any other companion of a return (`returnsToOrigin`) must have
+    // left here as every member of a return must (Departed), whatever its home grants.
+    private (WorldCompanionRefusal Reason, string Detail)? CompanionRefusal(WorldTransferCompanion companion, WorldTransferReservationMember member, WorldTransferKey key, bool returnsToOrigin, bool[] consumed, IReadOnlyDictionary<(WorldTransferKey Key, WorldEntityAddress Incarnation), ulong>? confirmed, out int slot) {
         slot = -1;
         var mobility = member.Mobility!.Value;
         var incarnation = mobility.Incarnation;
@@ -2373,6 +2374,9 @@ public sealed partial class WorldTransferEscrow {
                 mobility: mobility,
                 slot: out slot
             );
+        }
+        if (returnsToOrigin && !Departed(mobility: mobility)) {
+            return (WorldCompanionRefusal.Unverified, $"the companion comes back the way it came, but '{m_server.AuthorityIdentity}' never held {incarnation} before epoch {mobility.Epoch}");
         }
         if (m_server.Definition.FindRole(name: companion.Role) is null) {
             return (WorldCompanionRefusal.Role, $"this world declares nothing for role '{companion.Role}'");
@@ -2530,14 +2534,8 @@ public sealed partial class WorldTransferEscrow {
     }
     // Refuses a cohort whose travelers cannot hold a lease: a catalog rig outside the catalog, no stable mobility
     // identity, an incarnation repeated within the cohort or already leased to another transfer, or a mobility epoch
-    // this destination has already consumed.
-    // Whether this authority held the traveller before: it minted the incarnation, or keeps a credential a landing here
-    // wrote for it (SetCredential), which only the traveller's retirement removes. Both are recorded state, so a replay
-    // decides the same without asking any other authority.
-    private bool HeldBefore(WorldEntityAddress incarnation) => (
-        string.Equals(a: incarnation.Authority, b: m_server.AuthorityIdentity, comparisonType: StringComparison.Ordinal) ||
-        m_incarnationSources.ContainsKey(key: incarnation)
-    );
+    // this destination has already consumed. A return (ReturnsToOrigin) is refused unless every member came back the way
+    // it left here (Departed); a companion is decided on its own (CompanionRefusal).
     private string? TravelerRefusal(WorldTransferReservationRequest request) {
         var reservationIncarnations = new HashSet<WorldEntityAddress>();
         var memberIds = new HashSet<int>();
@@ -2570,12 +2568,11 @@ public sealed partial class WorldTransferEscrow {
             if (mobility.Incarnation.Titled) {
                 return $"traveler {(index + 1)} names titled incarnation {mobility.Incarnation} without the companion leaf its title authority's hop requires";
             }
-            // The one door a way back lands by: a world lands a traveller as a return to its origin only if it held that
-            // traveller, minted here or landed here under a credential it keeps until the traveller retires. The way back a
-            // traveller carries is only as honest as the last authority that sent it, so a forged one names a world that
-            // never sent the traveller, and that world refuses it here rather than taking it on an honest host's word.
-            if (request.ReturnsToOrigin && !HeldBefore(incarnation: mobility.Incarnation)) {
-                return $"traveler {(index + 1)} comes back the way it came, but '{m_server.AuthorityIdentity}' never held {mobility.Incarnation}, so it is no world the traveller left";
+            // The way back a traveller carries is only as honest as the last authority that sent it, so a forged one names
+            // a world that never sent the traveller; that world refuses it here, from its own departure record, rather
+            // than taking it on an honest host's word.
+            if (request.ReturnsToOrigin && !Departed(mobility: mobility)) {
+                return $"traveler {(index + 1)} comes back the way it came, but '{m_server.AuthorityIdentity}' never held {mobility.Incarnation} before epoch {mobility.Epoch}, so it is no world the traveller left";
             }
             if (m_mobilityLeases.TryGetValue(
                 key: mobility.Incarnation,
@@ -2901,6 +2898,7 @@ public sealed partial class WorldTransferEscrow {
     public void RetireMobility(in WorldMobilityIdentity mobility) => RetireIncarnation(incarnation: mobility.Incarnation);
 
     internal void RetireIncarnation(WorldEntityAddress incarnation) {
+        ForgetDeparture(incarnation: incarnation);
         if (m_mobilityLeases.TryGetValue(
             key: incarnation,
             value: out var mobilityLease

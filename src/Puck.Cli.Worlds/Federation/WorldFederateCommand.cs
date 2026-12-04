@@ -65,8 +65,9 @@ public static class WorldFederateCommand {
             var deltaFile = Path.Combine(path1: directory, path2: "delta.json");
             var entries = new List<WorldAdmissionEntry>(collection: (member.Definition.Admission ?? []));
 
-            // Each peer's process proves as its own subject, so this world pins that peer's key under it.
-            entries.AddRange(collection: peers.Select(selector: peer => peer.Identity.Pin(subject: peer.Subject)));
+            // Each peer's process proves as its own subject, so this world pins that peer's key under it, at the endpoint
+            // a traveller's way back to that peer is dialled.
+            entries.AddRange(collection: peers.Select(selector: peer => peer.Identity.Pin(endpoint: peer.Endpoint, subject: peer.Subject)));
 
             var delta = (JsonObject)WorldDecompiler.WithoutNulls(node: new JsonObject {
                 ["basis"] = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: member.Entry)),

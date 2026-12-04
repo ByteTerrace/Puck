@@ -174,6 +174,13 @@ public sealed partial record WorldAdmissionVerdict {
 /// <see cref="WorldDisclosureTier.Replica"/> is reachable only by authoring it.</param>
 /// <param name="Admits">Which federated arrival kind this row authorizes (<see cref="WorldAdmissionArrival.Visitor"/>
 /// or <see cref="WorldAdmissionArrival.Session"/>). Absent authorizes both.</param>
+/// <param name="Endpoint">The <c>host:port</c> at which the authority this row names is reached, on a row that names one
+/// authority namespace (<see cref="WorldAdmissionTrustMode.SignsDirectly"/>, whose <see cref="Subject"/> is the
+/// namespace, or <see cref="WorldAdmissionTrustMode.FederatedAuthority"/> with an exact <see cref="Domain"/>). It is the
+/// one place this world learns where another authority is reached for a traveller's way back
+/// (<see cref="ReachedAt"/>): a way back to a world on another host dials only an endpoint a row vouches for, never one
+/// a traveller's record supplies, and the authority answering there must still prove the namespace. Absent, a traveller
+/// whose way back leads to that authority takes its door's fallback.</param>
 public sealed record WorldAdmissionEntry(
     [property: DocumentText("an authority namespace")] string Domain,
     WorldAdmissionTrustMode Mode,
@@ -185,8 +192,35 @@ public sealed record WorldAdmissionEntry(
     [property: DocumentText("a public key")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldDisclosureTier? Disclosure = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAdmissionArrival? Admits = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldAdmissionArrival? Admits = null,
+    [property: DocumentText("a network endpoint")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Endpoint = null
 ) {
+    /// <summary>Gets the authority namespace this row names, or <see langword="null"/> for a row that names none: the
+    /// subject of a <see cref="WorldAdmissionTrustMode.SignsDirectly"/> row, or the exact domain of a
+    /// <see cref="WorldAdmissionTrustMode.FederatedAuthority"/> row.</summary>
+    [JsonIgnore]
+    public string? NamedAuthority => Mode switch {
+        WorldAdmissionTrustMode.SignsDirectly => Subject,
+        WorldAdmissionTrustMode.FederatedAuthority when !string.Equals(a: Domain, b: AnyAuthority, comparisonType: StringComparison.Ordinal) => Domain,
+        _ => null,
+    };
+
+    /// <summary>Returns the endpoint at which <paramref name="authority"/> is reached, as this world's admission rows
+    /// vouch for it (<see cref="Endpoint"/>): the endpoint of the row naming that authority, or <see langword="null"/>
+    /// when none does. Validation refuses two rows naming one authority at two endpoints.</summary>
+    /// <param name="rows">The admission rows, or <see langword="null"/> for none.</param>
+    /// <param name="authority">The authority namespace.</param>
+    /// <returns>The vouched endpoint, or <see langword="null"/>.</returns>
+    public static string? ReachedAt(IReadOnlyList<WorldAdmissionEntry>? rows, string authority) {
+        foreach (var row in (rows ?? [])) {
+            if ((row?.Endpoint is { } endpoint) && string.Equals(a: row.NamedAuthority, b: authority, comparisonType: StringComparison.Ordinal)) {
+                return endpoint;
+            }
+        }
+        return null;
+    }
+
     /// <summary>Gets the tier this entry mints — <see cref="Disclosure"/>, or
     /// <see cref="WorldDisclosureTier.Presentation"/> when it authors none.</summary>
     [JsonIgnore]
