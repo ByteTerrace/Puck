@@ -4640,7 +4640,7 @@ findings are answered in decision 3a. Then the researcher brief's priorities
 - [high] A viewer can still be shown what it may no longer see. A session's
   access is settled on the viewer's side from its observation
   (`WorldViewerAccess`, `WorldScreenBinder.AccessOf`), and three separate
-  guards act on it (`IRenderGraphInstances.Withdraw`,
+  guards act on it (the withdrawal reset at the frame's latch,
   `WorldScreenBinder.ContentAccess`, and the window sharing test, now `WorldSceneProof`).
   An adversarial review found a way around each, and
   [the withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) checks its

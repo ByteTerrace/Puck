@@ -2541,8 +2541,9 @@ invariant and land beside the rendering work that uses them:
    keep showing withdrawn pixels. For a narrowing between the access levels
    none, disclosed and everything this is built: a session screen's access is
    settled once a frame before any view of it binds (`WorldViewerAccess`),
-   `WorldViewGraphHost.BindAccess` withdraws an instance whose access epoch
-   moved and every instance that read it (`IRenderGraphInstances.Withdraw`),
+   `WorldViewGraphHost.BindAccess` routes each instance by its access, and
+   the withdrawal reset at the frame's latch resets an instance whose route
+   ended and every instance that read it (`ShaderPipelineRenderNode.Generation`),
    and `WorldScreenBinder.ContentAccess` releases a source, its residency and
    its background jobs when they hold wider content than the viewer may now
    see. An adversarial review found ways around each of those guards, and a

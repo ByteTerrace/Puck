@@ -1063,7 +1063,7 @@ staging and capture to demand in this order:
    immediately to a permitted picture or authored fallback. The binding and
    install checks are built for a narrowing between the access levels none,
    disclosed and everything (`WorldViewGraphHost.BindAccess`,
-   `IRenderGraphInstances.Withdraw`, `WorldScreenBinder.ContentAccess`); what
+   the withdrawal reset, `WorldScreenBinder.ContentAccess`); what
    remains, a narrowing inside "disclosed" and results keyed by what each
    viewer was delivered, is in
    [the disclosure plan](disclosure.md#presentation-and-derived-product-disclosure).

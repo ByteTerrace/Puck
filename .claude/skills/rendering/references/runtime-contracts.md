@@ -316,18 +316,29 @@ yields an empty, default or stale result that the frame presents as success.
 - `SdfWorldResidency.NotReadyReason` names a pending build or a refused table
   build.
 
-- A withdrawn instance (`IRenderGraphInstances.Withdraw`,
-  `RenderGraphRuntime.Withdrawal.cs`) and every instance that read it, at the
-  same frame or the previous one, lose their recorded outputs, their nodes'
-  publications (`ShaderPipelineRenderNode.WithdrawPublication`) and their
-  packages' history (`IRenderGraphPackageFactory.OnOutputsForgotten`) before
-  the next frame schedules. Readers bind the stand-in, and each withdrawn
-  instance renders to stay shown until it has rendered again. The World
-  withdraws a view whose viewer's access narrowed
-  (`WorldViewGraphHost.BindAccess`, `WorldViewerAccess`): a picture a viewer is
-  no longer allowed is a trust boundary, and only an adversarial review sees a
-  path around this door (an external producer's own output, an export already
-  copied out).
+- The withdrawal reset (`RenderGraphRuntime.Withdrawal.cs`,
+  `ShaderPipelineRenderNode.Withdrawal.cs`): each node unions the label of
+  everything it stores (each committed frame's binding label, its capture
+  pin's source, a re-presented selection), and at the frame's latch, before
+  anything schedules, a node whose retained label the latch refuses drops its
+  publication, uninitializes its stored contents and cadence, and advances its
+  `Generation`. Only that reset advances it. A reader's binding label already
+  carries its producers' spans, so no edge walk is needed: every reader of a
+  cut picture resets itself. The runtime then forgets the node's outputs and
+  calls `IRenderGraphPackageFactory.DropGeneration`; package state is stamped
+  with the generation it was made under (`RenderGraphPackageRecorderContext.Generation`,
+  `RenderGraphSlotResults`, `SdfWorldPasses`' per-instance entry) and fails
+  closed when the stamp is stale. A host narrows a view by changing its route
+  (`IRenderGraphInstances.SetRoute`, from `WorldViewGraphHost.BindAccess`); a
+  label it can no longer satisfy resets the instance. Copies that leave the
+  graph are labelled where they are read: shared lighting binds neutral until
+  an allowed reduction is submitted (`SdfWorldTables.SettleLightingPublications`),
+  an export slot carries its frame's label to the probes that read it
+  (`IShaderPipelineOutputExport.EndWrite`), and a comparison hold carries its
+  capture's (`FrameCaptureResult.Label`, `WorldFrameComparison.Seat`). A
+  picture a viewer is no longer allowed is a trust boundary, and only an
+  adversarial review sees a path around these doors (an external producer's
+  own output).
 - Beside the withdrawal, every image and buffer that moves between owners
   carries a `DeliveryLabel` (unclassified, public, or a set of
   `DeliverySpan`s, with the capture taint as `DeliveryLabel.External`), and its

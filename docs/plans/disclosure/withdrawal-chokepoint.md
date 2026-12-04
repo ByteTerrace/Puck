@@ -78,7 +78,7 @@ that hold by what a viewer can be shown.
 | 3 | A session replaced at the same level keeps the previous session's residency (finding 3, second sequence) | Confirmed in the code; what it then shows is partly reasoned |
 | 4 | A node's own history survives a withdrawal (finding 5) | Confirmed |
 | 5 | Retained copies: an infinity layer's source, an export ring, a comparison hold (finding 9, parts 1 to 3) | Confirmed |
-| 6 | Lighting reduced from a withdrawn screen (finding 7) | Partly true. The producer has no forget hook and views bind its buffer directly; the probes never held it |
+| 6 | Lighting reduced from a withdrawn screen (finding 7) | Partly true. The producer has no forget hook and views bind its buffer directly; the probes hold it through the openings' read-back means |
 | 7 | A withdrawn root leaves the old frame on the display (finding 6) | Partly true as stated, and wider than stated: a present can be skipped for a second reason |
 | 8 | The mirror reused across sessions (finding 3, first sequence) | Partly true. Membership is replaced; an earlier pose can survive |
 | 9 | Combining epochs by their maximum (finding 8) | True of the code; no reachable case shown |
@@ -231,11 +231,13 @@ reduction while the next one is held, pending or incomplete. On the ordinary
 withdrawal path the producer is scheduled again and its watch
 (`ScreenSourceWatch`) owes a new reduction; that was read and not run.
 
-The claim that the irradiance probes hold screen light does not stand. No probe
-kernel reads a screen, their sky row is a table the host computes
-(`src/Puck.SdfVm/SdfMeshIrradiance.Gpu.cs:233`), and the camera sample's own
-contract says "An anchored light and the screens are no part of the sample"
-(`SdfMeshIrradiance`).
+The irradiance probes do hold screen light, though no probe kernel reads a
+screen. The screen reduction's means are read back to the host
+(`SdfWorldTables.ReadScreenMeans`), each opening becomes an emitting patch
+(`SdfWorldTables.PackOpeningLights`), and the probes light from those patches
+(`SdfMeshIrradiance.OpeningEmitters`), whose digest keys the probes it reaches.
+Forgetting a refused reduction clears the means, which changes the digest and
+relights those probes; until they relight, they keep the light they blended.
 
 ### A withdrawn root leaves the old frame on the display
 
@@ -732,7 +734,7 @@ same way.
 | Stored contents, cadence and checkpoints of a node | The withdrawal reset |
 | Per-instance package state and late completions | Generation-owned cells |
 | Screen light and environment light | Labelled publications, neutral until re-reduced |
-| Irradiance probes | They hold no screen light. A session's own probe volume belongs to its residency |
+| Irradiance probes | Screen openings light them through the read-back means; a refused reduction clears the means and relights the probes it reached, which keep the blended light until they relight. A session's own probe volume belongs to its residency |
 | A residency, its frame source and the jobs they started | The holder keyed by the route; late work is dropped at the latch |
 | A baked mesh | Exact reuse is by content; form and stand-in reuse are fenced to the route |
 | An export, a probe's acquisition, a comparison hold | The label of the exact slot or frame, checked at each read |
@@ -1012,6 +1014,57 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    neutrally until the new reduction is submitted; a probe attached to a
    camera's export ring samples nothing of the pre-cut slot; a comparison
    measure of a hold taken before the cut is refused.
+   *Built.* Each node unions into one retained label every label it stores:
+   each committed frame's binding label, its capture pin's source and a
+   re-presented selection (`ShaderPipelineRenderNode.Retain`). The runtime's
+   generation pass (`RenderGraphRuntime.ApplyGenerations`), which runs in
+   `ProduceFrameCore` after the frame's latch is set and before anything
+   schedules, asks each node to reset if the latch refuses that label
+   (`WithdrawIfRetainedEnded`). The reset unpublishes, uninitializes every
+   stored instance and the cadence signatures, clears the input generations
+   and advances `ShaderPipelineRenderNode.Generation`
+   (`RenderGraphGeneration`), which nothing else advances; the runtime then
+   forgets the instance's outputs and calls
+   `IRenderGraphPackageFactory.DropGeneration`, which `ReleaseGraph` also
+   calls with the current generation. No edge walk replaces the old one,
+   because a reader's binding label already includes each producer's output
+   label (`RenderGraphRuntime.Bind`), so a reader of a cut picture holds the
+   ended span and resets itself. A cadence checkpoint records the generation
+   it was taken under, and restoring one from an earlier generation resets
+   again instead (`ResetIfCheckpointStale`), so a deferred hand-over settled
+   after the cut restores nothing. Package state is generation-owned: the
+   recorder context carries the node's generation
+   (`RenderGraphPackageRecorderContext.Generation`, through `BuildRequest`);
+   `RenderGraphSlotResults` stamps each recorded result with it and sends a
+   stale one to abandon or discard, never to submit or complete;
+   `SdfWorldPasses`' per-instance entry carries a stamp checked at use, which
+   forgets the temporal resolve, the picks, the taint flags and the view's
+   metered exposure (`SdfViewExposures.Forget`) when it is stale. The shared
+   lighting publications carry the union of their sources' labels; the
+   residency settles them against the latch as each frame packs
+   (`SdfWorldTables.SettleLightingPublications`), forgetting a refused one, and
+   `SdfWorldTables.LightingBuffer`, the one binder of those buffers into the
+   World set, binds a zeroed neutral buffer while no allowed submission
+   stands. The bind follows the World set, which changes only as a frame packs,
+   so a new submission is bound the frame after it is recorded, and the pass's
+   signature folds in the bound state so it and its readers record once more
+   then. An export records the label of the frame each completed write copied
+   (`IShaderPipelineOutputExport.EndWrite`); a probe's read of it
+   (`WorldScreenBinder.TryGetViewExport`) is refused when the latch refuses
+   that label, and the probe then ends its run and releases its output ring
+   (`WorldProbes`, `WorldScreenBinder.ViewExportWithheld`). A capture carries
+   its frame's label (`FrameCaptureResult.Label`), the hold keeps it, and
+   `WorldFrameComparison.Seat` is the one read of a hold, which the draw, the
+   measure and the echo all go through and which drops a refused hold; a hold
+   or measure from a capture that completed after the cut is refused. A host
+   narrows a view by changing its route only (`WorldViewGraphHost.BindAccess`);
+   the unavailable route is `WorldViewAccess.Withheld`, an ended span.
+   The device-free checks hold by construction, not by a new law: the reset
+   sets every stored instance uninitialized, so a feedback image is cleared
+   before it is read; it clears every cadence signature, so a held pass
+   records; the checkpoint's generation stamp makes a late restore reset; and
+   the slot results' generation stamp sends a late readback to abandon.
+   The three offscreen checks are open.
 4. **The mirror per span and the holder per route, switched together, one route
    kind at a time.** First session screens, then infinity layers and their
    children. For each kind the mirror's scene, its new pose table and the
@@ -1082,15 +1135,18 @@ Each item is deleted in the step named for it above, never before.
 - On the authority's side: the whole-replica test and the second policy copy
   it stood for (deleted in step 6).
 - On the viewer's side: `WorldViewerAccess` and `WorldSessionAccess`,
-  `WorldViewAccess` with its epoch and its retired value, the generated-name
-  grammar in `WorldScreenBinder.AccessOf`, the binder's `ContentAccess` and
-  delivery mark, `WorldScreenBinder.WithdrawOwnSource`,
-  `WorldScreenBinder.WithdrawInfinityResidency`, and the epoch table and
-  withdrawal call in `WorldViewGraphHost.BindAccess`.
-- In the render graph: `IRenderGraphInstances.Withdraw`, the withdrawal list
-  and edge walk, `IRenderGraphPackageFactory.OnOutputsForgotten` and its one
-  implementation, and the separate capture-taint bookkeeping, which becomes one
-  state of the label.
+  `WorldViewAccess`, the generated-name grammar in `WorldScreenBinder.AccessOf`,
+  the binder's `ContentAccess` and delivery mark,
+  `WorldScreenBinder.WithdrawOwnSource` and
+  `WorldScreenBinder.WithdrawInfinityResidency`. The access epoch, its table in
+  `WorldViewGraphHost.BindAccess`, the epoch maximum in
+  `WorldScreenBinder.WalkRoute`, `WorldViewAccess.Retired` and the withdrawal
+  call went in step 3.
+- In the render graph, gone in step 3: `IRenderGraphInstances.Withdraw`, the
+  withdrawal list and edge walk, `ShaderPipelineRenderNode.WithdrawPublication`
+  and `IRenderGraphPackageFactory.OnOutputsForgotten` with its one
+  implementation. The separate capture-taint bookkeeping, which becomes one
+  state of the label, remains.
 
 ## Systems considered
 

@@ -1253,8 +1253,8 @@ every depth: a destination shown at two depths, or by a window and a seat, share
 each session's proof allows it.
 A session's access (none, what it discloses, or everything) is settled once a frame before any view of it
 is bound (`WorldViewerAccess`). When it narrows, the screen shows nothing it was shown before: every picture
-its view published, and every picture rendered over one, is withdrawn from the render graph
-(`IRenderGraphInstances.Withdraw`), and its own residency, if built from content delivered under the wider
+its view published, and every picture rendered over one, is reset at the next frame's latch with everything
+it stored (the withdrawal reset, `ShaderPipelineRenderNode.Generation`), and its own residency, if built from content delivered under the wider
 access, goes with every background job it submitted. A view its viewer may not see resolves to no residency
 at all. Another session showing the same world keeps its picture.
 Each view of a shared residency binds the screens of the level it renders, so one world seen at two
