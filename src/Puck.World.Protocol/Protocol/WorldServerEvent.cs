@@ -7,23 +7,16 @@ namespace Puck.World.Protocol;
 /// <param name="BodyIndex">The population body index.</param>
 /// <param name="Source">The peer's gap-filling intent source. It cannot tell a remote human from a census body that
 /// reads <see cref="IntentSource.Live"/>, so <see cref="WorldAdmissionFacts.RemoteHuman"/> says which.</param>
-/// <param name="Identity">The exact generated peer principal. Carried explicitly so replay never re-invents identity
-/// from an index.</param>
 /// <param name="Admission">How the occupant was admitted, at the point of effect.</param>
-/// <remarks>Its wire form refuses an identity that is not the peer principal of the body and generation the entry
-/// names.</remarks>
-[WireRecord(Check = nameof(CheckIdentity))]
+[WireRecord]
 public readonly partial record struct WorldPeerEventEntry(
     [WireSent] int BodyIndex,
     [WireSent] IntentSource Source,
-    [WireSent] Principal Identity,
     [WireSent] WorldAdmissionFacts Admission
 ) {
-    private static void CheckIdentity(ref WireReader reader, in WorldPeerEventEntry entry) {
-        if ((entry.Identity.Kind != PrincipalKind.Peer) || (entry.Identity.Index != entry.BodyIndex) || (entry.Identity.Generation != entry.Admission.Generation)) {
-            reader.Fail(detail: $"peer event entry identity {entry.Identity.Describe()} does not match body {entry.BodyIndex}, generation {entry.Admission.Generation}", refusal: WireRefusal.PayloadMalformed);
-        }
-    }
+    /// <summary>The generated peer principal the entry names: the body index at the admission's generation. It is
+    /// derived, never carried, so an entry cannot name a principal its body and generation disagree with.</summary>
+    public Principal Identity => Principal.Peer(index: BodyIndex, generation: Admission.Generation);
 }
 /// <summary>Server-authored entries in the same ordered domain as submissions. They are not submission payloads and
 /// can never arrive from a client.</summary>
