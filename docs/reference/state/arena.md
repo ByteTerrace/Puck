@@ -287,12 +287,14 @@ history cursors, and phase sequences. Membership changes use `TryMint`,
 that a full evicting row dropped to make room.
 
 A write that should create its cell when the cell is missing uses
-`TryWriteOrMint`, which writes through the stored door, or
-`TryWriteLiveOrMint`, which writes through `TryWriteLive` and so rebases a
-traited cell. Either one mints only when a keyed or ordered row holds no cell
-under the key. Any other shape is refused by the write door, which names the
-address. When the cell already exists and the write is refused, the refusal
-gives the write's own reason, such as the envelope, and never a mint's.
+`TryWriteOrMint`, which writes a value of any kind through the stored door, or
+`TryWriteLiveOrMint`, which writes a number through `TryWriteLive` and so
+rebases a traited cell. Either one mints only when a keyed or ordered row holds
+no cell under the key and the row stores the kind the door writes. Any other
+shape, and a kind the row does not store, is refused by the write door, which
+names the address or the kind. When the cell already exists and the write is
+refused, the refusal gives the write's own reason, such as the envelope, and
+never a mint's.
 
 ## Journal scopes
 

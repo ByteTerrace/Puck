@@ -169,24 +169,9 @@ public sealed partial class StateArena {
         // A mask is addressed by its context ordinal, so the run keeps its empty entries and stops after the last
         // occupied one.
         for (var index = 0; (index < layout.MaskCount); index++) {
-            var word = (layout.MaskWordStart + (index * 4));
-            var mask = new ClosedBitset256(
-                Word0: ((ulong)ReadNumberRaw(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: word
-                )),
-                Word1: ((ulong)ReadNumberRaw(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 1)
-                )),
-                Word2: ((ulong)ReadNumberRaw(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 2)
-                )),
-                Word3: ((ulong)ReadNumberRaw(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 3)
-                ))
+            var mask = DrawnMaskAt(
+                index: index,
+                layout: in layout
             );
 
             if (mask != default) {
