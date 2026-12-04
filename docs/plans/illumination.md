@@ -14,6 +14,32 @@ Direct light admission by contribution, role-indexed shadow cascades (`SdfLights
 5. **Openings, area emitters and shared probe pool:** represent static emitting faces as area emitters sharing step 2's store; carry disclosure-gated pre-exposure light across portal openings ([disclosure](disclosure.md)); unify probe pools across residencies under one `Lighting` budget with an authored probe-level table in `worlds/standard/`.
 6. **Rule-driven day-cycle hold:** add a rule effect that writes a clock row's advance so worlds can pause/hold time without `world.row.set`.
 
+## Cel shading
+
+Cel is the debug world's treatment (the owner's ruling,
+[recorded in the decision](../decisions/rendering.md#a-light-is-shadowed-wherever-it-lights-and-cel-shading-is-a-style-per-material)):
+every place opts in through its materials and is judged under it. The built
+mechanism carries it: a style per material with the world's default,
+`band(cosine) × visibility` with the penumbra kept, and rim light, reflections
+and ambient occlusion surviving the band
+([the handbook](../rendering/sdf/handbook/lighting-and-shading.md#cel-shading)).
+The cel-specific work left:
+
+- **The band under indirect light.** Indoors a banded material is lit mostly by
+  the traced bounce, which a style tints as its shadow band, so it reads as its
+  shadow tone. The band's colour should come from the probes' bounce and the sky
+  tint along the bent normal, multiplied by the style's tint, through the
+  authored `bleed`, `receive` and indirect-tint path, not a second lighting
+  model. Whether the hall's band warms under its white lamps is the style's
+  authoring.
+- **Outlines against the meadow and the portals.** The depth and normal edge
+  test runs before the temporal resolve, so thousands of animated blades are the
+  stress case for ink shimmer, and portal pictures for ink bleeding onto a
+  picture the style must leave alone.
+- **A dawn leg.** With the sun near the horizon the standard style's threshold
+  puts every horizontal surface in the shadow band, so a penumbra check under a
+  cel style needs a style whose threshold sits below the low sun's cosine.
+
 ## After the GPU trace
 
 - **Published probe table:** `views` currently reads the probe service's working feedback table (`SdfWorldTables.PublishMeshIrradiance`), exposing half-finished multi-batch relights and bounce-free jump frames. Separate the published probe table from the working table so views only bind completed publications.

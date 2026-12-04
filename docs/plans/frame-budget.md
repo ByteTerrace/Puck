@@ -30,8 +30,8 @@ most for the least risk, each with its check:
      applied only to a region that holds the frame they were found against: the
      converter says whether its region holds the last pixels handed to it, and
      the capture posts its next unit only once the frame it collected was
-     written. *Check:* a desktop that changes only a caret costs the frame
-     thread a caret, read in `host.frames` and a frame-thread trace.
+     written. *Check:* a desktop that changed a caret costs the frame thread a
+     caret.
    - *The record fork.* Not diagnosed. A window read Record at 8 to 9 ms in
      motion on Vulkan against Direct3D 12's 3 to 4, inside
      `RenderGraphRuntime.RecordWave`'s fork. It needs a frame-thread trace of
@@ -40,8 +40,8 @@ most for the least risk, each with its check:
      recording makes takes a gate the whole recorder shares
      (`VulkanGpuRecorder.BeginBarriers` and the batch lookup beside it) on
      every thread of the fork, where a batch kept with its command buffer's
-     recording would take none. *Check:* Record on Vulkan in motion reads
-     within reach of Direct3D 12's on the same route.
+     recording would take none. *Check:* the trace names the cause, and Record
+     is read again on both backends in motion after its fix.
 2. **The main view in motion.** The resolve's previous point read from the
    sample record (step 4) behind one door that every pose write passes, the
    shadow classification, and the world-space probe cache (step 5). A moved

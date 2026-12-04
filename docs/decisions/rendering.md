@@ -170,9 +170,9 @@ it: every place opts in through its materials, and the direction reviews judge
 each place under it. Cel stays a style per material, never an engine default:
 the engine keeps the mechanism, and the standard package chooses the values. A
 cel pixel passes one tone curve (the display pass's `render.tone`), never one
-inside the material as well. The cel work in
-[illumination](../plans/illumination.md) and [author shaders](../plans/author-shaders.md)
-covers the remaining stylized passes.
+inside the material as well. The cel work left (the band under indirect
+light, ink against the meadow and the portals, a dawn leg) is in
+[illumination](../plans/illumination.md#cel-shading).
 
 **Ink is edge signals the engine computes and an ink phase authors write (the
 owner's ruling).** Outlines are meant to be performant and expressive. The
