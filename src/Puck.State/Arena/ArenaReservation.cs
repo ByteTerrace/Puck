@@ -2,18 +2,20 @@ namespace Puck.State;
 
 /// <summary>A proposed change to the cells some rows of an arena reserve, judged before any storage moves: by the
 /// arena's own ceilings, then by its host (<see cref="StateArena.GrowthAdmission"/>).</summary>
-/// <remarks>A reservation is planned against the arena's layout as it stands and applies only to it, immediately
-/// after it is admitted.</remarks>
+/// <remarks>A reservation is planned against the arena's layout as it stands and commits to it at most once,
+/// immediately after it is admitted. It carries logical figures only (the rows it changes, their capacities and the
+/// entries the arena records), never where any row's slots stand, so whatever judges it judges the arena's state and
+/// not its storage history.</remarks>
 public sealed class ArenaReservation {
     private readonly ArenaPlacementStep[] m_steps;
-    private readonly long[] m_stepWork;
+    private bool m_admitted;
+    private bool m_committed;
 
-    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long[] stepWork, long bytes, long work, ArenaLayout? replacement = null) {
+    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long bytes, long price, ArenaLayout? replacement = null) {
         Layout = layout;
         m_steps = steps;
-        m_stepWork = stepWork;
         Bytes = bytes;
-        Work = work;
+        Price = price;
         Replacement = replacement;
     }
 
@@ -21,15 +23,28 @@ public sealed class ArenaReservation {
     public ArenaLayout Layout { get; }
     /// <summary>Gets the bytes the arena's layout measures once the reservation applies (<see cref="ArenaLayout.Bytes"/>).</summary>
     public long Bytes { get; }
-    /// <summary>Gets the deterministic work applying the reservation costs, in growth units
-    /// (<see cref="StateArena.ReservationWorkCharged"/>): what the changed rows copy, clear and remap, and their share
-    /// of growing the arena's backing storage. A rewind of it costs about as much again.</summary>
-    public long Work { get; }
+    /// <summary>Gets the growth units admission charges for the reservation
+    /// (<see cref="StateArena.ReservationPriceCharged"/>): the dearest way the changed rows' cells and components can
+    /// be copied, cleared and re-addressed wherever those rows happen to sit, and their share of growing the arena's
+    /// backing storage. It is a function of the rows' declarations, their capacities before and after, and the entries
+    /// the arena records, so the same state and input price every reservation alike, on a live arena and on its
+    /// compact restored twin. A rewind of it costs about as much again.</summary>
+    public long Price { get; }
     internal ReadOnlySpan<ArenaPlacementStep> Steps => m_steps;
-    // The work each step was admitted at, which applying it charges.
-    internal ReadOnlySpan<long> StepWork => m_stepWork;
     // A whole layout that replaces the arena's (a checkpoint restore), rather than steps over the one it holds.
     internal ArenaLayout? Replacement { get; }
+    // Whether the reservation changes nothing: no step and no replacement, which needs no admission.
+    internal bool IsEmpty => ((Replacement is null) && (m_steps.Length == 0));
+
+    internal void Admit() => m_admitted = true;
+    // The commit door's check (StateArena.CommitReservation): a reservation that changes something lands only once,
+    // only after it was admitted, and only on the layout it was planned against.
+    internal void Consume(ArenaLayout layout) {
+        if (!ReferenceEquals(objA: layout, objB: Layout) || m_committed || (!m_admitted && !IsEmpty)) {
+            throw new InvalidOperationException(message: "A reservation commits once, after its admission, to the layout it was planned against.");
+        }
+        m_committed = true;
+    }
 
     /// <summary>Returns the cells a row reserves once the reservation applies.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
