@@ -76,6 +76,7 @@ Documents rot from done work left in plans, one fact kept in two homes, readings
 - **Derive, don't copy.** A fact the code holds (a flag, a constant, a limit, a schema field) is generated from the code or cited by name (`RuleCapacity.MaxPredicateTokens`), never retyped.
 - **Cite symbols in durable pages.** The manual, decisions, skills and code comments cite a type or member by name. A `file:line` belongs only where it is rechecked before use and then deleted: plans, review findings, hand-backs and commits.
 - **A plan holds only open work.** The change that closes an item deletes it, after moving any lasting fact to its home. A plan that has been built, superseded or abandoned is deleted whole, and a status line such as "done" or "landed" is a deletion that has not happened yet. Evidence goes in the commit, never the plan.
+- **Never write a status column.** A status claim duplicates what the code answers better; keep decisions, delete status, and generate inventories or do without them.
 - **No one machine's details** in a durable page ([rule 9](../../AGENTS.md#core-rules)).
 - **One fact, one home.** A second page links to the owner. A ranked list such as open items' Next names and links its packets without copying them.
 - **A ruling replaces, never appends.** A new or changed ruling rewrites the text it changes, and the same change searches `docs/` and `.claude/` for text that contradicts it and fixes or deletes that text.
