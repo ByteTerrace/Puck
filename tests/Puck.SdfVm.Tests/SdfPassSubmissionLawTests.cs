@@ -1,3 +1,4 @@
+using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -18,7 +19,7 @@ public sealed class SdfPassSubmissionLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void AShadeSubmissionLeavesOnlyWhenItsSlotIsWaitedAndASlotWithoutARecordingSubmitsNothing() {
         using var residency = ShadeResidency(name: "shade");
-        var slots = new SdfShadeSlots(slots: 2);
+        var slots = new SdfShadeSlots(slots: 2, generation: new RenderGraphGeneration());
         var first = ShadePlan(name: "first");
 
         slots.Recorded(slot: 0, residency: residency, plan: first);
@@ -42,7 +43,7 @@ public sealed class SdfPassSubmissionLawTests : SdfWorldPassesTestBase {
     public void ASwitchedRecorderRetiresEachSubmissionOnTheResidencyThatRecordedIt() {
         using var before = ShadeResidency(name: "before");
         using var after = ShadeResidency(name: "after");
-        var slots = new SdfShadeSlots(slots: 2);
+        var slots = new SdfShadeSlots(slots: 2, generation: new RenderGraphGeneration());
         var first = ShadePlan(name: "first");
         var second = ShadePlan(name: "second");
 
@@ -65,9 +66,9 @@ public sealed class SdfPassSubmissionLawTests : SdfWorldPassesTestBase {
     public void ASubmissionALossInterruptsStaysInFlightWhileAReleaseBeforeTheLossCompletes() {
         using var residency = ShadeResidency(name: "lost");
         var releases = new SdfShadeReleases();
-        var completed = new SdfShadeSlots(slots: 1);
-        var lost = new SdfShadeSlots(slots: 1);
-        var late = new SdfShadeSlots(slots: 1);
+        var completed = new SdfShadeSlots(slots: 1, generation: new RenderGraphGeneration());
+        var lost = new SdfShadeSlots(slots: 1, generation: new RenderGraphGeneration());
+        var late = new SdfShadeSlots(slots: 1, generation: new RenderGraphGeneration());
         var released = ShadePlan(name: "released");
         var interrupted = ShadePlan(name: "interrupted");
         var teardown = ShadePlan(name: "teardown");

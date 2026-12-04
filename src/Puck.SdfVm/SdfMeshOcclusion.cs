@@ -165,7 +165,9 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
 
     // Creates a view's occlusion state; every buffer is created on the first frame that needs it. A selection given a
     // storage shares it (Storage) and leaves its disposal to the caller.
-    public SdfMeshOcclusion(IGpuBufferFactory buffers, int slots, string owner, string part, bool cascade, bool optical = false, SdfPortalSight? sight = null, bool measures = false, Storage? storage = null) {
+    // A readback completes only under the generation it was recorded in (RenderGraphSlotResults): a view's pass gives its
+    // instance's, and the residency's shadows one that never advances.
+    public SdfMeshOcclusion(IGpuBufferFactory buffers, int slots, string owner, string part, bool cascade, RenderGraphGeneration generation, bool optical = false, SdfPortalSight? sight = null, bool measures = false, Storage? storage = null) {
         m_argumentPhases = cascade ? SdfKernelInterfaces.MeshShadowPhases : 2u;
         m_optical = optical;
         m_measures = measures;
@@ -181,7 +183,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         }).ToArray();
         m_ownsStorage = (storage is null);
         m_storage = (storage ?? new Storage(buffers: buffers, owner: owner, part: part, slots: slots));
-        m_readbacks = new RenderGraphSlotResults<ReadbackSlot>(slots: slots, complete: ReadCounts);
+        m_readbacks = new RenderGraphSlotResults<ReadbackSlot>(slots: slots, generation: generation, complete: ReadCounts);
         sight?.Attach(this);
     }
 

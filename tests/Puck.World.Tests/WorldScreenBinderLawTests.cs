@@ -81,15 +81,17 @@ public sealed class WorldScreenBinderLawTests {
         var created = nodes.Count;
         Assert.NotEqual(0, created);
 
-        // A second revocation moves the view's epoch, which withdraws what it published, and resolves nothing: no view
-        // is held for a viewer that may not see it. Its residency stays, rendering nothing, and serves it again once the
-        // grant returns at the same access.
-        var epoch = binder.AccessOf(session).Epoch;
+        // A second revocation ends the view's route, which refuses what it published and resets what its node retained,
+        // and resolves nothing: no view is held for a viewer that may not see it. Its residency stays, rendering nothing,
+        // and serves it again once the grant returns at the same access.
+        var sessionRoute = binder.AccessOf(session).Route;
+        var cameraRoute = binder.AccessOf(camera).Route;
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
         Assert.False(binder.AccessOf(session).Available);
-        Assert.NotEqual(epoch, binder.AccessOf(session).Epoch);
-        Assert.NotEqual(epoch, binder.AccessOf(camera).Epoch);
+        var latch = Puck.Abstractions.Presentation.DeliveryLatch.Capture();
+        Assert.False(sessionRoute.Allows(latch: in latch));
+        Assert.False(cameraRoute.Allows(latch: in latch));
         Assert.False(binder.TryResolveView(session, out _));
         Assert.False(binder.TryResolveView(camera, out _));
         Assert.False(own.Residency.IsReleased);

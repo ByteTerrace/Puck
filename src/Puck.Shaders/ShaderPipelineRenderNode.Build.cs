@@ -403,6 +403,7 @@ public sealed partial class ShaderPipelineRenderNode {
             Carried: [.. CarriedStoragesOf(extent: (key.Width, key.Height), plan: key.Pipeline!.Plan).Keys],
             Device: m_device,
             DirectX: m_directX,
+            Generation: Generation,
             Gpu: m_gpu,
             InFlight: m_inFlight,
             Instance: m_name,
@@ -527,7 +528,9 @@ public sealed partial class ShaderPipelineRenderNode {
     // which keep their regions across installs, and SlotObjects whether a frame slot still lacks its fence or commands.
     // GivesWay is whether the build is a candidate for a graph that keeps running, whose storage a full pool refuses
     // (GpuMemoryAdmissionScope).
-    private sealed record BuildRequest(BuildKey Key, GpuDeviceServices Gpu, IGpuDeviceContext Device, GpuPassPipelineCache Pipelines, bool DirectX, uint InFlight, string Instance, RenderGraphPackageRecorders Packages, int[] Carried, int KernelCounterRows = 0, string[]? BoundPorts = null, bool SlotObjects = false, bool GivesWay = false);
+    // Generation is the node's own (ShaderPipelineRenderNode.Generation), which every package context the build makes
+    // carries, so what a recorder keeps and completes is the instance's for the generation it was recorded under.
+    private sealed record BuildRequest(BuildKey Key, GpuDeviceServices Gpu, IGpuDeviceContext Device, GpuPassPipelineCache Pipelines, bool DirectX, uint InFlight, string Instance, RenderGraphPackageRecorders Packages, int[] Carried, RenderGraphGeneration Generation, int KernelCounterRows = 0, string[]? BoundPorts = null, bool SlotObjects = false, bool GivesWay = false);
     // The pipeline and module set of one candidate, built on the thread pool. The install takes each object into the
     // runtime graph and clears it here, so disposing a build releases exactly what was never taken.
     private sealed class GraphBuild : IDisposable {

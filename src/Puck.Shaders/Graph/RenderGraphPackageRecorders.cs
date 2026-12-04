@@ -410,14 +410,16 @@ public interface IRenderGraphPackageFactory {
     /// <summary>Releases whatever the factory holds on the device after the device was lost, without waiting for any
     /// submission. The runtime calls it once its nodes have released theirs.</summary>
     void OnDeviceLost() { }
-    /// <summary>Discards presentation history for an instance whose completed outputs the runtime forgot: its unnamed
-    /// graph was released, or its host withdrew what it published (<see cref="IRenderGraphInstances.Withdraw"/>). The
-    /// runtime calls each registered factory on the frame thread after those outputs are gone and before the instance
-    /// renders again, so nothing the instance retained from them (a temporal history, a pick) reaches its next render or
-    /// a reader. A factory that has no state for this instance does nothing; other instances and shared residency state
-    /// stay intact.</summary>
-    /// <param name="instance">The instance whose outputs were forgotten.</param>
-    void OnOutputsForgotten(string instance) { }
+    /// <summary>Drops everything the factory keeps for an instance under <paramref name="generation"/> or an earlier
+    /// generation (<see cref="RenderGraphPackageRecorderContext.Generation"/>): the instance's node reset its retained
+    /// state because a span it was made under ended, or its unnamed graph was released. The runtime calls each registered
+    /// factory on the frame thread, at the frame's latch, before the instance renders again. State a factory keeps per
+    /// instance is also stamped with the generation it was made under and refused at use when the instance's generation
+    /// has moved, so this call frees memory early and a factory that misses it still fails closed. A factory that has no
+    /// state for this instance does nothing; other instances and shared residency state stay intact.</summary>
+    /// <param name="instance">The instance whose retained state ended.</param>
+    /// <param name="generation">The latest generation whose state is dropped.</param>
+    void DropGeneration(string instance, long generation) { }
     /// <summary>Starts a produced frame. The runtime calls it on the frame thread once a frame, before it asks any package
     /// whether an instance is unchanged and before any instance renders.</summary>
     /// <param name="context">The host's frame context of the frame being produced.</param>

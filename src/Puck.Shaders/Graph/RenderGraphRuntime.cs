@@ -1322,7 +1322,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         RebuildDriftedSources();
         PollOwedReadbacks();
         DisposeDrainedRetiring();
-        ApplyWithdrawals();
+        ApplyGenerations();
         m_captureFootprints = frame.Footprints;
 
         // The frame's submissions reach the queue together: every submission from the packages' upkeep on joins one batch,

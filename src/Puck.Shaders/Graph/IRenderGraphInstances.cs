@@ -32,22 +32,16 @@ public interface IRenderGraphInstances {
     ShaderPipelineRenderNode? NodeOf(string instance);
     /// <summary>Sets the route an instance renders under: the label every output it completes from then on carries, with
     /// the labels of everything it bound. An output whose label names a span that has since ended is read by no reader,
-    /// capture or display. Outputs completed earlier keep the label they were made under.</summary>
+    /// capture or display. Outputs completed earlier keep the label they were made under. When a span the instance's
+    /// retained state was made under ends, its node resets that state as one generation change at the next frame's latch
+    /// and renders again before anything shows it, and so does every instance that read it, whose own label carries the
+    /// span.</summary>
     /// <param name="instance">The instance's ordinal in <see cref="Instances"/>.</param>
     /// <param name="route">The classified label of the route.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="instance"/> is not an ordinal of
     /// <see cref="Instances"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="route"/> is unclassified.</exception>
     void SetRoute(int instance, DeliveryLabel route);
-    /// <summary>Withdraws every picture an instance published, from the next frame the runtime produces: the image its
-    /// node publishes, the outputs the runtime records for it, and every output another instance rendered over them, so
-    /// no reader, capture or display binds any of them again. Each instance withdrawn renders again before anything
-    /// shows it, over a stand-in for what was withdrawn, and readers bind a stand-in until it has. A host calls it when
-    /// the viewer an instance renders for may no longer see what it showed.</summary>
-    /// <param name="instance">The instance's name.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="instance"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">The set has no instance of that name.</exception>
-    void Withdraw(string instance);
     /// <summary>Installs a graph on one graph instance, keeping the graph it has when the graph is refused.</summary>
     /// <param name="instance">The graph instance's name.</param>
     /// <param name="graph">The graph.</param>

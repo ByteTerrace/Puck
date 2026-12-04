@@ -48,7 +48,7 @@ public sealed class RenderGraphSlotReadback<TState> : IRenderGraphSlotObserver, 
         m_bytes = new byte[(int)sizeBytes];
         m_slots = new Slot[context.InFlightFrames];
         for (var index = 0; (index < m_slots.Length); index++) { m_slots[index] = new Slot(); }
-        m_results = new RenderGraphSlotResults<Slot>(slots: m_slots.Length, complete: Read, discard: (discard is null) ? null : (slot => discard(slot.State)));
+        m_results = new RenderGraphSlotResults<Slot>(slots: m_slots.Length, generation: context.Generation, complete: Read, discard: (discard is null) ? null : (slot => discard(slot.State)));
     }
 
     /// <summary>Gets the bytes of the readback buffers created so far, which the recorder owns until it disposes this.</summary>

@@ -1160,8 +1160,12 @@ internal sealed class SdfWorldShadows : IDisposable {
             // selecting and drawing before the next stages, and they share the entry's texels.
             m_selectionStorage = new SdfMeshOcclusion.Storage(buffers: gpu.BufferFactory, owner: named, part: $"{Part} selections", slots: ring);
             m_selections = new SdfMeshOcclusion[Kinds];
+            // The shadows belong to the residency, not to an instance a withdrawal resets, so their readbacks share one
+            // generation that never advances.
+            var generation = new RenderGraphGeneration();
+
             for (var kind = 0; (kind < Kinds); kind++) {
-                m_selections[kind] = new SdfMeshOcclusion(buffers: gpu.BufferFactory, owner: named, slots: ring, cascade: true, optical: (kind == OpticalKind), measures: true,
+                m_selections[kind] = new SdfMeshOcclusion(buffers: gpu.BufferFactory, owner: named, slots: ring, cascade: true, generation: generation, optical: (kind == OpticalKind), measures: true,
                     part: kind switch { WholeKind => Part, OpticalKind => $"{Part} glass", _ => $"{Part} rect{kind - FirstRectangleKind}" }, storage: m_selectionStorage);
             }
             m_selections[WholeKind].Measured = MeasuredWhole;

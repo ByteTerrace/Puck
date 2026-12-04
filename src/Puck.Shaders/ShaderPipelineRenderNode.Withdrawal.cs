@@ -14,8 +14,9 @@ namespace Puck.Shaders;
 // and input identities and every alias are cleared so no pass stands on a pre-cut recording, and a checkpoint taken
 // before the reset restores none of what it cleared. The frame counter, the frame slots and the attachment indexing stay,
 // so the history ring is indexed as before (unlike Reset, which zeroes the counter). The generation then advances
-// (RenderGraphGeneration), which drops every late completion recorded before it and tells the packages, through the
-// runtime, to drop what they keep for the instance (IRenderGraphPackageFactory.OnGenerationAdvanced).
+// (RenderGraphGeneration), which drops every late completion recorded before it (RenderGraphSlotResults) and refuses every
+// package cell stamped with an earlier generation at its next use; the runtime also tells the packages to drop them
+// (IRenderGraphPackageFactory.DropGeneration).
 public sealed partial class ShaderPipelineRenderNode {
     private readonly DeliveryLabelUnion m_retainedUnion = new();
     // The union m_retainedUnion last built, or unclassified while nothing is retained.
@@ -30,7 +31,7 @@ public sealed partial class ShaderPipelineRenderNode {
     public RenderGraphGeneration Generation { get; } = new();
 
     // Adds a label to what the node retains: content made under it is now stored or published.
-    private void Retain(in DeliveryLabel label) {
+    private void Retain(DeliveryLabel label) {
         m_retainedUnion.Add(label: in label);
         m_retainedLabel = m_retainedUnion.Build();
         m_retains = true;

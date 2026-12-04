@@ -124,7 +124,7 @@ public sealed partial class RenderGraphCadenceLawTests {
     public void AnAbandonedSlotsResultIsDroppedAndALaterCompletionDeliversNothing() {
         var completed = new List<int>();
         var dropped = new List<int>();
-        var results = new RenderGraphSlotResults<int>(slots: 2, complete: completed.Add, discard: dropped.Add);
+        var results = new RenderGraphSlotResults<int>(slots: 2, generation: new RenderGraphGeneration(), complete: completed.Add, discard: dropped.Add);
 
         results.Record(slot: 1, result: 7);
         results.Submitted(slot: 1);
