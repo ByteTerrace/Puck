@@ -137,7 +137,8 @@ public static class SdfMeshIrradianceProbe {
     /// (a clock scrubbed, a lamp switched) the volume had captured then, wrapped to these bits. The relight's bounce, and
     /// the bounce a camera sample's own trace reflects, read a probe only of the current epoch, so no light from before a
     /// jump reaches a probe relit after it; the views and the camera sample's probe corners read every written probe
-    /// whatever its epoch. Within 2^24, so it rides a float lane of the relight's lighting rows exactly.</summary>
+    /// whatever its epoch since the volume's floor (<c>sdfMeshIrradianceWritten</c>), the epoch its latest withdrawal of
+    /// light started. Within 2^24, so it rides a float lane of the relight's lighting rows exactly.</summary>
     public const uint EpochMask = ((1u << 20) - 1u);
     /// <summary>The receiver's normal bias in metres, smaller than the thinnest wall, independent of probe spacing.</summary>
     public const float NormalBias = 0.05f;

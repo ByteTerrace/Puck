@@ -1,4 +1,4 @@
-// How the standard's displays read, a library: the share of the eye's adaptation a display's picture follows, which a
+// How the standard's displays read, a library: the row of a fixed display (`fixedDisplay`, below), the share of the eye's adaptation a display's picture follows, which a
 // screen row takes as its `adaptation` and a display's glowing glass as its palette slot's `emissiveAdaptation`
 // (architecture.puck's `consoleGlass`), and the standard display peak luminance (`displayLuminance`, 200 nits). At one
 // adaptation a display reads the same by day and by night: its picture shows at display white under whatever exposure
@@ -7,3 +7,29 @@
 // signs and neon keep zero, so a lit sign still glows against a dark night.
 let displayAdaptation = 1
 let displayLuminance = 200nit
+
+// A `screens` row for a display that stands where it is authored and nobody engages: screen `index`, its face centred on
+// `origin` and `half` ([width, height]) metres either way along `right` and `up`, `depth` thick behind it and its
+// corners rounded by `round`, showing `source` at `luminance`. The picture casts its light into the room like any
+// screen's. `adaptation`, when not null, is the share of the eye's adaptation the picture follows (`displayAdaptation`
+// reads the same by day and by night).
+//
+// `source` is any screen source: a producer's image (`producer(id: "testPattern")`), a camera's view, or another world
+// through a session, `{ $type: "session", destination: <a destinations row>, camera: <one of its cameras> }`, which
+// observes that world under its own admission and shows what it discloses.
+function fixedDisplay(index, origin, half, source, right = [1, 0, 0], up = [0, 1, 0], depth = 0.005, round = 0, luminance = displayLuminance, adaptation = null) = ({
+  index: index
+  origin: origin
+  right: right
+  up: up
+  halfWidth: half[0]
+  halfHeight: half[1]
+  halfDepth: depth
+  round: round
+  source: source
+  luminance: luminance
+  route {
+    engageable: false
+    engageRadius: 0
+  }
+} with ((adaptation == null) ? {} : { adaptation: adaptation }))

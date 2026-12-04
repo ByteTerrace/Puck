@@ -118,6 +118,8 @@ public sealed partial class WorldScreenBinder {
             : (Refusal ?? Waiting)
         );
         public ProbeFeed Feed => feed;
+        // What the probe's ring may hold frames sampled from (ProbeFeed.ContentLabel).
+        public DeliveryLabel ContentLabel => feed.ContentLabel;
         public Vector3 Light => Vector3.Zero;
         public bool ShowsFill => (!feed.Live && (Refusal is not null));
 
@@ -276,10 +278,22 @@ public sealed partial class WorldScreenBinder {
         public ProbeKernelInput.Ring? Input { get; set; }
         public object? InputGeneration { get; set; }
 
-        // The label of the frame the ring's one slot holds: the frame its latest completed write copied.
+        // The label of the frame the ring's one slot holds: the frame its latest completed write copied. It says what the
+        // slot holds now, never what a reader may have sampled from it; that is ReadBy's answer.
         public DeliveryLabel Label { get; private set; }
         // Whether the latest read found the slot's frame refused by the latch (ReadyRing).
         public bool Withheld { get; set; }
+
+        // Each reader's union of the labels of every frame written since its last ReadBy. A probe's kernel samples the
+        // slot on its own schedule, so between two services it may have sampled any frame written in between, not only
+        // the latest; Label alone would let a second write hide the first's.
+        //
+        // Invariant: a reader never sees a label weaker than any frame it could have sampled. Enforced at one door,
+        // ReadBy, the only read of a reader's union: it registers the reader, answers the slot's current label joined
+        // with every label written since the reader's last read, and consumes the union. EndWrite adds each written
+        // label to every registered reader's union; Forget drops a reader whose ring is released, since a new ring
+        // samples only frames written from then on.
+        private readonly Dictionary<object, DeliveryLabelUnion> m_unread = new(comparer: ReferenceEqualityComparer.Instance);
 
         public IGpuExportableImage Create(IGpuDeviceContext device) => Factory(arg: device);
         public bool TryBeginWrite() => Slots.TryBeginWrite();
@@ -290,6 +304,7 @@ public sealed partial class WorldScreenBinder {
             if (written) {
                 CompletedGeneration = image;
                 Label = label;
+                foreach (var unread in m_unread.Values) { unread.Add(label: in label); }
             }
 
             Slots.EndWrite(
@@ -297,6 +312,23 @@ public sealed partial class WorldScreenBinder {
                 fenceValue: writtenValue
             );
         }
+        // The union of the slot's current label and every label written since the reader last read, which the read
+        // consumes; the first read registers the reader. A reader that has seen no completed frame reads public.
+        public DeliveryLabel ReadBy(object reader) {
+            if (!m_unread.TryGetValue(key: reader, value: out var unread)) {
+                unread = new DeliveryLabelUnion();
+                m_unread.Add(key: reader, value: unread);
+            }
+            if (Slots.HasCompletedFrame) { unread.Add(label: Label); }
+
+            var label = unread.Build();
+
+            unread.Clear();
+
+            return label;
+        }
+        // Stops collecting labels for a reader whose ring is released.
+        public void Forget(object reader) => m_unread.Remove(key: reader);
     }
     // The ring a view export's latest rendered frame reads through, or null until a frame has rendered into this image
     // under spans the latch still allows. A slot whose frame's label the latch refuses is withheld (ViewExportFeed.Withheld):

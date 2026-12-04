@@ -127,8 +127,11 @@ public sealed partial class WorldScreenBinder {
     /// <param name="generation">The ring's identity — fresh on every provisioning — set only when this returns
     /// <see langword="true"/>.</param>
     /// <param name="fault">Why no ring is available yet, set only when this returns <see langword="false"/>.</param>
+    /// <param name="reader">The ring key (<see cref="ProbeKey"/>) of the probe whose socket reads this ring, which then
+    /// carries what this ring may hold (<see cref="ProbeOutputWithheld"/>); <see langword="null"/> when the probe's own
+    /// run asks, or a reader that writes no output.</param>
     /// <returns><see langword="true"/> when a ring of that extent is provisioned.</returns>
-    public bool TryGetProbeOutput(string id, int width, int height, out ProbeKernelOutput output, out object? generation, out string fault) {
+    public bool TryGetProbeOutput(string id, int width, int height, out ProbeKernelOutput output, out object? generation, out string fault, string? reader = null) {
         var feed = GetOrAddProbeFeed(id: id);
 
         feed.Request = (Width: width, Height: height);
@@ -143,9 +146,23 @@ public sealed partial class WorldScreenBinder {
         fault = (provisioned
             ? ""
             : (feed.Fault ?? "probe output awaiting provisioning"));
+        if (provisioned && (reader is not null)) { GetOrAddProbeFeed(id: reader).Sample(probe: feed); }
 
         return provisioned;
     }
+    /// <summary>Forgets which sources a probe's run reads, before its sockets resolve again (<see cref="TryGetViewExport"/>,
+    /// <see cref="TryGetProbeOutput"/> with a reader); what its ring may already hold stays until the ring is
+    /// released.</summary>
+    /// <param name="id">The ring key (<see cref="ProbeKey"/>) of the probe whose output the sources feed.</param>
+    public void BeginProbeSampling(string id) => GetOrAddProbeFeed(id: id).BeginSampling();
+    /// <summary>Returns whether a probe's output ring may hold a frame sampled from content rendered under a delivery span
+    /// that has ended: a view a socket read, directly or through another probe's ring, since the ring was provisioned. Its
+    /// image is refused wherever it is read (<see cref="IWorldImportFeed.ContentLabel"/>), and the probe ends its run and
+    /// releases the ring (<see cref="ReleaseProbeOutput"/>), which forgets what it sampled.</summary>
+    /// <param name="id">The ring key (<see cref="ProbeKey"/>).</param>
+    /// <returns><see langword="true"/> when the current latch refuses what the ring may hold.</returns>
+    public bool ProbeOutputWithheld(string id) =>
+        (m_probeFeeds.TryGetValue(key: id, value: out var feed) && !feed.ContentLabel.Allows(latch: DeliveryLatch.Capture()));
     /// <summary>Returns the render adapter's own kernel host, which runs a probe whose trigger socket reads a rendered
     /// source, opening it on the adapter the render device reported the first time one asks.</summary>
     /// <param name="host">The host, set only when this returns <see langword="true"/>; owned by this binder.</param>
@@ -230,8 +247,11 @@ public sealed partial class WorldScreenBinder {
     /// set only when this returns <see langword="true"/>.</param>
     /// <param name="fault">Why no export is available yet, set only when this returns <see langword="false"/>.</param>
     /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
+    /// <param name="reader">The ring key (<see cref="ProbeKey"/>) of the probe whose socket reads the export, which then
+    /// carries what the export's frames are made of (<see cref="ProbeOutputWithheld"/>); <see langword="null"/> for a
+    /// reader that writes no output.</param>
     /// <returns><see langword="true"/> when the view is exported and has rendered at least once.</returns>
-    public bool TryGetViewExport(string cameraName, [NotNullWhen(true)] out ProbeKernelInput.Ring? ring, out object? generation, out string fault, string world = WorldDefinitionLoader.BootInstanceName) {
+    public bool TryGetViewExport(string cameraName, [NotNullWhen(true)] out ProbeKernelInput.Ring? ring, out object? generation, out string fault, string world = WorldDefinitionLoader.BootInstanceName, string? reader = null) {
         ring = null;
         generation = null;
 
@@ -301,18 +321,10 @@ public sealed partial class WorldScreenBinder {
                 : (feed.Withheld
                     ? "view export withheld: its latest frame was rendered under a delivery span that has ended"
                     : "view export awaiting a first rendered frame")));
+        if ((ring is not null) && (reader is not null)) { GetOrAddProbeFeed(id: reader).Sample(view: feed!); }
 
         return (ring is not null);
     }
-    /// <summary>Returns whether the latest <see cref="TryGetViewExport"/> of a view export refused it because the frame its
-    /// one slot holds was rendered under a delivery span that has since ended. A probe that read it drops what it sampled
-    /// (<see cref="ReleaseProbeOutput"/>) rather than keep showing it.</summary>
-    /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
-    /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
-    /// <returns><see langword="true"/> when the export is withheld.</returns>
-    public bool ViewExportWithheld(string cameraName, string world = WorldDefinitionLoader.BootInstanceName) =>
-        (m_viewExports.TryGetValue(key: (WorldDefinitionLoader.IsBootInstance(name: world) ? cameraName : ProbeKey(id: cameraName, world: world)), value: out var feed) &&
-            feed.Withheld);
     /// <summary>Retains one live probe instance's use of a named view export.</summary>
     /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
     /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
@@ -620,12 +632,66 @@ public sealed partial class WorldScreenBinder {
         public IProbeKernelRun? Run { get; set; }
         public SharedTargetRing? Targets { get; set; }
 
+        // What the ring may hold frames sampled from. The kernel reads its sources' latest completed frames on its own
+        // thread, so the ring's frames are made from any frame a source completed since the ring was provisioned: the
+        // labels of the sources' frames seen while it stood (m_sampled), and the sources its run reads now, whose labels
+        // the content label folds in as it is read. A view export answers every frame written since this feed last read
+        // it (ViewExportFeed.ReadBy), so two writes between reads both count; one with no completed frame adds nothing.
+        //
+        // Invariant: no frame of the ring reaches a reader while it may hold a sample of content under an ended span.
+        // Enforced at the one acquisition of a probe's image (WorldImageFeedProducer.TryAcquireOutput), whose label
+        // carries ContentLabel, and by WorldProbes ending the run and releasing the ring once the latch refuses it
+        // (ContentWithheld), which forgets what it sampled.
+        private readonly DeliveryLabelUnion m_sampled = new();
+        private readonly List<ViewExportFeed> m_sampledViews = [];
+        // Every view export this ring has read since it was provisioned, which collects its writes until Release.
+        private readonly List<ViewExportFeed> m_readViews = [];
+        private readonly List<ProbeFeed> m_sampledProbes = [];
+        // Whether this feed's label is being built, so a chain of probes that reads itself is walked once.
+        private bool m_labelling;
+
+        public DeliveryLabel ContentLabel => Label();
+
+        // Forgets which sources the run reads, before its sockets resolve again; what they were seen to hold stays.
+        public void BeginSampling() {
+            m_sampledViews.Clear();
+            m_sampledProbes.Clear();
+        }
+        public void Sample(ViewExportFeed view) {
+            if (!m_sampledViews.Contains(item: view)) { m_sampledViews.Add(item: view); }
+            if (!m_readViews.Contains(item: view)) { m_readViews.Add(item: view); }
+            m_sampled.Add(label: view.ReadBy(reader: this));
+        }
+        public void Sample(ProbeFeed probe) {
+            if (ReferenceEquals(objA: probe, objB: this)) { return; }
+            if (!m_sampledProbes.Contains(item: probe)) { m_sampledProbes.Add(item: probe); }
+            m_sampled.Add(label: probe.Label());
+        }
+        private DeliveryLabel Label() {
+            foreach (var view in m_sampledViews) { m_sampled.Add(label: view.ReadBy(reader: this)); }
+
+            var label = m_sampled.Build();
+
+            if (m_labelling) { return label; }
+            m_labelling = true;
+            try {
+                foreach (var probe in m_sampledProbes) { label = label.Union(other: probe.Label()); }
+            } finally {
+                m_labelling = false;
+            }
+
+            return label;
+        }
         public void Release() {
             var targets = Targets;
 
             Targets = null;
             Output = null;
             Live = false;
+            m_sampled.Clear();
+            foreach (var view in m_readViews) { view.Forget(reader: this); }
+            m_readViews.Clear();
+            BeginSampling();
             RetireRing(ring: targets);
         }
         // Reads the ring provisioned at an extent, and its identity, when one is.

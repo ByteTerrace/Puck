@@ -61,10 +61,13 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
     /// <summary>The form <c>world.revoke</c> and <c>world.grant.remove</c> take: the row's key and nothing else.</summary>
     public const string RevokeForm = "<grantee> <capability> <subject>";
     private const string WhyForm = "<grantee> <capability> <subject> [verbs:<name,...>] [writes:<name,...>]";
-    private static readonly CommandForms WorldGrantForms = CommandForms.Of(verb: "world.grant", GrantForm);
-    private static readonly CommandForms WorldRevokeForms = CommandForms.Of(verb: "world.revoke", RevokeForm);
+    // A trailing instance:<name> addresses another running row's table: a session a child world admitted is a row of
+    // that child's table, never the boot row's.
+    private const string InstanceToken = " [instance:<name>]";
+    private static readonly CommandForms WorldGrantForms = CommandForms.Of(verb: "world.grant", (GrantForm + InstanceToken));
+    private static readonly CommandForms WorldRevokeForms = CommandForms.Of(verb: "world.revoke", (RevokeForm + InstanceToken));
     private static readonly CommandForms WorldWhyForms = CommandForms.Of(verb: "world.why", WhyForm);
-    private static readonly CommandForms WorldGrantsForms =CommandForms.Of(verb: "world.grants", "[grantee]");
+    private static readonly CommandForms WorldGrantsForms = CommandForms.Of(verb: "world.grants", ("[grantee]" + InstanceToken));
     // The DOCUMENT-AUTHORED half of the read-back — the `document:<id>` rows in WorldDefinition.Grants, which are
     // deliberately NOT replayed into the live table (Server.WorldServer.IsDocumentChannelRow, and the grant door
     // refuses one by name): the cross-document durable-state write-back channel resolves them by reading the OWNER'S
@@ -244,7 +247,9 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
             forms: WorldGrantForms,
             handler: (context, args) => {
                 if (!authority.TryResolveInstance(
+                    args: in args,
                     context: context,
+                    count: out var count,
                     error: out var error,
                     instance: out var instance,
                     verb: "world.grant"
@@ -255,7 +260,7 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
                 return Handle(
                     instance: instance,
                     actor: context.Principal,
-                    args: args,
+                    args: args.Head(count: count),
                     exclusiveAllowed: true,
                     revoke: false
                 );
@@ -270,7 +275,9 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
             forms: WorldRevokeForms,
             handler: (context, args) => {
                 if (!authority.TryResolveInstance(
+                    args: in args,
                     context: context,
+                    count: out var count,
                     error: out var error,
                     instance: out var instance,
                     verb: "world.revoke"
@@ -281,7 +288,7 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
                 return Handle(
                     instance: instance,
                     actor: context.Principal,
-                    args: args,
+                    args: args.Head(count: count),
                     exclusiveAllowed: false,
                     revoke: true
                 );
@@ -295,22 +302,26 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority) : 
             description: $"Echoes the grant table (Immediate; the stdin barrier makes it read the settled table after any pending grant): {WorldGrantsForms.Spelling}. With a grantee token it lists only that grantee's rows. An exclusive grant is tagged (x); a row carrying a dispatch budget is suffixed 'budget:<n>', and a row carrying a mask is suffixed 'verbs:<Name,...>' (mutation kinds) or 'writes:<Name,...>' (cross-document Set/Add) BY NAME — the same spelling world.grant's own tokens take, so a read-back and the line that authored it never disagree. A second [world.grants.document: ...] group follows when the world document's own grants section carries document:<id> rows: those are NEVER live-table rows (the cross-document durable-state write-back channel reads them off the OWNER'S DOCUMENT, so the table would hold them budget-less, mask-less, and enforced by nothing), so they are echoed where they actually live rather than seated where nothing reads them. It is omitted entirely when there are none.",
             forms: WorldGrantsForms,
             handler: (context, args) => {
-                if (!authority.TryResolveServer(
+                if (!authority.TryResolveInstance(
+                    args: in args,
                     context: context,
+                    count: out var count,
                     error: out var resolveError,
-                    server: out var server,
+                    instance: out var instance,
                     verb: "world.grants"
                 )) {
                     return resolveError;
                 }
 
-                if (args.Count > 1) {
+                var server = instance.Server;
+
+                if (count > 1) {
                     return WorldGrantsForms.Refuse();
                 }
 
                 Grantee? filter = null;
 
-                if (args.Count == 1) {
+                if (count == 1) {
                     if (Grantee.TryParse(
                         grantee: out var grantee,
                         token: args[0]

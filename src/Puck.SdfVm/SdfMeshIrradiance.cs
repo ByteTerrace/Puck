@@ -7,6 +7,7 @@ using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
+using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Abstractions;
 using Puck.Hosting;
@@ -40,7 +41,10 @@ public readonly record struct SdfMeshIrradianceWindow(Vector3 Spacing, (int X, i
 /// (<c>sdf-probe-history.hlsli</c>).</param>
 /// <param name="Windows">The serial of the published windows' places: it moves with each publication that moves a window.
 /// A kept gather outlives such a move only where the windows still hold its receiver the way they did.</param>
-public readonly record struct SdfMeshIrradianceParameters(bool Enabled, SdfMeshIrradianceWindow Finest, SdfMeshIrradianceWindow Middle = default, SdfMeshIrradianceWindow Far = default, uint Geometry = 0, uint Windows = 0) {
+/// <param name="Floor">The lighting epoch below which no reader takes a probe, plus one; zero for none. The volume sets it
+/// when it withdraws light made from a source a viewer may no longer see, so a probe not relit since reads as unwritten
+/// (<c>sdfMeshIrradianceWritten</c>).</param>
+public readonly record struct SdfMeshIrradianceParameters(bool Enabled, SdfMeshIrradianceWindow Finest, SdfMeshIrradianceWindow Middle = default, SdfMeshIrradianceWindow Far = default, uint Geometry = 0, uint Windows = 0, uint Floor = 0) {
     /// <summary>Returns a level's window, finest first.</summary>
     /// <param name="level">The level, from zero to <see cref="SdfMeshIrradianceProbe.Levels"/> less one.</param>
     /// <returns>The window; a default window for a level out of range.</returns>
@@ -1058,6 +1062,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         tables.SettleMeshIrradiance();
 
         var (heldTier, heldLevels) = Reserve(frame: frame, hold: tables.Lighting, tier: tier);
+        // Before anything of the frame reads the volume: light made from an opening the frame's latch refuses is withdrawn.
+        using (EnterStaging()) { SettleLight(latch: tables.SettledLatch); }
         m_openingTables = tables;
         SdfMeshIrradianceParameters parameters;
 
@@ -1690,7 +1696,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_geometrySerial = NextGeometrySerial();
         }
         if (moved) { m_windowSerial++; }
-        m_published = published with { Geometry = m_geometrySerial, Windows = m_windowSerial };
+        m_published = published with { Geometry = m_geometrySerial, Windows = m_windowSerial, Floor = m_floor };
     }
     // A geometry serial no publication of any volume has held, never zero.
     private static uint NextGeometrySerial() {
@@ -1847,6 +1853,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Counters.Count(kind: CameraSamples);
 
         lock (m_gate) {
+            // The capture a withdrawal refused lights no sample, traced or read from the probes, until its own lands.
+            if (m_withdrawOwed) { return false; }
             if (GpuTrace is { } gpu) {
                 if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return true; }
                 // Once the device answers, only the device replaces a sample a reader holds, a cut's included: the frame
@@ -1874,8 +1882,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 var offset = new Vector3(x: corner & 1, y: (corner >> 1) & 1, z: (corner >> 2) & 1);
                 var cell = (((int)(floor.X + offset.X)), ((int)(floor.Y + offset.Y)), ((int)(floor.Z + offset.Z)));
 
-                // Every written probe, as the views read them (sdfMeshIrradianceWritten in the device's camera sample).
-                if (!cache.TryGetValue(key: cell, value: out var probe, hold: in hold) || probe.Invalid) {
+                // Every written probe at or past the views' floor, as the views read them (sdfMeshIrradianceWritten in the
+                // device's camera sample).
+                if (!cache.TryGetValue(key: cell, value: out var probe, hold: in hold) || probe.Invalid || !Current(epoch: AnyEpoch, probe: in probe)) {
                     continue;
                 }
 
@@ -2028,7 +2037,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             foreach (var level in m_levels) { cached += level.Cache.Count; }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} floor={m_floor} withdrawals={m_withdrawals} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
         }
     }
 
@@ -2494,7 +2503,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var gain = frame.IndirectGains.Screens;
 
         m_openingEmitters.Clear();
+        m_openingLabel = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
         if ((m_openingTables is null) || ((frame.IndirectSources & SdfIndirectSources.Screens) == 0) || !(gain > 0f)) { return hash.Value; }
+        m_openingLabel = m_openingTables.OpeningLightsLabel;
         foreach (var opening in m_openingTables.OpeningLights) {
             var radiance = (grid.SnapOpening(value: opening.Radiance) * gain);
             var range = SdfPhotometry.RangeOf(exposure: frame.Exposure.BrightestGain, weight: ((SdfPhotometry.LuminanceOf(color: radiance) * opening.Patch.MostProjectedArea) / MathF.PI));
@@ -2588,7 +2599,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             frame.Sky.Pack(captureLights, frame.FarDistance, m_skyDetails, out skyBlock, m_skyLayers);
             sameSky = SdfSkyEnvironment.SameMap(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
         }
-        if ((key == m_lightingKey) && sameSky && (m_lighting is not null)) {
+        // A withdrawal's capture is taken at once, whatever the keys and the interval say (Withdraw).
+        if ((key == m_lightingKey) && sameSky && (m_lighting is not null) && !m_withdrawOwed) {
             m_captureWaiting = false;
             m_capturedGeometry = m_geometry;
             Interlocked.Increment(location: ref m_lightingMatches);
@@ -2599,10 +2611,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // and emitters (MaterialsKey, Lighting.Capture), so a geometry the capture predates is captured at once: a relight
         // under a capture taken before its scene shades every hit with materials the scene does not hold, and its light is
         // thrown away by the capture that follows.
-        m_captureWaiting = (!frame.ConvergesLighting && (m_lighting is not null) && (m_capturedGeometry == m_geometry) && (Time.GetElapsedTime(startingTimestamp: m_lightingCheckedAt) < LightingInterval));
+        m_captureWaiting = (!frame.ConvergesLighting && !m_withdrawOwed && (m_lighting is not null) && (m_capturedGeometry == m_geometry) && (Time.GetElapsedTime(startingTimestamp: m_lightingCheckedAt) < LightingInterval));
         if (m_captureWaiting) { return; }
 
-        var skyOnly = ((key == m_lightingKey) && (m_lighting is not null));
+        var skyOnly = ((key == m_lightingKey) && (m_lighting is not null) && !m_withdrawOwed);
 
         if ((localKey != m_localKey) || (m_lighting is null)) {
             m_localKey = localKey;
@@ -2632,6 +2644,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_movingCaptures++;
         Volatile.Write(location: ref m_lightingVersion, value: (m_lightingVersion + 1));
         m_lighting = captured;
+        NoteCapture(captured: captured);
         m_versionTimes = AppendOnlyWindows.Append(end: ref m_versionEnd, item: captured.CapturedAt, least: MaxVersionTimes, storage: ref m_versionStorage, window: m_versionTimes);
         if (m_versionTimes.Length > MaxVersionTimes) {
             m_versionTimes = m_versionTimes[(MaxVersionTimes / 2)..];
@@ -2843,9 +2856,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static int SlotOf(int x, int y, int z, (int X, int Y, int Z) dims) =>
         (x.FloorModulo(modulus: dims.X) + (dims.X * (y.FloorModulo(modulus: dims.Y) + (dims.Y * z.FloorModulo(modulus: dims.Z)))));
 
-    // The state a worker reads under the gate before it lists or processes probes.
+    // The state a worker reads under the gate before it lists or processes probes: with the views' floor its device reads
+    // take (SdfMeshIrradianceParameters.Floor) and the withdrawals made before it (Withdraw).
     private readonly record struct Snapshot(SdfMeshIrradianceScene Scene, Lighting Lighting, Layout Layout, (int X, int Y, int Z)[] Lows, Vector3 Camera, int Geometry, int WindowVersion,
-        (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers);
+        (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers,
+        uint Floor, int Withdrawals);
 
     private Snapshot? TakeSnapshot() {
         lock (m_gate) {
@@ -2854,7 +2869,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             // inputs allocates nothing.
             if (!m_viewCameras.AsSpan().SequenceEqual(other: m_viewCamerasSnapshot)) { m_viewCamerasSnapshot = [.. m_viewCameras]; }
             return new Snapshot(Camera: m_camera, Changes: (m_changesSnapshot ??= [.. m_changes]), Geometry: m_geometry, Layout: m_layout, Lighting: m_lighting, Lows: Lows(), Scene: m_scene.Acquire(),
-                Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot, Readers: m_readerCameras);
+                Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot, Readers: m_readerCameras,
+                Floor: m_floor, Withdrawals: m_withdrawals);
         }
     }
     // Whether the windows, the layout and the geometry a worker listed its probes for still stand.
@@ -4499,12 +4515,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
 
-    // The epoch a reading that takes every probe passes: the views' gather and its diagnostics.
+    // The epoch a reading that takes every probe at or past the views' floor passes: the views' gather and its diagnostics.
     private const int AnyEpoch = -1;
-    // Whether a reading of `epoch` takes a probe: every probe for AnyEpoch, else one relit under that epoch, compared in the
-    // key word's bits. KEEP IN SYNC with sdfMeshIrradianceHolds under SDF_MESH_IRRADIANCE_EPOCH (shade/sdf-probe-lighting.hlsli).
-    private static bool Current(in ProbeData probe, int epoch) =>
-        ((epoch == AnyEpoch) || (((((uint)probe.Epoch) ^ ((uint)epoch)) & SdfMeshIrradianceProbe.EpochMask) == 0u));
+    // Whether a reading of `epoch` takes a probe: every probe at or past the views' floor for AnyEpoch (AtOrPastFloor), else
+    // one relit under that epoch, compared in the key word's bits. KEEP IN SYNC with sdfMeshIrradianceHolds
+    // (shade/sdf-mesh-irradiance.hlsli).
+    private bool Current(in ProbeData probe, int epoch) =>
+        ((epoch == AnyEpoch) ? AtOrPastFloor(epoch: probe.Epoch, floor: Volatile.Read(location: ref m_floor)) : (((((uint)probe.Epoch) ^ ((uint)epoch)) & SdfMeshIrradianceProbe.EpochMask) == 0u));
 
     /// <summary>Returns the farthest receiver from a probe its surface map measured, in metres: its reach
     /// (<see cref="SdfMeshIrradianceProbe.SurfaceReach"/> cell diagonals) plus the receiver's normal bias.</summary>

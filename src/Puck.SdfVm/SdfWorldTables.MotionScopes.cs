@@ -421,9 +421,12 @@ public sealed partial class SdfWorldTables {
         SdfMeshBox? after = null;
         var isGlass = false;
         var isLive = (slot < 0) && !isSkinned && SdfMeshRegion.ReadSelection(record, m_motionTransforms, out after, out isGlass);
+        // A row that draws another mesh or clip in about the same box (a bake group's tier swap) moved its surface where
+        // its box stands, so the shadows owe its rectangle whatever the box did.
+        var reshaped = (row < m_stagedCount) && draw.Reshapes(other: in m_stagedDraws[row]);
 
         NoteMotion(cause: SdfMotionCause.Draw, row: row, wasLive: wasLive && !wasSkinned, before: in before, wasGlass: wasGlass,
-            isLive: isLive, after: in after, isGlass: isGlass, wasCaster: wasCaster, isCaster: !draw.CastsNoShadow);
+            isLive: isLive, after: in after, isGlass: isGlass, wasCaster: wasCaster, isCaster: !draw.CastsNoShadow, conceals: reshaped);
     }
 
     private void NoteUnnamedRow(int row) {

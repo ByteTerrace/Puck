@@ -80,7 +80,9 @@ public static partial class SdfFrameBlock {
             var dims = ((uint)window.Dims.X) | (((uint)window.Dims.Y) << 10) | (((uint)window.Dims.Z) << 20);
             var row = (levels + (level * 16));
 
-            WriteRow(block: block, offset: (spacings + (level * 16)), value: (present ? window.Spacing : Vector3.Zero), w: 0f);
+            // The finest level's fourth lane carries the volume's floor (SdfMeshIrradianceParameters.Floor, sdfMeshIrradianceFloor),
+            // at most 2^20 and exact in a float, whether or not the level is published.
+            WriteRow(block: block, offset: (spacings + (level * 16)), value: (present ? window.Spacing : Vector3.Zero), w: ((level == 0) ? volume.Floor : 0f));
             WriteUInt32(block: block, offset: row, value: unchecked((uint)window.Low.X));
             WriteUInt32(block: block, offset: (row + sizeof(uint)), value: unchecked((uint)window.Low.Y));
             WriteUInt32(block: block, offset: (row + (2 * sizeof(uint))), value: unchecked((uint)window.Low.Z));

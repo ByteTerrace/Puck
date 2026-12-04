@@ -214,7 +214,9 @@ screen. The screen reduction's means are read back to the host
 (`SdfWorldTables.PackOpeningLights`), and the probes light from those patches
 (`SdfMeshIrradiance.OpeningEmitters`), whose digest keys the probes it reaches.
 Forgetting a refused reduction clears the means, which changes the digest and
-relights those probes; until they relight, they keep the light they blended.
+relights those probes; until they relight, they keep the light they blended,
+and the bounce has carried it into probes the opening never reached. Step 3
+closes this with a label and a floor on the volume (below).
 
 ### A withdrawn root leaves the old frame on the display
 
@@ -715,7 +717,7 @@ same way.
 | Stored contents, cadence and checkpoints of a node | The withdrawal reset |
 | Per-instance package state and late completions | Generation-owned cells |
 | Screen light and environment light | Labelled publications, neutral until re-reduced |
-| Irradiance probes | Screen openings light them through the read-back means; a refused reduction clears the means and relights the probes it reached, which keep the blended light until they relight. A session's own probe volume belongs to its residency |
+| Irradiance probes | Screen openings light them through the read-back means, which carry the label of the reduction they were read from. The volume unions the labels of what it was lit from; when the frame's latch refuses that union it withdraws its light: every probe relit before the withdrawal reads as unwritten to the views, the glass, the camera sample and the relight's bounce (the floor), and a forced capture relights what the views see first. A session's own probe volume belongs to its residency |
 | A residency, its frame source and the jobs they started | The holder keyed by the route; late work is dropped at the latch |
 | A baked mesh | Exact reuse is by content; form and stand-in reuse are fenced to the route |
 | An export, a probe's acquisition, a comparison hold | The label of the exact slot or frame, checked at each read |
@@ -970,10 +972,10 @@ for the display. The second and third kinds are GPU legs the lead schedules.
      new span can still blend content from before it. Steps 3 (the withdrawal
      reset and generation-owned cells) and 4 (the holder per route), with the
      withdrawal guard covering it until then.
-   - A probe that samples a camera's export mints a public label, though the
-     camera may film a screen that shows a session. Labelling the exact
-     exported slot is step 3's; until then the debug world's probe exhibit
-     keeps showing, which an unclassified probe label would black out.
+   - A probe that samples a camera's export carries the labels of the
+     exported frames it could have sampled (step 3); a probe that samples a
+     device alone keeps a public label, so the debug world's probe exhibit
+     keeps showing.
    - A view that shares another session's scene carries only its own spans,
      not those of the mirror it draws from. Sharing is checked by proof at each
      frame (step 6), and a span on the shared scene is step 4's holder per
@@ -992,8 +994,10 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    cut restores nothing; a readback recorded before the cut and completed after
    publishes nothing. *Check, offscreen:* a residency that outlives a child
    screen's cut, with the old reduction still in flight, lights its room
-   neutrally until the new reduction is submitted; a probe attached to a
-   camera's export ring samples nothing of the pre-cut slot; a comparison
+   neutrally until the new reduction is submitted, and its indirect light
+   carries none of the screen's light from the cut frame on; a probe attached
+   to a camera's export ring samples nothing of the pre-cut slot, and its
+   output is refused in the cut frame; a comparison
    measure of a hold taken before the cut is refused.
    *Built.* Each node unions into one retained label every label it stores:
    each committed frame's binding label, its capture pin's source and a
@@ -1032,8 +1036,30 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    then. An export records the label of the frame each completed write copied
    (`IShaderPipelineOutputExport.EndWrite`); a probe's read of it
    (`WorldScreenBinder.TryGetViewExport`) is refused when the latch refuses
-   that label, and the probe then ends its run and releases its output ring
-   (`WorldProbes`, `WorldScreenBinder.ViewExportWithheld`). A capture carries
+   that label. The export keeps, for each probe reading it, the union of the
+   labels of every frame written since that probe last read it, and the read
+   that consumes the union (`ViewExportFeed.ReadBy`) is the only way a probe
+   learns them, so two writes between two services never hide the first
+   frame's label. A probe's output ring carries the union of the labels of every
+   export frame and every other probe's output its run could have sampled since
+   the ring was provisioned, with its current sources' labels added when it is
+   read (`IWorldImportFeed.ContentLabel`), and the one acquisition of a probe's
+   image (`WorldImageFeedProducer.TryAcquireOutput`) carries that label. The
+   frame thread services probes (`WorldProbes.CaptureFrame`) before it produces
+   the frame and latches it, while spans close on the ingress thread, so a cut
+   accepted between the two would otherwise let the cut frame show a ring the
+   service last allowed. Once the latch refuses the ring's label, `WorldProbes`
+   ends the run and releases the ring (`WorldScreenBinder.ProbeOutputWithheld`),
+   which forgets what it sampled. The irradiance volume keeps the label of what
+   lit it: the screen means carry the label of the reduction they were read
+   from (`SdfWorldTables.OpeningLightsLabel`), and when the residency's settled
+   latch refuses the volume's label, `SdfMeshIrradiance` withdraws its light. It
+   raises the volume's floor past every epoch relit so far, so the views, the
+   glass, the camera sample's corners and the relight's bounce read every older
+   probe as unwritten (`sdfMeshIrradianceShown`), drops the camera samples, and
+   forces a capture whose relight reaches the probes the views read first. The
+   cut frame and every frame after carry none of the cut screen's light, at the
+   cost of one relight and no retrace. A capture carries
    its frame's label (`FrameCaptureResult.Label`), the hold keeps it, and
    `WorldFrameComparison.Seat` is the one read of a hold, which the draw, the
    measure and the echo all go through and which drops a refused hold; a hold
@@ -1045,7 +1071,25 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    before it is read; it clears every cadence signature, so a held pass
    records; the checkpoint's generation stamp makes a late restore reset; and
    the slot results' generation stamp sends a late readback to abandon.
-   The three offscreen checks are open.
+   The three offscreen checks are open. The
+   [session cut lab](../../../worlds/debug/labs/session-cut.md) stages them,
+   cutting and restoring the session from the console with `world.revoke` and
+   `world.grant` addressed `instance:<name>`, since the session's rows live in
+   the observed world. The room's light is read, not judged from pixels:
+   `world.residency`'s `lighting-bind` line names the buffer each shared
+   lighting publication binds (`published` or `neutral`), its generation, its
+   label and whether the latch allows it
+   (`SdfWorldTables.DescribeLightingBind`), and `world.probe`'s
+   `[sdf.mesh-gi]` line gives the volume's `floor=` and `withdrawals=`. The
+   lab's screen is a display, whose light is direct only, so it exercises the
+   neutral bind and not the volume's withdrawal. The withdrawal needs an
+   opening (`SdfScreenFace.Opening`), and only a window session
+   (`projection: window`) on a placement face whose portal facet is mapped
+   with a counterpart in the shown world is one. A window ignores the
+   session's camera and refuses a resolution, so making the lab's screen an
+   opening replaces its display with a portal onto the shown world (whose
+   crossing a `gate` can refuse); the indirect half of the residency check
+   waits on that decision.
 4. **The mirror per span and the holder per route, switched together, one route
    kind at a time.** First session screens, then infinity layers and their
    children. For each kind the mirror's scene, its new pose table and the
