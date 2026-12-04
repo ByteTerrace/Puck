@@ -650,6 +650,12 @@ draws. That pause is a wall-clock effect of hidden content appearing, and
 
 #### Every proof holds from a record
 
+This section describes the code. A review of it found that a proof is still
+taken at one moment and the state it vouches for read at another;
+[frame provenance](frame-provenance.md) designs the replacement, in which
+coverage is a record of the stream and a frame's inputs and provenance are
+captured as one value.
+
 Ticks cannot order a proof against an image: a paused world's edit delivers
 again at the tick it stands at, so an image read before the edit and one read
 after it carry the same tick. A proof that started at a tick let a frame read
