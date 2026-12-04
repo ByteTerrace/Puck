@@ -569,7 +569,7 @@ principal's grants and can be scripted through stdin.
 | `world.rule.hazards [top]`, `world.budget.rules [top \| --why <rule> \| --spent [top]]`, `world.rule.failures` | Read the analyses described in [Rule analysis, scheduling, and work budgets](analysis.md) and the refusal counts. |
 | `world.tables`, `world.patterns`, `world.topologies`, `world.topology`, `world.match` | Echo tables, compiled patterns, and topologies, and walk one word through a pattern. |
 | `world.undo [n]`, `world.redo [n]` | Undoes the acting principal's own last n edits (source edits whose reload it submitted, and mutations it submitted) by replaying the journal without them, and redoes them in place until its next edit; the World's own entries are replayed, never undone, and a later edit by another principal on a row the step would change refuses it by name. Bindable, and any principal may run them: a step is admitted as submitting its edits again would be, and undoing a source edit also needs the operator. `world.status` reports the acting principal's `undo` and `redo` depths. |
-| `world.history …` | Records the boot world's recent past and travels through it: seek, step, branch, diff, and replay an edit earlier (see [below](#travel-through-recorded-time)). |
+| `world.history … [instance:<name>]` | Records a running world's recent past and travels through it: seek, step, branch, diff, and replay an edit earlier (see [below](#travel-through-recorded-time)). |
 
 Read-backs land on stdout; refusals, mutation echoes and host log lines land on
 stderr.
@@ -679,8 +679,8 @@ and the tape format is in the
 
 ## Travel through recorded time
 
-`world.history` keeps a bounded record of the boot world's recent past and moves
-the live world through it. It is off until switched on. The forms that move the
+`world.history` keeps a bounded record of a running world's recent past and moves
+that world through it. It is off until switched on. The forms that move the
 timeline for a seat (`step`, `scrub`, `resume`, `branch`) are bindable, and the
 build page binds them. Each one is checked when it runs, under the principal of
 the seat that pressed it. That seat must hold `control` over the `history`
@@ -735,8 +735,19 @@ window, and while a remote occupant, a transfer obligation or an engagement
 depends on the timeline. A keyframe cannot be captured while an addon guest has
 run or a screen operation has applied. A live neighbour linked through an
 adjacency is re-read as it stands now, so seam contact with a neighbour that has
-moved since shows up as a reported divergence. The history covers the boot world
-only. A world's HUD can show it: the `history.cursor` binding reads the cursor
+moved since shows up as a reported divergence. A session another world observes
+this one through does not refuse: the restore cuts the session's stream, so its
+viewer drops what the replaced timeline showed and draws the restored world only
+under a fresh proof. A session opening or ending inside the window does refuse.
+
+Each running world keeps its own history. Every form takes a trailing
+`instance:<name>` that addresses another running world's history instead of the
+console's own, and its answer carries the same tag
+(`world.history on instance:shown`, then `world.history seek 120 instance:shown`).
+A history is off until switched on and holds nothing while off; each one switched
+on holds at most its own memory ceiling. `world.history.drag` takes no instance,
+because the scrubber row a view draws is its own world's. The boot world's HUD can
+show its history: the `history.cursor` binding reads the cursor
 tick and gauges its place in the window, and `history.window` reads the
 window's ends and gauges how far it has filled toward its length. The server guide's
 [in-session history](../../../src/Puck.World.Server/README.md#in-session-history-worldhistorycs-worldreplaytapecapturecs)

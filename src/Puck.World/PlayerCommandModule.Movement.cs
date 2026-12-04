@@ -31,6 +31,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult FlyHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.fly"
@@ -288,6 +289,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult PoseHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.pose"
@@ -874,6 +876,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult StopHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.stop"
@@ -1158,6 +1161,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult WhereHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.where"
@@ -1278,6 +1282,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult PlaceHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.place"

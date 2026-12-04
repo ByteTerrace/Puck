@@ -1,35 +1,40 @@
 using System.Globalization;
 using System.Text;
 using Puck.Commands;
+using Puck.World.Server;
 
 namespace Puck.World;
 
 /// <summary>
-/// The <c>world.history</c> surface over the boot world's in-session <see cref="WorldHistory"/>: switch it on and
+/// The <c>world.history</c> surface over a running world's in-session <see cref="WorldHistory"/>: switch it on and
 /// off, read its window and counted cost, seek and step the live world to any recorded tick, resume live input from
 /// behind the head (discarding the future or keeping it as a named branch), re-enter a kept branch, save one as a tape,
 /// diff the state at two ticks, and replay an edit some ticks earlier to see where it would have changed the world.
-/// Every form is Immediate and runs between steps on the step thread.
+/// Every form addresses the invocation's own world, or the running world a trailing <c>instance:&lt;name&gt;</c> names
+/// (<see cref="WorldConsoleAuthorityExtensions.TryResolveInstance(IWorldConsoleAuthority, CommandContext, in WireArgs, string, out int, out WorldInstance, out CommandResult)"/>);
+/// each world keeps a history of its own (<see cref="WorldInstance.History"/>), opened the first time the verb
+/// addresses it. Every form is Immediate and runs between steps on the step thread.
 /// <para>The verb is bindable, and the build page binds its seat forms: <c>step</c>, <c>resume</c>, <c>branch</c>, a bare <c>on</c> and
 /// <c>scrub</c> move the timeline for a seat, checked at dispatch under the pressing seat's principal against
 /// <see cref="WorldHistory.TryAuthorize"/>, and <c>row</c> echoes what the scrubber row draws. Every other form prints
 /// state or administers the history and answers the operator only. <c>world.history.drag</c> is the scrubber row's
 /// pointer: held, it seeks to wherever the seat's pointer lies along its drawn row, read from the
-/// <see cref="WorldHistory.Pointer"/> a presented host attaches.</para>
+/// <see cref="WorldHistory.Pointer"/> a presented host attaches to the boot world's history, the one the row draws.</para>
 /// </summary>
-/// <param name="history">The boot world's history.</param>
-/// <param name="instances">The host's instances, whose boot row a seek pauses and a resume releases, and whose
-/// source path a restore and a shadow resolve content beside.</param>
-public sealed partial class WorldHistoryCommandModule(WorldHistory history, WorldInstanceHost instances) : ICommandModule {
+/// <param name="authority">The console's resolver of the world an invocation addresses.</param>
+/// <param name="history">The boot world's history, which opens each other world's beside it
+/// (<see cref="WorldHistory.TryOpen"/>).</param>
+public sealed partial class WorldHistoryCommandModule(IWorldConsoleAuthority authority, WorldHistory history) : ICommandModule {
     /// <summary>The verb's name.</summary>
     public const string Command = "world.history";
     /// <summary>The scrubber row's held pointer verb.</summary>
     public const string DragCommand = "world.history.drag";
     // The verb's forms, once: the description spells them and a refusal names the one nearest what was typed.
-    private static readonly CommandForms WorldHistoryForms = CommandForms.Of(Command, OnForm, "off", "status", "row", SeekForm, StepForm, ScrubForm, DiffForm, "resume", BranchForm, SwitchForm, SaveForm, ReplayEditForm);
+    private static readonly CommandForms WorldHistoryForms = CommandForms.Of(Command, (OnForm + InstanceToken), ("off" + InstanceToken), ("status" + InstanceToken), ("row" + InstanceToken), (SeekForm + InstanceToken), (StepForm + InstanceToken), (ScrubForm + InstanceToken), (DiffForm + InstanceToken), ("resume" + InstanceToken), (BranchForm + InstanceToken), (SwitchForm + InstanceToken), (SaveForm + InstanceToken), (ReplayEditForm + InstanceToken));
 
     private const string BranchForm = "branch <name>";
     private const string DiffForm = "diff <a> <b> [--json]";
+    private const string InstanceToken = " [instance:<name>]";
     private const string OnForm = "on [<seconds> [<MiB>]]";
     private const string ReplayEditForm = "replay-edit <n>";
     private const string SaveForm = "save <branch> <tape>";
@@ -40,42 +45,39 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
     // The most diff lines the console prints before naming how many more the machine form carries.
     private const int MaxDiffLines = 24;
 
-    private readonly WorldHistory m_history = history;
-    private readonly WorldInstanceHost m_instances = instances;
+    private readonly IWorldConsoleAuthority m_authority = authority;
+    private readonly WorldHistory m_bootHistory = history;
 
-    private string? DocumentPath => m_instances.Boot?.SourcePath;
+    // The source path a restore and a shadow resolve content beside.
+    private static string? DocumentPath(WorldInstance row) => (string.IsNullOrEmpty(value: row.SourcePath) ? null : row.SourcePath);
 
     private static string Bytes(long bytes) => (bytes switch {
         >= (1024L * 1024L) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(bytes / (1024.0 * 1024.0)):0.0} MiB"),
         >= 1024L => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(bytes / 1024.0):0.0} KiB"),
         _ => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{bytes} B"),
     });
-    private CommandResult Branch(WireArgs args) {
+    private static CommandResult Branch(WorldInstance row, WorldHistory history, WireArgs args) {
         if (args.Count != 2) {
             return WorldHistoryForms.Refuse(args: in args);
         }
 
         var name = args[1].ToString();
 
-        if (!m_history.TryArmBranch(
+        if (!history.TryArmBranch(
             name: name,
             refusal: out var refusal
         )) {
             return CommandResult.Error(output: $"[world.history: branch refused — {refusal}]");
         }
 
-        var cursor = m_history.CursorTick;
-        var head = m_history.HeadTick;
+        var cursor = history.CursorTick;
+        var head = history.HeadTick;
 
-        _ = m_instances.TryResume(
-            name: WorldInstanceHost.BootInstanceName,
-            reason: out _,
-            wasPaused: out _
-        );
+        _ = row.Resume();
 
         return new CommandResult(Output: $"[world.history: live input resumes at tick {cursor}; ticks {(cursor + 1UL)}..{head} are kept as branch '{name}' when the next tick lands]");
     }
-    private CommandResult Diff(WireArgs args) {
+    private static CommandResult Diff(WorldInstance row, WorldHistory history, WireArgs args) {
         var json = ((args.Count == 4) && args.Is(index: 3, value: "--json"));
 
         if (
@@ -86,10 +88,10 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             return WorldHistoryForms.Refuse(args: in args);
         }
 
-        if (!m_history.TryDiff(
+        if (!history.TryDiff(
             diff: out var diff,
             divergedAt: out var divergedAt,
-            documentPath: DocumentPath,
+            documentPath: DocumentPath(row: row),
             from: from,
             refusal: out var refusal,
             to: to
@@ -118,7 +120,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: output.ToString()) { IsError = (divergedAt is not null) };
     }
-    private CommandResult On(WireArgs args) {
+    private static CommandResult On(WorldHistory history, WireArgs args) {
         var budget = WorldHistory.DefaultBudgetBytes;
         var seconds = WorldHistory.DefaultWindowSeconds;
 
@@ -150,7 +152,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             budget = ((((long)mebibytes) * 1024L) * 1024L);
         }
 
-        if (!m_history.TryOn(
+        if (!history.TryOn(
             budgetBytes: budget,
             refusal: out var refusal,
             windowSeconds: seconds
@@ -160,7 +162,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: $"[world.history: on | window {seconds} s | ceiling {Bytes(bytes: budget)} | the next tick captures the first keyframe]");
     }
-    private CommandResult ReplayEdit(WireArgs args) {
+    private static CommandResult ReplayEdit(WorldInstance row, WorldHistory history, WireArgs args) {
         if (
             (args.Count != 2) ||
             !args.TryInt(index: 1, value: out var ticksBack)
@@ -168,8 +170,8 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             return WorldHistoryForms.Refuse(args: in args);
         }
 
-        if (!m_history.TryReplayEdit(
-            documentPath: DocumentPath,
+        if (!history.TryReplayEdit(
+            documentPath: DocumentPath(row: row),
             refusal: out var refusal,
             report: out var report,
             ticksBack: ticksBack
@@ -205,12 +207,12 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: output.ToString());
     }
-    private CommandResult Resume() {
+    private static CommandResult Resume(WorldInstance row, WorldHistory history) {
         if (
-            (m_history.CursorTick is { } cursor) &&
-            (m_history.HeadTick is { } head) &&
+            (history.CursorTick is { } cursor) &&
+            (history.HeadTick is { } head) &&
             (cursor < head) &&
-            !m_history.TryArmBranch(
+            !history.TryArmBranch(
                 name: null,
                 refusal: out var refusal
             )
@@ -218,13 +220,9 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             return CommandResult.Error(output: $"[world.history: resume refused — {refusal}]");
         }
 
-        _ = m_instances.TryResume(
-            name: WorldInstanceHost.BootInstanceName,
-            reason: out _,
-            wasPaused: out var wasPaused
-        );
+        var wasPaused = row.Resume();
 
-        return new CommandResult(Output: (((m_history.CursorTick is { } at) && (m_history.HeadTick is { } top) && (at < top))
+        return new CommandResult(Output: (((history.CursorTick is { } at) && (history.HeadTick is { } top) && (at < top))
             ? $"[world.history: live input resumes at tick {at}; ticks {(at + 1UL)}..{top} are discarded when the next tick lands]"
             : $"[world.history: live input {(wasPaused ? "resumes" : "was already running")} at the head]"));
     }
@@ -232,9 +230,9 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
     // matched the recording; the operator is shown the hashes. Whether the restore went through the load door follows
     // the journal, which an operator's edit of a withheld row moves, so only the operator is told that too. The
     // keyframe and the re-simulated count follow the window's tick cadence, which every reader may know.
-    private CommandResult Seek(ulong target, string verb, bool operates) {
-        if (!m_history.TrySeek(
-            documentPath: DocumentPath,
+    private static CommandResult Seek(WorldInstance row, WorldHistory history, ulong target, string verb, bool operates) {
+        if (!history.TrySeek(
+            documentPath: DocumentPath(row: row),
             refusal: out var refusal,
             report: out var report,
             target: target
@@ -242,14 +240,11 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             return CommandResult.Error(output: $"[world.history: {verb} refused — {refusal}]");
         }
 
-        var head = m_history.HeadTick!.Value;
+        var head = history.HeadTick!.Value;
         var paused = false;
 
         if (target < head) {
-            paused = m_instances.TryPause(
-                name: WorldInstanceHost.BootInstanceName,
-                reason: out _
-            );
+            paused = row.TryPause(reason: out _);
         }
 
         var route = (operates
@@ -272,8 +267,8 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: $"[world.history: {verb} {report.From} -> {report.To} | {how} | {proof}{where}]") { IsError = !report.Matches };
     }
-    private CommandResult Status() {
-        var status = m_history.Status();
+    private static CommandResult Status(WorldHistory history) {
+        var status = history.Status();
 
         if (!status.On) {
             return new CommandResult(Output: "[world.history: off — world.history on [<seconds> [<MiB>]] starts recording]");
@@ -304,7 +299,7 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
 
         return new CommandResult(Output: $"[world.history: on | {window} | held {Bytes(bytes: status.BytesHeld)} of {Bytes(bytes: status.BudgetBytes)} (keyframes {Bytes(bytes: status.KeyframeBytes)} shared from {Bytes(bytes: status.KeyframeEncodedBytes)} encoded, input {Bytes(bytes: status.InputBytes)} = {Bytes(bytes: perTick)}/tick, branches {Bytes(bytes: status.BranchBytes)}) | recorded {counters.TicksRecorded} tick(s), {counters.HashFolds} hash fold(s), {counters.KeyframesCaptured} keyframe(s) captured ({Bytes(bytes: meanKeyframe)} mean encoded, {Bytes(bytes: meanStored)} mean added), {counters.KeyframesDeferred} deferred, {counters.SegmentsEvicted} evicted | {counters.Seeks} seek(s), {counters.TicksResimulated} tick(s) re-simulated, {counters.InPlaceRestores} in-place and {counters.RebuildRestores} rebuilt restore(s) | {counters.BranchesKept} kept and {counters.FuturesDiscarded} discarded future(s) | branches: {branches}]");
     }
-    private CommandResult Step(WireArgs args, bool operates) {
+    private static CommandResult Step(WorldInstance row, WorldHistory history, WireArgs args, bool operates) {
         if (
             (args.Count != 2) ||
             !args.TryLong(index: 1, value: out var delta) ||
@@ -313,8 +308,8 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             return WorldHistoryForms.Refuse(args: in args);
         }
 
-        if (m_history.CursorTick is not { } cursor) {
-            return Seek(target: 0UL, verb: "step", operates: operates);
+        if (history.CursorTick is not { } cursor) {
+            return Seek(history: history, operates: operates, row: row, target: 0UL, verb: "step");
         }
 
         if (
@@ -325,78 +320,109 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
         }
 
         return Seek(
+            history: history,
             operates: operates,
+            row: row,
             target: ((delta < 0L)
                 ? (cursor - ((ulong)(-delta)))
                 : (cursor + ((ulong)delta))),
             verb: "step"
         );
     }
+    // Resolves the addressed world and its history, then runs the form. Another world's answer carries its
+    // instance:<name> tag, so a script reading several worlds' histories can tell them apart.
     private CommandResult Dispatch(CommandContext context, WireArgs args) {
+        if (!m_authority.TryResolveInstance(
+            args: in args,
+            context: context,
+            count: out var count,
+            error: out var error,
+            instance: out var row,
+            verb: Command
+        )) {
+            return error;
+        }
+
+        if (!m_bootHistory.TryOpen(history: out var history, refusal: out var refusal, row: row)) {
+            return CommandResult.Error(output: $"[world.history: refused — {refusal}]");
+        }
+
+        var result = Run(
+            args: args.Head(count: count),
+            context: context,
+            history: history,
+            row: row
+        );
+
+        return ((WorldDefinitionLoader.IsBootInstance(name: row.Name) || string.IsNullOrEmpty(value: result.Output))
+            ? result
+            : (result with { Output = CommandEcho.SpliceTag(prefix: WorldArgs.InstanceTokenPrefix, text: result.Output, value: row.Name) }));
+    }
+    private static CommandResult Run(CommandContext context, WorldInstance row, WorldHistory history, WireArgs args) {
         var operates = Operates(context: context);
 
-        if (Admission(args: args, principal: context.Principal, operates: operates) is { } refused) {
+        if (Admission(args: args, history: history, operates: operates, principal: context.Principal) is { } refused) {
             return refused;
         }
 
         if (args.Count == 0) {
-            return Status();
+            return Status(history: history);
         }
 
         if (args.Is(index: 0, value: "on")) {
-            return On(args: args);
+            return On(args: args, history: history);
         }
 
         if (args.Is(index: 0, value: "off") && (args.Count == 1)) {
-            m_history.Off();
+            history.Off();
 
             return new CommandResult(Output: "[world.history: off — everything it held is released]");
         }
 
         if (args.Is(index: 0, value: "status") && (args.Count == 1)) {
-            return Status();
+            return Status(history: history);
         }
 
         if (args.Is(index: 0, value: "row") && (args.Count == 1)) {
-            return Row();
+            return Row(history: history);
         }
 
         if (args.Is(index: 0, value: "seek")) {
             return (((args.Count == 2) && args.TryUnsignedDigits(index: 1, value: out var target))
-                ? Seek(target: target, verb: "seek", operates: operates)
+                ? Seek(history: history, operates: operates, row: row, target: target, verb: "seek")
                 : WorldHistoryForms.Refuse(args: in args));
         }
 
         if (args.Is(index: 0, value: "step")) {
-            return Step(args: args, operates: operates);
+            return Step(args: args, history: history, operates: operates, row: row);
         }
 
         if (args.Is(index: 0, value: "scrub")) {
-            return Scrub(args: args, operates: operates);
+            return Scrub(args: args, history: history, operates: operates, row: row);
         }
 
         if (args.Is(index: 0, value: "diff")) {
-            return Diff(args: args);
+            return Diff(args: args, history: history, row: row);
         }
 
         if (args.Is(index: 0, value: "resume") && (args.Count == 1)) {
-            return Resume();
+            return Resume(history: history, row: row);
         }
 
         if (args.Is(index: 0, value: "branch")) {
-            return Branch(args: args);
+            return Branch(args: args, history: history, row: row);
         }
 
         if (args.Is(index: 0, value: "switch")) {
-            return Switch(args: args);
+            return Switch(args: args, history: history, row: row);
         }
 
         if (args.Is(index: 0, value: "save")) {
-            return Save(args: args, principal: context.Principal);
+            return Save(args: args, history: history, principal: context.Principal);
         }
 
         if (args.Is(index: 0, value: "replay-edit")) {
-            return ReplayEdit(args: args);
+            return ReplayEdit(args: args, history: history, row: row);
         }
 
         return WorldHistoryForms.Refuse(args: in args);
@@ -408,14 +434,14 @@ public sealed partial class WorldHistoryCommandModule(WorldHistory history, Worl
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             forms: WorldHistoryForms,
-            description: $"Deterministic time travel over the boot world (Immediate): {WorldHistoryForms.Spelling}. on keeps a ring of checkpoint keyframes, one per simulated second, plus each tick's recorded input and authoritative hash, reaching <seconds> behind the head (default 60; off by default) within a memory ceiling of <MiB> (default 64, which evicts earlier only when the window does not fit it); off releases it; status (or no argument) echoes the window, the cursor, the keyframe spacing, the bytes held against the ceiling, and the counted cost. row echoes what the scrubber row draws: the window, the cursor, the keyframe ticks, and the kept branches as forks. seek moves the live world to the given tick in the window, backward or forward, by restoring the nearest keyframe and re-simulating the recorded input, proving every tick against the recorded hash; a seek behind the head pauses the world. step seeks n ticks relative to the cursor; scrub seeks to that fraction of the window. resume continues live input from the cursor and discards the recorded future at the next tick; branch keeps that future under the given name instead. switch re-enters a kept branch: the live world returns to its fork, the future recorded after the fork is kept under the same name in its place, and the branch's ticks re-simulate, each proved against the hash it recorded. save writes a kept branch as a .puckreplay tape that starts from the keyframe before its fork and names its fork, and reports the tape's re-drive verdict. diff re-simulates both ticks in an isolated shadow and prints which bodies, cells, fields, and hash components changed, with values (--json prints the exact machine form). replay-edit moves the document edits made at the cursor n ticks earlier in an isolated shadow and reports the first tick the world would have diverged, with the diff there. Bindable: on (bare, at the default window and ceiling), step, resume, branch, and scrub run for a seat that holds control over history (world.grant control history <seat>; the seeded control wildcard covers it), and row answers anyone; every other form answers the operator only. Refused by name across a crossing, a live neighbour, a remote peer, an engagement, an active replay recording or drive, input not yet run, and state a checkpoint cannot capture.",
+            description: $"Deterministic time travel over a running world (Immediate): {WorldHistoryForms.Spelling}. Every form addresses the console's own world, or the running world a trailing instance:<name> names; each world keeps a history of its own, off until switched on, and an answer about another world carries its instance:<name> tag. on keeps a ring of checkpoint keyframes, one per simulated second, plus each tick's recorded input and authoritative hash, reaching <seconds> behind the head (default 60; off by default) within a memory ceiling of <MiB> (default 64, which evicts earlier only when the window does not fit it); off releases it; status (or no argument) echoes the window, the cursor, the keyframe spacing, the bytes held against the ceiling, and the counted cost. row echoes what the scrubber row draws: the window, the cursor, the keyframe ticks, and the kept branches as forks. seek moves the live world to the given tick in the window, backward or forward, by restoring the nearest keyframe and re-simulating the recorded input, proving every tick against the recorded hash; a seek behind the head pauses the world. step seeks n ticks relative to the cursor; scrub seeks to that fraction of the window. resume continues live input from the cursor and discards the recorded future at the next tick; branch keeps that future under the given name instead. switch re-enters a kept branch: the live world returns to its fork, the future recorded after the fork is kept under the same name in its place, and the branch's ticks re-simulate, each proved against the hash it recorded. save writes a kept branch as a .puckreplay tape that starts from the keyframe before its fork and names its fork, and reports the tape's re-drive verdict. diff re-simulates both ticks in an isolated shadow and prints which bodies, cells, fields, and hash components changed, with values (--json prints the exact machine form). replay-edit moves the document edits made at the cursor n ticks earlier in an isolated shadow and reports the first tick the world would have diverged, with the diff there. Bindable: on (bare, at the default window and ceiling), step, resume, branch, and scrub run for a seat that holds control over history (world.grant control history <seat>; the seeded control wildcard covers it), and row answers anyone; every other form answers the operator only. Refused by name across a crossing, a live neighbour, a remote peer, an engagement, an active replay recording or drive, input not yet run, and state a checkpoint cannot capture.",
             handler: Dispatch,
             name: Command
         );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
-            description: "The in-session history scrubber row's pointer (held; the build page binds the left mouse button): while held, seeks the boot world to the tick under the pressing seat's pointer on the row its view draws, as world.history scrub does, checked under the seat's principal against control over history. A press off the row, or on the tick the world already sits at, does nothing.",
+            description: "The in-session history scrubber row's pointer (held; the build page binds the left mouse button): while held, seeks the console's own world to the tick under the pressing seat's pointer on the row its view draws, as world.history scrub does, checked under the seat's principal against control over history. A press off the row, or on the tick the world already sits at, does nothing. It takes no instance:<name>: the row a view draws is its own world's history, so the pointer can only stand on that one.",
             handler: Drag,
             held: true,
             name: DragCommand

@@ -1,5 +1,4 @@
 using Puck.Commands;
-using Puck.Testing;
 using Puck.World.Server;
 using Xunit;
 
@@ -10,7 +9,7 @@ public sealed class HistoryScrubLawTests {
     [Fact]
     public void SwitchingToAKeptBranchReproducesItsRecordedHashesAndKeepsTheDisplacedFuture() {
         using var harness = new WorldHistoryHarness(seats: 1);
-        using var console = new HistoryConsole(harness: harness);
+        var console = new HistoryConsole(harness: harness);
 
         harness.Steps(count: 60);
         var original = new Dictionary<ulong, ulong>(dictionary: harness.Live);
@@ -45,7 +44,7 @@ public sealed class HistoryScrubLawTests {
     [Fact]
     public void AKeptBranchSavedAsATapeNamesItsForkAndPassesReplayVerify() {
         using var harness = new WorldHistoryHarness(seats: 1);
-        using var console = new HistoryConsole(harness: harness);
+        var console = new HistoryConsole(harness: harness);
 
         harness.Steps(count: 60);
         _ = console.Expect(line: "world.history seek 30");
@@ -64,67 +63,34 @@ public sealed class HistoryScrubLawTests {
         Assert.Equal(expected: ((30 - ((int)tape.StartTick!.Value)) + 30), actual: tape.TickCount);
     }
 
-    // A command registry over the history's module, with the console's door and a session per local seat through
-    // the text source a host's seat consoles use, so a seat's line runs under the seat's own principal.
-    private sealed class HistoryConsole : IDisposable {
-        private readonly TemporaryDirectory m_state = new(prefix: "puck-history-console-");
-        private readonly WorldInstanceHost m_instances;
-        private readonly TextCommandSource m_source;
-        private readonly TextCommandSession[] m_seats;
-
-        private CommandResult m_last;
-
+    // A command registry over the history's module, with the console's door, addressing one row over the harness's
+    // server whose history is the harness's.
+    private sealed class HistoryConsole {
         public HistoryConsole(WorldHistoryHarness harness) {
-            m_instances = new WorldInstanceHost(
-                applicationStopping: CancellationToken.None,
-                machineHostFactory: Fixtures.MachineHostFactory,
-                machineId: Guid.NewGuid(),
-                resolver: new WorldSessionResolver(),
-                seats: WorldEmbodiedSeats.None,
-                stateRoot: new WorldStateRoot(path: m_state.RootPath)
-            );
-            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(history: harness.History, instances: m_instances)], authority: new ConsoleOperates());
+            var row = new WorldInstance(
+                documentOrigin: new WorldFileOrigin(resolvedPath: WorldInstanceHost.BootInstanceName),
+                federation: new WorldFederationIdentity(Authenticator: new InertAuthenticator(), Subject: harness.Fixture.Server.AuthorityIdentity),
+                link: harness.Transport,
+                name: WorldInstanceHost.BootInstanceName,
+                origin: static () => string.Empty,
+                ownedMachines: null,
+                server: harness.Fixture.Server
+            ) {
+                History = harness.History,
+                Tape = harness.Tape,
+            };
 
-            var router = new InputRouter(
-                bindings: new NoBindings(),
-                principalResolver: new SeatPrincipals(),
-                registry: Registry
-            );
-
-            m_source = new TextCommandSource(registry: Registry);
-            m_seats = [.. Enumerable.Range(count: 2, start: 0).Select(selector: slot => m_source.CreateSeatSession(
-                onResult: (_, result) => m_last = result,
-                router: router,
-                slot: slot
-            ))];
+            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(authority: new FixedAuthority(instance: row), history: harness.History)], authority: new ConsoleOperates());
         }
 
         public CommandRegistry Registry { get; }
 
-        public CommandResult Console(string line) => Registry.Submit(line: line);
-        public void Dispose() {
-            m_instances.Dispose();
-            m_state.Dispose();
-        }
         public CommandResult Expect(string line) {
-            var result = Console(line: line);
+            var result = Registry.Submit(line: line);
 
             Assert.False(condition: result.IsError, userMessage: result.Output);
 
             return result;
         }
-        public CommandResult Seat(int slot, string line) {
-            m_last = CommandResult.None;
-            m_seats[slot].Enqueue(line: line);
-            m_source.Collect();
-
-            return m_last;
-        }
-    }
-    private sealed class NoBindings : IInputBindings {
-        public IReadOnlyList<CommandBinding>? Resolve(int slot, string source) => null;
-    }
-    private sealed class SeatPrincipals : IPrincipalResolver {
-        public Principal PrincipalOf(int slot) => Principal.Seat(slot: slot);
     }
 }

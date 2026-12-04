@@ -2904,7 +2904,16 @@ verified.
 
 `world.history` (`WorldHistoryCommandModule` in
 [`Puck.World.Console`](../Puck.World.Console/README.md)) is deterministic time
-travel over the running boot world, built on the tape rather than beside it.
+travel over a running world, built on the tape rather than beside it. Each row
+keeps its own history (`WorldInstance.History`) over its own tape: the boot
+row's is the host's, and `WorldHistory.TryOpen` opens another row's beside it,
+sharing the machine engines and state root and making the row's tape when it
+has none (`WorldReplayTape.RowTape`). A history is off until switched on, and
+off it holds no keyframe, no input and no taps, so an opened row costs one
+object; on, each row's history is charged to the memory account under its own
+`world.history` owner within its own ceiling (64 MiB unless named), so a
+process holds at most the sum of the ceilings of the rows switched on. A row's
+history is switched off when the row retires.
 The tape's capture (`WorldReplayTape.Capture.cs`) attaches its taps while a
 recording is armed or a `WorldHistory` is on, and closes one
 `WorldReplayTickInput` per tick for both, so the history holds the tape's own
@@ -3020,9 +3029,14 @@ holds it, while input submitted since the cursor's tick closed has not run, whil
 a buffered edit, ordered submission or provider contribution is pending, across
 a crossing, an arrival, a session event, a federated traveler or a remote peer in
 the window, and while a remote occupant, transfer obligation or engagement
-depends on the timeline. The checks and restore share the authority gate. Live
-sessions, applied screen operations,
-and stepped machines without checkpoint support refuse both capture and seek.
+depends on the timeline. The checks and restore share the authority gate.
+Stepped machines without checkpoint support refuse both capture and seek. A live
+session does not: the keyframe carries every admitted session, and the restore
+reaches its observer only through `WorldServer.RewindStreams`, which opens the
+next span of every stream the world delivers, so the observer drops what the
+replaced timeline showed and draws the restored world only under a proof issued
+afresh. A session opening, ending or embodying inside the span is a recorded
+session event and refuses the seek.
 A keyframe also refuses when the document's score differs from the running boot
 music plan. Owned documents retain their individual asset directories in the
 checkpoint, and shadow machine hosts resolve beside the keyframe's directory.
