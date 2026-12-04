@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Puck.Abstractions;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
 using Puck.Assets;
@@ -100,7 +101,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         "host.memory families 0",
     ];
 
-    private static readonly CommandForms WorldBenchmarkForms = CommandForms.Of(verb: "world.benchmark", "run <route>|<source.puck> [<chapter name prefix>|-] [at <tick>] [budget <ms>] [timeout <seconds>] [loops <n>] [seats <n>] [output <directory>]", "stop", "topology [<seats>]", "marks <route>", "settled", "overlay on|off|auto");
+    private static readonly CommandForms WorldBenchmarkForms = CommandForms.Of(verb: "world.benchmark", "run <route>|<source.puck> [<chapter name prefix>|-] [at <tick>] [budget <ms>] [timeout <seconds>] [loops <n>] [seats <n>] [settled required] [output <directory>]", "stop", "topology [<seats>]", "marks <route>", "settled", "overlay on|off|auto");
 
     private sealed record Row(int At, int Slot, string Command, bool Refusal);
 
@@ -220,6 +221,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private long m_bootDropped;
     private bool m_lockstepAtEntry;
     private bool m_running;
+    private bool m_requireSettledOpening;
+    private string m_closingStamp = MeasurementState.Unknown;
     private bool? m_overlay;
     // Whether the playing run was asked to hide the overlay for its own span (route.play's quiet), which an operator's
     // overlay on|off still overrides.
@@ -282,6 +285,12 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
         if (script.PendingCount > 0) {
             return CommandResult.Error(output: $"[world.benchmark: {script.PendingCount} world.at line(s) are armed, and a run owns the pinned lines while it plays — let them run or world.at clear first]");
+        }
+        if (m_requireSettledOpening) {
+            var stamp = MeasurementState.Stamp(state: measurement);
+            if (stamp != MeasurementState.Settled) {
+                return CommandResult.Error(output: $"[world.benchmark: cannot arm '{reference}' while the World is {stamp}]");
+            }
         }
 
         if ((server?.Definition.Routes.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Name, b: reference, comparisonType: StringComparison.Ordinal)) is { } authored)) {
@@ -580,16 +589,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             return;
         }
         if ((tick + 1UL) == chapter.Start) {
-            chapter.Endpoint = seatRouter?.TryRoute(slot: driver.Seat)?.Endpoint;
-            chapter.DeliveryAtBegin = (chapter.Endpoint?.Mirror.DeliveryWork ?? default);
-            driver.Begin(chapter: chapter.Program.Goals!, rateHz: m_rateHz, tick: tick);
-            for (var extra = 0; (extra < m_companions.Count); extra++) {
-                m_companions[extra].Begin(
-                    chapter: chapter.Program.Goals!,
-                    leadInTicks: ((ulong)((extra + 1) * 4 * m_rateHz)),
-                    rateHz: m_rateHz,
-                    tick: tick
-                );
+            if (!m_requireSettledOpening || !ReferenceEquals(objA: chapter, objB: m_chapters[0])) {
+                BeginGoalChapter(chapter: chapter, driver: driver, tick: tick);
             }
             return;
         }
@@ -943,6 +944,21 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
     private static string IdentityOf(IEnumerable<string> identities) => AssetContentHash.OfText(text: string.Join(separator: '\n', values: identities)).Hex;
 
+    // Opens the goal driver at the completed tick so its first input applies in the next step.
+    private void BeginGoalChapter(Chapter chapter, Puck.World.Client.WorldSeatDriver driver, ulong tick) {
+        chapter.Endpoint = seatRouter?.TryRoute(slot: driver.Seat)?.Endpoint;
+        chapter.DeliveryAtBegin = (chapter.Endpoint?.Mirror.DeliveryWork ?? default);
+        driver.Begin(chapter: chapter.Program.Goals!, rateHz: m_rateHz, tick: tick);
+        for (var extra = 0; (extra < m_companions.Count); extra++) {
+            m_companions[extra].Begin(
+                chapter: chapter.Program.Goals!,
+                leadInTicks: ((ulong)((extra + 1) * 4 * m_rateHz)),
+                rateHz: m_rateHz,
+                tick: tick
+            );
+        }
+    }
+
     private CommandResult Mark(int index, bool begin) {
         if (!m_running || (index < 0) || (index >= m_chapters.Count)) {
             return CommandResult.Error(output: "[world.benchmark: mark names no chapter of a running route]");
@@ -951,6 +967,10 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         var chapter = m_chapters[index];
 
         if (begin) {
+            var stamp = MeasurementState.Stamp(state: measurement);
+            if ((index == 0) && m_requireSettledOpening && (stamp != MeasurementState.Settled)) {
+                return End(reason: $"the World was {stamp} at the window's opening", openingRefused: true);
+            }
             if ((index == 0) && (m_recording is { } recording) && (timeline is not null)) {
                 _ = timeline.StopRecording();
                 timeline.StartRecording(recording: recording);
@@ -963,16 +983,19 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // instrument's own reads stand in no chapter, as its closing reads, run before the end mark, stand after it.
             chapter.BeginIndex = ((m_recording?.Count ?? 0) + 1);
             chapter.BeginStamp = Stopwatch.GetTimestamp();
-            chapter.SettledAtBegin = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
+            chapter.SettledAtBegin = stamp;
             chapter.ShedAtBegin = (timeline?.ShedSteps ?? 0L);
             chapter.DevicePeakAtBegin = DeviceLedger().Peak;
+            if ((index == 0) && m_requireSettledOpening && (m_driver is { } driver)) {
+                BeginGoalChapter(chapter: chapter, driver: driver, tick: (chapter.Start - 1UL));
+            }
 
             return new CommandResult(Output: $"[world.benchmark: chapter {index} \"{chapter.Name}\" begins]");
         }
 
         chapter.EndIndex = (m_recording?.Count ?? 0);
         chapter.EndStamp = Stopwatch.GetTimestamp();
-        chapter.SettledAtEnd = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
+        chapter.SettledAtEnd = MeasurementState.Stamp(state: measurement);
         chapter.Shed = ((timeline?.ShedSteps ?? 0L) - chapter.ShedAtBegin);
         chapter.Device = DeviceLedger();
         chapter.Adapter = gpuTiming?.SummarizeAdapter(from: chapter.BeginStamp, to: chapter.EndStamp);
@@ -1050,11 +1073,15 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // Ends the run where it stands: lets the held controls go, restores the pacing and timestamps it changed and writes
     // the report, whole or partial. A reason names why a run ended before its last chapter. A World that is shutting down
     // steps no further tick, so it arms no release.
-    private CommandResult End(string? reason, bool releases = true) {
+    private CommandResult End(string? reason, bool releases = true, bool openingRefused = false) {
         if (!m_running) {
             return CommandResult.Error(output: "[world.benchmark: no run is playing]");
         }
 
+        // Finish may wait for outstanding reads and the overlay can change when m_running clears.
+        if (!openingRefused) {
+            m_closingStamp = ((reason is null) ? m_chapters[^1].SettledAtEnd! : MeasurementState.Stamp(state: measurement));
+        }
         m_running = false;
         m_deadline = 0L;
         script.Ticked -= OnTicked;
@@ -1067,7 +1094,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
         // What the lines that reached the seat left held: a line the clear dropped never pressed anything, and a refused
         // one changed nothing, while one still settling is let go behind it.
-        if (releases) {
+        if (releases && !openingRefused) {
             foreach (var ((slot, _), release) in Held(lines: m_signals.Where(predicate: static signal => signal.Line.Outcome is "pending" or "ran" or "faulted").Select(selector: static signal => (signal.Line.Text, signal.Slot)))) {
                 _ = script.ArmSeat(line: out _, router: router, slot: slot, text: release, tick: (script.CompletedTick + 1UL));
             }
@@ -1083,7 +1110,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         if (m_lockstepAtEntry) {
             pacing?.SetTickLocked(locked: true);
         }
-        if (reason is not null) {
+        if ((reason is not null) && !openingRefused) {
             AddUnarmedLoops();
         }
         m_goalChapter = null;
@@ -1095,6 +1122,12 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             return new CommandResult(Output: $"[world.benchmark: '{m_route}' finished; its report is written once its last chapter reads answer]");
         }
         script.Answered -= OnAnswered;
+        if (openingRefused) {
+            m_prepared = null;
+            gpuTiming?.RequireRecording(false);
+            Unstarted(reference: m_route, reason: reason!);
+            return CommandResult.Error(output: m_summary);
+        }
         return Finish(reason: reason, dropped: dropped, recording: recording);
     }
 
@@ -1270,7 +1303,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                     return Marks(reference: args[1].ToString());
                 }
                 if ((args.Count == 1) && args.Is(index: 0, value: "settled")) {
-                    return new CommandResult(Output: $"[world.benchmark: {Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement)}]");
+                    return new CommandResult(Output: $"[world.benchmark: {MeasurementState.Stamp(state: measurement)}]");
                 }
                 if ((args.Count == 1) && args.Is(index: 0, value: "stop")) {
                     if (m_preparing is { } preparing) {
@@ -1300,18 +1333,23 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 var budget = ((float)fallback);
                 var budgetSource = fallbackSource;
                 var timeout = DefaultTimeoutSeconds;
+                var requireSettled = false;
                 var loops = 1;
                 string? output = null;
 
                 var seats = 1;
 
-                if ((args.Count > 2) && !args.Is(index: 2, value: "at") && !args.Is(index: 2, value: "budget") && !args.Is(index: 2, value: "timeout") && !args.Is(index: 2, value: "loops") && !args.Is(index: 2, value: "seats") && !args.Is(index: 2, value: "output")) {
+                if ((args.Count > 2) && !args.Is(index: 2, value: "at") && !args.Is(index: 2, value: "budget") && !args.Is(index: 2, value: "timeout") && !args.Is(index: 2, value: "loops") && !args.Is(index: 2, value: "seats") && !args.Is(index: 2, value: "settled") && !args.Is(index: 2, value: "output")) {
                     prefix = (args.Is(index: 2, value: "-") ? string.Empty : args[2].ToString());
                     next = 3;
                 }
                 for (; (next < args.Count); next += 2) {
                     if ((next + 1) >= args.Count) {
                         return WorldBenchmarkForms.Refuse(args: in args);
+                    }
+                    if (args.Is(index: next, value: "settled") && args.Is(index: (next + 1), value: "required")) {
+                        requireSettled = true;
+                        continue;
                     }
                     var tick = 0;
                     var read = (args.Is(index: next, value: "at") ? (args.TryInt(index: (next + 1), value: out tick) && (tick > 0))
@@ -1339,6 +1377,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                     m_budgetSource = budgetSource;
                     m_quiet = false;
                     m_seatCount = seats;
+                    m_requireSettledOpening = requireSettled;
                 }
 
                 return Run(at: at, budget: budget, context: context, loops: loops, output: output, prefix: prefix, reference: args[1].ToString(), timeout: timeout);
@@ -1361,6 +1400,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
                 if (!m_running && (m_preparing is null) && (m_finishOwed is null)) {
                     m_seatCount = 1;
                     m_quiet = quiet;
+                    m_requireSettledOpening = false;
                     m_budgetSource = DeviceBudget().Source;
                 }
 

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
+using Puck.Abstractions.Counting;
 using Puck.Cli.Host;
 using Puck.Cli.Sweep;
 using Puck.Commands;
@@ -99,8 +100,8 @@ public static partial class BenchmarkCommand {
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
             profile, waits (windowed, at most ten minutes) for its settled stamp to read settled, arms the route at the named
             tick and resumes, so every line of a fresh run lands on the same absolute tick from the boot image and the run
-            measures a settled world, not the boot's bake. A World still moving at that bound plays anyway, and its
-            settledAtStart names what stood. A client of a remote authority boots running, since a paused boot commits no
+            measures a settled world. A World still moving at that bound, or unsettled when the window opens, refuses
+            the run and names what is still moving. A client of a remote authority boots running, since a paused boot commits no
             transfer, waits for its seat's body to be handed over and delivered, then settles the same way, and its runs are
             attached. Nothing in a run pauses, settles or waits. A windowed World opens at the device profile's frame bar unless --width and --height name a size.
             report.json (puck.bench.v1) holds, for each run, every loop's chapters: arrival, end state hash, frame statistics
@@ -229,10 +230,10 @@ public static partial class BenchmarkCommand {
 
         var directory = RunDirectory(output: output);
         var benchmark = new JsonObject { ["route"] = "folded", ["world"] = "(as each run names)", ["runs"] = runs, ["unrun"] = new JsonArray() };
-        var verdict = BenchmarkConditions.Describe(runs: runs.OfType<JsonObject>());
+        var verdict = (runs.Count == 0) ? "unrun, no verdict" : (BenchmarkConditions.Describe(runs: runs.OfType<JsonObject>()) ?? BenchmarkConditions.Clean);
         var report = BenchReport.Start(Verb, new BenchBuild(Path: "(folded from run.json)", Identity: string.Empty, Version: (build ?? "unstated")), 1, new Dictionary<string, string> { ["folded"] = string.Join(separator: ", ", values: paths.Select(selector: PuckPaths.Normalize)) }) with {
             Complete = runs.OfType<JsonObject>().All(predicate: static run => (run["complete"]?.GetValue<bool>() == true)),
-            Conditions = (verdict ?? BenchmarkConditions.Clean),
+            Conditions = verdict,
             Metrics = Metrics(runs: runs),
             Benchmark = benchmark,
         };
@@ -311,7 +312,7 @@ public static partial class BenchmarkCommand {
 
         var shape = (headless ? WorldShape.Headless : WorldShape.Windowed);
 
-        if (!WorldLaunch.TryResolve(Verb, root, directory, parse.GetValue(options.Artifact), backends.Any(predicate: backend => WorldLaunch.NeedsSpirv(shape, backend)), out var build, out var error)) {
+        if (!WorldLaunch.TryResolve(Verb, root, directory, parse.GetValue(options.Artifact), backends.Any(predicate: backend => WorldLaunch.NeedsSpirv(shape, backend)), out var build, out var error, cancellationToken: token)) {
             return CliExit.Refuse(Verb, "build", error);
         }
 
@@ -396,7 +397,7 @@ public static partial class BenchmarkCommand {
         if (parse.GetValue(options.Json)) {
             Console.WriteLine(report.ToJson());
         } else {
-            print.WriteLine($"{Verb}: {runs.Count} run(s), {unrun.Count} not run; conditions {(verdict ?? BenchmarkConditions.Clean)}; report {PuckPaths.Normalize(path: Path.Combine(path1: directory, path2: "report.json"))}; summary {PuckPaths.Normalize(path: summary)}");
+            print.WriteLine($"{Verb}: {runs.Count} run(s), {unrun.Count} not run; conditions {verdict}; report {PuckPaths.Normalize(path: Path.Combine(path1: directory, path2: "report.json"))}; summary {PuckPaths.Normalize(path: summary)}");
         }
 
         return exit;
@@ -449,7 +450,6 @@ public static partial class BenchmarkCommand {
         _ = Directory.CreateDirectory(path: directory);
 
         var outcomes = new List<Outcome>();
-        var timeout = parse.GetValue(options.Timeout);
         RemotePair? pair = null;
         SweepWorld? authority = null;
 
@@ -457,7 +457,6 @@ public static partial class BenchmarkCommand {
             var issued = (leg.Remote == "issued");
             var local = (issued || (leg.Remote == "local"));
             var jitter = ((leg.Remote is null) ? PeerJitter.None : new PeerJitter(Milliseconds: parse.GetValue(options.Jitter), Seed: parse.GetValue(options.JitterSeed)));
-            var allowance = (Allowance(timeout) * leg.Plays.Count);
 
             var joined = (parse.GetValue(options.Bundle) is not null);
             var paired = (local || joined);
@@ -468,7 +467,7 @@ public static partial class BenchmarkCommand {
                 pair = RemotePair.Stage(directory: Path.Combine(directory, "remote"), issued: issued, pair: local, seats: leg.Seats, world: world);
             }
             if (local) {
-                authority = BootAuthority(build: build, budget: budget, directory: Path.Combine(directory, "authority"), pair: pair!, allowanceSeconds: allowance, jitter: jitter);
+                authority = BootAuthority(build: build, budget: budget, directory: Path.Combine(directory, "authority"), pair: pair!, allowanceSeconds: (int)Math.Ceiling(budget.Remaining.TotalSeconds), jitter: jitter);
             }
 
             var connect = (local ? pair!.Endpoint : leg.Remote);
@@ -489,7 +488,7 @@ public static partial class BenchmarkCommand {
                     .. jitter.Arguments(side: "client"),
                     .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--present-mode", "immediate" } : [])],
                 Backend = leg.Backend,
-                ExitAfterSeconds = WorldLaunch.Backstop(TimeSpan.FromSeconds(allowance)),
+                ExitAfterSeconds = WorldLaunch.Backstop(budget.Remaining),
                 Shape = shape,
                 StateDirectory = Path.Combine(directory, "state"),
                 Timing = true,
@@ -521,14 +520,10 @@ public static partial class BenchmarkCommand {
             if (connect is not null) {
                 WaitForRemote(authority: authority, budget: budget, clientLog: Path.Combine(directory, "stderr.log"), live: live, print: print, seats: leg.Seats);
             }
-            if (shape == WorldShape.Windowed) {
-                WaitForSettled(budget: budget, live: live, print: print);
-            }
-
             var paused = (connect is null);
 
             foreach (var play in leg.Plays) {
-                var outcome = PlayRoute(directory: Path.Combine(directory, BenchmarkMetrics.Slug(name: play.Name)), live: live, authority: authority, options: options, parse: parse, paused: paused, play: play, prefix: prefix, seats: leg.Seats, budget: budget, print: print);
+                var outcome = PlayRoute(directory: Path.Combine(directory, BenchmarkMetrics.Slug(name: play.Name)), live: live, authority: authority, options: options, parse: parse, paused: paused, play: play, prefix: prefix, seats: leg.Seats, budget: budget, print: print, requireSettled: (shape == WorldShape.Windowed));
 
                 outcomes.Add(item: outcome);
                 paused &= (outcome.Run is null);
@@ -661,26 +656,29 @@ public static partial class BenchmarkCommand {
         throw new InvalidOperationException($"the renderer was not ready within {ReadyTimeout.TotalMinutes:0} minutes: {last}");
     }
 
-    // How long a windowed World may take to settle (bakes landed, lighting converged, the GPU clock at speed) before its
-    // route is armed, and the round each wait call takes.
+    // How long a windowed World may take to settle before a reading starts.
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromMinutes(minutes: 10);
-    private const int SettleRoundSeconds = 30;
 
-    // Waits, with authority still held, until the World's settled stamp reads settled, so a run measures the world a
-    // player stands in rather than the boot's bake and streaming; a World still moving at the bound plays anyway, and its
-    // run's settledAtStart names what stood.
-    private static void WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print) {
+    // Waits for the same World stamp used at the window's ends. Returns a refusal naming what stood if the wait expires.
+    private static string? WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print) {
         var clock = Stopwatch.StartNew();
         var told = TimeSpan.Zero;
-        var stamp = Puck.Abstractions.Counting.MeasurementState.Unknown;
+        var stamp = MeasurementState.Unknown;
+        string? readError = null;
 
-        while ((clock.Elapsed < SettleTimeout) && !budget.Expired) {
-            _ = live.Run($"world.wait bakes {SettleRoundSeconds}", (SettleRoundSeconds + 10));
-            _ = live.Run($"world.wait residency {SettleRoundSeconds}", (SettleRoundSeconds + 10));
-            stamp = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30));
-            if (string.Equals(a: stamp, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal)) {
-                print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: settled after {clock.Elapsed.TotalSeconds:0} s; arming the route\n"));
-                return;
+        while (!budget.Expired) {
+            var remaining = (SettleTimeout - clock.Elapsed);
+            if (remaining <= TimeSpan.Zero) { break; }
+            var answer = live.Run("world.benchmark settled", Math.Min(30, (int)Math.Ceiling(remaining.TotalSeconds)));
+            if (answer.Ok) {
+                stamp = ParseSettledStamp(answer: answer);
+                readError = null;
+                if ((stamp == MeasurementState.Settled) && (clock.Elapsed < SettleTimeout) && !budget.Expired) {
+                    print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: World reported settled after {clock.Elapsed.TotalSeconds:0} s\n"));
+                    return null;
+                }
+            } else {
+                readError = answer.Output;
             }
             if ((clock.Elapsed - told) >= ProgressInterval) {
                 told = clock.Elapsed;
@@ -688,7 +686,8 @@ public static partial class BenchmarkCommand {
             }
             _ = budget.Token.WaitHandle.WaitOne(PollInterval);
         }
-        print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: not settled after {clock.Elapsed.TotalSeconds:0} s ({stamp}); the run starts partial\n"));
+        var failure = (readError ?? budget.Reason);
+        return string.Create(CultureInfo.InvariantCulture, $"the World did not settle after {clock.Elapsed.TotalSeconds:0} s ({stamp}){(failure is null ? string.Empty : $"; {failure}")}");
     }
 
     // The window size arguments: the named size, or the device profile's frame bar.
@@ -708,10 +707,13 @@ public static partial class BenchmarkCommand {
     // Plays one route in a booted World: arms it (waiting for any navigation it plans over), resumes a paused World, and
     // waits for the World's own report. With a remote authority this verb started, the authority's own tick accounting
     // over the span the route plays is read from its console and written into the run's report beside the client's.
-    private static Outcome PlayRoute(string directory, SweepWorld live, SweepWorld? authority, RunOptions options, ParseResult parse, bool paused, Play play, string prefix, int seats, SuiteBudget budget, Action<string> print) {
+    private static Outcome PlayRoute(string directory, SweepWorld live, SweepWorld? authority, RunOptions options, ParseResult parse, bool paused, Play play, string prefix, int seats, SuiteBudget budget, Action<string> print, bool requireSettled) {
+        if (requireSettled && (WaitForSettled(budget: budget, live: live, print: print) is { } refusal)) {
+            throw new TimeoutException($"the route '{play.Route}' was not armed: {refusal}");
+        }
         var timeout = parse.GetValue(options.Timeout);
         var runDirectory = Path.Combine(directory, "world");
-        var line = string.Create(CultureInfo.InvariantCulture, $"world.benchmark run {CommandEcho.Quote(File.Exists(path: play.Route) ? PuckPaths.Normalize(play.Route) : play.Route)} {(prefix.Length == 0 ? "-" : CommandEcho.Quote(prefix))}{((parse.GetValue(options.At) is { } at) ? $" at {at}" : string.Empty)}{((parse.GetValue(options.Budget) is { } budgetMs) ? $" budget {budgetMs}" : string.Empty)} timeout {timeout} loops {parse.GetValue(options.Loops)}{((seats > 1) ? $" seats {seats}" : string.Empty)} output {CommandEcho.Quote(PuckPaths.Normalize(runDirectory))}");
+        var line = string.Create(CultureInfo.InvariantCulture, $"world.benchmark run {CommandEcho.Quote(File.Exists(path: play.Route) ? PuckPaths.Normalize(play.Route) : play.Route)} {(prefix.Length == 0 ? "-" : CommandEcho.Quote(prefix))}{((parse.GetValue(options.At) is { } at) ? $" at {at}" : string.Empty)}{((parse.GetValue(options.Budget) is { } budgetMs) ? $" budget {budgetMs}" : string.Empty)} timeout {timeout} loops {parse.GetValue(options.Loops)}{((seats > 1) ? $" seats {seats}" : string.Empty)}{(requireSettled ? " settled required" : string.Empty)} output {CommandEcho.Quote(PuckPaths.Normalize(runDirectory))}");
         var armed = live.Run(line, 60);
 
         if (!armed.Ok) {
@@ -786,6 +788,9 @@ public static partial class BenchmarkCommand {
         var path = Path.Combine(runDirectory, "run.json");
 
         if (!File.Exists(path)) {
+            if (summary.StartsWith("[world.benchmark: the route '", StringComparison.Ordinal) && summary.Contains("' never started: ", StringComparison.Ordinal)) {
+                throw new InvalidOperationException(summary);
+            }
             throw new InvalidDataException($"the run wrote no report at {PuckPaths.Normalize(path)}: {summary}");
         }
 

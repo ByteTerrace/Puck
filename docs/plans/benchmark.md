@@ -20,7 +20,11 @@ puck benchmark --route gallery-quick
 puck benchmark --route gallery
 ```
 
-The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes the walks. Their final stops hold a stationary view while the World keeps running at its normal pace. Check `settledAtEnd` in the closing chapter and `settled` in the run; a partial stamp names pending work. Remote and four-seat legs are named explicitly (`--route <route> --remote local --seats 4`). On the RTX 2060 consumer install, point the checkout CLI at the installed player artifact and cache (`puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/gallery/gallery.puck --cache-dir <install>/cache`, or `puck benchmark fold <run.json>`).
+The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes the walks. The CLI polls `world.benchmark settled` before arming a windowed route. The World requires that same `WorldMeasurementState` answer at the first chapter's opening before it admits the route's first input. If settling times out or the opening check fails, the leg is unrun and reports what was still moving.
+
+The final stops hold a stationary view while the World keeps running at its normal pace. The run's `settled` and the closing chapter's `settledAtEnd` read the same closing mark. A detail tier that the walk requested and that still owes a bake at that mark makes the run partial. Its pending work remains visible in the report.
+
+The shared World artifact store keys checkout builds on their source stamp as well as their build inputs. The resolver checks the executable's stamp against the checkout before launch. Remote and four-seat legs are named explicitly (`--route <route> --remote local --seats 4`). On the RTX 2060 consumer install, point the checkout CLI at the installed player artifact and cache (`puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/worlds/gallery/gallery.puck --cache-dir <install>/cache`, or `puck benchmark fold <run.json>`).
 
 Each windowed World opens at its device profile's `frameBar` (2560×1440 on RTX 4070, 1920×1080 on RTX 2060), reports per-chapter frame percentiles/hitches, frame-thread parts (`host.frames`), GPU passes (`world.gpu-timing`), counted work, memory/residency census (flagging duplicate world residencies), and run conditions (`DISTURBED` if contested). `compare` refuses disturbed runs, unlike conditions, different routes or lockstep runs.
 
