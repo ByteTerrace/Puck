@@ -1954,10 +1954,9 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         if (m_disposed) {
             return default;
         }
-        if (m_publishedLabel.IsClassified && !m_publishedLabel.Allows(latch: in m_frameLatch)) {
-            Unpublish();
-            m_publicationLost = true;
-        }
+        // A node no runtime drives decides its own withdrawal here; under a runtime, its generation pass at the same latch
+        // already did (RenderGraphRuntime.ApplyGenerations), and this finds nothing ended.
+        _ = WithdrawIfRetainedEnded(latch: in m_frameLatch);
         // Publishes the newest finished submission's counts, paused or not, so a held frame still completes them.
         PollReadbacks();
         // A node with nothing published (never rendered, or reset) owes an initialization frame. That frame is its own
@@ -2179,6 +2178,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         PublishBuffers(slot: slotIndex);
         _ = PublishSelectedOutput(selected: job.Selected, slot: slotIndex);
         m_publishedLabel = job.BindingLabel;
+        Retain(label: in job.BindingLabel);
         m_publishedStateTick = Frame.StateTick;
         m_publishedAtRequestedExtent = !RendersAnotherExtent;
         m_outputRefreshRequested = false;
