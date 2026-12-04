@@ -2686,7 +2686,7 @@
           "default": null
         },
         "destination": {
-          "description": "The destination world, by the name a session screen\u0027s destination takes. Required.",
+          "description": "The destination world, by the name a session screen\u0027s destination takes. Required. The view is a standing read: it shows the destination while something runs it and starts it only when its destinations row starts for reads (Starts), drawing its fallback meanwhile.",
           "type": [
             "string",
             "null"

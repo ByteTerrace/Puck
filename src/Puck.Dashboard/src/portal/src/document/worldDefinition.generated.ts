@@ -6392,7 +6392,7 @@ export type WorldAdjacency = {
    */
   name: SafeName;
   /**
-   * A global persisted destination naming the neighbouring authority.
+   * A global persisted destination naming the neighbouring authority. The seam is a standing read: it sees across to the neighbour while something runs it and starts it only when the destination starts for reads (Starts); a body that crosses starts it as any traveller's arrival does.
    */
   destination: string;
   /**
@@ -8209,6 +8209,10 @@ export type WorldDestination = {
    * Which group a Group row resolves through (see WorldGroupSelector). Required exactly when Scope is Group — a selector on any other scope, or a group scope with none, refuses by name (see WorldDefinitionValidator).
    */
   selector?: WorldGroupSelector | null;
+  /**
+   * Whether this world's standing reads of the destination start its world when none runs. A standing read is a link a world holds for as long as it runs, opened and closed by nothing: a followed row (WorldStateFollow), a sky view (View) and an adjacency's neighbour (WorldAdjacency). Absent, the neutral default, a standing read reads the destination only while something else runs it (a traveller's arrival, a door's or a screen's window, the host) and starts nothing, so starting a world never starts every world its links reach. A traveller's crossing and a window a world places start the destination whatever this says.
+   */
+  starts?: boolean;
 };
 
 export type WorldDestinationDurability = "ephemeral" | "persisted";
@@ -15185,7 +15189,7 @@ export type WorldRenderSkyLayerView = {
    */
   name?: string | null;
   /**
-   * The destination world, by the name a session screen's destination takes. Required.
+   * The destination world, by the name a session screen's destination takes. Required. The view is a standing read: it shows the destination while something runs it and starts it only when its destinations row starts for reads (Starts), drawing its fallback meanwhile.
    */
   destination?: string | null;
   /**

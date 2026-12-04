@@ -579,6 +579,7 @@ WorldDestination
   durability                # ephemeral | persisted
   scope                     # user | group | global
   groupSelector             # required iff scope=group; $type union below
+  starts                    # whether standing reads start it; default false
   generation policy         # target-resolved; never a source-host counter
 
 WorldGroupSelector
@@ -592,6 +593,11 @@ at the same reference. Future group-selection forms widen `WorldGroupSelector` w
 arm rather than adding parallel optional fields. Destinations are boot-authored document data;
 making them live-editable is a complete mutation-axis addition, never an accidental consequence of
 the row existing.
+
+A world's standing reads of a destination (a followed row, a sky view, a seam's neighbour) read it
+only while something else runs it, and start it only when the row says `starts`; a traveller's
+arrival and a window a world places start it regardless
+([decision](../decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)).
 
 `ResolvedWorldSession` is target-issued runtime state, never authored:
 

@@ -589,8 +589,12 @@ back to the lawn. A traveller carries that way back from world to world, and
 `body.place` names it (`came=<authority>:<placement>/<face>`, first to last).
 One that came by no door (a seat booted on the moon, a body that climbed through
 the sky seam) takes the frame's fallback, the debug world. The moon's day,
-beacon and sky follow its home, so starting the moon starts the debug world
-beside it.
+beacon, sky and seam read its home only while something runs it, and a read
+starts no world: booting the lab starts the moon, through its door and sky, but
+not the debug world. On the moon the day runs from its authored start, the
+beacon stays dark and the sky below is clear, until a traveller sinks through
+the moon's seam or takes the frame's fallback, which starts the debug world as
+any arrival does.
 
 Places: `hero` on the floor, `moon-door` 3.2 m before the door;
 `debug.go <place>` poses a body there.

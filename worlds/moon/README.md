@@ -50,8 +50,12 @@ The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from
 the pad to see the planet rise.
 
-`--world worlds/moon` boots the moon as the boot world. Its sky, its frame home
-and its followed rows observe the planet, so the debug world starts beside it.
+`--world worlds/moon` boots the moon as the boot world, alone. Its followed
+rows, its sky and its seam read the planet only while something runs it, and a
+read starts no world ([the decision](../../docs/decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)):
+the day runs from its authored start, the beacon stays dark and the sky below
+is clear until a traveller takes the frame's way home or sinks through the
+seam, which starts the planet as any arrival does.
 
 ## What it does not do yet
 
@@ -63,10 +67,10 @@ and its followed rows observe the planet, so the debug world starts beside it.
   standard's `agreement.puck`) are not rebuilt here.
 - The second, darker moon, the sun's own world and its companion star are not
   built.
-- The moon's home is one named world: its `day`, beacon, sky and seam follow
-  the debug world whichever world a traveller came from. Only the way back is
-  each traveller's own. A world with several homes would need a leader chosen
-  per row, or a view per traveller, which nothing builds yet.
+- The moon's home is one named world, by design: its `day`, beacon, sky and
+  seam read the debug world whichever world a traveller came from, and only the
+  way back is each traveller's own. Reached from the world-link lab, the moon
+  keeps its own day, since the lab is no planet of its system.
 - The way back reaches a world running in the same host. A traveller whose
   origin runs on another machine takes the frame's fallback.
 - The frame's glass is the mirror rather than a window onto each viewer's own

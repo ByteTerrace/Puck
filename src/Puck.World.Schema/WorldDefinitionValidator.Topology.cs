@@ -152,6 +152,9 @@ public static partial class WorldDefinitionValidator {
             } else if (row.Selector is not null) {
                 errors.Add(item: $"{path}.selector is admitted only when scope is '{WorldDestinationTokens.ScopeGroup}' (this row declares scope '{WorldDestinationTokens.ScopeToken(scope: row.Scope)}').");
             }
+            if (row.Starts && (row.Scope != WorldDestinationScope.Global)) {
+                errors.Add(item: $"{path}.starts is admitted only when scope is '{WorldDestinationTokens.ScopeGlobal}': a standing read (a followed row, a sky view, a seam) reads one global destination, which no traveller's scope decides.");
+            }
         }
 
         return names;

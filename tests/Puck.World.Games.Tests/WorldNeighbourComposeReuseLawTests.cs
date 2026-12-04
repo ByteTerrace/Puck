@@ -21,7 +21,7 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         var source = Fixtures.BuildDocument() with {
             References = [new WorldReference(SafeName.Parse(candidate: "target"), WorldDocumentName.OfDocumentFile(path: target))],
             Destinations = [new WorldDestination(SafeName.Parse(candidate: "neighbour"), "target",
-                WorldDestinationDurability.Persisted, WorldDestinationScope.Global)],
+                WorldDestinationDurability.Persisted, WorldDestinationScope.Global, Starts: true)],
         };
         using var boot = HostRow.Build(definition: source, name: WorldInstanceHost.BootInstanceName);
         using var host = new WorldInstanceHost(
@@ -76,6 +76,60 @@ public sealed class WorldNeighbourComposeReuseLawTests {
         Assert.False(condition: pending);
         Assert.Contains(actualString: reason, expectedSubstring: "not a valid");
         Assert.Equal(actual: work.Read(kind: WorldBootWork.Loads), expected: loads);
+    }
+    // A standing read (a followed row's leader, a seam's neighbour) starts nothing unless its destination starts for
+    // reads: it reads a world only while something else runs it, and waits again once that world stops.
+    [Fact]
+    public void AStandingReadStartsNothingAndReadsWhatAnotherStarted() {
+        using var files = new TemporaryDirectory();
+
+        files.WriteBytes(bytes: Fixtures.DefaultWorldBytes(), name: "basis.world.json");
+        var target = files.WriteText(name: "target.world.json", text: """{"basis":"basis"}""");
+        var source = Fixtures.BuildDocument() with {
+            References = [new WorldReference(SafeName.Parse(candidate: "target"), WorldDocumentName.OfDocumentFile(path: target))],
+            Destinations = [
+                new WorldDestination(SafeName.Parse(candidate: "reader"), "target", WorldDestinationDurability.Persisted, WorldDestinationScope.Global),
+                new WorldDestination(SafeName.Parse(candidate: "starter"), "target", WorldDestinationDurability.Persisted, WorldDestinationScope.Global, Starts: true),
+            ],
+        };
+        using var boot = HostRow.Build(definition: source, name: WorldInstanceHost.BootInstanceName);
+        using var host = new WorldInstanceHost(
+            applicationStopping: CancellationToken.None,
+            machineHostFactory: Fixtures.MachineHostFactory,
+            machineId: Guid.NewGuid(),
+            resolver: new WorldSessionResolver(),
+            seats: WorldEmbodiedSeats.None,
+            stateRoot: new WorldStateRoot(path: files.RootPath),
+            waitsForAdmissions: true
+        );
+
+        host.AdmitBoot(row: boot.Instance);
+        WorldDefinitionFileSource.ForgetComposedDocuments();
+
+        var work = new WorldBootWork();
+        using var attribution = WorldBootWork.Attribute(work: work);
+
+        // Nothing runs the target: the read waits, reads no document and starts no instance, asked once or again.
+        for (var ask = 0; (ask < 2); ask++) {
+            Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "reader", out _, out _, out _, out _, out var pending, out var reason));
+            Assert.False(condition: pending);
+            Assert.Contains(actualString: reason, expectedSubstring: "not running");
+        }
+        Assert.Equal(0L, work.Read(kind: WorldBootWork.Loads));
+        Assert.Equal(expected: WorldInstanceHost.BootInstanceName, actual: Assert.Single(collection: host.Names));
+
+        // A destination that starts for reads starts it, and the read then finds that instance by its document.
+        Assert.True(condition: host.TryResolveObservedProjection(boot.Instance, "starter", out var started,
+            out _, out _, out _, out _, out var startReason), userMessage: startReason);
+        Assert.True(condition: host.TryResolveObservedProjection(boot.Instance, "reader", out var read,
+            out _, out _, out _, out _, out var readReason), userMessage: readReason);
+        Assert.Equal(expected: started, actual: read);
+
+        // Once it stops, the read waits again and starts nothing.
+        Assert.True(condition: host.TryRetire(name: started, reason: out var retireReason), userMessage: retireReason);
+        Assert.False(condition: host.TryResolveObservedProjection(boot.Instance, "reader", out _, out _, out _, out _, out _, out var waitReason));
+        Assert.Contains(actualString: waitReason, expectedSubstring: "not running");
+        Assert.Equal(expected: WorldInstanceHost.BootInstanceName, actual: Assert.Single(collection: host.Names));
     }
     [Fact]
     public void AnEditedBasis_IsNeverServedFromAHeldImage() {

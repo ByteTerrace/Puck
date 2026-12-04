@@ -11,6 +11,11 @@ namespace Puck.World;
 /// has one writer, the authority that owns it. Rules can read the adopted value on either authority.
 /// </summary>
 /// <remarks>
+/// <para>The leader is the destination this row names, the follower's author's choice: never a world that merely links
+/// the follower, which would let any linking world move a value every reader of the follower shares. A follow reads its
+/// leader while something runs it and starts none unless the destination's row starts for reads
+/// (<see cref="WorldDestination.Starts"/>); while no leader runs, the row holds the line it last adopted, or its
+/// authored one.</para>
 /// <para>The row reads exactly what its leader's row reads at every tick, between adoptions as at them: an adoption
 /// carries the leader's whole line, its advance and envelope into this row's declaration and its base and epoch onto
 /// this authority's engine ticks, so a leader that advances (a day) is adopted once and read alike until it is
