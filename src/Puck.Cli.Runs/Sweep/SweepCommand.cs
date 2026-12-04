@@ -9,15 +9,17 @@ using Puck.World;
 namespace Puck.Cli.Sweep;
 
 /// <summary>
-/// <c>puck sweep</c> — the debug world's sweep: one run that boots the world headless, drives its development tools
-/// for a bounded span, reads every signal the plan names, optionally runs scenario files, and, on a windowed World,
-/// reads the rendered signals and takes the capture tour; it writes one report that a later sweep compares with.
+/// <c>puck sweep</c> — a world's sweep, the gallery's by default: one run that boots the world headless, drives the
+/// development tools its plan names for a bounded span, reads every signal the plan names, optionally runs scenario
+/// files, and, on a windowed World, reads the rendered signals and takes the capture tour; it writes one report that a
+/// later sweep compares with.
 /// </summary>
 public static partial class SweepCommand {
     /// <summary>The plan the verb runs when <c>--plan</c> names none, repository-relative.</summary>
-    public const string DefaultPlan = "worlds/debug/sweep.json";
-    /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative.</summary>
-    public const string DefaultWorld = "worlds/debug";
+    public const string DefaultPlan = "worlds/gallery/sweep.json";
+    /// <summary>The world the verb boots when <c>--world</c> names none, repository-relative: the gallery, the
+    /// composition every change is proven on.</summary>
+    public const string DefaultWorld = "worlds/gallery/gallery.puck";
 
     private const string Verb = "sweep";
 
@@ -40,18 +42,19 @@ public static partial class SweepCommand {
         var cacheOption = new Option<string>(name: "--cache-dir") { Description = "The World's device-cache root, shared by fresh Worlds; its per-user default when omitted. Use a writable lane directory in a sandbox." };
         var timeoutOption = CliOptions.Count(defaultValue: 2400, description: "The most seconds the whole run may take, a build excepted: every World call, boot, lease wait and scenario process is bounded by what remains (default 2400).", minimum: 1, name: "--timeout-seconds");
         var command = new Command(
-            description: "Sweep the debug world: run its tools, read every signal, take the capture tour, and write a report a later sweep compares with.",
+            description: "Sweep a world, the gallery by default: run its tools, read every signal, take the capture tour, and write a report a later sweep compares with.",
             name: Verb
         ) { planOption, outputOption, baselineOption, tourOption, attachOption, noHeadlessOption, stopOption, scenariosOption, noScenariosOption, worldOption, artifactOption, backendOption, captureToolOption, cacheOption, timeoutOption };
 
         command.Detail(detail: $"""
-            Runs the plan ({DefaultPlan}) against the debug world through its Operator attachment, so every line is an
-            existing console verb or an authored commands row and every answer is the line's own.
+            Runs the plan ({DefaultPlan} unless --plan names another) against the world through its Operator
+            attachment, so every line is an existing console verb or an authored commands row and every answer is the
+            line's own.
 
-            The headless leg boots {DefaultWorld} headless and unpaced (no GPU, no physical device, its own state
-            directory), runs each tool for its bounded span (the fuzzer, the traversal bot's studio and gallery passes,
-            the chess table's scoped replay), then reads every signal the plan names for that leg: the watchdog, the
-            tools' records, the collider and contact reports, budgets, counters, frames and memory.
+            The headless leg boots {DefaultWorld} (or --world) headless and unpaced (no GPU, no physical device, its
+            own state directory), runs each tool the plan names for its bounded span (a fuzzer, a traversal bot's
+            passes, a table's scoped replay), then reads every signal the plan names for that leg: the tools' records,
+            the collider and contact reports, budgets, counters, frames and memory.
 
             --tour adds the windowed leg: a windowed World booted under the GPU lease, or the running World --attach
             names (one puck_world_start started, say). It waits for the renderer and the bakes, reads the rendered

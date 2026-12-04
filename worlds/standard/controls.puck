@@ -470,6 +470,8 @@ commands [
 seatDefaults {
   deviceSeating: SharedFirstSeat
   pickerThreshold: 0.6
-  leftStick { deadzone: 0.12 }
+  leftStick {
+    deadzone: 0.12
+  }
   controllerColors ["#000040", "#400000", "#004000", "#200020"]
 }

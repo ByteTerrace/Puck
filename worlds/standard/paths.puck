@@ -290,10 +290,11 @@ function quadraticPathSegments(paths, steps = 40) = flatMap(paths, path => map(
 function pathPointDistanceSquared(x, z, point) = (x - point.x) * (x - point.x) + (z - point.z) * (z - point.z)
 function pathSegmentFraction(x, z, segment) = maximum(0, minimum(
   1,
-  ((x - segment.a.x) * (segment.b.x - segment.a.x) + (z - segment.a.z) * (segment.b.z - segment.a.z)) / maximum(
-    0.000000000001,
-    pathPointDistanceSquared(segment.b.x, segment.b.z, segment.a)
-  )
+  ((x - segment.a.x) * (segment.b.x - segment.a.x) + (z - segment.a.z) * (segment.b.z - segment.a.z)) /
+    maximum(
+      0.000000000001,
+      pathPointDistanceSquared(segment.b.x, segment.b.z, segment.a)
+    )
 ))
 // A quadratic's maximum deviation from a chord over 1/steps is |a - 2b + c| / (4 steps^2).
 function quadraticPathChordError(path, steps = 40) = squareRoot(

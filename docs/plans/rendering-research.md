@@ -2974,7 +2974,7 @@ masked.**
   record in `CreationDocument.cs`, the mask in `src/Puck.SignedDistance`
   (the builder, validation and both interpreters), the kernel's arm, and
   the lake's mask in `worlds/standard/terrain.puck`,
-  `worlds/debug/valley.puck` and `worlds/gallery/shapes.puck`.
+  the prior-art `experimental/debug-world/valley.puck` and `worlds/gallery/shapes.puck`.
 - *Needs.* Nothing. Step B's kernel agreement on both backends is a
   request to the lead.
 - *Model.* Opus `specialist`. The mask's instruction gets an adversarial
@@ -3190,7 +3190,7 @@ Where lanes meet, and who merges first:
   acceleration-structure seam exists yet, so `rays` adds its build and
   compaction commands to the recorder that `direct3d` reworks. `direct3d`,
   then `rays`.
-- **The places' `.puck` values** (`worlds/debug/valley.puck`,
+- **The places' `.puck` values** (the prior-art `experimental/debug-world/valley.puck`,
   `worlds/standard/water.puck` and the other places `colour` retunes):
   `terrain` and `water`, then `colour`.
 - **Where a mesh sits on the GPU** (`SdfWorldTables.MeshRegion.cs`, which

@@ -255,6 +255,8 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
       }
     }
 
+    // A body wearing one of the avatar's forms keeps the others resident, so a suit change composes and bakes nothing;
+    // every other body (a companion, a chess piece) holds only what it wears.
     looks {
       assignment {
         select [
@@ -262,6 +264,7 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
             name: "form"
             bodyState: "suit"
             cases: map(unworn, f => { value: f.value, row: $"{f.look}" })
+            resident: distinct(map(avatar.forms, f => $"{f.look}"))
           }
         ]
       }

@@ -752,7 +752,7 @@ re-records what it invalidates in the same change.
    sample record, the held image, derived masks and the record digest. Split state from events.
    Number the repeated strings. The own-body stream (`WorldOwnBodyStream`, `WorldOwnBodyReceiver`)
    is the held image's first form, and the body samples reuse it rather than building a second.
-   *Check:* on `worlds/debug/garden-crowd.puck`, `world.tick.interest-bytes` over
+   *Check:* on the prior-art `experimental/debug-world/garden-crowd.puck`, `world.tick.interest-bytes` over
    `world.tick.interest-bodies` falls by at least five times, the low end of every estimate; the
    recipient's reconstructed samples digest equal to the authority's across a run with a delayed
    and a stalled reader; a recipient delayed past today's eight-sample ring still receives

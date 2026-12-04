@@ -141,10 +141,12 @@ let b = ((p.start + p.length) / curve.total) in
   to: roundedPieceAt(p, (p.start + p.length))
   start: curve.start
   end: curve.end
-  reach: (curve.reach.base + (curve.reach.bySize * maximum(
-    sizeFieldAt(curve.from, curve.to, a, curve.ease),
-    sizeFieldAt(curve.from, curve.to, b, curve.ease)
-  )))
+  reach: (curve.reach.base +
+    (curve.reach.bySize *
+      maximum(
+        sizeFieldAt(curve.from, curve.to, a, curve.ease),
+        sizeFieldAt(curve.from, curve.to, b, curve.ease)
+      )))
   ease: curve.ease
   part [a, b]
   arc: ((p.kind == "arc") ? { centre: p.centre, radius: p.radius, sweep: p.sweep, e1: p.e1, e2: p.e2 } : null)
@@ -253,20 +255,19 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
       // A segment's progress: the foot's progress along the path, held to its two ends. The dot product is divided by the
       // span's squared length here rather than multiplied by a folded reciprocal, so a foot at either end reads exactly 0
       // or 1.
-      for e in (((not zone.curved) and (zone.first == z)) ? [z] : []) {
-        local $"along{e}" = (
-          zone.moving ?
-            clamp(
-              (
-                (zone.ax ? ((px - zone.from[0]) * zone.span[0]) : 0) +
-                (zone.ay ? ((py - zone.from[1]) * zone.span[1]) : 0) +
-                (zone.az ? ((pz - zone.from[2]) * zone.span[2]) : 0)
-              ) / zone.spanSquared,
-              0,
-              1
-            ) :
-          0.0
+      for e in (((not zone.curved) and zone.moving and (zone.first == z)) ? [z] : []) {
+        local $"along{e}" = clamp(
+          (
+            (zone.ax ? ((px - zone.from[0]) * zone.span[0]) : 0) +
+            (zone.ay ? ((py - zone.from[1]) * zone.span[1]) : 0) +
+            (zone.az ? ((pz - zone.from[2]) * zone.span[2]) : 0)
+          ) / zone.spanSquared,
+          0,
+          1
         )
+      }
+      for e in (((not zone.curved) and (not zone.moving) and (zone.first == z)) ? [z] : []) {
+        local $"along{e}" = 0.0
       }
       // A zone eased or covering part of a longer path reads its exponent from its progress carried into its part and
       // eased (sizeFieldShareName); a plain zone declares nothing more.
@@ -276,13 +277,13 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
           zone.ease
         )
       }
-      for e in ((zone.first == z) ? [z] : []) {
+      for e in (((zone.first == z) and zone.constantSize) ? [z] : []) {
+        local $"zoneSize{e}" = $"sizeField-{name}"[zone.start]
+      }
+      for e in (((zone.first == z) and (not zone.constantSize)) ? [z] : []) {
         local $"zoneSize{e}" = (
-          zone.constantSize ? $"sizeField-{name}"[zone.start] :
-          (
-            $"sizeField-{name}"[zone.start] *
-            power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}")
-          )
+          $"sizeField-{name}"[zone.start] *
+          power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}")
         )
       }
       // An arc holds a foot between its ends, within reach of its circle in its plane and of its plane.

@@ -598,7 +598,7 @@ gives the player a second place to look.
    and switch straight from discovery to danger during a spoken phrase.
    Check there is no intervening mask, fresh bake or stray mouth light on
    cancellation. Reuse the existing text speech schedule for the envelope.
-   [Debug companion](../../../../worlds/debug/companion.puck) ·
+   [Companion lab](../../../../worlds/debug/labs/companion.puck) ·
    [Standard companion](../../../../worlds/standard/companion.puck) ·
    [Driver](../../../../worlds/standard/addons/companion.wat) ·
    [Render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
@@ -1523,7 +1523,7 @@ Gallery and valley. Judge motion and light once the scene has settled.
    prototype reads one glow lane. Its `companion-glow` rule samples body 42,
    while the companion’s grants name `companionBody`, which resolves to 52
    in the debug world. Replace that fixed sample with the cue’s own body.
-   [Current prototype](../../../../worlds/debug/companion.puck) ·
+   [Current prototype](../../../../worlds/debug/labs/companion.puck) ·
    [Senses and glow](../../../../worlds/standard/companion.puck) ·
    [Body render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
    [Authored shading](../../../../.claude/skills/rendering/references/authored-shading.md)

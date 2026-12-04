@@ -112,8 +112,8 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         public bool FormLingers;
         public bool Rested;
         public bool FormDrawnSeen;
-        // FormChosen says the body's look selectors can switch it to this form, so the pool keeps it resident beside the
-        // one it wears (WorldCreationInstances.Forms); LatchedDynamics the dynamics rows its motion was last resolved
+        // FormChosen says a resident set names this form beside the look the body wears, so the pool keeps it resident
+        // beside the one it wears (WorldCreationInstances.Forms); LatchedDynamics the dynamics rows its motion was last resolved
         // against, so a reconcile that hands it the same look and rows latches nothing again.
         public bool FormChosen;
         public IReadOnlyList<DynamicsRow>? LatchedDynamics;
@@ -955,8 +955,9 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     /// followers against its look's <see cref="WorldLookMotion.Dynamics"/>/<see cref="WorldLookMotion.PartDynamics"/>.</param>
     /// <param name="bodyStamps">The resolved body-rooted stamps (inhabitants + crowd creation-looks) this frame.</param>
     /// <param name="looks">The world's declared looks, whose rigid assets are compiled independently of body membership.</param>
-    /// <param name="lookAssignment">The world's look assignment, whose selectors name the looks a body can switch between:
-    /// the forms the pool keeps resident beside the one a body wears, or <see langword="null"/> for none.</param>
+    /// <param name="lookAssignment">The world's look assignment, whose selectors' resident sets name the forms the pool
+    /// keeps beside the one a body wears (<see cref="WorldRowAssignment.ResidentBeside"/>), or <see langword="null"/> for
+    /// none.</param>
     public void Reconcile(IReadOnlyDictionary<string, CompiledPlacementFrame> placementFrames, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<DynamicsRow> dynamics, IReadOnlyList<BodyStamp> bodyStamps, IReadOnlyList<WorldLook>? looks = null, WorldRowAssignment? lookAssignment = null) {
         Rigid.Reconcile(bodies: bodyStamps, creations: creations, looks: looks, placements: placements);
         bodyStamps = bodyStamps.Where(predicate: stamp => !WorldRigidAssets.IsRigid(creation: stamp.Creation, look: stamp.Look)).ToArray();
@@ -1137,8 +1138,8 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             m_rowSlots.Add(placement.Id, slot);
         }
 
-        // Pass 3 — every body's forms: the one its look wears, every other its look's selectors can choose, and the ones it
-        // may still be drawn in (ReconcileBodies).
+        // Pass 3 — every body's forms: the one its look wears, the ones resident beside that look, and the ones it may
+        // still be drawn in (ReconcileBodies).
         ReconcileBodies(bodyStamps: bodyStamps, creations: creations, dynamics: dynamics, lookAssignment: lookAssignment, looks: looks);
 
         RefillRootSlotOffsets();

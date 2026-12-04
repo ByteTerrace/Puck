@@ -11,8 +11,8 @@ import "../../standard/marks"
 import "../../standard/quests"
 import "companion-plan"
 
-lockOn(targets: [0, 1], seats: 2, capacity: companionLabCapacity)
-playerMarks(place: "companion-lab", seats: 2, capacity: companionLabCapacity, slots: 4)
+lockOn(targets: [0, 1])
+playerMarks(place: "companion-lab", members: [0, 1], slots: 4)
 questWaypoints(questId: "labFlight", points: companionLabFlight, arrive: companionLabArrive)
 
 state {

@@ -13,6 +13,23 @@ public sealed class AtomicFiringLawTests {
         return (host, evaluator, compiled, latch);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALongEffectListStillFiresInOrder(bool savepoint) {
+        const int Count = 513;
+        var effects = Enumerable.Range(start: 1, count: Count)
+            .Select(selector: static value => (ActionEffect)new ActionEffect.SetState(State: "score", Value: value))
+            .ToArray();
+        var (host, evaluator, rules, latch) = Arrange(rules: new Rule(
+            Name: RulesFixture.Name(value: "long-list"),
+            Effects: savepoint ? [new ActionEffect.Transaction(Effects: effects)] : effects
+        ));
+
+        Assert.True(condition: evaluator.Evaluate(latch: latch, rules: rules, stepTicks: 1UL));
+        Assert.Equal(expected: (long)Count, actual: EvaluatorFixture.Cell(host: host, row: "score"));
+    }
+
     [Fact]
     public void ARefusedSecondEffectLeavesTheFirstCellUnchangedAndRecordsOneRefusal() {
         var (host, evaluator, rules, latch) = Arrange(rules: new Rule(

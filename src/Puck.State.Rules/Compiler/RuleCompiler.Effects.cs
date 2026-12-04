@@ -251,13 +251,13 @@ public static partial class RuleCompiler {
                 subject: subject
             );
         }
-        if (effects.Count > RuleCapacity.MaxEffectsPerRule) {
+        if (effects.Count > Array.MaxLength) {
             throw new RuleException(
-                detail: $"{Article(subject: subject)} {subject} carries {effects.Count} effects, exceeding the {RuleCapacity.MaxEffectsPerRule}-effect ceiling",
+                detail: $"'{member}' carries {effects.Count} effects, past the compiled array limit of {Array.MaxLength}",
                 refusal: RuleRefusal.EffectKindInadmissible,
                 ruleName: ruleName,
                 subject: subject
-            );
+            ).Within(segment: member);
         }
 
         var compiled = new IRuleEffect[effects.Count];
@@ -620,24 +620,6 @@ public static partial class RuleCompiler {
         );
     }
     private static IRuleEffect ResolveTransaction(ActionEffect.Transaction effect, string ruleName, RuleCompileContext context) {
-        if (
-            (effect.Effects is not { Count: > 0 }) ||
-            (effect.Effects.Count > RuleCapacity.MaxTransactionEffects)
-        ) {
-            throw new RuleException(
-                detail: $"a transaction must carry 1..{RuleCapacity.MaxTransactionEffects} effects",
-                refusal: RuleRefusal.EffectKindInadmissible,
-                ruleName: ruleName
-            );
-        }
-        if ((effect.OnFailure?.Count ?? 0) > RuleCapacity.MaxTransactionEffects) {
-            throw new RuleException(
-                detail: $"a transaction failure branch exceeds {RuleCapacity.MaxTransactionEffects} effects",
-                refusal: RuleRefusal.EffectKindInadmissible,
-                ruleName: ruleName
-            );
-        }
-
         var reentered = context.Scope.ContainsKey(key: SavepointScope);
 
         context.Scope[SavepointScope] = SavepointScope;
@@ -649,16 +631,14 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 subject: "transaction"
             );
-            var failure = ((effect.OnFailure is { Count: > 0 })
-                ? CompileEffects(
-                    allowTransaction: false,
-                    context: context,
-                    effects: effect.OnFailure,
-                    member: "onFailure",
-                    ruleName: ruleName,
-                    subject: "transaction"
-                )
-                : []
+            var failure = CompileEffects(
+                allowEmpty: true,
+                allowTransaction: false,
+                context: context,
+                effects: effect.OnFailure,
+                member: "onFailure",
+                ruleName: ruleName,
+                subject: "transaction"
             );
 
             return new TransactionEffect(

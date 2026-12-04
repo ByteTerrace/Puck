@@ -295,7 +295,7 @@ presenting "placement" { … }
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `presentationFrame` | — | The placement whose presentation includes these rows. |
-| `body` | body | statements | — | — | — | The document statements and template calls that emit the rows. |
+| `body` | body | statements | — | Tags each emitted row with the named frame. | — | The document statements and template calls that emit the rows. |
 
 Never printed back; the printer produces the statements its expansion produced in its place.
 

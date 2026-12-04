@@ -109,22 +109,34 @@ rule "goals" {
 }
 // A walker standing on its pad's mud latches its flag: the careful walkers' must stay clear.
 rule "west-careful-mud" {
-  when bodyPosition(body, 4, x) >= 4 and bodyPosition(body, 4, x) <= 36 and bodyPosition(body, 4, z) >= 15 and bodyPosition(body, 4, z) <= 25
+  when (bodyPosition(body, 4, x) >= 4 and
+    bodyPosition(body, 4, x) <= 36 and
+    bodyPosition(body, 4, z) >= 15 and
+    bodyPosition(body, 4, z) <= 25)
   mode: Edge
   westCarefulMud = 1
 }
 rule "west-plain-mud" {
-  when bodyPosition(body, 3, x) >= 4 and bodyPosition(body, 3, x) <= 36 and bodyPosition(body, 3, z) >= 15 and bodyPosition(body, 3, z) <= 25
+  when (bodyPosition(body, 3, x) >= 4 and
+    bodyPosition(body, 3, x) <= 36 and
+    bodyPosition(body, 3, z) >= 15 and
+    bodyPosition(body, 3, z) <= 25)
   mode: Edge
   westPlainMud = 1
 }
 rule "east-careful-mud" {
-  when bodyPosition(body, 2, x) >= 64 and bodyPosition(body, 2, x) <= 76 and bodyPosition(body, 2, z) >= 15 and bodyPosition(body, 2, z) <= 25
+  when (bodyPosition(body, 2, x) >= 64 and
+    bodyPosition(body, 2, x) <= 76 and
+    bodyPosition(body, 2, z) >= 15 and
+    bodyPosition(body, 2, z) <= 25)
   mode: Edge
   eastCarefulMud = 1
 }
 rule "east-plain-mud" {
-  when bodyPosition(body, 1, x) >= 64 and bodyPosition(body, 1, x) <= 76 and bodyPosition(body, 1, z) >= 15 and bodyPosition(body, 1, z) <= 25
+  when (bodyPosition(body, 1, x) >= 64 and
+    bodyPosition(body, 1, x) <= 76 and
+    bodyPosition(body, 1, z) >= 15 and
+    bodyPosition(body, 1, z) <= 25)
   mode: Edge
   eastPlainMud = 1
 }

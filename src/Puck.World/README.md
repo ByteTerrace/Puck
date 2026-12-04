@@ -575,7 +575,7 @@ orbit/look and never write `Turn`. Authors can pair `player.move` with
 `player.look` for movement-facing/free-orbit alternatives, or use
 `player.move.strafe` with `player.look.steer` for the standard action scheme.
 The debug world's Moth (`worlds/gallery/avatars/moth/suits.puck`, with the bar's pages
-in `worlds/debug/controls.puck`) binds the left stick to `player.move.strafe`,
+in the prior-art `experimental/debug-world/controls.puck`) binds the left stick to `player.move.strafe`,
 the right stick to `player.look.steer`, mouse buttons 1 and 2 to `player.orbit`
 and `player.steer`, West/J to the authored dash, the `run` channel held on Left Shift and toggled
 (`BindingEntryMode.Toggle`) on the left stick's press and N, and, on the left
@@ -2316,8 +2316,8 @@ own declared range; a parameter binding targeting the same field overwrites a
 single-instance row's one instance is written and a seat-relative row's every
 live instance is written; with a suffix, only that one instance.
 
-The debug world declares two probes (`worlds/debug/probe-beacon.puck`): `beacon`, a
-track-input row of the `average` kind that plays `worlds/debug/probes/beacon.probe-track.json`
+The old debug world declared two probes (prior art in `experimental/debug-world/probe-beacon.puck`): `beacon`, a
+track-input row of the `average` kind that plays `experimental/debug-world/probes/beacon.probe-track.json`
 (32 readings at 4 Hz, looping every 8 s), and `meter`, an `average` kernel reading the
 offscreen camera `beacon-eye`. Three `parameter` bindings write the track's channels into
 the meter's `tintR`, `tintG` and `tintB`, and the meter's output is the face of the

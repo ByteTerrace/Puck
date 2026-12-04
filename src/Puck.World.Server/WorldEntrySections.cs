@@ -31,6 +31,9 @@ namespace Puck.World.Server;
 /// <param name="IdentityDomain">The verified admission identity's domain.</param>
 /// <param name="IdentitySubject">The verified admission identity's subject.</param>
 /// <param name="AdmissionTrust">The admission's trust mode and pinned identity.</param>
+/// <param name="ParkStands">Whether the park's grace ran out and left the body standing with no deadline.</param>
+/// <param name="ParkedGrants">The rows a parked generation held at its disconnect, kept to be granted again when it
+/// resumes.</param>
 /// <param name="AdmissionTier">The connection's independent disclosure entitlement.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryAdmissionSection(
@@ -54,6 +57,8 @@ public readonly partial record struct EntryAdmissionSection(
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
     [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
     [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
+    [WireSent] bool ParkStands,
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> ParkedGrants,
     [WireSent] WorldDisclosureTier AdmissionTier = WorldDisclosureTier.Frames
 ) : IContinuationSection<EntryAdmissionSection> {
     /// <inheritdoc/>

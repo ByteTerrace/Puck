@@ -148,10 +148,9 @@ public abstract record ActionEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? Key = null
     ) : ActionEffect;
-    /// <summary>Applies a bounded list of effects atomically, as a savepoint inside the firing: each effect fires once,
-    /// and when any refuses, the savepoint rewinds so none apply and <paramref name="OnFailure"/> runs instead. The compiler refuses an empty main branch, a branch of more than
-    /// <see cref="RuleCapacity.MaxTransactionEffects"/> effects, and a transaction anywhere inside another, including
-    /// inside an <see cref="If"/> branch.</summary>
+    /// <summary>Applies effects in order within a savepoint. On refusal the savepoint rewinds and
+    /// <paramref name="OnFailure"/> runs. The compiler requires a non-empty main branch and forbids nested
+    /// transactions, including through an <see cref="If"/> branch.</summary>
     /// <param name="Effects">The main transaction branch.</param>
     /// <param name="OnFailure">The optional branch run after a main-branch refusal.</param>
     public sealed record Transaction(

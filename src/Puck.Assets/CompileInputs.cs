@@ -86,7 +86,7 @@ public sealed class CompileReadMeter(Action? countStamp = null, Action? countCon
 public sealed class CompileInputLog {
     private readonly List<CompileInput> m_inputs = [];
     private readonly Lock m_lock = new();
-    private readonly HashSet<(string Path, CompileInputKind Kind)> m_seen = [];
+    private readonly HashSet<CompileInput> m_seen = [];
 
     /// <summary>Gets a snapshot of the facts recorded so far.</summary>
     public IReadOnlyList<CompileInput> Inputs {
@@ -99,7 +99,7 @@ public sealed class CompileInputLog {
 
     internal void Add(CompileInput input) {
         lock (m_lock) {
-            if (m_seen.Add(item: (input.Path, input.Kind))) {
+            if (m_seen.Add(item: input)) {
                 m_inputs.Add(item: input);
                 CompileInputs.CountRecorded();
             }

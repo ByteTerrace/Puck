@@ -421,8 +421,8 @@ cursor, key hints, icons, binding bar, play wheel, camera feel and editor) as a
 document, as the Moth imports the standard's `inputs.puck` and `quality.puck`;
 the debug world's `controls.puck` refines the standard with its console commands.
 A world that imports no theme draws the engine's neutral theme. The standard's
-`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, and the debug world's
-`shapes.puck` and `studio.puck` are module libraries whose templates the
+`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, the gallery's
+`shapes.puck` and the Moth lab's `motion-studio.puck` are module libraries whose templates the
 importing file expands; a template can emit rules and rows, but an `enum` it
 emits does not fold its members, so the importing source declares enums itself. The quarantined
 `standard.puck` library and the island built on it are prior art. Absent means

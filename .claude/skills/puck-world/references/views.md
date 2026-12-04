@@ -591,8 +591,8 @@ and still fits its board from the topology, since a camera program has no op
 that fits a footprint. A seat in its camera application and a seat presented in
 another world hold no row. `world.view.camera <player> full` reports
 `framing=<id>` and `framingWeight` for a seat that held a row at its last
-presented frame. The debug world's press (`worlds/debug/press.puck`) is the
-live example.
+presented frame. The old debug world's press (prior art in `experimental/debug-world/press.puck`) is the
+worked example.
 
 A cinematic shot is a framing too. The standard's `cinematicShot`
 (`worlds/standard/cinematic.puck`) fits one cubic Bézier for the eye and one for

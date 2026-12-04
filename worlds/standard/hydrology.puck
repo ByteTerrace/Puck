@@ -177,7 +177,11 @@ template hydrology(stages = hydrologyStages, origin = [0, -90, 0], cell = 1, mel
     when $tick >= 0
     mode: Level
     hydroClock = minimum(meltTicks, hydroClock + hydroSpeed)
-    glacierLength = hydroClock < meltTicks ? maximum(leastFixed, 1.0 - hydroClock / meltTicks) : 0.0
+    if hydroClock < meltTicks {
+      glacierLength = maximum(leastFixed, 1.0 - hydroClock / meltTicks)
+    } else {
+      glacierLength = 0.0
+    }
     hydroTarget = waterPerCell * unit
     meltStrength = 1.0
     for i in range(0, meltExponent) {

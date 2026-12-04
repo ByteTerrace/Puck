@@ -120,7 +120,7 @@ public sealed class ValidateComposedWorldTests : IDisposable {
         const string Source = """
                 module room() {
                     basis: "basis"
-                    placements { rows [ { id: "rock" position [0, 0, 0] yawDegrees: 0 } ] }
+                    placements [ { id: "rock" position [0, 0, 0] yawDegrees: 0 } ]
                 }
                 world first = room()
                 world second = room()

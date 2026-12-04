@@ -8,8 +8,7 @@ namespace Puck.World.Transpiler.Tests;
 // Incremental equals clean: a document recomposed from the layers its last composition held, after an edit, is the
 // document a composition holding nothing composes from the same files, refusals included, over an edit corpus that
 // reaches every way a layer can change (a value, the own body, the basis, a new root member, a null, a collision) and
-// over edits in the tree's lab, where a colour leaves the root's held compile standing and a library's number recompiles
-// the root alone.
+// over edits to compiler inputs, where a library edit recompiles its reader and keeps the reader's basis.
 public sealed class IncrementalCompositionLawTests {
     private sealed record Composition(bool Composed, string? Json, string Hash, string Reason, long Members);
 
@@ -112,51 +111,30 @@ public sealed class IncrementalCompositionLawTests {
     }
 
     [Fact]
-    public void AnEditInTheTreeLabRecompilesOnlyTheSourceThatReadsIt() {
+    public void AnEditToALibraryRecompilesItsReaderAndKeepsTheBasis() {
         using var files = new TemporaryDirectory();
-        var lab = CopyShippedWorlds(files: files);
-        var worlds = Path.GetDirectoryName(path: Path.GetDirectoryName(path: Path.GetDirectoryName(path: lab)))!;
+        _ = files.WriteText(name: "base.puck", text: WorldSources.Header + "state { enum Kind { Empty Full } }");
+        var library = files.WriteText(name: "counter.puck", text: "module counter() { state { world { slot score = 1 } } }");
+        var root = files.WriteText(name: "root.puck", text: WorldSources.Header + "basis: \"base\"\nimport \"counter\"\nuse counter as root()");
         var session = new WorldCompileSession();
+        var work = new WorldBootWork();
+        Assert.True(condition: session.TryCompile(path: root, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport());
 
-        Assert.True(condition: session.TryCompile(path: lab, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
-
-        var first = Agree(session: session, root: lab, bytes: before!.Document!);
-
-        (WorldCompiledSource Compiled, WorldBootWork Work) Recompile() {
-            var work = new WorldBootWork();
-            WorldCompiledSource? held;
-
-            using (WorldBootWork.Attribute(work: work)) {
-                Assert.True(condition: session.TryCompile(path: lab, compiled: out held, failure: out var refused), userMessage: refused?.Diagnostics.FormatReport(File.ReadAllText(path: lab)));
-            }
-            // Whatever it served or compiled again is the compile from nothing: a session that holds and keeps nothing.
-            Assert.Equal(expected: WorldCompiledSource.From(compilation: new WorldCompileSession().CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken, includeTests: false, path: lab)).Document, actual: held!.Document);
-            return (held, work);
+        Edit(path: library, from: "score = 1", to: "score = 2");
+        WorldCompiledSource? after;
+        using (WorldBootWork.Attribute(work: work)) {
+            Assert.True(condition: session.TryCompile(path: root, compiled: out after, failure: out failure), userMessage: failure?.Diagnostics.FormatReport());
         }
 
-        // The lab composes the day at load, so a colour the day writes leaves the root's held compile standing.
-        Edit(from: "moonColor: \"#7088E8\"", path: Path.Combine(path1: worlds, path2: "debug", path3: "day.puck"), to: "moonColor: \"#7088E9\"");
-
-        var (coloured, colourWork) = Recompile();
-
-        Assert.Equal(expected: 0, actual: colourWork.Read(kind: WorldBootWork.Compiles));
-
-        var recoloured = Agree(session: session, root: lab, bytes: coloured.Document!);
-
-        Assert.NotEqual(expected: first.Json, actual: recoloured.Json);
-        Assert.InRange(actual: recoloured.Members, high: 8, low: 1);
-
-        // A number in a library the lab imports recompiles the lab's own source, and only it: its basis, read for its
-        // enums, is served held, and the edited library is the one library parsed again.
-        Edit(from: "let treeDeck = 0.2\n", path: Path.Combine(path1: worlds, path2: "debug", path3: "gallery", path4: "tree.puck"), to: "let treeDeck = 0.25\n");
-
-        var (deeper, deckWork) = Recompile();
-
-        Assert.Equal(expected: 1, actual: deckWork.Read(kind: WorldBootWork.Compiles));
-        Assert.Equal(expected: 2, actual: deckWork.Read(kind: WorldBootWork.PuckParses));
-        Assert.Equal(expected: 1, actual: deckWork.Read(kind: WorldBootWork.PuckCacheHits));
-        Assert.NotEqual(expected: coloured.Document, actual: deeper.Document);
-        Assert.True(condition: Agree(session: session, root: lab, bytes: deeper.Document!).Composed);
+        Assert.Equal(expected: 1, actual: work.Read(kind: WorldBootWork.Compiles));
+        Assert.Equal(expected: 2, actual: work.Read(kind: WorldBootWork.PuckParses));
+        Assert.Equal(expected: 1, actual: work.Read(kind: WorldBootWork.PuckCacheHits));
+        Assert.NotEqual(expected: before!.Document, actual: after!.Document);
+        Assert.Equal(
+            expected: WorldCompiledSource.From(compilation: new WorldCompileSession().CompileFile(path: root, cancellationToken: TestContext.Current.CancellationToken, includeTests: false)).Document,
+            actual: after.Document
+        );
+        Assert.True(condition: Agree(session: session, root: root, bytes: after.Document!).Composed);
     }
     // Kept evaluations equal clean ones: after each edit the session's compile of the tree lab, served every function
     // call and binding whose reads stand, is the compile a session keeping nothing makes, byte for byte and work unit for
@@ -167,7 +145,7 @@ public sealed class IncrementalCompositionLawTests {
         using var files = new TemporaryDirectory();
         var lab = CopyShippedWorlds(files: files);
         var worlds = Path.GetDirectoryName(path: Path.GetDirectoryName(path: Path.GetDirectoryName(path: lab)))!;
-        var tree = Path.Combine(path1: worlds, path2: "debug", path3: "gallery", path4: "tree.puck");
+        var tree = Path.Combine(path1: worlds, path2: "gallery", path3: "building", path4: "tree.puck");
         var limbs = Path.Combine(path1: worlds, path2: "standard", path3: "limbs.puck");
         var session = new WorldCompileSession();
 

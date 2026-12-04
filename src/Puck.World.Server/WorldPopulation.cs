@@ -276,6 +276,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // Refreshed by CompileFixedTables on a swap/rebuild, on the SAME "boot-time constant, live for future
     // disconnects only" terms the rest of this section already reads under.
     private CompiledTickDuration m_reconnectGraceTicks;
+    // The authored bodies.reconnect: what a matching reconnect resumes and what a lapsed park does. Read at each
+    // disconnect, resume and expiry, on the same "live for future events only" terms as the grace above.
+    private WorldReconnect m_reconnect = WorldReconnect.Neutral;
     // The remote-human admission cap (the document's networkPlayers): the most remote humans the instance admits. It
     // counts humans only, never a census bot, inhabitant or companion, and is a CEILING, never a boot reservation.
     // Refreshed by CompileFixedTables on a swap/rebuild.
@@ -595,6 +598,8 @@ public sealed partial class WorldPopulation : IWorldCarriers {
             Active = false;
             Parked = false;
             ParkedUntilTick = null;
+            ParkStands = false;
+            ParkedGrants = [];
             IsAuthorityTransferred = false;
             IsArrivalPlaced = false;
             PlacementId = null;
@@ -634,6 +639,13 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // participates in that arithmetic at all — the NEVER case is assigned directly, with no addition performed,
         // and every reader must unwrap it explicitly before doing arithmetic.
         public long? ParkedUntilTick { get; set; }
+        // Whether this park's grace already ran out and bodies.reconnect's expiry left the body standing (Stand, or
+        // Arrival once it moved): ParkedUntilTick stays null and no sweep re-stamps it, unlike a park whose null deadline
+        // is a rate-0 world's never. Cleared with the park.
+        public bool ParkStands { get; set; }
+        // The rows this parked generation held when it disconnected, kept as templates over its own index when
+        // bodies.reconnect resumes Grants, and granted again when it resumes. Empty under every other policy.
+        public IReadOnlyList<WorldAdmissionGrant> ParkedGrants { get; set; } = [];
         // The placement row this peer inhabits (null for a plain census peer or an empty slot) — the back-reference the
         // frame source and anchor resolver look up by, and the flag that marks a peer as an inhabitant. Set/cleared by
         // ReconcileInhabitants.

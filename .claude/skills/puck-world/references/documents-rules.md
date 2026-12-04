@@ -161,7 +161,7 @@ integer literal, a `$cell:` indirection, `$each`, or an int `$local:`; a missing
 dynamic key reads as absent: a gate or expression over it reads false and
 refuses as `Arithmetic` unless `isAbsent`/`??` answer it. A rule firing is atomic:
 any refused effect rewinds the whole firing. A `transaction`
-(`ActionEffect.Transaction`: `effects`, optional `onFailure`, each 1..`RuleCapacity.MaxTransactionEffects`) is
+(`ActionEffect.Transaction`: `effects`, optional `onFailure`) is
 a savepoint inside the firing: when a main-branch effect refuses, or anything it evaluates faults, the savepoint
 rewinds so none of its effects apply and `onFailure` runs instead; a fault in `onFailure` rewinds the whole firing. The compiler refuses an empty main branch and a transaction anywhere inside
 another, including through an intervening `if` (`RuleCompiler.Effects.cs`).
@@ -361,7 +361,7 @@ adjacent components whose only boundary cell is the key cell) keyed on the empty
 `boundaryAt > 0 || enclosedAt > 0` — and the `clearEnclosed` transform sweeps those components once the value lands;
 a position's exact identity is `$board:fingerprint:<row>` (`$board:canonical` folds symmetric images together, so a
 ko check against a `history` ring reads the fingerprint; the debug world's Go table,
-`worlds/debug/go.puck`, is the worked example);
+prior art in `experimental/debug-world/go.puck`, is the worked example);
 `world.match` narrates one word.
 The `sort` transform supplies the canonical order. Read back with
 `world.patterns` and `world.match`.

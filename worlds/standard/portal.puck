@@ -407,7 +407,11 @@ template portalState(portals) {
 // destination refuses asks again on each of the next eight ticks before the door turns it back.
 template portalsPlaced(portals, library = portalLibraryOf(portals)) {
   portals {
-    portalDefaults { travel: body, full: retry, fullRetries: 8 }
+    portalDefaults {
+      travel: body
+      full: retry
+      fullRetries: 8
+    }
   }
   references: portalReferences(library)
   destinations: portalDestinations(library)

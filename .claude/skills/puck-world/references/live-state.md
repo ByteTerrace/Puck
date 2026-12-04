@@ -35,7 +35,7 @@ controls and skin; each context's controls, camera and rules live in
 `worlds/standard/contexts/` (on foot, piloting, swimming, at a tabletop, at a
 terminal). The debug world set (the debug world, the garden, the night field,
 the moon) refines the standard in `worlds/gallery/set-controls.puck`, and the
-debug world's console commands refine that in `worlds/debug/controls.puck`. Avatar tuning and rig animation live in the avatar
+old debug world's console commands refined that in `experimental/debug-world/controls.puck` (prior art). Avatar tuning and rig animation live in the avatar
 document. Authors override rows by id in the importing document's own body, or
 replace or omit the package through the composition path; never copy a second
 standard into a world. [The package README](../../../../worlds/standard/README.md)
@@ -108,7 +108,7 @@ rendering skill's form bands and motes.
 
 **Machines a scenario does not read stand still.** A fixture none of whose
 claims reads a machine imports `stopped-machines`
-(`worlds/debug/stopped-machines.puck`, which names the gallery's toybox and
+(prior art in `experimental/debug-world/stopped-machines.puck`, which names the gallery's toybox and
 rental machines too): every device stays mounted and engageable but the host
 does not advance it, so the scenario does not pay for emulating cartridges it
 never reads (emulation and continuation hashing are most of such a scenario's

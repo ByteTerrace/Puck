@@ -1589,9 +1589,9 @@ public static partial class WorldDefinitionValidator {
 
         if (
             row.GatesDrive &&
-            (row.Capacity is null)
+            !row.IsKeyed
         ) {
-            errors.Add(item: $"{path} ('{row.Name}') declares gatesDrive without a capacity — a drive gate is read per body (one cell keyed by the body's entity index), which only a keyed (table) row can carry; a slot has no ONE body to gate.");
+            errors.Add(item: $"{path} ('{row.Name}') declares gatesDrive on a slot row — a drive gate is read per body (one cell keyed by the body's entity index), which only a keyed (table) row can carry; a slot has no ONE body to gate.");
         }
 
         // Evicts is the row's own overflow policy: drop-oldest instead of refuse. It reads exactly one bound —

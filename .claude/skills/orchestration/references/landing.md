@@ -137,13 +137,13 @@ remove a worktree a running review or lane still reads, and never chain a remova
 one command: remove it only after its merge commit exists.
 
 **The batch's proof.** The sweep (`puck sweep --tour --baseline <previous report.json>`,
-[CLI reference](../../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)) is the batch's proof
+[CLI reference](../../../../docs/reference/cli.md#puck-sweepa-worlds-sweep)) is the batch's proof
 when the debug world is validated
 ([decision](../../../../docs/decisions/engine-design.md#the-debug-world-is-the-engines-instrument)). Its
-only plan, `worlds/debug/sweep.json`, runs the debug world's tools and `worlds/debug/*-tests.puck`
-scenarios, many with basis `"debug"`, so `--world <gallery root>` does not make it a gallery sweep:
-until a gallery plan exists the sweep does not run, and the batch's proof is the headless boot, the
-windowed boots and the gallery-based test worlds. The full replay of those test worlds is the next
+default plan, `worlds/debug/sweep.json`, drives the fresh debug world's gallery tools and runs the
+gallery's and the labs' `*-tests.puck` scenarios, so `--world <another root>` takes a `--plan` written
+for that root; the batch's proof is the headless boot, the windowed boots and the gallery-based test
+worlds. The full replay of those test worlds is the next
 heavy job after a batch lands, never beside another heavy job and never a condition of landing (the
 owner's ruling: the point is efficiency); what it finds is ordinary work for the next lane.
 

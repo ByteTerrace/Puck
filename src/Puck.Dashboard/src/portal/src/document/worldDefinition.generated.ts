@@ -616,7 +616,7 @@ export type ActionEffectSetState = {
 };
 
 /**
- * Applies a bounded list of effects atomically, as a savepoint inside the firing: each effect fires once, and when any refuses, the savepoint rewinds so none apply and OnFailure runs instead. The compiler refuses an empty main branch, a branch of more than MaxTransactionEffects effects, and a transaction anywhere inside another, including inside an If branch.
+ * Applies effects in order within a savepoint. On refusal the savepoint rewinds and OnFailure runs. The compiler requires a non-empty main branch and forbids nested transactions, including through an If branch.
  */
 export type ActionEffectTransaction = {
   $type?: "transaction";
@@ -7060,6 +7060,7 @@ export type WorldBodiesDefaults = {
   localTimeRate?: string | null;
   movingBodies?: number | null;
   arrivals?: WorldArrivals | null;
+  reconnect?: WorldReconnect | null;
 };
 
 export type WorldBodyContactMode = "Overlap" | "Solid";
@@ -13504,6 +13505,21 @@ export type WorldReactionTransform = {
   then: (WorldFieldWrite | null)[];
 };
 
+export type WorldReconnect = {
+  /**
+   * What a matching reconnect takes back (WorldReconnectResume).
+   */
+  resume?: WorldReconnectResume;
+  /**
+   * What a park whose grace ran out does (WorldReconnectExpiry).
+   */
+  expiry?: WorldReconnectExpiry;
+};
+
+export type WorldReconnectExpiry = "Remove" | "Stand" | "Arrival";
+
+export type WorldReconnectResume = "Body" | "Grants" | "Fresh";
+
 export type WorldReference = {
   /**
    * The reference's own name — SafeName-shaped, unique within the section.
@@ -15646,7 +15662,7 @@ export type WorldRowAssignment = {
 };
 
 /**
- * A per-body row selector inside a WorldRowAssignment: each body's own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment's sequence gives it. The register is body state, so the choice is the body's and goes where the body goes: a kit action or a rule's setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment's selectors change only what a body wears; the kit assignment's selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit. A selector can also be guarded by an avatar claim (Avatar): it then reads only the bodies whose seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else (WorldAvatarInstall). Such a selector may carry an Otherwise row, which a wearer whose register names no case takes, and may then name no register at all.
+ * A per-body row selector inside a WorldRowAssignment: each body's own value of a state.body counter picks the row the case for that value names. A body whose register holds a value no case of any selector names keeps the row the assignment's sequence gives it. The register is body state, so the choice is the body's and goes where the body goes: a kit action or a rule's setBodyState moves the row, a replay moves it at the same tick, a checkpoint restores it with the register, and a crossing to another world carries the register with the body (a destination declaring the same register under the same kind selects by the carried value). The look assignment's selectors change only what a body wears; the kit assignment's selectors change how it moves and what it collides as, so a collider change is its own authored mapping and a look never changes a kit. A selector can also be guarded by an avatar claim (Avatar): it then reads only the bodies whose seated identity claims that avatar, so the rows an installed avatar module brings select its wearers and nobody else (WorldAvatarInstall). Such a selector may carry an Otherwise row, which a wearer whose register names no case takes, and may then name no register at all. A look selector may name the set of looks it switches its bodies among (Resident): a body wearing one of them keeps every other one's creation planned and baked beside the one it wears, so a switch within the set composes and bakes nothing. A body wearing no look of any such set holds only the creation it wears, and a switch to another look registers and bakes the new creation when it happens, the body drawn in its old one until the new one's meshes land.
  */
 export type WorldRowSelector = {
   /**
@@ -15669,6 +15685,10 @@ export type WorldRowSelector = {
    * The row a body the guard admits takes when its register names no case, or null for none; only an avatar-guarded selector carries one.
    */
   otherwise?: string | null;
+  /**
+   * The looks this selector switches its bodies among that a body wearing any one of them keeps resident, each named once: usually its cases' rows and the row a body wears while its register names no case. Only a look selector carries one, and null (the default) keeps nothing resident.
+   */
+  resident?: (string | null)[] | null;
 };
 
 /**

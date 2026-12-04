@@ -231,9 +231,6 @@ public enum MatchFacet : byte {
 /// program costs to run is the work sheet's to price, and a host's calibrated time budget to admit
 /// (<c>RuleCostCalibration</c>), not a count's to cap.</summary>
 public static class RuleCapacity {
-    /// <summary>The most top-level effects one rule may carry. Each is priced on the work sheet; the count bounds
-    /// the compiled rule's effect table.</summary>
-    public const int MaxEffectsPerRule = 256;
     /// <summary>The most shared subprograms one expression program may carry. The call graph is acyclic, so this
     /// is how deep a call chain nests, and each level adds its body's tree to how deep an evaluation recurses.</summary>
     public const int MaxSubprograms = 64;
@@ -242,6 +239,4 @@ public static class RuleCapacity {
     public const int MaxPredicateNesting = 64;
     /// <summary>The most postfix tokens in one Boolean gate, which bound the closure tree it decides as.</summary>
     public const int MaxPredicateTokens = 1024;
-    /// <summary>The most effects in one atomic transaction branch, priced like any other effect.</summary>
-    public const int MaxTransactionEffects = 256;
 }

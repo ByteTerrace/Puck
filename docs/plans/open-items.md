@@ -191,7 +191,7 @@ Steam Machine, RADV (`steam-machine` profile: 1920×1080, 60 FPS, 6 GiB device /
   its bar at 60 FPS at 1920×1080 with 6 GiB device and 8 GiB host memory.
 
 Older readings that still frame the bars:
-- **City simulation** (`worlds/debug/city.puck`, 1,920 citizens and 100
+- **City simulation** (`experimental/debug-world/city.puck`, prior art, 1,920 citizens and 100
   vehicles, headless): the quiet RTX 2060 read about 22.5 Hz against 30
   before the CPU work on the authority's step ([the CPU frame](#the-cpu-frame),
   item 6), and has not been read since.
@@ -813,7 +813,7 @@ and is reached through a portal on level 3 of the gallery:
      artist), and every look value is authored in the standard package, never
      baked into the engine. It fills the [water](#water) packet's engine gaps
      5, 6 and 9 where the scene needs them.
-  2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
+  2. **Then the loop**, which the debug world started (the prior-art `experimental/debug-world/water*.puck`,
      the source to port from): melt feeds the fall, the fall feeds evaporation,
      evaporation feeds the weather.
 - **See-through lens, and its lab** (the owner's request): a view a player turns
@@ -917,7 +917,7 @@ and is reached through a portal on level 3 of the gallery:
 - **Curvature-driven paint draws per triangle:** `surface.curvature` is constant across a triangle (the gradient of
   linearly interpolated normals). So paint driven by curvature draws triangle-shaped patches: barkFace's collar and
   age, and weathering's `edge`. A smooth curvature, from the field or interpolated per vertex, fixes all of them.
-- **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
+- **Dense forest lab:** the debug world's forest (the prior-art `experimental/debug-world/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
   memory bar. It gets its own benchmark route, built on the gallery routes'
@@ -1930,7 +1930,7 @@ This packet holds the defects beside the memo.
   - [low] `WorldSessionSceneEmitter` and `WorldAdjacencySceneEmitter` still
     allocate the avatar material arrays.
 - [high] Kit bodies' advance stays serial, and it is most of the creature
-  garden's tick (`worlds/debug/garden-crowd.puck`, the parallel tick's forcing
+  garden's tick (the prior-art `experimental/debug-world/garden-crowd.puck`, the parallel tick's forcing
   workload), so the per-partition kit transaction, not the rigid step (T2),
   carries the parallel tick's main gain. A kit body's advance is one arena
   transaction on the one journal: `BeginKitStep` opens a scope, validation
@@ -3920,7 +3920,7 @@ intent is in its guide.
   product the release accepts that carries no paints.
 - [high] The caldera water fails its reference
   ([caldera pack](../game/art/caldera-water-pack/README.md), intent in
-  `worlds/debug/debug.md#water`). The glacier (`glacierMass`) is rebuilt as
+  the prior-art `experimental/debug-world/debug.md#water`). The glacier (`glacierMass`) is rebuilt as
   one convex tongue of arc-bent slabs under snow lenses with layered slots, a
   lobed scalloped toe and a melt channel, and awaits its look critic; the falls are a flat translucent
   slab with visible tile seams and an opaque white impact disc; the pool is
@@ -4027,7 +4027,7 @@ these are the defects it does not.
   A4's outcome does not name it yet.
 - [high] Small stones and grooves in a wall sector bake at the sector's coarse
   cell, so the north-west wall's trough floor and moraine ridges
-  (`worlds/debug/glacier-site.puck`) read as hard facets from the valley
+  (the prior-art `experimental/debug-world/glacier-site.puck`) read as hard facets from the valley
   floor. The lake's stones are creations of their own for that reason, at a
   preview cost of about 650,000 triangles for the cobbles and boulders. A near
   cell for the trough, or a creation of its own for the cradle, would carry
@@ -4049,7 +4049,7 @@ these are the defects it does not.
   stage 4, so stages 4 and 5 look alike and the stage ticks need revisiting;
   the river groups' vertex count is unshown; a dark strip at the river-pool
   junction is unconfirmed.
-- [medium] The debug-world arc scenario (`worlds/debug/water-arc-tests.puck`)
+- [medium] The debug-world arc scenario (the prior-art `experimental/debug-world/water-arc-tests.puck`)
   ran for hours without a verdict; the chain-only twin passes in minutes. Run
   the arc at `water.speed` if the chain's numbers are speed-invariant, or
   profile what the full world ticks that the chain does not.
@@ -4131,7 +4131,7 @@ door frames. Nothing of the plan is built.
   it lands out of those frames. The fall and the pair were two paintings each in
   `worlds/gallery/painting-room.puck`, led back into the gallery through a `self`
   reference, and held the row-clipping sweep stops (`portal-rows-*`) that
-  `worlds/debug/portal-rows.puck` still stands a witness for.
+  the prior-art `experimental/debug-world/portal-rows.puck` still stands a witness for.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood: the face catalog caches its frame (`WorldFaceCatalog`).
   Step 1 fixes it, and its lane first writes the scenario that fails today.
@@ -4299,7 +4299,7 @@ Federation and transfers:
   [valley and moons](valley-and-moons.md#phases)' phase 6 says held input
   carries exactly once. Carry it through the seat's existing command path,
   never a second input route.
-  The seam walk's routes (`worlds/debug/walkthrough-tests.puck`) press the
+  The seam walk's routes (the prior-art `experimental/debug-world/walkthrough-tests.puck`) press the
   stick again every 15 ticks to get across, so the instrument cannot show
   this defect or a regression after it is fixed: when it lands, a hold-once
   leg per crossing replaces the re-press.
@@ -4429,7 +4429,7 @@ grow:
   Decide each cap from the shard and interest design above, and give ingress
   a per-connection bound that refuses by name.
 - [high] Two tick passes follow the awake population, not the bodies that
-  moved. On `worlds/debug/garden-throng.puck` (10,008 bodies, every one
+  moved. On the prior-art `experimental/debug-world/garden-throng.puck` (10,008 bodies, every one
   awake, about 2,500 advancing a tick under its kits' autonomy cadence)
   `world.tick.fact-slots` reads about 10,100 a tick and
   `world.tick.perception-points` about 20,100.
@@ -5896,7 +5896,7 @@ their lane order; this packet keeps the single duplicates and leads.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.
-- Go and Reversi (`worlds/debug/go.puck`, `reversi.puck`) are whole documents of the gallery's board game room, so the board
+- Go and Reversi (the prior-art `experimental/debug-world/go.puck`, `reversi.puck`) are whole documents of the gallery's board game room, so the board
   games lab (`worlds/debug/labs/board-games.puck`) cannot stand them: each imports the gallery's shape catalog, derives its
   body slots from `galleryPopulation` and the other tables' counts, grants `Drive` over those absolute body indices and
   stands at level-2 coordinates. Making each a game station's game (as chess is, on the station's holodeck) lets the lab
@@ -5964,7 +5964,7 @@ their lane order; this packet keeps the single duplicates and leads.
   else. Both now price areas through `NavigationCostProfile`. `FindPath` becomes `FindRoute`
   confined to one domain with the domain's own expansion and path budgets, which deletes the
   per-domain search arrays; non-shared routes then keep off walls as shared ones do. Check the
-  volume-domain budgets (`worlds/debug/navigation.puck` and the World Games navigation laws) against
+  volume-domain budgets (the prior-art `experimental/debug-world/navigation.puck` and the World Games navigation laws) against
   `FindRoute`'s horizontal heuristic before landing it.
 
 - Two memory-gated queues in the mesh bake, each holding work off the workers until the memory account has room:
@@ -6283,7 +6283,7 @@ shell, each usable alone, each named for what it does.
   move put back as chess puts back an illegal arrangement. Its checks: a dealt pile stacks and rests (the settled reading
   equals the piles), a legal physical move is accepted, an illegal one is refused and put back, under `--reproduce`.
 - [high] The debug world's cards stand always (`patienceStationCards(holodeck: false)` in
-  worlds/debug/game-station-deck.puck): its bodies below the deck are numbered from it (go-tests, alchemy-tests and
+  the prior-art experimental/debug-world/game-station-deck.puck): its bodies below the deck are numbered from it (go-tests, alchemy-tests and
   the other tables' literal body indices, the companion, fuzzer and traversal lets in shapes.puck), so a pool deck would
   renumber them. Moving those readers onto placement keys lets the debug world's deck be a pool too. It matters because
   card bodies cost every body sweep: each deck is 54 bodies, and rules sweeping `$bodies` price per body
@@ -6464,7 +6464,7 @@ and calibration, delivered cues, haptics) and the standard package's judge.
   owns.
 - The debug tooling has no Go and Tour pages: the bard holds the squeeze of
   both triggers (the lead's call), and the standard's pad declares no other
-  modifier, so `worlds/debug/controls.puck` authors no trigger page. Bringing
+  modifier, so the prior-art `experimental/debug-world/controls.puck` authored no trigger page. Bringing
   them back needs a chord of their own: another modifier, or a context that
   holds them. A small authored-controls lane.
 - [medium] The art pack's chase view shows the torso and the left upper arm
@@ -6624,7 +6624,7 @@ the model.
   scan code, keys sinking on press and the next expected key glowing. Order:
   the keyboard's press animation, the tutor, program switching, then lighting
   a real RGB keyboard's keys on the device-output path.
-- The press ([design](../game/press.md), `worlds/debug/press.puck`) is the first
+- The press ([design](../game/press.md), prior art in `experimental/debug-world/press.puck`) is the first
   typing place, and what it does not do yet is listed there: the stick does
   not fill with set words, and one seat plays. The lamp loop
   (`LampLegendDriver`) has not been run against a lamp array. The text paints'
@@ -6639,6 +6639,15 @@ the model.
   seat and a visitor's body at a terminal cannot type into it. Let one rule
   sweep every player's step events (each event bound with its owner), as
   `$players` sweeps their bodies.
+- [medium] A text paint takes one literal cell key (`menuScreenPaints(key: "0")`,
+  and a screen's `{state.row.key}` placeholder refuses `$body`), so a worn
+  screen's glass shows the first seat's menu text on every body that wears it.
+  Let a text paint read the cell of the body wearing the screen, as
+  `$players` reads a row per body.
+- [medium] The gallery's wonder module (`worlds/gallery/building/wonder.puck`,
+  `wonderAskBodies`) still seeds its per-body rows by the world's `seats` and caps
+  them at `players`, the shape `worlds/standard/player-rows.puck` replaces; key
+  them as the standard's rows are keyed (a gallery document, so its own pass).
 - [low] The terminal console closes only on the backtick: Escape opens the
   menu ([play decisions](../decisions/play.md#the-game)), which the console's
   controls do not offer. Decide whether Escape should also close an open console
@@ -6717,7 +6726,7 @@ wiring, dormancy and cost.
 
 Owner: play lane · ordinary · Next: the marker drawn in the world. Lock-on
 (`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`) are
-built and wired into the debug world (`worlds/debug/targeting.puck`).
+built and were wired into the old debug world (prior art in `experimental/debug-world/targeting.puck`).
 
 - [high] A mark is drawn in the world only by the companion flying to it. The
   standard wants an authored marker at each mark and ping (a wisp or pin
@@ -7005,7 +7014,7 @@ content on the owner's call.
 - The granary board ([granaries.md](../../worlds/debug/granaries.md)): the
   live feed's accounts are all one kind, so every live piece deals one look;
   the pieces are dealt placements, so a seated player cannot pick one up.
-- [low] The rate range's lane (`worlds/debug/range.puck`, `laneX`) spawns
+- [low] The rate range's lane (the prior-art `experimental/debug-world/range.puck`, `laneX`) spawns
   beside the river's centreline and `range-walker-10`'s loop crosses the
   bank; move the lane onto open ground.
 - [low] The alchemy recipe book's last lines run behind the brass rail at the

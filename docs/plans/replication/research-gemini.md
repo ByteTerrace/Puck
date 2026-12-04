@@ -302,7 +302,7 @@ Every design below is weighed at MMO scale under Puck's one-deterministic-world-
 - **Design:** Built directly on Rank 1's `[WireDelta]` generator. `WorldInterestFrame` quantizes each active body **once globally per tick** (Iris pattern) into a deterministic integer presentation record (exact power-of-two shifted `FixedQ4816` position, exact integer 32-bit Smallest Three orientation, quantized heading/color, interned placement/region ordinals), and encodes grouped change-mask deltas against `WorldBodyHistory` (widened to 32–64 frames). `Replica`-tier streams use lossless ZigZag `FixedQ4816` integer deltas so reconstructed state hashes match bit-for-bit.
 - **Invariant and enforcement:** Quantization is pure integer arithmetic over `FixedQ4816`; baselines and change masks are owned per stream inside `WorldDeliveryCursor` / `WorldBodyHistory` over `WorldRecipientView`. *Guarantee stops at:* presentation-tier bodies intentionally discard sub-millimeter bits below the shift threshold, so only the quantized presentation image hashes equal—exact simulation hashing stays on lossless deltas (`Replica` and Rank 4's `OwnBodyContinuation`).
 - **Cost:** Small once Rank 1 lands (1 lane). Slight memory increase per connection for 32–64 snapshot baselines, amortized because `WorldInterestFrame` shares immutable `WorldBodyImage` instances across streams.
-- **Mechanical check:** Crowd scene (`worlds/debug/garden-crowd.puck`) measures bytes per moving entity per tick falling by ≥5×; `WorldSnapshotReceiver` reconstructed quantized images hash equal to sender's across injected packet delays up to 1 s; `puck disclosure` noninterference harness stays green across all paired fixtures.
+- **Mechanical check:** Crowd scene (the prior-art `experimental/debug-world/garden-crowd.puck`) measures bytes per moving entity per tick falling by ≥5×; `WorldSnapshotReceiver` reconstructed quantized images hash equal to sender's across injected packet delays up to 1 s; `puck disclosure` noninterference harness stays green across all paired fixtures.
 
 ### Rank 3: Split disclosure + authored `.puck` priority accumulator under a byte budget
 
@@ -378,7 +378,7 @@ To keep evidence distinct from inference, every source is marked **opened** (rea
 - `src/Puck.World.Silo/WorldSiloHost.Checkpoints.cs:5-300`.
 - `src/Puck.Machines/IStateTransfer.cs:14-41`, `StateSaveTransfer.cs:5-33`, `StateLoadTransfer.cs:5-33`.
 - `src/Puck.Maths/FixedPoint/FixedQ4816.cs:14-250`, `FixedQuaternion.cs:20-250`.
-- `src/Puck.World.Schema/WorldObserverDisclosure.cs:8-55`, `src/Puck.State/Expressions/ExpressionProgram.cs:6-75`, `src/Puck.SdfVm/SdfMeshStoreCodec.cs:15-220`, `src/Puck.Analyzers/SdfFieldCatalogueGenerator.cs:11-215`, `src/Puck.World.Browser/Puck.World.Browser.csproj:1-115`, `src/Puck.World.Client/WorldSeatInput.cs:9-120`.
+- `src/Puck.World.Schema/WorldObserverDisclosure.cs:8-55`, `src/Puck.State/Expressions/ExpressionProgram.cs:6-72`, `src/Puck.SdfVm/SdfMeshStoreCodec.cs:15-220`, `src/Puck.Analyzers/SdfFieldCatalogueGenerator.cs:11-215`, `src/Puck.World.Browser/Puck.World.Browser.csproj:1-115`, `src/Puck.World.Client/WorldSeatInput.cs:9-120`.
 - `docs/plans/code-size.md`, `docs/plans/disclosure.md`, `docs/plans/state-of-the-art/audit.md`, `docs/plans/open-items.md`, `docs/plans/mmo-foundations/synthesis.md`, `docs/architecture/worlds.md`, `docs/decisions/worlds-and-federation.md`, `docs/decisions/runtime-and-delivery.md`.
 - Local `.NET 11.0.100` SDK reference assembly `System.IO.Compression.dll` (inspected directly for exported `Zstandard*` types).
 

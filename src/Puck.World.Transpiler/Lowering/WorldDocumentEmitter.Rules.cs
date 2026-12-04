@@ -86,9 +86,33 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
+        var obj = new JsonObject { ["name"] = ruleName };
+        // The explicit model form can carry a postfix program that exceeds the source operand's nesting limit.
+        // Register its declarations before binding the gate and effects, as for local statements.
+        var keepsExplicitLocals = (localNames.Count == 0);
+        if (keepsExplicitLocals) {
+            foreach (var (statement, statementScope) in body) {
+                if (statement is PropertyNode { Name: "locals" } property) {
+                    DocumentLowering.AssignMember(
+                        key: property.Name,
+                        scope: statementScope,
+                        span: property.Span,
+                        target: obj,
+                        value: LowerModelMember(holder: typeof(WorldRule), property: property, scope: statementScope)
+                    );
+                }
+            }
+            if (obj["locals"] is JsonArray explicitLocals) {
+                foreach (var local in explicitLocals) {
+                    if ((local is JsonObject declaration) && (declaration["name"]?.ToString() is { Length: > 0 } name)) {
+                        _ = localNames.Add(item: name);
+                    }
+                }
+            }
+        }
+
         using var ruleLocals = ExpressionSpelling.WithLocals(locals: localNames);
 
-        var obj = new JsonObject { ["name"] = ruleName };
         var prevRule = (scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
 
         scope.Annotations["CurrentRule"] = obj;
@@ -151,6 +175,8 @@ public static partial class WorldDocumentEmitter {
                     break;
                 case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
                     obj["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
+                    break;
+                case PropertyNode { Name: "locals" } when keepsExplicitLocals:
                     break;
                 case PropertyNode prop:
                     var loweredProp = LowerModelMember(holder: typeof(WorldRule), property: ZoneTableLiteral(property: prop, scope: stmtScope), scope: stmtScope);
@@ -226,12 +252,12 @@ public static partial class WorldDocumentEmitter {
     private static readonly Type? OptionModel = ((DecisionModel is null) ? null : WorldCallArguments.MemberType(member: "options", owner: DecisionModel));
 
     // A sweep written as a call, `forEach: region(place)` or `forEach: inputEvents(seat)`, names a reserved channel
-    // by its arguments as a gate's fact does. Each argument is a compile-time value (a literal, a constant, a template
-    // parameter's member), and the document holds the channel's colon spelling.
+    // by its arguments as a gate's fact does. Each argument is a compile-time value.
     private static JsonNode LowerSweepSource(CallExpressionNode sweep, DocumentScope scope) {
-        var text = new System.Text.StringBuilder(value: "$").Append(value: sweep.Name);
+        var arguments = new ChannelArgument[sweep.Arguments.Count];
 
-        foreach (var argument in sweep.Arguments) {
+        for (var index = 0; index < arguments.Length; index++) {
+            var argument = sweep.Arguments[index];
             if (argument.Name is not null) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.InvalidValue,
@@ -239,10 +265,10 @@ public static partial class WorldDocumentEmitter {
                     span: argument.Span
                 );
             }
-            text.Append(value: ':').Append(value: DocumentLowering.LowerValue(expr: argument.Value, fieldKey: "forEach", scope: scope)?.ToString());
+            arguments[index] = ChannelSpelling.Argument(text: DocumentLowering.LowerValue(expr: argument.Value, fieldKey: "forEach", scope: scope)?.ToString() ?? "");
         }
 
-        return JsonValue.Create(value: text.ToString());
+        return StateChannelRefJsonConverter.ToNode(value: StateChannelRef.OfCall(call: new ChannelCall(Channel: sweep.Name, Arguments: arguments)));
     }
     // A rule's zone table written as a value known at compile time (a `let` bound to a list of names, or a function
     // that computes one) lowers as the literal list it evaluates to, each name bare and "" for a gap, so one table is

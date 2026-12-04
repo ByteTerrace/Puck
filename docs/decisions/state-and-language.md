@@ -1105,11 +1105,25 @@ bodies in reach, so a crowd elsewhere costs nothing. The order is the body index
 or the row's cell order, never arrival or hash order, so two runs bind the same
 members in the same order (rule 4).
 
+**The state a member keeps follows the same set.** A row keyed by the bodies
+players hold declares no cell and no capacity: the rule that sweeps `$players`
+reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write mints
+the body's cell, for a number and for a text alike (`StateArena.TryWriteTextOrMint`,
+reached through `ArenaEffectHost.ApplyText`; the number's door is
+`TryWriteLiveOrMint`), growing the row when it is full. A row seeded for a count of
+bodies, or sized by one, names the number of players a world can hold, and a body
+beyond it either reads absent in a comparison that then never fires or has its text
+write refused. `worlds/standard/player-rows.puck` holds the declaration forms. A rule
+that sweeps such a row's keys (`forEach: lockOn`) judges only the bodies that have
+written it, so a rule about every player sweeps `$players`. A cell stays where it is
+when a body is released, so a rule that needs a resting value on a new occupant
+restores it on release.
+
 **Evidence.** `world.budget.rules` and `world.budget.rules --spent` on a headless
 debug world price and count each rule over a set as one line;
-`worlds/debug/moon-door-tests.puck` (the doors and the beacon switch),
-`worlds/debug/gallery-tests.puck` (the lift's car buttons) and
-`worlds/debug/suit-tests.puck` (a second seat's toggle) pass and reproduce.
+the old debug world's `experimental/debug-world/moon-door-tests.puck` (the doors and the beacon switch, prior art),
+`worlds/gallery/gallery-tests.puck` (the lift's car buttons) and
+`experimental/debug-world/suit-tests.puck` (a second seat's toggle, prior art) passed and reproduced.
 
 **Enforcement.** A sweep's set is collected through one door per kind
 (`RuleEvaluator.EachKeys` in place, `RuleEvaluator.CollectSweptBodies` on the due

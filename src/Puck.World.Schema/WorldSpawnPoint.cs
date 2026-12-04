@@ -119,6 +119,28 @@ public sealed record WorldRowAssignment(
         get => m_rows;
         init => m_rows = (value ?? []);
     }
+
+    /// <summary>Returns the looks a body wearing <paramref name="look"/> keeps resident beside it: every other row of each
+    /// selector's <see cref="WorldRowSelector.Resident"/> set that names <paramref name="look"/>, each once, in selector
+    /// and set order. The stamp pool and the offline rest scene read a body's resident forms through this alone.</summary>
+    /// <param name="look">The name of the look the body wears.</param>
+    /// <returns>The other looks' names, or an empty list when no selector's set names <paramref name="look"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="look"/> is <see langword="null"/>.</exception>
+    public IReadOnlyList<string> ResidentBeside(string look) {
+        ArgumentNullException.ThrowIfNull(argument: look);
+
+        List<string>? beside = null;
+
+        foreach (var selector in Selectors) {
+            if ((selector.Resident is not { } set) || !set.Contains(value: look, comparer: StringComparer.Ordinal)) { continue; }
+            foreach (var row in set) {
+                if (string.Equals(a: row, b: look, comparisonType: StringComparison.Ordinal) || ((beside is not null) && beside.Contains(item: row))) { continue; }
+                (beside ??= []).Add(item: row);
+            }
+        }
+
+        return ((beside is null) ? [] : beside);
+    }
 }
 /// <summary>An unnamed initial pose for the local seats.</summary>
 /// <param name="Position">The world-space position.</param>

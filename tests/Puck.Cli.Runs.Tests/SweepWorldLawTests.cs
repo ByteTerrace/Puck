@@ -14,8 +14,9 @@ namespace Puck.Cli.Runs.Tests;
 /// World that never attaches releases the lease it was handed.
 /// </summary>
 public sealed class SweepWorldLawTests : IDisposable {
-    // The gallery root: its exposure hold is a one-cell row that stands at zero until the inspection lever writes it.
-    private const string GalleryRoot = "worlds/gallery/gallery.puck";
+    // The gallery root, the sweep's own default world; its exposure hold is a one-cell row that stands at zero until the
+    // inspection lever writes it.
+    private const string GalleryRoot = SweepCommand.DefaultWorld;
     private const string ShortPlan = """
         {
           "tools": [

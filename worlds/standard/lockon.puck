@@ -25,18 +25,20 @@
 // The rows, each keyed by body index:
 //
 //   lockable    Int, nonzero for a body that can be targeted
-//   lockOn      Int, 1 while the body holds a lock
-//   lockTarget  Int, the locked body, -1 for none
+//   lockOn      Int, 1 while the body holds a lock, absent until its first
+//   lockTarget  Int, the locked body, -1 or absent for none
 //   lockYaw     Fixed, the camera's yaw behind the body, facing the target, in radians
 //   lockAtX/Y/Z Fixed, where the lock framing aims, in metres
 
+import "player-rows"
+
 // The parts every lock-on in a world shares: its rows, channels, bindings and rules. `targets` are the body indices the
-// world starts targetable; bodies 0 to `seats` - 1 may lock, each with a cell of `lockOn` the rules sweep; `reach` and
-// `halfAngle` the query's reach and cone, `keep` how far a lock holds once taken, `share` how far toward the target the
-// camera aims, `aimHeight` how high above each root it aims; `distance`, `pitch`, `pivotOffset` and `fieldOfView` the lock
-// framing's boom and lens. The standard binds no key to the `lock` and `lockCycle` channels (`body.press lock` presses
+// world starts targetable; every body a player holds may lock, and the rules sweep `$players` (a body's `lockOn` cell is
+// written when it first locks); `reach` and `halfAngle` the query's reach and cone, `keep` how far a lock holds once
+// taken, `share` how far toward the target the camera aims, `aimHeight` how high above each root it aims; `distance`,
+// `pitch`, `pivotOffset` and `fieldOfView` the lock framing's boom and lens. The standard binds no key to the `lock` and `lockCycle` channels (`body.press lock` presses
 // one). The framing eases on the seat rig's own response, as every seat framing without one does.
-template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 50, keep = 20, share = 0.4, aimHeight = 1.2, hold = false, distance = 4.8, pitch = 0.3, pivotOffset = [
+template lockOn(targets = [], reach = 14, halfAngle = 50, keep = 20, share = 0.4, aimHeight = 1.2, hold = false, distance = 4.8, pitch = 0.3, pivotOffset = [
   0, 1.2, 0
 ], fieldOfView = 0.96) {
   channels [
@@ -46,30 +48,17 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
 
   state {
     world {
-      table lockable capacity(capacity) {
+      table lockable {
         for t in targets {
           $"{t}" = 1
         }
       }
-      table lockOn capacity(capacity) {
-        for s in range(0, seats) {
-          $"{s}" = 0
-        }
-      }
-      table lockTarget capacity(capacity) {
-        for s in range(0, seats) {
-          $"{s}" = -1
-        }
-      }
-      for name in ["lockYaw", "lockAtX", "lockAtY", "lockAtZ"] {
-        row {
-          name: name
-          kind: "Fixed"
-          capacity: capacity
-          cells: map(range(0, seats), s => { key: $"{s}", value: 0 })
-        }
-      }
+      table lockOn
+      table lockTarget
     }
+  }
+  for name in ["lockYaw", "lockAtX", "lockAtY", "lockAtZ"] {
+    playerRow(name: name, kind: "Fixed")
   }
 
   // A press takes the target the query picks when the body holds no lock. Toggled, a press while locked lets go;
@@ -78,7 +67,7 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
     local picked = target(each, lockable, reach, halfAngle)
     when channel(each, lock) >= 1
     mode: Edge
-    forEach: lockOn
+    forEach: $players
     if (lockOn[$each] ?? 0) == 0 {
       if picked >= 0 {
         lockTarget[$each] = picked
@@ -95,7 +84,7 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
     rule "lock-release" {
       when lockOn[$each] == 1 and channel(each, lock) == 0
       mode: Level
-      forEach: lockOn
+      forEach: $players
       lockOn[$each] = 0
       lockTarget[$each] = -1
       setBodyState(key: $each, state: "faceAt", expression: 0)
@@ -107,7 +96,7 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
     local next = target(each, lockable, reach, halfAngle, cell, lockTarget, $each)
     when channel(each, lockCycle) >= 1 and lockOn[$each] == 1
     mode: Edge
-    forEach: lockOn
+    forEach: $players
     if next >= 0 {
       lockTarget[$each] = next
     }
@@ -125,7 +114,7 @@ template lockOn(targets = [], seats = 4, capacity = 16, reach = 14, halfAngle = 
     local far = distance(each, cell, lockTarget, $each)
     when lockOn[$each] == 1
     mode: Level
-    forEach: lockOn
+    forEach: $players
     if far > keep {
       lockOn[$each] = 0
       lockTarget[$each] = -1
@@ -183,8 +172,10 @@ template companionLock(owner) {
   }
 
   rule $"companion{owner}-lock" {
-    local held = lockTarget[$"{owner}"] ?? -1
-    when held >= 0 and ($"companionGuiding{owner}"["body"] != held or $"companionGuiding{owner}"["mode"] != 2)
+    forEach: $players
+    local held = lockTarget[$each] ?? -1
+    when bodyIndex(each) == owner and held >= 0 and ($"companionGuiding{owner}"["body"] != held or
+        $"companionGuiding{owner}"["mode"] != 2)
     mode: Level
     $"companionGuiding{owner}"["body"] = held
     $"companionGuiding{owner}"["mode"] = 2
@@ -193,7 +184,8 @@ template companionLock(owner) {
   }
 
   rule $"companion{owner}-unlock" {
-    when $"companionLocked{owner}" == 1 and (lockTarget[$"{owner}"] ?? -1) < 0
+    forEach: $players
+    when bodyIndex(each) == owner and $"companionLocked{owner}" == 1 and (lockTarget[$each] ?? -1) < 0
     mode: Level
     $"companionGuiding{owner}"["mode"] = 0
     $"companionGuiding{owner}"["body"] = -1

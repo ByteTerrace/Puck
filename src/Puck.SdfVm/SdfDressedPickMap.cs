@@ -19,7 +19,8 @@ public sealed class SdfDressedPickMap(ISdfPickMap inner, SdfMeshRows rows) : ISd
         return inner.Resolve(identity: Translate(identity: identity));
     }
     /// <inheritdoc/>
-    public string? MaterialName(uint identity, int material) => inner.MaterialName(identity: Translate(identity: identity), material: material);
+    public bool TryWriteMaterialName(uint identity, int material, Span<char> destination, out int written) =>
+        inner.TryWriteMaterialName(identity: Translate(identity: identity), material: material, destination: destination, written: out written);
     /// <inheritdoc/>
     public string? Name(uint identity) => inner.Name(identity: Translate(identity: identity));
 

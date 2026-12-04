@@ -16,9 +16,9 @@ using Xunit;
 namespace Puck.World.Tests;
 
 /// <summary>
-/// CONTRACT UNDER TEST: a seat routed to an authority the boot presentation cannot map it into (another document that no
-/// adjacency relates to the boot world) is presented in that authority's world, never at foreign coordinates in the boot
-/// frame. Two seats are split across two worlds: seat 1 stays home and seat 2 is routed to a destination that runs its
+/// CONTRACT UNDER TEST: a seat routed to an authority the boot presentation does not mirror and cannot map it into (one
+/// that no adjacency relates to the boot world, whatever document it runs) is presented in that authority's world, never
+/// at foreign coordinates in the boot frame. Two seats are split across two worlds: seat 1 stays home and seat 2 is routed to a destination that runs its
 /// own document. <see cref="WorldContinuum.PresentedElsewhere"/> names the destination for seat 2 alone. The boot frame
 /// holds no pose for seat 2, while its presented pose is the destination's own. The seat's view, drawn by the
 /// destination's <see cref="WorldRoutedScene"/>, emits exactly the program the destination's delivered definition
@@ -56,9 +56,11 @@ public sealed partial class WorldRoutedPresentationLawTests {
         StepTicks: 1680UL,
         Tick: 1UL
     );
+    // The boot authority's endpoint is the one whose clock this process owns, so the boot client mirrors it
+    // (WorldClient.Mirrors); every other authority's clock is its own.
     private static WorldAuthorityEndpoint Endpoint(string identity, WorldDefinition definition, Vector3 position) => new(
         adjacencies: static () => null,
-        clockOwnedHere: false,
+        clockOwnedHere: (identity == Home),
         definition: () => definition,
         identity: identity,
         nextInputTick: static () => 2UL,
@@ -101,7 +103,11 @@ public sealed partial class WorldRoutedPresentationLawTests {
         var homeEntity = boot.Mirror.Address(index: 0);
         var awayEntity = north.Mirror.Address(index: 0);
         var original = routes.Publish(endpoint: boot, entity: homeEntity, slot: 0);
-        var continuum = new WorldContinuum(adjacencies: new NoNeighbours(), client: ClientFixtures.Client(definition: home), routes: routes);
+        var client = ClientFixtures.Client(definition: home);
+
+        // The boot client mirrors the boot authority once that authority's first snapshot names it.
+        client.DeliverSnapshot(snapshot: Snapshot(authority: Home, position: HomePose), stream: default);
+        var continuum = new WorldContinuum(adjacencies: new NoNeighbours(), client: client, routes: routes);
 
         continuum.BeginFrame();
         var revision = continuum.Revision;
@@ -267,7 +273,9 @@ public sealed partial class WorldRoutedPresentationLawTests {
         Assert.True(condition: withDepartedSeat.CopyWords().AsSpan().SequenceEqual(other: withoutDepartedSeat.CopyWords()));
     }
     [Fact]
-    public void ASameDocumentAuthorityKeepsItsPoseInTheBootFrame() {
+    public void AnotherAuthorityOfTheBootDocumentIsPresentedInItsOwnScene() {
+        // The boot frame draws the boot authority's bodies, machines and state, so a seat routed to another authority
+        // running the same document sees that authority's scene, at its pose there.
         var home = Fixtures.BuildDocument();
         var client = ClientFixtures.Client(definition: home);
         var routes = new WorldSeatAuthorityRouter();
@@ -276,8 +284,8 @@ public sealed partial class WorldRoutedPresentationLawTests {
         _ = routes.Publish(endpoint: north, entity: north.Mirror.Address(index: 0), slot: 0);
         var continuum = new WorldContinuum(adjacencies: new NoNeighbours(), client: client, routes: routes);
 
-        Assert.Null(@object: continuum.PresentedElsewhere(slot: 0));
-        Assert.True(condition: continuum.TryResolveSeatPose(interpolationAlpha: 1f, orientation: out _, position: out var position, slot: 0));
+        Assert.Same(actual: continuum.PresentedElsewhere(slot: 0), expected: north);
+        Assert.True(condition: continuum.TryResolvePresentedSeatPose(interpolationAlpha: 1f, orientation: out _, position: out var position, slot: 0));
         Assert.Equal(actual: position, expected: AwayPose);
     }
     [Fact]

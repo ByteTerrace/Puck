@@ -2,8 +2,8 @@
 // spiral of treads round the trunk, out along each branch to its landing on a balcony and back to the trunk, and on up
 // to the last branch, which ends the walk on level 3. A module library: it hands its importers the walk's waypoints and
 // emits no document. Its route, `tree-walk` (treeWalkRoute), plays them as a player does, through seat 1's own controls;
-// the debug world's benchmark routes (benchmark-route.puck) and the tree's lab (labs/tree.puck) both carry it, and
-// tree-walk-tests.puck plays it headless in the lab and gates every waypoint.
+// the tree's lab (labs/tree.puck) carries it, and tree-walk-tests.puck plays it headless in the lab and gates every
+// waypoint.
 //
 // Every point is derived from the tree's own plan (gallery/layout.puck's `treeTreadWalk`, `treeBranchAt`,
 // `treeBranchLanding`, `treeLimbs`, `galleryFloor`), in the building's frame and stood where the world stands the
