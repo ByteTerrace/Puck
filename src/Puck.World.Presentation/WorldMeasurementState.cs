@@ -6,8 +6,9 @@ namespace Puck.World;
 /// <summary>
 /// The World's one settled-state answer (<see cref="IMeasurementState"/>): computes whether the running World is at
 /// rest for measurement from the five conditions every reading requires — bakes done, every residency landed, shade
-/// programs specialized, lighting settled (including background history fill), and the GPU clock at speed — or names
-/// every condition that is still moving. A headless host composes no renderer and is always settled.
+/// programs specialized, lighting settled (<see cref="SdfMeshIrradiance.MeasurementPending"/>: at rest with its history
+/// filled under a still lighting, its relight within its age bound under a moving one), and the GPU clock at speed — or
+/// names every condition that is still moving. A headless host composes no renderer and is always settled.
 /// </summary>
 /// <param name="binder">The presentation's screen binder, which owns bake and mesh-residency readiness across every
 /// residency the presentation renders.</param>

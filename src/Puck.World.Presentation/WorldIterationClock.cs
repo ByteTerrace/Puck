@@ -24,8 +24,8 @@ namespace Puck.World;
 /// (<see cref="SdfMeshPathBake.DrawsOwn"/>), the moment a changed form shows whole. <c>meshes</c>: the bakes are settled
 /// at the detail their demand asks and resident in the mesh region (<see cref="IWorldBakeReadiness.IsResidentSince"/>),
 /// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume has converged
-/// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a lighting that moves faster than
-/// the volume settles, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
+/// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a moving lighting such as a day
+/// clock's sun, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
 /// <c>frame</c> to <c>lit</c> by what kept the volume settling (<c>lit-waits</c>, <see cref="SdfMeshIrradiance.SettlingNow"/>),
 /// and the boot's line names where the time before its first frame went (<c>phases</c>, the process's marks,
 /// <see cref="Puck.Abstractions.ProcessClock.Mark"/>, in seconds from its start).
