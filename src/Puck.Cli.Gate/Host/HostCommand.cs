@@ -169,7 +169,7 @@ public static class HostCommand {
               GPU work is a World that opens a device (Puck.World or Puck.World.dll), or a test host for {string.Join(separator: ", ", values: HostProcesses.DeviceTestAssemblies)}
               whose arguments can select a Gpu-trait test: a run carrying --filter-not-trait Category=Gpu is not. Builds,
               restores, MSBuild nodes, compilers and shells never are, and the verb never counts itself.
-              Canary --list/--plan, parity/counters compare, and help run no GPU work.
+              Canary --list/--plan, counters compare, and help run no GPU work.
               reuseNodes counts MSBuild nodes left for reuse by a build or restore run without
               -nodeReuse:false.
 

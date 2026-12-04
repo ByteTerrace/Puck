@@ -357,25 +357,7 @@ lookup, which keeps a world portable and replayable.
 }
 ```
 
-## Generating artifacts from the CLI
-
-`puck font-atlas` exposes the production managed generator without creating a
-second implementation:
-
-```text
-puck font-atlas fonts/Inter-Regular.ttf \
-  --range U+0020-U+007E \
-  --range U+00A0-U+024F \
-  --face-index 0 \
-  --size 48 \
-  --output artifacts/inter-regular.json
-```
-
-The command writes loader-compatible JSON and a sibling PNG through
-`FontAtlasArtifactWriter`. Run `puck font-atlas --help` for the complete
-limits and packing options, including `--max-work`, `--max-geometry`,
-`--max-kerning-pairs`, `--max-font-bytes`, and `--max-glyphs`. Ctrl+C cancels
-generation cooperatively; source byte size is checked before allocating its buffer.
+## The committed fixed-UI bake
 
 The source TTFs behind the committed fixed-UI bake (Inter Regular/Medium/SemiBold,
 JetBrains Mono Regular) plus their OFL license texts are vendored at
@@ -423,7 +405,6 @@ resolver layer, not inside a generator.
 | `TextGlyphSampling` / `TextGlyphSamplingMode` | Resolved per-glyph sampling parameters + the decode strategy. |
 | `TextFontDefinition` / `TextFontCatalogDefinition` | The authoring contract for a document's own pinned fonts. |
 | `FontAtlasCatalogPacker` / `PackedFontAtlasCatalog` | Packs several logical atlases into one shared image. |
-| `FontAtlasArtifactWriter` | Writes an atlas's PNG and loader-compatible JSON metadata. |
 
 ## Verification
 
@@ -441,9 +422,9 @@ with fontTools and Shapely; its test fixtures and OFL license are checked in.
 ## Packaging
 
 `ByteTerrace.Puck.Text` depends on `Puck.Assets` and `Puck.Maths`.
-`FontAtlasArtifactWriter` and `FontAtlasImageDataLoader` write and read an
-atlas's raster image through `Puck.Assets`'s PNG codec (`PngEncoder` /
-`PngDecoder`)—Puck.Text has no video or audio dependency. The committed
+`FontAtlasImageDataLoader` reads an atlas's raster image through
+`Puck.Assets`'s PNG decoder (`PngDecoder`)—Puck.Text has no video or audio
+dependency. The committed
 pre-baked fixed-UI assets under `Assets/Fonts` are Puck's own oracle bake for
 its overlay HUD; they are not part of the package (runtime-authored fonts
 always go through the managed generator instead) and are consumed only by

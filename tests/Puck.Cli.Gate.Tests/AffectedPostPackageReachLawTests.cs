@@ -12,8 +12,8 @@ namespace Puck.Cli.Gate.Tests;
 public sealed class AffectedPostPackageReachLawTests {
     private const string Owner = "src/Engine/Post.cs";
 
-    private static readonly AffectedCanary GrainCanary = new(Directory: "tests/Canaries/grain", Files: ["tests/Canaries/grain/fixture.world.json"], Id: "grain", RequiresGpu: true);
-    private static readonly AffectedCanary PostCanary = new(Directory: "tests/Canaries/post", Files: ["tests/Canaries/post/fixture.world.json"], Id: "post", RequiresGpu: true);
+    private static readonly AffectedCanary GrainCanary = new(Directory: "tests/Canaries/grain", Files: ["tests/Canaries/grain/fixture.world.json"], Id: "grain");
+    private static readonly AffectedCanary PostCanary = new(Directory: "tests/Canaries/post", Files: ["tests/Canaries/post/fixture.world.json"], Id: "post");
     private static readonly AffectedProject Engine = new(Directory: "src/Engine", IsSuite: false, Name: "Engine", References: []);
     // Two post-process packages, grain and haze, each drawing its fragment stage under Assets.
     private static readonly RenderGraphPackageCatalog Packages = new(packages: [Package(id: "grain"), Package(id: "haze")]);

@@ -2,7 +2,7 @@ using Puck.World;
 using Puck.World.Machines;
 using Puck.World.Server;
 
-namespace Puck.Cli.Determinism;
+namespace Puck.Cli;
 
 // Constructs a fresh, disposable, in-process WorldServer over a WorldDefinition the same way
 // tests/Shared/World/Fixtures.Server.cs's FreshServer does, without referencing the test project (off limits to this

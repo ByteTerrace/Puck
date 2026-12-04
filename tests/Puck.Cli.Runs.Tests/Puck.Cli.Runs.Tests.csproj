@@ -11,7 +11,7 @@
         <RootNamespace>Puck.Cli.Runs.Tests</RootNamespace>
     </PropertyGroup>
     <ItemGroup>
-        <!-- The verbs that boot a World and judge it: canary, counters, parity, qualify, determinism and schema. -->
+        <!-- The verbs that boot a World and judge it: canary, counters, motion, qualify, sweep and schema. -->
         <ProjectReference Include="../../src/Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <!-- The laws that boot a real World run the repository's own Release output, so that build exists before the suite runs; nothing here links against it. -->
         <ProjectReference Include="../../src/Puck.World/Puck.World.csproj" ReferenceOutputAssembly="false" Private="false" />

@@ -36,7 +36,7 @@ console verb declares its usage and then parses its arguments by hand.
 generator, following the pattern the SDF field already uses
 ([field programs](field-programs.md)): one catalogue entry per member, and
 every reader generated from it. The named lanes remove an estimated 35,000 to
-50,000 hand-written lines, before a census of the `puck` verbs. Another 8,000
+50,000 hand-written lines. Another 8,000
 generated lines leave the tracked tree, and about 44,000 lines are test
 batteries and research mathematics that are counted as product source today.
 
@@ -59,8 +59,7 @@ allocation, the hot path) so the generated form is also the fast one, and
 each lane closes on a count taken the same way before and after.
 
 **What we still have to find out.** Whether the server's feature logic shrinks
-under the state and disclosure plans, how many `puck` verbs still pull their
-weight, and whether the committed model table can be generated inside the
+under the state and disclosure plans, and whether the committed model table can be generated inside the
 compile. Each is a step below with its check.
 
 ## How the lines were counted
@@ -179,7 +178,7 @@ of code lines.
 
 | Project | Lines | What it does | Found |
 |---|---|---|---|
-| Fourteen `Puck.Cli.*` projects | 59.0 | The `puck` verbs: runs and canaries (12.1), benchmarks (7.2), source analysis (7.1), worlds (6.2), release (6.1), the World harness (5.9) and the rest. | Unmeasured: which verbs anything still relies on ([step 9](#the-build-order)). |
+| Fourteen `Puck.Cli.*` projects | 59.0 | The `puck` verbs: runs and canaries (12.1), benchmarks (7.2), source analysis (7.1), worlds (6.2), release (6.1), the World harness (5.9) and the rest. | The verb census deleted the verbs nothing relied on; the commit that did it holds the table. |
 | `Puck.Mcp`, `Puck.Analyzers` | 6.7 | The MCP server and the analyzers and generators. | The generators in this plan grow `Puck.Analyzers`. |
 | Ten Azure projects | 13.9 | The provider: hosting, storage, functions, actors and the CLI's Azure verbs. | — |
 
@@ -456,7 +455,7 @@ stage), carrying and tethering (`WorldCarry` and `WorldTether`, 680), and
 flocking (`WorldFlockProfile`, 430), about 2,100 lines together. Whether each
 is a primitive that a motion program composes, or a feature a motion or rule
 program could express outright, is a design question.
-[Step 10](#the-build-order) is the memo that answers it, and its value is
+[Step 9](#the-build-order) is the memo that answers it, and its value is
 authorship first and lines second.
 
 ## Parallel paths
@@ -466,7 +465,7 @@ and storage compositions computed different content pins until one door
 computed both, and the write door and composition keyed screens differently
 until both read `WorldRowKeys`. The map found these pairs. Apart from the
 recipient streams, each was sized and not read, so
-[step 11](#the-build-order) decides what each one is worth.
+[step 10](#the-build-order) decides what each one is worth.
 
 - **Local and hosted.** `WorldRemoteAuthority` (1,300 lines),
   `WorldForwardedAuthority` and `LoopbackTransport` are, by their names, three
@@ -546,7 +545,7 @@ population (6,900), the body (6,900), the rule host (4,100) and grants
 leave one store, one write door and one stream; if they do, this code
 shrinks, and each of their closing steps should report the lines it removed.
 The renderer's runtime, the state arena and the host layers make up most of
-the remainder. [Step 11](#the-build-order) maps the server first, before
+the remainder. [Step 10](#the-build-order) maps the server first, before
 anyone sets a number for it.
 
 ### Targets by area
@@ -560,7 +559,7 @@ anyone sets a number for it.
 | Machines and cartridges | 48,000 | 47,000 | Dense; the cartridge validator joins the constraints family |
 | Machine batteries | 28,000 | 0 as source | Counted as tests |
 | Host, platform and input | 72,000 | 71,000 | Dense; the packet's copied techniques |
-| Tools and the Azure provider | 80,000 | Set by the verb census | Unmeasured |
+| Tools and the Azure provider | 80,000 | Unmeasured | Unmeasured |
 
 ## The build order
 
@@ -642,20 +641,15 @@ checkpoint form re-records what it invalidates in the same change.
 8. **Vulkan bindings from the registry (`vulkan-registry`).**
    *Check:* the four binding folders hold only the list of names and any
    escape; a windowed Vulkan boot of the debug world runs in the lead's batch
-   pass; `puck parity` agrees.
+   pass and draws as its Direct3D 12 boot does.
 
-9. **A verb census (`verb-census`).** For each `puck` verb, subcommand and
-   option, count what relies on it: workflows, skills, documents and other
-   verbs. Delete the ones nothing relies on, with their documents and tests.
-   *Check:* the census table in the commit, and the lines removed.
+9. **Features as programs (`authored-features`, a design lane).** For
+   surface holds, carrying, tethering and flocking, say whether a motion or
+   rule program can express it today, what mechanism is missing if not, and
+   what the standard package would hold.
+   *Check:* a memo with one ruling per behaviour and a step for each.
 
-10. **Features as programs (`authored-features`, a design lane).** For
-    surface holds, carrying, tethering and flocking, say whether a motion or
-    rule program can express it today, what mechanism is missing if not, and
-    what the standard package would hold.
-    *Check:* a memo with one ruling per behaviour and a step for each.
-
-11. **A map of the server (`server-map`, a design lane).** Read
+10. **A map of the server (`server-map`, a design lane).** Read
     `Puck.World.Server`'s feature logic and say which parts the state,
     disclosure and records plans already remove, which are parallel paths
     (local and hosted, file and storage, reload, mutation and undo), and what
@@ -664,12 +658,12 @@ checkpoint form re-records what it invalidates in the same change.
     *Check:* this page's "nobody knows" paragraph is replaced by figures and
     steps.
 
-12. **Lowering and writing back (`lower-and-lift`).**
+11. **Lowering and writing back (`lower-and-lift`).**
     *Check:* every construct that maps fields has no hand-written arm in
     `WorldDecompiler`; a save of an in-world edit writes the same source as
     before.
 
-13. **Walkers and the model table (`model-walkers`).** Prototype first:
+12. **Walkers and the model table (`model-walkers`).** Prototype first:
     generate `WorldModelShape`'s table inside the compile for ten types and
     compare it with `puck schema`'s.
     *Check:* if the tables agree, the committed file is deleted and the four

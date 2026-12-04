@@ -4,7 +4,7 @@ using Puck.Cli.Baselines;
 
 namespace Puck.Cli.Gate;
 
-public enum GateStepKind { Locks, Build, FileApp, CopyCli, Puck, DeviceSuite, Baseline, Canaries, Parity }
+public enum GateStepKind { Locks, Build, FileApp, CopyCli, Puck, DeviceSuite, Baseline, Canaries }
 public sealed record GateStep(string Name, GateStepKind Kind, string[] Arguments, bool Heavy = false, bool Gpu = false, bool Sources = false);
 /// <summary>The ordered batch qualification, shared by execution, help and the documentation laws.</summary>
 public static class GatePlan {
@@ -41,7 +41,6 @@ public static class GatePlan {
         .. BaselinesCommand.Artifacts.OrderBy(keySelector: static artifact => artifact.Name, comparer: StringComparer.Ordinal)
             .Select(selector: static artifact => new GateStep(("baselines " + artifact.Name), GateStepKind.Baseline, artifact.CheckArguments(), Heavy: true)),
         new("affected canaries", GateStepKind.Canaries, ["canary", "--gpu-jobs", "<gpu-jobs>", "<canaries>"], Heavy: true, Gpu: true),
-        new("parity", GateStepKind.Parity, ["parity"], Heavy: true, Gpu: true),
         .. DeviceSuites.Select(selector: static device => DeviceSuite(selection: device.Selection, suite: device.Suite)),
         new("docs citations", GateStepKind.Puck, ["docs", "citations"], Heavy: true, Gpu: true),
         new("verbs windowed", GateStepKind.Puck, ["verbs", "--check"], Heavy: true, Gpu: true),
@@ -70,7 +69,7 @@ public static class GatePlan {
     /// <param name="fileList">The JSON list of changed sources the format step checks.</param>
     /// <param name="sources">Whether any C# or <c>.puck</c> source changed.</param>
     /// <param name="gpu">Whether the run takes the GPU steps.</param>
-    /// <param name="affected">The affected plan, which chooses the baseline, canary and parity steps.</param>
+    /// <param name="affected">The affected plan, which chooses the baseline and canary steps.</param>
     /// <param name="suiteJobs">The most suites the affected step runs at once.</param>
     /// <param name="gpuJobs">The most canary legs the affected step keeps on the GPU at once, with
     /// <paramref name="gpu"/>.</param>
@@ -79,7 +78,6 @@ public static class GatePlan {
         foreach (var step in Steps) {
             if ((step.Gpu && !gpu) || (step.Sources && !sources)) { continue; }
             if ((step.Kind == GateStepKind.Baseline) && !affected.Baselines.Any(predicate: artifact => (artifact.Name == step.Arguments[1]))) { continue; }
-            if ((step.Kind == GateStepKind.Parity) && !affected.Parity) { continue; }
             if (step.Kind == GateStepKind.Canaries) {
                 if (affected.Canaries.Count > 0) { yield return step with { Arguments = ["canary", "--gpu-jobs", gpuJobs.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), .. affected.Canaries] }; }
                 continue;

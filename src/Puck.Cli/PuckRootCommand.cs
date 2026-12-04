@@ -13,11 +13,9 @@ using Puck.Cli.Cartridges;
 using Puck.Cli.Channel;
 using Puck.Cli.Counters;
 using Puck.Cli.Deps;
-using Puck.Cli.Determinism;
 using Puck.Cli.Docs;
 using Puck.Cli.Evals;
 using Puck.Cli.Firmware;
-using Puck.Cli.FontAtlas;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
@@ -30,7 +28,6 @@ using Puck.Cli.Motion;
 using Puck.Cli.NuGet;
 using Puck.Cli.Official;
 using Puck.Cli.Packaging;
-using Puck.Cli.Parity;
 using Puck.Cli.PublishRelease;
 using Puck.Cli.PullRequest;
 using Puck.Cli.Qualification;
@@ -81,7 +78,7 @@ public static class PuckRootCommand {
             ArtifactsCommand.Create(),
             .. CliExtensions.Installed.Contributions<WorldReleaseHost>().Select(entry => entry.Value.CreateCommand(clock: clock)),
             BaselinesCommand.Create(),
-            BenchRunner.Create(clock: clock, sampleHost: BenchHost()),
+            BenchRunner.Create(sampleHost: BenchHost()),
             BenchmarkCommand.Create(sampleHost: BenchHost()),
             BrandingCommand.Create(),
             BundleCommand.Create(),
@@ -92,11 +89,9 @@ public static class PuckRootCommand {
             CountersCommand.Create(),
             DeclarationsCommand.Create(),
             DepsCommand.Create(),
-            DeterminismCommand.Create(),
             DocsCommand.Create(),
             EvalsCommand.Create(clock: clock),
             FirmwareCommand.Create(),
-            FontAtlasCommand.Create(),
             FormatCommand.Create(),
             GateCommand.Create(clock: clock),
             HostCommand.Create(),
@@ -111,7 +106,6 @@ public static class PuckRootCommand {
             NuGetCommand.Create(),
             OfficialCommand.Create(),
             PackagesCommand.Create(),
-            ParityCommand.Create(),
             PublishCommand.Create(),
             PullRequestCommand.Create(),
             QualifyCommand.Create(),

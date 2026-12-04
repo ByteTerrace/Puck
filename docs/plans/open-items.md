@@ -5288,7 +5288,7 @@ retirement.
   deletes a corrupt cached object by path and `ContentAddressedStore` writes
   objects by path, both under `update.lock`.
 - CI's steady state: the producer is one serial job, then four shards.
-  Packing, publishing and the determinism record could overlap, and a shard
+  Packing and publishing could overlap, and a shard
   could restore only its own assemblies' outputs
   ([CI and releases](../development/ci.md#build-and-validate)).
 - Finish the shared shader cache ([freshness](../reference/shaders.md#freshness)):
@@ -5634,7 +5634,7 @@ Launch and process lifecycles, each a [low]:
 CLI maturity remainders, each a [low]:
 
 - Refusals come in several shapes: `ERROR: ...` lines in `puck test`,
-  `landing`, `parity`, `canary` and `bench world` against `CliExit.Refuse`'s
+  `landing`, `canary` and `bench world` against `CliExit.Refuse`'s
   shared line. A lease refusal and the child's own failure can both exit 2.
 - The test batch watchdog writes its cause only to the batch's `.stderr.log`;
   `sweep` regex-scrapes `puck test`'s output for verdict counts.
@@ -5645,14 +5645,13 @@ CLI maturity remainders, each a [low]:
   line on the same output.
 - Not re-read at the head, so verify before acting: option names that drift
   between siblings; `disclosure` overrides that skip the fixture's validation;
-  absolute backslash paths in `lint`, `decompile`, `creation`, `mesh`,
-  `font-atlas` and `embed`; no `--json` on `lint`, `compile` and
+  absolute backslash paths in `lint`, `decompile`, `creation`, `mesh` and
+  `embed`; no `--json` on `lint`, `compile` and
   `embed --check`; `cartridge-cost`'s text-only output; `docs build --site`
   and `laws prove` refusing late; the mesh and creation verbs' copied
   helpers; `official verify`'s nested records read strictly; `setup-puck`
   repeating the `nuget smoke` logic in bash;
-  `bench world`'s unpaced idle-tick row and `bench startup`'s pooled summary;
-  `bench state-evidence`'s stale pinned digests.
+  `bench world`'s unpaced idle-tick row and `bench startup`'s pooled summary.
 - Generate `docs/reference/cli.md`'s verbs index and a synopsis per verb from
   `PuckRootCommand`'s command tree, written and `--check`ed by a docs verb as
   `puck vocabulary` is. It replaces hand-typed option fences and defaults
@@ -7178,14 +7177,18 @@ when qualification is called.
   listener work finishes: a single companion authority still receives a
   pre-picked UDP port, and the stub-manifest branch still builds
   `Puck.Launcher.Stub` in place.
-- Cross-backend parity (`puck parity`), the only automated gate on the shared
-  engine contract. The gallery root and labs author no `captures` rows for it
-  and have no contract file. On the call: author captures and a contract against
-  the gallery root and labs (never the retired debug world), record them on
-  the RTX 4070 and point the gate at them, after lighting and body scale land;
-  the rendering plan's owed GPU legs wait on it.
-- Cross-host determinism (`puck determinism`): every scenario's tick, system
-  and document hashes.
+- Cross-backend parity. The `puck parity` verb was deleted with no live
+  fixture to run (no world under `worlds/` authors `captures` rows or a
+  contract); the World still writes a `puck.parity.manifest.v1` for its
+  `captures` rows. On the call: author captures and a contract against the
+  gallery root and labs (never the retired debug world), and restore the
+  comparison from Git history (`src/Puck.Cli.Runs/Parity/`) or rebuild it on
+  `WorldOffscreenLeg`, after lighting and body scale land; the rendering
+  plan's owed GPU legs wait on it.
+- Cross-host determinism. The `puck determinism` verb was deleted with its
+  manifest quarantined; `puck test --reproduce` shows two runs agree on one
+  host. On the call, restore its recorder from Git history
+  (`src/Puck.Cli.Runs/Determinism/`) over a live manifest.
 - Counted render work (`puck counters`): the floor, Nexus, courtyard and sky
   workloads; the verb's default shadow workload and the seated-avatar workload
   stay live.

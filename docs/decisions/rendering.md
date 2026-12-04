@@ -1861,12 +1861,10 @@ as bytes per tick and bytes per frame, beside and separate from the
 simulation's cycle bound, and a document over its ceiling is refused at
 validation naming the pipeline and the binding. A state-bound parameter adds a
 second tick, the one its regions were refreshed at, pinned by the capture hold
-along with the simulation. A capture carries it as its region tick, and
-`puck parity`'s tick verdict holds it to the armed tick, ordered before the
-pixel verdict, so a skewed capture fails as a skew. `puck parity` pins one
-reference tier, `high`, and its `bound` station's pixels depend on a bound row
-the world's own rules move. Hardware observations also run at `high` and meet
-that device's worst-frame bar.
+along with the simulation. A capture carries it as its region tick, so a
+comparison of two captures can tell a skewed capture from a pixel difference.
+Hardware observations run at the `high` tier and meet that device's
+worst-frame bar.
 
 ## A far viewer draws a world's far product
 

@@ -13,13 +13,9 @@ namespace Puck.Cli;
 
 /// <summary>
 /// The world-authoring verbs this assembly holds, and the startup every process that runs them shares. The <c>puck</c>
-/// root composes <see cref="Verbs"/> beside every other verb, and the assembly also runs on its own as the world
-/// compiler a verb starts in a process of its own (<c>puck parity</c>'s tree compile).
+/// root composes <see cref="Verbs"/> beside every other verb, and the assembly also runs on its own.
 /// </summary>
 public static class WorldsRoot {
-    /// <summary>This assembly's file name: the world compiler, beside the <c>puck</c> CLI that composes it.</summary>
-    public const string CompilerAssembly = "Puck.Cli.Worlds.dll";
-
     /// <summary>Creates this assembly's verbs.</summary>
     /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, lint, lsp, mesh, migrate, reach, registry, test, verbs and vocabulary.</returns>
     public static IEnumerable<Command> Verbs() => [
