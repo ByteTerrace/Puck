@@ -131,7 +131,7 @@ over but this repository:
    owner agreed after talking it through:
    - **Confirm the menu rules land in the live gallery.** Growing a row now
      moves only that row (`StateArena.PlaceRow`), and its price
-     (`ArenaReservation.Work`) is what the row adds, so a player's first write
+     (`ArenaReservation.Price`) is what the row adds, so a player's first write
      to a per-player row is no longer refused for re-laying out the arena. Boot
      `worlds/gallery/gallery.puck` with two seats, `world.wait bakes`, and read
      that `world.rule.failures` counts no `MutationRejected` from the menu
