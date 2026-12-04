@@ -35,7 +35,7 @@
         <!-- puck.probe.v1 kind manifests and their kernel HLSL sources ship as content; each kernel's entry points compile
              at build (@(ProbeKernelSource) in build/Shaders.targets) to the bytecode each kernel host runs, which ships
              beside them, because a host creates a kernel from its bytecode and compiles nothing. -->
-        <Content Include="Assets/Probes/**" Exclude="Assets/Probes/**/*.dxbc;Assets/Probes/**/*.spv;Assets/Probes/**/*.hash" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets/Probes/**" Exclude="Assets/Probes/**/*.dxbc;Assets/Probes/**/*.dxil;Assets/Probes/**/*.spv;Assets/Probes/**/*.hash" CopyToOutputDirectory="PreserveNewest" />
         <ProbeKernelSource Include="Assets/Probes/average.hlsl;Assets/Probes/faerie.hlsl;Assets/Probes/ir-blob.hlsl;Assets/Probes/ir-marker.hlsl" Entry="accumulate" />
         <ProbeKernelSource Include="Assets/Probes/average.hlsl;Assets/Probes/faerie.hlsl;Assets/Probes/ir-blob.hlsl;Assets/Probes/ir-marker.hlsl" Entry="finalize" />
     </ItemGroup>

@@ -163,21 +163,16 @@ public static class WorldPresentationCopy {
             GenerationId: 0UL,
             InstanceName: endpoint.Identity,
             Mirror: endpoint.Mirror,
-            Observation: ((session.Withheld is null)
+            Observation: ((session.Proof(table: in table) is { } proof)
                 ? new WorldObservationAdmission(
                     CanObserve: true,
                     // Nothing measures a remote world's envelope here: its authority sizes it.
                     Disclose: static _ => null,
                     Ended: false,
-                    // The authority proved the session disclosed what the stream is from the relayed run's first tick on,
-                    // so the scene the stream feeds is the session's for the deliveries of the span the table was relayed
-                    // in from that tick, and no other: the stream's authority cuts it at a restored checkpoint, so the
-                    // span carries the timeline too. The run stays open while the tables go on showing the session; the
-                    // table that withholds it reaches this process ahead of every record of the tick that ended it and
-                    // takes the proof away. The frame is the endpoint mirror's, of that stream (WorldSceneShare.Names),
-                    // so no frame of this process's own fan-out or of another stream is judged by it.
-                    Proof: new WorldSceneShare(ContentFirst: session.Since, End: null, First: session.Since, Generation: table.Generation, Scene: default, SharesAuthority: true,
-                        SharesContent: true, Stream: table.Stream, Timeline: -1L),
+                    // The frame is the endpoint mirror's, of the table's stream (WorldSceneShare.Names), covered only once
+                    // its mirror applied a record from the run's opening table on, so no frame of this process's own
+                    // fan-out, of another stream, or of an image delivered before the run is judged covered by it.
+                    Proof: proof,
                     Session: default,
                     Tier: session.Tier,
                     Token: token,

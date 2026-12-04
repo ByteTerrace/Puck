@@ -170,6 +170,10 @@ public sealed partial class WorldScreenBinder {
 
         var identity = scene.Name;
 
+        // The sight judges a routed scene from its first frame, as it judges the world's own: one no rendering view sees or
+        // is led to (Want) parks on the pressed wait rather than staying resident because a reader binds its image, so a
+        // scene no view demands bakes nothing past its arrival.
+        residency.JudgeBySight();
         scene.Film = views => FilmScene(
             scene: scene,
             views: views

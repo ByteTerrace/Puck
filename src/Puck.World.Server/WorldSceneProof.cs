@@ -31,7 +31,5 @@ public sealed class WorldSceneProof {
     public bool IssuedBy(WorldServer server) => ReferenceEquals(objA: m_server, objB: server);
 
     // Ends the range before the delivery whose proof differs, or at the moment the stream stops observing.
-    internal void Close(ulong end) {
-        if (m_share.End is null) { m_share = (m_share with { End = Math.Max(val1: end, val2: m_share.First) }); }
-    }
+    internal void Close(ulong end) => m_share = m_share.Closed(end: end);
 }

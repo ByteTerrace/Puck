@@ -261,6 +261,24 @@ public static class SdfMeshTier {
     /// <param name="coarsest">The group's coarsest tier (<see cref="Coarsest"/>).</param>
     /// <returns>The tier, between the two; the finest where the finest is past the coarsest.</returns>
     public static int Clamp(int tier, int finest, int coarsest) => Math.Clamp(value: tier, min: finest, max: Math.Max(val1: finest, val2: coarsest));
+    /// <summary>Returns a group's far tier: the tier a far product (<see cref="SdfFarProduct"/>) reads the group at. The
+    /// product's cell is read as a display pixel (<see cref="Of"/>), so the group's cell stays under half of it, but never
+    /// finer than the group's floor, which is all its own lattice holds unrefined. A group whose box stays under the
+    /// product's least size enters no product (<see cref="SdfFarProductOptions.MinimumSize"/>) and is read at its
+    /// coarsest rung.</summary>
+    /// <param name="cell">The product's cell, in metres (<see cref="SdfFarProductOptions.Cell"/>).</param>
+    /// <param name="minimumSize">The product's least size, in metres; zero keeps every group.</param>
+    /// <param name="longestExtent">The longest extent of the group's planned box, in metres.</param>
+    /// <param name="floor">The group's floor tier (<see cref="Floor"/>).</param>
+    /// <param name="coarsest">The group's coarsest tier (<see cref="Coarsest"/>).</param>
+    /// <returns>The tier, from the floor to the coarsest rung.</returns>
+    public static int Far(float cell, float minimumSize, float longestExtent, int floor, int coarsest) {
+        var top = Math.Max(val1: floor, val2: coarsest);
+
+        return (((minimumSize > 0f) && (longestExtent < minimumSize))
+            ? top
+            : Math.Clamp(value: Of(pixel: cell), min: floor, max: top));
+    }
 
     // The coarsest tier whose cell is at most a spacing (the exponent of its ratio to the base cell, exact where a
     // rounded logarithm can land on the rung above); zero for a spacing under the base cell or none.

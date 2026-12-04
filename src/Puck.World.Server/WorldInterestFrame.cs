@@ -8,7 +8,7 @@ namespace Puck.World.Server;
 
 // A primer and an ordinary tick may report the same tick number. Only one hub publication shares an index.
 internal interface IWorldInterestSink {
-    void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame);
+    void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame, in WorldStreamStamp stream);
 }
 
 internal readonly record struct WorldBodyView(WorldInterestFrame Frame, WorldSinkDisclosure Disclosure) {

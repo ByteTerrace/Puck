@@ -105,7 +105,11 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // The decoded continuation's parts, taken when first compared.
         public readonly ulong[] EntryParts = new ulong[WorldPopulation.PredictedBodyPartCount];
         public bool EntryPartsTaken;
+        // What the seat is bound to (Bind): its authority, the delivery span of that authority's mirror and the body's
+        // address there, index and generation.
         public WorldAuthorityEndpoint? Endpoint;
+        public Puck.Abstractions.Presentation.DeliverySpan? Span;
+        public WorldEntityAddress Entity;
         // The tip of each prediction by the authority tick it reached, and the distance by which the authority last missed one.
         public readonly (ulong Tick, FixedVector3 Position)[] Trail = new (ulong Tick, FixedVector3 Position)[64];
         public ulong ConfirmedAt = ulong.MaxValue;
@@ -119,8 +123,9 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         public readonly SlidingAggregate<MinMonoid<long>, long, long> Leads = new(capacity: 16);
         public uint LeadSequence;
         public ulong LeadEpoch;
-        // The owner incarnation (WorldSeatSentInput.Incarnation) the leads were timed under.
-        public long Incarnation;
+        // The owner incarnation (WorldSeatSentInput.Incarnation) the leads were timed under, or null when none since the
+        // seat was bound.
+        public long? Incarnation;
         public double PredictedAt = double.NaN;
         public bool Predicted;
         public string Reason = "no prediction asked";
@@ -219,20 +224,69 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     public long InputCorrectionsOf(int cause) => m_inputCauses[cause];
 
     /// <inheritdoc/>
+    /// <remarks>Invariant: everything a seat holds of its prediction (the cached answer, the path, the trail of tips, the
+    /// correction, the leads and the clock its input is timed by) was taken in one delivery span of one authority's
+    /// mirror, of one incarnation of the body. This is the one door every prediction passes: it binds the seat to the
+    /// span and body it reads before anything is read or answered (<see cref="Bind"/>), forgets all of it when either
+    /// moved, and refuses an answer whose span moved while it was computed.</remarks>
     public bool TryPredict(int slot, out WorldPredictedBody body) {
         var seat = m_seats[slot];
         var clock = client.SeatClockSeconds;
+        var routed = client.TrySeatInputOwner(owner: out var owner, route: out var route, slot: slot);
+        var span = Bind(route: (routed ? route : null), seat: seat, slot: slot);
 
         if (seat.PredictedAt != clock) {
             var shown = (seat.Predicted ? seat.Body : (WorldPredictedBody?)null);
 
             seat.PredictedAt = clock;
-            seat.Reason = (Predict(body: out seat.Body, seat: seat, shown: shown, slot: slot) ?? string.Empty);
+            seat.Reason = ((routed ? Predict(body: out seat.Body, owner: owner, route: route!, seat: seat, shown: shown, slot: slot) : "the seat's input is not admitted at its authority") ?? string.Empty);
+            // The continuation, the answer and the poses read were the span's the seat is bound to only while it stands.
+            if ((seat.Reason.Length == 0) && !ReferenceEquals(objA: span, objB: route!.Endpoint.Mirror.DeliverySpan)) {
+                seat.Reason = "the seat's delivery span moved while it was predicted";
+            }
             seat.Predicted = (seat.Reason.Length == 0);
         }
 
         body = seat.Body;
         return seat.Predicted;
+    }
+    // Binds a seat to the delivery span of its authority's mirror and the incarnation of the body it predicts, and
+    // forgets everything it held when either moved: a restore, a cut or a crossing can replace the span while the
+    // endpoint, the body's index and the seat clock stand, and every tick, pose and answer of the replaced span is
+    // another timeline's. Answers the span bound, or null for a seat with no remote body to predict.
+    private Puck.Abstractions.Presentation.DeliverySpan? Bind(Seat seat, int slot, WorldAuthorityRoute? route) {
+        var remote = ((route is not null) && !route.Endpoint.ClockOwnedHere && (route.EntityIndex >= 0));
+        var endpoint = (remote ? route!.Endpoint : null);
+        var span = (remote ? endpoint!.Mirror.DeliverySpan : null);
+        var entity = (remote ? route!.Entity : default);
+
+        if (ReferenceEquals(objA: seat.Endpoint, objB: endpoint) && ReferenceEquals(objA: seat.Span, objB: span) && (seat.Entity == entity)) {
+            return span;
+        }
+        var timed = (seat.Span is not null);
+
+        seat.Endpoint = endpoint;
+        seat.Span = span;
+        seat.Entity = entity;
+        seat.PredictedAt = double.NaN;
+        seat.Predicted = false;
+        seat.Body = default;
+        seat.Reason = "no prediction asked";
+        seat.PathLive = false;
+        seat.CrossedAt = null;
+        seat.CrossedReason = null;
+        Array.Clear(array: seat.Trail);
+        seat.ConfirmedAt = ulong.MaxValue;
+        seat.Error = null;
+        seat.Correction = default;
+        // The leads are timed again from the answers the new span gives, the one standing as it opens taken as seen.
+        seat.Leads.Clear();
+        seat.Incarnation = null;
+        // The seat's clock was anchored on the replaced span's ticks; its next send anchors it on the new span's.
+        if (timed && remote) {
+            client.SeatSentInput(slot: slot).Clock.Reset();
+        }
+        return span;
     }
 
     /// <inheritdoc/>
@@ -285,11 +339,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     }
     // Predicts one seat's body, answering null, or why it predicted nothing. shown is the prediction the seat presented
     // last, which a replaced path is a correction of.
-    private string? Predict(Seat seat, int slot, WorldPredictedBody? shown, out WorldPredictedBody body) {
+    private string? Predict(Seat seat, int slot, Principal owner, WorldAuthorityRoute route, WorldPredictedBody? shown, out WorldPredictedBody body) {
         body = default;
-        if (!client.TrySeatInputOwner(owner: out var owner, route: out var route, slot: slot)) {
-            return "the seat's input is not admitted at its authority";
-        }
         if (route.Endpoint.ClockOwnedHere || (route.EntityIndex < 0)) {
             return "the seat's authority runs in this process";
         }
@@ -313,14 +364,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
 
         var sent = client.SeatSentInput(slot: slot);
 
-        // Every authority numbers its own ticks: a seat that crossed to another times its input against it afresh.
-        if (!ReferenceEquals(objA: seat.Endpoint, objB: endpoint)) {
-            seat.Endpoint = endpoint;
-            seat.Leads.Clear();
-            seat.ConfirmedAt = ulong.MaxValue;
-            seat.Error = null;
-            seat.PathLive = false;
-        }
+        // Every authority, and every span of one, numbers its own ticks: the seat was bound to this one (Bind), so it
+        // times its input against it afresh.
         if (!ReferenceEquals(objA: sent.Endpoint, objB: endpoint) || !sent.Clock.IsAnchored) {
             return "no input is sent to the seat's authority yet";
         }

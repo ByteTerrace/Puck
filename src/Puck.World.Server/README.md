@@ -1958,9 +1958,17 @@ chain and the verifier's age limits. Readers and the idle timer refresh the verd
 when trust changes. The row mailbox checks the cached verdict before applying a request.
 Closing a
 session cancels its observation/intent streams and revokes peer grants through
-the ordinary disconnect lifecycle. Rebuilds disconnect transferred embodiments
-whose admission entry disappeared; socket/control-session owners perform their
-own single disconnect so delayed cleanup cannot revoke a resumed generation.
+the ordinary disconnect lifecycle. Any install that replaces the admission
+policy (a `world.admission` mutation, an undo, a reload, a reset) re-authorizes
+every connected peer in its own authority transition: `TryPrepareDocument`
+folds into the transition the rows a peer no row admits any longer holds, and
+the rows its prior admission minted that its current row does not
+(`WorldGrants.PeerAdmissionRemovals`); `CommitInstall` then mints what the new
+row grants (`WorldGrants.ReauthorizePeers`). A change to the federated-authority
+rows also ends every session, since a session keeps no record of the row that
+admitted it. Re-authorization disconnects transferred embodiments whose
+admission entry disappeared; socket/control-session owners perform their own
+single disconnect so delayed cleanup cannot revoke a resumed generation.
 Authenticated federation connections have their
 own `WorldPeerHost.MaximumFederationConnections` cap (256), independent of
 unauthenticated handshakes and the population table, bounding socket cost and
@@ -2045,13 +2053,19 @@ population body plus grant rows. It takes a `WorldAdmissionVerdict` and nothing
 else—no arm accepts raw `WorldGrant` rows—and only
 `WorldAdmissionDoor` produces one: from a verified attestation claim
 (`TryAdmit`), from an already-verified identity re-matched against a candidate
-document (`TryMatchEntry`, the whole-document rebuild's re-authorization), or
+document (`TryMatchEntry`, the re-authorization an admission change runs), or
 from an authenticated federation authority's namespace (`TryAdmitArrival`).
 A caller with no verdict is refused by name rather than admitted on a default
-seed. `WorldGrants.BuildAdmissionGrants` fills in the two fields a template
-cannot carry—the `Peer` principal, and a `body:<n>` subject for a template
+seed. `WorldAdmissionGrant.MintFor` fills in the two fields a template
+cannot carry—the grantee, and a `body:<n>` subject for a template
 that authored none (`WorldAdmissionGrant.SubjectFor`)—and passes every other
-field through, so an authored template states exactly what the peer holds.
+field through, so an authored template states exactly what the peer or session
+holds.
+
+Only the operator writes the `admission` section: it is operator-only
+(`WorldSectionFacts.IsOperatorOnly`, beside `grants` and the program sections),
+and `WorldGrants.TryAdmitMutation` refuses every other principal's mutation of
+it before it reads a grant, whatever the principal holds.
 
 Verification returns its selected `TrustListEntry`; admission retains its mode
 and complete pinned identity as `WorldAdmissionTrustIdentity`. Reauthorization

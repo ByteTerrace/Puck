@@ -11,15 +11,15 @@
 // Channel sign conventions: x is -1 at the left edge and 1 at the right; y is -1 at the bottom edge and 1 at the
 // top (the same y-up convention a stick axis carries).
 
-Texture2D<float4> Source : register(t0);
+Texture2D<float4> Source : register(t8);
 
 cbuffer ProbeConfig : register(b0) {
     float threshold;
     float minCoverage;
 };
 
-RWStructuredBuffer<uint> Accumulate : register(u0);
-RWStructuredBuffer<float> Channels : register(u1);
+RWStructuredBuffer<uint> Accumulate : register(u2);
+RWStructuredBuffer<float> Channels : register(u3);
 
 #include "probe-accumulate.hlsli"
 

@@ -211,7 +211,7 @@ public sealed partial class SdfWorldTables {
     /// after this call.</param>
     /// <param name="released">The callback run once the object is disposed, or <see langword="null"/> for none.</param>
     public void RetireBackgroundResource(GpuRegion replaced, Action? released = null) {
-        var item = ((released is null) ? (IDisposable)replaced : new ReleasedRegion(Region: replaced, Released: released));
+        var item = new ReleasedRegion(Region: replaced, Released: released, Work: m_gpuWork);
         var buffer = replaced.Buffer(slot: 0);
 
         if (!ReferenceEquals(objA: m_meshIrradiance, objB: buffer)) {
@@ -225,13 +225,29 @@ public sealed partial class SdfWorldTables {
         m_meshIrradianceUnbinding = unbinding;
         m_retired.Hold(item: item, pendingUse: () => (m_uploadedBindingRevision < unbinding.Revision));
     }
-    // A retired region whose owner waits to hear it was disposed.
-    private sealed record ReleasedRegion(GpuRegion Region, Action Released) : IDisposable {
+    // A retired background region. Its release is a cause that can give the quiescent background work something to take
+    // (a client that waited for the room or the retirement, as the probe service's relayout does), so it wakes the work
+    // after its owner hears: the one door every background retirement passes, so none releases without the wake
+    // (SdfGpuWork's quiescence invariant).
+    private sealed record ReleasedRegion(GpuRegion Region, Action? Released, SdfGpuWork Work) : IDisposable {
         public void Dispose() {
             Region.Dispose();
-            Released();
+            Released?.Invoke();
+            Work.Wake();
         }
     }
+
+    // The highest binding revision a retirement waits for an upload to carry (OweUploadThrough): the unbinding of a
+    // retired irradiance table (SettleMeshIrradiance) or of replaced light masks (BindMeshIrradianceLights).
+    private long m_retiredThroughRevision = -1;
+
+    private void OweUploadThrough(long revision) => m_retiredThroughRevision = Math.Max(val1: m_retiredThroughRevision, val2: revision);
+
+    /// <summary>Gets whether a retirement waits for an upload of these tables that has not been submitted: a retired
+    /// irradiance table no preparation has unbound yet, or a binding a retirement waits on that no upload has carried.
+    /// Until one does, the retired buffer stays held and the background work stays unbound, so a frame stages such
+    /// tables whether or not a view renders them (<see cref="SdfWorldPasses.ReadsPrepared"/>).</summary>
+    internal bool RetirementOwesUpload => ((m_meshIrradianceUnbinding is not null) || (m_uploadedBindingRevision < m_retiredThroughRevision));
 
     // Device teardown after drain/loss releases even unsubmitted carries.
     private void DisposeRetired(ulong completed) => m_retired.Release(completed: completed, release: static replaced => replaced.Dispose());

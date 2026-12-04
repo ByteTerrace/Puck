@@ -219,6 +219,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "The subject this world signs its federation claims under, which its admitted peers' rows name: its own namespace in the federation, never the authority's. Requires --federation-key-file. Absent uses the document's host.authorityNamespace, else the boot instance's name.",
     };
+    // The remote authority's transport key, for a federation-keyed --connect run: the destination is then authenticated by
+    // the key it listens with, as a signed-in player's connection is, rather than by a row this run's document must carry.
+    var connectKeyOption = new Option<string?>(name: "--connect-key") {
+        DefaultValueFactory = static _ => null,
+        Description = "The lowercase SHA-256 fingerprint of the remote authority's transport key (the peer= value of its [world.listen: bound …] line). With --connect and --federation-key-file, the destination is authenticated by that key alone.",
+    };
     var peerJitterMsOption = new Option<int?>(name: "--peer-jitter-ms") {
         CustomParser = static result => {
             if ((result.Tokens.Count == 1) && int.TryParse(s: result.Tokens[0].Value, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var jitter) && (jitter >= 0) && (jitter <= 2000)) {
@@ -287,6 +293,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         devicesOption,
         federationKeyFileOption,
         federationSubjectOption,
+        connectKeyOption,
         peerJitterMsOption,
         peerJitterSeedOption,
         authenticationConfigFileOption,
@@ -363,6 +370,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         return 1;
     }
     var connectAuthority = ((connectTarget is not null) ? authorityNamespace : null);
+    var connectKey = parseResult.GetValue(option: connectKeyOption);
+
+    if ((connectKey is not null) && ((connectTarget is null) || (parseResult.GetValue(option: federationKeyFileOption) is null) || !Puck.Abstractions.ContentDigest.IsHex(text: connectKey) || !string.Equals(a: connectKey, b: connectKey.ToLowerInvariant(), comparisonType: StringComparison.Ordinal))) {
+        Console.Error.WriteLine(value: "[world.authority: --connect-key names the remote authority's lowercase SHA-256 transport key fingerprint, and needs --connect and --federation-key-file]");
+        return 1;
+    }
     Puck.World.Server.WorldExtensionConfiguration? extensionsConfiguration = null;
 
     if (parseResult.GetValue(option: extensionsConfigFileOption) is { } extensionsPath) {
@@ -628,6 +641,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             Console.Error.WriteLine(value: $"[world.federation: authority={oracle.AuthorityIdentity} domain={oracle.Domain} publicKey={Convert.ToBase64String(inArray: oracle.PublicKeySubjectPublicKeyInfo)}]");
             authenticator = new Puck.World.Protocol.WorldAttestedAuthenticator(
                 oracle: oracle,
+                remoteKeyHash: connectKey,
                 // Read on network threads while a tick runs, so it reads the policy the last install published. An
                 // issuer's root is trusted beside the document's own key-bearing rows.
                 trustEntries: () => {

@@ -150,6 +150,8 @@ public static class WorldRecipientMutations {
         [typeof(WorldMutation.Batch)] = "each member and each guard is admitted on its own",
         [typeof(WorldMutation.SetDefaultSeatKit)] = "it replaces a kit's name, which spells no state row",        [typeof(WorldMutation.UpsertGrant)] = "a grant change is the grants' own transition",
         [typeof(WorldMutation.RemoveGrant)] = "a grant change is the grants' own transition",
+        [typeof(WorldMutation.UpsertAdmission)] = "an admission change is the operator's alone, and the grants' own transition re-authorizes its peers",
+        [typeof(WorldMutation.RemoveAdmission)] = "an admission change is the operator's alone, and the grants' own transition re-authorizes its peers",
         [typeof(WorldMutation.UpsertGroupKind)] = "a group change is the grants' own transition",
         [typeof(WorldMutation.RemoveGroupKind)] = "a group change is the grants' own transition",
         [typeof(WorldMutation.FormGroup)] = "a group change is the grants' own transition",

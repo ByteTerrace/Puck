@@ -112,6 +112,7 @@ public sealed partial class SdfFieldEvaluator {
         var powerWork = new PowerWork();
         Span<FixedGradient> scopes = stackalloc FixedGradient[SdfProgramBuilder.MaxFieldScopeDepth];
         var scopeDepth = 0;
+        var walked = 0L;
 
         distance = result;
         DualMissed = false;
@@ -127,6 +128,7 @@ public sealed partial class SdfFieldEvaluator {
                     }
                 }
 
+                walked++;
                 ref readonly var instruction = ref instructions[index];
 
                 switch (instruction.PointAction) {
@@ -198,13 +200,18 @@ public sealed partial class SdfFieldEvaluator {
                             break;
                         }
                     default: {
+                            SdfQueryWork.ProcessWork.Add(amount: walked, kind: SdfQueryWork.GradientInstructions);
                             return false;
                         }
                 }
-                if (DualMissed) { return false; }
+                if (DualMissed) {
+                    SdfQueryWork.ProcessWork.Add(amount: walked, kind: SdfQueryWork.GradientInstructions);
+                    return false;
+                }
             }
         }
 
+        SdfQueryWork.ProcessWork.Add(amount: walked, kind: SdfQueryWork.GradientInstructions);
         powerWork.Publish();
         distance = result;
 

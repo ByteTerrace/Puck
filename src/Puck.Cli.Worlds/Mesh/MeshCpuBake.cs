@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 
+using Puck.Abstractions.Counting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
@@ -36,6 +39,41 @@ public readonly record struct MeshCpuTaps(long Samples, long Tapped, long Widene
 public static class MeshCpuBake {
     // The value a group not selected answers at every sample: far outside any surface.
     private const float Empty = 1_000f;
+
+    /// <summary>Gets the process-wide work counters a CPU bake and an audit of its meshes count into: the lattices the
+    /// bake answered (<see cref="SdfMeshCpuField.Work"/>), the field evaluator's point, gradient, region and box walks, and
+    /// the collapse's levels. A reader opens a <see cref="WorkCounterWindow"/> over them before the work and reads it after
+    /// (<see cref="AppendWork"/>).</summary>
+    public static IReadOnlyList<IWorkCounterSource> WorkSources { get; } = [
+        SdfMeshCpuField.Work,
+        SdfFieldEvaluator.PointWork,
+        SdfQueryWork.ProcessWork,
+        SdfFieldEvaluator.RegionWork,
+        SdfFieldEvaluator.WideWork,
+        SdfBoundsCache.ProcessWork,
+        SdfMeshCollapse.ProcessWork,
+    ];
+
+    /// <summary>Appends the work a window over <see cref="WorkSources"/> recorded since it opened: one line a source
+    /// that moved, each moved kind with its change, under a heading.</summary>
+    /// <param name="output">The text to append to.</param>
+    /// <param name="window">The window, opened over <see cref="WorkSources"/>.</param>
+    /// <param name="heading">What the work was, the lines' heading.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="output"/> or <paramref name="window"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="window"/> was never opened.</exception>
+    public static void AppendWork(StringBuilder output, WorkCounterWindow window, string heading) {
+        ArgumentNullException.ThrowIfNull(argument: output);
+        ArgumentNullException.ThrowIfNull(argument: window);
+
+        var moves = new List<WorkCounterMove>();
+
+        window.Moved(moves: moves, sources: WorkSources);
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {heading} work:{((moves.Count == 0) ? " none counted" : string.Empty)}\n");
+        foreach (var source in moves.GroupBy(keySelector: static move => move.Source.Name, elementSelector: static move => move)) {
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {source.Key}: {string.Join(separator: ", ", values: source.Select(selector: static move => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{move.Kind.Name} {move.Change}")))}\n");
+        }
+    }
 
     /// <summary>Bakes the groups of a rest scene whose field the evaluator reads; a group it refuses is left out.</summary>
     /// <param name="scene">The rest scene the groups were planned from.</param>
