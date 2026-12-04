@@ -896,14 +896,9 @@ public sealed partial class StateArena {
             hash.Add(value: ((Pending is null) ? 0UL : 1UL));
             Pending?.AddTo(hash: ref hash, layout: layout);
         }
-        public void RemapLayout(ArenaLayout previous, ArenaLayout next, UndoShare share) {
-            foreach (var segment in m_segments) { segment.RemapLayout(next: next, previous: previous); }
-            Resize(share: share);
-            ReseePending();
-        }
-        // One of the group's rows moved: its retained entries follow it.
-        public void RemapCells(int from, int length, int to) {
-            foreach (var segment in m_segments) { segment.RemapCells(from: from, length: length, to: to); }
+        // The group's rows moved: its retained entries follow them, and the pending turn's seen positions with them.
+        public void Remap<TMap>(TMap map) where TMap : struct, IArenaEntryMap {
+            foreach (var segment in m_segments) { segment.Remap(map: map); }
             ReseePending();
         }
         // The group's rows changed their room: the segments hold what one turn can retain at the new rooms, and never
@@ -942,15 +937,10 @@ public sealed partial class StateArena {
         public ArenaUndoEntry this[int index] => m_entries[index];
 
         // A restore in progress re-addresses only the entries it has not restored yet.
-        public void RemapLayout(ArenaLayout previous, ArenaLayout next) {
+        public void Remap<TMap>(TMap map) where TMap : struct, IArenaEntryMap {
             var count = ((RestoreLimit >= 0) ? RestoreLimit : m_count);
 
-            for (var index = 0; (index < count); index++) { m_entries[index] = m_entries[index] with { Entry = previous.Remap(entry: m_entries[index].Entry, next: next) }; }
-        }
-        public void RemapCells(int from, int length, int to) {
-            var count = ((RestoreLimit >= 0) ? RestoreLimit : m_count);
-
-            for (var index = 0; (index < count); index++) { m_entries[index] = m_entries[index] with { Entry = ArenaJournal.RemapCell(entry: m_entries[index].Entry, from: from, length: length, to: to) }; }
+            for (var index = 0; (index < count); index++) { m_entries[index] = m_entries[index] with { Entry = map.Map(entry: m_entries[index].Entry) }; }
         }
         public void Resize(int entryCapacity, int componentCapacity) {
             Array.Resize(array: ref m_entries, newSize: Math.Max(val1: m_count, val2: entryCapacity));

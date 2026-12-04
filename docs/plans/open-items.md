@@ -134,16 +134,13 @@ over but this repository:
      that rule, dropping any the transpiler work since already covers.
 4. Fix the defect the last windowed boots of the gallery found, which the
    owner agreed after talking it through:
-   - **The menu rules are refused every tick** (`world.rule.failures` counts
-     thousands of `MutationRejected` within minutes). Per-player rows mint a
-     player's cell on its first write, and growing a row re-lays out the whole
-     arena: `StateArena.ReservationWork` prices that at about 1.6 million units
-     in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
-     growth is refused, and the rule retries every tick. The fix at the cause
-     makes growth cost what it adds: growing one row touches only that row,
-     never relocating every column. Reserving room for the player ceiling at
-     layout can then be an authored option, not the fix. Then check that a
-     `row[$each]` text row mints per body in the live gallery.
+   - **Confirm the menu rules land in the live gallery.** Growing a row now
+     moves only that row (`StateArena.PlaceRow`), and its price
+     (`ArenaReservation.Work`) is what the row adds, so a player's first write
+     to a per-player row is no longer refused for re-laying out the arena. Boot
+     `worlds/gallery/gallery.puck` with two seats, `world.wait bakes`, and read
+     that `world.rule.failures` counts no `MutationRejected` from the menu
+     rules and that a `row[$each]` text row holds one cell per body.
    - **The moon world is its own package** (the owner's direction), owned by
      neither the gallery nor the debug world: the moon world, rebuilt from its
      prior art in `experimental/debug-world/`, and the shared frame now in

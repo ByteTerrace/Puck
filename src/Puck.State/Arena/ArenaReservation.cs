@@ -6,10 +6,12 @@ namespace Puck.State;
 /// after it is admitted.</remarks>
 public sealed class ArenaReservation {
     private readonly ArenaPlacementStep[] m_steps;
+    private readonly long[] m_stepWork;
 
-    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long bytes, long work, ArenaLayout? replacement = null) {
+    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long[] stepWork, long bytes, long work, ArenaLayout? replacement = null) {
         Layout = layout;
         m_steps = steps;
+        m_stepWork = stepWork;
         Bytes = bytes;
         Work = work;
         Replacement = replacement;
@@ -24,6 +26,8 @@ public sealed class ArenaReservation {
     /// of growing the arena's backing storage. A rewind of it costs about as much again.</summary>
     public long Work { get; }
     internal ReadOnlySpan<ArenaPlacementStep> Steps => m_steps;
+    // The work each step was admitted at, which applying it charges.
+    internal ReadOnlySpan<long> StepWork => m_stepWork;
     // A whole layout that replaces the arena's (a checkpoint restore), rather than steps over the one it holds.
     internal ArenaLayout? Replacement { get; }
 

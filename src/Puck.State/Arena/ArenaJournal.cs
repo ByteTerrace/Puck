@@ -310,21 +310,11 @@ public sealed class ArenaJournal {
         return (m_scopes == 0);
     }
 
-    // Shortens the record, clearing the discarded entries so a closed scope keeps no reference to the text,
-    // visibility or observation it once recorded; the buffer itself stays for reuse.
-    internal void RemapLayout(ArenaLayout previous, ArenaLayout next, int count) {
-        for (var index = 0; (index < count); index++) { m_entries[index] = previous.Remap(entry: m_entries[index], next: next); }
+    // Re-addresses the first count entries for a change of placement; a rewind in progress names the entries below
+    // the one it is restoring.
+    internal void Remap<TMap>(TMap map, int count) where TMap : struct, IArenaEntryMap {
+        for (var index = 0; (index < count); index++) { m_entries[index] = map.Map(entry: m_entries[index]); }
     }
-    // Follows one row's cells from the slots [from, from + length) to the same offsets from to, in the first count
-    // entries: the entries a moved row's placement change leaves recorded against its old slots.
-    internal int RemapCells(int from, int length, int to, int count) {
-        for (var index = 0; (index < count); index++) { m_entries[index] = RemapCell(entry: m_entries[index], from: from, length: length, to: to); }
-        return count;
-    }
-    internal static ArenaJournalEntry RemapCell(ArenaJournalEntry entry, int from, int length, int to) =>
-        (((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (((uint)(entry.Index - from)) < ((uint)length)))
-            ? (entry with { Index = ((to + entry.Index) - from) })
-            : entry);
     /// <summary>Records one row's change of room: the capacity it held, and its placement, which a rewind puts back
     /// exactly.</summary>
     internal void RecordPlacement(ArenaRowPlacement previous) {

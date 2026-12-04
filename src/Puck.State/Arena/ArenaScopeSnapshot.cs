@@ -189,7 +189,7 @@ public sealed partial class StateArena {
         }
         // Clear references before shrinking, including visibility payload charges in positions being removed. The
         // restore is outside any scope and marks its rows below, so the steps are not journalled.
-        foreach (var step in reservation.Steps) { PlaceRow(step: step); }
+        for (var index = 0; (index < reservation.Steps.Length); index++) { PlaceRow(step: reservation.Steps[index], work: reservation.StepWork[index]); }
         foreach (var entry in image.Numbers) { WriteNumberRaw(column: entry.Column, index: ScopePosition(image, entry.Column, entry.Index), value: entry.Value); }
         foreach (var entry in image.Text) { WriteReferenceRaw(column: ArenaColumn.Text, index: ScopePosition(image, ArenaColumn.Text, entry.Index), value: entry.Value); }
         foreach (var entry in image.Visibility) { WriteReferenceRaw(column: ArenaColumn.Visibility, index: ScopePosition(image, ArenaColumn.Visibility, entry.Index), value: entry.Value); }

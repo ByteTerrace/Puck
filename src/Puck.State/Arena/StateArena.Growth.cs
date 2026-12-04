@@ -19,8 +19,9 @@ namespace Puck.State;
 // - Nothing outside the storage reads a physical offset: the state hash folds rows logically and retained turns by
 //   row and position, and checkpoints carry the compact placement (ArenaLayout.Compact).
 //
-// PlaceRow is the one door that enforces it: the only caller of ArenaLayout.Place, and the only code that moves a
-// row's storage after the arena is built.
+// PlaceRow is the one door that enforces it: the only caller of ArenaLayout.Place on a layout an arena stores (a scope
+// restore checks its image against a detached copy first), and the only code that moves a row's storage after the
+// arena is built.
 public sealed partial class StateArena {
     /// <summary>How many times the arena's backing storage is copied, at most, for each cell slot or vector byte a
     /// change of room adds to the end of a section. Storage grows by doubling from a construction slack of a quarter of
@@ -85,6 +86,7 @@ public sealed partial class StateArena {
     // the row and the sections. A change to the capacity a row already has is no step.
     private ArenaReservation PlanReservation(ReadOnlySpan<(int Row, int Capacity)> changes) {
         var steps = new List<ArenaPlacementStep>(capacity: changes.Length);
+        var stepWork = new List<long>(capacity: changes.Length);
         var (cells, vectors) = (m_layout.CellSlotCount, m_layout.VectorByteCount);
         var work = 0L;
 
@@ -99,12 +101,13 @@ public sealed partial class StateArena {
             var step = m_layout.Plan(current: current, capacity: capacity);
 
             steps.Add(item: step);
-            work += WorkOf(step: step);
+            stepWork.Add(item: WorkOf(step: step));
+            work = checked(work + stepWork[^1]);
             (cells, vectors) = (step.To.CellSlotCount, step.To.VectorByteCount);
         }
         var planned = steps.ToArray();
 
-        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), work: work);
+        return new ArenaReservation(layout: m_layout, steps: planned, stepWork: stepWork.ToArray(), bytes: m_layout.BytesAfter(steps: planned), work: work);
     }
 
     // The deterministic work of one step, charged in growth units: what the row's cells and components cost to copy or
@@ -196,10 +199,12 @@ public sealed partial class StateArena {
         if (!ReferenceEquals(objA: reservation.Layout, objB: m_layout) || (reservation.Replacement is not null)) {
             throw new InvalidOperationException(message: "A reservation applies only to the layout it was planned against, as a change of room.");
         }
-        foreach (var step in reservation.Steps) {
+        for (var index = 0; (index < reservation.Steps.Length); index++) {
+            var step = reservation.Steps[index];
+
             if (m_journal.Scopes > 0) { m_journal.RecordPlacement(previous: step.From); }
             else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: step.Row, Number: step.From.CellCapacity, Reference: null)); }
-            PlaceRow(step: step);
+            PlaceRow(step: step, work: reservation.StepWork[index]);
         }
     }
     // A journalled change of room rewound: the row goes back to the placement it left.
@@ -208,14 +213,15 @@ public sealed partial class StateArena {
     private void ResizeRow(int row, int capacity) {
         if (capacity != m_layout[row].CellCapacity) { PlaceRow(step: m_layout.Plan(current: m_layout.PlacementOf(row: row), capacity: capacity)); }
     }
+    private void PlaceRow(in ArenaPlacementStep step) => PlaceRow(step: step, work: WorkOf(step: step));
 
-    // The one door a row's placement changes through once the arena is built (see the invariant above).
-    private void PlaceRow(in ArenaPlacementStep step) {
+    // The one door a row's placement changes through once the arena is built (see the invariant above). A planned
+    // step charges the work it was admitted at; a rewind or an unplanned resize, its work as it stands.
+    private void PlaceRow(in ArenaPlacementStep step, long work) {
         var (from, to) = (step.From, step.To);
         var row = step.Row;
         var dimensions = m_layout[row].Dimensions;
         var kept = Math.Min(val1: from.CellCapacity, val2: to.CellCapacity);
-        var work = WorkOf(step: step);
         var shareBefore = UndoRowShareOf(row: row);
 
         EnsureBacking(cells: to.CellSlotCount, vectorBytes: to.VectorByteCount);
@@ -249,13 +255,12 @@ public sealed partial class StateArena {
     // Slots a row takes hold nothing yet, whatever a row that held them before left there.
     private void AcquireCells(int start, int count, int dimensions, int vectorStart) {
         if (count <= 0) { return; }
+        ReleaseCells(count: count, start: start);
         m_numbers.AsSpan(start: start, length: count).Clear();
-        m_memberKeys.AsSpan(start: start, length: count).Fill(value: -1);
-        for (var position = 0; (position < count); position++) {
-            SetBit(words: m_presence, index: (start + position), value: false);
-            if (dimensions > 0) { InvalidateVectorNorm(slot: (start + position)); }
+        if (dimensions > 0) {
+            m_vectors.AsSpan(start: vectorStart, length: (count * dimensions)).Clear();
+            for (var position = 0; (position < count); position++) { InvalidateVectorNorm(slot: (start + position)); }
         }
-        if (dimensions > 0) { m_vectors.AsSpan(start: vectorStart, length: (count * dimensions)).Clear(); }
     }
     // Slots a row gives up hold no member, so a read by slot finds nothing in a gap.
     private void ReleaseCells(int start, int count) {
@@ -283,13 +288,13 @@ public sealed partial class StateArena {
     // A moved row's entries follow it: the journal below the entry being rewound, the change window, and the
     // retained turns of the undo groups holding the row.
     private void RemapRowEntries(int row, int from, int length, int to) {
-        m_journal.RemapCells(count: ((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length), from: from, length: length, to: to);
-        for (var index = 0; (index < m_windowEntries.Count); index++) {
-            m_windowEntries[index] = ArenaJournal.RemapCell(entry: m_windowEntries[index], from: from, length: length, to: to);
-        }
+        var map = new ArenaRowMoveMap(from: from, length: length, to: to);
+
+        m_journal.Remap(count: ((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length), map: map);
+        for (var index = 0; (index < m_windowEntries.Count); index++) { m_windowEntries[index] = map.Map(entry: m_windowEntries[index]); }
         if (m_undo is not null) {
             foreach (var group in m_undo.Values) {
-                if (group.Contains(row: row)) { group.RemapCells(from: from, length: length, to: to); }
+                if (group.Contains(row: row)) { group.Remap(map: map); }
             }
         }
     }
@@ -352,18 +357,20 @@ public sealed partial class StateArena {
             }
             if (source.CellStart != target.CellStart) { BumpRowGeneration(row: row); }
         }
-        m_journal.RemapLayout(previous: previous, next: next, count: m_restoreJournalLimit >= 0 ? m_restoreJournalLimit : m_journal.Length);
+        var map = new ArenaLayoutMap(next: next, previous: previous);
+        m_journal.Remap(count: m_restoreJournalLimit >= 0 ? m_restoreJournalLimit : m_journal.Length, map: map);
         for (var index = m_windowEntries.Count - 1; index >= 0; index--) {
             var entry = m_windowEntries[index];
             var row = previous.RowOf(column: entry.Column, index: entry.Index);
             if ((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (entry.Index - previous[row].CellStart >= next[row].CellCapacity)) {
                 WindowOpaque(column: ArenaColumn.MemberCount, index: row);
                 m_windowEntries.RemoveAt(index: index);
-            } else { m_windowEntries[index] = previous.Remap(entry: entry, next: next); }
+            } else { m_windowEntries[index] = map.Map(entry: entry); }
         }
         if (m_undo is not null) {
             foreach (var group in m_undo.Values) {
-                group.RemapLayout(previous: previous, next: next, share: UndoShareOf(catalog: m_catalog, layout: next, rows: group.Rows));
+                group.Remap(map: map);
+                group.Resize(share: UndoShareOf(catalog: m_catalog, layout: next, rows: group.Rows));
             }
         }
         next.Claim(owner: this);

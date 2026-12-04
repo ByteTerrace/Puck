@@ -225,5 +225,33 @@ public sealed partial class ArenaLayout {
 
         return ((next[row].CellStart + index) - m_rows[row].CellStart);
     }
-    internal ArenaJournalEntry Remap(ArenaJournalEntry entry, ArenaLayout next) => entry with { Index = Translate(column: entry.Column, index: entry.Index, next: next) };
+}
+
+/// <summary>Re-addresses a recorded position for a change of placement: the one rule every holder of recorded
+/// positions (the journal, the change window, a retained undo turn) follows. A struct, so a holder's loop over its
+/// entries inlines it.</summary>
+internal interface IArenaEntryMap {
+    /// <summary>Returns the entry addressed in the new placement.</summary>
+    /// <param name="entry">The entry as recorded.</param>
+    /// <returns>The entry with its position moved, or unchanged when its position did not move.</returns>
+    ArenaJournalEntry Map(ArenaJournalEntry entry);
+}
+/// <summary>A whole layout replaced by another over the same rows: every cell keeps its offset in its row.</summary>
+/// <param name="previous">The layout the entries were recorded in.</param>
+/// <param name="next">The layout they are read in.</param>
+internal readonly struct ArenaLayoutMap(ArenaLayout previous, ArenaLayout next) : IArenaEntryMap {
+    /// <inheritdoc/>
+    public ArenaJournalEntry Map(ArenaJournalEntry entry) => (entry with { Index = previous.Translate(column: entry.Column, index: entry.Index, next: next) });
+}
+/// <summary>One row moved: a cell in its old slots [<paramref name="from"/>, <paramref name="from"/> +
+/// <paramref name="length"/>) keeps its offset from <paramref name="to"/>, and every other position stays.</summary>
+/// <param name="from">The row's old first cell slot.</param>
+/// <param name="length">The cells the row held there.</param>
+/// <param name="to">The row's new first cell slot.</param>
+internal readonly struct ArenaRowMoveMap(int from, int length, int to) : IArenaEntryMap {
+    /// <inheritdoc/>
+    public ArenaJournalEntry Map(ArenaJournalEntry entry) =>
+        (((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (((uint)(entry.Index - from)) < ((uint)length)))
+            ? (entry with { Index = ((to + entry.Index) - from) })
+            : entry);
 }

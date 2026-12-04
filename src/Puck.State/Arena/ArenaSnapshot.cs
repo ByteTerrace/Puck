@@ -100,7 +100,7 @@ public sealed partial class StateArena {
         }
         if (!changed) { return (m_layout.IsCompact ? null : m_layout.Compact()); }
         var whole = m_layout.Compact(capacities: capacities);
-        if (!AdmitReservation(reservation: new ArenaReservation(bytes: whole.Bytes, layout: m_layout, replacement: whole, steps: [], work: ReservationWork(layout: whole)), additionalBytes: 0L, reason: out var reason)) {
+        if (!AdmitReservation(reservation: new ArenaReservation(bytes: whole.Bytes, layout: m_layout, replacement: whole, steps: [], stepWork: [], work: ReservationWork(layout: whole)), additionalBytes: 0L, reason: out var reason)) {
             throw new InvalidOperationException(message: reason);
         }
         return whole;

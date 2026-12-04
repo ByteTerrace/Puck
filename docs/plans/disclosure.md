@@ -2621,17 +2621,16 @@ invariant and land beside the rendering work that uses them:
   D0c retires their former routes; a
   restricted reader alone does not close this channel.
 - Growth and memory admission read reservations. Work prices read declarations
-  only ([the costing decision](../decisions/state-and-language.md#costing)), but
-  an arena growth is still charged `StateArena.ReservationWork` over the whole
-  proposed layout (every row's reserved room, hidden rows included) plus the
-  growth already spent this tick (`WorldRuleHost.Growth`), and judged against
-  the arena byte and retained-journal ceilings, so a recipient's mint into a
-  public uncapped row can be refused or admitted by a hidden row's reservation.
-  The validator's vector-byte and undo-byte checks
-  (`WorldDefinitionValidator.State`, `RuleGroup`) read seed reservations, which
-  are live members at an install. Candidates: admit memory against declared
-  ceilings once at load, and make a growth's copy proportional to the row that
-  grows.
+  only ([the costing decision](../decisions/state-and-language.md#costing)). A
+  growth's work (`ArenaReservation.Work`) is proportional to the row that grows,
+  but it reads that row's live room and the growth already spent this tick
+  (`WorldRuleHost.Growth`), and admission is judged against the arena byte and
+  retained-journal ceilings, which every row's reserved room fills, hidden rows
+  included, so a recipient's mint into a public uncapped row can be refused or
+  admitted by a hidden row's reservation. The validator's vector-byte and
+  undo-byte checks (`WorldDefinitionValidator.State`, `RuleGroup`) read seed
+  reservations, which are live members at an install. Candidate: admit memory
+  against declared ceilings once at load.
 - Search plan validation reads members. `WorldSearchCompilation` requires a
   relocate's or promote's `codes` row to hold as many cells as the tokens row,
   and resolves a tandem's companion by its position among the tokens' current

@@ -44,6 +44,7 @@ corrected in the same change.
 | The canonical bytes of one stored cell, to digest or compare what a reader is shown without exporting the row | `StateArena.WriteCell` over `TryNextCellSlot`; `WriteBehavior` for a trait | [the bytes of one cell](../../../docs/reference/state/arena.md#the-bytes-of-one-cell) |
 | State kept outside the arena behind a write door: a version that moves on write, a digest cached by version and content, the slots that were written | `Versioned<T>`, `VersionedArray<T>`, `VersionedRecord<T>` (a section implements `IVersionedSection`); `SlotBinding` and `SlotNotes`, whose publish is the one writer of the shared `IndexVersions`; `Derived<TResult>` for an answer computed from holders | [the body state door](../../../docs/plans/body-state-door.md#the-design) |
 | Hash the state; compose the world's hash | `StateArena.ComputeHash` (row digests cached by version; `RecomputeHash`, `CheckDigests`), composed by `WorldStateHashComposition` | [state hashing](../../../docs/reference/state/arena.md#state-hashing) |
+| Grow or shrink a row's reserved room, priced by what it adds | `StateArena.TryReserveCells` (a mint grows through `TryGrowRow`), planned as an `ArenaReservation` (`ArenaLayout.Plan`), admitted by the arena's ceilings and the host's `GrowthAdmission`, applied by `StateArena.PlaceRow` | [arena](../../../docs/reference/state/arena.md) |
 | Save, restore, relayout; replay one scope while the world runs | arena export/import and snapshots (`ArenaSnapshot.cs`, `ArenaScopeSnapshot.cs`); `WorldScopedReplayRuntime` | [checkpoints](../../../docs/reference/state/arena.md#checkpoints), [scoped replay](../puck-world/references/replay.md#scoped-live-replays) |
 | Boards: grids, hexes, graphs, tilings, rays, masks, cell sets | `CompiledTopology`, `BoardQueries`, `BoardMask`; a board's value planes of any size (`StateArena.TryReadBoardPlanes` over `BitmapIndex`, window from `BoardMask.TryPlaneWindow`; `TryReadBoardRange` falls back to every cell) answer `board(mask, …)`, a board cell set, `boardCombine`'s sources, `clearEnclosed` and the component queries as cell-set words | [topologies](../../../docs/reference/state/topologies.md) |
 | Combine, shift or flood boards a word at a time; write many board cells at once | `BoardCombination.Members` over `CompiledTopology.ShiftCells`, `ImageCells` and `Reach` (a flood fill from seeds through passable cells in one firing, `BoardCombineOp.Reach`, priced by `CompiledTopology.ReachWork`); `StateArena.TryWriteBoardCells`, the set door, admits the value once and writes only the cells that change | [transforms](../../../docs/reference/state/transforms.md#boardcombine) |
@@ -181,6 +182,17 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   delivery, version, the change window and undo invalidation together;
   publication reads only the delivery mark, so a raw writer that skips the
   door changes state no session receives.
+- **A row's room changes through one door and moves only that row.**
+  `StateArena.PlaceRow` is the only caller of `ArenaLayout.Place` on a layout an
+  arena stores: a row grows in place or moves to the end of the cell section,
+  every other row keeps its slots, and the journal, change window and undo
+  groups re-address only the moved row's entries. A step inside a scope journals
+  the placement it left (`ArenaJournal.RecordPlacement`) and a rewind puts it
+  back exactly. Growth is planned as an `ArenaReservation` whose `Work` prices
+  the changed rows alone; the host judges it through `StateArena.GrowthAdmission`.
+  An arena's `ArenaLayout` is its own (`TryClaim`), so nothing outside the arena
+  may cache a `CellStart` across a growth; hashes and checkpoints read logical
+  positions (`ArenaLayout.Compact` for a checkpoint's addresses).
 - **Addressing shortcuts change only the path, never the value.** Tick-path
   callers read by ordinal and interned key through one entry point; name-keyed
   entry points serve read-backs and validators
