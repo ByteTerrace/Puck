@@ -24,7 +24,7 @@ files are removed only after six hours. `CanaryListenerLawTests` checks that the
 ports. Quarantined: its law that a World refusing its listener is classified as an infrastructure failure rather than
 unsupported boots a verdict world, and lives in `experimental/tests/Puck.Cli.Runs.Tests/CanaryListenerLawTests.cs`.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

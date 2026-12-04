@@ -53,6 +53,15 @@ arguments are ignored. `PostCommandLine` binds that grammar losslessly before
 System.CommandLine parses the declared options; diagnostic helpers use the same
 parser without a second argument scanner.
 
+## The corpus cache
+
+Each battery's committed `corpora.json` pins its external corpora, and its
+`--fetch-corpora` run fills the local corpus cache from that manifest and
+exits. A cache needs one fetch per version bump in the manifest, since the
+version names the cache directory; the stages then resolve the cache without
+further configuration. `--corpus-cache <directory>` moves the cache root for
+both fetching and resolving.
+
 ## Individually pinned corpus files
 
 A manifest entry chooses one of two forms. The archive form uses `Archive`,

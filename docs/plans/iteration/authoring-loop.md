@@ -61,9 +61,10 @@ change. What is still wrong:
    check, a release, a test). The edit loop belongs to the World and the
    editor, and `puck compile --watch` is deleted.
 
-**What the owner settled** ([below](#what-the-owner-settled)): a granted
-author may live-edit a published world; saved files drive the running World
-first; World Studio stays a browser sandbox and utility.
+**What the owner settled** ([the runtime decision](../../decisions/runtime-and-delivery.md#the-runtime),
+under "Live authoring"): a granted author may live-edit a published world;
+saved files drive the running World first; World Studio stays a browser
+sandbox and utility.
 
 **Where the build order stands** ([below](#build-order)): steps 1 and 2 are
 built; steps 3 and 4 are built in part, with what is left named in each; steps
@@ -582,7 +583,7 @@ What changes is where it comes from and where it goes:
 | Describes | The source revision the authority took against the new one | The same |
 | Pinned by | Content pins of both revisions | The same pins, kept as a digest over row digests, so checking them costs what the delta costs |
 | Applied as | One journal entry for the accepted source edit, installed by `WorldDocument.ReloadInstallKindOf` | Section-scoped admission for granted authors on published worlds |
-| A row both changed | The source's value wins and the verdict names the row | The same for an author's save, since saved files drive the running World first ([what the owner settled](#what-the-owner-settled)); a release over a live world keeps the runtime plan's refusal by row |
+| A row both changed | The source's value wins and the verdict names the row | The same for an author's save, since saved files drive the running World first ([the runtime decision](../../decisions/runtime-and-delivery.md#the-runtime)); a release over a live world keeps the runtime plan's refusal by row |
 | Recorded as | A path and a content hash | The delta's bytes |
 | Sent to a remote authority as | The patch, operator only | The same bytes, admitted like any mutation |
 
@@ -861,7 +862,7 @@ stage order is in [the duplicates](#duplicates-to-remove).
    deals and draws carry over. The
    [live edit path](../iteration.md#open-work) describes the
    mechanisms and counters. Section-scoped admission for remote authors stays
-   with the [published-world decision](#what-the-owner-settled). *Check:* a
+   with the [published-world decision](../../decisions/runtime-and-delivery.md#the-runtime). *Check:* a
    one-colour save in the debug world reads one row per delivery
    (`world.boot.presentation-rows-delivered` over
    `world.boot.presentation-deliveries`), and undoing it adds one
@@ -924,28 +925,8 @@ stage order is in [the duplicates](#duplicates-to-remove).
     counted lowering work.
 11. **The editor on the World's session.** The language server over an
     attachment, fragments diagnosed in their world, the grammar generated.
-    *Check:* an error introduced in `valley.puck` that only the composed
+    *Check:* an error introduced in a gallery source that only the composed
     world refuses appears on its line in the editor without a reload.
-
-## What the owner settled
-
-1. **A granted author may live-edit a published world (the owner's ruling).**
-   The edit is a delta through the world's own door under its own grants,
-   durable in its journal, and a release refuses to overwrite a live row it
-   conflicts with, as the runtime plan already requires. The grant is the one
-   the disclosure plan designs. Every zone being a world with its own authors is
-   the point of the model.
-2. **Saved files drive the running World first (the lead's call, which the
-   owner delegated).** The file is the truth and Git sees it; type-through
-   preview from an unsaved buffer is a later opt-in the author switches on.
-3. **World Studio stays a browser sandbox and utility (the owner's ruling):**
-   a visitor reads and tries a world's rules over official builds with nothing
-   installed. It does not become the editor for a running World; an editor
-   attached to a World's session, step 11, is its own tool and shares the one
-   compiler rather than World Studio's preview engine.
-4. **A World a local operator boots from a source tree watches its sources from
-   boot (the lead's call):** `world.watch` starts on for that case and stays off
-   for a published or remote authority.
 
 ## Verification requests
 

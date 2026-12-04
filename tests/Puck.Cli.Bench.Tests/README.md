@@ -6,7 +6,7 @@ and process output carries elapsed observation times. Actual startup performance
 `puck bench startup` against the built World executable. `StateKernelMatrixLawTests` holds the scenario matrices
 the State kernel micro-benchmarks run.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

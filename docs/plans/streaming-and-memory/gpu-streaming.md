@@ -15,7 +15,7 @@ Local constraints from the requested documents:
 - `streaming-and-memory.md`, as its outline stood when the round ran: campaign step 2 is one byte authority, 3 attribution, 4 duplicate-copy removal, 5 priority eviction/compacted coarse vertices, 6 mapped portal demand, 7 shared lighting demand, 8 areas/terrain/moons, 9 managed churn. These campaign numbers differ from the residency decision's numbers.
 - Mesh-bake reference: field sampling on GPU, contouring on CPU, stored meshes; one GPU mesh region. Derived bytes are caches: eviction loses rebuild/load time, never authored truth.
 
-Step numbers in this report are the campaign outline's as it stood when the round ran: 2 one byte authority, 3 attribution, 4 duplicate-copy removal, 5 priority eviction, 6 mapped portal demand, 7 shared lighting demand, 8 areas, terrain and moons, 9 managed churn. [The plan](../streaming-and-memory.md#the-build-order) builds the same work as its steps 1 and 3, 2, 6, 5, 4, 9, 10 and 11, in that order.
+Its step numbers are the round's outline; [the build order](../streaming-and-memory.md#the-build-order) maps them.
 
 ## Evidence method
 

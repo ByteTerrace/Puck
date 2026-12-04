@@ -21,7 +21,7 @@ one of those that boots a verdict world, a game or a `worlds/` package, with `Sc
 `TestCommandLawTests` keeps runner isolation, sibling export and refusal-reporting
 invariants here, including scoped inputs denied authority.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 
