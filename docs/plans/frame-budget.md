@@ -12,6 +12,71 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 6. **Packed integer mesh target:** shrink the mesh visibility target to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
 
+## The views pass shades still tiles at quarter rate
+
+The figure is the gallery's GPU frame on the Steam Machine (Vulkan on RADV,
+AMD NAVI33, 1920×1080, highest quality, in-process authority) under the
+16.7 ms bar, aiming at 13 ms.
+
+**Where the time goes.** At the gallery spawn, settled, the queue is busy
+19.2 ms a frame, so the frame is GPU-bound (CPU produce is about 6 ms). Of
+that, `views` takes 7.9 ms, `views-filter` 2.3, `resolve` 2.2, `surface` 2.0,
+`views-probes` 1.1 and everything else under 1 each. Every views lane runs the
+same work for every pixel: the light walk, the material layers and the
+reflection's share. Earlier switch readings on the RTX 4070 put lights,
+materials and reflection at two to three milliseconds each of views' total, so
+the pass costs what it shades for each pixel, not its fixed stage. A render
+scale of 0.75 took the main view from 15.5 to 10.9 ms there.
+
+**What was there.** A coarse rate existed (`viewsRate`, off in every tier).
+The probe lookup decided it by walking visibility records serially for each
+cell, which cost more than it saved even on the 4070, and the pixel
+entry picked a cell's shading lane by lane index, so a wave still held its
+idle lanes: at quarter rate 16 of 64 lanes shaded and the pass cost the same.
+
+**The change.** The rate is decided per 8×8 tile in the views filter pass,
+which already reads every pixel of the tile and its one-pixel ring for the
+edge search (`passes/sdf-views-rate.hlsli`). Every lane tests its own pixel
+and a share of the ring, in parallel; a tile qualifies when it and its ring
+show one surface, its draw is unmoved, its material is no screen and no
+narrow lobe, no ink edge is within reach, and every pixel reprojects onto a
+receiver the preceding resolve marked smooth along both axes. A qualified tile
+goes to its bin's quarter twin (`SdfWorldPackage.ShadeBinQuarter`). A quarter
+group's 64 lanes shade four tiles, one sample a 2×2 cell each, so every lane
+shades. The sample rotates through the cell with the jitter, the resolve
+already accumulates samples by their history, and each tile shades at full
+rate once a jitter period, staggered across tiles. Half-rate cells shade at
+full rate, and unbinned views shade every pixel. The probe lookup's rate walk
+and its four detail rows are deleted with `tileSize`.
+
+**Why it pays on every backend.** The compaction happens before dispatch,
+in the tile lists, so a group is dense at any wave size (wave32 or wave64 on
+RADV, 32 on NVIDIA) and needs no wave intrinsic. The decision costs the
+filter a few reads a lane in a pass that already loads the tile.
+
+**Expected figure** (an inference from the switch readings, to be read):
+if about half the gallery's tiles qualify, views falls from 7.9 to about
+5 ms, the filter rises by a few tenths, and the frame falls from 19.2 to
+about 16.5–17 ms. The rest toward 13 ms is step 4 above (motion in the sample
+record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
+
+**Steps and their checks.**
+
+1. *The decision and the quarter bins* (built). Check: `world.counters gpu
+   pass sdf.world$views-bins` reads nonzero `no-program-quarter` or
+   `program-quarter` tiles at the gallery spawn with `high`, and none after
+   `world.lever render views-rate 1 0 0 0`; captures of a still view from
+   both sides at the spawn and in the painting room show no blockiness, crawl
+   or lost glint.
+2. *The reading.* `world.gpu-timing` before and after at the gallery spawn and
+   over the gallery route, on the Steam Machine and the RTX 4070 (D3D12).
+   Check: with a fraction *q* of tiles quarter-rated (from step 1's rows),
+   views falls by at least half of *q* times its before figure (three quarters
+   of a quarter tile's lanes are saved, less the decision's misses), and the
+   filter rises by under 0.5 ms.
+3. *Motion in the sample record* (step 4 above). Check: `resolve` under
+   0.7 ms standing and moving.
+
 ## The frame's architecture, what is left
 
 The rules [the rendering register](../decisions/rendering.md#the-pipeline-foundation)

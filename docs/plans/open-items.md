@@ -1850,9 +1850,6 @@ The frame's GPU side:
   priority (`IGpuDeviceContext.PrioritizeMemory`), owing its first 2060
   reading (`host.memory`'s over-limit and refusal counts beside pass times);
   the fixed class is still to come under the device's spend limit.
-- [medium] The views pass's coarse shading rate saves nothing at rate 1:
-  `sdf-pixel-entry.hlsli` picks shaded pixels by lane. Compact them with a
-  wave prefix count before `sdfPixelAt`, after reading how many tiles qualify.
 - [medium] On D3D12 only, a session's mesh pass records every frame (its
   signature moves there and stands on Vulkan): find the differing input.
 - [low] The receiver pyramid is built twice a recording (`SdfMeshOcclusion`);
