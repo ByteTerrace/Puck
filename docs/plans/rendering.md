@@ -94,7 +94,7 @@ What remains of the case:
   rim captured in motion from failing sides, and cold-bake time reported
   beside each fix. State the audit's blind spot: it samples around the
   output mesh box, so vanished parts are caught only by authored-bounds
-  deviation ([virtual geometry](virtual-geometry.md#open-build-order)).
+  deviation ([virtual geometry](virtual-geometry.md#one-error-budget-along-one-chain), step 3).
   The fourteen exhibits are not enough because the rule reaches every
   bake: an earlier attempt that narrowed the lattice along one axis was
   worse over the whole world, and an empty or missing patch also lowers

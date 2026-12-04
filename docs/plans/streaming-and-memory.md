@@ -182,7 +182,7 @@ walk all the same.
 | A painting's fallback or a held image turning into the place; haze standing nearer than authored | Steps 3 and 5 count each; prediction (10) is what makes zero reachable | Nothing: it is this plan's |
 | A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: [the terrain pass](terrain-pass.md). A parent drawn in place of its children: [virtual geometry](virtual-geometry.md) |
 | A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
-| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#build-order)'s J1 |
+| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#the-scheduler)'s J1 |
 | A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in the [job system packet](open-items.md#engine-job-system) |
 | A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [edit to running, hot reload and boot](open-items.md#edit-to-running-hot-reload-and-boot) |
 | A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | [Arrival proportional to change](arrival-proportional.md) and the [visibility plan](visibility.md)'s instance split |
@@ -861,7 +861,7 @@ option C is not built. Under it:
   inside a group that still meshes is lost at that rung, at the distance where
   the cell is under half a pixel. The remedy is the outward offset the field
   levels experiment aimed its contours with
-  ([virtual geometry's D1](virtual-geometry.md#one-error-budget-along-one-chain),
+  ([the field-levels ruling](../decisions/rendering.md#a-levels-error-is-measured-against-the-field-in-world-units),
   `SdfMeshPathBake.ContourLevel`), applied only past the floor: a lattice
   that contours the field dilated by half its cell's diagonal cannot step over
   a part. It is the next step of this decision and is judged on a presented
@@ -911,7 +911,7 @@ Floor-first ordering and prediction keep that case out of play.
 coarsens every group uniformly by `SdfMeshTier.Biased`. Measure whether
 coarsening first where a byte removes the least visible error outperforms
 uniform bias once per-tier triangle and byte counters exist
-([virtual geometry's step 1](virtual-geometry.md#open-build-order)); uniform bias
+([virtual geometry's step 1](virtual-geometry.md#one-error-budget-along-one-chain)); uniform bias
 is fair to every group by design, which is what the alternative must beat. An
 option held as an experiment: a drawn floor or parent reports, over step 8's
 observation channel, that a finer tier would have been used, beside the CPU's
@@ -1693,7 +1693,7 @@ Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
 miss looks like; each of those lands with captures. Scheduling is not rebuilt
 here: the bake's pool and the lighting's workers move onto the one pool in the
-[job system](engine-job-system.md#build-order)'s J1, and the selector hands
+[job system](engine-job-system.md#the-scheduler)'s J1, and the selector hands
 it comparers, never a second executor. Until J1 lands each step keeps the
 executor it finds.
 

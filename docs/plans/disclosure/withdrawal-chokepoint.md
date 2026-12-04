@@ -1142,7 +1142,7 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
   a `lease` member on an admission row, carried to the observer when the
   stream is admitted, holding the closed span showable that long, and closed
   at once when the next session's first record arrives.
-  [The hosted world on a client](../remote-content.md#the-build-order-remaining-work)
+  [The hosted world on a client](../remote-content.md#the-design)
   designs it and builds it as its last step; it changes when a span closes and
   adds nothing to the span, the label or the frame latch.
 - Whether the scene a mirror hands out can become one type that the proof's

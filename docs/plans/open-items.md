@@ -946,7 +946,7 @@ engine piece is proven in the lab first.
      `gameStationControls`), tables, terminals and machines; cross-machine
      `gallery-quick` prediction and authority clock lag; cross-world window
      relays once portals route across worlds; and the unbuilt steps of
-     [the design](remote-content.md#the-build-order-remaining-work);
+     [the design](remote-content.md#the-design);
    - [a multi-seat client](#a-multi-seat-client): the memo's step 2, a
      member's proof, then one stream per world;
    - [the benchmark](#the-benchmark)'s route against a remote authority and
@@ -1286,7 +1286,7 @@ Open calls, each with its sides:
   player may wait for it, or goes on alone and is told
   ([custody protocol](companion-redesign.md#10-owner-calls)).
 - **The Steam Deck's transmission budgets**, with the design's choice first
-  ([the plan's calls](transmission.md)). Transmission's looks
+  ([the plan's calls](transmission.md#the-owners-calls)). Transmission's looks
   are authored values the lead sets and the owner corrects as art lead.
 - **The streaming plan's two questions**, which have defaults and block no
   step: how pressure feels on a turn, and what a character shows at its floor
@@ -1451,7 +1451,7 @@ Owner: federation and presentation (Steam Machine partner on client/server
 play) · high, M1 · Next: windowed verification of the client capture set
 (step 7's remainder), cross-world window relays once portals route across
 worlds, the lease (step 8) and machines shown as pictures (step 9) of
-[the design](remote-content.md#the-build-order-remaining-work).
+[the design](remote-content.md#the-design).
 
 - [high, M1] **What a visitor to the official world cannot yet work.**
   Visitors have Control over the toybox decks, the shape displays' consoles

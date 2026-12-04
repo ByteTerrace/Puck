@@ -486,7 +486,7 @@ invariants that one authority simulates a body and that foreign state enters at
 one boundary.
 
 **Evidence.** [Cross-world interaction](../plans/cross-world.md);
-[portals in play, section 4](../plans/portals-in-play.md#build-order);
+[portals in play, section 4](../plans/portals-in-play.md#the-design);
 `worlds/debug/follows-tests.puck`; the old debug world's moon doors,
 `experimental/debug-world/moon-door-tests.puck` (prior art).
 
