@@ -79,6 +79,15 @@ against the engine, and from the engine's own decisions.
 - **An edit is checked before it commits.** An edit that must meet a bound
   (a grade, a reach, a support) is solved against its cut and fill limits
   first, and an infeasible one is refused with the world unchanged.
+- **Levelling is one exact primitive.** Fitting a chain or a ring of heights
+  inside per-point cut and fill intervals, with a slope limit on every step,
+  is a bounded-difference problem. Relaxing the bounds twice in each direction
+  decides it exactly in integers and yields a fitted profile, checked against
+  an independent constraint-graph oracle in the terrain-to-trail proof
+  (`TryGrade`). The same primitive levels a foundation on uneven ground, grades
+  a ramp or a road, and fits stairs to a slope, so it goes into `Puck.Maths`
+  with its law and is shared by every construction tool and the authored path
+  generators.
 
 ## What is not yet known
 
