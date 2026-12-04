@@ -125,8 +125,11 @@ SdfDual3 sdfdClamp(SdfDual3 a, SdfDual3 low, SdfDual3 high) {
 SdfDual sdfdFiniteOr(SdfDual a, SdfDual b) { return sdfdSelect((asuint(a.v) & 0x7F800000u) == 0x7F800000u, b, a); }
 SdfDual sdfdLerp(SdfDual a, SdfDual b, SdfDual t) { return sdfdAdd(a, sdfdMultiply(sdfdSubtract(b, a), t)); }
 // === Trigonometry and powers =========================================================================================
-SdfDual sdfdSin(SdfDual a) { return sdfdMake(sin(a.v), a.d * cos(a.v)); }
-SdfDual sdfdCos(SdfDual a) { return sdfdMake(cos(a.v), a.d * -sin(a.v)); }
+SdfDual2 sdfdSinCos(SdfDual a) {
+    float2 sc = sdfSinCos(a.v);
+    return sdfdVec2(sdfdMake(sc.x, a.d * sc.y), sdfdMake(sc.y, a.d * -sc.x));
+}
+SdfDual sdfdSin(SdfDual a) { return sdfdX(sdfdSinCos(a)); }
 // 2^a, whose slope is 2^a·ln 2 (FixedGradients.Exp2).
 SdfDual sdfdExp2(SdfDual a) { float v = exp2(a.v); return sdfdMake(v, a.d * (v * 0.6931471805599453)); }
 SdfDual sdfdSmoothstep(float edge0, float edge1, SdfDual x) {

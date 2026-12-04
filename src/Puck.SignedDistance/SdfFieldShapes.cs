@@ -208,8 +208,8 @@ public static partial class SdfFieldShapes {
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Unsupported;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Entire;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.PolygonStar;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.RegularPolygon;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
@@ -228,8 +228,8 @@ public static partial class SdfFieldShapes {
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Unsupported;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Entire;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.PolygonStar;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Star;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
@@ -343,8 +343,8 @@ public static partial class SdfFieldShapes {
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Unsupported;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Entire;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Glyph;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Glyph;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Glyph;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
@@ -370,8 +370,8 @@ public static partial class SdfFieldShapes {
         public override bool ReliefRegion => false;
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
-        public override SdfShapePointAction ShapePoint => SdfShapePointAction.Unsupported;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Entire;
+        public override SdfShapePointAction ShapePoint => SdfShapePointAction.SampledRegion;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.SampledRegion;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.SampledRegion;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;

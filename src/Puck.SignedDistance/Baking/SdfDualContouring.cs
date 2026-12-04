@@ -301,7 +301,7 @@ internal static class SdfDualContouring {
 
         var (quads, quadCorners, quadAxes) = Connect(products: products, grid: grid, topologyOfCell: topologyOfCell, vertexOfPatch: vertexOfPatch);
 
-        Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
+        Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, normals: (grid.CrossingNormals ? normals : null), patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
 
         return new SdfSurface {
             Beside = RentedScope.Copy<sbyte>(products, besides.GetSpan()),
@@ -1278,7 +1278,8 @@ internal static class SdfDualContouring {
 
         using var settled = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
+        // A merged vertex can average several surface normals. Its patch's lattice directions still apply.
+        Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
         returned = null;
         foreach (var vertex in settled.GetSpan()) {
             if (pieces[vertex].Count > 1) { (returned ??= []).Add(item: pieces[vertex].Root); }
@@ -1534,7 +1535,7 @@ internal static class SdfDualContouring {
     // round (`returnedAt`), and tests that quad again. A test reads only its quad's four vertices' positions and their
     // patches, and only a return moves a vertex for good (the search for the one vertex puts back what it tries), so the
     // facing the walk takes is the one testing it then gives.
-    private static void Settle(OwnedBuffer<double> positions, ReadOnlySpan<double> anchors, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Span<bool> features, Span<bool> solveds, Span<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
+    private static void Settle(OwnedBuffer<double> positions, ReadOnlySpan<double> anchors, OwnedBuffer<double>? normals, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Span<bool> features, Span<bool> solveds, Span<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
         Span<int> moved = stackalloc int[4];
         Span<double> held = stackalloc double[3];
         using var facing = new OwnedBuffer<bool>(allocator: allocator, observer: workspace);
@@ -1558,17 +1559,19 @@ internal static class SdfDualContouring {
 
             _ = PoolFork.RunRanges(count: axes.Length, least: LeastFacingRun, idle: helpersIdle, body: (_, start, end) => {
                 var positionSpan = positions.GetSpan();
+                var normalSpan = (normals is null) ? Span<double>.Empty : normals.GetSpan();
                 var patchSpan = patches.GetSpan();
                 var quadSpan = quads.Span;
                 var axisSpan = axes.Span;
                 var facingSpan = facing.GetSpan();
 
                 for (var quad = start; (quad < end); quad++) {
-                    facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
+                    facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], normals: normalSpan, patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
                 }
             });
 
             var positionsNow = positions.GetSpan();
+            var normalsNow = (normals is null) ? Span<double>.Empty : normals.GetSpan();
             var patchesNow = patches.GetSpan();
             var quadsNow = quads.Span;
             var axesNow = axes.Span;
@@ -1579,7 +1582,7 @@ internal static class SdfDualContouring {
                 var corners = quadsNow.Slice(start: (4 * quad), length: 4);
                 var stale = ((returnedNow[corners[0]] > round) || (returnedNow[corners[1]] > round) || (returnedNow[corners[2]] > round) || (returnedNow[corners[3]] > round));
 
-                if (stale ? (SdfContourFacing.Splits(axis: axesNow[quad], patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) : facingNow[quad]) { continue; }
+                if (stale ? (SdfContourFacing.Splits(axis: axesNow[quad], normals: normalsNow, patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) : facingNow[quad]) { continue; }
 
                 var count = 0;
 
@@ -1602,7 +1605,7 @@ internal static class SdfDualContouring {
                     if (distance <= farthest) { continue; }
                     slot.CopyTo(destination: held);
                     anchors.Slice(start: (3 * vertex), length: 3).CopyTo(destination: slot);
-                    if (SdfContourFacing.Splits(axis: axesNow[quad], patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) {
+                    if (SdfContourFacing.Splits(axis: axesNow[quad], normals: normalsNow, patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) {
                         alone = vertex;
                         farthest = distance;
                     }

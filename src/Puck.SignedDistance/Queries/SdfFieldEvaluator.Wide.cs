@@ -425,6 +425,17 @@ public sealed partial class SdfFieldEvaluator {
         public Wide ScaleScope(Wide candidate) => ((Compiled.ScopeScale > 0L) ? (candidate * (Compiled.ScopeScale / ScopeScaleOne)) : candidate);
     }
     // One double a lane.
+    private static Wide2 SdfSinCos(Wide angle) {
+        Span<double> sine = stackalloc double[Vector<double>.Count];
+        Span<double> cosine = stackalloc double[Vector<double>.Count];
+
+        for (var lane = 0; (lane < sine.Length); lane++) {
+            (sine[lane], cosine[lane]) = Math.SinCos(x: angle.Lanes[lane]);
+        }
+
+        return new(X: new Wide(lanes: new Vector<double>(values: sine)), Y: new Wide(lanes: new Vector<double>(values: cosine)));
+    }
+
     private readonly struct Wide(Vector<double> lanes) {
         public readonly Vector<double> Lanes = lanes;
 
@@ -459,9 +470,8 @@ public sealed partial class SdfFieldEvaluator {
         }
         // x to the y for x at or above zero: zero where x is zero, as the fixed-point power answers.
         public static Wide Pow(Wide x, Wide y) => new(lanes: System.Numerics.Vector.Exp((y.Lanes * System.Numerics.Vector.Log(x.Lanes))));
-        // The sine and cosine of each lane, a lane at a time: the hardware vector carries neither.
+        // The hardware vector has no sine instruction.
         public static Wide Sin(Wide angle) => PerLane(function: Math.Sin, value: angle);
-        public static Wide Cos(Wide angle) => PerLane(function: Math.Cos, value: angle);
         public static Wide Exp2(Wide value) => new(lanes: System.Numerics.Vector.Exp((value.Lanes * Math.Log(d: 2.0))));
 
         private static Wide PerLane(Func<double, double> function, Wide value) {
