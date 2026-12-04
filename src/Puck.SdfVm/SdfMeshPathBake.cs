@@ -2921,12 +2921,7 @@ public sealed partial class SdfMeshPathBake {
             try {
                 if (final.PlannedFine > 0L) {
                     points = final.Sampled!.RefinePlanned();
-
-                    var (thin, patches, region) = final.Sampled.FineCauses;
-
-                    _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: thin);
-                    _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: patches);
-                    _ = Interlocked.Add(location1: ref m_accounts.FineRegion, value: region);
+                    AccountFineCauses(before: default, after: final.Sampled.FineCauses);
                 }
                 if (points.Length == 0) {
                     points = ChooseSurfaceRows(final: final);
@@ -2945,8 +2940,9 @@ public sealed partial class SdfMeshPathBake {
             if (refusal is not null) { SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector); } else { StoreEmpty(group); }
         } else {
             // The refinement now names its fine samples, so the reservation the queue's door took narrows from the plan's
-            // bound of them to their count.
-            _ = group.Memory.TryReserve(peak: Math.Max(val1: PeakOf(final: final, fineSamples: ((final.Stage == FinalStage.Refinement) ? points.Length : 0)), val2: group.PeakFloor));
+            // bound of them to their count; a lattice whose second round is still to choose holds the plan's bound until
+            // that round names its own (ChooseNear).
+            _ = group.Memory.TryReserve(peak: Math.Max(val1: PeakOf(final: final, fineSamples: ((final.Stage == FinalStage.Refinement) ? final.Sampled!.MostFineSamples : 0)), val2: group.PeakFloor));
             final.Points = points;
         }
 
@@ -3086,10 +3082,18 @@ public sealed partial class SdfMeshPathBake {
         return points;
     }
     private void ChooseSurface(Group group, FinalLattice final) {
+        var sampled = final.Sampled!;
+
+        if (sampled.NearPending) {
+            ChooseNear(final: final, group: group);
+            return;
+        }
+
         var started = SdfMeshBakeReport.StageStart.Now();
         var points = ChooseSurfaceRows(final: final);
 
-        Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled!.Refinement, Measured: final.Sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
+        Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Crossings);
+        _ = Interlocked.Add(location1: ref m_accounts.NearMissed, value: sampled.NearCells.Missed);
         final.Points = points;
 
         using (EnterGate(site: BakeGate.Crossings)) {
@@ -3106,6 +3110,42 @@ public sealed partial class SdfMeshPathBake {
             }
             group.Next = FinalChunk(final: final, group: group);
         }
+    }
+    // Chooses the second round of a lattice whose region cells measure in two (SdfSampledLattice.RefineNear), on the
+    // worker that answered the first round's last chunk, and narrows the group's reservation from the plan's bound to both
+    // rounds' fine samples. The round's points are measured next, as the first round's were; with none, the surface rows
+    // are chosen at once.
+    private void ChooseNear(Group group, FinalLattice final) {
+        var sampled = final.Sampled!;
+        var started = SdfMeshBakeReport.StageStart.Now();
+        var before = sampled.FineCauses;
+        var points = sampled.RefineNear();
+        var (measured, interpolated, _) = sampled.NearCells;
+
+        AccountFineCauses(before: before, after: sampled.FineCauses);
+        _ = Interlocked.Add(location1: ref m_accounts.NearMeasured, value: measured);
+        _ = Interlocked.Add(location1: ref m_accounts.NearInterpolated, value: interpolated);
+        Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
+        _ = group.Memory.TryReserve(peak: Math.Max(val1: PeakOf(final: final, fineSamples: sampled.MostFineSamples), val2: group.PeakFloor));
+        if (points.Length == 0) {
+            ChooseSurface(final: final, group: group);
+            return;
+        }
+
+        using (EnterGate(site: BakeGate.Prepare)) {
+            group.Contouring = false;
+            if (!GroupList.Holds(group: group)) { return; }
+            final.Points = points;
+            final.Answered = 0;
+            group.Next = FinalChunk(final: final, group: group);
+        }
+    }
+    // Adds the fine samples a refinement's round named to the bake's accounts, by why their cells were measured: the
+    // lattice's causes after the round less those before it (SdfSampledLattice.FineCauses counts every round's).
+    private void AccountFineCauses((long Thin, long Patches, long Region) before, (long Thin, long Patches, long Region) after) {
+        _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: (after.Thin - before.Thin));
+        _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: (after.Patches - before.Patches));
+        _ = Interlocked.Add(location1: ref m_accounts.FineRegion, value: (after.Region - before.Region));
     }
     // Contours a group's final lattice, then queues the first round of points its materials are sampled at
     // (SdfMeshMaterialCut).

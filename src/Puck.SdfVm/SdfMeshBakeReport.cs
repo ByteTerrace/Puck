@@ -213,6 +213,12 @@ internal static class SdfMeshBakeReport {
         public long FineThin;
         public long FinePatches;
         public long FineRegion;
+        // The sub-cells of the cells measured in two rounds (SdfSampledLattice.NearCells): those the second round measured,
+        // those it left to interpolate their corners, and those of the latter whose measured values, once every round was
+        // answered, held both signs. Added with Interlocked.
+        public long NearMeasured;
+        public long NearInterpolated;
+        public long NearMissed;
         // The samples and taps of every lattice taken for dispatch, its retries and the lattices of groups later retired
         // included, after the bounds skipped what they could: attempts, never output. The bounds stop walking once their
         // walks' wall time passes what the skipped samples would have cost the GPU at its measured rate
@@ -278,6 +284,7 @@ internal static class SdfMeshBakeReport {
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = FineThin = FinePatches = FineRegion = CutEdges = Softened = Merged = Loaded = 0;
+            NearMeasured = NearInterpolated = NearMissed = 0;
             Joined = JoinedLanded = JoinedAbandoned = JoinedStalled = SamplesSaved = 0;
             BoundLattices = BoundRefused = BoundPricedOut = BoundWalks = BoundInstructions = BoundAffineWalks = BoundAffineSettled = BoundSkipped = MaterialsDecided = MaterialWalks = 0;
             Array.Clear(array: GateEntries);
@@ -364,7 +371,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] fine-causes=[thin:{Interlocked.Read(location: ref FineThin)},patches:{Interlocked.Read(location: ref FinePatches)},region:{Interlocked.Read(location: ref FineRegion)}] near=[measured:{Interlocked.Read(location: ref NearMeasured)},interpolated:{Interlocked.Read(location: ref NearInterpolated)},missed:{Interlocked.Read(location: ref NearMissed)}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'
