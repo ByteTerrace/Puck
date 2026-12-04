@@ -1,6 +1,6 @@
 # A multi-seat client
 
-Four local seats on one `--connect` client joined to remote authorities under per-seat identities, sharing one world replica per distinct world. Built: step 1 (`TransferScope.Party` boot join and per-seat input routing on `WorldSeatAuthorityRouter`), per-run session-qualified client authority identities (`<domain>/<subject>/<session>`), deterministic stream-liveness reconnect-grace retirement (`ReclaimExpiredParks`), jittered peer delivery schedule (`--peer-jitter-ms`/`--peer-jitter-seed`), authority-state remote seat judging (`WorldSeatSenses`, `PoseSpawn`), and first-pass own-body prediction (`WorldSeatPrediction`, `WorldOwnBodyStream`).
+Four local seats on one `--connect` client joined to remote authorities under per-seat identities, sharing one world replica per distinct world (`WorldSeatAuthorityRouter`, `WorldSeatPrediction`, `WorldOwnBodyStream`).
 
 This memo's decisions owe a cross-family review, which runs beside the build because [decision 2](#decision-2-a-member-proves-its-own-identity) is a trust boundary.
 

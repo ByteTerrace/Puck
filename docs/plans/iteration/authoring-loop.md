@@ -66,9 +66,8 @@ under "Live authoring"): a granted author may live-edit a published world;
 saved files drive the running World first; World Studio stays a browser
 sandbox and utility.
 
-**Where the build order stands** ([below](#build-order)): steps 1 and 2 are
-built; steps 3 and 4 are built in part, with what is left named in each; steps
-5 to 11 are not started.
+**Open build order** ([below](#build-order)): step 3's row-level remainder,
+step 10's template-statement remainder, and steps 5 to 9 and 11.
 
 ## What was measured
 
@@ -799,14 +798,12 @@ read and validations. Add new counts here when a check needs them. Step 9
 needs nothing from the others and can start at any time;
 the rest follow the order given unless a step says otherwise.
 
-Steps 1 and 2 are built. The three bookkeeping costs are gone
-([the language and its compiler](#the-language-and-its-compiler) describes the
-code now), and `WorldCompileSession` is the one door into the compiler for every
-host, with library parses shared by content (`PuckSourceTable`). What step 2
-did not merge goes elsewhere: the held composed images in
-`WorldDefinitionFileSource` go with step 6's content keys, `WorldSourceIndex`
-stays a static index the session reads, and the cartridge vocabulary's own
-stage order is in [the duplicates](#duplicates-to-remove).
+`WorldCompileSession` owns every host's compile entry with library parses
+shared by content (`PuckSourceTable`). What remains unmerged goes elsewhere:
+the held composed images in `WorldDefinitionFileSource` go with step 6's
+content keys, `WorldSourceIndex` stays a static index the session reads, and
+the cartridge vocabulary's own stage order is in
+[the duplicates](#duplicates-to-remove).
 
 3. **Deltas from changed sources.** Built in part: a value edit recompiles
    only the source it is in, because a compile rests on what the siblings it
@@ -832,43 +829,6 @@ stage order is in [the duplicates](#duplicates-to-remove).
    source lowered, a handful of rows merged and no whole-document
    serialization, and the incremental-equals-clean law passes over an edit
    corpus drawn from the debug world.
-4. **Join the door.** Built. `WorldSourceWatch` submits a saved edit through
-   the reload boundary. The authority merges the change over the live
-   document, names conflicts where the source wins and records the accepted
-   overlay as one undo entry. The merged document holds the live document's
-   own instance of every row the edit left alone. The keyed merge adopts only
-   changed rows, and `WorldDefinitionMembers.Replace` shares unchanged rows after
-   reading and resolving a replacement. Presentation delivery therefore
-   carries only the changed creation and shade rows, and
-   value delivery uses changed snapshot rows. `world.undo` takes back the
-   acting principal's last edit, not the World's entries recorded after it
-   (sweeps, searches, field writes, rule effects and scoped replays are
-   replayed, never undone), and `world.redo` restores it in place
-   ([several authors](#several-authors-at-once) holds the conflict rule). A
-   replayed patch reads again only the rows it names
-   (`WorldDefinitionMembers.ApplyPatch`, `world.boot.patch-rows-read`), and the
-   World's entries ahead of the journal's first edit fold into the base at the
-   end of the tick that edit lands on, so they cost an undo neither compose nor
-   journal depth (`WorldPersistence.FoldJournal`). An undo
-   of a value or presentation edit is the same narrow install: the undone
-   entries are composed alone again over the replay's document at the first of
-   them, and when they changed only state row values, or only creations in what
-   shading reads and shade programs, exactly those rows are set on the live
-   document to the replay's values
-   (`WorldPersistence.ToggledEdit`) and installed through the narrow install a
-   reload uses (`WorldDocument.TryInstallEdit`, kind named by
-   `WorldDocument.ReloadInstallKindOf`), which validates the rows it moves
-   once; no intermediate replay document is validated. The session's arena,
-   deals and draws carry over. The
-   [live edit path](../iteration.md#open-work) describes the
-   mechanisms and counters. Section-scoped admission for remote authors stays
-   with the [published-world decision](../../decisions/runtime-and-delivery.md#the-runtime). *Check:* a
-   one-colour save in the debug world reads one row per delivery
-   (`world.boot.presentation-rows-delivered` over
-   `world.boot.presentation-deliveries`), and undoing it adds one
-   presentation install and no full install; a one-value save and its undo add
-   one value install each, the undo one `world.boot.undo-narrow-installs` and
-   one `world.boot.patch-rows-read` per patch replayed.
 5. **Narrow the remaining document checks** for the delta and for
    `world.row.set` alike. Start with state declarations and the shared checks
    still in the `document` partition, then make a full reload validate its

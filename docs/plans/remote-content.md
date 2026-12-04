@@ -1,8 +1,6 @@
 # A hosted world on a client
 
-Remote client play against a separate authority: input streams, pin-resolved content, manifest document delivery, remote machines, relayed session windows and disconnect leases.
-
-Built: `puck_world_start` pair options (step 1), non-blocking remote seat input with epoch restart (step 2), `ContentResolver` / `WorldContentIndex` pin resolution and bounded fetches for fonts, prototypes, audio rows and voice sample sets (step 3 partial), root-member document manifests (step 4 partial), `WorldAdmissionEntry.Admits` visitor/session split and idle boot-world pause (step 5), `WorldMachineTape` / `WorldMachineReplica` input-replayed remote machines with `machines[].remote` (step 6 partial), and `$self` painting mirror relays (`WorldSessionRelay`, step 7 partial).
+Remote client play against a separate authority: input streams, pin-resolved content (`ContentResolver`, `WorldContentIndex`), manifest document delivery, remote machines (`WorldMachineTape`, `WorldMachineReplica`), relayed session windows (`WorldSessionRelay`) and disconnect leases.
 
 ## The design
 

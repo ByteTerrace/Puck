@@ -11,7 +11,7 @@ Read [joining, authority and admission](../../../../docs/architecture/worlds.md#
 
 ## Disclosure and retention
 
-Use `WorldStateDisclosure` in Schema, the authority's `WorldStateReadView` and the Protocol mirror to trace a read. Avoid introducing a second unfiltered read through command output, rule diagnostics, a replay export or a participant query. For delivery, distinguish the principal's permitted projection from the state the authority uses to step.
+Use `WorldStateDisclosure` in Schema, the authority's `WorldStateReadView` and the Protocol mirror to trace a read. Avoid introducing a second unfiltered read through command output, rule diagnostics, a replay export or a participant query. For delivery, distinguish the principal's permitted projection from the state the authority uses to step. `WorldDeliveryCursor` decides cuts and issues `WorldStreamStamp` values, `IClientSink.DeliverCut` and `IClientSink.CloseSpan` withdraw a mirror to the undisclosed document when access shrinks or a session ends, and `WorldStreamIngress` orders a mirror's records per span.
 
 A replay reproduces the stream captured at its boundary. Check what the tape records before using a matching hash to claim an external or presentation effect. Trace capture, restore and verification through `WorldReplayTape` and `WorldHistory`. Inspect with live `help replay` and `help world.history`. [Transfer and replay](../../../../docs/architecture/worlds.md#transfer-determinism-and-replay)
 

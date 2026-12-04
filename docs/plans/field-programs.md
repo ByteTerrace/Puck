@@ -1,6 +1,6 @@
 # Field programs
 
-The bake stays on one generic GPU interpreter (`mapCore`) rather than per-creation shader compilation, because DXC compile times outweigh kernel savings by two orders of magnitude. Built: the shared op/shape/blend/relief catalogues (`SdfFieldOps`, `SdfFieldCatalogueGenerator`, `ShaderDeclarations`, `SdfFieldFormulas`), canonical field graph (`SdfFieldGraph.Admit`, `SdfStructuralKey`), root-frame hoisting (`SdfProgram.FindRootFrames`), local bake clamps, register/spill cleanup in `sdf-mesh-bake.comp.hlsl`, forward-mode bake and contact gradients (`SdfFieldEvaluator.Gradient.cs`, `SdfEdgeRoot`), interval/affine lattice block skipping (`SdfMeshPathBake.Bounds.cs`, `SdfFormula.EmitAllFixedAffine`), region tapes (`SdfFieldEvaluator.Regions.cs`) and wide double-precision normals (`SdfFieldEvaluator.Wide.cs`, `TrySurfaceNormal`).
+The bake stays on one generic GPU interpreter (`mapCore`, driven by `SdfFieldOps` and `SdfFieldFormulas`) rather than per-creation shader compilation, because DXC compile times outweigh kernel savings by two orders of magnitude.
 
 ## Build order
 

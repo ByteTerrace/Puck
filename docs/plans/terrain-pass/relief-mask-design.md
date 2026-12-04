@@ -10,8 +10,7 @@ This memo reads the instruction as built, says why patching it does not
 converge, and designs the form that replaces it. A design review of the
 memo's first draft found six flaws in that design before it was cut short;
 this revision closes each at its cause and
-[answers them one by one](#the-design-reviews-findings-answered). Steps 1
-and 2, which fix defects that exist without any mask, are built; the construct
+[answers them one by one](#the-design-reviews-findings-answered). The construct
 itself (step 3 onward) is a design, parked for a step-back.
 
 A second design review then found seven more flaws in this revision.
@@ -243,8 +242,6 @@ every stamp of a document, compiled once.
 ### How a mask travels with its relief
 
 `SdfProgramBuilder.NoiseDisplace` takes the relief's masks as an argument.
-`TerrainRelief`, the plan's successor to `NoiseDisplace`, takes the same
-argument.
 
 A program holds four kinds of data beside its instructions today: a convex
 polygon's vertices, a sweep's curve, a path's edges and a sampled binding.
@@ -406,8 +403,9 @@ Three rules make the analysis compute this.
   compiles read that value. The door refuses an instruction whose packed
   normalization is not the derived one. Cellular relief already has such a
   value (`SdfCellDisplacement`).
-  [Step 1](#1-the-program-door-derives-every-lane-the-builder-computes) makes
-  the same rule general.
+  `SdfProgram.LaneContractOf`
+  ([the Lipschitz reference](../../rendering/sdf/reference/lipschitz-and-field-correctness.md))
+  makes the same rule general.
 
 What the refusal turns away is narrow. A creation emits its noise relief after
 the stamp's prefix and its sine relief after a reset, a translation and a
@@ -649,46 +647,11 @@ Steps 4 and 6 own those.
 ## Migration steps
 
 Each step is one change that leaves the tree working, with the check that
-shows it did. Steps 1 to 3 fix defects that exist without any mask.
-
-### 1. The program door derives every lane the builder computes
-
-Built. Every operation and shape type has one row in the lane contract
-(`SdfProgram.LaneContractOf`, `SdfLaneContract`), written as switches with no
-row that admits by default. A row classes each lane as authored (checked
-against the builder's domain), derived (recomputed by the function the builder
-calls, `SdfDerivedLanes`, and compared bit for bit), unit (within
-`SdfProgram.UnitLengthTolerance`, which admits the fixed-point encoding
-boundary's 2⁻¹⁶ normalization), zero, or written by the program itself (a side
-table's place, a scope's baked scale, which `AnalyzeLipschitz` now writes
-whatever the caller supplied, and a mask's band words). The noise relief is
-decoded at the door into `SdfNoiseDisplacement`, which derives its
-normalization and validates its domains; the analysis reads its slope from
-that value, and the CPU evaluator's compile reads the lane the door compared.
-`SdfLaneContractLawTests` holds the two reviews' streams as laws and nudges
-every derived, zero and unit lane of every instruction `SdfEncodingProbe`
-emits, each refused.
-
-What the contract cannot derive: a glyph's sampling correction comes from its
-atlas's pixels, which a program names only by hash, so the door checks its
-range alone.
-
-### 2. A relief is charged at its own instruction, through its chain's point factor
-
-Built. `SdfProgram.AnalyzeReliefPointFactors` gives the point factor of every
-relief (cellular, noise and sine), and `AnalyzeLipschitz` adds each one's slope
-times that factor at its own instruction in every chain; the chain product for
-`NoiseDisplace` and `Displace` and its shape-free test are gone. A relief after
-an operation the analysis cannot bound is refused by name, naming that
-operation. `SdfDocumentDecoder` refuses a `puck.sdf.v1` relief that follows a
-`cellJitter` with no `reset` between them at decode (`SdfRefusal.ReliefAfterFold`),
-naming both ops. The mask slopes the noise relief adds are still the built
-table's, per field unit, until step 4. `SdfLaneContractLawTests` holds the
-three gradient witnesses and the fold refusals, and
-`ReliefStepBoundLawTests` holds the stamped scope's bound equal to
-`CreationNoiseDocument.StepFactor` at scales 1, 64 and 1/64, masked and not.
-A relief after a fold stays refused, and what would admit it is recorded in
-[the register](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
+shows it did. The program lane contract (`SdfProgram.LaneContractOf`,
+`SdfDerivedLanes`, `SdfNoiseDisplacement`) and relief point-factor charging
+(`SdfProgram.AnalyzeReliefPointFactors`, `SdfRefusal.ReliefAfterFold`) live in
+[the Lipschitz reference](../../rendering/sdf/reference/lipschitz-and-field-correctness.md)
+and [the register](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
 
 ### 3. An instruction and its operand travel as one value
 
@@ -900,8 +863,8 @@ scope, then the rounds on this design, the last of which found seven more
 flaws (D1 to D7) in the revision above. This section steps back from the
 construct to the need. It asks what the lake and the gallery want from a mask,
 whether that takes a general construct, and what smaller form would hold its
-invariants by structure. It recommends one; the lead chose it, and step A is
-built ([as built](#step-a-as-built-and-the-step-back-reviews-findings)). Nothing
+invariants by structure. It recommends one; the lead chose it
+([step A's row-form choices](#step-a-as-built-and-the-step-back-reviews-findings)). Nothing
 here was measured on a GPU.
 
 ### The recommendation in brief

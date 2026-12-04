@@ -1,8 +1,6 @@
 # Disclosure
 
-Information-flow noninterference across state reads, writes, declarations, presentation and derived products: a recipient's delivered bytes, outcomes and pixels depend only on what its grants entitle it to observe.
-
-Built: the noninterference harness and fuzzer (`puck disclosure`, `WorldDisclosureFixture`, six fixtures green across read/write/layout pairs), `WorldRecipientView`, `WorldDeliveryCursor`, `WorldDisclosureImages`, recipient-scoped sequences (step 1), view-gated reads (step 2), policy-uniform write refusals and `sealedInbox` (step 3), re-dealt disclosed placements and `$back$<slot>` (step 4), live `Operate` grant and escalation closures (D1), derived structural write footprint (`WorldMutationNames`, `WorldRecipientMutations`, `WorldRowDeclarationNames`), bound-write unit validation (`WorldServer.ValidateStateTransaction`, `WorldDefinitionValidator.TryValidateBoundUnits`), partitioned document validation (`WorldDefinitionValidator.Partitions`, `TryValidateChange`), and D0b1's first checkpoint (`StateRowDeclaration`, `StateReadAccess`, `WorldOperatorAuthority`, replica draw-secret stripping, `WorldDocument.TryPrepareMutation`).
+Information-flow noninterference across state reads, writes, declarations, presentation and derived products: a recipient's delivered bytes, outcomes and pixels depend only on what its grants entitle it to observe (`puck disclosure`, `WorldRecipientView`, `WorldDeliveryCursor`).
 
 ## What is guaranteed, and to whom
 
@@ -1684,7 +1682,7 @@ read adapter and disclosure implementation stay until step 6 replaces their call
 | 6. Nothing else decides | `WorldStateDisclosure` the class and `WorldStateReadView` deleted; `view.Withheld` where `ReadsWhole` serves and the timeline's lambda gone; the documents updated: [the authority contracts](../../.claude/skills/puck-world/references/authority.md#disclosure-and-retention), [traits](../reference/state/traits.md#control-what-observers-learn), the Schema and Server READMEs, [worlds](../reference/state/worlds.md) | `puck references WorldStateDisclosure` answers nothing, and the harness is green over the five fixtures and the fuzzer |
 | 7. Red team | The extension that seats AI agents as players over the harness (an `IPuckExtension`, [extensions](../reference/extensions.md)), each agent driving one principal in both worlds of a pair with inputs it invents, `world.state.similar` among its doors; a difference it finds becomes an authored script in the fixture | A red-team run over the five fixtures adds no new script, or every script it adds is green after its fix |
 
-Steps 0 to 4 and D1 are built (the Built line above). The rows declare their dependencies
+The rows declare their dependencies
 in the table. Step 6 follows D0c, D0d and D6; it removes remaining duplicate
 read adapters only after their callers move. Step 7 follows step 6. There is
 no D0c/D2/D3/D6 integration unit: D2 narrows output, D3 narrows guards,
