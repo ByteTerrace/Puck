@@ -569,23 +569,40 @@ internal static partial class SdfFieldFormulas {
         var extents = f.Input("extents", Data0Xyz);
         return p - Clamp(p, -extents, extents);
     });
-    // The builder clamps the spacing away from zero and bakes its reciprocal.
+    private static readonly SdfFormula<SdfVector3> RepeatCell = Helper<SdfVector3>("sdfRepeatCell", f =>
+        f.Return(Round(Multiply(f.ParameterOf<SdfVector3>("p"), f.ParameterOf<SdfVector3>("inverseSpacing")))));
+
+    private static readonly SdfFormula<SdfVector3> RepeatResidual = Helper<SdfVector3>("sdfRepeatResidual", f =>
+        f.Return(f.ParameterOf<SdfVector3>("p") - Multiply(f.ParameterOf<SdfVector3>("spacing"), f.ParameterOf<SdfVector3>("cell"))));
+
+    private static readonly SdfFormula<SdfVector3> RepeatLimitedCell = Helper<SdfVector3>("sdfRepeatLimitedCell", f =>
+        f.Return(Clamp(Round(Divide(f.ParameterOf<SdfVector3>("p"), f.ParameterOf<SdfVector3>("spacing"))),
+            f.ParameterOf<SdfVector3>("start"), f.ParameterOf<SdfVector3>("stop"))));
+
     internal static readonly SdfFormula<SdfVector3> RepeatPoint = PointMap("sdfRepeatPoint", static (f, p) => {
         var spacing = f.Input("spacing", Data0Xyz);
         var inverseSpacing = f.Input("inverseSpacing", Data1Xyz);
-        return p - Multiply(spacing, Round(Multiply(p, inverseSpacing)));
+        return RepeatResidual.Call(p, spacing, RepeatCell.Call(p, inverseSpacing));
     });
-    // The second vector holds the per-axis cell limit, so the reciprocal has no lane and the divide stays.
+
+    // The fixed reader keeps the exact fixed quotient. A Q48.16 reciprocal loses too many bits to pick distant cells.
     internal static readonly SdfFormula<SdfVector3> RepeatLimitedPoint = PointMap("sdfRepeatLimitedPoint", static (f, p) => {
         var spacing = f.Input("spacing", Data0Xyz);
-        var limit = f.Input("limit", Data1Xyz);
-        return p - Multiply(spacing, Clamp(Round(Divide(p, spacing)), -limit, limit));
+        var start = f.Input("start", new SdfFormulaOperand<SdfVector3>("RepeatStart(instruction)", "sdfRepeatEndpoint(instructionHeader.yzw, (uint)data0.w)"));
+        var stop = f.Input("stop", new SdfFormulaOperand<SdfVector3>("RepeatStop(instruction)", "sdfRepeatEndpoint(instructionHeader.yzw >> 16u, (uint)data1.w)"));
+        return RepeatResidual.Call(p, spacing, RepeatLimitedCell.Call(p, spacing, start, stop));
     });
+
+    private static readonly SdfFormula<SdfScalar> SymmetryProjection = Helper("sdfSymmetryProjection", f =>
+        f.Return(Dot(f.ParameterOf<SdfVector3>("p"), f.ParameterOf<SdfVector3>("normal")) + f.ParameterOf<SdfScalar>("offset")));
+
+    private static readonly SdfFormula<SdfVector3> SymmetryResidual = Helper<SdfVector3>("sdfSymmetryResidual", f =>
+        f.Return(f.ParameterOf<SdfVector3>("p") - Scale(f.ParameterOf<SdfVector3>("normal"), Min(f.ParameterOf<SdfScalar>("side"), Zero) * Two)));
+
     // The point reflected onto the positive side of the plane n·p + offset = 0.
     internal static readonly SdfFormula<SdfVector3> SymmetryPlanePoint = PointMap("sdfSymmetryPlanePoint", static (f, p) => {
         var normal = f.Input("normal", Data0Xyz);
-        var side = f.Bind("side", Dot(p, normal) + f.Input("offset", Data0W));
-        return p - Scale(normal, Min(side, Zero) * Two);
+        return SymmetryResidual.Call(p, normal, SymmetryProjection.Call(p, normal, f.Input("offset", Data0W)));
     });
     // A twist or bend (SdfOp.RotatePlane): the plane (u, v) turned into the domain by the angle rate·(p_driver - offset),
     // (u, v) to (c·u + s·v, c·v - s·u).

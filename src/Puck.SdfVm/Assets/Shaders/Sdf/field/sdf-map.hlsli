@@ -3,6 +3,50 @@
 #define FIELD_SDF_MAP_HLSLI
 // Only the mesh bake sets this, sampling one instance group's field without the segments no instance owns.
 static bool sdfMapOmitWorldSegments = false;
+
+uint3 sdfIntegerCellKey(float3 cell) {
+    // The float's integer value reduced to the low 32 bits, even outside the signed int carrier's range.
+    precise float3 magnitude = abs(cell);
+    precise float3 low = magnitude - floor(magnitude * SDF_INV_2POW32) * 4294967296.0;
+    uint3 bits = (uint3)low;
+    return select(cell < 0.0, 0u - bits, bits);
+}
+
+float3 sdfFoldRepeat(float3 p, float3 spacing, float3 inverseSpacing, out uint3 key) {
+    float3 cell = sdfRepeatCell(p, inverseSpacing);
+    key = sdfIntegerCellKey(cell);
+    return sdfRepeatResidual(p, spacing, cell);
+}
+
+float3 sdfRepeatEndpoint(uint3 low, uint high) {
+    uint3 bits = ((low & 0xffffu) << 8u) | (((high >> uint3(0u, 8u, 16u)) & 0xffu) << 24u);
+    return float3(asint(bits) >> 8);
+}
+
+float3 sdfFoldRepeatLimited(float3 p, uint4 header, float4 data0, float4 data1, out uint3 key) {
+    float3 start = sdfRepeatEndpoint(header.yzw, (uint)data0.w);
+    float3 stop = sdfRepeatEndpoint(header.yzw >> 16u, (uint)data1.w);
+    start = select(start == -(float)SDF_REPEAT_OPEN_END, -3.402823466e38, start);
+    stop = select(stop == SDF_REPEAT_OPEN_END, 3.402823466e38, stop);
+    float3 cell = float3(
+        sdfLimitedRepeatIndex(p.x, data0.x, data1.x, start.x, stop.x),
+        sdfLimitedRepeatIndex(p.y, data0.y, data1.y, start.y, stop.y),
+        sdfLimitedRepeatIndex(p.z, data0.z, data1.z, start.z, stop.z));
+    key = sdfIntegerCellKey(cell);
+    return sdfRepeatResidual(p, data0.xyz, cell);
+}
+
+float3 sdfFoldSymmetry(float3 p, float4 plane, out int side) {
+    float projection = sdfSymmetryProjection(p, plane.xyz, plane.w);
+    side = (projection <= 0.0) ? 1 : 0;
+    return sdfSymmetryResidual(p, plane.xyz, projection);
+}
+
+void sdfApplyCellMaterial(int key, uint stride, bool trackMaterial, inout int materialDelta) {
+    if (trackMaterial && (stride != 0u)) {
+        materialDelta = key * (int)stride;
+    }
+}
 // SDF_OP_WALLPAPER_FOLD's point map, which the generic walk and a rigid leaf's fold run share. Header lanes: y = the
 // wallpaper group, z = the fold plane (0 = XZ, 1 = XY, 2 = YZ), w = the parity-material stride. The fold is an isometry,
 // so no distance factor changes. The stride recolors the shapes the fold repeats: the cell key strides their declared
@@ -12,16 +56,14 @@ float3 sdfWallpaperFoldOp(float3 p, uint4 instructionHeader, float4 data0, float
     uint plane = SDF_INSTRUCTION_BLEND(instructionHeader);
     uint axisA = ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
     uint axisB = ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
-    float2 cellIndex;
+    int cellKey;
     float2 cellPoint = float2(puckComponent(p, axisA), puckComponent(p, axisB));
-    float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellIndex);
+    float2 folded = sdfWallpaperFoldCell(cellPoint, group, data0.xy, data0.zw, data1.xy, cellKey);
 
     puckSetComponent(p, axisA, folded.x);
     puckSetComponent(p, axisB, folded.y);
 
-    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-        parityMaterialDelta = (sdfWallpaperCellKey(group, cellIndex) * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
-    }
+    sdfApplyCellMaterial(cellKey, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
 
     return p;
 }
@@ -31,7 +73,7 @@ float3 sdfWallpaperFoldOp(float3 p, uint4 instructionHeader, float4 data0, float
 // signedAngle (the in-sector angle before the mirror) are what the gradient walk's Jacobian reads. The per-sector
 // material variant wraps the raw sector into [0, count) and strides the palette, the channel the wallpaper fold and
 // cell jitter recolor through.
-float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta, out float sector, out float signedAngle) {
+float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta, out int sector, out float signedAngle) {
     uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
     float2 pv;
     if (polarAxis == SDF_AXIS_X) { pv = p.yz; }
@@ -41,7 +83,7 @@ float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool tr
     float sectorAngle = data0.x;
     float a = (atan2(pv.y, pv.x) + (0.5 * sectorAngle));
     float r = length(pv);
-    sector = floor(a * data0.y);
+    sector = (int)floor(a * data0.y);
     a = ((a - (sectorAngle * sector)) - (0.5 * sectorAngle));  // a in [-angle/2, angle/2)
     signedAngle = a;
     if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }
@@ -51,10 +93,9 @@ float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool tr
     else if (polarAxis == SDF_AXIS_Z) { p.xy = pv; }
     else { p.xz = pv; }
 
-    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-        float wrapped = (sector - (data0.z * floor(sector * data0.w)));
-        parityMaterialDelta = ((int)wrapped * (int)SDF_INSTRUCTION_MATERIAL(instructionHeader));
-    }
+    int count = (int)data0.z;
+    int wrapped = (sector < 0) ? (sector + count) : ((sector >= count) ? (sector - count) : sector);
+    sdfApplyCellMaterial(wrapped, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
 
     return p;
 }

@@ -694,12 +694,13 @@ public sealed partial class SdfFieldEvaluator {
                 }
             case SdfIntervalFoldAction.RepeatLimited: {
                     var spacing = instruction.BoundsVector;
-                    var limit = instruction.BoundsVector1;
+                    var start = RepeatStart(instruction);
+                    var stop = RepeatStop(instruction);
 
                     return new(
-                        X: (local.X - (spacing.X * FixedInterval.Clamp(value: FixedInterval.Round(value: (local.X / spacing.X)), minimum: -limit.X, maximum: limit.X))),
-                        Y: (local.Y - (spacing.Y * FixedInterval.Clamp(value: FixedInterval.Round(value: (local.Y / spacing.Y)), minimum: -limit.Y, maximum: limit.Y))),
-                        Z: (local.Z - (spacing.Z * FixedInterval.Clamp(value: FixedInterval.Round(value: (local.Z / spacing.Z)), minimum: -limit.Z, maximum: limit.Z)))
+                        X: RepeatRangeBounds(local.X, spacing.X, start.X, stop.X),
+                        Y: RepeatRangeBounds(local.Y, spacing.Y, start.Y, stop.Y),
+                        Z: RepeatRangeBounds(local.Z, spacing.Z, start.Z, stop.Z)
                     );
                 }
             case SdfIntervalFoldAction.SymmetryPlane: {
@@ -728,6 +729,8 @@ public sealed partial class SdfFieldEvaluator {
                 throw new InvalidOperationException(message: "Invalid IntervalFold action.");
         }
     }
+    private static FixedInterval RepeatRangeBounds(FixedInterval local, FixedInterval spacing, FixedQ4816 start, FixedQ4816 stop) =>
+        local - spacing * FixedInterval.Clamp(value: FixedInterval.Round(value: local / spacing), minimum: Point(start), maximum: Point(stop));
     // The box field edits (Onion, CellDisplace, Dilate), kept out of WalkBounds with the folds.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static FixedInterval EditFieldBounds(in CompiledInstruction instruction, IntervalVector3 local, FixedInterval result) => SdfFieldOps.IntervalFieldEditOf(value: instruction.Op) switch {

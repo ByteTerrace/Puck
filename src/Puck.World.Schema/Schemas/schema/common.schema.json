@@ -14023,7 +14023,7 @@
       "title": "ShapeDomainOpSymmetry"
     },
     "ShapeDomainOpRepeat": {
-      "description": "Bounded linear domain repeat \u2014 Repeat. Expands for contact only when the limit is a whole number within the copy budget; an absent limit is unbounded (UnboundedRepeatLimit per axis) and does not expand.",
+      "description": "Linear domain repeat with inclusive cell indices. Finite ranges expand to rigid contact copies within the copy budget.",
       "properties": {
         "$type": {
           "const": "repeat"
@@ -14032,9 +14032,14 @@
           "$ref": "#/$defs/DocumentVector3",
           "description": "The per-axis cell spacing, creation units (clamped to \u003E= 0.001 per axis, matching the builder\u0027s own floor)."
         },
-        "limit": {
+        "start": {
           "$ref": "#/$defs/DocumentVector3",
-          "description": "The per-axis repeat-cell limit \u2014 the lattice spans cell indices -limit..\u002Blimit (null = UnboundedRepeatLimit per axis, a lattice with no edge).",
+          "description": "The first cell index per axis. If omitted, the lattice is open on the lower side.",
+          "default": null
+        },
+        "stop": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The last cell index per axis. If omitted, the lattice is open on the upper side.",
           "default": null
         },
         "origin": {
@@ -14043,7 +14048,7 @@
           "default": null
         },
         "isUnbounded": {
-          "description": "Whether the lattice has no edge: its limit, or an absent one, reaches UnboundedRepeatLimit on any axis. The program\u0027s own answer (IsUnboundedRepeat) decides it.",
+          "description": "Whether the lattice is open on any side.",
           "type": "boolean"
         }
       },

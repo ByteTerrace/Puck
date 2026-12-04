@@ -146,7 +146,7 @@ public sealed class SdfBoundAlgebraLawTests {
     [Fact]
     public void AFiniteRepeatKeepsItsInstanceBoundAndStaysCullable() {
         var cost = Cost(scoped: false, emit: (builder, material) => {
-            _ = builder.RepeatLimited(spacing: Spacing, limit: new Vector3(value: 2f));
+            _ = builder.RepeatLimited(spacing: Spacing, start: -new Vector3(value: 2f), stop: new Vector3(value: 2f));
             _ = builder.Sphere(material: material, radius: SphereRadius);
         });
 
@@ -543,7 +543,7 @@ public sealed class SdfBoundAlgebraLawTests {
                 _ = builder.Repeat(spacing: Spacing);
                 break;
             case Lattice.RepeatLimitedUnbounded:
-                _ = builder.RepeatLimited(spacing: Spacing, limit: new Vector3(value: SdfDomainOps.UnboundedRepeatLimit));
+                _ = builder.RepeatLimited(spacing: Spacing, start: -new Vector3(value: SdfRepeatRange.OpenEnd), stop: new Vector3(value: SdfRepeatRange.OpenEnd));
                 break;
             case Lattice.CellJitter:
                 _ = builder.CellJitter(spacing: Spacing, jitter: 0f);

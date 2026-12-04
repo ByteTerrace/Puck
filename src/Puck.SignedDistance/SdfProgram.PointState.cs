@@ -8,11 +8,16 @@ public sealed partial class SdfProgram {
     // The one test the classifier reads.
     private static bool OpensUnboundedFold(SdfInstruction instruction) => SdfFieldOps.UnboundedFoldOf(value: instruction.Op) switch {
         SdfUnboundedFoldAction.Unbounded => true,
-        SdfUnboundedFoldAction.RepeatLimit => SdfDomainOps.IsUnboundedRepeat(limit: new Vector3(x: instruction.Data1.X, y: instruction.Data1.Y, z: instruction.Data1.Z)),
+        SdfUnboundedFoldAction.RepeatLimit => OpensRepeatRange(instruction),
         SdfUnboundedFoldAction.WallpaperLimit => SdfWallpaperFold.IsUnbounded(limit: new Vector2(x: instruction.Data1.X, y: instruction.Data1.Y)),
         SdfUnboundedFoldAction.Bounded => false,
         _ => throw new InvalidOperationException(message: "Invalid UnboundedFold action."),
     };
+
+    private static bool OpensRepeatRange(SdfInstruction instruction) {
+        var (start, stop) = SdfRepeatRange.Decode(instruction);
+        return SdfRepeatRange.IsOpen(start, stop);
+    }
     // A segment (the unit the directory skips, and an instance's compiled part program evaluates alone) starts from the
     // world point. ResetPoint says so where the stream splits at one, but the stream also splits at every instance's first
     // and end instruction (an empty instance included, per SegmentRanges), and a segment that does not begin with a ResetPoint inherits whatever point the

@@ -526,8 +526,6 @@ public sealed partial class SdfProgramBuilder {
     /// <param name="spacing">The per-axis cell spacing in world units (clamped to ≥ 0.001 per axis).</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="spacing"/> is not finite.</exception>
     public SdfProgramBuilder Repeat(Vector3 spacing) {
-        // Sign is absorbed by the clamp below and that absorption is a settled contract (see RepeatLimited's remark
-        // that a negative spacing must keep behaving as it did), so only finiteness is refused.
         RequireFinite(
             value: spacing,
             paramName: nameof(spacing),
@@ -550,47 +548,23 @@ public sealed partial class SdfProgramBuilder {
             op: SdfOp.Repeat
         );
     }
-    /// <summary>Bounded domain-repeat fold: <see cref="Repeat"/> with the cell index clamped to ±<paramref name="limit"/>
-    /// per axis. Carries <see cref="Repeat"/>'s exactness contract unchanged: exact only for an on-center prototype
-    /// within half-<paramref name="spacing"/> per axis; off-center/oversized prototypes crease the field at interior
-    /// cell walls with a march-holing OVERestimate (see <see cref="Repeat"/> — the caller owns the rule; the builder
-    /// cannot see the prototype).</summary>
+    /// <summary>Domain repeat with inclusive per-axis cell indices. A half-cell tie selects the even index before
+    /// clamping. The repeated field follows <see cref="Repeat"/>'s in-cell exactness contract.</summary>
     /// <param name="spacing">The per-axis cell spacing in world units (clamped to ≥ 0.001 per axis).</param>
-    /// <param name="limit">The per-axis repeat-cell limit (the lattice spans cell indices −limit..+limit).</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="spacing"/> is not finite, or
-    /// <paramref name="limit"/> is not finite and non-negative.</exception>
-    public SdfProgramBuilder RepeatLimited(Vector3 spacing, Vector3 limit) {
-        // The limit rides `clamp(round(p / spacing), -limit, limit)`: a negative component inverts the clamp bounds
-        // (undefined in HLSL), so it must be non-negative. Zero is legal and pins that axis to the single centre cell —
-        // the shipped world's placement stamper does exactly that.
+    /// <param name="start">The first cell on each axis.</param>
+    /// <param name="stop">The last cell on each axis.</param>
+    public SdfProgramBuilder RepeatLimited(Vector3 spacing, Vector3 start, Vector3 stop) {
         RequireFinite(
             value: spacing,
             paramName: nameof(spacing),
             subject: "A repeat spacing"
         );
-        RequireNonNegative(
-            value: limit,
-            paramName: nameof(limit),
-            subject: "A repeat-cell limit"
-        );
+        if (!SdfRepeatRange.IsValid(start, stop)) {
+            throw new ArgumentOutOfRangeException(nameof(start), $"Repeat indices must be ordered whole numbers in [{-SdfRepeatRange.OpenEnd}, {SdfRepeatRange.OpenEnd}]. Got {start} through {stop}.");
+        }
 
-        // The degenerate-spacing clamp is HOST-BAKED, exactly as <see cref="Repeat"/> bakes it (KEEP IN SYNC with
-        // SDF_OP_REPEAT_LIMITED in Assets/Shaders/Sdf/field/sdf-map.hlsli). Clamped WITHOUT Abs, matching the shader's old
-        // max(data0.xyz, 0.001) — a negative spacing must keep behaving as it did. Unlike Repeat there is no free lane
-        // for the reciprocal (Data1.xyz carries the limit), so the shader keeps its divide.
-        var clamped = SdfDerivedLanes.RepeatSpacing(spacing: spacing);
-
-        return Transform(
-            data0: new Vector4(
-                value: clamped,
-                w: 0f
-            ),
-            data1: new Vector4(
-                value: limit,
-                w: 0f
-            ),
-            op: SdfOp.RepeatLimited
-        );
+        m_instructions.Add(SdfRepeatRange.Encode(spacing: SdfDerivedLanes.RepeatSpacing(spacing: spacing), start: start, stop: stop));
+        return this;
     }
     /// <summary>Angular domain-repeat fold: folds the plane perpendicular to <paramref name="axis"/> into
     /// <paramref name="count"/> equal sectors, so the prototype that follows repeats rotationally around the axis —

@@ -128,49 +128,49 @@ template motionStudio(at) {
           position [-16, 0.016, 9]
           scale [2.5, 0.006, 0.008]
           material: 1
-          domain [repeat(spacing: [1, 1, 0.25], limit: [0, 0, 48], origin: [-16, 0.016, 9])]
+          domain [repeat(spacing: [1, 1, 0.25], start: [0, 0, -48], stop: [0, 0, 48], origin: [-16, 0.016, 9])]
         }
         shape Box "minor-x" {
           position [-16, 0.016, 9]
           scale [0.008, 0.006, 12]
           material: 1
-          domain [repeat(spacing: [0.25, 1, 1], limit: [10, 0, 0], origin: [-16, 0.016, 9])]
+          domain [repeat(spacing: [0.25, 1, 1], start: [-10, 0, 0], stop: [10, 0, 0], origin: [-16, 0.016, 9])]
         }
         shape Box "major-z" {
           position [-16, 0.02, 9]
           scale [2.5, 0.01, 0.02]
           material: 0
-          domain [repeat(spacing: [1, 1, 1], limit: [0, 0, 12], origin: [-16, 0.02, 9])]
+          domain [repeat(spacing: [1, 1, 1], start: [0, 0, -12], stop: [0, 0, 12], origin: [-16, 0.02, 9])]
         }
         shape Box "major-x" {
           position [-16, 0.02, 9]
           scale [0.02, 0.01, 12]
           material: 0
-          domain [repeat(spacing: [1, 1, 1], limit: [2, 0, 0], origin: [-16, 0.02, 9])]
+          domain [repeat(spacing: [1, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0], origin: [-16, 0.02, 9])]
         }
         shape Box "five-metres" {
           position [-16, 0.022, 10]
           scale [2.7, 0.012, 0.06]
           material: 2
-          domain [repeat(spacing: [1, 1, 5], limit: [0, 0, 2], origin: [-16, 0.022, 10])]
+          domain [repeat(spacing: [1, 1, 5], start: [0, 0, -2], stop: [0, 0, 2], origin: [-16, 0.022, 10])]
         }
         shape Box "pole" {
           position [-13, 1.5, 10]
           scale [0.06, 1.5, 0.06]
           material: 3
-          domain [repeat(spacing: [1, 1, 5], limit: [0, 0, 2], origin: [-13, 1.5, 10])]
+          domain [repeat(spacing: [1, 1, 5], start: [0, 0, -2], stop: [0, 0, 2], origin: [-13, 1.5, 10])]
         }
         shape Box "tick-half-metre" {
           position [-13, 1.5, 10]
           scale [0.09, 0.02, 0.3]
           material: 4
-          domain [repeat(spacing: [1, 0.5, 5], limit: [0, 3, 2], origin: [-13, 1.5, 10])]
+          domain [repeat(spacing: [1, 0.5, 5], start: [0, -3, -2], stop: [0, 3, 2], origin: [-13, 1.5, 10])]
         }
         shape Box "tick-metre" {
           position [-13, 2, 10]
           scale [0.1, 0.03, 0.5]
           material: 5
-          domain [repeat(spacing: [1, 1, 5], limit: [0, 1, 2], origin: [-13, 2, 10])]
+          domain [repeat(spacing: [1, 1, 5], start: [0, -1, -2], stop: [0, 1, 2], origin: [-13, 2, 10])]
         }
       }
     }

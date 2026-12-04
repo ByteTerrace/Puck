@@ -195,11 +195,10 @@ public sealed class CurvatureAndJitterContactTests {
                 amount: FixedQ4816.FromDouble(value: Amount),
                 seed: Seed,
                 tumble: FixedQ4816.FromDouble(value: Tumble),
-                materialVariants: 0,
                 flavor: flavor,
                 centerOffset: out var offset,
                 rotation: out _,
-                materialDelta: out _
+                materialHash: out _
             );
 
             var jitterPoint = ((new FixedVector3(

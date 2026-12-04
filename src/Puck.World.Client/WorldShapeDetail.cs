@@ -18,6 +18,24 @@ namespace Puck.World.Client;
 /// fillet refine.
 /// </summary>
 internal static class WorldShapeDetail {
+    // A repeat changes the area to sample, while every cell retains the subject's detail and size. Give the bake the
+    // rigid copy boxes it would see for separately stamped members while it still samples one folded field.
+    internal static SdfInstancePart[] StaticRepeatParts(ShapeDocument shape, CreationStampTransform transform, Vector3 margin, float detail) {
+        if (transform.ReflectionNormal is not null || shape.Displace is not null || shape.Cells is not null ||
+            shape.Domain is not [ShapeDomainOp.Repeat { IsUnbounded: false }] ||
+            CreationStampEmitter.ShapeSubjectStampBox(shape, transform) is not { } box ||
+            !ShapeDomainOps.TryExpand(shape.Domain, shape.Position, out var frames, out _)) {
+            return [];
+        }
+
+        var parts = new SdfInstancePart[frames.Length];
+        for (var index = 0; index < frames.Length; index++) {
+            var offset = Vector3.Transform(frames[index].Position.ToVector3() * transform.Scale, transform.Rotation);
+            parts[index] = new SdfInstancePart(Detail: detail, High: box.High + offset + margin, Low: box.Low + offset - margin, Slot: SdfInstancePart.StaticSlot);
+        }
+        return parts;
+    }
+
     /// <summary>The finest spacing, in metres, a shape declares: at the closest the chase and studio cameras come, about
     /// 0.4 m, a cell this size spans a pixel or two, so a finer request buys triangles no view resolves. A feature that
     /// asks finer (a small rounding, a thin shell) bakes at this spacing.</summary>

@@ -34,22 +34,19 @@ public abstract record ShapeDomainOp {
     /// <param name="Offset">The plane's signed offset along <paramref name="Normal"/> (null = 0, through the
     /// creation origin).</param>
     public sealed record Symmetry(DocumentVector3 Normal, float? Offset = null) : ShapeDomainOp;
-    /// <summary>Bounded linear domain repeat — <see cref="SdfDomainOp.Repeat"/>. Expands for contact only when the
-    /// limit is a whole number within the copy budget; an absent limit is unbounded
-    /// (<see cref="SdfDomainOps.UnboundedRepeatLimit"/> per axis) and does not expand.</summary>
+    /// <summary>Linear domain repeat with inclusive cell indices. Finite ranges expand to rigid contact copies
+    /// within the copy budget.</summary>
     /// <param name="Spacing">The per-axis cell spacing, creation units (clamped to >= 0.001 per axis, matching the
     /// builder's own floor).</param>
-    /// <param name="Limit">The per-axis repeat-cell limit — the lattice spans cell indices -limit..+limit (null =
-    /// <see cref="SdfDomainOps.UnboundedRepeatLimit"/> per axis, a lattice with no edge).</param>
+    /// <param name="Start">The first cell index per axis. If omitted, the lattice is open on the lower side.</param>
+    /// <param name="Stop">The last cell index per axis. If omitted, the lattice is open on the upper side.</param>
     /// <param name="Origin">The point the lattice's cell walls are laid about, creation units (null = the creation
     /// origin): a wall at half a spacing either side of it and every spacing on. The fold centres on the cell of that
     /// lattice the shape's own position lies in (<see cref="SdfDomainOps.CentreOf"/>), so the copies sit at whole
     /// spacings from the shape wherever the origin lies, in render as in contact.</param>
-    public sealed record Repeat(DocumentVector3 Spacing, DocumentVector3? Limit = null, DocumentVector3? Origin = null) : ShapeDomainOp {
-        /// <summary>Whether the lattice has no edge: its limit, or an absent one, reaches
-        /// <see cref="SdfDomainOps.UnboundedRepeatLimit"/> on any axis. The program's own answer
-        /// (<see cref="SdfDomainOps.IsUnboundedRepeat"/>) decides it.</summary>
-        public bool IsUnbounded => SdfDomainOps.IsUnboundedRepeat(limit: (Limit?.Value ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit)));
+    public sealed record Repeat(DocumentVector3 Spacing, DocumentVector3? Start = null, DocumentVector3? Stop = null, DocumentVector3? Origin = null) : ShapeDomainOp {
+        /// <summary>Whether the lattice is open on any side.</summary>
+        public bool IsUnbounded => SdfRepeatRange.IsOpen(Start?.Value ?? SdfRepeatRange.OpenStart, Stop?.Value ?? SdfRepeatRange.OpenStop);
     }
     /// <summary>Angular domain repeat — <see cref="SdfDomainOp.Polar"/>. Its sectors expand to one rigid copy each,
     /// so contact carries the full ring.</summary>
@@ -121,7 +118,7 @@ public abstract record ShapeDomainOp {
     /// lattice unbounded.</param>
     public sealed record Jitter(DocumentVector3 Spacing, float Amount, uint? Seed = null, float? Tumble = null, int? MaterialVariants = null, SdfNoiseFlavor? Flavor = null, DocumentVector3? Origin = null, DocumentVector3? Limit = null) : ShapeDomainOp {
         /// <summary>Whether the jitter lattice has no finite cell limit.</summary>
-        public bool IsUnbounded => ((Limit is not { } limit) || SdfDomainOps.IsUnboundedRepeat(limit: limit.Value));
+        public bool IsUnbounded => Limit is null;
     }
     /// <summary>Log-spherical shell fold — <see cref="SdfDomainOp.LogSphere"/>: space tiled into self-similar shells
     /// about the origin, each a scaled copy of the prototype shell, so one shape repeats outward and inward at every
@@ -152,9 +149,10 @@ public static class ShapeDomainOps {
             Offset: (symmetry.Offset ?? 0f)
         ),
             ShapeDomainOp.Repeat repeat => new SdfDomainOp.Repeat(
-            Limit: (repeat.Limit ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit)),
             Origin: (repeat.Origin?.Value ?? Vector3.Zero),
             Spacing: repeat.Spacing,
+            Start: (repeat.Start?.Value ?? SdfRepeatRange.OpenStart),
+            Stop: (repeat.Stop?.Value ?? SdfRepeatRange.OpenStop),
             Subject: subject
         ),
             ShapeDomainOp.Polar polar => new SdfDomainOp.Polar(
@@ -245,7 +243,7 @@ public static class ShapeDomainOps {
                 ShapeDomainOp.Symmetry symmetry => (2f * MathF.Abs(x: (symmetry.Offset ?? 0f))),
                 ShapeDomainOp.Repeat repeat => (repeat.IsUnbounded
                     ? SdfBoundAlgebra.Unbounded
-                    : (repeat.Spacing.Value * repeat.Limit!.Value).Length()),
+                    : (SdfDerivedLanes.RepeatSpacing(repeat.Spacing.Value) * Vector3.Max(Vector3.Abs(repeat.Start!.Value), Vector3.Abs(repeat.Stop!.Value))).Length()),
                 ShapeDomainOp.Polar polar => (2f * (polar.Origin?.Length() ?? 0f)),
                 ShapeDomainOp.Wallpaper wallpaper => WallpaperReach(wallpaper: wallpaper),
                 ShapeDomainOp.Jitter jitter => (jitter.IsUnbounded

@@ -257,6 +257,10 @@ public sealed partial class SdfFieldEvaluator {
                         localPosition = MapPoint(instruction: in instruction, p: localPosition);
                         break;
                     }
+                case SdfPointAction.Fold: {
+                        localPosition = FoldPoint(instruction: in instruction, point: localPosition, key: out _);
+                        break;
+                    }
                 case SdfPointAction.MapScaled: {
                         localPosition = MapPoint(instruction: in instruction, p: localPosition);
                         distanceScale = MapDistance(distanceScale: distanceScale, instruction: in instruction);

@@ -25,7 +25,6 @@ public static class SdfDomainExpansion {
     /// against every body, every tick.</remarks>
     public const int DefaultCopyBudget = 64;
 
-    private static readonly FixedQ4816 MinimumSpacing = FixedQ4816.FromDouble(value: 0.001);
     private static readonly FixedQ4816 Two = FixedQ4816.FromInteger(value: 2L);
 
     // Conjugates a branch by a translation to origin — Translate(origin) ∘ branch ∘ Translate(-origin) — the
@@ -126,45 +125,20 @@ public static class SdfDomainExpansion {
                     return true;
                 }
             case SdfDomainOp.Repeat repeat: {
-                    if (
-                        !TryCellLimit(
-                        cells: out var limitX,
-                        limit: repeat.Limit.X
-                    ) ||
-                        !TryCellLimit(
-                        cells: out var limitY,
-                        limit: repeat.Limit.Y
-                    ) ||
-                        !TryCellLimit(
-                        cells: out var limitZ,
-                        limit: repeat.Limit.Z
-                    )
-                    ) {
-                        refusal = "a repeat domain op whose cell limit is not a whole number in [0, 1024]";
-
+                    var (start, stop) = (repeat.Start, repeat.Stop);
+                    if (!SdfRepeatRange.IsValid(start, stop) || SdfRepeatRange.IsOpen(start, stop)) {
+                        refusal = "a repeat domain op requires finite, ordered whole cell indices for contact";
                         return false;
                     }
 
-                    // The degenerate-spacing clamp is taken WITHOUT Abs, matching SdfProgramBuilder.RepeatLimited's own
-                    // max(spacing, 0.001): a negative spacing folds as it always has.
-                    var spacing = new FixedVector3(
-                        X: FixedQ4816.Max(
-                            x: FixedQ4816.FromDouble(value: repeat.Spacing.X),
-                            y: MinimumSpacing
-                        ),
-                        Y: FixedQ4816.Max(
-                            x: FixedQ4816.FromDouble(value: repeat.Spacing.Y),
-                            y: MinimumSpacing
-                        ),
-                        Z: FixedQ4816.Max(
-                            x: FixedQ4816.FromDouble(value: repeat.Spacing.Z),
-                            y: MinimumSpacing
-                        )
-                    );
+                    var spacing = FixedVector3.FromVector3(SdfDerivedLanes.RepeatSpacing(repeat.Spacing));
+                    var countX = (int)(stop.X - start.X) + 1;
+                    var countY = (int)(stop.Y - start.Y) + 1;
+                    var countZ = (int)(stop.Z - start.Z) + 1;
 
                     if (!WithinBudget(
                         accumulated: accumulated,
-                        branchCount: ((((2L * limitX) + 1L) * ((2L * limitY) + 1L)) * ((2L * limitZ) + 1L)),
+                        branchCount: ((long)countX * countY) * countZ,
                         copyBudget: copyBudget,
                         opName: "repeat",
                         refusal: out refusal
@@ -172,21 +146,16 @@ public static class SdfDomainExpansion {
                         return false;
                     }
 
-                    var repeatOrigin = FixedVector3.FromVector3(value: repeat.Origin);
-
-                    for (var cellX = -limitX; (cellX <= limitX); cellX++) {
-                        for (var cellY = -limitY; (cellY <= limitY); cellY++) {
-                            for (var cellZ = -limitZ; (cellZ <= limitZ); cellZ++) {
-                                branches.Add(item: ConjugateByOrigin(
-                                    branch: SdfRigidFrame.Identity with {
+                    for (var cellX = (int)start.X; cellX <= (int)stop.X; cellX++) {
+                        for (var cellY = (int)start.Y; cellY <= (int)stop.Y; cellY++) {
+                            for (var cellZ = (int)start.Z; cellZ <= (int)stop.Z; cellZ++) {
+                                branches.Add(item: SdfRigidFrame.Identity with {
                                         Position = new FixedVector3(
                                         X: (spacing.X * FixedQ4816.FromInteger(value: cellX)),
                                         Y: (spacing.Y * FixedQ4816.FromInteger(value: cellY)),
                                         Z: (spacing.Z * FixedQ4816.FromInteger(value: cellZ))
-                                    ),
-                                    },
-                                    origin: repeatOrigin
-                                ));
+                                    )
+                                });
                             }
                         }
                     }
@@ -303,11 +272,10 @@ public static class SdfDomainExpansion {
                                     amount: amount,
                                     seed: jitter.Seed,
                                     tumble: tumble,
-                                    materialVariants: 0,
                                     flavor: jitter.Flavor,
                                     centerOffset: out var centerOffset,
                                     rotation: out var rotation,
-                                    materialDelta: out _
+                                    materialHash: out _
                                 );
 
                                 var cellOrigin = new FixedVector3(
@@ -384,12 +352,12 @@ public static class SdfDomainExpansion {
     // The budget is judged against the count a branch set would have, in closed form, before one frame exists: the
     // authored values reaching here are hostile-document scale — a repeat limit of 120 is 14 million frames and any
     // limit at or past 645 exceeds Array.MaxLength — so a refusal that costs what it refuses is not a refusal.
-    // Both generators know their count exactly: (2l_x+1)(2l_y+1)(2l_z+1) cells, count·(mirror ? 2 : 1) sectors.
-    // The arithmetic is bounded by construction — TryCellLimit caps each axis at 1024, so the repeat product is at
-    // most 2049^3, and a polar's doubled int count is at most 2^32; both sit far inside long.
+    // Repeat computes the product of inclusive axis counts. An authored chain can exceed long when a valid
+    // per-op count is multiplied by the copies already admitted, so widen before checking the budget.
     private static bool WithinBudget(long accumulated, long branchCount, int copyBudget, string opName, out string refusal) {
-        if ((accumulated * branchCount) > copyBudget) {
-            refusal = $"a domain chain whose {opName} op expands it to {(accumulated * branchCount)} copies, past the {copyBudget}-copy budget";
+        var copies = (Int128)accumulated * branchCount;
+        if (copies > copyBudget) {
+            refusal = $"a domain chain whose {opName} op expands it to {copies} copies, past the {copyBudget}-copy budget";
 
             return false;
         }

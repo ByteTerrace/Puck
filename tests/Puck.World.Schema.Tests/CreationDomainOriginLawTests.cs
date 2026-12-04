@@ -169,7 +169,8 @@ public sealed class CreationDomainOriginLawTests {
         var program = Emit(shape: SphereAt(
             domain: [new ShapeDomainOp.Repeat(
                     Spacing: BandSpacing,
-                    Limit: BandLimit
+                    Start: -BandLimit,
+                    Stop: BandLimit
                 )],
             position: BandShapePosition
         ));
@@ -223,13 +224,15 @@ public sealed class CreationDomainOriginLawTests {
         );
 
         var repeatWithOrigin = ShapeDomainOps.Reach(domain: [new ShapeDomainOp.Repeat(
-                Limit: BandLimit,
+                Start: -BandLimit,
+                Stop: BandLimit,
                 Origin: pivot,
                 Spacing: BandSpacing
             )]);
         var repeatWithoutOrigin = ShapeDomainOps.Reach(domain: [new ShapeDomainOp.Repeat(
                 Spacing: BandSpacing,
-                Limit: BandLimit
+                Start: -BandLimit,
+                Stop: BandLimit
             )]);
 
         Assert.Equal(
@@ -273,14 +276,16 @@ public sealed class CreationDomainOriginLawTests {
         var withoutOrigin = Emit(shape: SphereAt(
             domain: [new ShapeDomainOp.Repeat(
                     Spacing: BandSpacing,
-                    Limit: BandLimit
+                    Start: -BandLimit,
+                    Stop: BandLimit
                 )],
             position: BandShapePosition
         ));
         var withZeroOrigin = Emit(shape: SphereAt(
             domain: [new ShapeDomainOp.Repeat(
                     Spacing: BandSpacing,
-                    Limit: BandLimit,
+                    Start: -BandLimit,
+                    Stop: BandLimit,
                     Origin: Vector3.Zero
                 )],
             position: BandShapePosition
@@ -297,7 +302,8 @@ public sealed class CreationDomainOriginLawTests {
     public void AnOriginAtTheShapesOwnPositionFoldsTheLatticeAroundItInstead() {
         var program = Emit(shape: SphereAt(
             domain: [new ShapeDomainOp.Repeat(
-                    Limit: BandLimit,
+                    Start: -BandLimit,
+                    Stop: BandLimit,
                     Origin: BandShapePosition,
                     Spacing: BandSpacing
                 )],

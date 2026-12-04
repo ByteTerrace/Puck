@@ -138,7 +138,8 @@ public sealed class SdfDomainExpansionBudgetLawTests {
         Assert.True(condition: SdfDomainExpansion.TryExpand(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(value: 1f),
+                    Start: -new Vector3(value: 1f),
+                    Stop: new Vector3(value: 1f),
                     Spacing: Vector3.One
                 ),
             ],
@@ -148,7 +149,8 @@ public sealed class SdfDomainExpansionBudgetLawTests {
         Assert.False(condition: SdfDomainExpansion.TryExpand(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(value: 2f),
+                    Start: -new Vector3(value: 2f),
+                    Stop: new Vector3(value: 2f),
                     Spacing: Vector3.One
                 ),
             ],
@@ -161,7 +163,8 @@ public sealed class SdfDomainExpansionBudgetLawTests {
         var allocated = MeasureRefusal(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(value: 120f),
+                    Start: -new Vector3(value: 120f),
+                    Stop: new Vector3(value: 120f),
                     Spacing: Vector3.One
                 ),
             ],
@@ -179,7 +182,8 @@ public sealed class SdfDomainExpansionBudgetLawTests {
             condition: SdfDomainExpansion.TryExpand(
                 domain: [
                     new SdfDomainOp.Repeat(
-                        Limit: new Vector3(value: 1f),
+                        Start: -new Vector3(value: 1f),
+                        Stop: new Vector3(value: 1f),
                         Spacing: Vector3.One
                     ),
                 ],

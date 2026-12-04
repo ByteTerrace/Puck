@@ -186,6 +186,7 @@ public sealed partial class SdfFieldEvaluator {
                         distanceScale = ScaleDistance(distanceScale: distanceScale, instruction: in instruction);
                         break;
                     }
+                case SdfPointAction.Fold:
                 case SdfPointAction.Map: {
                         local = MapPoint(instruction: in instruction, p: local);
                         break;
@@ -424,6 +425,10 @@ public sealed partial class SdfFieldEvaluator {
         // A scope candidate times the instruction's compiled scale, where it carries one.
         public Wide ScaleScope(Wide candidate) => ((Compiled.ScopeScale > 0L) ? (candidate * (Compiled.ScopeScale / ScopeScaleOne)) : candidate);
     }
+    private static Wide3 RepeatStart(in WideOperands instruction) => WideRepeatEndpoint(RepeatStart(instruction.Compiled));
+    private static Wide3 RepeatStop(in WideOperands instruction) => WideRepeatEndpoint(RepeatStop(instruction.Compiled));
+    private static Wide3 WideRepeatEndpoint(FixedVector3 end) => new(X: (double)end.X, Y: (double)end.Y, Z: (double)end.Z);
+
     // One double a lane.
     private readonly struct Wide(Vector<double> lanes) {
         public readonly Vector<double> Lanes = lanes;

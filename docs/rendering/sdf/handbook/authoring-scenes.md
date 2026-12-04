@@ -111,7 +111,7 @@ colonnade:
 builder.Instance(boundCenter: new Vector3(0f, 1.5f, 6f), boundRadius: 14f, emit: b => b
     .ResetPoint()
     .Translate(new Vector3(0f, 1.5f, 6f))
-    .RepeatLimited(spacing: new Vector3(3f, 0f, 0f), limit: new Vector3(5f, 0f, 0f))
+    .RepeatLimited(spacing: new Vector3(3f, 1f, 1f), start: new Vector3(-5f, 0f, 0f), stop: new Vector3(5f, 0f, 0f))
     .Cylinder(radius: 0.35f, halfHeight: 1.5f, material: stoneId)
 );
 ```

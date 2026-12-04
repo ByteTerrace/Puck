@@ -159,12 +159,11 @@ template chessPieceShapes(kind) {
       rotation: rotate([1, 0, 0], 180)
       scale [0.018, 0.009, 0.018]
     }
-    for k in range(0, 8) {
-      shape Sphere $"point-{k}" {
-        material: 1
-        position: polarPoint(0.0165, (45 * k), 0.086)
-        scale [0.003, 0.003, 0.003]
-      }
+    shape Sphere "crown-point" {
+      material: 1
+      position: polarPoint(0.0165, 0, 0.086)
+      scale [0.003, 0.003, 0.003]
+      domain [polar(count: 8)]
     }
     shape Sphere "orb" {
       material: 1

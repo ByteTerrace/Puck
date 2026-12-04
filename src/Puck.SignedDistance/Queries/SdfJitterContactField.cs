@@ -150,8 +150,7 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
                         cellZ: cz,
                         centerOffset: out var centerOffset,
                         flavor: m_flavor,
-                        materialDelta: out _,
-                        materialVariants: 0,
+                        materialHash: out _,
                         rotation: out var rotation,
                         seed: m_seed,
                         tumble: m_tumble
@@ -322,8 +321,7 @@ public sealed class SdfJitterContactField : IFieldEvaluator, IFieldBounds {
                             cellZ: cz,
                             centerOffset: out var centerOffset,
                             flavor: m_flavor,
-                            materialDelta: out _,
-                            materialVariants: 0,
+                            materialHash: out _,
                             rotation: out var rotation,
                             seed: m_seed,
                             tumble: m_tumble

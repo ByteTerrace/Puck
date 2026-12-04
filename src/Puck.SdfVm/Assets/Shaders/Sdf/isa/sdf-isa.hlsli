@@ -102,23 +102,24 @@
 #define SDF_PLANE_YZ 2u
 
 // Puck.SignedDistance.SdfWallpaperGroup.
-#define SDF_WPG_P1   0u
-#define SDF_WPG_P2   1u
-#define SDF_WPG_PM   2u
-#define SDF_WPG_PG   3u
-#define SDF_WPG_CM   4u
-#define SDF_WPG_PMM  5u
-#define SDF_WPG_PMG  6u
-#define SDF_WPG_PGG  7u
-#define SDF_WPG_CMM  8u
-#define SDF_WPG_P4   9u
-#define SDF_WPG_P4M  10u
-#define SDF_WPG_P4G  11u
-#define SDF_WPG_P3   12u
-#define SDF_WPG_P3M1 13u
-#define SDF_WPG_P31M 14u
-#define SDF_WPG_P6   15u
-#define SDF_WPG_P6M  16u
+#define SDF_WPG_P1          0u
+#define SDF_WPG_P2          1u
+#define SDF_WPG_PM          2u
+#define SDF_WPG_PG          3u
+#define SDF_WPG_CM          4u
+#define SDF_WPG_PMM         5u
+#define SDF_WPG_PMG         6u
+#define SDF_WPG_PGG         7u
+#define SDF_WPG_CMM         8u
+#define SDF_WPG_P4          9u
+#define SDF_WPG_P4M         10u
+#define SDF_WPG_P4G         11u
+#define SDF_WPG_P3          12u
+#define SDF_WPG_P3M1        13u
+#define SDF_WPG_P31M        14u
+#define SDF_WPG_P6          15u
+#define SDF_WPG_P6M         16u
+#define SDF_REPEAT_OPEN_END 1000000u
 
 // Puck.SignedDistance.SdfReliefRowKind.
 #define SDF_RELIEF_ROW_KIND_BAND      0u

@@ -93,11 +93,10 @@ public sealed class SolidJitterLawTests {
             amount: FixedQ4816.FromDouble(value: 1.5),
             seed: 17u,
             tumble: FixedQ4816.FromDouble(value: 0.1),
-            materialVariants: 0,
             flavor: SdfNoiseFlavor.Blue,
             centerOffset: out var offset,
             rotation: out _,
-            materialDelta: out _
+            materialHash: out _
         );
 
         var copyCenter = (new FixedVector3(
@@ -163,11 +162,10 @@ public sealed class SolidJitterLawTests {
             amount: FixedQ4816.FromDouble(value: 1.5),
             seed: 17u,
             tumble: FixedQ4816.FromDouble(value: 0.1),
-            materialVariants: 0,
             flavor: SdfNoiseFlavor.Blue,
             centerOffset: out var offset,
             rotation: out _,
-            materialDelta: out _
+            materialHash: out _
         );
 
         var copyCenter = (new FixedVector3(
@@ -222,11 +220,10 @@ public sealed class SolidJitterLawTests {
             amount: FixedQ4816.FromDouble(value: 1.5),
             seed: 17u,
             tumble: FixedQ4816.FromDouble(value: 0.45),
-            materialVariants: 0,
             flavor: SdfNoiseFlavor.Blue,
             centerOffset: out var offset,
             rotation: out _,
-            materialDelta: out _
+            materialHash: out _
         );
 
         var copyCenter = (new FixedVector3(

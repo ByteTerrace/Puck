@@ -2,7 +2,7 @@ using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
-/// <summary>Deterministic Q48.16 cell displacement, rotation, and material variant hash shared by render and contact
+/// <summary>Deterministic Q48.16 cell displacement and rotation shared by render and contact
 /// <see cref="SdfOp.CellJitter"/> evaluation.</summary>
 public static class SdfCellJitterMath {
     private const uint R3Alpha1 = 3518319155u;
@@ -14,7 +14,7 @@ public static class SdfCellJitterMath {
     private static readonly FixedQ4816 Three = FixedQ4816.FromInteger(value: 3L);
 
     /// <summary>Computes the per-cell jitter offset (within the cell center frame), tumble quaternion, and material
-    /// variant delta for integer cell <c>(<paramref name="cellX"/>, <paramref name="cellY"/>, <paramref name="cellZ"/>)</c>.</summary>
+    /// hash sample for integer cell <c>(<paramref name="cellX"/>, <paramref name="cellY"/>, <paramref name="cellZ"/>)</c>.</summary>
     public static void CellTransform(
         long cellX,
         long cellY,
@@ -22,11 +22,10 @@ public static class SdfCellJitterMath {
         FixedQ4816 amount,
         uint seed,
         FixedQ4816 tumble,
-        int materialVariants,
         SdfNoiseFlavor flavor,
         out FixedVector3 centerOffset,
         out FixedQuaternion rotation,
-        out int materialDelta
+        out uint materialHash
     ) {
         var uxCell = unchecked((uint)cellX);
         var uyCell = unchecked((uint)cellY);
@@ -82,9 +81,7 @@ public static class SdfCellJitterMath {
             rotation = FixedQuaternion.Identity;
         }
 
-        materialDelta = ((materialVariants > 0)
-            ? ((int)(h0.Z % ((uint)materialVariants)))
-            : 0);
+        materialHash = h0.Z;
     }
 
     // A hash's value in [0, 1): its top sixteen bits as Q48.16 ticks, matching GPU (float)hash * 2^-32 on the grid.

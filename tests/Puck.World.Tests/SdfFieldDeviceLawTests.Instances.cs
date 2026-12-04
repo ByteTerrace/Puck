@@ -187,7 +187,7 @@ public sealed partial class SdfFieldDeviceLawTests {
             Dynamic(slot: 0, radius: 0.8f, scoped: false, emit: (b, m) => b.Translate(offset: new Vector3(x: 0.1f, y: -0.05f, z: 0f)).Rotate(rotation: Slots[2].Orientation).Box(halfExtents: plate, material: m, round: 0.05f)),
             Dynamic(slot: 1, radius: 0.8f, emit: (b, m) => b.Translate(offset: new Vector3(x: -0.1f, y: 0.05f, z: 0.1f)).Scale(scale: new Vector3(value: 0.8f)).Box(halfExtents: plate, material: m, round: 0.05f)),
             Dynamic(slot: 2, radius: 1.5f, scoped: false, emit: (b, m) => b.SymmetryPlane(normal: Vector3.UnitX, offset: 0.1f).Translate(offset: new Vector3(x: 0.15f, y: 0f, z: 0f))
-                .RepeatLimited(limit: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 0.3f, y: 1f, z: 1f)).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f))
+                .RepeatLimited(start: -new Vector3(x: 1f, y: 0f, z: 0f), stop: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 0.3f, y: 1f, z: 1f)).Translate(offset: new Vector3(x: 0f, y: 0.05f, z: 0f))
                 .Rotate(rotation: Slots[0].Orientation).Box(halfExtents: new Vector3(x: 0.1f, y: 0.15f, z: 0.12f), material: m, round: 0.02f)),
         ]);
         // Morph pops whose weight is the lane of the scope's last chain's slot, as the chains around the pop move between

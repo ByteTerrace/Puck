@@ -7,11 +7,50 @@ namespace Puck.SignedDistance.Queries;
 // the lane erosion mapCore draws that no contact field reads, each in fixed point. The render warps and the sine relief
 // are shared formulas (SdfFieldFormulas), which the walk runs through the generated dispatches. KEEP IN SYNC with the
 // matching SDF_OP_* case in field/sdf-map.hlsli, with
-// sdfWallpaperFoldCell/sdfWallpaperCellKey (field/sdf-point.hlsli, whose float statement is SdfWallpaperFold.Fold) and
+// sdfWallpaperFoldCell (field/sdf-point.hlsli, whose float statement is SdfWallpaperFold.Fold) and
 // with sdfValueNoise3/sdfPcg3d (field/sdf-noise.hlsli, field/sdf-hash.hlsli). Each hashed decision is integer-only on
 // both sides, so a cell, a corner or a variant is chosen identically; the float arithmetic between them differs by the
 // Q48.16 grid and the trigonometric tables' half-ULP envelopes.
 public sealed partial class SdfFieldEvaluator {
+    private static FixedVector3 RepeatStart(in CompiledInstruction instruction) => RepeatEndpoint(instruction, start: true);
+    private static FixedVector3 RepeatStop(in CompiledInstruction instruction) => RepeatEndpoint(instruction, start: false);
+
+    private static FixedVector3 RepeatEndpoint(in CompiledInstruction instruction, bool start) {
+        var end = instruction.RepeatEndpoint(start);
+        return new FixedVector3(Axis(end.X), Axis(end.Y), Axis(end.Z));
+
+        FixedQ4816 Axis(float index) => index == (start ? -SdfRepeatRange.OpenEnd : SdfRepeatRange.OpenEnd)
+            ? (start ? FixedQ4816.MinValue : FixedQ4816.MaxValue)
+            : FixedQ4816.FromInteger((long)index);
+    }
+
+    private static FixedVector3 FoldPoint(in CompiledInstruction instruction, FixedVector3 point, out (long X, long Y, long Z) key) {
+        var first = Vector(instruction);
+        switch (instruction.Op) {
+            case SdfOp.Repeat:
+                return FoldRepeat(point, first, Vector1(instruction), out key);
+            case SdfOp.RepeatLimited: {
+                var cell = SdfRepeatLimitedCell(point, first, RepeatStart(instruction), RepeatStop(instruction));
+                key = IntegerCell(cell);
+                return SdfRepeatResidual(point, first, cell);
+            }
+            case SdfOp.SymmetryPlane: {
+                var side = SdfSymmetryProjection(point, first, instruction.Data0W);
+                key = (side <= FixedQ4816.Zero ? 1 : 0, 0, 0);
+                return SdfSymmetryResidual(point, first, side);
+            }
+            default:
+                throw new InvalidOperationException("Invalid keyed fold.");
+        }
+    }
+
+    private static FixedVector3 FoldRepeat(FixedVector3 point, FixedVector3 spacing, FixedVector3 inverseSpacing, out (long X, long Y, long Z) key) {
+        var cell = SdfRepeatCell(point, inverseSpacing);
+        key = IntegerCell(cell);
+        return SdfRepeatResidual(point, spacing, cell);
+    }
+
+    private static (long X, long Y, long Z) IntegerCell(FixedVector3 cell) => (IntegerCell(cell.X), IntegerCell(cell.Y), IntegerCell(cell.Z));
     // SDF_LOGSPHERE_MIN_RADIUS, SDF_LANE_ERODE_RAGGED_AMOUNT, SDF_SQRT3 and the R3 lattice's increments (field/sdf-hash.hlsli),
     // each converted once.
     private static readonly FixedQ4816 LogSphereMinRadius = FixedQ4816.FromDouble(value: 1.0e-4);
@@ -28,10 +67,22 @@ public sealed partial class SdfFieldEvaluator {
     private static FixedVector3 RenderWarpPoint(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale, ref int materialDelta) {
         switch (SdfFieldOps.RenderWarpOf(value: instruction.Op)) {
             case SdfRenderWarpAction.RepeatPolar: {
-                    return RepeatPolar(instruction: in instruction, localPosition: localPosition, materialDelta: ref materialDelta);
+                    var folded = RepeatPolar(instruction, localPosition, out var sector);
+                    if (instruction.Material != 0) {
+                        var key = sector.FloorModulo(IntegerCell(instruction.Data0Z));
+                        ApplyCellMaterial((int)key, instruction.Material, ref materialDelta);
+                    }
+                    return folded;
                 }
             case SdfRenderWarpAction.WallpaperFold: {
-                    return WallpaperFold(instruction: in instruction, localPosition: localPosition, materialDelta: ref materialDelta);
+                    var folded = WallpaperFold(instruction, localPosition, out var cell);
+                    if (instruction.Material != 0) {
+                        var key = (SdfWallpaperGroup)instruction.Shape >= SdfWallpaperGroup.P3
+                            ? (cell.X - cell.Y).FloorModulo(3L)
+                            : (cell.X ^ cell.Y) & 1L;
+                        ApplyCellMaterial((int)key, instruction.Material, ref materialDelta);
+                    }
+                    return folded;
                 }
             case SdfRenderWarpAction.LogSphere: {
                     return LogSphere(distanceScale: ref distanceScale, instruction: in instruction, localPosition: localPosition);
@@ -45,7 +96,7 @@ public sealed partial class SdfFieldEvaluator {
     }
     // SDF_OP_REPEAT_POLAR: the plane perpendicular to the axis folded into count sectors, each sector turned onto the
     // base one and, when mirrored, reflected across its bisector; the sector index strides the material.
-    private static FixedVector3 RepeatPolar(in CompiledInstruction instruction, FixedVector3 localPosition, ref int materialDelta) {
+    private static FixedVector3 RepeatPolar(in CompiledInstruction instruction, FixedVector3 localPosition, out long key) {
         var (u, v) = PolarAxes(axis: instruction.Shape);
         var pu = localPosition[u];
         var pv = localPosition[v];
@@ -54,6 +105,7 @@ public sealed partial class SdfFieldEvaluator {
         var a = (FixedQ4816.Atan2(x: pu, y: pv) + halfSector);
         var r = new FixedVector2(X: pu, Y: pv).Length;
         var sector = FixedQ4816.Floor(value: (a * instruction.Data0Y));
+        key = IntegerCell(sector);
 
         a = ((a - (sectorAngle * sector)) - halfSector);
         if (instruction.Blend != 0u) {
@@ -61,12 +113,6 @@ public sealed partial class SdfFieldEvaluator {
         }
 
         var (sin, cos) = FixedQ4816.SinCos(angle: a);
-
-        if (instruction.Material != 0) {
-            var wrapped = (sector - (instruction.Data0Z * FixedQ4816.Floor(value: (sector * instruction.Data0W))));
-
-            materialDelta = (((int)(wrapped.Value >> FixedQ4816.FractionBitCount)) * instruction.Material);
-        }
 
         return localPosition.With(axis: u, value: (cos * r)).With(axis: v, value: (sin * r));
     }
@@ -78,7 +124,7 @@ public sealed partial class SdfFieldEvaluator {
     };
     // SDF_OP_WALLPAPER_FOLD: the in-plane point reduced to its lattice cell and folded by the group's in-cell isometry
     // (SdfWallpaperFold.Fold's statement, in fixed point); the cell key strides the material.
-    private static FixedVector3 WallpaperFold(in CompiledInstruction instruction, FixedVector3 localPosition, ref int materialDelta) {
+    private static FixedVector3 WallpaperFold(in CompiledInstruction instruction, FixedVector3 localPosition, out (long X, long Y) cellIndex) {
         var group = ((SdfWallpaperGroup)instruction.Shape);
 
         var (axisA, axisB) = (((instruction.Blend == ((uint)Puck.SignedDistance.SdfPlane.YZ)) ? 1 : 0), ((instruction.Blend == ((uint)Puck.SignedDistance.SdfPlane.XY)) ? 1 : 2));
@@ -87,27 +133,21 @@ public sealed partial class SdfFieldEvaluator {
         var inverseCell = new FixedVector2(X: instruction.Data0Z, Y: instruction.Data0W);
         var limit = new FixedVector2(X: instruction.Data1X, Y: instruction.Data1Y);
         var folded = ((group >= SdfWallpaperGroup.P3)
-            ? FoldHexCell(cellIndex: out var cellIndex, group: group, inversePitch: inverseCell, pitch: cell.X, q: point)
+            ? FoldHexCell(cellIndex: out cellIndex, group: group, inversePitch: inverseCell, pitch: cell.X, q: point)
             : FoldSquareCell(cell: cell, cellIndex: out cellIndex, group: group, inverseCell: inverseCell, limit: limit, q: point));
-
-        if (instruction.Material != 0) {
-            var key = ((group >= SdfWallpaperGroup.P3)
-                ? FloorMod(x: (cellIndex.X - cellIndex.Y), y: Three)
-                : FloorMod(x: (cellIndex.X + cellIndex.Y), y: Two));
-
-            materialDelta = (((int)((key + Half).Value >> FixedQ4816.FractionBitCount)) * instruction.Material);
-        }
 
         return localPosition.With(axis: axisA, value: folded.X).With(axis: axisB, value: folded.Y);
     }
-    private static FixedVector2 FoldSquareCell(FixedVector2 q, SdfWallpaperGroup group, FixedVector2 cell, FixedVector2 inverseCell, FixedVector2 limit, out FixedVector2 cellIndex) {
-        cellIndex = new FixedVector2(
+    private static FixedVector2 FoldSquareCell(FixedVector2 q, SdfWallpaperGroup group, FixedVector2 cell, FixedVector2 inverseCell, FixedVector2 limit, out (long X, long Y) cellIndex) {
+        var index = new FixedVector2(
             X: FixedQ4816.Clamp(maximum: limit.X, minimum: -limit.X, value: FixedQ4816.Round(value: (q.X * inverseCell.X))),
             Y: FixedQ4816.Clamp(maximum: limit.Y, minimum: -limit.Y, value: FixedQ4816.Round(value: (q.Y * inverseCell.Y)))
         );
 
-        var r = new FixedVector2(X: (q.X - (cell.X * cellIndex.X)), Y: (q.Y - (cell.Y * cellIndex.Y)));
-        var parity = new FixedVector2(X: FloorMod(x: cellIndex.X, y: Two), Y: FloorMod(x: cellIndex.Y, y: Two));
+        cellIndex = (IntegerCell(index.X), IntegerCell(index.Y));
+        var r = new FixedVector2(X: (q.X - (cell.X * index.X)), Y: (q.Y - (cell.Y * index.Y)));
+        var parityX = (int)(cellIndex.X & 1L);
+        var parityY = (int)(cellIndex.Y & 1L);
 
         switch (group) {
             case SdfWallpaperGroup.P4G: {
@@ -126,13 +166,12 @@ public sealed partial class SdfFieldEvaluator {
                 }
             case SdfWallpaperGroup.P4:
             case SdfWallpaperGroup.P4M: {
-                    var turns = FloorMod(x: ((parity.Y - parity.X) - (Two * (parity.X * parity.Y))), y: Four);
+                    var turns = (parityY - parityX - (2 * parityX * parityY)) & 3;
 
-                    if (turns >= Two) {
+                    if ((turns & 2) != 0) {
                         r = -r;
-                        turns -= Two;
                     }
-                    if (turns >= FixedQ4816.One) {
+                    if ((turns & 1) != 0) {
                         r = new FixedVector2(X: -r.Y, Y: r.X);
                     }
                     if ((group == SdfWallpaperGroup.P4M) && (r.Y > r.X)) {
@@ -149,22 +188,21 @@ public sealed partial class SdfFieldEvaluator {
                 }
         }
 
-        var (coefU, coefV) = group switch {
-            SdfWallpaperGroup.P2 => ((FixedQ4816.One, FixedQ4816.One), (FixedQ4816.One, FixedQ4816.One)),
-            SdfWallpaperGroup.Pg => ((FixedQ4816.Zero, FixedQ4816.One), (FixedQ4816.Zero, FixedQ4816.Zero)),
-            SdfWallpaperGroup.Cm => ((FixedQ4816.One, FixedQ4816.One), (FixedQ4816.Zero, FixedQ4816.Zero)),
-            SdfWallpaperGroup.Pmg => ((FixedQ4816.One, FixedQ4816.One), (FixedQ4816.Zero, FixedQ4816.One)),
-            SdfWallpaperGroup.Pgg => ((FixedQ4816.Zero, FixedQ4816.One), (FixedQ4816.One, FixedQ4816.Zero)),
-            SdfWallpaperGroup.Cmm => ((FixedQ4816.One, FixedQ4816.Zero), (FixedQ4816.Zero, FixedQ4816.One)),
-            _ => ((FixedQ4816.Zero, FixedQ4816.Zero), (FixedQ4816.Zero, FixedQ4816.Zero)),
+        var parity = parityX ^ parityY;
+        var (flipU, flipV) = group switch {
+            SdfWallpaperGroup.P2 => (parity, parity),
+            SdfWallpaperGroup.Pg => (parityY, 0),
+            SdfWallpaperGroup.Cm => (parity, 0),
+            SdfWallpaperGroup.Pmg => (parity, parityY),
+            SdfWallpaperGroup.Pgg => (parityY, parityX),
+            SdfWallpaperGroup.Cmm => (parityX, parityY),
+            _ => (0, 0),
         };
-        var signU = (FixedQ4816.One - (Two * FloorMod(x: ((coefU.Item1 * parity.X) + (coefU.Item2 * parity.Y)), y: Two)));
-        var signV = (FixedQ4816.One - (Two * FloorMod(x: ((coefV.Item1 * parity.X) + (coefV.Item2 * parity.Y)), y: Two)));
-        var folded = new FixedVector2(X: (r.X * signU), Y: (r.Y * signV));
+        var folded = new FixedVector2(X: flipU == 0 ? r.X : -r.X, Y: flipV == 0 ? r.Y : -r.Y);
 
         return (((group == SdfWallpaperGroup.Cmm) && (folded.Y < FixedQ4816.Zero)) ? -folded : folded);
     }
-    private static FixedVector2 FoldHexCell(FixedVector2 q, SdfWallpaperGroup group, FixedQ4816 pitch, FixedVector2 inversePitch, out FixedVector2 cellIndex) {
+    private static FixedVector2 FoldHexCell(FixedVector2 q, SdfWallpaperGroup group, FixedQ4816 pitch, FixedVector2 inversePitch, out (long X, long Y) cellIndex) {
         var halfSqrt3 = HalfSqrt3;
         var axialB = (q.Y * inversePitch.Y);
         var axialA = ((q.X * inversePitch.X) - (Half * axialB));
@@ -181,7 +219,7 @@ public sealed partial class SdfFieldEvaluator {
         } else if (errorB > errorC) {
             roundedB = -(roundedA + roundedC);
         }
-        cellIndex = new FixedVector2(X: roundedA, Y: roundedB);
+        cellIndex = (IntegerCell(roundedA), IntegerCell(roundedB));
 
         var r = new FixedVector2(X: (q.X - ((roundedA + (Half * roundedB)) * pitch)), Y: (q.Y - ((roundedB * halfSqrt3) * pitch)));
 
@@ -193,9 +231,9 @@ public sealed partial class SdfFieldEvaluator {
             return new FixedVector2(X: ((cos * r.X) - (sin * r.Y)), Y: ((sin * r.X) + (cos * r.Y)));
         }
         if (group == SdfWallpaperGroup.P3) {
-            var turns = FloorMod(x: (roundedA - roundedB), y: Three);
+            var turns = (cellIndex.X - cellIndex.Y).FloorModulo(3L);
 
-            for (var turn = FixedQ4816.One; (turn <= turns); turn += FixedQ4816.One) {
+            for (var turn = 0; turn < turns; turn++) {
                 r = new FixedVector2(X: ((-(Half * r.X)) - (halfSqrt3 * r.Y)), Y: ((halfSqrt3 * r.X) - (Half * r.Y)));
             }
 
@@ -226,7 +264,9 @@ public sealed partial class SdfFieldEvaluator {
 
         return r;
     }
-    private static FixedQ4816 FloorMod(FixedQ4816 x, FixedQ4816 y) => (x - (y * FixedQ4816.Floor(value: (x / y))));
+    private static long IntegerCell(FixedQ4816 index) => index.Value >> FixedQ4816.FractionBitCount;
+
+    private static void ApplyCellMaterial(int key, int stride, ref int materialDelta) => materialDelta = key * stride;
     // SDF_OP_LOG_SPHERE: the radius folded to its nearest shell along log(radius), the point scaled onto the prototype
     // shell, spun about Z by the shell's twist, and the candidate scaled back by the shell's scale.
     private static FixedVector3 LogSphere(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale) {
@@ -247,33 +287,29 @@ public sealed partial class SdfFieldEvaluator {
     private static FixedVector3 CellJitter(in CompiledInstruction instruction, FixedVector3 localPosition, ref int materialDelta) {
         var spacing = Vector(instruction: instruction);
         var inverseSpacing = Vector1(instruction: instruction);
-        var cell = FixedVector3.Round(value: FixedVector3.Multiply(left: localPosition, right: inverseSpacing));
-        var cellX = (cell.X.Value >> FixedQ4816.FractionBitCount);
-        var cellY = (cell.Y.Value >> FixedQ4816.FractionBitCount);
-        var cellZ = (cell.Z.Value >> FixedQ4816.FractionBitCount);
+        var folded = FoldRepeat(localPosition, spacing, inverseSpacing, out var cell);
 
         SdfCellJitterMath.CellTransform(
-            cellX: cellX,
-            cellY: cellY,
-            cellZ: cellZ,
+            cellX: cell.X,
+            cellY: cell.Y,
+            cellZ: cell.Z,
             amount: instruction.Data0W,
             seed: instruction.Shape,
             tumble: instruction.Data1W,
-            materialVariants: instruction.Material,
             flavor: ((SdfNoiseFlavor)instruction.Blend),
             centerOffset: out var centerOffset,
             rotation: out var rotation,
-            materialDelta: out var cellMaterialDelta
+            materialHash: out var materialHash
         );
 
-        var folded = ((localPosition - FixedVector3.Multiply(left: spacing, right: cell)) - centerOffset);
+        folded -= centerOffset;
 
         if (instruction.Data1W > FixedQ4816.Zero) {
             folded = rotation.RotateInverse(vector: folded);
         }
 
         if (instruction.Material != 0) {
-            materialDelta = cellMaterialDelta;
+            ApplyCellMaterial((int)(materialHash % (uint)instruction.Material), 1, ref materialDelta);
         }
 
         return folded;

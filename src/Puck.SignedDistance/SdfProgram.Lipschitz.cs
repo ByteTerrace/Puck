@@ -408,6 +408,9 @@ public sealed partial class SdfProgram {
                         break;
                     }
                 case SdfChainLipschitzAction.CellJitter: {
+                        if (instruction.Data0.W == 0f && instruction.Data1.W == 0f) {
+                            break;
+                        }
                         // TWO orthogonal Lipschitz contributions, both kept:
                         //
                         // (1) REACH under a downstream warp. The per-cell displacement is INDEPENDENT on each axis

@@ -118,7 +118,7 @@ public sealed class SdfFieldEvaluatorWideLawTests {
             _ = instance.NoiseDisplace(amplitude: 0.25f, frequency: 1.5f, octaves: 2);
             _ = instance.PopField();
         });
-        _ = builder.ResetPoint().RepeatLimited(limit: new Vector3(x: 2f, y: 0f, z: 0f), spacing: new Vector3(x: 2f, y: 1000f, z: 1000f)).Translate(offset: new Vector3(x: 0f, y: 1.5f, z: 0f))
+        _ = builder.ResetPoint().RepeatLimited(start: -new Vector3(x: 2f, y: 0f, z: 0f), stop: new Vector3(x: 2f, y: 0f, z: 0f), spacing: new Vector3(x: 2f, y: 1000f, z: 1000f)).Translate(offset: new Vector3(x: 0f, y: 1.5f, z: 0f))
             .Sphere(blend: SdfBlendOp.SmoothUnion, material: material, radius: 0.4f, smooth: 0.2f);
         _ = builder.PushField(compose: SdfBlendOp.SmoothUnion, smooth: 0.3f).ResetPoint().Translate(offset: new Vector3(x: 0f, y: 0.5f, z: 3f)).Box(halfExtents: new Vector3(value: 0.6f), material: material, round: 0f).PopField();
 

@@ -2118,7 +2118,7 @@ template foldPrototypes() {
     document {
       shape Sphere "subject" {
         domain [
-          repeat(spacing: [0.25, 1, 1], limit: [2, 0, 0])
+          repeat(spacing: [0.25, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0])
         ]
         material: exhibitMaterial
         position [0, 1.2, 0]
@@ -2134,7 +2134,7 @@ template foldPrototypes() {
     document {
       shape Box "subject" {
         domain [
-          repeat(spacing: [0.22, 1, 0.22], limit: [1, 0, 1])
+          repeat(spacing: [0.22, 1, 0.22], start: [-1, 0, -1], stop: [1, 0, 1])
         ]
         material: exhibitMaterial
         position [0, 1.2, 0]
@@ -2151,7 +2151,7 @@ template foldPrototypes() {
       shape Sphere "subject" {
         domain [
           symmetry(normal: [-1, 0, 0])
-          repeat(spacing: [0.25, 1, 1], limit: [1, 0, 0], origin: [-0.125, 0, 0])
+          repeat(spacing: [0.25, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [-0.125, 0, 0])
         ]
         material: exhibitMaterial
         position [-0.125, 1.2, 0]

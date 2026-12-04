@@ -24,12 +24,16 @@ SdfDual3 sdfElongatePoint(SdfDual3 p, float3 extents) {
     return sdfdSubtract(p, sdfdClamp(p, (-extents), extents));
 }
 
-SdfDual3 sdfRepeatPoint(SdfDual3 p, float3 spacing, float3 inverseSpacing) {
-    return sdfdSubtract(p, (spacing * round(sdfdMultiplyComponents(p, inverseSpacing).v)));
+SdfDual3 sdfRepeatResidual(SdfDual3 p, float3 spacing, float3 cell) {
+    return sdfdSubtract(p, (spacing * cell));
 }
 
-SdfDual3 sdfRepeatLimitedPoint(SdfDual3 p, float3 spacing, float3 limit) {
-    return sdfdSubtract(p, (spacing * clamp(round(sdfdDivideComponents(p, spacing).v), (-limit), limit)));
+SdfDual3 sdfRepeatPoint(SdfDual3 p, float3 spacing, float3 inverseSpacing) {
+    return sdfRepeatResidual(p, spacing, sdfRepeatCell(p.v, inverseSpacing));
+}
+
+SdfDual3 sdfRepeatLimitedPoint(SdfDual3 p, float3 spacing, float3 start, float3 stop) {
+    return sdfRepeatResidual(p, spacing, sdfRepeatLimitedCell(p.v, spacing, start, stop));
 }
 
 SdfDual sdfOnionField(SdfDual distance, float thickness) {
@@ -48,9 +52,16 @@ SdfDual3 sdfDomainWarpPoint(SdfDual3 p, float3 frequency, float amplitude) {
     return sdfdAdd(p, sdfdMultiply(sdfdVec3(sdfdSin(sdfdMultiply(frequency.x, sdfdY(p))), sdfdSin(sdfdMultiply(frequency.y, sdfdZ(p))), sdfdSin(sdfdMultiply(frequency.z, sdfdX(p)))), amplitude));
 }
 
-SdfDual3 sdfSymmetryPlanePoint(SdfDual3 p, float3 normal, float offset) {
-    SdfDual side = sdfdAdd(sdfdDot(p, normal), offset);
+SdfDual3 sdfSymmetryResidual(SdfDual3 p, float3 normal, SdfDual side) {
     return sdfdSubtract(p, sdfdMultiply(normal, sdfdMultiply(sdfdMin(side, 0.0), 2.0)));
+}
+
+SdfDual sdfSymmetryProjection(SdfDual3 p, float3 normal, float offset) {
+    return sdfdAdd(sdfdDot(p, normal), offset);
+}
+
+SdfDual3 sdfSymmetryPlanePoint(SdfDual3 p, float3 normal, float offset) {
+    return sdfSymmetryResidual(p, normal, sdfSymmetryProjection(p, normal, offset));
 }
 
 SdfDual sdfReliefField(SdfDual distance, SdfDual3 p, SdfDual weight, float frequencyX, float frequencyY, float frequencyZ, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {

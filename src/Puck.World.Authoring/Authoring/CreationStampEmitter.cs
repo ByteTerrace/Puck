@@ -1188,8 +1188,13 @@ public static partial class CreationStampEmitter {
         ArgumentNullException.ThrowIfNull(document);
 
         var shape = document.Shapes![shapeIndex];
+        return shape.Domain is { Count: > 0 } ? null : ShapeSubjectStampBox(shape, transform);
+    }
 
-        if ((shape.Domain is { Count: > 0 }) || (shape.Type == SdfSolidPrimitive.Sweep) || ShapePointOps.NeedsScope(shape: shape) || (shape.Elongate is not null)) {
+    /// <summary>Measures the unfurled subject's box. A caller placing a domain copy offsets this box by the copy's
+    /// translation in the stamp frame.</summary>
+    public static (Vector3 Low, Vector3 High)? ShapeSubjectStampBox(ShapeDocument shape, CreationStampTransform transform) {
+        if ((shape.Type == SdfSolidPrimitive.Sweep) || ShapePointOps.NeedsScope(shape: shape) || (shape.Elongate is not null)) {
             return null;
         }
 

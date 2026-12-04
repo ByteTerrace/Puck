@@ -100,6 +100,12 @@ public static class SdfWallpaperFold {
                 : $"a hex lattice has no continuous clamp, so group {group} takes the unbounded limit ({UnboundedLimit}) on both axes; got ({limit.X}, {limit.Y}). Bound a hex wallpaper by intersecting it with a bounding shape, not by limits");
         }
 
+        if (group == SdfWallpaperGroup.P1) {
+            return SdfRepeatRange.IsValidAxis(-limit.X, limit.X) && SdfRepeatRange.IsValidAxis(-limit.Y, limit.Y)
+                ? null
+                : $"a P1 lattice needs ordered whole repeat indices within ±{SdfRepeatRange.OpenEnd}; got limits ({limit.X}, {limit.Y})";
+        }
+
         return ((IsCount(value: limit.X) && IsCount(value: limit.Y))
             ? null
             : $"a square lattice's limit is a non-negative whole number of cells per axis, since a fractional limit clamps a cell off its lattice; got ({limit.X}, {limit.Y}). Round the limit to whole cells, or bound the wallpaper by intersecting it with a bounding shape");
@@ -120,7 +126,13 @@ public static class SdfWallpaperFold {
         if (group >= SdfWallpaperGroup.P3) {
             return FoldHex(cellIndex: out cellIndex, group: group, inversePitch: inverseCell, pitch: cell.X, q: point);
         }
-        cellIndex = Vector2.Clamp(max: limit, min: -limit, value1: new Vector2(x: MathF.Round(x: (point.X * inverseCell.X)), y: MathF.Round(x: (point.Y * inverseCell.Y))));
+        if (group == SdfWallpaperGroup.P1) {
+            var stop = new Vector2(limit.X == UnboundedLimit ? float.MaxValue : limit.X, limit.Y == UnboundedLimit ? float.MaxValue : limit.Y);
+            cellIndex = Vector2.Clamp(Vector2.Round(point / cell), -stop, stop);
+            return point - (cell * cellIndex);
+        }
+
+        cellIndex = Vector2.Clamp(max: limit, min: -limit, value1: Vector2.Round(point * inverseCell));
         var r = (point - (cell * cellIndex));
         var parity = new Vector2(x: FloorMod(x: cellIndex.X, y: 2f), y: FloorMod(x: cellIndex.Y, y: 2f));
 

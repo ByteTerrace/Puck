@@ -80,7 +80,7 @@ public sealed class SdfFieldEvaluatorRegionLawTests {
         var copy = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
 
         _ = builder.ResetPoint().Translate(offset: new Vector3(x: 0f, y: -1.3125f, z: 0f)).Box(halfExtents: new Vector3(x: 8f, y: 1f, z: 8f), material: ground, round: 0f);
-        _ = builder.ResetPoint().RepeatLimited(limit: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 2f, y: 1000f, z: 1000f)).Translate(offset: new Vector3(x: 0.75f, y: 0f, z: 0f))
+        _ = builder.ResetPoint().RepeatLimited(start: -new Vector3(x: 1f, y: 0f, z: 0f), stop: new Vector3(x: 1f, y: 0f, z: 0f), spacing: new Vector3(x: 2f, y: 1000f, z: 1000f)).Translate(offset: new Vector3(x: 0.75f, y: 0f, z: 0f))
             .Sphere(blend: SdfBlendOp.SmoothUnion, material: copy, radius: 0.125f, smooth: 0.14f);
 
         var program = builder.Build();

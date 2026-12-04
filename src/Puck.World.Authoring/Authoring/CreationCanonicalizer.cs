@@ -1360,22 +1360,11 @@ public static partial class CreationCanonicalizer {
                                 Path: $"{opPath}.spacing"
                             ));
                         }
-                        if (repeat.Limit is { } limit) {
-                            if (!VectorFunctions.IsFinite(vector: limit)) {
-                                errors.Add(item: new(
-                                    Message: "limit is non-finite.",
-                                    Path: $"{opPath}.limit"
-                                ));
-                            } else if (
-                                (limit.X > SdfDomainOps.UnboundedRepeatLimit) ||
-                                (limit.Y > SdfDomainOps.UnboundedRepeatLimit) ||
-                                (limit.Z > SdfDomainOps.UnboundedRepeatLimit)
-                            ) {
-                                errors.Add(item: new(
-                                    Message: $"limit exceeds {SdfDomainOps.UnboundedRepeatLimit}, which an absent limit already means.",
-                                    Path: $"{opPath}.limit"
-                                ));
-                            }
+                        if (!SdfRepeatRange.IsValid(repeat.Start?.Value ?? SdfRepeatRange.OpenStart, repeat.Stop?.Value ?? SdfRepeatRange.OpenStop)) {
+                            errors.Add(item: new(
+                                Message: $"start and stop must be ordered whole cell indices in [{-SdfRepeatRange.OpenEnd}, {SdfRepeatRange.OpenEnd}].",
+                                Path: opPath
+                            ));
                         }
                         if (
                             (repeat.Origin is { } origin) &&
@@ -2061,9 +2050,10 @@ public static partial class CreationCanonicalizer {
                 : 0f)
             ),
             ShapeDomainOp.Repeat repeat => new ShapeDomainOp.Repeat(
-                Limit: NormalizeCellLimit(value: (repeat.Limit ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit))),
                 Origin: NormalizeOptionalOrigin(value: repeat.Origin),
-                Spacing: NormalizeSpacing(value: repeat.Spacing)
+                Spacing: NormalizeSpacing(value: repeat.Spacing),
+                Start: repeat.Start,
+                Stop: repeat.Stop
             ),
             ShapeDomainOp.Polar polar => new ShapeDomainOp.Polar(
                 Axis: (Enum.IsDefined(value: (polar.Axis ?? SdfAxis.Y))
@@ -2113,20 +2103,6 @@ public static partial class CreationCanonicalizer {
             _ => op,
         };
     }
-    private static float ClampCellLimit(float value) =>
-        Math.Clamp(
-            value: (float.IsFinite(f: value)
-            ? value
-            : 0f),
-            min: 0f,
-            max: SdfDomainOps.UnboundedRepeatLimit
-        );
-    private static Vector3 NormalizeCellLimit(Vector3 value) =>
-        new(
-            x: ClampCellLimit(value: value.X),
-            y: ClampCellLimit(value: value.Y),
-            z: ClampCellLimit(value: value.Z)
-        );
     // A polar domain's positional material recolor adds sector·stride to the shape's base material id BEFORE the
     // material load, so the palette must already hold every id the recolor reaches — an uncovered reach reads past
     // the packed material table on the GPU (or into a neighbouring creation's palette).

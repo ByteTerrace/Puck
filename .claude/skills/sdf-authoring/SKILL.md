@@ -15,7 +15,7 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 |---|---|
 | Tapered slab, outline or fin | A profiled `Prism` and its taper. |
 | Cable, horn or curved strand | A `Sweep` with a quadratic curve and uniform scale. Check contact separately. |
-| Repeated ribs, fins or teeth | A bounded domain fold. A centered repeat produces an odd count along the repeated axis. |
+| Repeated ribs, fins or teeth | A `repeat` domain fold with inclusive integer `start` and `stop` per axis. The symmetric range `[-n, n]` makes `2n + 1` copies. |
 | Seam following two solids | Groove or pipe blending. Inspect the composition scope before adding a separate cutter. |
 | Stripe, lettering or animated surface wear | Palette paints and weathering. Use a render lane for live wear. Geometric erosion reads its lane at bake time. |
 

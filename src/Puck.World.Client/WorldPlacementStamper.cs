@@ -755,6 +755,9 @@ public static partial class WorldPlacementStamper {
                 // apart from the union; the field graph moves a warped shape past the later members it commutes with, so
                 // where it stands splits the union only where its order can be seen (SdfFieldGraph).
                 var shapeCount = creation.Shapes!.Count;
+                // Mixed unions use single-copy member sizes to choose their base lattice. Give their repeated
+                // members the same sizing basis. A union of folded members already declares its feature spacing.
+                var hasSingleCopyMember = creation.Shapes.Any(static shape => shape.Domain is not { Count: > 0 } && !BakesAlone(shape));
                 var union = false;
 
                 for (var shapeIndex = 0; (shapeIndex < shapeCount); shapeIndex++) {
@@ -777,6 +780,7 @@ public static partial class WorldPlacementStamper {
 
                     var box = CreationStampEmitter.ShapeStampBox(document: creation, shapeIndex: shapeIndex, transform: stampTransform);
                     var margin = new Vector3(value: PlacementBoundMargin);
+                    var detail = WorldShapeDetail.Of(scale: scale, shape: shape);
 
                     if (!alone && !union) {
                         _ = builder.BeginBakeUnion();
@@ -785,8 +789,9 @@ public static partial class WorldPlacementStamper {
                     _ = builder.BeginInstance(
                         boundCenter: boundCenter,
                         boundRadius: (boundRadius + PlacementBoundMargin),
-                        detail: WorldShapeDetail.Of(scale: scale, shape: shape),
+                        detail: detail,
                         box: ((box is { } tight) ? ((tight.Low - margin), (tight.High + margin)) : null),
+                        parts: (hasSingleCopyMember && !alone) ? WorldShapeDetail.StaticRepeatParts(shape, stampTransform, margin, detail) : null,
                         apart: alone
                     );
                     CreationStampEmitter.EmitShapeStamp(

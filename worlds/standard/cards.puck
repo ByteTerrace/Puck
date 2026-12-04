@@ -795,7 +795,7 @@ template cardFaceOrnaments() {
     material: 2
     domain [
       symmetry(normal: [0, 1, 0])
-      repeat(spacing: [ornamentBead["spacing"], 1, 1], limit: [15, 0, 0])
+      repeat(spacing: [ornamentBead["spacing"], 1, 1], start: [-15, 0, 0], stop: [15, 0, 0])
     ]
   }
   shape Cylinder "front-bead-rail-vertical" {
@@ -805,7 +805,7 @@ template cardFaceOrnaments() {
     material: 2
     domain [
       symmetry(normal: [-1, 0, 0])
-      repeat(spacing: [1, ornamentBead["spacing"], 1], limit: [0, 23, 0])
+      repeat(spacing: [1, ornamentBead["spacing"], 1], start: [0, -23, 0], stop: [0, 23, 0])
     ]
   }
 }
