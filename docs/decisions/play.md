@@ -409,31 +409,46 @@ since its image would be viewer-dependent and a window shows one image to every
 viewer until per-viewer windows exist. The standard spells it `portalOrigin`
 (`worlds/standard/portal.puck`), and the moon's frame is one.
 
-**Built: the remote way back.** Each door in the record also carries the
-endpoint its authority said it is reached at when it sent the traveller
-(`WorldTravelOrigin.Endpoint`, from the reservation's `SourceEndpoint`), so
-the address is the one every remote destination already uses: an endpoint and
-the namespace whoever answers there must prove at the handshake. An origin
-door whose world runs on no instance of this host returns the traveller
-through the same remote reservation and commit a fixed cross-host door takes,
-with no second transfer path. The destination answers the door it sets the
-traveller down out of as that face's frame
+**Built: the remote way back.** The record names authorities, never where
+they are reached. An origin door whose world runs on no instance of this host
+dials only an endpoint the returning world's own admission rows vouch for:
+the `endpoint` of the `signsDirectly` pin, or of the exact
+`federatedAuthority` row, that names the recorded authority
+(`WorldAdmissionEntry.ReachedAt`, read in `TryResolveOrigin`). The address is
+then the one every remote destination already uses: an endpoint and the
+namespace whoever answers there must prove at the handshake. The rows that
+already decide whom this world trusts also say where each trusted authority
+stands, so there is no second trust store, and `puck world federate` writes
+each peer's endpoint onto the pin it writes. Signed origin records were
+weighed and set aside: federation claims are short-lived and wall-clock
+windowed, and a way back may be held for as long as a traveller stays away.
+The return goes through the same remote reservation and commit a fixed
+cross-host door takes, with no second transfer path. The destination answers
+the door it sets the traveller down out of as that face's frame
 (`WorldTransferReservationReply.CounterpartFrame`), so the returning host
-needs no copy of its document. An origin that refuses the return for good, or
-cannot be reached, sends the traveller through the door's `fallback`, so a
-gone origin never strands it.
+needs no copy of its document. An origin no row vouches for, one that refuses
+the return for good, or one that cannot be reached sends the traveller through
+the door's `fallback`, narrating why, so a gone or unknown origin never
+strands it and a forged record steers no host into dialling anywhere.
 
-The invariant, and its one door: **a world lands a traveller as a return to
-its origin only if it held that traveller.** The record is only as honest as
-the last authority that sent the traveller, so a forged one could name a world
-that never sent it and have an honest host deliver it there. A return
-reservation says it is one (`WorldTransferReservationRequest.ReturnsToOrigin`),
-and the destination's escrow refuses it by name unless it minted the
-traveller or keeps a credential a landing there wrote for it
-(`WorldTransferEscrow.TravelerRefusal`, `HeldBefore`). Both are recorded
-state, so a replay on either side decides the same without the other host. A
-forged endpoint reaches no other world: the dial is held to the recorded
-authority.
+The invariant, and its one door: **a world lands a return only for a member
+whose departure it recorded, at a later epoch than it recorded.** The record
+is only as honest as the last authority that sent the traveller, so a forged
+one could name a world that never sent it and have an honest host deliver it
+there. A return reservation says it is one
+(`WorldTransferReservationRequest.ReturnsToOrigin`). Every departure detaches
+through `WorldServer.DetachForTransfer` (a crossing log's redo of a departure
+included), which records the incarnation and the epoch it left at in the
+escrow's departure table; a rollback that restores the body, a landing back
+here and the traveller's retirement forget it. The escrow lands each member of
+a return, companions included, only through `WorldTransferEscrow.Departed`:
+a namespace match is no evidence, an incarnation never sent away is refused,
+and so is one replaying the epoch it left at. The epoch is compared rather
+than matched because a traveller that walked on across seams carries a later
+epoch and no further door, and still comes back honestly. A companion coming
+home is decided by home's custody records instead, which bind custodian and
+epoch exactly. The table rides the escrow checkpoint, so a replay on either
+side decides the same without the other host.
 
 Designed, not built (the engine lacks each piece named here):
 

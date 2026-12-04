@@ -1,4 +1,4 @@
-// puck.probe.v1 kernel: Frame is the socket the kind measures and writes (t0, the trigger and the output extent);
+// puck.probe.v1 kernel: Frame is the socket the kind measures and writes (t8, the trigger and the output extent);
 // ProbeConfig is the manifest's bound config in declaration order (three 4-byte floats, padded to a 16-byte block);
 // Accumulate is cleared before accumulate runs and is never read by the caller; Channels is this kind's three channels,
 // then confidence, written once by finalize; Output is the kernel's texture output, the frame's extent.
@@ -7,7 +7,7 @@
 // (RWStructuredBuffer<uint> has no float atomic); the scale is derived from the frame's pixel count, so each of
 // Accumulate[0..2] stays at or under width * height * scale <= uint.MaxValue at any resolution.
 
-Texture2D<float4> Frame : register(t0);
+Texture2D<float4> Frame : register(t8);
 
 cbuffer ProbeConfig : register(b0) {
     float tintR;
@@ -15,9 +15,9 @@ cbuffer ProbeConfig : register(b0) {
     float tintB;
 };
 
-RWStructuredBuffer<uint> Accumulate : register(u0);
-RWStructuredBuffer<float> Channels : register(u1);
-RWTexture2D<float4> Output : register(u2);
+RWStructuredBuffer<uint> Accumulate : register(u2);
+RWStructuredBuffer<float> Channels : register(u3);
+RWTexture2D<float4> Output : register(u4);
 
 #include "probe-accumulate.hlsli"
 

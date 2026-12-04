@@ -70,6 +70,8 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
     // The stream's identity and current generation (WorldDeliveryCursor), which a scene proof is issued under and stands
     // only while they hold.
     internal (ulong Stream, long Generation) Span => (m_cursor.Stream, m_cursor.Generation);
+    // The stream, its generation and the last record it was handed, from which a scene proof settled now holds.
+    internal WorldStreamStamp Position => m_cursor.Position;
 
     internal bool AllowsQuery(WorldQuery query) => (
         CanObserve &&
@@ -261,8 +263,8 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
         return judged.Follows;
     }
     // What a follower's delivery settles in place of delivering: the scene its observer presents is its class's.
-    private void Followed(ulong tick) {
-        m_observation.SettleSceneProof(tick: tick);
+    private void Followed(ulong tick, in WorldStreamStamp own) {
+        m_observation.SettleSceneProof(own: in own, tick: tick);
         FollowObserverDetach();
     }
     // The one door a cut record leaves the stream through: the observer drops what it held and refills from this stream.
@@ -456,12 +458,12 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             _ = ObserveBodies();
 
             if (Follows()) {
-                Followed(tick: m_server.DeliveryTime.Tick);
+                Followed(own: in stream, tick: m_server.DeliveryTime.Tick);
                 return;
             }
             if (Tier == WorldDisclosureTier.Replica) {
                 DeliverReplicaDocument(delivered: DiscloseToReplica(definition: definition));
-                m_observation.SettleSceneProof(tick: m_server.DeliveryTime.Tick);
+                m_observation.SettleSceneProof(own: in stream, tick: m_server.DeliveryTime.Tick);
             } else {
                 Project(
                     definition: definition,
@@ -493,7 +495,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             m_server.AttachCursor(m_observation.Session, m_cursor);
             _ = ObserveBodies();
             if (Follows()) {
-                Followed(tick: m_server.DeliveryTime.Tick);
+                Followed(own: in stream, tick: m_server.DeliveryTime.Tick);
                 return;
             }
             if (Tier != WorldDisclosureTier.Replica) {
@@ -506,7 +508,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             } else if (moved) {
                 m_inner.DeliverPresentation(rows, Version, m_cursor.Stamp());
                 WorldOutputHub.CountPresentationRows(rows);
-                m_observation.SettleSceneProof(m_server.DeliveryTime.Tick);
+                m_observation.SettleSceneProof(own: in stream, tick: m_server.DeliveryTime.Tick);
                 FollowObserverDetach();
             }
         } catch (Exception exception) {
@@ -520,9 +522,9 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
 
     // A snapshot the outbox replays, or a primer, shares the interest frame of every sink its hub replays the same
     // entries to (WorldOutputHub.InterestFor), taken only once the stream is judged to deliver.
-    public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) => Deliver(snapshot: in snapshot, frame: null);
-    public void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) => Deliver(snapshot: in snapshot, frame: frame);
-    private void Deliver(in WorldSnapshot snapshot, WorldInterestFrame? frame) {
+    public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) => Deliver(frame: null, snapshot: in snapshot, stream: in stream);
+    public void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame, in WorldStreamStamp stream) => Deliver(frame: frame, snapshot: in snapshot, stream: in stream);
+    private void Deliver(in WorldSnapshot snapshot, WorldInterestFrame? frame, in WorldStreamStamp stream) {
         if (!Discloses()) {
             return;
         }
@@ -546,7 +548,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             m_owns = (!inputs.IsEmpty || !answers.IsEmpty);
             if (Follows()) {
                 WorldBootWork.Count(WorldBootWork.SessionSnapshotsFollowed);
-                Followed(tick: tick);
+                Followed(own: in stream, tick: tick);
                 return;
             }
 
@@ -593,7 +595,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             m_inner.DeliverSnapshot(snapshot: in redacted, stream: m_cursor.Stamp());
             // The cells the rows lent the snapshot were handed on with it.
             m_rows.Settle();
-            m_observation.SettleSceneProof(tick: tick);
+            m_observation.SettleSceneProof(own: in stream, tick: tick);
             FollowObserverDetach();
         } catch (Exception exception) {
             EndAfterFault(exception: exception);
@@ -615,7 +617,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             m_server.AttachCursor(m_observation.Session, m_cursor);
             _ = ObserveBodies();
             if (!m_withheld && Follows()) {
-                Followed(tick: stamp.Tick);
+                Followed(own: in stream, tick: stamp.Tick);
                 return;
             }
             if (Tier != WorldDisclosureTier.Replica) {
@@ -660,7 +662,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             } else if (m_cursor.TakeCut()) {
                 Reprime();
             }
-            m_observation.SettleSceneProof(tick: stamp.Tick);
+            m_observation.SettleSceneProof(own: in stream, tick: stamp.Tick);
             FollowObserverDetach();
         } catch (Exception exception) {
             EndAfterFault(exception: exception);

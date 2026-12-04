@@ -28,6 +28,12 @@ SdfHit sdfIsaErrorHit() {
 #include "sdf-quaternion.hlsli"
 #include "Shared/component.hlsli"
 
+float2 sdfSinCos(float angle) {
+    float sine, cosine;
+    sincos(angle, sine, cosine);
+    return float2(sine, cosine);
+}
+
 #ifdef SDF_DYNAMIC_TRANSFORMS
 float3 sdfPointInSlot(float3 positionToTransform, uint slot) {
     float4 position = sdfDynamicTransformRow(3u * slot);

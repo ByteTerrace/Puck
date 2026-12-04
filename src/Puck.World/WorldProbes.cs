@@ -145,7 +145,8 @@ internal sealed partial class WorldProbes : ISnapshotInputCapture, IDisposable {
             if (rowInfo.Manifest.Output is not null) {
                 m_screens.DeclareProbeOutput(
                     external: WorldCaptureFills.IsExternalProbe(probe: rowInfo.Row, rowOf: RowOf),
-                    id: WorldScreenBinder.ProbeKey(id: rowInfo.Row.Id, world: m_world)
+                    id: WorldScreenBinder.ProbeKey(id: rowInfo.Row.Id, world: m_world),
+                    shared: (rowInfo.TriggerSensor is not null)
                 );
             }
         }

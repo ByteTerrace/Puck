@@ -58,6 +58,7 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
     private const uint StructureTypePhysicalDeviceProperties2 = 1000059001;
     private const uint StructureTypePhysicalDeviceMemoryProperties2 = 1000059006;
     private const uint StructureTypePhysicalDeviceMemoryBudgetProperties = 1000237000;
+    private const uint StructureTypePhysicalDeviceSubgroupProperties = 1000094000;
 
     private readonly IAllocator m_allocator;
 
@@ -307,32 +308,52 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
             physicalDeviceHandle: physicalDeviceHandle
         );
 
-        var getPhysicalDeviceProperties2 = instance.GetPhysicalDeviceProperties2;
-
-        if (getPhysicalDeviceProperties2 is null) {
-            return 0;
-        }
-
         var idProperties = new VkPhysicalDeviceIDProperties {
             SType = StructureTypePhysicalDeviceIdProperties,
         };
-        var properties2 = new VkPhysicalDeviceProperties2 {
-            PNext = ((nint)(&idProperties)),
-            SType = StructureTypePhysicalDeviceProperties2,
-        };
 
-        getPhysicalDeviceProperties2(
-            physicalDeviceHandle,
-            ((nint)(&properties2))
-        );
-
-        if (0 == idProperties.DeviceLuidValid) {
+        if (!TryQueryChainedProperties(chained: ((nint)(&idProperties)), instance: instance, physicalDeviceHandle: physicalDeviceHandle) ||
+            (0 == idProperties.DeviceLuidValid)) {
             return 0;
         }
 
         // The 8-byte LUID is laid out exactly as a Win32 LUID (LowPart then HighPart), matching
         // GpuAdapterLuid.Pack, so reading it as a little-endian long yields a value directly comparable to a DXGI adapter LUID.
         return *((long*)idProperties.DeviceLuid);
+    }
+    /// <inheritdoc/>
+    public (uint Stages, uint Operations) GetSubgroupSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) {
+        ValidatePhysicalDeviceInputs(
+            instance: instance,
+            physicalDeviceHandle: physicalDeviceHandle
+        );
+
+        var subgroupProperties = new VkPhysicalDeviceSubgroupProperties {
+            SType = StructureTypePhysicalDeviceSubgroupProperties,
+        };
+
+        return (TryQueryChainedProperties(chained: ((nint)(&subgroupProperties)), instance: instance, physicalDeviceHandle: physicalDeviceHandle)
+            ? (subgroupProperties.SupportedStages, subgroupProperties.SupportedOperations)
+            : (0U, 0U));
+    }
+    // Fills one property structure chained behind VkPhysicalDeviceProperties2; false, leaving it untouched, on an
+    // instance without vkGetPhysicalDeviceProperties2 (before Vulkan 1.1).
+    private static bool TryQueryChainedProperties(VulkanInstanceCommands instance, nint physicalDeviceHandle, nint chained) {
+        if (instance.GetPhysicalDeviceProperties2 is null) {
+            return false;
+        }
+
+        var properties2 = new VkPhysicalDeviceProperties2 {
+            PNext = chained,
+            SType = StructureTypePhysicalDeviceProperties2,
+        };
+
+        instance.GetPhysicalDeviceProperties2(
+            physicalDeviceHandle,
+            ((nint)(&properties2))
+        );
+
+        return true;
     }
     /// <inheritdoc/>
     public GpuMemoryProfile GetMemoryProfile(VulkanInstanceCommands instance, nint physicalDeviceHandle) {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Maths;
+using Puck.Text;
 
 namespace Puck.SignedDistance.Queries;
 
@@ -25,9 +26,8 @@ namespace Puck.SignedDistance.Queries;
 // correction is deliberately a safe sphere-tracing lower bound, not Euclidean surface distance, while this evaluator's
 // query and contact consumers require physical clearance. Scalable primitives must bake anisotropy into a native shape
 // spelling (CreationGeometry does this for boxes, spheres/ellipsoids, axially symmetric cylinders/cones, and planes).
-// Both readings reject two shapes whose EXACT cores need runtime trig (RegularPolygon/Star: atan2 in sdfStar2D), one
-// needing texture sampling (Glyph), and SampledRegion, whose values travel beside the program rather than in it
-// (SdfSampledSet) — every other shape in <see cref="SdfShapeType"/> is supported, a Path through the program's own edge table
+// Polygon and Star remain render shapes, as do sampled regions, whose snapshots come from the program's sampled set.
+// A Path is read through the program's own edge table
 // (SdfFieldEvaluator.Path.cs). The constructor throws <see cref="ArgumentException"/> naming the FIRST disqualifying instruction's op
 // or shape, rather than silently constructing an evaluator that would answer wrong for part of the program.
 //
@@ -151,18 +151,23 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// before, which an evaluator the simulation reads needs: its answers stay the same if a region's tape ever
     /// dropped something it should have kept, and its work counts repeat. Ignored unless
     /// <paramref name="regional"/>.</param>
+    /// <param name="glyphAtlas">The render reading's bound atlas. A glyph that names no atlas reads its cell's box.</param>
+    /// <param name="glyphCell">The render bake's minimum cell for lettering, in metres. Zero keeps the authored stroke.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="program"/> contains an op or shape the reading cannot
     /// interpret, or, read for contact, a <see cref="SdfOp.Scale"/> whose axes differ in magnitude.</exception>
-    public SdfFieldEvaluator(SdfProgram program, SdfFieldReading reading, bool regional = false, bool recordsRegions = false) {
+    public SdfFieldEvaluator(SdfProgram program, SdfFieldReading reading, bool regional = false, bool recordsRegions = false, FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
         ArgumentNullException.ThrowIfNull(argument: program);
+        if (glyphAtlas is not null && program.GlyphAtlas != 0 && glyphAtlas.ContentHash.Value != program.GlyphAtlas) {
+            throw new ArgumentException(message: "The glyph atlas differs from the atlas named by the program.", paramName: nameof(glyphAtlas));
+        }
 
         m_rootFrames = program.RootFrames;
         m_regions = (regional ? new RegionIndex() : null);
         m_marksRegions = (regional && !recordsRegions);
 
         m_reading = reading;
-        m_instructions = Compile(program: program, reading: reading);
+        m_instructions = Compile(program: program, reading: reading, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
         m_stepScale = CertifiedStepScale(compiled: m_instructions, program: program);
         m_marchIterations = SdfFieldMarch.IterationsFor(stepScale: m_stepScale);
         var reaches = BuildShapeReaches(compiled: m_instructions, program: program);
@@ -254,7 +259,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     // Validates and converts a program's instruction stream ONCE — see the type remarks' excluded-ops rule for what
     // throws and why.
-    private static CompiledInstruction[] Compile(SdfProgram program, SdfFieldReading reading) {
+    private static CompiledInstruction[] Compile(SdfProgram program, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell) {
         var instructions = program.Instructions;
         var convexPolygonProfiles = program.ConvexPolygonProfiles;
         var sweepCurves = program.SweepCurves;
@@ -283,11 +288,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 );
             }
 
-            if (
-                (instruction.Op == SdfOp.ShapeBlend) &&
-                !instruction.Detail &&
-                !IsSupportedShape(shape: ((SdfShapeType)instruction.Shape))
-            ) {
+            var shape = (SdfShapeType)instruction.Shape;
+            var knownShape = (instruction.Op == SdfOp.ShapeBlend) && SdfFieldShapes.Contains(value: shape);
+            var shapeAction = knownShape ? SdfFieldShapes.ShapePointOf(value: shape) : SdfShapePointAction.Unsupported;
+            var reinterpreted = knownShape ? SdfFieldShapes.ReinterpretedOf(value: shape) : SdfOperandLanes.None;
+
+            if ((instruction.Op == SdfOp.ShapeBlend) && !instruction.Detail && !IsSupportedShape(shape: shape, reading: reading)) {
                 throw new ArgumentException(
                     message: $"SdfFieldEvaluator cannot interpret instruction {index}'s shape {((SdfShapeType)instruction.Shape)}; this shape has no deterministic field interpreter. See SdfFieldEvaluator.cs's KEEP-IN-SYNC header.",
                     paramName: nameof(instructions)
@@ -306,6 +312,12 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             var isSweep = ((instruction.Op == SdfOp.ShapeBlend) && (((SdfShapeType)instruction.Shape) == SdfShapeType.Sweep));
             // Path's Data0.x is a packed table offset as well; its edges are the program's own table (SdfProgram.Paths).
             var isPath = ((instruction.Op == SdfOp.ShapeBlend) && (((SdfShapeType)instruction.Shape) == SdfShapeType.Path));
+            var sampled = (shapeAction == SdfShapePointAction.SampledRegion);
+            var glyph = (shapeAction == SdfShapePointAction.Glyph);
+            if (glyph && !instruction.Detail && program.GlyphAtlas != 0 && glyphAtlas is null) {
+                throw new ArgumentException(message: $"SdfFieldEvaluator needs the program's atlas to read glyph instruction {index}.", paramName: nameof(glyphAtlas));
+            }
+            FixedQ4816 Scalar(float value, SdfOperandLanes lane) => ((reinterpreted & lane) == 0) ? FixedQ4816.FromDouble(value: value) : FixedQ4816.Zero;
 
             if (
                 isSweep &&
@@ -333,16 +345,14 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                         instructionIndex: index
                     )
                 : null),
-                Data0W: FixedQ4816.FromDouble(value: instruction.Data0.W),
-                Data0X: ((isConvexPolygon || isSweep || isPath)
-                ? FixedQ4816.Zero
-                : FixedQ4816.FromDouble(value: instruction.Data0.X)),
-                Data0Y: FixedQ4816.FromDouble(value: instruction.Data0.Y),
-                Data0Z: FixedQ4816.FromDouble(value: instruction.Data0.Z),
-                Data1W: FixedQ4816.FromDouble(value: instruction.Data1.W),
-                Data1X: FixedQ4816.FromDouble(value: instruction.Data1.X),
-                Data1Y: FixedQ4816.FromDouble(value: instruction.Data1.Y),
-                Data1Z: FixedQ4816.FromDouble(value: instruction.Data1.Z),
+                Data0W: Scalar(instruction.Data0.W, SdfOperandLanes.Data0W),
+                Data0X: Scalar(instruction.Data0.X, SdfOperandLanes.Data0X),
+                Data0Y: Scalar(instruction.Data0.Y, SdfOperandLanes.Data0Y),
+                Data0Z: Scalar(instruction.Data0.Z, SdfOperandLanes.Data0Z),
+                Data1W: Scalar(instruction.Data1.W, SdfOperandLanes.Data1W),
+                Data1X: Scalar(instruction.Data1.X, SdfOperandLanes.Data1X),
+                Data1Y: Scalar(instruction.Data1.Y, SdfOperandLanes.Data1Y),
+                Data1Z: Scalar(instruction.Data1.Z, SdfOperandLanes.Data1Z),
                 Detail: instruction.Detail,
                 Material: ((int)instruction.Material),
                 Op: instruction.Op,
@@ -359,6 +369,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                         paths: paths
                     )
                 : null),
+                SampledRegion: (sampled ? CompileSampledRegion(program: program, instruction: instruction) : null),
+                Glyph: (glyph && glyphAtlas is not null ? CompileGlyph(instruction, glyphAtlas, glyphCell, program.GlyphStroke) : null),
                 ReliefMasks: ((SdfFieldOps.StreamOf(value: instruction.Op) == SdfReliefStreamRole.ReliefOwner) && (program.ReliefMasksAt(instructionIndex: index) is { Count: > 0 } masks)
                     ? CompileReliefMasks(masks: masks, reading: reading)
                     : null),
@@ -378,7 +390,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 });
 
                 compiled[index] = (lanes with {
-                    Sides = (DataSides(data0: instruction.Data0, data1: instruction.Data1, lanes: in lanes, table: (isConvexPolygon || isSweep || isPath)) |
+                    Sides = (DataSides(data0: instruction.Data0, data1: instruction.Data1, lanes: in lanes, reinterpreted: reinterpreted) |
                         ((instruction.Op == SdfOp.GaussianPush) ? LaneSide(lane: AuxLane, nearest: lanes.Aux, value: BitConverter.UInt32BitsToSingle(value: instruction.Shape)) : 0u) |
                         ScopeScaleSide(compiled: lanes.ScopeScale, scale: scopeScale) |
                         ((isConvexPolygon || isSweep || isPath) ? TableSides(index: index, isConvexPolygon: isConvexPolygon, isSweep: isSweep, program: program) : 0u)),
@@ -404,16 +416,15 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         return (side << (2 * lane));
     }
-    // The data lanes' sides; a table offset reinterpreted in Data0.x carries no parameter.
-    private static uint DataSides(Vector4 data0, Vector4 data1, in CompiledInstruction lanes, bool table) =>
-        ((table ? 0u : LaneSide(lane: 0, nearest: lanes.Data0X, value: data0.X)) |
-            LaneSide(lane: 1, nearest: lanes.Data0Y, value: data0.Y) |
-            LaneSide(lane: 2, nearest: lanes.Data0Z, value: data0.Z) |
-            LaneSide(lane: 3, nearest: lanes.Data0W, value: data0.W) |
-            LaneSide(lane: 4, nearest: lanes.Data1X, value: data1.X) |
-            LaneSide(lane: 5, nearest: lanes.Data1Y, value: data1.Y) |
-            LaneSide(lane: 6, nearest: lanes.Data1Z, value: data1.Z) |
-            LaneSide(lane: 7, nearest: lanes.Data1W, value: data1.W));
+    // Packed integer operands have no scalar enclosure.
+    private static uint DataSides(Vector4 data0, Vector4 data1, in CompiledInstruction lanes, SdfOperandLanes reinterpreted = SdfOperandLanes.None) {
+        uint Side(int lane, FixedQ4816 nearest, float value) =>
+            ((reinterpreted & (SdfOperandLanes)((int)SdfOperandLanes.Data0X << lane)) == 0) ? LaneSide(lane: lane, nearest: nearest, value: value) : 0u;
+
+        return (Side(0, lanes.Data0X, data0.X) | Side(1, lanes.Data0Y, data0.Y) | Side(2, lanes.Data0Z, data0.Z) |
+            Side(3, lanes.Data0W, data0.W) | Side(4, lanes.Data1X, data1.X) | Side(5, lanes.Data1Y, data1.Y) |
+            Side(6, lanes.Data1Z, data1.Z) | Side(7, lanes.Data1W, data1.W));
+    }
     // A scope scale's side on its 2⁻³² grid (CompileScopeScale floors it, and lifts a scale under one tick to one), both
     // bits for a float past the grid's one.
     private static uint ScopeScaleSide(long compiled, float scale) {
@@ -491,7 +502,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                     );
 
                 if (reading == SdfFieldReading.Render) {
-                    primitive = (primitive with { Sides = DataSides(data0: region.Data0, data1: region.Data1, lanes: in primitive, table: false) });
+                    primitive = (primitive with { Sides = DataSides(data0: region.Data0, data1: region.Data1, lanes: in primitive) });
                 }
 
                 regions[at] = new ReliefRegionFixed(
@@ -735,6 +746,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     private static FixedQ4816 EvaluateShapeEscape(in CompiledInstruction instruction, FixedVector3 p) {
         return instruction.ShapePointAction switch {
+            SdfShapePointAction.PolygonStar => SdfPolygonStar(in instruction, p),
             SdfShapePointAction.ConvexPolygon => (SdfConvexPolygonSolid(
             p: p,
             vertices: (instruction.ConvexPolygonVertices ?? []),
@@ -748,6 +760,8 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             stroke: (instruction.Data1Y > Half),
             halfDepth: instruction.Data0W
         ),
+            SdfShapePointAction.SampledRegion => instruction.SampledRegion?.Distance(p) ?? FarDistance,
+            SdfShapePointAction.Glyph => SdfGlyph(in instruction, p),
             SdfShapePointAction.Formula => throw new UnreachableException(message: $"Shape {((SdfShapeType)instruction.Shape)} has a shared formula, which the generated EvaluateShape runs."),
             SdfShapePointAction.Unsupported => throw new UnreachableException(message: $"The constructor validated every shape is supported; shape {((SdfShapeType)instruction.Shape)} reached EvaluateShape unvalidated."),
             _ => throw new InvalidOperationException(message: "Invalid ShapePoint action."),
@@ -854,16 +868,39 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             y: SweepBulgeExponent
         )));
     }
-    private static FixedQ4816 SdfSweepSearch(FixedVector3 p, FixedVector3 a, FixedVector3 b, FixedVector3 c, FixedQ4816 radiusStart, FixedQ4816 radiusEnd, FixedQ4816 bulge, FixedQ4816 strands, FixedQ4816 twist, FixedQ4816 strandOffset) {
+    private static FixedVector2 SdfSinCos(FixedQ4816 angle) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: angle);
+
+        return new(X: sin, Y: cos);
+    }
+    private static FixedQ4816 SdfSweepSearch(FixedVector3 p, FixedVector3 a, FixedVector3 b, FixedVector3 c, FixedQ4816 radiusStart, FixedQ4816 radiusEnd, FixedQ4816 bulge, FixedQ4816 strands, FixedQ4816 twist, FixedQ4816 strandOffset) =>
+        SdfSweepSearch(p, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset, out _);
+
+    // Search parameters are selected by comparisons. Within the chosen branch, its parameter is constant and
+    // only the distance to that strand point varies with p.
+    private static FixedGradient SdfSweepSearch(FixedGradient3 p, FixedVector3 a, FixedVector3 b, FixedVector3 c, FixedQ4816 radiusStart, FixedQ4816 radiusEnd, FixedQ4816 bulge, FixedQ4816 strands, FixedQ4816 twist, FixedQ4816 strandOffset) {
+        var value = SdfSweepSearch(p.Value, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset, out var offset);
+        return new(Value: value, Gradient: FixedGradients.Dot(a: p, b: offset.Normalize()).Gradient);
+    }
+
+    private static FixedQ4816 SdfSweepSearch(FixedVector3 p, FixedVector3 a, FixedVector3 b, FixedVector3 c, FixedQ4816 radiusStart, FixedQ4816 radiusEnd, FixedQ4816 bulge, FixedQ4816 strands, FixedQ4816 twist, FixedQ4816 strandOffset, out FixedVector3 closestOffset) {
         var strandCount = Math.Clamp(value: ((int)((strands + Half).Value >> FixedQ4816.FractionBitCount)), min: 1, max: SdfProgramBuilder.MaxSweepStrands);
         var spacing = (FixedQ4816.One / FixedQ4816.FromInteger(value: SweepSamples));
         var result = FarDistance;
+        var closest = FixedVector3.Zero;
 
         for (var strand = 0; (strand < strandCount); strand++) {
             var phase = ((FixedQ4816.FromInteger(value: strand) * FixedQ4816.Tau) / FixedQ4816.FromInteger(value: strandCount));
 
-            FixedQ4816 Gap(FixedQ4816 t) =>
-                ((p - SdfSweepStrandPoint(a: a, b: b, c: c, phase: phase, strandOffset: strandOffset, t: t, twist: twist)).Length - SdfSweepRadiusAt(bulge: bulge, radiusEnd: radiusEnd, radiusStart: radiusStart, t: t));
+            FixedQ4816 Gap(FixedQ4816 t) {
+                var offset = (p - SdfSweepStrandPoint(a: a, b: b, c: c, phase: phase, strandOffset: strandOffset, t: t, twist: twist));
+                var gap = (offset.Length - SdfSweepRadiusAt(bulge: bulge, radiusEnd: radiusEnd, radiusStart: radiusStart, t: t));
+                if (gap < result) {
+                    result = gap;
+                    closest = offset;
+                }
+                return gap;
+            }
 
             var nearest = FixedQ4816.Zero;
             var best = Gap(t: FixedQ4816.Zero);
@@ -886,7 +923,6 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             var rightGap = Gap(t: right);
 
             for (var round = 0; (round < SweepRounds); round++) {
-                best = FixedQ4816.Min(x: best, y: FixedQ4816.Min(x: leftGap, y: rightGap));
                 if (leftGap < rightGap) {
                     high = right;
                     right = left;
@@ -902,9 +938,9 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                 }
             }
 
-            result = FixedQ4816.Min(x: result, y: FixedQ4816.Min(x: best, y: FixedQ4816.Min(x: leftGap, y: rightGap)));
         }
 
+        closestOffset = closest;
         return result;
     }
     // A strand's centre at t (sdfSweepStrandPoint): the centreline point, orbited by strandOffset across the tangent at
@@ -1124,7 +1160,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         // One forward-mode walk of the point's region answers the exact gradient wherever its reader covers the tape
         // (SdfFieldEvaluator.Gradient.cs); the taps answer everywhere else.
-        if (TryExactGradient(gradient: out var walked, position: position) && (walked.Normalize() is var direction) && (direction != FixedVector3.Zero)) {
+        if (TryGradient(gradient: out var walked, position: position, localSpacing: epsilon) && (walked.Normalize() is var direction) && (direction != FixedVector3.Zero)) {
             gradient = direction;
             return true;
         }
@@ -1234,7 +1270,9 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         ReliefMaskFixed[]? ReliefMasks = null,
         // Under the render reading, where each lane's float lies against the raw the lane holds (LaneSides): zero under
         // the contact reading, and for every lane the raw holds exactly.
-        uint Sides = 0u
+        uint Sides = 0u,
+        SampledRegionFixed? SampledRegion = null,
+        GlyphFixed? Glyph = null
     ) {
         // THE PARAMETER ENCLOSURES: every box rule reads an instruction's parameters through these, never through the raw
         // lanes above, so a bound encloses the field whose parameters are the packed floats the kernels read, not only

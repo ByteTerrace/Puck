@@ -45,10 +45,13 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     private List<WorldRelayedSession> m_sessionsSent = [];
     private List<WorldRelayedSession> m_sessionsNow = [];
     private bool m_sessionsOwed = true;
-    // Whether a cut was taken since the table was last sent: the tick's delivery sends it behind the record that opened
-    // the generation, not a tick later.
+    // Whether a cut was taken since the table was last sent: the snapshot that completes the generation's opening sends it
+    // ahead of itself (WriteSnapshot), not a tick later.
     private bool m_sessionsCut;
     private ulong m_sessionTick;
+    // Whether a table that opened a shown run was sent with no snapshot after it: a reader's image reaches a revision
+    // past the table only with a later record, so the stream's next snapshot is sent whatever the cadence.
+    private bool m_sessionImageOwed;
     /// <summary>The maximum encoded records one projection subscriber retains while its wire consumer is behind.</summary>
     public const int PendingDeliveryLimit = 256;
     /// <summary>The retained records at or below which a subscriber that fell behind is caught up: half the queue, so
@@ -266,9 +269,11 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_history.Clear();
         m_ownBodies.Clear();
         m_opening = true;
-        // The peer drops the session table with the ended span, so the new generation relays it again even unchanged.
+        // The peer drops the session table with the ended span, so the new generation relays it again even unchanged, and
+        // no shown run goes on across the cut: every run of the new generation opens at a table of that generation.
         m_sessionsOwed = true;
         m_sessionsCut = true;
+        m_sessionsSent.Clear();
 
         return true;
     }
@@ -524,7 +529,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         DeliverSnapshot(snapshot, WorldInterestFrame.ForPrimer(snapshot));
     }
-    void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) => DeliverSnapshot(snapshot, frame);
+    void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame, in WorldStreamStamp stream) => DeliverSnapshot(snapshot, frame);
 
     private void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) {
         AdoptDocument();
@@ -551,22 +556,26 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             }
         }
         // The body policy is observed at every authoritative tick, sampled or not, so a policy that turns redacting cuts
-        // at once rather than at the cadence's next sample. A tick is sampled whatever the cadence while a cut, or the
-        // restricted rows' headers a replaced document could not carry, are owed.
+        // at once rather than at the cadence's next sample. A tick is sampled whatever the cadence while a cut, the
+        // restricted rows' headers a replaced document could not carry, or the image a session table's new run is
+        // proved from, are owed.
         var currentDisclosure = ObserveBodies();
         var bodies = new WorldBodyView(frame, currentDisclosure);
         var atCadence = m_view is null ? snapshot : server!.PresentCues(snapshot, m_view, currentDisclosure.IsFull, bodies);
         m_sampler.SetUpdateSeconds(currentDisclosure.Policy.UpdateSeconds);
-        if (m_sampler.TryProject(atCadence, out var projected, (m_cursor.CutOwed || m_cursor.OwesRows), bodies)) {
+        if (m_sampler.TryProject(atCadence, out var projected, (m_cursor.CutOwed || m_cursor.OwesRows || m_sessionImageOwed), bodies)) {
             WriteSnapshot(projected, frame);
         }
         RelayMachines(tick: snapshot.Tick);
-        if (m_sessionsCut) {
-            RelaySessions(tick: snapshot.Tick);
-        }
     }
     // Queues what each of the world's screens observes, when the table moved since the stream last sent it or the
     // stream missed a tick since.
+    //
+    // Invariant: a shown row's run (WorldRelayedSession.Since) is the ordinal of the table record, in the stream's current
+    // generation, from which on the authority found the session disclosed what the stream is, so a reader covers only
+    // images of records stamped after it. A run opens at the table that first shows it, which this stamps before it fills
+    // the run in; it goes on only from the table sent at this tick or the tick before, in the same generation (a cut
+    // forgets the table sent, TakeCut). This is the one writer of the table and of its stamp.
     private void RelaySessions(ulong tick) {
         if (!presents || (server is null) || (m_view is null) || (tier == WorldDisclosureTier.Frames) || m_invalidated || m_cursor.CutOwed || m_opening) {
             return;
@@ -576,14 +585,21 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         var contiguous = ((tick == (m_sessionTick + 1UL)) || (tick == m_sessionTick));
         m_sessionsOwed |= !contiguous;
         m_sessionTick = tick;
-        WorldSessionRelay.Compose(into: m_sessionsNow, previous: (contiguous ? m_sessionsSent : null), server: server, stream: m_view, tick: tick);
+        WorldSessionRelay.Compose(into: m_sessionsNow, previous: (contiguous ? m_sessionsSent : null), server: server, stream: m_view);
         if (!m_sessionsOwed && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsNow).SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsSent))) {
             return;
         }
         (m_sessionsSent, m_sessionsNow) = (m_sessionsNow, m_sessionsSent);
         m_sessionsOwed = false;
         m_sessionsCut = false;
-        WriteRecord(WorldFederationResponse.Sessions, WorldSessionRelay.Encode(sessions: m_sessionsSent));
+        var stamp = StampRecord(kind: WorldFederationResponse.Sessions);
+        for (var index = 0; (index < m_sessionsSent.Count); index++) {
+            if (m_sessionsSent[index] is { Withheld: null, Since: 0L } opened) {
+                m_sessionsSent[index] = (opened with { Since = stamp.Ordinal });
+                m_sessionImageOwed = true;
+            }
+        }
+        Write(WorldFederationResponse.Sessions, WorldFederationCodec.Stamped(body: WorldSessionRelay.Encode(sessions: m_sessionsSent), stream: stamp));
         WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTables);
         foreach (var session in m_sessionsSent) {
             WorldProjectionWork.Count(kind: ((session.Withheld is null) ? WorldProjectionWork.SessionsShared : WorldProjectionWork.SessionsWithheld));
@@ -633,8 +649,16 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             PrimeAfterCut();
             if (m_view is not null) { projected = projected with { FieldCells = m_rows.Advance(m_view, m_cursor, cells, replica) }; }
         }
+        // A generation's table goes behind the record that opened it and ahead of the snapshot that completes it, on
+        // every path that opens one (a tick's delivery, a document's, a restored checkpoint's primer), so the generation's
+        // first image is one the table's runs cover, and no generation waits on a later tick for its table.
+        if (m_sessionsCut) {
+            AnnounceCut();
+            RelaySessions(tick: projected.Tick);
+        }
         projected = projected with { Revision = checked((int)m_cursor.Sequence) };
         var stamp = StampRecord(kind: WorldFederationResponse.Snapshot);
+        m_sessionImageOwed = false;
         // One snapshot in SnapshotCheckEvery is sealed with the digest of its whole image, which the receiver compares
         // with the image it rebuilt from the changes; the others carry no digest.
         if ((stamp.Ordinal % SnapshotCheckEvery) == 0L) { projected = projected with { Check = WorldFederationCodec.SnapshotDigest(snapshot: in projected) }; }

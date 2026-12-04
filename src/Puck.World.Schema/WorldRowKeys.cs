@@ -207,6 +207,12 @@ public static class WorldRowKeys {
     /// <summary>Grants, by grantee, capability and subject.</summary>
     public static WorldRowKey<WorldGrant, (Grantee Grantee, WorldCapability Capability, GrantSubject Subject)> Grants { get; } =
         new(static grant => (grant.Grantee, grant.Capability, grant.Subject));
+    /// <summary>Admission rows, by the identity they admit: the domain, the subject pinned within it, and the arrival
+    /// kind a federated-authority row splits its namespace by. The trust mode is no part of the key: one identity is
+    /// trusted one way, so an upsert that re-pins it under another mode replaces the row rather than adding a second
+    /// trust beside it.</summary>
+    public static WorldRowKey<WorldAdmissionEntry, (string Domain, string? Subject, WorldAdmissionArrival? Admits)> Admission { get; } =
+        new(static row => (row.Domain, row.Subject, row.Admits));
     /// <summary>Group kinds, by name.</summary>
     public static WorldRowKey<WorldGroupKind, string> GroupKinds { get; } = new(static kind => kind.Name);
     /// <summary>Groups, by id.</summary>

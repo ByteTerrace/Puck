@@ -24,8 +24,8 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
     // into freed storage, so the laws drive the volume's native lifetimes (its words, blocks and geometry copies).
     private static readonly Puck.Abstractions.Memory.GuardedAllocator Native = new(inner: new Puck.Abstractions.Memory.SystemAllocator(), quarantineBytes: (64L << 20));
 
-    protected SdfMeshIrradiance Volume() {
-        var volume = new SdfMeshIrradiance(allocator: Native) { Time = VirtualClock.ForDevice() };
+    protected SdfMeshIrradiance Volume(int? eraBits = null) {
+        var volume = new SdfMeshIrradiance(allocator: Native, eraBits: eraBits) { Time = VirtualClock.ForDevice() };
 
         m_volumes.Add(item: volume);
         return volume;

@@ -560,7 +560,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // a plain census peer or an empty slot): the back-reference the frame source and anchor resolver look up by,
         // set and cleared by ReconcileInhabitants. AuthorityTransferred marks an occupant that arrived from another
         // authority, which population edits never reseed. IdentityDomain, IdentitySubject and Trust are the verified
-        // admission identity RemintPeerAdmissionGrants re-authorizes against, cleared everywhere the installed
+        // admission identity ReauthorizePeers re-authorizes against, cleared everywhere the installed
         // baseline is.
         public WorldAdmissionFacts Admission = WorldAdmissionFacts.Empty;
         // Kind is fixed at construction (LocalSeat for slots 0..3, NetworkPeer thereafter) and never changes: an
@@ -641,9 +641,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
 
         // Admission templates that ACTUALLY reached the live table for THIS connection (empty for a plain census/
         // inhabitant activation, which never carries a verified remote identity). Updated after initial admission
-        // and every rebuild re-authorization from successful grant-door outcomes only; an authored-but-rejected row
-        // is not a revocation candidate. Read back only by WorldGrants.RemintPeerAdmissionGrants before the rebuild
-        // wipes the live table. Cleared alongside Admission.RemoteHuman on every teardown path.
+        // and every re-authorization from successful grant-door outcomes only; an authored-but-rejected row
+        // is not a revocation candidate. Read back only by WorldGrants' re-authorization (PeerAdmissionRemovals and
+        // ReauthorizePeers) when an admission change or a reset re-decides the peer. Cleared alongside Admission.RemoteHuman on every teardown path.
         public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates { get; set; } = [];
         // Explicit runtime revocations inferred at each rebuild from baseline templates absent in the live table.
         // Kept separately from the moving installed-row baseline so temporarily removing/re-adding a policy row does not

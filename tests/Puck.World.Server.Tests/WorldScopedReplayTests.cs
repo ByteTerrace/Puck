@@ -103,8 +103,9 @@ public sealed partial class WorldScopedReplayTests {
         Assert.False(refused.Recording);
         Assert.Equal(0, refused.Cursor);
         Assert.Empty(refused.Hashes);
-        fixture.Server.Arena.GrowthAdmission = null;
+        // Validating a start judges no admission: the restore is judged when it runs, in the tick it runs in.
         scope.RestoreCheckpoint(refused);
+        fixture.Server.Arena.GrowthAdmission = null;
         Request(fixture, 1);
         for (var tick = 0; tick < 6; tick++) { fixture.Step(); }
         Assert.Equal(3, Read(fixture, "control", "status"));

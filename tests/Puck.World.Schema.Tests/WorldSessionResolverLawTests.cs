@@ -133,15 +133,11 @@ public sealed class WorldSessionResolverLawTests {
             Scope: WorldDestinationScope.User
         );
 
-    // G3 — GENERATIONS ACTIVATE BEFORE THEIR INSTANCE EXISTS: AbortGeneration is the primitive
-    // Puck.World.WorldInstanceHost.ApplyTransfer calls on every drain-time failure after a resolve that never
-    // reaches a running instance (see that method's own remarks) — retiring a generation exactly like
-    // NotifyInstanceRetired does for a RUNNING instance that stopped, so a resolve that never started one does not
-    // leave world.destinations reporting a dead generation forever. Refusal/control: aborting clears the cache entry
-    // (the next resolve mints fresh), while NOT aborting leaves the SAME generation cached (the next resolve reuses
-    // it) — proving AbortGeneration's own effect rather than assuming it.
+    // A candidate is active before its instance exists: AbortGeneration clears it after a start that never reached a
+    // running instance, so world.destinations reports no dead generation. The failed start minted nothing, so the next
+    // resolve installs a new candidate under the very same generation; without the abort it reuses the cached one.
     [Fact]
-    public void AbortGeneration_AfterAFailedStart_NextResolveMintsFresh_WithoutAbortItReuses() {
+    public void AbortGeneration_AfterAFailedStart_NextResolveTakesTheSameGeneration_WithoutAbortItReuses() {
         var resolver = new WorldSessionResolver();
         var definition = Fixtures.BuildDocument();
         var cohort = Cohort((1, null));
@@ -178,12 +174,13 @@ public sealed class WorldSessionResolverLawTests {
         );
         Assert.True(
             condition: afterAbort.IsNewGeneration,
-            userMessage: "aborting a generation whose instance never started must let the next resolve mint a genuinely fresh one"
+            userMessage: "aborting a generation whose instance never started must let the next resolve install a new candidate"
         );
-        Assert.NotEqual(
+        Assert.Equal(
             expected: aborted.GenerationId,
             actual: afterAbort.GenerationId
         );
+        Assert.Equal(expected: 1UL, actual: resolver.NextGenerationId);
 
         // Control: the identical shape, but WITHOUT the abort call — the second resolve must reuse the SAME
         // generation, proving the aborted case's difference is AbortGeneration's own effect and not some other
@@ -237,7 +234,8 @@ public sealed class WorldSessionResolverLawTests {
         // The instance the first resolution named just went away (WorldInstanceHost.TryRetire/ReapIfEmpty's apply
         // path, mirrored here by calling the notification directly) — the resolver's cache entry for this
         // (destination, scope key) must clear, so the NEXT resolution is a genuinely new generation, never a stale
-        // reuse of a name nothing answers to any more.
+        // reuse of a name nothing answers to any more. The instance ran first, which is what mints its generation.
+        resolver.NoteRunning(instanceName: first.InstanceName);
         resolver.NotifyInstanceRetired(instanceName: first.InstanceName);
 
         Assert.True(condition: resolver.TryResolve(
@@ -1021,10 +1019,7 @@ public sealed class WorldSessionResolverLawTests {
             condition: persisted.IsNewGeneration,
             userMessage: "a persisted row sharing name+scope+document with an already-resolved ephemeral row must still mint its OWN generation, never reuse the ephemeral one"
         );
-        Assert.NotEqual(
-            expected: ephemeral.GenerationId,
-            actual: persisted.GenerationId
-        );
+        // Neither runs yet, so both candidates may take the same generation; the identity is the name with it.
         Assert.NotEqual(
             expected: ephemeral.InstanceName,
             actual: persisted.InstanceName

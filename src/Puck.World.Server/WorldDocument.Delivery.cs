@@ -90,6 +90,8 @@ public sealed partial class WorldDocument {
         // takes the subscription's own route, so a sink the outbox defers is primed in the same order as everything
         // after it.
         try {
+            // The primer is the world as the fan-out's latest record left it, so it carries that record's stamp: a scene
+            // proof settled on it holds from a record every reader of the fan-out already has (WorldSceneShare.Issue).
             var stream = Host.Output.OwnStamp;
 
             route.DeliverDefinition(definition: m_definition, version: Host.DocumentVersion, stream: in stream);

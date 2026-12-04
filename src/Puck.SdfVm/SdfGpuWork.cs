@@ -738,7 +738,8 @@ public sealed class SdfGpuWork : IDisposable {
     // slot busy) has nothing to do until one of its own causes moves, so a pump or a wait's step of it does nothing else.
     // Invariant: every cause that can give a quiescent service work ends its quiescence before the next step reads it. The
     // causes and their doors: a job's completion (a slot's fence, read by Quiescent itself), a client's offer or a slot
-    // given back (Wake, which every client with work outside a frame calls, and SdfGpuWorkReadback.Revoke), the tables'
+    // given back (Wake, which every client with work outside a frame calls, and SdfGpuWorkReadback.Revoke), a retired
+    // background resource's release (SdfWorldTables.RetireBackgroundResource, whose one door wakes), the tables'
     // next upload (a new frame, a new program or a newly bindable World set: SdfWorldTables.Uploads), and a held frame
     // (a pump that is driven never rests). A clock-only cause sets the next wait through UntilDue.
     private int m_woken;

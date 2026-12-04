@@ -1,13 +1,14 @@
 using System.Numerics;
 using Puck.Abstractions.Counting;
+using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.SignedDistance.Queries;
 namespace Puck.SdfVm;
 /// <summary>The shared CPU render-field sampler for offline contours and rigid seam fallback: each value from the
 /// fixed-point evaluator's point walk, and each gradient by one rule (<see cref="Answer"/> and
-/// <see cref="Gradients"/> both answer through it). A gradient is the field's exact slope from one forward-mode walk
-/// (<see cref="SdfFieldEvaluator.TryExactGradient"/>), as the bake kernel's gradient walk answers it, wherever that walk
+/// <see cref="Gradients"/> both answer through it). A gradient comes from one forward-mode walk
+/// (<see cref="SdfFieldEvaluator.TryGradient"/>), as the bake kernel's gradient walk answers it, wherever that walk
 /// covers every op it meets; only a sample whose walk meets an op or formula without a fixed-point dual takes four
 /// tetrahedral taps (<see cref="SdfMeshBakeTaps"/>) at <see cref="TapSpacing"/>, and each answer says which it took.</summary>
 public sealed class SdfMeshCpuField : ISdfMeshLevelField {
@@ -122,8 +123,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
     /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a program's render field, one
     /// shared evaluator with a bounded regional index.</summary>
     /// <param name="program">The program, in the frame its answers are asked in.</param>
-    public SdfMeshCpuField(SdfProgram program) {
-        m_reader = new Reader(program: program);
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the program.</param>
+    /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
+    public SdfMeshCpuField(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
+        m_reader = new Reader(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
         StepScale = ((float)((double)m_reader.Field.StepScale));
     }
 
@@ -186,8 +189,8 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
 
         private readonly Func<Vector3, float> m_value;
 
-        public Reader(SdfProgram program) {
-            Field = SdfMeshAudit.RenderEvaluator(program);
+        public Reader(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas, float glyphCell) {
+            Field = SdfMeshAudit.RenderEvaluator(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
             m_value = point => Value(material: out _, point: point);
         }
 
@@ -197,9 +200,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
         // The field's gradient at a point, in field units per metre: the exact walk's wherever it answers, which is the
         // kernel's rule too (it keeps even a zero slope), else the four taps at the spacing the evaluator resolves.
         public Vector3 Gradient(Vector3 point, float spacing, out bool tapped) {
-            if (Field.TryExactGradient(gradient: out var exact, position: SdfMeshAudit.Fixed(point: point))) {
+            var localSpacing = FixedQ4816.Max(x: FixedQ4816.Epsilon, y: FixedQ4816.FromDouble(value: spacing));
+            if (Field.TryGradient(gradient: out var walked, position: SdfMeshAudit.Fixed(point: point), localSpacing: localSpacing)) {
                 tapped = false;
-                return exact.ToVector3();
+                return walked.ToVector3();
             }
             tapped = true;
             return SdfMeshBakeTaps.Gradient(field: m_value, point: point, spacing: TapSpacing(requested: spacing));

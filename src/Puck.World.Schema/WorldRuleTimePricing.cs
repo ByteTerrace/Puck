@@ -175,7 +175,7 @@ public sealed class WorldRuleTimePricing {
     /// its rollback fit what the budget leaves after the slowest device's realistic tick, priced at that device's growth
     /// figure. The same document refuses the same growth on every machine.</summary>
     /// <param name="growthUnits">The growth units already spent this tick plus the proposed change and its rollback
-    /// (<see cref="ArenaReservation.Work"/>).</param>
+    /// (<see cref="ArenaReservation.Price"/>).</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>
     public string? RefuseGrowth(long growthUnits) {
         var growth = Slowest.Calibration.GrowthTime(units: growthUnits);

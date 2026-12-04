@@ -2458,7 +2458,7 @@ public sealed partial class SdfMeshPathBake {
     // metre (SdfMeshBakeGroup.Metre), so a small part meshes at the detail a view resolves rather than at its own scale.
     private static SdfMeshBakeRequest Lattice(Group group, int longest, int minimum, bool gradients) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
-        var target = (MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)) / (longest - 1));
+        var target = (VectorFunctions.MaxComponent(value: extent) / (longest - 1));
 
         if (gradients) { target = MathF.Max(x: target, y: (MinimumCell * group.Metre)); }
 
@@ -2494,7 +2494,7 @@ public sealed partial class SdfMeshPathBake {
     // stops shrinking, the group's next lattice is the final one.
     private void Refine(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, int dispatched) {
         var (sx, sy, sz) = request.Dims;
-        var near = (0.5f * MathF.Min(x: request.Cell.X, y: MathF.Min(x: request.Cell.Y, y: request.Cell.Z)));
+        var near = (0.5f * VectorFunctions.MinComponent(value: request.Cell));
         var low = new Vector3(value: float.PositiveInfinity);
         var high = new Vector3(value: float.NegativeInfinity);
         var between = SdfSampledLattice.SheetsBetween(cell: request.Cell, dims: request.Dims, near: near, values: values);
@@ -2644,7 +2644,7 @@ public sealed partial class SdfMeshPathBake {
         var longest = FinalLongest(group: group);
         var minimum = Math.Min(val1: (text ? TextMinimum : FinalMinimum), val2: longest);
         var lattice = (Lattice(gradients: true, group: group, longest: longest, minimum: minimum) with { Gradients = false });
-        var coarse = MathF.Max(x: lattice.Cell.X, y: MathF.Max(x: lattice.Cell.Y, y: lattice.Cell.Z));
+        var coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         // The group's tier floors every spacing it asks: a view that resolves no finer cell is baked none.
         var tierCell = SdfMeshTier.Cell(tier: group.Tier);
         var glyphs = (group.Glyphs ?? ((text && (group.Detail > 0f)) ? new SdfGlyphSpan(Detail: group.Detail, High: group.High, Low: group.Low) : null));
@@ -2654,7 +2654,7 @@ public sealed partial class SdfMeshPathBake {
 
         if (group.Fitted && float.IsFinite(f: finest) && ((finest * MaxDetailRefinement) < coarse)) {
             lattice = BudgetedLattice(finest: (finest * MaxDetailRefinement), group: group, minimum: minimum, widest: coarse);
-            coarse = MathF.Max(x: lattice.Cell.X, y: MathF.Max(x: lattice.Cell.Y, y: lattice.Cell.Z));
+            coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         }
 
         // A detail at or past the lattice's own spacing is one the lattice already resolves, as a union's member's is.
@@ -2700,9 +2700,7 @@ public sealed partial class SdfMeshPathBake {
     // The samples a group's final lattice takes along the longest axis of its box as it stands: FinalSamples at or under
     // its floor tier, and past it the corners of the cells its tier's cell fits there (SdfMeshTier.LatticeSamples).
     private static int FinalLongest(Group group) {
-        var extent = (group.High - group.Low);
-
-        return SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)), most: FinalSamples, tier: group.Tier);
+        return SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (group.High - group.Low)), most: FinalSamples, tier: group.Tier);
     }
     // The fine cells along each axis a region whose own spacing is `spacing` asks a final lattice of `coarse` spacing to
     // split a coarse cell into: the fewest that reach it, from two to `most`. The lattice splits each region cell the
@@ -2719,7 +2717,7 @@ public sealed partial class SdfMeshPathBake {
     // member's box. A member's own spacing is its bounding sphere's box at FinalSamples a side.
     private static FinalLattice UnionFinal(Group group) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
-        var longest = MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z));
+        var longest = VectorFunctions.MaxComponent(value: extent);
         var finest = float.PositiveInfinity;
 
         foreach (var (_, radius, _, _, _) in group.Members) {
@@ -2731,7 +2729,7 @@ public sealed partial class SdfMeshPathBake {
         var widest = (longest / (samples - 1));
         var lattice = BudgetedLattice(finest: ((samples < FinalSamples) ? widest : finest), group: group, minimum: Math.Min(val1: FinalMinimum, val2: samples), widest: widest);
         var spacing = lattice.Cell;
-        var coarse = MathF.Max(x: spacing.X, y: MathF.Max(x: spacing.Y, y: spacing.Z));
+        var coarse = VectorFunctions.MaxComponent(value: spacing);
         var regions = new List<SdfLatticeRegion>();
         var factor = 0;
         var tierCell = SdfMeshTier.Cell(tier: group.Tier);
@@ -2774,7 +2772,7 @@ public sealed partial class SdfMeshPathBake {
     // whatever `widest` says. Every axis keeps `minimum` samples.
     private static SdfMeshBakeRequest BudgetedLattice(Group group, float widest, float finest, int minimum = FinalMinimum) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
-        var longest = MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z));
+        var longest = VectorFunctions.MaxComponent(value: extent);
         var cell = MathF.Max(
             x: MathF.Max(
                 x: MathF.Min(x: widest, y: MathF.Max(x: finest, y: MathF.Cbrt(x: (((extent.X * extent.Y) * extent.Z) / UnionSamples)))),
@@ -2967,7 +2965,7 @@ public sealed partial class SdfMeshPathBake {
 
         return ((final.Factor > 0)
             ? final.Factor
-            : Math.Clamp(value: ((int)MathF.Ceiling(x: (MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z)) / MathF.Max(x: final.FineCell, y: final.TierCell)))), min: 2, max: final.MostRefinement));
+            : Math.Clamp(value: ((int)MathF.Ceiling(x: (VectorFunctions.MinComponent(value: cell) / MathF.Max(x: final.FineCell, y: final.TierCell)))), min: 2, max: final.MostRefinement));
     }
 
     // The workspace bytes a final lattice's bake holds at once, per lattice sample and per fine sample: the lattice's
@@ -2983,7 +2981,7 @@ public sealed partial class SdfMeshPathBake {
     // would cost such a rung the triangles the tier exists to drop.
     private static int ThinSplit(FinalLattice final, int factor) {
         var cell = final.Lattice.Cell;
-        var shortest = MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z));
+        var shortest = VectorFunctions.MinComponent(value: cell);
         var finest = (final.PastFloor ? MathF.Max(x: final.FineCell, y: (final.TierCell * PastFloorThinShare)) : final.FineCell);
 
         while ((factor <= (MaxDetailRefinement / 2)) && (shortest >= (2 * factor * finest))) { factor *= 2; }
@@ -3241,7 +3239,7 @@ public sealed partial class SdfMeshPathBake {
     // triangle reverses its original facing; an incomplete projection keeps its original crease and shading normal.
     private void AnswerCreases(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<float> gradients) {
         var contour = group.Contour!;
-        var fallbackTolerance = (CreaseTolerance * MathF.Min(x: group.CreaseSpacing.X, y: MathF.Min(x: group.CreaseSpacing.Y, y: group.CreaseSpacing.Z)));
+        var fallbackTolerance = (CreaseTolerance * VectorFunctions.MinComponent(value: group.CreaseSpacing));
         var tolerances = group.CreaseTolerances.GetSpan();
         var softened = 0;
 
@@ -3405,7 +3403,7 @@ public sealed partial class SdfMeshPathBake {
         if ((group.BoundField?.Evaluator is not { } evaluator) || (group.BoundFieldVersion != Volatile.Read(location: ref m_field))) { return (0, 0); }
 
         var cell = group.DiagnosticCell;
-        var side = (MaterialBoxCells * MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z)));
+        var side = (MaterialBoxCells * VectorFunctions.MinComponent(value: cell));
 
         if (!(side > 0f)) { return (0, 0); }
 

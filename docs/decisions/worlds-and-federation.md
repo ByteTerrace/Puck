@@ -393,7 +393,14 @@ stops before any step through a portal door. Each seat's predicted body is kept
 as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
 and replayed from a continuation only when a part or a taken batch differs;
 `world.prediction check on` replays every continued prediction and counts the
-tips that differ.
+tips that differ. A seat's prediction is bound to the delivery span of its
+authority's mirror and the incarnation of its body: a restore, a cut or a new
+body replaces the span while the endpoint, the index and the seat clock can
+stand, and every tick of the replaced span is another timeline's, so the one
+door every prediction passes (`WorldSeatPrediction.TryPredict`) forgets the
+cached answer, the path, the trail of tips, the correction, the leads and the
+seat clock's anchors at that move, and refuses an answer whose span moved while
+it was computed.
 
 ### The wire's transport lane
 
@@ -531,7 +538,11 @@ draws its fallback; a seam sees nothing across it, and a body that crosses it
 starts the neighbour as any arrival does. Starting a destination for its
 standing reads is the reading world's authored option, the destinations row's
 `starts` (`WorldDestination.Starts`), which the standard's library entry carries
-(`portalEntry(starts:)`). It is off by default. A door or a screen starts what
+(`portalEntry(starts:)`). It is off by default. A read without it only looks up
+what already runs: it mints no session generation, adopts no instance and asks
+no admission, so reading a world leaves no trace in the session identities a
+replay records. A read with it activates its destination through the path a
+door takes, with no start path of its own. A door or a screen starts what
 it opens onto whatever `starts` says, since a window is opened and closed by its
 own state and attention, and a traveller's crossing always starts where it
 goes.
@@ -632,10 +643,10 @@ across it is felt inside it.
   follower first observed it, and delivers values in the leader's order. The
   one place that holds it is the follow adoption at the host boundary
   (`WorldAdjacencyFields`' follow adoption); every other writer of a followed
-  row is already refused. It stops at a restart: the delay line is not
-  checkpointed, so a restored follower keeps its last adopted value and delays
-  again from its first new observation, which can only be later than the
-  physics allows, never earlier.
+  row is already refused. It holds across a restart: the delay line, with the
+  leader it was measured against, is part of the follower's host row
+  checkpoint, so a restored follower adopts each line at the tick it was due.
+  A restore that finds another leader answering measures afresh.
 - A tide moves no body's frame: the uniform term is never added. The tensor is
   built in one function and applied in the gravity fold, so no caller can add a
   far source's whole pull.
