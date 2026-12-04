@@ -129,6 +129,8 @@ SdfDual sdfdSin(SdfDual a) { return sdfdMake(sin(a.v), a.d * cos(a.v)); }
 SdfDual sdfdCos(SdfDual a) { return sdfdMake(cos(a.v), a.d * -sin(a.v)); }
 // 2^a, whose slope is 2^a·ln 2 (FixedGradients.Exp2).
 SdfDual sdfdExp2(SdfDual a) { float v = exp2(a.v); return sdfdMake(v, a.d * (v * 0.6931471805599453)); }
+// √a, whose slope is 1/(2√a), and zero at a zero root as a zero length's is (FixedGradients.Sqrt).
+SdfDual sdfdSqrt(SdfDual a) { float v = sqrt(max(a.v, 0.0)); return sdfdMake(v, (v > 0.0) ? (a.d * (0.5 / v)) : float3(0.0, 0.0, 0.0)); }
 SdfDual sdfdSmoothstep(float edge0, float edge1, SdfDual x) {
     float t = saturate((x.v - edge0) / (edge1 - edge0));
     float slope = ((t > 0.0) && (t < 1.0)) ? ((6.0 * t * (1.0 - t)) / (edge1 - edge0)) : 0.0;

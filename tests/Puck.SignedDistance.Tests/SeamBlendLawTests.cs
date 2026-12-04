@@ -184,23 +184,30 @@ public sealed class SeamBlendLawTests {
         );
     }
     /// <summary>Every stairs role reads as that role's polarity of the stairs union (Mercury's <c>fOpUnionStairs</c>, with
-    /// <c>fOpDifferenceStairs(a, b) = −fOpUnionStairs(−a, b)</c>) at every point, and the interval reader holds the point
-    /// reader over every box, in both readings. The operands are two planes, so the subject reads x and the cutter y. The
-    /// radii run from ordinary steps to steps under the carrier's grain (a radius that rounds to no raw, and one whose
-    /// step r/n does), where the point reader is the hard seam and the contact reading's radius encloses only zero.</summary>
-    /// <param name="subtraction">Whether the stairs subtract rather than unite.</param>
-    [InlineData(false)]
-    [InlineData(true)]
+    /// <c>fOpDifferenceStairs(a, b) = −fOpUnionStairs(−a, b)</c> and the intersection <c>−fOpUnionStairs(−a, −b)</c>) at
+    /// every point, and the interval reader holds the point reader over every box, in both readings. The operands are
+    /// two planes, so the subject reads x and the cutter y. The radii run from ordinary steps to steps under the
+    /// carrier's grain (a radius that rounds to no raw, and one whose step r/n does), where the point reader is the hard
+    /// seam and the contact reading's radius encloses only zero.</summary>
+    /// <param name="role">The role the stairs join by.</param>
+    [InlineData(SdfBlendRole.Union)]
+    [InlineData(SdfBlendRole.Intersection)]
+    [InlineData(SdfBlendRole.Subtraction)]
     [Theory]
-    public void EveryStairsRoleReadsItsPolarityAndItsBoundsHoldIt(bool subtraction) {
+    public void EveryStairsRoleReadsItsPolarityAndItsBoundsHoldIt(SdfBlendRole role) {
         const double Raw = (1.0 / 65536.0);
+        var (subject, cutter) = role switch {
+            SdfBlendRole.Union => (1.0, 1.0),
+            SdfBlendRole.Intersection => (-1.0, -1.0),
+            _ => (-1.0, 1.0),
+        };
 
         foreach (var (radius, steps) in ((float Radius, int Steps)[])[(1f, 4), (0.4f, 3), (0.25f, 2), (0.0004f, 64), (0.000001f, 2)]) {
             var builder = new SdfProgramBuilder();
             var material = builder.AddMaterial(material: new(Vector3.One));
 
             _ = builder.Plane(normal: Vector3.UnitX, offset: 0f, material: material)
-                .PushFieldStairs(radius: radius, steps: steps, subtraction: subtraction)
+                .PushFieldStairs(radius: radius, steps: steps, role: role)
                 .ResetPoint().Plane(normal: Vector3.UnitY, offset: 0f, material: material)
                 .PopField();
 
@@ -217,11 +224,11 @@ public sealed class SeamBlendLawTests {
 
                 foreach (var (x, y) in ((double X, double Y)[])[(-10, 10), (0, 0), (0.25, 0), (-0.1, -0.1), (0.1, 0.1), (-2, 0.01), (0.01, -2), (3, 4), (-3, -4), (1, -2), (-0.3, 0.45), (0.6, -0.2)]) {
                     Assert.True(condition: field.TryDistance(distance: out var distance, material: out _, position: At(x: x, y: y)), userMessage: $"{reading} r={radius} n={steps} ({x}, {y})");
-                    var expected = (subtraction ? -StairsUnion(a: -x, b: y, radius: radius, steps: steps) : StairsUnion(a: x, b: y, radius: radius, steps: steps));
+                    var expected = (subject * StairsUnion(a: (subject * x), b: (cutter * y), radius: radius, steps: steps));
 
                     Assert.True(
                         condition: (Math.Abs(value: (((double)distance) - expected)) <= tolerance),
-                        userMessage: $"{reading} stairs {(subtraction ? "subtraction" : "union")} r={radius} n={steps} at ({x}, {y}) reads {distance}, where the role's polarity of the union is {expected}"
+                        userMessage: $"{reading} stairs {role} r={radius} n={steps} at ({x}, {y}) reads {distance}, where the role's polarity of the union is {expected}"
                     );
 
                     foreach (var half in (ReadOnlySpan<double>)[0.0, (16.0 * Raw), 0.05, 0.5]) {
@@ -231,7 +238,7 @@ public sealed class SeamBlendLawTests {
                             Assert.True(condition: field.TryDistance(distance: out var inside, material: out _, position: At(x: (x + (dx * half)), y: (y + (dy * half)))));
                             Assert.True(
                                 condition: bounds.Contains(value: inside),
-                                userMessage: $"{reading} stairs {(subtraction ? "subtraction" : "union")} r={radius} n={steps}: the point answer {inside} at ({x + (dx * half)}, {y + (dy * half)}) lies outside {bounds}, the bounds of the box of half size {half} about ({x}, {y})"
+                                userMessage: $"{reading} stairs {role} r={radius} n={steps}: the point answer {inside} at ({x + (dx * half)}, {y + (dy * half)}) lies outside {bounds}, the bounds of the box of half size {half} about ({x}, {y})"
                             );
                         }
                     }
@@ -255,22 +262,13 @@ public sealed class SeamBlendLawTests {
     [InlineData(float.NaN)]
     [Theory]
     public void StairsRefusesANonPositiveRadiusAtEveryDoor(float radius) {
-        foreach (var subtraction in new[] { false, true }) {
+        foreach (var role in Enum.GetValues<SdfBlendRole>()) {
             Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new SdfProgramBuilder().PushFieldStairs(
                 radius: radius,
                 steps: 2,
-                subtraction: subtraction
+                role: role
             ));
         }
-
-        Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new SdfProgramBuilder().PushField().PopFieldStairsUnion(
-            radius: radius,
-            steps: 2
-        ));
-        Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new SdfProgramBuilder().PushField().PopFieldStairsSubtraction(
-            radius: radius,
-            steps: 2
-        ));
 
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new(Vector3.One));
@@ -282,7 +280,7 @@ public sealed class SeamBlendLawTests {
         builder.PushFieldStairs(
             radius: 0.5f,
             steps: 2,
-            subtraction: true
+            role: SdfBlendRole.Subtraction
         );
         builder.Sphere(
             0.5f,
@@ -315,7 +313,7 @@ public sealed class SeamBlendLawTests {
         builder.PushFieldStairs(
             radius: 0.2f,
             steps: 2,
-            subtraction: true
+            role: SdfBlendRole.Subtraction
         );
         builder.Sphere(
             0.5f,

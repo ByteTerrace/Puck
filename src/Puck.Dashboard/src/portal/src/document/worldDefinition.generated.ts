@@ -3760,7 +3760,7 @@ export type SdfAmbientOcclusion = {
 
 export type SdfAxis = "X" | "Y" | "Z";
 
-export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction";
+export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction" | "CircularSmoothUnion" | "CircularSmoothIntersection" | "CircularSmoothSubtraction" | "RoundUnion" | "RoundIntersection" | "RoundSubtraction" | "StairsIntersection" | "GrooveIntersection" | "PipeIntersection" | "SquareUnion" | "SquareSubtraction" | "VeeUnion" | "VeeSubtraction" | "Tube";
 
 /**
  * The feature measure a cellular pattern reads.
@@ -4556,7 +4556,7 @@ export type ShapeDocument = {
    */
   elongate?: DocumentVector3;
   /**
-   * Only with a stairs Blend (StairsUnion, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
+   * Only with a stairs Blend (StairsUnion, StairsIntersection, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
    */
   steps?: number | null;
   /**

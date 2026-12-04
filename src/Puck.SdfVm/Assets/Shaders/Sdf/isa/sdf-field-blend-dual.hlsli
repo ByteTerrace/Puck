@@ -4,10 +4,8 @@ SdfDual sdfBlendUnion(SdfDual current, SdfDual candidate) {
 }
 
 SdfDual sdfBlendSmoothMinimum(SdfDual a, SdfDual b, float k) {
-    SdfDual h = sdfdClamp(sdfdAdd(0.5, sdfdDivide(sdfdMultiply(0.5, sdfdSubtract(b, a)), k)), 0.0, 1.0);
-    if ((h.v <= 0.0)) { return b; }
-    if ((h.v >= 1.0)) { return a; }
-    return sdfdSubtract(sdfdLerp(a, b, sdfdSubtract(1.0, h)), sdfdMultiply(sdfdMultiply(k, h), sdfdSubtract(1.0, h)));
+    SdfDual h = sdfdSubtract(1.0, sdfdDivide(sdfdMin(sdfdAbs(sdfdSubtract(b, a)), k), k));
+    return sdfdSubtract(sdfdMin(a, b), sdfdDivide(sdfdMultiply(sdfdMultiply(k, h), h), 4.0));
 }
 
 SdfDual sdfBlendSmoothUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
@@ -16,11 +14,11 @@ SdfDual sdfBlendSmoothUnion(SdfDual current, SdfDual candidate, float smoothRadi
 }
 
 SdfDual sdfBlendSubtraction(SdfDual current, SdfDual candidate) {
-    return sdfdMax(current, sdfdNegate(candidate));
+    return sdfdNegate(sdfdMin(sdfdNegate(current), candidate));
 }
 
 SdfDual sdfBlendIntersection(SdfDual current, SdfDual candidate) {
-    return sdfdMax(current, candidate);
+    return sdfdNegate(sdfdMin(sdfdNegate(current), sdfdNegate(candidate)));
 }
 
 SdfDual sdfBlendXor(SdfDual current, SdfDual candidate) {
@@ -34,32 +32,32 @@ SdfDual sdfBlendSmoothIntersection(SdfDual current, SdfDual candidate, float smo
 
 SdfDual sdfBlendSmoothSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
     float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
-    return sdfdNegate(sdfBlendSmoothMinimum(candidate, sdfdNegate(current), k));
+    return sdfdNegate(sdfBlendSmoothMinimum(sdfdNegate(current), candidate, k));
 }
 
 SdfDual sdfBlendChamferUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMin(sdfdMin(current, candidate), sdfdMultiply(sdfdSubtract(sdfdAdd(current, candidate), chamfer), SDF_SQRT_HALF));
+    float r = max(smoothRadius, 0.0);
+    return sdfdMin(sdfdMin(current, candidate), sdfdMultiply(sdfdSubtract(sdfdAdd(current, candidate), r), SDF_SQRT_HALF));
 }
 
 SdfDual sdfBlendChamferIntersection(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMax(sdfdMax(current, candidate), sdfdMultiply(sdfdAdd(sdfdAdd(current, candidate), chamfer), SDF_SQRT_HALF));
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), sdfdNegate(candidate)), sdfdMultiply(sdfdSubtract(sdfdAdd(sdfdNegate(current), sdfdNegate(candidate)), r), SDF_SQRT_HALF)));
 }
 
 SdfDual sdfBlendChamferSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMax(sdfdMax(current, sdfdNegate(candidate)), sdfdMultiply(sdfdAdd(sdfdSubtract(current, candidate), chamfer), SDF_SQRT_HALF));
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), candidate), sdfdMultiply(sdfdSubtract(sdfdAdd(sdfdNegate(current), candidate), r), SDF_SQRT_HALF)));
 }
 
 SdfDual sdfBlendGrooveUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMax(sdfdMin(current, candidate), sdfdSubtract(chamfer, sdfdLength(sdfdVec2(current, candidate))));
+    float r = max(smoothRadius, 0.0);
+    return sdfdMax(sdfdMin(current, candidate), sdfdSubtract(r, sdfdLength(sdfdVec2(current, candidate))));
 }
 
 SdfDual sdfBlendPipeUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMin(sdfdMin(current, candidate), sdfdSubtract(sdfdLength(sdfdVec2(current, candidate)), chamfer));
+    float r = max(smoothRadius, 0.0);
+    return sdfdMin(sdfdMin(current, candidate), sdfdSubtract(sdfdLength(sdfdVec2(current, candidate)), r));
 }
 
 SdfDual sdfBlendMorph(SdfDual current, SdfDual candidate, float weight) {
@@ -67,48 +65,42 @@ SdfDual sdfBlendMorph(SdfDual current, SdfDual candidate, float weight) {
 }
 
 SdfDual sdfBlendGrooveSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMax(sdfdMax(current, sdfdNegate(candidate)), sdfdSubtract(chamfer, sdfdLength(sdfdVec2(current, candidate))));
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), candidate), sdfdSubtract(sdfdLength(sdfdVec2(sdfdNegate(current), candidate)), r)));
 }
 
 SdfDual sdfBlendPipeSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
-    float chamfer = max(smoothRadius, 0.0);
-    return sdfdMin(sdfdMax(current, sdfdNegate(candidate)), sdfdSubtract(sdfdLength(sdfdVec2(current, candidate)), chamfer));
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMax(sdfdMin(sdfdNegate(current), candidate), sdfdSubtract(r, sdfdLength(sdfdVec2(sdfdNegate(current), candidate)))));
+}
+
+SdfDual sdfBlendStairsMinimum(SdfDual a, SdfDual b, float r, float n) {
+    SdfDual hard = sdfdMin(a, b);
+    if ((n < 1.0)) { return hard; }
+    if ((r <= 0.0)) { return hard; }
+    float s = (r / n);
+    if ((s <= 0.0)) { return hard; }
+    float period = (s * 2.0);
+    float span = (r * 2.0);
+    SdfDual u = sdfdSubtract(b, r);
+    SdfDual arg = sdfdClamp(sdfdAdd(sdfdSubtract(u, a), s), (-span), span);
+    SdfDual m = sdfdSubtract(arg, (period * floor(sdfdDivide(arg, period).v)));
+    return sdfdMin(hard, sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, a), sdfdAbs(sdfdSubtract(m, s)))));
 }
 
 SdfDual sdfBlendStairsUnion(SdfDual current, SdfDual candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return sdfdMin(current, candidate); }
-    if ((smoothRadius <= 0.0)) { return sdfdMin(current, candidate); }
-    float s = (smoothRadius / steps);
-    if ((s <= 0.0)) { return sdfdMin(current, candidate); }
-    float period = (s * 2.0);
-    float span = (smoothRadius * 2.0);
-    SdfDual u = sdfdSubtract(candidate, smoothRadius);
-    SdfDual arg = sdfdClamp(sdfdAdd(sdfdSubtract(u, current), s), (-span), span);
-    SdfDual m = sdfdSubtract(arg, (period * floor(sdfdDivide(arg, period).v)));
-    SdfDual stairs = sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, current), sdfdAbs(sdfdSubtract(m, s))));
-    return sdfdMin(sdfdMin(current, candidate), stairs);
+    float r = max(smoothRadius, 0.0);
+    return sdfBlendStairsMinimum(current, candidate, r, steps);
 }
 
 SdfDual sdfBlendStairsSubtraction(SdfDual current, SdfDual candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
-    if ((smoothRadius <= 0.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
-    float s = (smoothRadius / steps);
-    if ((s <= 0.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
-    float period = (s * 2.0);
-    float span = (smoothRadius * 2.0);
-    SdfDual u = sdfdSubtract(candidate, smoothRadius);
-    SdfDual arg = sdfdClamp(sdfdAdd(sdfdSubtract(u, sdfdNegate(current)), s), (-span), span);
-    SdfDual m = sdfdSubtract(arg, (period * floor(sdfdDivide(arg, period).v)));
-    SdfDual stairs = sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, sdfdNegate(current)), sdfdAbs(sdfdSubtract(m, s))));
-    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), candidate), stairs));
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfBlendStairsMinimum(sdfdNegate(current), candidate, r, steps));
 }
 
 SdfDual sdfBlendCubicSmoothMinimum(SdfDual a, SdfDual b, float k) {
-    SdfDual gap = sdfdAbs(sdfdSubtract(b, a));
-    if ((gap.v >= k)) { return sdfdMin(a, b); }
-    SdfDual h = sdfdSubtract(1.0, sdfdDivide(gap, k));
-    return sdfdSubtract(sdfdMultiply(sdfdSubtract(sdfdAdd(a, b), gap), 0.5), sdfdDivide(sdfdMultiply(sdfdMultiply(sdfdMultiply(k, h), h), h), 6.0));
+    SdfDual h = sdfdSubtract(1.0, sdfdDivide(sdfdMin(sdfdAbs(sdfdSubtract(b, a)), k), k));
+    return sdfdSubtract(sdfdMin(a, b), sdfdDivide(sdfdMultiply(sdfdMultiply(sdfdMultiply(k, h), h), h), 6.0));
 }
 
 SdfDual sdfBlendCubicSmoothUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
@@ -123,5 +115,80 @@ SdfDual sdfBlendCubicSmoothIntersection(SdfDual current, SdfDual candidate, floa
 
 SdfDual sdfBlendCubicSmoothSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
     float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
-    return sdfdNegate(sdfBlendCubicSmoothMinimum(candidate, sdfdNegate(current), k));
+    return sdfdNegate(sdfBlendCubicSmoothMinimum(sdfdNegate(current), candidate, k));
+}
+
+SdfDual sdfBlendCircularSmoothMinimum(SdfDual a, SdfDual b, float k) {
+    SdfDual h = sdfdSubtract(1.0, sdfdDivide(sdfdMin(sdfdAbs(sdfdSubtract(b, a)), k), k));
+    return sdfdSubtract(sdfdMin(a, b), sdfdDivide(sdfdMultiply(sdfdMultiply(k, h), h), sdfdAdd(sdfdAdd(1.0, h), sdfdSqrt(sdfdSubtract(sdfdAdd(1.0, sdfdMultiply(2.0, h)), sdfdMultiply(h, h))))));
+}
+
+SdfDual sdfBlendCircularSmoothUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return sdfBlendCircularSmoothMinimum(current, candidate, k);
+}
+
+SdfDual sdfBlendCircularSmoothIntersection(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return sdfdNegate(sdfBlendCircularSmoothMinimum(sdfdNegate(current), sdfdNegate(candidate), k));
+}
+
+SdfDual sdfBlendCircularSmoothSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return sdfdNegate(sdfBlendCircularSmoothMinimum(sdfdNegate(current), candidate, k));
+}
+
+SdfDual sdfBlendRoundUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdSubtract(sdfdMax(sdfdMin(current, candidate), r), sdfdLength(sdfdVec2(sdfdMax(sdfdSubtract(r, current), 0.0), sdfdMax(sdfdSubtract(r, candidate), 0.0))));
+}
+
+SdfDual sdfBlendRoundIntersection(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdSubtract(sdfdMax(sdfdMin(sdfdNegate(current), sdfdNegate(candidate)), r), sdfdLength(sdfdVec2(sdfdMax(sdfdSubtract(r, sdfdNegate(current)), 0.0), sdfdMax(sdfdSubtract(r, sdfdNegate(candidate)), 0.0)))));
+}
+
+SdfDual sdfBlendRoundSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdSubtract(sdfdMax(sdfdMin(sdfdNegate(current), candidate), r), sdfdLength(sdfdVec2(sdfdMax(sdfdSubtract(r, sdfdNegate(current)), 0.0), sdfdMax(sdfdSubtract(r, candidate), 0.0)))));
+}
+
+SdfDual sdfBlendStairsIntersection(SdfDual current, SdfDual candidate, float smoothRadius, float steps) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfBlendStairsMinimum(sdfdNegate(current), sdfdNegate(candidate), r, steps));
+}
+
+SdfDual sdfBlendGrooveIntersection(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), sdfdNegate(candidate)), sdfdSubtract(sdfdLength(sdfdVec2(sdfdNegate(current), sdfdNegate(candidate))), r)));
+}
+
+SdfDual sdfBlendPipeIntersection(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMax(sdfdMin(sdfdNegate(current), sdfdNegate(candidate)), sdfdSubtract(r, sdfdLength(sdfdVec2(sdfdNegate(current), sdfdNegate(candidate))))));
+}
+
+SdfDual sdfBlendSquareUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdMin(current, sdfdMax(sdfdSubtract(current, r), sdfdSubtract(sdfdAbs(candidate), r)));
+}
+
+SdfDual sdfBlendSquareSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdNegate(current), sdfdMax(sdfdSubtract(sdfdNegate(current), r), sdfdSubtract(sdfdAbs(candidate), r))));
+}
+
+SdfDual sdfBlendVeeUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdMin(current, sdfdMultiply(sdfdAdd(sdfdSubtract(current, r), sdfdAbs(candidate)), SDF_SQRT_HALF));
+}
+
+SdfDual sdfBlendVeeSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdNegate(sdfdMin(sdfdNegate(current), sdfdMultiply(sdfdAdd(sdfdSubtract(sdfdNegate(current), r), sdfdAbs(candidate)), SDF_SQRT_HALF)));
+}
+
+SdfDual sdfBlendTube(SdfDual current, SdfDual candidate, float smoothRadius) {
+    float r = max(smoothRadius, 0.0);
+    return sdfdSubtract(sdfdLength(sdfdVec2(current, candidate)), r);
 }

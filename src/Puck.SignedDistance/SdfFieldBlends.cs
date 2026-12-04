@@ -1,594 +1,319 @@
+using Puck.Maths;
+
 namespace Puck.SignedDistance;
 
-/// <summary>The polynomial smooth minimum a soft blend rounds its seam with. Every kind blends over the same band, where
-/// the operands lie within the blend's radius of each other, and returns the hard seam's answer outside it.</summary>
-public enum SdfSmoothKind {
-    /// <summary>The blend keeps a hard seam, or rounds it some other way (a chamfer, a groove, stairs).</summary>
-    None,
-    /// <summary>The quadratic smooth minimum: continuous in slope, sagging a quarter of the radius at the seam.</summary>
-    Quadratic,
-    /// <summary>The cubic smooth minimum: continuous in curvature, sagging a sixth of the radius at the seam.</summary>
-    Cubic,
-}
-
-/// <summary>Field blends and their CPU and shader facets.</summary>
-[SdfFieldCatalogue("SdfBlendOp", unsigned: true)]
+/// <summary>The field blends (<see cref="SdfBlendOp"/>): each a role (<see cref="SdfBlendRole"/>) read through a seam
+/// profile, whose union form is written once in the shared formulas. Every facet the program, the field readers and the
+/// kernels consult is derived here from the profile's declared properties and the role.</summary>
+[SdfBlendCatalogue]
 public static partial class SdfFieldBlends {
-    // The material arm: whether the candidate's material wins, and whether the winner hands its frame slot on. A cut or
-    // an intersection shapes a surface that still belongs to the shape it shapes, so only a union-family winner does.
-    private static SdfShaderAction Material(SdfFormula winner, bool handsSlot) => new(
-        Code: $"candidateWins = {winner.Dispatch(shader: true, ("current", "result.distance"))};{(handsSlot ? "" : " handsSlot = false;")} break;",
-        Operands: SdfShaderOperands.None
-    );
+    private static readonly SdfBlendCell[] Cells = SdfFieldFormulas.BlendCells;
+    // The cells by value, and each role's hard join.
+    private static readonly SdfBlendCell?[] ByValue = Index(cells: Cells);
+    private static readonly SdfSeamProfile Hard = Cells.Single(static cell => cell.Name == nameof(SdfBlendOp.Union)).Profile;
 
-    private abstract class Entry {
-        public abstract SdfBlendHaloAction Halo { get; }
-        public abstract SdfBlendLipschitzAction Lipschitz { get; }
-        // The shared formula both distance readers lower (SdfFieldFormulas); Shader is SdfShaderAction.Of it.
-        public abstract SdfFormula Formula { get; }
-        public abstract SdfShaderAction Shader { get; }
-        public abstract SdfShaderAction MaterialShader { get; }
-        public abstract SdfCullBoundAction CullBound { get; }
-        public abstract SdfCullGuardAction CullGuard { get; }
-        public abstract SdfPopAdmissionAction PopAdmission { get; }
-        public abstract SdfBlendDistanceGainAction BlendDistanceGain { get; }
-        // Whether the candidate's material replaces the running field's (SdfFieldFormulas); MaterialShader is its arm.
-        public abstract SdfFormula Winner { get; }
-        // The formula for the operand a scope pop of this blend passes to Formula and Winner; null where the pop's
-        // third lane is the operand as packed.
-        public virtual SdfFormula? Operand => null;
-        public abstract SdfIntervalBlendAction IntervalBlend { get; }
-        public abstract SdfBlendGrowthAction BlendGrowth { get; }
-        public abstract bool IsIntersection { get; }
-        public abstract bool IsSubtraction { get; }
-        public abstract SdfFieldResource Resources { get; }
-        public abstract bool ScopeOnly { get; }
-        public abstract bool Hard { get; }
-        // The smooth minimum a soft union, intersection or subtraction rounds with (SdfSmoothKind).
-        public abstract SdfSmoothKind Smoothing { get; }
+    private static SdfBlendCell?[] Index(SdfBlendCell[] cells) {
+        var byValue = new SdfBlendCell?[cells.Max(static cell => cell.Id) + 1];
+
+        foreach (var cell in cells) {
+            byValue[cell.Id] = cell;
+        }
+
+        return byValue;
     }
+    private static SdfBlendCell CellOf(SdfBlendOp value) => ((((uint)value) < ((uint)ByValue.Length)) && (ByValue[(int)value] is { } cell))
+        ? cell
+        : throw new ArgumentOutOfRangeException(paramName: nameof(value), actualValue: value, message: "No field blend has this value.");
+    private static SdfBlendOp ValueOf(SdfSeamProfile profile, SdfBlendRole role) =>
+        (SdfBlendOp)profile.Cells.Single(cell => cell.Role == role).Id;
 
-    /// <summary>Returns the external field inputs this entry needs.</summary>
-    public static SdfFieldResource ResourcesOf(SdfBlendOp value) => GetResourcesOf(value: value);
+    /// <summary>Returns the role a blend joins its solids by.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The role; <see cref="SdfBlendRole.Union"/> for a composition with one role (xor, the tube, the morph).</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendRole RoleOf(SdfBlendOp value) => CellOf(value: value).Role;
+    /// <summary>Returns the external field inputs a blend reads: a morph's slot lanes, or none.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The inputs.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfFieldResource ResourcesOf(SdfBlendOp value) =>
+        ((CellOf(value: value).Profile.Operand == SdfBlendOperand.Weight) ? SdfFieldResource.SlotLanes : SdfFieldResource.None);
+    /// <summary>Returns the finest feature a blend's seam draws over its radius.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The feature; <see cref="SdfSeamFeature.None"/> for a blend that draws none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfSeamFeature SeamFeatureOf(SdfBlendOp value) => CellOf(value: value).Profile.Feature;
+    /// <summary>Returns the operand a blend reads that only a scope's pop carries.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The operand; <see cref="SdfBlendOperand.None"/> for a blend that composes at a shape or a pop alike.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendOperand OperandOf(SdfBlendOp value) => CellOf(value: value).Profile.Operand;
+    /// <summary>Returns the blend that reads <paramref name="value"/>'s seam profile in <paramref name="role"/>.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <param name="role">The role to read the profile in.</param>
+    /// <returns>The profile's blend in that role.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend, or its profile has no
+    /// blend in <paramref name="role"/> (a guide has no intersection, and xor, the tube and the morph have one role).</exception>
+    public static SdfBlendOp WithRole(SdfBlendOp value, SdfBlendRole role) {
+        var profile = CellOf(value: value).Profile;
 
+        foreach (var (cellRole, id) in profile.Cells) {
+            if (cellRole == role) {
+                return (SdfBlendOp)id;
+            }
+        }
+
+        throw new ArgumentOutOfRangeException(paramName: nameof(role), actualValue: role, message: $"Blend '{value}' has no form in this role.");
+    }
     /// <summary>Returns the smooth minimum a blend rounds its seam with.</summary>
     /// <param name="value">The blend.</param>
-    /// <returns>The blend's kind, or <see cref="SdfSmoothKind.None"/> for a blend that is not a polynomial smooth union,
-    /// intersection or subtraction, or that names no blend.</returns>
-    public static SdfSmoothKind SmoothKindOf(SdfBlendOp value) => (Contains(value: value) ? SmoothingOf(value: value) : SdfSmoothKind.None);
-
-    /// <summary>Returns the blend of <paramref name="value"/>'s soft family (a smooth union, intersection or subtraction)
-    /// that rounds its seam with <paramref name="kind"/>.</summary>
+    /// <returns>The blend's kind, or <see cref="SdfSmoothKind.None"/> for a blend that is no smooth join or that names no
+    /// blend.</returns>
+    public static SdfSmoothKind SmoothKindOf(SdfBlendOp value) => (Contains(value: value) ? CellOf(value: value).Profile.Kernel : SdfSmoothKind.None);
+    /// <summary>Returns the blend of <paramref name="value"/>'s role that rounds its seam with <paramref name="kind"/>,
+    /// when <paramref name="value"/> is a smooth join.</summary>
     /// <param name="value">The blend.</param>
     /// <param name="kind">The smooth minimum to round with; <see cref="SdfSmoothKind.None"/> changes nothing.</param>
-    /// <returns>The family's blend of that kind, or <paramref name="value"/> unchanged when it is no polynomial smooth
-    /// blend.</returns>
-    public static SdfBlendOp WithSmoothKind(SdfBlendOp value, SdfSmoothKind kind) => (value, kind) switch {
-        (SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion, SdfSmoothKind.Quadratic) => SdfBlendOp.SmoothUnion,
-        (SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion, SdfSmoothKind.Cubic) => SdfBlendOp.CubicSmoothUnion,
-        (SdfBlendOp.SmoothIntersection or SdfBlendOp.CubicSmoothIntersection, SdfSmoothKind.Quadratic) => SdfBlendOp.SmoothIntersection,
-        (SdfBlendOp.SmoothIntersection or SdfBlendOp.CubicSmoothIntersection, SdfSmoothKind.Cubic) => SdfBlendOp.CubicSmoothIntersection,
-        (SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction, SdfSmoothKind.Quadratic) => SdfBlendOp.SmoothSubtraction,
-        (SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction, SdfSmoothKind.Cubic) => SdfBlendOp.CubicSmoothSubtraction,
-        _ => value,
-    };
+    /// <returns>The role's smooth join of that kind, or <paramref name="value"/> unchanged when it is no smooth join.</returns>
+    public static SdfBlendOp WithSmoothKind(SdfBlendOp value, SdfSmoothKind kind) {
+        if ((kind == SdfSmoothKind.None) || (SmoothKindOf(value: value) == SdfSmoothKind.None)) {
+            return value;
+        }
 
-    /// <summary>Returns the operator a blend is at a zero radius: the hard union, intersection or subtraction whose seam a
-    /// smooth, cubic or chamfer blend rounds or bevels. The field graph admits a zero radius as that operator
-    /// (<see cref="SdfFieldGraph"/>), and every emitter's decision about a shape's blend reads the same answer, with its
-    /// material and distance rules: the smooth families floor their radius above zero and so still round the seam, and a
-    /// chamfer's zero bevel keeps the hard seam's surface but deepens its field where both operands lie on one side of it.
-    /// A groove or pipe blend keeps its own operator: at a zero radius its seam's certificate still combines its operands'
-    /// slopes as a round seam does, which a scope's pop scales its whole field by, so the hard operator would move the
-    /// scope's field at ordinary distances.</summary>
+        var role = RoleOf(value: value);
+
+        return (SdfBlendOp)Cells.Single(cell => (cell.Profile.Kernel == kind) && (cell.Role == role)).Id;
+    }
+    /// <summary>Returns the operator a blend is at a zero radius: the hard role a smooth, chamfer or round join rounds or
+    /// bevels. The field graph admits a zero radius as that operator (<see cref="SdfFieldGraph"/>), and every emitter's
+    /// decision about a shape's blend reads the same answer, with its material and distance rules. A seam feature or a
+    /// guide keeps its own operator, since at a zero radius it still reads both operands' magnitudes; a hard blend and a
+    /// blend that composes only at a scope's pop with parameters of its own are themselves.</summary>
     /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
-    /// <returns>The hard operator, or <paramref name="value"/> for a blend that is hard already, keeps its seam at a zero
-    /// radius, or composes only at a scope's pop with parameters of its own.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is a blend no arm classifies.</exception>
-    public static SdfBlendOp ZeroRadiusFormOf(SdfBlendOp value) => value switch {
-        SdfBlendOp.SmoothUnion or SdfBlendOp.CubicSmoothUnion or SdfBlendOp.ChamferUnion => SdfBlendOp.Union,
-        SdfBlendOp.SmoothIntersection or SdfBlendOp.CubicSmoothIntersection or SdfBlendOp.ChamferIntersection => SdfBlendOp.Intersection,
-        SdfBlendOp.SmoothSubtraction or SdfBlendOp.CubicSmoothSubtraction or SdfBlendOp.ChamferSubtraction => SdfBlendOp.Subtraction,
-        SdfBlendOp.GrooveUnion or SdfBlendOp.PipeUnion or SdfBlendOp.GrooveSubtraction or SdfBlendOp.PipeSubtraction => value,
-        _ when (Contains(value: value) && (HardOf(value: value) || ScopeOnlyOf(value: value))) => value,
-        _ => throw new ArgumentOutOfRangeException(paramName: nameof(value), message: $"Blend '{value}' has no zero-radius form; classify it in ZeroRadiusFormOf."),
-    };
+    /// <returns>The hard operator, or <paramref name="value"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendOp ZeroRadiusFormOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
+        var profile = cell.Profile;
 
-    /// <summary>Returns the quadratic blend of <paramref name="value"/>'s soft family, the one every rule about a smooth
-    /// union, intersection or subtraction's band reads, since every kind blends over that band.</summary>
+        return (((profile.Kind == SdfSeamKind.Join) && (profile.Radius != SdfSeamRadius.None) && (profile.Operand == SdfBlendOperand.None))
+            ? ValueOf(profile: Hard, role: cell.Role)
+            : value);
+    }
+    /// <summary>Returns the quadratic smooth join of <paramref name="value"/>'s role, the one every rule about a smooth
+    /// join's band reads, since every kind blends over that band.</summary>
     /// <param name="value">The blend.</param>
-    /// <returns>The family's quadratic blend, or <paramref name="value"/> unchanged when it is no polynomial smooth blend.</returns>
+    /// <returns>The role's quadratic smooth join, or <paramref name="value"/> unchanged when it is no smooth join.</returns>
     public static SdfBlendOp SmoothFamilyOf(SdfBlendOp value) => WithSmoothKind(value: value, kind: SdfSmoothKind.Quadratic);
 
-    [SdfFieldEntry(0)]
-    private sealed class Union : Entry {
-        public override bool Hard => true;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.Union;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Union;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Union;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Union;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Union;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+    /// <summary>Enumerates the map reader's arm for each blend in value order: the call to its cell's formula.</summary>
+    /// <returns>Each blend and its arm.</returns>
+    public static IEnumerable<(SdfBlendOp Value, SdfShaderAction Action)> ShaderActions() =>
+        Cells.OrderBy(static cell => cell.Id).Select(static cell => ((SdfBlendOp)cell.Id, SdfShaderAction.Of(formula: cell.Formula)));
+    /// <summary>Enumerates the material arm for each blend in value order: whether the candidate's material wins, and
+    /// whether the winner hands its frame slot on. A cut or an intersection shapes a surface that still belongs to the shape
+    /// it shapes, so only a union winner does.</summary>
+    /// <returns>Each blend and its arm.</returns>
+    public static IEnumerable<(SdfBlendOp Value, SdfShaderAction Action)> MaterialShaderActions() =>
+        Cells.OrderBy(static cell => cell.Id).Select(static cell => ((SdfBlendOp)cell.Id, new SdfShaderAction(
+            Code: $"candidateWins = {cell.Winner.Dispatch(shader: true, ("current", "result.distance"), ("smoothRadius", "smooth"))};{(cell.HandsSlot ? "" : " handsSlot = false;")} break;",
+            Operands: SdfShaderOperands.None
+        )));
+    // Each blend's shared formulas with the facet that names each, in value order: the readable lowering
+    // (SdfFormulaTypesetting) reads the catalogue through it.
+    internal static IEnumerable<(SdfBlendOp Value, string Facet, SdfFormula Formula)> FormulaUses() {
+        foreach (var cell in Cells.OrderBy(static cell => cell.Id)) {
+            yield return ((SdfBlendOp)cell.Id, "Formula", cell.Formula);
+            yield return ((SdfBlendOp)cell.Id, "Winner", cell.Winner);
+            if (cell.Operand is { } operand) {
+                yield return ((SdfBlendOp)cell.Id, "Operand", operand);
+            }
+        }
     }
+    /// <summary>Lowers the blends' shared formulas to shader functions.</summary>
+    /// <returns>The HLSL text.</returns>
+    public static string GenerateFormulasHlsl() => SdfFormula.EmitAll(true, [.. FormulaUses().Select(static use => use.Formula).Distinct()]);
+    /// <summary>Lowers the blends' shared formulas to the gradient walk's dual overloads.</summary>
+    /// <returns>The HLSL text.</returns>
+    public static string GenerateDualFormulasHlsl() => SdfFormula.EmitAllDual([.. FormulaUses().Select(static use => use.Formula).Distinct()]);
 
-    // blend radius = instruction Data1.x
-    [SdfFieldEntry(1)]
-    private sealed class SmoothUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Quadratic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.SmoothUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.SmoothUnion;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.SmoothUnion;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.SmoothUnion;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothUnion;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.QuarterRadiusFloor;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+    // === Derived facets ===============================================================================================
+    // Each is read from the cell's profile and role alone (docs/plans/field-programs.md, step 1's design). A profile
+    // declares its form's reach, envelopes, depth, halo, slope class and allowance in its polarity frame; the role maps
+    // them to the composed field, x = σa·current, y = σb·candidate.
+
+    /// <summary>Returns the class of a blend's partials, which bounds its slope from its operands' (the program's step
+    /// scale composes by it): its seam profile's, since a role flips signs only.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The class.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendLipschitzAction LipschitzOf(SdfBlendOp value) => CellOf(value: value).Profile.Lipschitz;
+    // Whether the blend reads no radius and no operand: a hard role or xor.
+    internal static bool HardOf(SdfBlendOp value) => CellOf(value: value).Profile is { Radius: SdfSeamRadius.None, Operand: SdfBlendOperand.None };
+    // Whether the blend is a role's hard seam: min(a, b), max(a, b) or max(a, −b).
+    internal static bool IsHardSeamOf(SdfBlendOp value) => (CellOf(value: value).Profile == Hard);
+    // What a scope's pop of the blend must carry in its lanes (SdfProgram.RequirePopLanes).
+    internal static SdfPopAdmissionAction PopAdmissionOf(SdfBlendOp value) => CellOf(value: value).Profile.Operand switch {
+        SdfBlendOperand.Steps => SdfPopAdmissionAction.Stairs,
+        SdfBlendOperand.Weight => SdfPopAdmissionAction.Morph,
+        _ => SdfPopAdmissionAction.Radius,
+    };
+    // How far past the candidate's surface, in radii, the composed solid can differ from the hard role's: the coupling halo
+    // an instance's bound is inflated by (SdfProgram.MaxSmoothBlendRadius). An intersection is unmaskable instead.
+    internal static float HaloScaleOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
+
+        return ((cell.Role == SdfBlendRole.Intersection) ? 0f : ((float)cell.Profile.Halo));
     }
+    // Whether the blend reads the accumulator away from its candidate's influence: an intersection, which a far candidate
+    // answers, or a composition that keeps no subject (the tube). Such a blend at an instance's top level leaves it
+    // unmaskable (SdfProgram.HasUnmaskableInfluence).
+    internal static bool ReadsAccumulatorOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
 
-    /// <summary>Carves the shape out of everything accumulated so far: <c>max(a, −b)</c>.
-    /// <para>The result is an exact distance only where the subject is the nearest surface. Inside the carved void
-    /// <c>max(a, −b)</c> returns the subject's carved-away face or the carve's own boundary rather than the true clearance,
-    /// so contact queries see phantom surfaces there: <c>world.collision.probe</c> reads a positive distance with an upward
-    /// gradient in open air. Extend a carve past every point a body can reach, or build the void from union geometry.</para></summary>
-    [SdfFieldEntry(2)]
-    private sealed class Subtraction : Entry {
-        public override bool Hard => true;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.Subtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Local;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Subtraction;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Subject;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Subtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return ((cell.Role == SdfBlendRole.Intersection) || !cell.Profile.KeepsSubject);
     }
+    // Whether the result is at least its subject (an intersection's and subtraction's form never reads above x in its
+    // complement frame), so its solid lies in its subject's and, for an intersection, its candidate's (SdfBoundAlgebra).
+    internal static bool IsIntersectionOf(SdfBlendOp value) => IsLocal(value: value, role: SdfBlendRole.Intersection);
+    internal static bool IsSubtractionOf(SdfBlendOp value) => IsLocal(value: value, role: SdfBlendRole.Subtraction);
+    private static bool IsLocal(SdfBlendOp value, SdfBlendRole role) {
+        var cell = CellOf(value: value);
 
-    /// <summary>Intersection with everything accumulated so far — not with the preceding shape alone. See the accumulator
-    /// rule on <see cref="SdfBlendOp"/>.</summary>
-    [SdfFieldEntry(3)]
-    private sealed class Intersection : Entry {
-        public override bool Hard => true;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.Intersection;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Local;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Smaller;
-        public override SdfFormula Winner => SdfFieldFormulas.FartherWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Intersection;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => true;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return ((cell.Role == role) && (cell.Profile.Upper is { Rise: null }));
     }
+    /// <summary>Returns how far a blend's solid grows past its operands', in radii: a union's solid lies where the lesser
+    /// operand reads at most this many radii, and another role's where its subject does. The instance bounds grow by it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The growth, in multiples of the radius the blend's form reads: a union's profile depth, a role's rise
+    /// for one that adds solid within its rise of the candidate, and zero for every other blend.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static double GrowthScaleOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
 
-    /// <summary>Symmetric difference: solid where exactly one of the fields is solid (hollow where they overlap).</summary>
-    [SdfFieldEntry(4)]
-    private sealed class Xor : Entry {
-        public override bool Hard => true;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.Xor;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Xor;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return cell.Role switch {
+            SdfBlendRole.Union => cell.Profile.Depth,
+            _ => (cell.Profile.Upper is { Rise: { } rise } ? rise : 0.0),
+        };
     }
+    // Whether the blend floors its radius at SdfProgram.SmoothRadiusMin, as the smooth joins do.
+    internal static bool FloorsRadiusOf(SdfBlendOp value) => (CellOf(value: value).Profile.Radius == SdfSeamRadius.Smooth);
+    /// <summary>Returns the radius a blend's form reads from an authored one, floored as its radius reader floors it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <param name="radius">The authored radius, in field units.</param>
+    /// <returns>The radius the form reads: at least <see cref="SdfProgram.SmoothRadiusMin"/> for a smooth join, at least
+    /// zero otherwise.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static FixedQ4816 ReadRadius(SdfBlendOp value, FixedQ4816 radius) =>
+        FixedQ4816.Max(x: radius, y: (FloorsRadiusOf(value: value) ? SmoothRadiusFloor : FixedQ4816.Zero));
+    // SdfProgram.SmoothRadiusMin on the carrier's grid, the floor the smooth joins' formulas read as SmoothRadiusMin.
+    internal static readonly FixedQ4816 SmoothRadiusFloor = FixedQ4816.FromDouble(value: SdfProgram.SmoothRadiusMin);
+    /// <summary>Returns how a blend bounds its result below, as its seam profile declares and its role maps: a union with
+    /// a lower envelope is at least the least of its operands less its depth, and less its run's bound; a role whose form
+    /// never reads above its subject in its complement frame is at least its subject to the raw; and a role whose form
+    /// reads above it only within its rise of the candidate is at least the greater of its operands less that rise.
+    /// The instance certificates, the distance gain and the box certificate read it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The bound; <see cref="SdfBlendLoweringKind.None"/> for a blend that can read without bound below both
+    /// operands (a chamfered, round or V union, the guides' raised sections, and every blend of a profile that declares
+    /// no envelope).</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendLowering LoweringOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
+        var profile = cell.Profile;
 
-    /// <summary>Intersection with a smooth seam (blend radius = instruction Data1.x). Subject to the accumulator rule on
-    /// <see cref="SdfBlendOp"/>.</summary>
-    [SdfFieldEntry(5)]
-    private sealed class SmoothIntersection : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Quadratic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.SmoothIntersection;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.LocalWithRadius;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Smaller;
-        public override SdfFormula Winner => SdfFieldFormulas.FartherWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothIntersection;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => true;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        if (cell.Role == SdfBlendRole.Union) {
+            return ((profile.Lower is { } lower) ? new(Kind: SdfBlendLoweringKind.Operands, Depth: lower.Depth, Run: lower.Run) : default);
+        }
+
+        return profile.Upper switch {
+            { Rise: null } => new(Kind: SdfBlendLoweringKind.Subject, Depth: 0.0, Run: null),
+            { Rise: { } rise } => new(Kind: SdfBlendLoweringKind.Operands, Depth: rise, Run: rise),
+            _ => default,
+        };
     }
+    /// <summary>Returns where a blend returns its subject, the running field, to the raw, with the subject's derivatives
+    /// and material: its seam profile's reach in the role's frame. A chain of shapes is skipped by it, and a box walk
+    /// leaves an inert join out by it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The guard; <see langword="null"/> for an intersection, whose far candidate is its answer, and for a blend
+    /// that is never its subject (the tube, the morph).</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfBlendGuard? GuardOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
+        var profile = cell.Profile;
 
-    /// <summary>Subtraction with a smooth (filleted) carve seam (blend radius = instruction Data1.x).</summary>
-    [SdfFieldEntry(6)]
-    private sealed class SmoothSubtraction : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Quadratic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.SmoothSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.LocalWithRadius;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Subject;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothSubtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return cell.Role switch {
+            SdfBlendRole.Union when (profile.Reach is { } reach) => new SdfBlendGuard(Join: reach.Above, Carve: reach.Mirror, Floor: reach.Floor),
+            // x = −current: the reach's margin past x is a carve's, and its mirror a join's.
+            SdfBlendRole.Subtraction when ((profile.FlippedReach ?? profile.Reach) is { } reach) => new SdfBlendGuard(Join: reach.Mirror, Carve: reach.Above, Floor: reach.Floor),
+            _ => null,
+        };
     }
+    /// <summary>Returns where a union join returns its nearer operand to the raw from either side, with that operand's
+    /// derivatives and material: the operands at least <see cref="SdfSeamReach.Above"/> radii apart and the farther at
+    /// least <see cref="SdfSeamReach.Floor"/> radii. A box walk hands a chain over to its candidate by it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns>The reach; <see langword="null"/> for a blend that is no union join.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static SdfSeamReach? SymmetricReachOf(SdfBlendOp value) {
+        var cell = CellOf(value: value);
 
-    /// <summary>Union with a chamfered (45° beveled) seam instead of a round fillet (bevel size = instruction Data1.x)
-    /// — the mechanical/CAD look, distinct from <see cref="SmoothUnion"/>'s organic blob.
-    /// <para>The chamfer family's Lipschitz bound can
-    /// exceed BOTH of its operands: the bevel plane's gradient is <c>(∇a ± ∇b)/√2</c>, so composing fields bounded by
-    /// <c>La</c> and <c>Lb</c> yields <c>max(La, Lb, (La + Lb)/√2)</c>. <c>AnalyzeLipschitz</c> therefore folds it once
-    /// per COMPOSITION, not once per program: the first chamfer against an empty accumulator is the identity, two reach
-    /// √2, and a longer chain approaches the recurrence's fixed point <c>1 + √2</c>. Other composition families
-    /// retain their own bounds.</para></summary>
-    [SdfFieldEntry(7)]
-    private sealed class ChamferUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.ChamferUnion;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Chamfer;
-        public override SdfFormula Formula => SdfFieldFormulas.ChamferUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.ChamferUnion;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.HalfRadius;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return (((cell.Role == SdfBlendRole.Union) && (cell.Profile.Kind == SdfSeamKind.Join) && (cell.Profile.Reach is { Mirror: null } reach)) ? reach : null);
     }
+    /// <summary>Returns whether a blend's exact form rises with its seam profile's operands and falls with its radius, so
+    /// its value over a box lies between its values at two corners: the composed field rises with the running field,
+    /// rises or falls with the candidate as the role's two signs agree or differ, and falls or rises with the radius as
+    /// the role's outer sign is positive or negative.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns><see langword="true"/> for the hard, smooth, chamfered and round joins.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static bool MonotoneOf(SdfBlendOp value) => CellOf(value: value).Profile.Monotone;
+    /// <summary>Returns the rounding allowance of a blend's point reader against its exact form (its literals as
+    /// rounded): every bound the blend declares of its exact form holds of the point reader within it.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <param name="radius">The authored radius, in field units.</param>
+    /// <returns>The allowance, in raws of the Q48.16 carrier.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static long AllowanceRaws(SdfBlendOp value, FixedQ4816 radius) {
+        var (raws, shift) = CellOf(value: value).Profile.Allowance;
 
-    /// <summary>Intersection with a chamfered (45° beveled) seam (bevel size = instruction Data1.x). Composes through
-    /// the same Lipschitz recurrence as <see cref="ChamferUnion"/>.</summary>
-    [SdfFieldEntry(8)]
-    private sealed class ChamferIntersection : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Chamfer;
-        public override SdfFormula Formula => SdfFieldFormulas.ChamferIntersection;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.FartherWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.ChamferIntersection;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => true;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return ((shift > 0) ? (raws + (ReadRadius(value: value, radius: radius).Value >> shift)) : raws);
     }
+    // A multiple of a radius in raws, rounded up: the profile's declared multiple (a reach, depth, run or halo) taken at its
+    // next 2⁻³² above, so the product bounds the exact one, and no product of a carrier radius leaves Int128.
+    internal static Int128 RadiiRaws(double radii, FixedQ4816 radius) {
+        var numerator = (Int128)Math.Ceiling(a: (radii * 4294967296.0));
 
-    /// <summary>Subtraction with a chamfered (45° beveled) carve seam (bevel size = instruction Data1.x). Composes
-    /// through the same Lipschitz recurrence as <see cref="ChamferUnion"/>.</summary>
-    [SdfFieldEntry(9)]
-    private sealed class ChamferSubtraction : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Chamfer;
-        public override SdfFormula Formula => SdfFieldFormulas.ChamferSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.ChamferSubtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Carves a round seam from the union: max(min(a,b), r - sqrt(a²+b²)). Radius is Data1.x.
-    /// The tube is measured in field coordinates; its spatial width depends on the surfaces' angle.</summary>
-    [SdfFieldEntry(10)]
-    private sealed class GrooveUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.RoundSeam;
-        public override SdfFormula Formula => SdfFieldFormulas.GrooveUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.GrooveUnion;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Adds a round seam to the union: min(a,b,sqrt(a²+b²)-r). Radius is Data1.x.
-    /// Both round seam blends compose derivative bounds as sqrt(La²+Lb²).</summary>
-    [SdfFieldEntry(11)]
-    private sealed class PipeUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Pipe;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.RoundSeam;
-        public override SdfFormula Formula => SdfFieldFormulas.PipeUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.PipeUnion;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.Radius;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Continuous linear field interpolation between parent accumulator and field scope: (1 - t)·a + t·b.
-    /// t is derived from an instance render lane: t = saturate((lane[Data0.x] - Data0.y) / (Data0.z - Data0.y)).
-    /// Strictly 1-Lipschitz. PopField compose only.</summary>
-    [SdfFieldEntry(12)]
-    private sealed class Morph : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.Morph;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Morph;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.WeightWins;
-        public override SdfFormula? Operand => SdfFieldFormulas.MorphWeight;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Union;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.SlotLanes;
-        public override bool ScopeOnly => true;
-    }
-
-    /// <summary>Carves a round seam while subtracting: max(a, -b, r - sqrt(a²+b²)). Radius is Data1.x.
-    /// Composes derivative bounds as sqrt(La²+Lb²).</summary>
-    [SdfFieldEntry(13)]
-    private sealed class GrooveSubtraction : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.RoundSeam;
-        public override SdfFormula Formula => SdfFieldFormulas.GrooveSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.GrooveSubtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Leaves a round bead while subtracting: min(max(a, -b), sqrt(a²+b²) - r). Radius is Data1.x.
-    /// Composes derivative bounds as sqrt(La²+Lb²).</summary>
-    [SdfFieldEntry(14)]
-    private sealed class PipeSubtraction : Entry {
-        // IsSubtraction is the bound algebra's carving test (SdfBoundAlgebra.IsSubtraction), which the bead fails: it lays
-        // solid outside its subject by BlendGrowth, so this blend has a surface of its own. Winner is the material rule alone:
-        // the cutter paints the surface where it cuts, as in every subtraction. The two answer different questions.
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Pipe;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.RoundSeam;
-        public override SdfFormula Formula => SdfFieldFormulas.PipeSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.PipeSubtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.Radius;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Adds continuous steps of radius r (Data1.x) and step count n (Data1.z) to the union.
-    /// Strictly 1-Lipschitz. PopField compose only.</summary>
-    [SdfFieldEntry(15)]
-    private sealed class StairsUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.StairsUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Stairs;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Union;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.Radius;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => true;
-    }
-
-    /// <summary>Carves continuous steps of radius r (Data1.x) and step count n (Data1.z) from the subtraction.
-    /// Strictly 1-Lipschitz. PopField compose only.</summary>
-    [SdfFieldEntry(16)]
-    private sealed class StairsSubtraction : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.None;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.StairsSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.Disable;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Stairs;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Subtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => true;
-    }
-
-    // The cubic kinds blend over the quadratic's band and sag less within it (SdfFieldFormulas.CubicSmoothMinimum), so
-    // each takes its quadratic sibling's facets but for its formula; its interval rule reads its kind (Smoothing).
-
-    /// <summary>Union with a smooth seam whose curvature stays continuous (blend radius = instruction Data1.x): the
-    /// cubic smooth minimum, over the same band as <see cref="SmoothUnion"/>.</summary>
-    [SdfFieldEntry(17)]
-    private sealed class CubicSmoothUnion : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Cubic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.CubicSmoothUnion;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: true);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.SmoothUnion;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.SmoothUnion;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.SmoothUnion;
-        public override SdfFormula Winner => SdfFieldFormulas.NearerWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothUnion;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.QuarterRadiusFloor;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Intersection with a smooth seam whose curvature stays continuous (blend radius = instruction Data1.x).
-    /// Subject to the accumulator rule on <see cref="SdfBlendOp"/>.</summary>
-    [SdfFieldEntry(18)]
-    private sealed class CubicSmoothIntersection : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Cubic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.None;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.CubicSmoothIntersection;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.LocalWithRadius;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Smaller;
-        public override SdfFormula Winner => SdfFieldFormulas.FartherWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothIntersection;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => true;
-        public override bool IsSubtraction => false;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
-    }
-
-    /// <summary>Subtraction with a smooth carve seam whose curvature stays continuous (blend radius = instruction
-    /// Data1.x).</summary>
-    [SdfFieldEntry(19)]
-    private sealed class CubicSmoothSubtraction : Entry {
-        public override bool Hard => false;
-        public override SdfSmoothKind Smoothing => SdfSmoothKind.Cubic;
-        public override SdfBlendHaloAction Halo => SdfBlendHaloAction.Radius;
-        public override SdfBlendLipschitzAction Lipschitz => SdfBlendLipschitzAction.Maximum;
-        public override SdfFormula Formula => SdfFieldFormulas.CubicSmoothSubtraction;
-        public override SdfShaderAction Shader => SdfShaderAction.Of(Formula);
-        public override SdfShaderAction MaterialShader => Material(Winner, handsSlot: false);
-        public override SdfCullBoundAction CullBound => SdfCullBoundAction.LocalWithRadius;
-        public override SdfCullGuardAction CullGuard => SdfCullGuardAction.Disable;
-        public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Radius;
-        public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Subject;
-        public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.SmoothSubtraction;
-        public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
-        public override bool IsIntersection => false;
-        public override bool IsSubtraction => true;
-        public override SdfFieldResource Resources => SdfFieldResource.None;
-        public override bool ScopeOnly => false;
+        return (((numerator * Math.Max(val1: radius.Value, val2: 0L)) + uint.MaxValue) >> 32);
     }
 }
+
+/// <summary>How a blend bounds its result below (<see cref="SdfFieldBlends.LoweringOf"/>).</summary>
+public enum SdfBlendLoweringKind {
+    /// <summary>The blend has no lower bound in its operands: it can read without bound below both.</summary>
+    None,
+    /// <summary>The blend reads at least its subject, the running field, to the raw.</summary>
+    Subject,
+    /// <summary>The blend reads at least the lesser of its operands less a depth.</summary>
+    Operands,
+}
+
+/// <summary>A blend's lower bound on its result, in multiples of the radius its form reads
+/// (<see cref="SdfFieldBlends.LoweringOf"/>). As an operands bound the result is at least <c>min(a, b) − Depth·r</c>
+/// and, with a run, at least <c>min(a, b − Run·r)</c>, so a run of such blends never reads below its least operand by
+/// more than its widest run. Each holds of the exact form; the point reader is within
+/// <see cref="SdfFieldBlends.AllowanceRaws"/> of it.</summary>
+/// <param name="Kind">The kind of bound.</param>
+/// <param name="Depth">The depth below the lesser operand, in radii; zero for a subject bound.</param>
+/// <param name="Run">The run, in radii, or <see langword="null"/> for a blend without one.</param>
+public readonly record struct SdfBlendLowering(SdfBlendLoweringKind Kind, double Depth, double? Run);
+
+/// <summary>Where a blend returns its subject to the raw, with the subject's derivatives and material
+/// (<see cref="SdfFieldBlends.GuardOf"/>): wherever its candidate stands at least <c>a + Join·r</c>, at least
+/// <c>Carve·r − a</c> and at least <c>Floor·r</c>, for the running field <c>a</c> and the radius <c>r</c> its form reads;
+/// an absent term imposes nothing.</summary>
+/// <param name="Join">The margin past the running field, in radii, or <see langword="null"/>.</param>
+/// <param name="Carve">The margin past the running field's negation, in radii, or <see langword="null"/>.</param>
+/// <param name="Floor">The floor, in radii, or <see langword="null"/>.</param>
+public readonly record struct SdfBlendGuard(double? Join, double? Carve, double? Floor);

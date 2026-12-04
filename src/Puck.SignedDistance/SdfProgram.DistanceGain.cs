@@ -142,40 +142,40 @@ public sealed partial class SdfProgram {
             : default);
     }
     private static bool TryCompose(ref DistanceBound accumulator, SdfBlendOp blend, DistanceBound candidate, bool optional, float smoothRadius) {
-        switch (SdfFieldBlends.BlendDistanceGainOf(value: blend)) {
-            case SdfBlendDistanceGainAction.Union:
-                accumulator = new DistanceBound(
-                    Gain: MathF.Min(x: accumulator.Gain, y: candidate.Gain),
-                    Sag: MathF.Max(x: accumulator.Sag, y: candidate.Sag)
-                );
-                return true;
-            case SdfBlendDistanceGainAction.SmoothUnion:
-                // sdfBlendSmoothMinimum is nondecreasing in both operands and at least min(a, b) - k/4. With one operand at
-                // least M and the other at least M - S, it is at least M - max(S, k); with both sagging, at least
-                // M - max(S) - k/4. The kernel floors the radius at SDF_SMOOTH_RADIUS_MIN.
-                var radius = MathF.Max(x: MathF.Abs(x: smoothRadius), y: SmoothRadiusMin);
-                var sag = (((accumulator.Sag == 0f) || (candidate.Sag == 0f))
-                    ? MathF.Max(x: MathF.Max(x: accumulator.Sag, y: candidate.Sag), y: radius)
-                    : (MathF.Max(x: accumulator.Sag, y: candidate.Sag) + (0.25f * radius)));
+        var lowering = SdfFieldBlends.LoweringOf(value: blend);
 
-                accumulator = new DistanceBound(Gain: MathF.Min(x: accumulator.Gain, y: candidate.Gain), Sag: sag);
+        switch (lowering.Kind) {
+            case SdfBlendLoweringKind.Operands: {
+                    // The blend is at least min(a, b) less its depth D, and, with a run R, at least the lesser of
+                    // min(a, b) and max(a, b) − R. With the operands at least M − Sa and M − Sb, it is at least
+                    // M − max(S) − D, and with a run at least M − max(max(S), min(S) + R): one unsagged operand sags it
+                    // by at most max(S, R). A smooth join floors its radius as its kernel does.
+                    var magnitude = MathF.Abs(x: smoothRadius);
+                    var radius = (SdfFieldBlends.FloorsRadiusOf(value: blend) ? MathF.Max(x: magnitude, y: SmoothRadiusMin) : magnitude);
+                    var most = MathF.Max(x: accumulator.Sag, y: candidate.Sag);
+                    var sag = (most + ((float)lowering.Depth * radius));
+
+                    if (lowering.Run is { } run) {
+                        sag = MathF.Min(x: sag, y: MathF.Max(x: most, y: (MathF.Min(x: accumulator.Sag, y: candidate.Sag) + ((float)run * radius))));
+                    }
+
+                    accumulator = new DistanceBound(Gain: MathF.Min(x: accumulator.Gain, y: candidate.Gain), Sag: sag);
+                    return true;
+                }
+            case SdfBlendLoweringKind.Subject when (SdfFieldBlends.RoleOf(value: blend) == SdfBlendRole.Subtraction):
+                // A subtraction never falls below its subject.
                 return true;
-            case SdfBlendDistanceGainAction.Subject:
-                // max(a, -b) and its smooth form never fall below the subject.
-                return true;
-            case SdfBlendDistanceGainAction.Smaller:
-                // The composed bound is the smaller operand's, so the gain must hold for either. A walk that drops an
-                // optional clipper leaves the subject, whose solid that bound need not contain.
+            case SdfBlendLoweringKind.Subject:
+                // An intersection's bound is the smaller operand's, so the gain must hold for either. A walk that drops
+                // an optional clipper leaves the subject, whose solid that bound need not contain.
                 if (optional) { return false; }
                 accumulator = new DistanceBound(
                     Gain: MathF.Min(x: accumulator.Gain, y: candidate.Gain),
                     Sag: MathF.Max(x: accumulator.Sag, y: candidate.Sag)
                 );
                 return true;
-            case SdfBlendDistanceGainAction.Uncertified:
-                return false;
             default:
-                throw new InvalidOperationException(message: "Invalid BlendDistanceGain action.");
+                return false;
         }
     }
     private float ShapeDistanceGain(SdfInstruction instruction, int instructionIndex) {

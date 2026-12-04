@@ -580,23 +580,20 @@ public sealed class SdfFieldBoundsLawTests {
         Shape(name: "chain CubicSmoothUnion carved", emit: (b, m) => SmoothChain(builder: b, carve: true, material: m, kind: SdfSmoothKind.Cubic));
         Shape(name: "chain CubicSmoothUnion scoped", emit: (b, m) => SmoothChain(builder: b.PushField(compose: SdfBlendOp.CubicSmoothUnion, smooth: 0.2f), carve: true, material: m, kind: SdfSmoothKind.Cubic).PopField());
 
-        foreach (var blend in ((SdfBlendOp[])[
-            SdfBlendOp.Union, SdfBlendOp.SmoothUnion, SdfBlendOp.Subtraction, SdfBlendOp.Intersection,
-            SdfBlendOp.Xor, SdfBlendOp.SmoothIntersection, SdfBlendOp.SmoothSubtraction,
-            SdfBlendOp.ChamferUnion, SdfBlendOp.ChamferIntersection, SdfBlendOp.ChamferSubtraction,
-            SdfBlendOp.GrooveUnion, SdfBlendOp.PipeUnion, SdfBlendOp.Morph,
-            SdfBlendOp.GrooveSubtraction, SdfBlendOp.PipeSubtraction, SdfBlendOp.StairsUnion, SdfBlendOp.StairsSubtraction,
-            SdfBlendOp.CubicSmoothUnion, SdfBlendOp.CubicSmoothIntersection, SdfBlendOp.CubicSmoothSubtraction,
-        ])) {
+        Shape(name: "chain CircularSmoothUnion carved", emit: (b, m) => SmoothChain(builder: b, carve: true, material: m, kind: SdfSmoothKind.Circular));
+
+        // Every blend, each joining a torus to a sphere it overlaps, at a shape or, for one that reads a pop's operand,
+        // at its scope's pop.
+        foreach (var blend in Enum.GetValues<SdfBlendOp>()) {
             Shape(name: $"blend {blend}", emit: (b, m) => {
                 _ = b.Sphere(material: m, radius: 0.9f);
 
-                switch (blend) {
-                    case SdfBlendOp.Morph:
+                switch (SdfFieldBlends.OperandOf(value: blend)) {
+                    case SdfBlendOperand.Weight:
                         _ = b.PushFieldMorph(from: -1f, laneIndex: 0, to: 1f).ResetPoint().Translate(offset: new Vector3(x: 0.7f, y: 0f, z: 0f)).Torus(majorRadius: 0.8f, material: m, minorRadius: 0.2f).PopField();
                         break;
-                    case SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction:
-                        _ = b.PushFieldStairs(radius: 0.4f, steps: 3, subtraction: (blend == SdfBlendOp.StairsSubtraction)).ResetPoint().Translate(offset: new Vector3(x: 0.7f, y: 0f, z: 0f)).Torus(majorRadius: 0.8f, material: m, minorRadius: 0.2f).PopField();
+                    case SdfBlendOperand.Steps:
+                        _ = b.PushFieldStairs(radius: 0.4f, steps: 3, role: SdfFieldBlends.RoleOf(value: blend)).ResetPoint().Translate(offset: new Vector3(x: 0.7f, y: 0f, z: 0f)).Torus(majorRadius: 0.8f, material: m, minorRadius: 0.2f).PopField();
                         break;
                     default:
                         _ = b.ResetPoint().Translate(offset: new Vector3(x: 0.7f, y: 0f, z: 0f)).Torus(blend: blend, majorRadius: 0.8f, material: m, minorRadius: 0.2f, smooth: 0.3f);

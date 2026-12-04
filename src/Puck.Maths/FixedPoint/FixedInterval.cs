@@ -93,6 +93,40 @@ public readonly record struct FixedInterval {
     public static FixedInterval Hull(FixedQ4816 first, FixedQ4816 second) => ((first <= second)
         ? new(lower: first, upper: second)
         : new(lower: second, upper: first));
+    /// <summary>Returns whether every value of <paramref name="left"/> is less than every value of
+    /// <paramref name="right"/>, none is, or some are.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns><see cref="FixedAffineTruth.True"/> when the comparison holds for every pair of values,
+    /// <see cref="FixedAffineTruth.False"/> when it holds for none, and <see cref="FixedAffineTruth.Unknown"/> otherwise
+    /// or when either interval is unbounded.</returns>
+    public static FixedAffineTruth Less(FixedInterval left, FixedInterval right) => Compare(left: left, right: right, strict: true);
+    /// <summary>Returns whether every value of <paramref name="left"/> is at most every value of
+    /// <paramref name="right"/>, none is, or some are.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns><see cref="FixedAffineTruth.True"/> when the comparison holds for every pair of values,
+    /// <see cref="FixedAffineTruth.False"/> when it holds for none, and <see cref="FixedAffineTruth.Unknown"/> otherwise
+    /// or when either interval is unbounded.</returns>
+    public static FixedAffineTruth LessEqual(FixedInterval left, FixedInterval right) => Compare(left: left, right: right, strict: false);
+    /// <summary>Returns whether every value of <paramref name="left"/> equals every value of <paramref name="right"/>
+    /// (both are one same point), none does (they are disjoint), or some do.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns>The comparison's truth over every pair of values; <see cref="FixedAffineTruth.Unknown"/> when either
+    /// interval is unbounded.</returns>
+    public static FixedAffineTruth Equal(FixedInterval left, FixedInterval right) {
+        if (left.IsUnbounded || right.IsUnbounded) { return FixedAffineTruth.Unknown; }
+        if ((left.Lower == left.Upper) && (right.Lower == right.Upper) && (left.Lower == right.Lower)) { return FixedAffineTruth.True; }
+
+        return (((left.Upper < right.Lower) || (right.Upper < left.Lower)) ? FixedAffineTruth.False : FixedAffineTruth.Unknown);
+    }
+    private static FixedAffineTruth Compare(FixedInterval left, FixedInterval right, bool strict) {
+        if (left.IsUnbounded || right.IsUnbounded) { return FixedAffineTruth.Unknown; }
+        if (strict ? (left.Upper < right.Lower) : (left.Upper <= right.Lower)) { return FixedAffineTruth.True; }
+
+        return ((strict ? (left.Lower >= right.Upper) : (left.Lower > right.Upper)) ? FixedAffineTruth.False : FixedAffineTruth.Unknown);
+    }
     /// <summary>Returns the smallest interval holding both intervals.</summary>
     /// <param name="first">One interval.</param>
     /// <param name="second">The other interval.</param>

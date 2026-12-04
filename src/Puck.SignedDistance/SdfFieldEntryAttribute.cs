@@ -5,6 +5,11 @@ internal sealed class SdfFieldEntryAttribute(int id) : Attribute {
     public int Id { get; } = id;
 }
 
+// Marks the blend catalogue, which the Roslyn generator completes from SdfFieldFormulas.BlendCells (SdfBlendOp and the
+// readers' dispatch) rather than from entries.
+[AttributeUsage(AttributeTargets.Class)]
+internal sealed class SdfBlendCatalogueAttribute : Attribute;
+
 [AttributeUsage(AttributeTargets.Class)]
 internal sealed class SdfFieldCatalogueAttribute(string name, bool unsigned) : Attribute {
     public string Name { get; } = name;

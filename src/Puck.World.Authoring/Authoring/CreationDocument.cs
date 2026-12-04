@@ -188,8 +188,9 @@ public sealed record PaletteEntryDocument(
 /// <see cref="SdfProgramBuilder.Elongate"/>, the capsule-from-sphere operator, applied last to the shape's own local
 /// point. Each component is clamped to [0, <see cref="MaxElongate"/>]. Render-only.</param>
 /// <param name="Steps">Only with a stairs <see cref="Blend"/> (<see cref="SdfBlendOp.StairsUnion"/>,
-/// <see cref="SdfBlendOp.StairsSubtraction"/>): the steps the seam takes over the blend radius
-/// <see cref="Smooth"/>, in [1, <see cref="ShapeScope.MaxSteps"/>] (null = <see cref="ShapeScope.DefaultSteps"/>).</param>
+/// <see cref="SdfBlendOp.StairsIntersection"/>, <see cref="SdfBlendOp.StairsSubtraction"/>): the steps the seam takes
+/// over the blend radius <see cref="Smooth"/>, in [1, <see cref="ShapeScope.MaxSteps"/>] (null =
+/// <see cref="ShapeScope.DefaultSteps"/>).</param>
 /// <param name="Morph">Only with a <see cref="SdfBlendOp.Morph"/> <see cref="Blend"/>, and required by it: the lane
 /// and range the morph runs over — see <see cref="ShapeMorphDocument"/>.</param>
 /// <param name="LightsAs">How the shape's surface lights its surroundings with what its material shows (null = it lights

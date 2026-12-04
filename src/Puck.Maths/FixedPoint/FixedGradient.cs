@@ -283,6 +283,16 @@ public static class FixedGradients {
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
     };
 
+    /// <summary>Returns the square root: the value <see cref="FixedQ4816.Sqrt"/> answers, and its gradient
+    /// <c>∇a / (2√a)</c>, divided once; zero at a zero root, as <see cref="Length(FixedGradient2)"/> is.</summary>
+    /// <param name="a">The radicand.</param>
+    /// <returns>The root.</returns>
+    public static FixedGradient Sqrt(FixedGradient a) {
+        var root = FixedQ4816.Sqrt(value: a.Value);
+
+        return ((root.Value == 0L) ? ((FixedGradient)root) : new(Value: root, Gradient: (a.Gradient / (root + root))));
+    }
+
     // round(ln 2 · 2¹⁶).
     private static readonly FixedQ4816 Ln2 = FixedQ4816.FromRawBits(value: 45426L);
 

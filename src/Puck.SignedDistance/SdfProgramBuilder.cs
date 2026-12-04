@@ -1087,7 +1087,7 @@ public sealed partial class SdfProgramBuilder {
             value: blend,
             paramName: nameof(blend)
         );
-        if (SdfFieldBlends.ScopeOnlyOf(value: blend)) {
+        if (SdfFieldBlends.OperandOf(value: blend) != SdfBlendOperand.None) {
             throw new ArgumentException(
                 message: $"Blend operation '{blend}' is supported only as a PopField composition.",
                 paramName: nameof(blend)

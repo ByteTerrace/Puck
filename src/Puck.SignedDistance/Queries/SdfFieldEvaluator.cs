@@ -55,7 +55,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     private static readonly FixedQ4816 FarDistance = FixedQ4816.FromInteger(value: 1_000_000_000L);
     // SdfProgram.SmoothRadiusMin and SqrtHalf, the kernels' generated SDF_SMOOTH_RADIUS_MIN and SDF_SQRT_HALF, converted
     // to fixed point once, so a zero or degenerate radius behaves as the shader's blend and shape math does.
-    private static readonly FixedQ4816 SmoothRadiusMin = FixedQ4816.FromDouble(value: SdfProgram.SmoothRadiusMin);
+    private static readonly FixedQ4816 SmoothRadiusMin = SdfFieldBlends.SmoothRadiusFloor;
     private static readonly FixedQ4816 SqrtHalf = FixedQ4816.FromDouble(value: SdfProgram.SqrtHalf);
     private static readonly FixedQ4816 Half = FixedQ4816.FromDouble(value: 0.5);
     private static readonly FixedQ4816 Two = FixedQ4816.FromInteger(value: 2L);
@@ -616,7 +616,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         return deferred;
 
-        static bool HardCompose(uint blend) => (blend != ((uint)SdfBlendOp.Xor)) && SdfFieldBlends.HardOf(value: (SdfBlendOp)blend);
+        static bool HardCompose(uint blend) => SdfFieldBlends.IsHardSeamOf(value: (SdfBlendOp)blend);
     }
     // The certified step scale: the program's, divided by how much steeper the compiled field is than the one its
     // analysis bounds, and floored onto the grid. A deferred scope's candidate is its scale's
@@ -712,6 +712,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             blend: blend,
             candidate: candidate,
             current: current,
+            smoothRadius: smooth,
             operand: operand
         );
         var winnerMaterial = (candidateWins
