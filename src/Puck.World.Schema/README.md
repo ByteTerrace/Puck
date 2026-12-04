@@ -677,7 +677,7 @@ creation stamp plus optional facets—`Solid`, `Emission`, `Inhabit`,
 `FaceSources`, `Region` (`WorldPlacementRegion`): a NAMED VOLUME, a
 sphere or an oriented box in the placement's resolved frame (`WorldPlacementRegion.ShapeAt`), addressed by the
 placement's own `Id`, that `Server/WorldEventFeed.cs` watches for body
-enter/exit edges (see the puck-world skill's `addons.md`, "World events"); and
+enter/exit edges (see `WorldEventFeed` for delivery to addons); and
 `Attach` (`WorldPlacementAttach`, new): binds the row's resolved world pose to
 a live population body's transform (0-based entity index, the SAME indexing
 `WorldAnchor.Entity`/`body:<n>` use) plus an authored local offset rotated
@@ -3534,7 +3534,7 @@ reserved-prefix key survives) is proven in-process by
 `tests/Puck.World.Schema.Tests/StrictParseLawTests.cs`. No committed battery covers
 the HUD document—validate HUD
 document changes by running the app; see
-[the puck-world skill's hud reference](../../.claude/skills/puck-world/references/hud.md)
+[HUD frame elements](../Puck.World/README.md#hud-frame-elements)
 for the recipes.
 
 ## Documentation
