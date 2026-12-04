@@ -105,44 +105,13 @@ public sealed class ExpressionCostLawTests {
     }
     [Fact]
     public void HeuristicWeightsCannotMasqueradeAsCalibratedCycles() {
-        // A coefficient is keyed by vocabulary and operation together: an operation name is unique only within the
-        // vocabulary that registers it.
-        var registered = ReferenceScheduleManifest.Coefficients.Where(predicate: coefficient => string.Equals(
-            a: coefficient.Vocabulary,
-            b: "expression",
-            comparisonType: StringComparison.Ordinal
-        )).ToDictionary(
-            comparer: StringComparer.Ordinal,
-            elementSelector: coefficient => coefficient,
-            keySelector: coefficient => coefficient.Operation
-        );
-
         foreach (var operation in Enum.GetValues<ExpressionOp>()) {
-            // A price is answerable only where the manifest records evidence for it; the heuristic weight beside it
-            // is never that answer.
-            if (!registered.TryGetValue(operation.ToString(), out var coefficient)) {
-                Assert.True(ReferenceSchedule.OperationCostBound(operation, CellKind.Int).IsUnmodeled);
-                Assert.True(ReferenceSchedule.OperationCostBound(operation, CellKind.Fixed).IsUnmodeled);
-                continue;
-            }
-
-            foreach (var kind in new[] { CellKind.Int, CellKind.Fixed }) {
-                var bound = ReferenceSchedule.OperationCostBound(kind: kind, operation: operation);
-                var admitted = coefficient.NumericKinds.Contains(kind.ToString(), StringComparer.Ordinal);
-
-                Assert.Equal(admitted, (bound == coefficient.Bound));
-                if (!admitted) { Assert.True(condition: bound.IsUnmodeled); }
-            }
             Assert.InRange(
                 Rules.RuleWorkBudget.OperationCost(operation).Units,
                 1L,
                 (long.MaxValue - 1L)
             );
         }
-        Assert.Equal(
-            ReferenceScheduleManifest.Digest,
-            CostModel.Default.EvidenceDigest
-        );
         Assert.True(condition: new Rules.RuleCost(
             Check: 1,
             Effects: 3,

@@ -20,13 +20,13 @@ public sealed class WorldOverlayGlyphs {
     public WorldOverlayGlyphs(WorldIconTable icons) {
         var fontsDirectory = PuckPaths.Shipped(relativePath: "Assets/Fonts");
 
-        // The prepacked-artifact path: a warm start against the same icon repertoire reads the finished pack beside the
-        // atlas; only a cold, rebaked or repertoire-changed start decodes the combined PNG (and persists the pack for the
-        // next boot) — see WorldIconTable's remarks.
+        // A warm start against the same icon repertoire reads the finished pack beside the font; only a cold,
+        // rebuilt-code or repertoire-changed start generates it (and persists the pack for the next boot) — see
+        // WorldIconTable's remarks.
         Pack = new OverlayGlyphAtlasSet(fontsDirectory: fontsDirectory).LoadOverlayPack(extraCodePoints: icons.ExtraCodePoints);
 
         if (Pack is null) {
-            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable glyph atlas under '{fontsDirectory}' (restore the committed fixed-UI assets).");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable overlay font under '{fontsDirectory}'.");
         }
     }
 

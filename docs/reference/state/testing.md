@@ -45,7 +45,7 @@ dotnet test tests/Puck.State.Search.Tests/Puck.State.Search.Tests.csproj -c Rele
 
 | Suite | Covers |
 |---|---|
-| [Puck.State.Tests](../../../tests/Puck.State.Tests/README.md) | The data model, the arena and its journal scopes, `CellValue` kind admission, records and pools, expressions and functions, reductions, topologies, live zones, scheduling, and the cost schedule's evidence manifest. |
+| [Puck.State.Tests](../../../tests/Puck.State.Tests/README.md) | The data model, the arena and its journal scopes, `CellValue` kind admission, records and pools, expressions and functions, reductions, topologies, live zones, scheduling, and cost bounds. |
 | [Puck.State.Rules.Tests](../../../tests/Puck.State.Rules.Tests/README.md) | The rule compiler, atomic firing and savepoints, deferred arms, Level and Edge modes, rule groups, every compile-time refusal, and every transform kernel. |
 | [Puck.State.Topology.Tests](../../../tests/Puck.State.Topology.Tests/README.md) | Board queries, rays, and pattern words over lattice arenas. |
 | [Puck.State.Generators.Tests](../../../tests/Puck.State.Generators.Tests/README.md) | Generator families, draw-site cursors and masks, and Penrose patches. |
@@ -176,9 +176,6 @@ automated check at all:
   the law suites provide for the cases they name.
 - **Heuristic work units** are exact and deterministic, but they aren't measured
   CPU time. No check establishes a wall-clock latency guarantee.
-- **The reference schedule's evidence** (`src/Puck.State/ReferenceSchedule.json`)
-  has no tool that replays or recaptures it, so its instruction prices are
-  whatever was last pinned.
 
 When your change touches one of these areas, say in your change description
 what you verified and what remains unverified.

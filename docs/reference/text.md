@@ -357,12 +357,14 @@ lookup, which keeps a world portable and replayable.
 }
 ```
 
-## The committed fixed-UI bake
+## The overlay's mono font
 
-The source TTFs behind the committed fixed-UI bake (Inter Regular/Medium/SemiBold,
-JetBrains Mono Regular) plus their OFL license texts are vendored at
-`Assets/Fonts/source/`, beside the bake they produced—OFL-1.1 requires the
-license notice to travel with the font data.
+The overlay's mono face (JetBrains Mono Regular) and its OFL license text are
+vendored at `Assets/Fonts/source/`—OFL-1.1 requires the license notice to
+travel with the font data. Nothing derived from it is committed:
+`Puck.Overlays`' `OverlayGlyphAtlasSet` generates the overlay glyph pack from the
+font with `ManagedFontAtlasGenerator` and caches it beside the font, keyed by
+the font's bytes, the generating code and the icon repertoire.
 
 ## Plugging in a generator
 
@@ -424,11 +426,9 @@ with fontTools and Shapely; its test fixtures and OFL license are checked in.
 `ByteTerrace.Puck.Text` depends on `Puck.Assets` and `Puck.Maths`.
 `FontAtlasImageDataLoader` reads an atlas's raster image through
 `Puck.Assets`'s PNG decoder (`PngDecoder`)—Puck.Text has no video or audio
-dependency. The committed
-pre-baked fixed-UI assets under `Assets/Fonts` are Puck's own oracle bake for
-its overlay HUD; they are not part of the package (runtime-authored fonts
-always go through the managed generator instead) and are consumed only by
-in-repo project references.
+dependency. The
+overlay font under `Assets/Fonts` is not part of the package and is consumed
+only by in-repo project references.
 
 ## Documentation
 

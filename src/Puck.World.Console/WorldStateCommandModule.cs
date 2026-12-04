@@ -698,7 +698,7 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                 if (server.RuleHost.DescribeSpread() is { } spread) {
                     output.Add(item: $"[world.budget.rules {spread}]");
                 }
-                output.Add(item: $"[world.budget.rules reference: model={report.ModelId} evidence={report.EvidenceDigest} cycles={report.TotalBound} allowance={report.StepAllowanceCycles} certified={report.Admitted}]");
+                output.Add(item: $"[world.budget.rules reference: model={report.ModelId} cycles={report.TotalBound} allowance={report.StepAllowanceCycles} certified={report.Admitted}]");
                 return new CommandResult(Output: string.Join(
                     separator: Environment.NewLine,
                     values: output
