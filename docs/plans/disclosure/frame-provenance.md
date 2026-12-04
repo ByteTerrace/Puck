@@ -414,11 +414,19 @@ For the lead, each in the lab that owns session screens, headless, read with
 4. **`Settle` inside a drain.** The authority gate admits a nested operation
    between an install and the batch's delivery. Whether a snapshot may be
    built there was not read. Owner: the implementer of step 4.
-5. **Cues across a run's opening.** Owner: the lead, to route.
-6. **Shared scenes among restricted sessions.** The design keeps them, as
-   coverage on the lead's stream. `WorldImageClasses` already shares a mirror
-   among sessions of one disclosure class, so the scene-identity grouping may
-   reach few cases. Deleting it is the owner's call.
+5. **Cues across a run's opening.** Decided: part of steps 3 to 5, under
+   the same rule as any frame. A cue is content a covered session reads, so
+   a cue plays for that session only under a run that opened at or before
+   the cue's record. `WorldCoverageClaim` enforces it, and the review of
+   steps 3 to 5 checks it.
+6. **Shared scenes among restricted sessions.** This is a duplicate internal
+   mechanism, not a product capability, so the team decides it.
+   `WorldImageClasses` already shares one mirror among the sessions of a
+   disclosure class. The implementer of steps 3 to 5 counts the cases the
+   scene-identity grouping reaches that `WorldImageClasses` does not:
+   - if none remain, that push deletes the grouping;
+   - if some do, the grouping stays as coverage on the lead's stream, and
+     the push names the case.
 7. **The mesh fence.** The stamper's remarks leave content an emitter keeps
    outside its program to it. Not read. Owner: the implementer of step 2.
 
