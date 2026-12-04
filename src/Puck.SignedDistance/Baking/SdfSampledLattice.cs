@@ -1692,7 +1692,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var measuredCount = 0;
         var refinedCount = 0;
         // The fine samples first measured for a thin cell, a cell two patches cross, a region's cell and a gap region's
-        // (FineCauses).
+        // (FineCauses). A thin cell is one a thin sheet or gap crosses (m_thin), whichever split it takes, or one the thin
+        // split reaches: where the thin split is the ordinary one, no cell is in its reach and a thin cell is essential too.
         long fineThin = 0, fineEssential = 0, fineRegion = 0, fineGap = 0;
 
         for (var z = 0; (z < cellsZ); z++) {
@@ -1795,7 +1796,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     for (var ly = 0; (ly <= split); ly += stride) {
                         for (var lx = 0; (lx <= split); lx += stride) {
                             if (!NumberPlace(cx: x, cy: y, cz: z, lx: lx, ly: ly, lz: lz, slots: slots)) { continue; }
-                            if (thinSplit[cell]) { fineThin++; } else if (essential[cell]) { fineEssential++; } else if ((m_planHeld[cell] & HeldByGap) != 0) { fineGap++; } else { fineRegion++; }
+                            if (thinSplit[cell] || m_thin[cell]) { fineThin++; } else if (essential[cell]) { fineEssential++; } else if ((m_planHeld[cell] & HeldByGap) != 0) { fineGap++; } else { fineRegion++; }
                         }
                     }
                 }
