@@ -19,7 +19,7 @@ diagnosis, second opinions and implementation. AGENTS.md sets the lead machine's
 Antigravity lane whenever there is coding work, and which models are escalations.
 
 Every family implements. Choose the model and effort per lane by the factors that matter for it
-(AGENTS.md, "Models are chosen intelligently, never religiously"), and state the one-line reason in
+(AGENTS.md, "Models are chosen for the work"), and state the one-line reason in
 the brief:
 
 - how hard and open the work is;

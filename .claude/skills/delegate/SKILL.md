@@ -21,35 +21,36 @@ You work autonomously: the lead may be offline, and only your commits and hand-b
 - Report no timing as a result. A timing question goes in the hand-back as a measurement request (the before and after builds, the command, what decides it). Evidence is load-independent: counters, hashes, bytes, laws, captures. Never re-run a check for confidence.
 - Run `puck` verbs from a lane-named private copy of your worktree's CLI, rebuilt after each merge of the tip ([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)).
 - A law holding gigabytes runs under `puck lease heavy` ([verification](../verification/SKILL.md#what-uses-the-gpu)); a script forwarded to a lease names Git Bash by full path (`"C:/Program Files/Git/usr/bin/bash.exe" <script>`), since bare `bash` is WSL's.
-- Builds by `puck` verbs queue on `obj/puck-build.lock`; a hand `dotnet build` does not, so run it as `puck lease build -- dotnet build …` when the lead may be building your checkout. Two builds writing one checkout leave a half-written reference assembly (`CS0009`).
+- Keep working while a lease ticket waits. Builds by `puck` verbs queue on `obj/puck-build.lock`; a hand `dotnet build` does not, so run it as `puck lease build -- dotnet build …` when the lead may be building your checkout. Two builds writing one checkout leave a half-written reference assembly (`CS0009`).
 
 ## Shell under the worktree guard
 
 - Claude Code refuses a shell command it cannot prove keeps Git inside your worktree. Use the worktree as the working directory, literal absolute paths, and one plain command per call: no `cd` chains or variable expansion into a command or path. A heredoc, loop or `cd` goes into a scratch script run as one plain command. Run PowerShell scripts from the PowerShell tool.
 - Never rewrap a refused command in a script, `bash -c`, `cmd /c` or `pwsh -c`. Rewrite it as one plain command, or put the need under **Needs you**.
-- Scratch goes in `<worktree>/.claude/scratch/<lane>-*` and does not survive you. A document your brief asks for goes in full in your hand-back, or is committed if it belongs in the tree.
+- Scratch goes in `<worktree>/.claude/scratch/<lane>-*` and does not survive you. A document your brief asks for goes in full in your hand-back, or is committed if it belongs in the tree. A Codex or Antigravity lane writes to the path its brief names.
 - Before anything takes uncommitted work out of the tree, commit it as WIP. Never let `git checkout --` or `git restore` remove uncommitted edits.
 
 ## Evidence
 
 - Paste, never retype: a code quote comes from the tool output that showed it, with its `file:line`; a figure names the command that produced it. A brief's `file:line` may have drifted, so open it first. Label inferences as inferences.
 - Before writing code whose correctness rests on an invariant (a cache's invalidation, a concurrency handoff, a guard every read must pass), write down the invariant and the one place that enforces it (the compiler, a type, one door, a derived view), and name both in the commit and hand-back. When several places need the same guard, make the unguarded path unreachable rather than copying the guard. If nothing enforces it yet, say so.
-- A design lane delivers a document naming its invariant, what enforces it and where that stops, with a mechanical check per implementation step. It settles what a bounded prototype or counted measurement can settle, and turns the rest into requests or steps with an owner.
+- A design lane delivers a document naming its invariant, what enforces it and where that stops, answering each finding its review raised one by one, with a mechanical check per implementation step. It settles what a bounded prototype or counted measurement can settle, and turns the rest into requests or steps with an owner.
 
 ## Finish
 
 - A new refusal of something an author, player or addon could do before removes a capability. Fix the cause so it keeps working; if out of scope, land the refusal only with an open item for the cause, named first under **Needs you**.
-- Done is a state: every job you started has exited, its watcher is stopped, your leases are released, and output that must survive is preserved.
-- Wait on a job by its exit notice, never by polling or `sleep`. One watcher per job; a foreground wait loop is bounded below the tool's timeout (`timeout 590 bash -c 'until …'`). When resumed, first stop the background tasks your previous step started.
+- Done is a state: every job you started has exited, its watcher is stopped, your leases are released, and output that must survive is preserved. Every hand-back reaches it, a blocked one and one a stop order forces included.
+- Wait on a job by its exit notice (`run_in_background`) or one `Monitor`, never by polling, `sleep` or a `bash -c` loop. When resumed, first stop the background tasks your previous step started.
 - Code first defers verification, never code quality: search before building a mechanism, and fix duplicates you read or write in the same change. One too large goes into the refactoring packet and under **Found**.
 - When your finish line holds on the merged head, hand back. Start no review or hardening round of your own.
 - Take each piece of evidence once, on the final content: merge the integration tip last, then build and run the two scans below and any check your brief names, before your final commit. Don't re-merge because the tip moved meanwhile.
+- The two scans below need no World and no GPU, so no brief or deadline makes them optional.
 - `puck scan --only duplicates --against <base>` from your CLI copy: read every `neighbour` and `helper` record ([the check](../../../docs/reference/cli.md#the-branch-duplicate-check)). Under **Systems considered**, give each real overlap, and each general-looking new declaration, the searches you ran and why no existing mechanism owns it.
 - `puck docs links` from your CLI copy: fix every failure your change introduced, wherever it shows up.
 - A defect you meet in your area is fixed when within reach, else reported under **Found** with its `file:line`, failing case and what fixing it takes. "Pre-existing" is never a reason to leave it.
-- A red test is a question, never an order (AGENTS.md, "The code outranks its tests"). Decide from the code and its running behaviour which is wrong: fix the code at its cause, or update or delete the test. Never reshape correct code to turn a test green, and never spend more on a test than a quick read; delete it instead. Add no test unless running cannot show the behaviour and it will outlive the next rewrite, and delete tests you meet that pin structure or duplicate another.
-- Commit on your own branch with a lowercase `area: sentence` subject and what you ran in the body. The assignment's last commit ends with exactly one `Brief: <id> done` or `Brief: <id> blocked: <question>` line. Commit only over an index you inspected, naming your own paths. Never build a commit from plumbing (`git commit-tree`, `git read-tree`): it can record an empty tree that deletes the repository.
-- Hand back under **Needs you** (decisions, verification requests, GPU legs), **Changed** (what landed and what you ran; a read-only lane gives its findings in full) and **Found** (defects, risks and follow-ups with `file:line`, and what you could not confirm). Report lines added and removed and the tests you deleted, and note where you departed from the brief.
+- A red test is a question, never an order (AGENTS.md, "The code outranks its tests"); report the tests you deleted.
+- Commit on your own branch with a lowercase `area: sentence` subject and what you ran in the body. Exactly one commit of the assignment carries `Brief: <id> done` or `Brief: <id> blocked: <question>`: its last. If you are resumed and merge the tip again, repeat the checks on the new head and report them without a second `Brief:` commit; an `--allow-empty` hand-back commit is allowed. Commit only over an index you inspected, naming your own paths: entries staged by someone else stay staged and uncommitted, never unstaged or reset. Never build a commit from plumbing (`git commit-tree`, `git read-tree`): it can record an empty tree that deletes the repository.
+- Hand back under **Needs you** (decisions, verification requests, GPU legs), **Changed** (what landed and what you ran; a read-only lane gives its findings in full, or names the findings file its brief gave it) and **Found** (defects, risks and follow-ups with `file:line`, and what you could not confirm). Report lines added and removed and the tests you deleted, and note where you departed from the brief.
 
 ## Route adjacent work
 

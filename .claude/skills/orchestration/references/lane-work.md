@@ -73,7 +73,7 @@ worktree.
 
 When a step needs no input from the owner, keep going, and put status notes in the message that
 carries the next action. Stop and ask only when the work cannot continue without the owner or before
-an owner-only action (AGENTS.md, "The owner's velocity rulings"). Decide, deliver the work in batches
+an owner-only action (AGENTS.md, "How the team works"). Decide, deliver the work in batches
 on your working branch, and report each decision with its evidence; the owner reviews delivered
 batches and raises objections there. Never ask permission because a change is large, never settle
 for a cheaper patch over the structurally right fix, and never offer a change that makes the engine

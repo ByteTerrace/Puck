@@ -142,7 +142,7 @@ links at the lane's head:
   trailer.
 - Commit subjects are lowercase `area: sentence`.
 - Staging names explicit paths, and the whole index is inspected before a commit.
-- No per-lane, per-review or per-batch remote branch is created.
+- A lane creates no remote branch; only the lead pushes, and it may push a waiting lane's branch as `lane/<id>`.
 - A feature is shown by running it, and a scenario is added only for an invariant
   running cannot show.
 
