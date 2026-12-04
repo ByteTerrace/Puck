@@ -189,7 +189,10 @@ public sealed partial class SdfMeshPathBake {
 
         var lattice = (final?.Lattice ?? next);
 
-        if ((lattice.Samples < BoundLeastSamples) || !Boundable(group: group) || (m_program is null)) {
+        // A group one of whose lattices priced its walks out samples its later lattices whole: they cover its box no more
+        // emptily than the one before (a coarse search narrows toward the surface, and the final lattice spans the box it
+        // converged on), so their walks would skip no more a walk, and the trial would be spent again for nothing.
+        if ((lattice.Samples < BoundLeastSamples) || group.BoundsPricedOut || !Boundable(group: group) || (m_program is null)) {
             if (final is null) { group.Next = (next with { Bounded = true }); }
             return false;
         }
@@ -279,7 +282,10 @@ public sealed partial class SdfMeshPathBake {
             m_accounts.BoundInstructions += instructions;
             m_accounts.BoundAffineWalks += affineWalks;
             m_accounts.BoundAffineSettled += affineSettled;
-            if (pricedOut) { m_accounts.BoundPricedOut++; }
+            if (pricedOut) {
+                m_accounts.BoundPricedOut++;
+                group.BoundsPricedOut = true;
+            }
             // A field adopted since the bounds' program was read may have moved the surface: the lattice samples whole.
             var bounded = ((blocks is not null) && (Volatile.Read(location: ref m_field) == field));
 
@@ -328,8 +334,8 @@ public sealed partial class SdfMeshPathBake {
     // reads only the evaluator and the box, so the boxes of one level are independent. What may walk is decided between
     // runs, from the totals of the runs before, and the boxes split and settle in level order, so the blocks, the walks
     // and the decisions are a function of the lattice and the trial alone, whatever the threads' schedule. Pays is asked
-    // before each run of at most DescentRun boxes, so a lattice walks at most one run past the point where the walks stop
-    // paying; AffineBudget admits only the affine walks that keep AffinePays true were every one to settle nothing, so
+    // before each run, and a priced run takes no more boxes than the trial has left or than would still pay were none to
+    // skip a sample (RunOf), so a lattice walks at most one box past the point where its walks stop paying; AffineBudget admits only the affine walks that keep AffinePays true were every one to settle nothing, so
     // the affine reading never overspends what the serial rule allows.
     private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, long sampleWork, Func<bool>? helpersIdle, out long walks, out long instructions, out long affineWalks, out long affineSettled, out bool pricedOut) {
         var blocks = new LatticeBlocks(dims: lattice.Dims);
@@ -354,6 +360,21 @@ public sealed partial class SdfMeshPathBake {
         var affine = new List<int>();
 
         bool Pays() => ((sampleWork == 0L) || (count < BoundTrialWalks) || ((skipped * sampleWork) >= (walked * WalkWork)));
+        // The boxes the next run walks of the `left` its level holds: no more than the trial has left, and past the trial
+        // no more than would still pay were none of them to skip a sample, at the walks' mean cost so far, and at least
+        // one; so a priced lattice walks at most one box past the point where its walks stop paying, as a serial walk
+        // would. A bake that samples on the CPU prices nothing and takes whole runs.
+        int RunOf(int left) {
+            var run = Math.Min(val1: DescentRun, val2: left);
+
+            if (sampleWork == 0L) { return run; }
+            if (count < BoundTrialWalks) { return (int)Math.Min(val1: run, val2: (BoundTrialWalks - count)); }
+
+            var mean = (Math.Max(val1: 1L, val2: (walked / Math.Max(val1: 1L, val2: count))) * WalkWork);
+            var slack = Math.Max(val1: 0L, val2: ((skipped * sampleWork) - (walked * WalkWork)));
+
+            return (int)Math.Min(val1: run, val2: ((slack / mean) + 1L));
+        }
 
         // The nearer end of an enclosure that clears the band, or NaN where it may hold the surface.
         float FillOf(FixedInterval bounds) {
@@ -392,8 +413,8 @@ public sealed partial class SdfMeshPathBake {
         }
 
         while (level.Count > 0) {
-            for (var first = 0; (first < level.Count); first += DescentRun) {
-                var run = Math.Min(val1: DescentRun, val2: (level.Count - first));
+            for (var first = 0; (first < level.Count);) {
+                var run = RunOf(left: (level.Count - first));
 
                 stopped |= !Pays();
                 // Every box not yet settled when the walks stop paying is sampled.
@@ -437,6 +458,7 @@ public sealed partial class SdfMeshPathBake {
                         Settle(box: box, fill: fills[at]);
                     }
                 }
+                first += run;
             }
             if (stopped) { break; }
             (level, next) = (next, level);

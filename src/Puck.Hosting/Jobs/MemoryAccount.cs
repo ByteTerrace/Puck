@@ -31,7 +31,8 @@ public enum MemoryAllowance {
     /// the authored host bar less the headroom, and to the machine's room.</summary>
     Play,
     /// <summary>Authoring work: held to the machine's measured room alone (its free physical memory and commit room, as
-    /// the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>, and none while the system signals low
+    /// the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>; within its bounded working set,
+    /// <see cref="MemoryAccount.AuthoringWorkingSet"/>, less only the headroom; and none while the system signals low
     /// memory), never to the play bar or a share of the installed memory, unless the process is a player's.</summary>
     Authoring,
 }
@@ -70,9 +71,11 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// host bar on what play holds and has promised, and fits the machine's room, which counts the private bytes beyond
 /// every owner; play's part of those bytes, past the bar with what play holds, marks pressure rather than shrinking the
 /// bar's room, since no admission can shrink them; authoring storage fits the machine's measured room less
-/// <see cref="AuthoringMargin"/> on everything the pool holds and has promised, and nothing while the system signals low
-/// memory, so a bake draws on the machine's headroom and gives it back as the machine fills, and never waits on the
-/// part of play's budget play does not hold. The one place
+/// <see cref="AuthoringMargin"/> on everything the pool holds and has promised, or, while authoring holds and has
+/// promised less than <see cref="AuthoringWorkingSet"/>, that room less only <see cref="Headroom"/>, and nothing while the
+/// system signals low memory, so a bake keeps a bounded working set whatever other programs take, draws on the machine's
+/// headroom past it and gives that back as the machine fills, and never waits on the part of play's budget play does not
+/// hold. The one place
 /// that enforces it is the account's room arithmetic (<c>Fits</c>, <c>FitsHostBar</c>), which
 /// every door reaches with the owner's allowance, and the allowance's held and promised bytes move only where an owner's
 /// charge or peak moves (<c>Owner.RecordChange</c>, <c>Owner.SetPeak</c>). A player's build counts authoring as play
@@ -231,7 +234,12 @@ public sealed class MemoryAccount {
     /// machine without room (<see cref="Reclaims"/>); <see langword="null"/> starts a background collection of every
     /// generation, which frees the heap's garbage while every other thread runs on, so the frame a player sees never
     /// stops for authoring's sake.</param>
-    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null) {
+    /// <param name="authoringWorkingSet">The bytes authoring apart from play may always hold and promise above the
+    /// machine's floor (<see cref="AuthoringWorkingSet"/>); <see langword="null"/> takes half of
+    /// <see cref="AuthoringMargin"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="authoringWorkingSet"/> is negative.</exception>
+    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null, long? authoringWorkingSet = null) {
+        if (authoringWorkingSet is { } set) { ArgumentOutOfRangeException.ThrowIfNegative(set); }
         var installed = (installedPhysicalBytes ?? (HostMemory.InstalledPhysicalBytes() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
 
         m_reclaim = (reclaim ?? (static () => GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Forced, blocking: false, compacting: false)));
@@ -241,6 +249,7 @@ public sealed class MemoryAccount {
         DefaultBudget = DefaultBudgetOf(installedPhysicalBytes: installed);
         Headroom = HeadroomOf(installedPhysicalBytes: installed);
         AuthoringMargin = AuthoringMarginOf(installedPhysicalBytes: installed);
+        AuthoringWorkingSet = (authoringWorkingSet ?? (AuthoringMargin / 2));
     }
 
     /// <summary>Gets how long a reading of the machine's free physical memory stands before an admission reads it
@@ -407,6 +416,14 @@ public sealed class MemoryAccount {
     /// margin keeps a few groups past their refinements in flight beside the one refining, rather than one at a time, and
     /// leaves the rest of the margin to the collector and the free-memory reading's lag.</summary>
     public long ProgressAllowance => (AuthoringMargin / 4);
+    /// <summary>Gets the working set authoring work apart from play may always hold and promise, whatever the machine's
+    /// free memory reads above its floor: half of <see cref="AuthoringMargin"/> unless the account was made with another.
+    /// Authoring draws on the machine's room
+    /// less the margin past it, but within it only the machine's limit less <see cref="Headroom"/>, and the system's
+    /// low-memory signal, refuse it, so a bake whose working set is bounded keeps a bounded reservation however much of the
+    /// machine other programs take, and the other half of the margin stays the collector's and the free-memory reading's
+    /// lag's.</summary>
+    public long AuthoringWorkingSet { get; }
     /// <summary>Gets the default cache allowance, governed by the same authority as job admission.</summary>
     public long CacheBudget => Math.Clamp((DefaultBudget / 12), (16L << 20), (512L << 20));
 
@@ -975,14 +992,21 @@ public sealed class MemoryAccount {
     // where the host reports none.
     private long? MeasuredLimit(long margin) => ((m_available is { } available) ? (available.AddSaturating(right: m_availableHeld) - margin) : null);
     // Under m_gate: the room authoring apart from play has left for a new promise: the machine's limit, leaving the
-    // authoring margin, less what the whole pool holds and has promised; none while the system's low-memory signal stands.
-    // Play's budget is not reserved out of it: what play holds is already out of the free memory and what it has promised
-    // is taken here, and play's growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative when
-    // the pool stands past it.
+    // authoring margin, less what the whole pool holds and has promised; and while authoring holds and has promised less
+    // than its working set (AuthoringWorkingSet), at least the rest of that working set, as far as the machine's limit
+    // leaving only the headroom allows; none while the system's low-memory signal stands. Play's budget is not reserved
+    // out of it: what play holds is already out of the free memory and what it has promised is taken here, and play's
+    // growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative when the pool stands past it.
     private long AuthoringRoomLocked() {
-        var room = ((MachineLimit(margin: AuthoringMargin) - HeldOf(pool: PhysicalMemory.Host)) - PromisedOf(pool: PhysicalMemory.Host));
+        var held = (HeldOf(pool: PhysicalMemory.Host) + PromisedOf(pool: PhysicalMemory.Host));
+        var room = (MachineLimit(margin: AuthoringMargin) - held);
 
-        return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
+        if (m_lowMemory) { return Math.Min(val1: 0L, val2: room); }
+
+        // The bounded working set: what other programs do with the machine's free memory narrows it only at the floor.
+        var working = Math.Min(val1: (AuthoringWorkingSet - (AuthoringHeld + AuthoringPromised)), val2: (MachineLimit() - held));
+
+        return Math.Max(val1: room, val2: working);
     }
     // Under m_gate: a pool's spend limit, or null where nothing bounds it (a device pool no reading names). The host
     // pool's is play's: its budget (the authored bar, or the operator's or machine-derived budget) less the headroom, and

@@ -4127,6 +4127,9 @@ public sealed partial class SdfMeshPathBake {
         // The affine walks the group's bounds took across its lattices and the boxes they settled past the interval
         // reading (Classify), which decide whether its next lattice asks the affine reading at all.
         public (long Walks, long Settled) AffineTrial { get; set; }
+        // Whether a lattice of the group stopped its bounds' walks for not paying (Classify), after which its later
+        // lattices are sampled whole (QueueBounds). Under the gate.
+        public bool BoundsPricedOut { get; set; }
         // The final lattice's contour, its material cut, the points the cut's round samples, and their answers so far.
         private RentedScope? m_contourProducts;
         private RentedScope? m_meshProducts;
