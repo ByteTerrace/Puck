@@ -58,7 +58,7 @@ public sealed record ProbeKindKernel(string Source, string Accumulate, string Fi
 /// <param name="Schema">The schema tag; must equal <see cref="SchemaTag"/>.</param>
 /// <param name="Name">The kind's id; must equal the manifest's file stem (the text before <see cref="FileSuffix"/>).</param>
 /// <param name="Class">Where the kind runs.</param>
-/// <param name="Inputs">The kind's declared sockets, bound at <c>t0, t1, …</c> in this order; a
+/// <param name="Inputs">The kind's declared sockets, bound at <c>t8, t9, …</c> in this order; a
 /// <see cref="ProbeSocketClass.StrobePair"/> socket takes two consecutive registers.</param>
 /// <param name="Channels">The kind's channels, in declaration order; <c>1..</c><see cref="MaxChannels"/>.</param>
 /// <param name="Kernel">The kernel's source and entry points; required when <paramref name="Class"/> is

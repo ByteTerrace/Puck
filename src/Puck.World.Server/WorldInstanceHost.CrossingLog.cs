@@ -330,6 +330,7 @@ public sealed partial class WorldInstanceHost {
                         profile: out _,
                         slot: slot
                     );
+                    row.Server.TransferEscrow.RecordDeparture(mobility: member.Mobility);
                     break;
                 }
             }

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SdfVm;
@@ -201,7 +202,16 @@ public static class MeshCommand {
         var evaluations = new Dictionary<int, long>();
         var taps = new Dictionary<int, MeshCpuTaps>();
         var refinements = new ConcurrentDictionary<int, SdfRefinementMap>();
+        var work = new StringBuilder();
+        var window = new WorkCounterWindow();
+
+        window.Open(sources: MeshCpuBake.WorkSources);
         var baked = (request.Cpu ? MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, refinements: refinements, scene: scene, taps: taps, tier: tier) : null);
+
+        if (request.Cpu) {
+            MeshCpuBake.AppendWork(heading: "cpu bake", output: work, window: window);
+            window.Open(sources: MeshCpuBake.WorkSources);
+        }
         // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame.
         var byGeometry = new Dictionary<SdfMeshGeometry, SdfRefinementMap>();
 
@@ -219,6 +229,7 @@ public static class MeshCommand {
             if (!selected.Contains(value: group)) { return; }
             results[ordinal] = Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) };
         });
+        MeshCpuBake.AppendWork(heading: "audit", output: work, window: window);
 
         var audited = results.Count(predicate: static result => (result?.Report is not null));
         var stored = results.Count(predicate: static result => (result is { Stored: true }));
@@ -237,6 +248,7 @@ public static class MeshCommand {
         output.Append(value: (request.Cpu
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; levels: {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Runs)} run, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Kept)} kept, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Passes)} passes, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Priced)} places priced, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Quiet)} left out quiet, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Tried)} collapses tried, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Taken)} taken,{SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Listed)} samples listed, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Measured)} measured\n")
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
+        output.Append(value: work);
         WriteProgramCoverage(output: output, scene: scene);
 
         var ordered = Enumerable.Range(start: 0, count: groups.Count)
@@ -370,7 +382,7 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
-        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why)) {
+        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
@@ -381,12 +393,19 @@ public static class MeshCommand {
             return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: ((held || (baked is not null)) ? $"field {why}{size}" : "no stored mesh"), Report: null, Stored: held, ToWorld: toWorld);
         }
 
-        // A shape whose own field no evaluator reads cannot be named nearest; the group's field still holds it.
-        var shapes = SdfMeshAudit.ShapeFields(group: group, program: scene.Program)
-            .Select(selector: shape => (Name: scene.ShapeName(group: group, instruction: shape.Instruction), Field: (SdfMeshAudit.TryEvaluator(field: out var own, program: shape.Field, refusal: out _) ? own : null)))
-            .Where(predicate: static shape => (shape.Field is not null))
-            .Select(selector: static shape => (shape.Name, shape.Field!))
-            .ToList();
+        // A shape whose own field no evaluator reads cannot be named nearest; the group's field still holds it. A large
+        // creation holds thousands of shapes, each evaluator built on its own (its cull tables and frame), so they are
+        // built in parallel, each into its own slot, and kept in the shapes' order.
+        var shapeFields = SdfMeshAudit.ShapeFields(group: group, program: scene.Program);
+        var built = new SdfFieldEvaluator?[shapeFields.Count];
+
+        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, program: shapeFields[at].Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null));
+
+        var shapes = new List<(string, SdfFieldEvaluator)>(capacity: shapeFields.Count);
+
+        for (var at = 0; (at < shapeFields.Count); at++) {
+            if (built[at] is { } own) { shapes.Add(item: (scene.ShapeName(group: group, instruction: shapeFields[at].Instruction), own)); }
+        }
 
         if (baked is not null) {
             var own = baked.GetValueOrDefault(key: group.Selector);

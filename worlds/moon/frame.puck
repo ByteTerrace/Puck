@@ -87,8 +87,9 @@ let moonArrival = "arrival/glass"
 // The moon as the planet's sky shows it: the moon's own world drawn from where the viewer stands in the frame the two
 // share (`follow`), only its geometry (`coverage`), so the planet's sky shows round it, inside the sphere that bounds it.
 // It draws the moon's far product (its `render.farProduct`), never a residency of the moon: no bake, none of its bodies,
-// only its settled ground. `destination` is the planet's destinations row naming the moon; the view ends past the
-// moon's far side.
+// only its settled ground. The product is taken from the residency the planet's moon door already holds, and the view
+// draws its clear fallback until it is built. `destination` is the planet's destinations row naming the moon; the view
+// ends past the moon's far side.
 function moonView(destination, name = "moon") = {
   $type: "view"
   name: name

@@ -29,8 +29,8 @@ public sealed partial class SdfFieldEvaluator {
     /// <summary>Gets the kind counting the normals the wide reader could not answer, which the fixed-point gradient did.</summary>
     public static WorkKind WideRefusals { get; } = new(name: "sdf.wide.refusals", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the process-wide work of every evaluator's wide reader. A monotonic total; a reader takes a window
-    /// by reading twice.</summary>
-    public static WorkCounterSet WideWork { get; } = new(name: "sdf.wide", kinds: [WideWalks, WideInstructions, WideRefusals]);
+    /// by reading twice. Every thread that reads normals counts here, so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet WideWork { get; } = new(name: "sdf.wide", kinds: [WideWalks, WideInstructions, WideRefusals]);
 
     // The lanes of the walk in progress that hold a point; a lane past them holds zeros, and a reader that works a
     // lane at a time skips it.
@@ -425,6 +425,17 @@ public sealed partial class SdfFieldEvaluator {
         public Wide ScaleScope(Wide candidate) => ((Compiled.ScopeScale > 0L) ? (candidate * (Compiled.ScopeScale / ScopeScaleOne)) : candidate);
     }
     // One double a lane.
+    private static Wide2 SdfSinCos(Wide angle) {
+        Span<double> sine = stackalloc double[Vector<double>.Count];
+        Span<double> cosine = stackalloc double[Vector<double>.Count];
+
+        for (var lane = 0; (lane < sine.Length); lane++) {
+            (sine[lane], cosine[lane]) = Math.SinCos(x: angle.Lanes[lane]);
+        }
+
+        return new(X: new Wide(lanes: new Vector<double>(values: sine)), Y: new Wide(lanes: new Vector<double>(values: cosine)));
+    }
+
     private readonly struct Wide(Vector<double> lanes) {
         public readonly Vector<double> Lanes = lanes;
 
@@ -459,9 +470,8 @@ public sealed partial class SdfFieldEvaluator {
         }
         // x to the y for x at or above zero: zero where x is zero, as the fixed-point power answers.
         public static Wide Pow(Wide x, Wide y) => new(lanes: System.Numerics.Vector.Exp((y.Lanes * System.Numerics.Vector.Log(x.Lanes))));
-        // The sine and cosine of each lane, a lane at a time: the hardware vector carries neither.
+        // The hardware vector has no sine instruction.
         public static Wide Sin(Wide angle) => PerLane(function: Math.Sin, value: angle);
-        public static Wide Cos(Wide angle) => PerLane(function: Math.Cos, value: angle);
         public static Wide Exp2(Wide value) => new(lanes: System.Numerics.Vector.Exp((value.Lanes * Math.Log(d: 2.0))));
 
         private static Wide PerLane(Func<double, double> function, Wide value) {

@@ -133,6 +133,7 @@ public sealed partial class WorldScreenBinder {
     private void ReplanInfinity(InfinityRoot root, int depth) {
         root.Skies.Clear();
         root.Observations.Clear();
+        root.FarWants.Clear();
         root.Skies.Add(item: (root.Mirror, root.Mirror.Definition.Render?.Sky));
         var owners = new Dictionary<string, (WorldSessionMirror Mirror, string Instance)>(comparer: StringComparer.Ordinal);
         var sources = new Dictionary<string, InfinitySource>(comparer: StringComparer.Ordinal);
@@ -148,13 +149,13 @@ public sealed partial class WorldScreenBinder {
                     .FirstOrDefault(predicate: layer => (layer.Name == planned.Spec.Name))?.Prototypes
                 : null);
             var ready = ((source.Mirror is not null) && ((source.Hosted is null) || (source.Hosted.Observation is { Ended: false })));
-            // A view asking for its world's far product draws the product once it is built. Until then it draws the world
-            // whole, which is the product's source, unless the presentation holds a residency of that world anyway, whose
-            // product is on its way: then it draws its fallback for the moments the build takes.
-            if (ready && planned.Spec.FarProduct) { NoteFarWanted(instance: source.Instance!); }
+            // A view asking for its world's far product draws the product once it is built. Until then it draws its
+            // fallback while the presentation holds a residency of that world anyway, the product's source (FarSourceOf),
+            // and only otherwise the world whole, its own residency then the source.
+            if (ready && planned.Spec.FarProduct) { root.FarWants[source.Instance!] = source.Hosted; }
 
             var far = ((ready && planned.Spec.FarProduct) ? FarProductOf(instance: source.Instance!) : null);
-            var waits = (ready && planned.Spec.FarProduct && (far is null) && FarSourceResident(instance: source.Instance!));
+            var waits = (ready && planned.Spec.FarProduct && (far is null) && FarWaits(hosted: source.Hosted, instance: source.Instance!));
 
             if (ready && planned.Spec.FarProduct) {
                 Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {((far is not null) ? "from its far product" : (waits ? "once its far product is built" : "whole until its far product is built"))}]");
@@ -381,6 +382,9 @@ public sealed partial class WorldScreenBinder {
         // The sky section of each mirror the plan was resolved from: the only part of a definition the plan reads.
         public List<(WorldSessionMirror Mirror, WorldRenderSky? Sky)> Skies { get; } = [];
         public List<InfinityObservation> Observations { get; } = [];
+        // The worlds the plan draws from their far product, each with the session it observes the world through (none
+        // for a far layer of the root's own world).
+        public Dictionary<string, WorldObservedSession?> FarWants { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, InfinityEntry> Entries { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, InfinityConsumer> Consumers { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, WorldInfinityViewPlan> Subplans { get; } = new(comparer: StringComparer.Ordinal);

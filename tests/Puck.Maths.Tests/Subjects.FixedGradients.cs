@@ -22,10 +22,13 @@ internal static partial class Subjects {
             Gradient: new FixedVector3(X: Raw(value: slopes[0]), Y: Raw(value: slopes[1]), Z: Raw(value: slopes[2]))
         );
         var (sin, cos) = FixedQ4816.SinCos(angle: operand.Value);
+        var pair = FixedGradients.SinCos(a: operand);
         var power = FixedQ4816.Exp2(value: operand.Value);
         (string Name, FixedGradient Lift, FixedQ4816 Value, long Factor)[] lifts = [
             ("Sin", FixedGradients.Sin(a: operand), sin, cos.Value),
             ("Cos", FixedGradients.Cos(a: operand), cos, Oracles.WrapToRaw(value: -new BigInteger(value: sin.Value))),
+            ("SinCos.X", pair.X, sin, cos.Value),
+            ("SinCos.Y", pair.Y, cos, Oracles.WrapToRaw(value: -new BigInteger(value: sin.Value))),
             ("Exp2", FixedGradients.Exp2(a: operand), power, Oracles.RoundDyadic(exact: (new BigInteger(value: power.Value) * GradientLn2Raw), shift: FixedQ4816.FractionBitCount)),
         ];
 

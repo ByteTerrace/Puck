@@ -3659,7 +3659,7 @@ export type RuleCostCalibration = {
    */
   host: number;
   /**
-   * Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row's cells, or taking the change back.
+   * Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row's cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.
    */
   growth: number;
   /**
@@ -6491,6 +6491,10 @@ export type WorldAdmissionEntry = {
    * Which federated arrival kind this row authorizes (Visitor or Session). Absent authorizes both.
    */
   admits?: WorldAdmissionArrival | null;
+  /**
+   * The host:port at which the authority this row names is reached, on a row that names one authority namespace (SignsDirectly, whose Subject is the namespace, or FederatedAuthority with an exact Domain). It is the one place this world learns where another authority is reached for a traveller's way back (ReachedAt): a way back to a world on another host dials only an endpoint a row vouches for, never one a traveller's record supplies, and the authority answering there must still prove the namespace. Absent, a traveller whose way back leads to that authority takes its door's fallback.
+   */
+  endpoint?: string | null;
 };
 
 export type WorldAdmissionGrant = {
@@ -13779,7 +13783,7 @@ export type WorldRenderDefaults = {
    */
   surface?: SdfSurfaceQuality | null;
   /**
-   * The share of the frame's idle GPU time (what its own work leaves of the display's period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
+   * The share of the frame's idle GPU time (what its own work leaves of the display's period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
    */
   awaitedWorkShare?: number | null;
   /**

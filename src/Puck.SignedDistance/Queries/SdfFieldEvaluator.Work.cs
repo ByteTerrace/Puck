@@ -46,23 +46,31 @@ public sealed partial class SdfFieldEvaluator {
     /// <summary>Gets cumulative memo payload bytes allocated; this is work, not currently retained or physical bytes.</summary>
     public static WorkKind PowerMemoAllocatedBytes { get; } = new(name: "sdf.point.power.memo-allocated", unit: "bytes", workClass: WorkClass.Pacing);
     /// <summary>Gets the process-wide point-evaluation and logical culling-construction work of every evaluator, the interval walk's peer
-    /// (<see cref="SdfBoundsCache.ProcessWork"/>). A monotonic total; a reader takes a window by reading twice.</summary>
-    public static WorkCounterSet PointWork { get; } = new(name: "sdf.point", kinds: [PointEvaluations, PointInstructions, PointPrepassBounds, PointMarkedInstructions, PointMarkedPrepassBounds,
+    /// (<see cref="SdfBoundsCache.ProcessWork"/>). A monotonic total; a reader takes a window by reading twice. Every
+    /// field-reading thread counts here on each walk, so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet PointWork { get; } = new(name: "sdf.point", kinds: [PointEvaluations, PointInstructions, PointPrepassBounds, PointMarkedInstructions, PointMarkedPrepassBounds,
         PointScratchArraysCreated, PointScratchPayloadCreated, CertificateArraysCreated, CertificatePayloadCreated,
         CullTableBuilds, CullArraysCreated, CullPayloadCreated,
         PowerMemoHits, PowerMemoMisses, PowerMemoFallbacks, PowerMemoBypasses, PowerMemoAllocations, PowerMemoAllocatedBytes]);
 
     // Count only this named array payload, once at its creation door. Empty shared ToArray results have no new payload.
-    private static void CountArrayPayload<T>(T[] rows, WorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+    private static void CountArrayPayload<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
         if (rows.Length == 0) { return; }
-        work.Count(kind: arrays);
-        work.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<T>()));
+        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
+    }
+    // Counts one array created and its element payload, an empty one included.
+    private static void CountArray<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+        var shard = work.ThreadShard;
+
+        shard.Count(kind: arrays);
+        shard.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<T>()));
     }
 
-    private static FixedQ4816[] CreateReachScratch(int length, WorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+    // A reach scratch array, counted at its creation whatever its length.
+    private static FixedQ4816[] CreateReachScratch(int length, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
         var rows = new FixedQ4816[length];
-        work.Count(kind: arrays);
-        work.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<FixedQ4816>()));
+
+        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
         return rows;
     }
 

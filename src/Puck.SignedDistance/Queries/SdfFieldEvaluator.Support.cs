@@ -30,4 +30,11 @@ public sealed partial class SdfFieldEvaluator {
     public static bool IsSupportedShape(SdfShapeType shape) {
         return (SdfFieldShapes.Contains(value: shape) && SdfFieldShapes.ContactOf(value: shape));
     }
+    /// <summary>Returns whether a reading can evaluate the shape.</summary>
+    /// <param name="shape">The shape.</param>
+    /// <param name="reading">The field reading.</param>
+    /// <returns>Whether the shape has a point reader under that reading.</returns>
+    public static bool IsSupportedShape(SdfShapeType shape, SdfFieldReading reading) => (reading == SdfFieldReading.Contact)
+        ? IsSupportedShape(shape: shape)
+        : (SdfFieldShapes.Contains(value: shape) && (SdfFieldShapes.ShapePointOf(value: shape) != SdfShapePointAction.Unsupported));
 }

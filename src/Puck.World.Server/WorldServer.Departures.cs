@@ -94,6 +94,8 @@ public sealed partial class WorldServer {
                 grant: grant
             );
         }
+        // The departure is this authority's evidence that it sent the traveller away, which a return here lands by.
+        m_transferEscrow.RecordDeparture(mobility: in mobility);
 
         DepartureTap?.Invoke(
             arg1: transferId,
@@ -159,6 +161,8 @@ public sealed partial class WorldServer {
             index: detached.Slot,
             mobility: detached.Mobility
         );
+        // The traveller never left.
+        m_transferEscrow.ForgetDeparture(incarnation: detached.Mobility.Incarnation);
         m_population.SetBodyColor(
             color: detached.BodyColor,
             slot: detached.Slot

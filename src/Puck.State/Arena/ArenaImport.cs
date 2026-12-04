@@ -44,7 +44,7 @@ public sealed partial class StateArena {
             return false;
         }
 
-        if (reservation is not null) { ApplyReservation(reservation: reservation); }
+        if (reservation is not null) { CommitReservation(reservation: reservation); }
 
         // The rows nested on a row this load replaces read its line from their own epochs, so they settle on its old line
         // before the load moves it; a nested row the load replaces too takes the clock the load stores.

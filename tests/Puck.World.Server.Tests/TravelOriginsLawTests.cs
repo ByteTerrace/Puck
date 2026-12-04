@@ -60,21 +60,19 @@ public sealed class TravelOriginsLawTests {
         Assert.Equal(expected: $"world-{(WorldTravelOrigins.MaxDepth + 4)}", actual: way.Last!.Value.Authority);
     }
 
-    // THE LAW: the way back carries the address that reaches its world on another host, through the federation wire
-    // both ways: a door records where the authority it left said it is reached, the reservation that returns a traveller
-    // there says it comes back the way it came, and the destination answers the door it sets the traveller down out of.
+    // THE LAW: the way back crosses the federation wire both ways: the reservation that returns a traveller says it
+    // comes back the way it came, its record names the authority and door it left, and the destination answers the door
+    // it sets the traveller down out of.
     [Fact]
-    public void TheWayBackCarriesItsAddressAcrossTheWire() {
-        var way = WorldTravelOrigins.Arrive(door: "moon-door/glass", endpoint: "10.0.0.7:7800", from: "lab", held: null, here: "moon");
+    public void TheWayBackCrossesTheWire() {
+        var way = WorldTravelOrigins.Arrive(door: "moon-door/glass", from: "lab", held: null, here: "moon");
         var traveller = new WorldEntityAddress(Authority: "lab", Generation: 3, Index: 0);
-        var request = Request(counterpart: "moon-door/glass", incarnation: traveller, returnsToOrigin: true, sourceEndpoint: "10.0.0.9:7801") with {
+        var request = Request(counterpart: "moon-door/glass", incarnation: traveller, returnsToOrigin: true) with {
             Members = [Member(incarnation: traveller) with { Mobility = new WorldMobilityIdentity(DepartedFrom: traveller, Epoch: 1, Incarnation: traveller, Origins: way) }],
         };
 
-        Assert.Equal(expected: new WorldTravelOrigin(Authority: "lab", Door: "moon-door/glass", Endpoint: "10.0.0.7:7800"), actual: way!.Last!.Value);
         Assert.True(condition: WorldFederationCodec.TryDecodeReservation(body: WorldFederationCodec.EncodeReservation(request: request), failure: out var failure, request: out var decoded), userMessage: failure.ToString());
         Assert.Equal(expected: "moon-door/glass", actual: decoded!.Counterpart);
-        Assert.Equal(expected: "10.0.0.9:7801", actual: decoded.SourceEndpoint);
         Assert.True(condition: decoded.ReturnsToOrigin);
         Assert.Equal(expected: way, actual: decoded.Members[0].Mobility!.Value.Origins);
 
@@ -85,12 +83,15 @@ public sealed class TravelOriginsLawTests {
         Assert.Equal(expected: frame, actual: answered!.CounterpartFrame);
     }
 
-    // THE LAW: the one door a way back lands by. A world lands a traveller as a return to its origin only if it held that
-    // traveller, so a way back forged to name a world that never sent the traveller is refused there, by name, however
-    // honest the host that sends it; a traveller minted there comes back. The same traveller crossing by an ordinary door
-    // is the destination's admission's to decide, and a door this world's document does not hold is refused by name.
+    // THE LAW: the one door a way back lands by. A world lands a traveller as a return to its origin only if it recorded
+    // that traveller's departure and the traveller comes back at a later epoch than it left at. A way back forged to name
+    // a world that never sent the traveller is refused there, by name, however honest the host that sends it: one for a
+    // stranger, one for an incarnation in this world's own namespace it never sent away (a namespace is no evidence), and
+    // one replaying the very epoch the traveller left at. The same stranger crossing by an ordinary door is the
+    // destination's admission's to decide, a door this world's document does not hold is refused by name, and the
+    // traveller this world sent away comes back.
     [Fact]
-    public void AWorldLandsAReturnOnlyForATravellerItHeld() {
+    public void AWorldLandsAReturnOnlyForATravellerItSentAway() {
         var stranger = new WorldEntityAddress(Authority: "elsewhere/world", Generation: 7, Index: 0);
 
         using (var ordinary = Fixtures.FreshServer()) {
@@ -100,31 +101,62 @@ public sealed class TravelOriginsLawTests {
         }
 
         using var fixture = Fixtures.FreshServer();
-        var native = new WorldEntityAddress(Authority: fixture.Server.AuthorityIdentity, Generation: 7, Index: 3);
-        var forged = fixture.Server.ReserveTransfer(request: Request(incarnation: stranger, returnsToOrigin: true, transferId: 1));
+        var server = fixture.Server;
+
+        Assert.True(condition: server.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: 0), Slot: 0)).Accepted);
+
+        var departed = server.ExecuteAuthorityOperation(operation: () => server.DetachForTransfer(slot: 0, transferId: 40))!.Mobility;
+        var unsent = new WorldEntityAddress(Authority: server.AuthorityIdentity, Generation: 7, Index: 3);
+        var forged = server.ReserveTransfer(request: Request(incarnation: stranger, returnsToOrigin: true, transferId: 1));
 
         Assert.False(condition: forged.Accepted, userMessage: "a return naming a world that never held the traveller was expected to refuse");
         Assert.Contains(actualString: forged.Reason, expectedSubstring: "never held");
 
-        var nowhere = fixture.Server.ReserveTransfer(request: Request(counterpart: "nowhere/glass", incarnation: native, returnsToOrigin: true, transferId: 2));
+        var native = server.ReserveTransfer(request: Request(epoch: 1, incarnation: unsent, returnsToOrigin: true, transferId: 2));
+
+        Assert.False(condition: native.Accepted, userMessage: "a return of an incarnation in this namespace that never left here was expected to refuse");
+        Assert.Contains(actualString: native.Reason, expectedSubstring: "never held");
+
+        var stale = server.ReserveTransfer(request: Request(epoch: departed.Epoch, incarnation: departed.Incarnation, returnsToOrigin: true, transferId: 3));
+
+        Assert.False(condition: stale.Accepted, userMessage: "a return at the epoch the traveller left at was expected to refuse");
+        Assert.Contains(actualString: stale.Reason, expectedSubstring: "never held");
+
+        var nowhere = server.ReserveTransfer(request: Request(counterpart: "nowhere/glass", epoch: (departed.Epoch + 1), incarnation: departed.Incarnation, returnsToOrigin: true, transferId: 4));
 
         Assert.False(condition: nowhere.Accepted, userMessage: "a counterpart naming no face here was expected to refuse");
         Assert.Contains(actualString: nowhere.Reason, expectedSubstring: "nowhere");
 
-        var home = fixture.Server.ReserveTransfer(request: Request(incarnation: native, returnsToOrigin: true, transferId: 3));
+        var home = server.ReserveTransfer(request: Request(epoch: (departed.Epoch + 1), incarnation: departed.Incarnation, returnsToOrigin: true, transferId: 5));
 
         Assert.True(condition: home.Accepted, userMessage: home.Reason);
     }
+    // THE LAW: where another authority is reached comes only from a row naming that one authority: a signsDirectly pin's
+    // subject or an exact federatedAuthority domain. A row for another authority, or the any-authority row, vouches for
+    // no endpoint, so a way back to an authority nothing here names takes its door's fallback.
+    [Fact]
+    public void AnEndpointIsVouchedOnlyByARowNamingItsAuthority() {
+        IReadOnlyList<WorldAdmissionEntry> rows = [
+            new WorldAdmissionEntry(Domain: WorldAdmissionEntry.AnyAuthority, Mode: WorldAdmissionTrustMode.FederatedAuthority, Grants: [], Endpoint: "10.0.0.1:1"),
+            new WorldAdmissionEntry(Domain: "lab/world", Mode: WorldAdmissionTrustMode.FederatedAuthority, Grants: [], Endpoint: "10.0.0.7:7800"),
+            new WorldAdmissionEntry(Domain: new string(c: 'a', count: 64), Mode: WorldAdmissionTrustMode.SignsDirectly, Grants: [], Subject: "moon/world", Endpoint: "10.0.0.9:7801"),
+        ];
 
-    private static WorldTransferReservationMember Member(WorldEntityAddress incarnation) => new(
+        Assert.Equal(expected: "10.0.0.7:7800", actual: WorldAdmissionEntry.ReachedAt(authority: "lab/world", rows: rows));
+        Assert.Equal(expected: "10.0.0.9:7801", actual: WorldAdmissionEntry.ReachedAt(authority: "moon/world", rows: rows));
+        Assert.Null(@object: WorldAdmissionEntry.ReachedAt(authority: "forged/world", rows: rows));
+        Assert.Null(@object: WorldAdmissionEntry.ReachedAt(authority: "lab/world", rows: null));
+    }
+
+    private static WorldTransferReservationMember Member(WorldEntityAddress incarnation, ulong epoch = 0) => new(
         Principal: Principal.Console,
         PreferredSlot: 0,
         Identity: null,
         Source: default,
         BodyColor: default,
-        Mobility: new WorldMobilityIdentity(DepartedFrom: incarnation, Epoch: 0, Incarnation: incarnation)
+        Mobility: new WorldMobilityIdentity(DepartedFrom: incarnation, Epoch: epoch, Incarnation: incarnation)
     );
-    private static WorldTransferReservationRequest Request(WorldEntityAddress incarnation, bool returnsToOrigin, ulong transferId = 1, string? counterpart = null, string? sourceEndpoint = null) => new(
+    private static WorldTransferReservationRequest Request(WorldEntityAddress incarnation, bool returnsToOrigin, ulong transferId = 1, string? counterpart = null, ulong epoch = 0) => new(
         TransferId: transferId,
         SourceAuthority: "origin/world",
         SourceRateHz: 30,
@@ -134,9 +166,8 @@ public sealed class TravelOriginsLawTests {
         BorderCapacity: null,
         PartyAllOrNothing: true,
         PeerAdmission: false,
-        Members: [Member(incarnation: incarnation)],
+        Members: [Member(epoch: epoch, incarnation: incarnation)],
         Counterpart: counterpart,
-        SourceEndpoint: sourceEndpoint,
         ReturnsToOrigin: returnsToOrigin
     );
 }

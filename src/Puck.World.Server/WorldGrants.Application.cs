@@ -252,7 +252,8 @@ public sealed partial class WorldGrants {
     /// <returns><see langword="true"/> when every gate cleared (and the dispatch was charged, when metered).</returns>
     internal bool TryAdmitMutation(Principal principal, WorldSection section, int kindOrdinal, GrantSubject? rowScopedEditSubject, GrantSubject? rowScopedMutateSubject, bool meter, out WorldMutationAdmission admission) {
         var sectionSubject = GrantSubject.Section(section: section);
-        if (!IsOperator(principal) && (section == WorldSection.Grants || section.IsProgram())) {
+        // The one door an operator-only section's writes pass (WorldSectionFacts.IsOperatorOnly): no grant reaches it.
+        if (!IsOperator(principal) && section.IsOperatorOnly()) {
             admission = new WorldMutationAdmission(WorldMutationAdmissionRule.SectionDenied, default, sectionSubject, sectionSubject, default, 0);
             return false;
         }

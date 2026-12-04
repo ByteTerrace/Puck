@@ -5,7 +5,7 @@ namespace Puck.Vulkan;
 /// <summary>
 /// The SPIR-V capabilities a shader module may declare on a Vulkan device Puck creates, and the check every module
 /// passes before <c>vkCreateShaderModule</c> (<see cref="Factories.VulkanShaderModuleFactory"/>). A capability is
-/// enabled when Vulkan 1.3 core grants it to every device, or when it needs a device feature that
+/// enabled when Vulkan 1.3 core grants it to every device, or when it needs a device feature or subgroup support that
 /// <see cref="Factories.VulkanLogicalDeviceFactory"/> requires at creation and refuses a device without; or, for an
 /// optional capability (<see cref="Optional"/>), when the device was created with it
 /// (<see cref="GpuDeviceCapabilities.Optional"/>). A module declaring any other capability is refused by name when it is
@@ -29,26 +29,27 @@ public static class VulkanShaderCapabilities {
     /// <summary>The SPIR-V <c>ClipDistance</c> capability, with which the mesh and shadow passes clip a body at a portal's
     /// glass. Requires the device's <c>shaderClipDistance</c> feature.</summary>
     public const uint ClipDistance = 32u;
-    /// <summary>The SPIR-V storage-image formats beyond the core set, including R8 and R8G8 handoff visibility.
-    /// Requires the device's <c>shaderStorageImageExtendedFormats</c> feature.</summary>
+    /// <summary>The SPIR-V storage-image formats beyond the core set, which an author's shader interface declares with an
+    /// <c>r8</c> or <c>rg8</c> storage image (<c>ShaderInterface.StorageFormatSpelling</c>). Requires the device's
+    /// <c>shaderStorageImageExtendedFormats</c> feature.</summary>
     public const uint StorageImageExtendedFormats = 49u;
     /// <summary>The SPIR-V <c>StorageImageWriteWithoutFormat</c> capability, with which a probe kernel writes its output
     /// storage image with no format qualifier (<c>-fspv-use-unknown-image-format</c>). Requires the device's
     /// <c>shaderStorageImageWriteWithoutFormat</c> feature.</summary>
     public const uint StorageImageWriteWithoutFormat = 56u;
-    /// <summary>The SPIR-V <c>StorageBufferArrayDynamicIndexing</c> capability, with which the mesh words' slab read
-    /// indexes an array of storage buffers. Requires the device's <c>shaderStorageBufferArrayDynamicIndexing</c>
-    /// feature.</summary>
-    public const uint StorageBufferArrayDynamicIndexing = 30u;
     /// <summary>The SPIR-V <c>ImageQuery</c> capability, for an image's size and levels.</summary>
     public const uint ImageQuery = 50u;
-    /// <summary>The SPIR-V <c>GroupNonUniform</c> capability, for the subgroup's lanes.</summary>
+    /// <summary>The SPIR-V <c>GroupNonUniform</c> capability, for the subgroup's lanes. Requires basic subgroup
+    /// operations in the module's stage (<c>VkPhysicalDeviceSubgroupProperties</c>).</summary>
     public const uint GroupNonUniform = 61u;
-    /// <summary>The SPIR-V <c>GroupNonUniformVote</c> capability, for a subgroup's all, any and all-equal votes.</summary>
+    /// <summary>The SPIR-V <c>GroupNonUniformVote</c> capability, for a subgroup's all, any and all-equal votes.
+    /// Requires subgroup votes in the module's stage.</summary>
     public const uint GroupNonUniformVote = 62u;
-    /// <summary>The SPIR-V <c>GroupNonUniformArithmetic</c> capability, for subgroup sums.</summary>
+    /// <summary>The SPIR-V <c>GroupNonUniformArithmetic</c> capability, for subgroup sums. Requires subgroup arithmetic
+    /// in the module's stage.</summary>
     public const uint GroupNonUniformArithmetic = 63u;
-    /// <summary>The SPIR-V <c>GroupNonUniformBallot</c> capability, for subgroup ballots.</summary>
+    /// <summary>The SPIR-V <c>GroupNonUniformBallot</c> capability, for subgroup ballots. Requires subgroup ballots in
+    /// the module's stage.</summary>
     public const uint GroupNonUniformBallot = 64u;
     /// <summary>The SPIR-V <c>DrawParameters</c> capability used to read indirect mesh identities through
     /// <c>DrawIndex</c>. Requires <c>shaderDrawParameters</c>.</summary>
@@ -56,12 +57,6 @@ public static class VulkanShaderCapabilities {
     /// <summary>The SPIR-V fragment demotion capability used by the view-local character fade. Requires
     /// <c>shaderDemoteToHelperInvocation</c>.</summary>
     public const uint DemoteToHelperInvocation = 5379u;
-    /// <summary>The SPIR-V <c>ShaderNonUniform</c> capability, for the <c>NonUniform</c> decoration
-    /// <c>NonUniformResourceIndex</c> compiles to. Vulkan 1.2 core.</summary>
-    public const uint ShaderNonUniform = 5301u;
-    /// <summary>The SPIR-V <c>StorageBufferArrayNonUniformIndexing</c> capability, with which the slab read indexes its
-    /// storage buffers by each lane's own value. Requires <c>shaderStorageBufferArrayNonUniformIndexing</c>.</summary>
-    public const uint StorageBufferArrayNonUniformIndexing = 5308u;
     /// <summary>The SPIR-V <c>RayQueryKHR</c> capability, with which a compute kernel traces an inline ray query
     /// (SPIR-V headers 1.4.363, <c>SpvCapabilityRayQueryKHR</c>). Requires <c>rayQuery</c>, which a device has only with
     /// <see cref="GpuOptionalCapabilities.RayQuery"/>.</summary>
@@ -84,16 +79,13 @@ public static class VulkanShaderCapabilities {
         (ClipDistance, "ClipDistance", "the shaderClipDistance feature every device is created with"),
         (StorageImageExtendedFormats, "StorageImageExtendedFormats", "the shaderStorageImageExtendedFormats feature every device is created with"),
         (StorageImageWriteWithoutFormat, "StorageImageWriteWithoutFormat", "the shaderStorageImageWriteWithoutFormat feature every device is created with"),
-        (StorageBufferArrayDynamicIndexing, "StorageBufferArrayDynamicIndexing", "the shaderStorageBufferArrayDynamicIndexing feature every device is created with"),
         (ImageQuery, "ImageQuery", "Vulkan core"),
-        (GroupNonUniform, "GroupNonUniform", "Vulkan 1.1 core"),
-        (GroupNonUniformVote, "GroupNonUniformVote", "Vulkan 1.1 core"),
-        (GroupNonUniformArithmetic, "GroupNonUniformArithmetic", "Vulkan 1.1 core"),
-        (GroupNonUniformBallot, "GroupNonUniformBallot", "Vulkan 1.1 core"),
+        (GroupNonUniform, "GroupNonUniform", "the basic subgroup operations in compute and fragment stages every device is created with"),
+        (GroupNonUniformVote, "GroupNonUniformVote", "the subgroup votes in compute stages every device is created with"),
+        (GroupNonUniformArithmetic, "GroupNonUniformArithmetic", "the subgroup arithmetic in compute and fragment stages every device is created with"),
+        (GroupNonUniformBallot, "GroupNonUniformBallot", "the subgroup ballots in compute and fragment stages every device is created with"),
         (DrawParameters, "DrawParameters", "the shaderDrawParameters feature every device is created with"),
         (DemoteToHelperInvocation, "DemoteToHelperInvocation", "the shaderDemoteToHelperInvocation feature every device is created with"),
-        (ShaderNonUniform, "ShaderNonUniform", "Vulkan 1.2 core"),
-        (StorageBufferArrayNonUniformIndexing, "StorageBufferArrayNonUniformIndexing", "the shaderStorageBufferArrayNonUniformIndexing feature every device is created with"),
     ];
 
     /// <summary>Gets every capability a module may declare only on a device created with an optional capability, each

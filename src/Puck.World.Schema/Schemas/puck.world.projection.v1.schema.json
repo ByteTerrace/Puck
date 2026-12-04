@@ -1022,7 +1022,7 @@
                     "type": "integer"
                   },
                   "growth": {
-                    "description": "Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back.",
+                    "description": "Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.",
                     "type": "integer"
                   },
                   "build": {
@@ -1171,7 +1171,7 @@
           "default": null
         },
         "awaitedWorkShare": {
-          "description": "The share of the frame\u0027s idle GPU time (what its own work leaves of the display\u0027s period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; a boot\u0027s arrival and streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.",
+          "description": "The share of the frame\u0027s idle GPU time (what its own work leaves of the display\u0027s period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.",
           "type": [
             "number",
             "null"

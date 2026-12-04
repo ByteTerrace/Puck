@@ -981,6 +981,27 @@ public sealed partial class WorldDocument {
                 candidate = (current with { GrantsRaw = grants });
 
                 return true;
+            case WorldMutation.UpsertAdmission m:
+                candidate = (current with { Admission = Upsert(list: (current.Admission ?? []), item: m.Entry, keys: WorldRowKeys.Admission) });
+
+                return true;
+            case WorldMutation.RemoveAdmission m: {
+                    // Every arrival half of the identity goes: the key's third part splits one namespace, never two trusts.
+                    var admission = (current.Admission ?? []);
+                    var kept = admission.Where(predicate: row => !((WorldRowKeys.Admission.Of(row: row) is var key) &&
+                        string.Equals(a: key.Domain, b: m.Domain, comparisonType: StringComparison.Ordinal) &&
+                        string.Equals(a: key.Subject, b: m.Subject, comparisonType: StringComparison.Ordinal))).ToArray();
+
+                    if (kept.Length == admission.Count) {
+                        candidate = current;
+                        reason = $"no admission row for '{m.Domain}'{((m.Subject is { } subject) ? $" subject '{subject}'" : " without a subject")}";
+
+                        return false;
+                    }
+                    candidate = (current with { Admission = ((kept.Length == 0) ? null : kept) });
+
+                    return true;
+                }
             case WorldMutation.UpsertHudPanel m:
                 candidate = (current with {
                     HudRaw = (current.Hud with {

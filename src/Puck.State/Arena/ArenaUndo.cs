@@ -636,6 +636,8 @@ public sealed partial class StateArena {
     private readonly record struct UndoShare(long Entries, long Components, long Payload) {
         public static UndoShare operator +(UndoShare left, UndoShare right) => new(Entries: checked(left.Entries + right.Entries), Components: checked(left.Components + right.Components), Payload: checked(left.Payload + right.Payload));
         public static UndoShare operator -(UndoShare left, UndoShare right) => new(Entries: (left.Entries - right.Entries), Components: (left.Components - right.Components), Payload: (left.Payload - right.Payload));
+        // A change of share kept only where it rises.
+        public UndoShare Rises => new(Entries: Math.Max(val1: 0L, val2: Entries), Components: Math.Max(val1: 0L, val2: Components), Payload: Math.Max(val1: 0L, val2: Payload));
     }
     private static int UndoPositionCount(StateCatalog catalog, ArenaColumn column, ArenaRowLayout layout, int row) {
         if (!layout.HasColumn(column: column)) { return 0; }
@@ -679,17 +681,42 @@ public sealed partial class StateArena {
             if (group.Contains(row: row)) { group.Resize(share: ((group.Share - before) + after)); }
         }
     }
-    // The undo work of a change of the row's room: each group holding it resizes its segments, and a move or a shrink
-    // re-addresses the entries they retain (or sheds them, which costs no more).
-    private long UndoWorkOf(int row, bool remaps) {
+    // The undo work of a change of the row's room: each group holding it resizes its segments to its share (the one it
+    // holds, or the share `shares` gives it in m_undo's order), and a move or a shrink re-addresses the entries they
+    // retain, and `added` more each (or sheds them, which costs no more).
+    private long UndoWorkOf(int row, bool remaps, UndoShare[]? shares = null, long added = 0L) {
         var work = 0L;
 
         if (m_undo is not null) {
+            var index = 0;
+
             foreach (var group in m_undo.Values) {
-                if (group.Contains(row: row)) { work += (((group.Depth + 1L) * (group.Share.Entries + group.Share.Components)) + (remaps ? group.EntryCount : 0L)); }
+                if (group.Contains(row: row)) {
+                    var share = ((shares is null) ? group.Share : shares[index]);
+
+                    work = checked(work + (((group.Depth + 1L) * (share.Entries + share.Components)) + (remaps ? (group.EntryCount + added) : 0L)));
+                }
+                index++;
             }
         }
         return work;
+    }
+    // The dearest share each group (in m_undo's order) can hold while a reservation's steps land, whatever their
+    // order: what it holds now, raised by every step of one of its rows that raises the row's share.
+    private UndoShare[]? DearestUndoShares(ReadOnlySpan<ArenaPlacementStep> steps) {
+        if ((m_undo is null) || steps.IsEmpty) { return null; }
+        var shares = new UndoShare[m_undo.Count];
+        var index = 0;
+
+        foreach (var group in m_undo.Values) {
+            var share = group.Share;
+
+            foreach (var step in steps) {
+                if (group.Contains(row: step.Row)) { share += (UndoRowShareAt(row: step.Row, capacity: step.To.CellCapacity) - UndoRowShareAt(row: step.Row, capacity: step.From.CellCapacity)).Rises; }
+            }
+            shares[index++] = share;
+        }
+        return shares;
     }
     // The retained journal's worst case once a reservation applies: each group's kept shares, moved by the shares of
     // the rows the reservation changes.
@@ -704,8 +731,7 @@ public sealed partial class StateArena {
             } else {
                 foreach (var step in reservation.Steps) {
                     if (group.Contains(row: step.Row)) {
-                        share = ((share - UndoRowShare(catalog: m_catalog, layout: (m_layout[step.Row] with { CellCapacity = step.From.CellCapacity }), row: step.Row))
-                            + UndoRowShare(catalog: m_catalog, layout: (m_layout[step.Row] with { CellCapacity = step.To.CellCapacity }), row: step.Row));
+                        share = ((share - UndoRowShareAt(row: step.Row, capacity: step.From.CellCapacity)) + UndoRowShareAt(row: step.Row, capacity: step.To.CellCapacity));
                     }
                 }
             }
@@ -713,6 +739,8 @@ public sealed partial class StateArena {
         }
         return bytes;
     }
+    // One row's share at a capacity it may take.
+    private UndoShare UndoRowShareAt(int row, int capacity) => UndoRowShare(catalog: m_catalog, layout: (m_layout[row] with { CellCapacity = capacity }), row: row);
     private ArenaUndoGroup RequireUndo(string group) => (((m_undo is not null) && m_undo.TryGetValue(key: group, value: out var state))
         ? state
         : throw new InvalidOperationException(message: $"Arena has no undo group '{group}'."));

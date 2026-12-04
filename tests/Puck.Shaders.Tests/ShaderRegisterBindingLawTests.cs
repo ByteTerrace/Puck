@@ -17,6 +17,7 @@ public sealed partial class ShaderRegisterBindingLawTests {
         "ComputeShaderSource",
         "Direct3D11KernelSource",
         "FragmentShaderSource",
+        "ProbeKernelSource",
         "VertexShaderSource",
     ];
     // The trees, repository-relative, whose pipeline sources (each *.hlsl and *.graph.json) a tree compile packages: the
@@ -24,7 +25,7 @@ public sealed partial class ShaderRegisterBindingLawTests {
     private static readonly string[] PipelineTrees = ["worlds", "tests/Shared/Pipelines"];
     private const string PipelineItemType = "PipelineSource";
     // The item types build/Shaders.targets compiles as stage sources, whose include closures it compiles with them.
-    private static readonly string[] StageItemTypes = ["ComputeShaderSource", "FragmentShaderSource", "VertexShaderSource"];
+    private static readonly string[] StageItemTypes = ["ComputeShaderSource", "FragmentShaderSource", "ProbeKernelSource", "VertexShaderSource"];
 
     [GeneratedRegex(pattern: @"vk::binding\(\s*(?<binding>\d+)\s*(?:,\s*(?<set>\d+)\s*)?\)")]
     private static partial Regex BindingAttribute();

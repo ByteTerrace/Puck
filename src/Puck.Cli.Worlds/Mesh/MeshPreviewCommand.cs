@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 
+using Puck.Abstractions.Counting;
 using Puck.Assets;
 using Puck.SdfVm;
 using Puck.World.Client;
@@ -94,6 +95,9 @@ public static class MeshPreviewCommand {
         clock.Stop();
         using var heavy = WorldAdmission.HoldHeavy(kind: MeshCommand.PeakOf(selected: selected), verb: Verb, waitSeconds: wait);
         clock.Start();
+        var work = new WorkCounterWindow();
+
+        work.Open(sources: MeshCpuBake.WorkSources);
         var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene, surfaceOnly: level == 0);
         var bakeSeconds = clock.Elapsed.TotalSeconds;
         var subject = Join(anchor: anchor, baked: baked, level: level, scene: scene, selected: selected, openEdges: openEdges, report: out var report);
@@ -141,6 +145,7 @@ public static class MeshPreviewCommand {
         text.Append(provider: CultureInfo.InvariantCulture, handler: $"  {(animated ? "animated: the pooled rest pose" : "static")}, baked on the CPU through the field evaluator in {bakeSeconds:0.0} s, {chosen.Count} view(s) drawn in {drawn.Elapsed.TotalSeconds:0.0} s\n");
         text.Append(provider: CultureInfo.InvariantCulture, handler: $"  creation frame (−Z front, +X the subject's right, metres): x {low.X:0.000}..{high.X:0.000}, y {low.Y:0.000}..{high.Y:0.000}, z {low.Z:0.000}..{high.Z:0.000}\n");
         text.Append(value: report);
+        MeshCpuBake.AppendWork(heading: "bake", output: text, window: work);
         foreach (var file in files) {
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"  {CliPaths.ToDisplay(fullPath: file)}\n");
         }

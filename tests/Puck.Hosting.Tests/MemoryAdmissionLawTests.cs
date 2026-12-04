@@ -237,7 +237,8 @@ public sealed class MemoryAdmissionLawTests {
     [Fact]
     public void TwoBakesForcedWindowsAndFirstGroupsLeaveTheAllowanceToEachOthersRefinements() {
         const long Readback = (64L * Mebibyte);
-        var account = new MemoryAccount(availablePhysicalBytes: static () => (512L * Mebibyte), clock: static () => 1L, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
+        // No working set past the margin: every step here stands past the room, as on a machine whose bakes fill theirs.
+        var account = new MemoryAccount(authoringWorkingSet: 0L, availablePhysicalBytes: static () => (512L * Mebibyte), clock: static () => 1L, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
 
         Assert.Equal(expected: ((128L * Mebibyte), (512L * Mebibyte)), actual: (account.Headroom, account.AuthoringMargin));
 
@@ -296,7 +297,7 @@ public sealed class MemoryAdmissionLawTests {
     public void AHolderKeptPastTheCapHandsOnWhenRoomComesBackUnlessItWasForcedAgain() {
         var now = 1L;
         var free = (512L * Mebibyte);
-        var account = new MemoryAccount(availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
+        var account = new MemoryAccount(authoringWorkingSet: 0L, availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), reclaim: static () => { });
 
         MemoryAccount.Owner Authoring(string name) => account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: name);
         using var first = Authoring(name: "first");
@@ -468,6 +469,33 @@ public sealed class MemoryAdmissionLawTests {
         second.Dispose();
         Assert.True(condition: third.TryReserveForced(peak: Mebibyte));
         Assert.Equal(expected: 3L, actual: account.ReadAdmission(pool: PhysicalMemory.Host).ForcedJobs);
+    }
+    // A machine whose free memory other programs took below the authoring margin still admits authoring's bounded working
+    // set, down to the headroom and never past it, and none of it while the system signals low memory.
+    [Fact]
+    public void AuthoringKeepsItsWorkingSetWhenOtherProgramsTakeTheMargin() {
+        var now = 1L;
+        var low = false;
+        var free = (400L * Mebibyte);
+        var account = new MemoryAccount(availablePhysicalBytes: () => free, clock: () => now, installedPhysicalBytes: (4L * Gibibyte), lowMemorySignaled: () => low, reclaim: static () => { });
+        using var first = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "first");
+        using var second = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "second");
+
+        Assert.Equal(expected: ((128L * Mebibyte), (512L * Mebibyte), (256L * Mebibyte)), actual: (account.Headroom, account.AuthoringMargin, account.AuthoringWorkingSet));
+        Assert.True(condition: first.TryReserve(peak: (200L * Mebibyte)));
+        Assert.False(condition: second.TryReserve(peak: (100L * Mebibyte)));
+        Assert.True(condition: second.TryReserve(peak: (56L * Mebibyte)));
+        second.ReleaseReservation();
+        // The machine's floor bounds the working set: with 300 MiB free, 172 MiB is all the pool may promise.
+        free = (300L * Mebibyte);
+        now += MemoryAccount.AvailableInterval;
+        Assert.False(condition: second.TryReserve(peak: Mebibyte));
+        first.ReleaseReservation();
+        Assert.True(condition: second.TryReserve(peak: (172L * Mebibyte)));
+        second.ReleaseReservation();
+        low = true;
+        now += MemoryAccount.AvailableInterval;
+        Assert.False(condition: second.TryReserve(peak: Mebibyte));
     }
     [Fact]
     public void AuthoringDrawsOnTheMachinesMeasuredRoomApartFromThePlayBarUnlessThePlayBarHoldsIt() {

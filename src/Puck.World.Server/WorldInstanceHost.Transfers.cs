@@ -469,7 +469,6 @@ public sealed partial class WorldInstanceHost {
             // The destination resolves a mapped portal arrival's door against its own document and answers its frame,
             // so a source needs no copy of that document to set its travellers down out of one of its doors.
             Counterpart: (((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.AdjacencyCounterpart is null)) ? transfer.Counterpart : null),
-            SourceEndpoint: source.Door?.ReachedAt,
             ReturnsToOrigin: (transfer.Origin is not null)
         ));
 
@@ -1228,9 +1227,7 @@ public sealed partial class WorldInstanceHost {
             referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
             scopeKey: CohortScopeKey(cohort: cohort, destination: destination, source: instance),
-            source: instance,
-            standing: false,
-            waiting: out _
+            source: instance
         )) {
             CloseAdjacency(
                 hit: in hit,
@@ -1342,9 +1339,7 @@ public sealed partial class WorldInstanceHost {
             referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
             scopeKey: CohortScopeKey(cohort: cohort, destination: group.Destination, source: instance),
-            source: instance,
-            standing: false,
-            waiting: out _
+            source: instance
         )) {
             if (m_narration.HasNarrationSink) {
                 m_narration.Narrate(

@@ -1735,18 +1735,21 @@ escrow's one landing, from the commit member's `CrossedDoor`), so the source
 sends it as held and its detach comparison is unaffected. A door whose route
 leads to `$origin` reads the record in the portal scan's resolution
 (`TryResolveOrigin`): the last door's authority, else the first's, as a running
-instance of this host or, failing that, at the endpoint the door recorded
-(`WorldTravelOrigin.Endpoint`, which the destination wrote from the
-reservation's `SourceEndpoint`, the source door's `WorldPeerHost.ReachedAt`).
-It is enqueued as a mapped transfer out of the recorded face: to the existing
-instance, or to `TransferDestination.Remote` with no document, which
-`TryOpenRemoteAuthority` dials as it dials a fixed remote destination, held to
-the recorded namespace. With neither, the door's `fallback` or a named
-refusal; a return refused for good takes the fallback too
-(`ReturnRefusedPortalCrossing`). The reservation carries `ReturnsToOrigin`, and
-the destination's escrow lands such a member only if it held the traveller
-(`HeldBefore`: it minted the incarnation or keeps a credential for it), so a
-forged record cannot deliver a traveller into a world that never sent it. A
+instance of this host or, failing that, at the endpoint this world's own
+admission rows vouch for that authority (`WorldAdmissionEntry.ReachedAt`, the
+`endpoint` of the `signsDirectly` pin or exact `federatedAuthority` row naming
+it). The record carries no endpoint, so a forged one steers no host into
+dialling anywhere. It is enqueued as a mapped transfer out of the recorded
+face: to the existing instance, or to `TransferDestination.Remote` with no
+document, which `TryOpenRemoteAuthority` dials as it dials a fixed remote
+destination, held to the recorded namespace. With neither, the door's
+`fallback` or a named refusal; a return refused for good takes the fallback
+too (`ReturnRefusedPortalCrossing`). The reservation carries
+`ReturnsToOrigin`, and the destination's escrow lands such a member, companions
+included, only if it recorded that member's departure and the member comes back
+at a later epoch than it left at (`WorldTransferEscrow.Departed`, from the
+departure table `DetachForTransfer` writes and the escrow checkpoint carries),
+so a forged record cannot deliver a traveller into a world that never sent it. A
 mapped portal reservation also names its `Counterpart`; the destination
 resolves the face against its own document, refuses one that names none, and
 answers its frame (`CounterpartFrame`), which the source maps the travellers
@@ -1955,9 +1958,17 @@ chain and the verifier's age limits. Readers and the idle timer refresh the verd
 when trust changes. The row mailbox checks the cached verdict before applying a request.
 Closing a
 session cancels its observation/intent streams and revokes peer grants through
-the ordinary disconnect lifecycle. Rebuilds disconnect transferred embodiments
-whose admission entry disappeared; socket/control-session owners perform their
-own single disconnect so delayed cleanup cannot revoke a resumed generation.
+the ordinary disconnect lifecycle. Any install that replaces the admission
+policy (a `world.admission` mutation, an undo, a reload, a reset) re-authorizes
+every connected peer in its own authority transition: `TryPrepareDocument`
+folds into the transition the rows a peer no row admits any longer holds, and
+the rows its prior admission minted that its current row does not
+(`WorldGrants.PeerAdmissionRemovals`); `CommitInstall` then mints what the new
+row grants (`WorldGrants.ReauthorizePeers`). A change to the federated-authority
+rows also ends every session, since a session keeps no record of the row that
+admitted it. Re-authorization disconnects transferred embodiments whose
+admission entry disappeared; socket/control-session owners perform their own
+single disconnect so delayed cleanup cannot revoke a resumed generation.
 Authenticated federation connections have their
 own `WorldPeerHost.MaximumFederationConnections` cap (256), independent of
 unauthenticated handshakes and the population table, bounding socket cost and
@@ -2042,13 +2053,19 @@ population body plus grant rows. It takes a `WorldAdmissionVerdict` and nothing
 else—no arm accepts raw `WorldGrant` rows—and only
 `WorldAdmissionDoor` produces one: from a verified attestation claim
 (`TryAdmit`), from an already-verified identity re-matched against a candidate
-document (`TryMatchEntry`, the whole-document rebuild's re-authorization), or
+document (`TryMatchEntry`, the re-authorization an admission change runs), or
 from an authenticated federation authority's namespace (`TryAdmitArrival`).
 A caller with no verdict is refused by name rather than admitted on a default
-seed. `WorldGrants.BuildAdmissionGrants` fills in the two fields a template
-cannot carry—the `Peer` principal, and a `body:<n>` subject for a template
+seed. `WorldAdmissionGrant.MintFor` fills in the two fields a template
+cannot carry—the grantee, and a `body:<n>` subject for a template
 that authored none (`WorldAdmissionGrant.SubjectFor`)—and passes every other
-field through, so an authored template states exactly what the peer holds.
+field through, so an authored template states exactly what the peer or session
+holds.
+
+Only the operator writes the `admission` section: it is operator-only
+(`WorldSectionFacts.IsOperatorOnly`, beside `grants` and the program sections),
+and `WorldGrants.TryAdmitMutation` refuses every other principal's mutation of
+it before it reads a grant, whatever the principal holds.
 
 Verification returns its selected `TrustListEntry`; admission retains its mode
 and complete pinned identity as `WorldAdmissionTrustIdentity`. Reauthorization
