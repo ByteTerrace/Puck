@@ -8,6 +8,8 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 - **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.
 
+- **`origin/lane/quiet-readings`.** The verb review ported and finished its work (quiet stamps on every timing reading) rather than merging it, so the remote branch still holds commits `lead/winter` lacks, mostly work in progress that the port superseded. Deleting a remote branch with unmerged work is yours: delete it, or keep it.
+
 ## Review
 
 - **How your rulings are now kept** (AGENTS.md, the paragraph under the title).
@@ -23,10 +25,13 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - Process skills: 19,800 to about 10,500.
     - `docs/development/`: 46,800 to about 18,200.
     - Area skills: about 390,000 to about 7,300.
-  - The plans are being restored and re-pruned (below).
+  - Plans: 867,000 words to about 330,000, research folders of open plans included, after the restore below.
   - Fable reviewed every lane, and every finding was fixed before landing.
+  - `puck docs links` now fails on done work left in plans, status columns, duplicated sentences and branches that landed and were deleted, reading only the current tree. Its first findings are fixed, and it gates rot at its source from here.
+  - The area skills' 246 eval files went the same way as the process skills'.
   - Not yet started: `docs/reference/` (`cli.md` alone is 66,000 words), `docs/decisions/`, `docs/architecture/`, and the 117,000-word name registry.
-- **The Antigravity plans prune failed review.** It deleted open work (86 of 103 high items), invented text it claimed to fold in, and rewrote owner decisions. Its deletions of built plans were sound and are kept. A Claude Opus lane is restoring the rest from before the prune and re-pruning each item with code evidence; Fable reviews the result before it lands. Until Antigravity shows it can be trusted with prose, it gets only work whose output the code can check.
+- **The Antigravity plans prune failed review.** It deleted open work (86 of 103 high items), invented text it claimed to fold in, and rewrote owner decisions. Its deletions of built plans were sound and are kept. A Claude Opus lane restored the rest with code evidence; Fable's review of that found your rulings and some open designs still missing, and a fix pass homed them before it landed. Antigravity now gets work whose output the code can check, and did that well (the `docs links` rot checks).
+- **The `puck` verb review** deleted five verbs nothing ran or that could not work (`font-atlas`, `bench state-evidence`, `parity`, `determinism`, `nuget version`), about 7,700 lines net. `puck test --reproduce` remains the determinism check. Every timing reading now stamps `quiet` or `no verdict`.
 - **Decisions the lead made that you may want to overturn:**
   - **The integration check.** The lead's full integration check runs on every batch. The test suites run in the bulk window as information, never a gate.
   - **The menu-rules arena growth fix** went to the RTX 2060, which owns state and the arena.
@@ -38,7 +43,7 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
   - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave. Kept for now:
-    - `lane/dsl-defects`, for the row-kind work;
-    - `lane/quiet-readings`, until the verb review that ports its work lands;
-    - `lane/withdrawal-door` on the remote, until the Steam Machine lands the reset.
+    - `lane/withdrawal-door` on the remote, until the Steam Machine's reset lands.
+
+    `lane/dsl-defects` landed with the row-kind rule, so the lead deletes it. `lane/quiet-readings` was ported rather than merged, so its remote copy still holds unmerged commits; deleting it is yours (it is under Decide).
 - **The NVIDIA Vulkan defects page** (`docs/upstream/nvidia-vulkan-spirv-defects.md`) has no driver version, hardware or reproduction. If you have the original sightings, they belong there before a report is filed.
