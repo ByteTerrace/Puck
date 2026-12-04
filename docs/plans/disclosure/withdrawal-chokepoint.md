@@ -8,7 +8,9 @@ property as one invariant, and designs the structural door that holds it, in
 place of the per-path guards the review kept finding ways around. A design
 review of the first draft found sixteen flaws in that door; this revision
 closes each at its cause and [answers them one by one](#the-design-reviews-findings-answered).
-Open work begins at step 3 of [the build order](#the-build-order) (`WorldDeliveryCursor`, `WorldStreamStamp`, `WorldStreamIngress` and `DeliveryLabel` carry the stream-generation and label foundation).
+Steps 1, 2, 3 and 6 of [the build order](#the-build-order) are built, with
+step 3's and step 6's offscreen checks not yet run; steps 4, 5, 7 and 8 are a
+design.
 
 ## Summary
 
@@ -859,128 +861,43 @@ offscreen-renderer checks for anything about a residency or a bind, each with a
 positive control that the same route draws before the cut, and windowed checks
 for the display. The second and third kinds are GPU legs the lead schedules.
 
-Stream generations, ordered ingress (`WorldDeliveryCursor`, `WorldStreamStamp`,
-`WorldStreamIngress`), and frame delivery labels (`DeliveryLabel`,
-`DeliverySpanSource`, `DeliveryLatch`, `RenderGraphRuntime`,
-`ShaderPipelineRenderNode.FrameBindingLabel`) stand in the code (the engine's
-default lease of none is in force; an authored lease stays an
-[open question](#open-questions-and-their-owners)). Still open before retained
-state and copies follow the label:
+Steps 1 and 2, step 3's mechanism and step 6's mechanism are built, and each is
+described where it lives:
 
-- A re-render after a cut reuses the node's temporal history, the view's
-  residency and the binder's settle state, so a picture rendered under the
-  new span can still blend content from before it (steps 3 and 4).
-- A probe that samples a camera's export carries the labels of the exported
-  frames it could have sampled (step 3); a probe that samples a device alone
-  keeps a public label, so the debug world's probe exhibit keeps showing.
-- A view that shares another session's scene carries only its own spans, not
-  those of the mirror it draws from (checked by `WorldSceneProof` at each
-  frame; a span on the shared scene is step 4's holder per route, and mesh
-  reuse is step 7's fence).
+- The stream identity, the generation, the cut and ordered ingress (step 1):
+  [`Puck.World.Protocol`](../../../src/Puck.World.Protocol/README.md) and the
+  cursor's held rows in [`Puck.World.Server`](../../../src/Puck.World.Server/README.md),
+  with the rules on `WorldDeliveryCursor`, `WorldStreamIngress` and
+  `WorldSessionMirror`. Its checks are `StreamGenerationLawTests` and
+  the `one` and `removed` variants of `worlds/debug/disclosure-probe.puck`
+  under `puck disclosure`. The authored lease is
+  [an open question](#open-questions-and-their-owners).
+- The carrying value and the frame latch (step 2), and the withdrawal reset,
+  generation-owned state and labelled publications (step 3): the rendering
+  skill's [runtime contracts](../../../.claude/skills/rendering/references/runtime-contracts.md#image-lifetime-and-results),
+  with the irradiance volume's withdrawal in
+  [mesh irradiance](../../../.claude/skills/rendering/references/mesh-gi.md#what-counts-as-a-lighting-change).
+  Step 2's checks are `RenderGraphRuntimeLawTests` (its `Withdrawal` part) and
+  `StreamGenerationLawTests`; step 3's device-free checks hold by
+  construction of `ShaderPipelineRenderNode.WithdrawIfRetainedEnded`,
+  `ResetIfCheckpointStale` and `RenderGraphSlotResults`.
+- Sharing by proof (step 6): [observation and display](../../architecture/worlds.md#observation-and-display).
 
-3. **The withdrawal reset, generation-owned cells and labelled publications.**
-   The reset of part 5; the owners of part 6 moved as its table lists; exports,
-   probes and comparison holds labelled and checked at each read. Only now are
-   the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), the edge walk,
-   the node's publication withdrawal (WithdrawPublication, deleted in step 3) and
-   the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) deleted, with the epoch
-   table in `WorldViewGraphHost.BindAccess`, the epoch maximum in
-   `WorldScreenBinder.WalkRoute` and the retired access value (now `WorldViewAccess.Withheld`).
-   *Check, device-free:* a feedback image written before a cut reads
-   uninitialized after it; a pass held by its cadence over an intermediate
-   written before the cut records again; a deferred hand-over settled after the
-   cut restores nothing; a readback recorded before the cut and completed after
-   publishes nothing. *Check, offscreen:* a residency that outlives a child
+What is left is below. Step 3's offscreen checks and step 6's checks are open
+though their code is built.
+
+3. **The withdrawal reset's offscreen checks.**
+   *Check, offscreen:* a residency that outlives a child
    screen's cut, with the old reduction still in flight, lights its room
    neutrally until the new reduction is submitted, and its indirect light
    carries none of the screen's light from the cut frame on; a probe attached
    to a camera's export ring samples nothing of the pre-cut slot, and its
    output is refused in the cut frame; a comparison
-   measure of a hold taken before the cut is refused.
-   *In the code:* each node unions into one retained label every label it stores:
-   each committed frame's binding label, its capture pin's source and a
-   re-presented selection (`ShaderPipelineRenderNode.Retain`). The runtime's
-   generation pass (`RenderGraphRuntime.ApplyGenerations`), which runs in
-   `ProduceFrameCore` after the frame's latch is set and before anything
-   schedules, asks each node to reset if the latch refuses that label
-   (`WithdrawIfRetainedEnded`). The reset unpublishes, uninitializes every
-   stored instance and the cadence signatures, clears the input generations
-   and advances `ShaderPipelineRenderNode.Generation`
-   (`RenderGraphGeneration`), which nothing else advances; the runtime then
-   forgets the instance's outputs and calls
-   `IRenderGraphPackageFactory.DropGeneration`, which `ReleaseGraph` also
-   calls with the current generation. No edge walk replaces the old one,
-   because a reader's binding label already includes each producer's output
-   label (`RenderGraphRuntime.Bind`), so a reader of a cut picture holds the
-   ended span and resets itself. A cadence checkpoint records the generation
-   it was taken under, and restoring one from an earlier generation resets
-   again instead (`ResetIfCheckpointStale`), so a deferred hand-over settled
-   after the cut restores nothing. Package state is generation-owned: the
-   recorder context carries the node's generation
-   (`RenderGraphPackageRecorderContext.Generation`, through `BuildRequest`);
-   `RenderGraphSlotResults` stamps each recorded result with it and sends a
-   stale one to abandon or discard, never to submit or complete;
-   `SdfWorldPasses`' per-instance entry carries a stamp checked at use, which
-   forgets the temporal resolve, the picks, the taint flags and the view's
-   metered exposure (`SdfViewExposures.Forget`) when it is stale. The shared
-   lighting publications carry the union of their sources' labels; the
-   residency settles them against the latch as each frame packs
-   (`SdfWorldTables.SettleLightingPublications`), forgetting a refused one, and
-   `SdfWorldTables.LightingBuffer`, the one binder of those buffers into the
-   World set, binds a zeroed neutral buffer while no allowed submission
-   stands. The bind follows the World set, which changes only as a frame packs,
-   so a new submission is bound the frame after it is recorded, and the pass's
-   signature folds in the bound state so it and its readers record once more
-   then. An export records the label of the frame each completed write copied
-   (`IShaderPipelineOutputExport.EndWrite`); a probe's read of it
-   (`WorldScreenBinder.TryGetViewExport`) is refused when the latch refuses
-   that label. The export keeps, for each probe reading it, the union of the
-   labels of every frame written since that probe last read it, and the read
-   that consumes the union (`ViewExportFeed.ReadBy`) is the only way a probe
-   learns them, so two writes between two services never hide the first
-   frame's label. A probe's output ring carries the union of the labels of every
-   export frame and every other probe's output its run could have sampled since
-   the ring was provisioned, with its current sources' labels added when it is
-   read (`IWorldImportFeed.ContentLabel`), and the one acquisition of a probe's
-   image (`WorldImageFeedProducer.TryAcquireOutput`) carries that label. The
-   frame thread services probes (`WorldProbes.CaptureFrame`) before it produces
-   the frame and latches it, while spans close on the ingress thread, so a cut
-   accepted between the two would otherwise let the cut frame show a ring the
-   service last allowed. Once the latch refuses the ring's label, `WorldProbes`
-   ends the run and releases the ring (`WorldScreenBinder.ProbeOutputWithheld`),
-   which forgets what it sampled. The irradiance volume keeps the label of what
-   lit it: the screen means carry the label of the reduction they were read
-   from (`SdfWorldTables.OpeningLightsLabel`), and when the residency's settled
-   latch refuses the volume's label, `SdfMeshIrradiance` withdraws its light. It
-   raises the volume's floor past every epoch relit so far, so the views, the
-   glass, the camera sample's corners and the relight's bounce read every older
-   probe as unwritten (`sdfMeshIrradianceShown`), drops the camera samples, and
-   forces a capture whose relight reaches the probes the views read first. The
-   cut frame and every frame after carry none of the cut screen's light, at the
-   cost of one relight and no retrace. A capture carries
-   its frame's label (`FrameCaptureResult.Label`), the hold keeps it, and
-   `WorldFrameComparison.Seat` is the one read of a hold, which the draw, the
-   measure and the echo all go through and which drops a refused hold; a hold
-   or measure from a capture that completed after the cut is refused. A host
-   narrows a view by changing its route only (`WorldViewGraphHost.BindAccess`);
-   the unavailable route is `WorldViewAccess.Withheld`, an ended span.
-   The device-free checks hold by construction, not by a new law: the reset
-   sets every stored instance uninitialized, so a feedback image is cleared
-   before it is read; it clears every cadence signature, so a held pass
-   records; the checkpoint's generation stamp makes a late restore reset; and
-   the slot results' generation stamp sends a late readback to abandon.
-   The three offscreen checks are open. The
-   [session cut lab](../../../worlds/debug/labs/session-cut.md) stages them,
-   cutting and restoring the session from the console with `world.revoke` and
-   `world.grant` addressed `instance:<name>`, since the session's rows live in
-   the observed world. The room's light is read, not judged from pixels:
-   `world.residency`'s `lighting-bind` line names the buffer each shared
-   lighting publication binds (`published` or `neutral`), its generation, its
-   label and whether the latch allows it
-   (`SdfWorldTables.DescribeLightingBind`), and `world.probe`'s
-   `[sdf.mesh-gi]` line gives the volume's `floor=` and `withdrawals=`. The
-   lab's screen is a display, whose light is direct only, so it exercises the
-   neutral bind and not the volume's withdrawal. The withdrawal needs an
+   measure of a hold taken before the cut is refused. The
+   [session cut lab](../../../worlds/debug/labs/session-cut.md) stages them
+   and says how to read each. The lab's screen is a display, whose light is
+   direct only, so it exercises the neutral bind and not the volume's
+   withdrawal. The withdrawal needs an
    opening (`SdfScreenFace.Opening`), and only a window session
    (`projection: window`) on a placement face whose portal facet is mapped
    with a counterpart in the shown world is one. A window ignores the
@@ -996,7 +913,15 @@ state and copies follow the label:
    `WorldSessionRoute.SettleAccess`, the binder's `ContentAccess` and delivery
    mark, `WorldScreenBinder.WithdrawOwnSource`,
    `WorldScreenBinder.WithdrawInfinityResidency` and the eager source in
-   `WorldScreenBinder.CreateInfinity` are deleted.
+   `WorldScreenBinder.CreateInfinity` are deleted, with `WorldSessionAccess`,
+   `WorldViewAccess` and the generated-name grammar in
+   `WorldScreenBinder.AccessOf`. Two gaps close here. A re-render after a cut
+   reuses the view's residency and the binder's settle state, so a picture
+   rendered under the new span can still be drawn from content delivered before
+   it; until the holder lands, the binder's `ContentAccess` guard covers it. And
+   a view that shares another session's scene carries only its own spans, not
+   those of the mirror it draws from; the proof checks the share each frame,
+   and the holder puts the shared scene's span on the route.
    *Check, device-free, beside `WorldScreenBinderLawTests`:* re-admit into the
    same mirror with a body at an index the earlier session held active, with an
    index it withheld, and with a seeded route at a low tick: neither pose
@@ -1009,62 +934,10 @@ state and copies follow the label:
    cut, every presentation opportunity from the cut until the replacement
    either presents the replacement or the clear; the skipped-present counter
    and a capture of the back buffer agree.
-6. **Sharing by proof.** The authority issues proofs; a shared view is
-   constructed from one; the frame bound and each install check it. Deletes
-   the whole-replica test with step 1's tightening of it.
-   *Built, the checks below not yet run:* the session sink issues a
-   `WorldSceneProof` at each `Replica` delivery from
-   `WorldRecipientView.SceneIdentity`, compared with an operator's, in the
-   stream's current span (its identity and generation) and on the timeline of
-   the authority's own fan-out; a cut, a close or a restored checkpoint ends
-   it, and the next delivery issues another. A restored checkpoint moves both
-   before the restored world is delivered (`WorldServer.RewindStreams`): every
-   attached stream cuts (`WorldDeliveryCursor.Rewind`), and the fan-out's
-   records carry its next timeline (`WorldStreamStamp.Own`), so a mirror the
-   fan-out feeds drops what the replaced timeline delivered before it takes
-   the restored world, and a frame of the replaced timeline names a span no
-   restored proof was issued in, however its ticks compare with the restored
-   ones. The collect copies it as the value a viewer carries
-   (`WorldSceneShare`, through `WorldInstanceHost.ShareOf`), which names that
-   span, that timeline and the range of ticks it covers. A proof relayed by another authority's stream
-   (`WorldRelayedSessionTable`) carries the stamp of the record it came in, the
-   remote reader drops it when the stream's span moves, the relay sends it
-   again at each new generation, and the copy uses it only while the
-   endpoint's mirror holds that span. Proof by content also lets two sessions
-   share with each other: sessions whose proofs carry one identity for one
-   world render one scene drawn from the first one's mirror
-   (`WorldScreenBinder.SharedSceneOf`). That is the debug world's case: its
-   boot sessions cannot share the boot residency, because the shedding table
-   deals its faces from `sheddingCards`, which withholds from them, but they
-   are one audience and share one scene among themselves. Every frame a
-   composition dresses carries a `WorldFrameDelivery` (`WorldFrameStamper`):
-   the span its mirror held (for the authority's own fan-out, its timeline)
-   and the ticks from the one its program's content was read at to the one its
-   dress read. A program the composition holds while no build stands is the
-   one its content calls for, so it is stamped as read at the capture's start;
-   every move of a span composes again (a mirror's withdrawal, a client's
-   snapshot of a new timeline), so a program read before the move is never
-   stamped in the span after it. A program built in the background keeps the
-   tick its emission read after newer deliveries arrive; a frame whose span
-   moved since names none. The one door is the binder's availability
-   (`WorldScreenBinder.FramesShared`): a view drawn from a residency another
-   stream feeds is available only while the feed's proof, and the lead's for a
-   shared scene, cover the stamp of the frame the residency captured this
-   frame and of the frame its tables hold; the graph host pauses a view it
-   refuses. A frame refused only because its content was read before the
-   proof's first tick (a mirror keeps its last tick across a cut until the new
-   span's first snapshot) marks its stamp lagging, and the stamper stamps the
-   unchanged program afresh at the next capture that reads a later tick. So a
-   view that is shared again after a cut and return with identical content
-   draws again once the new span's program is composed and the stream's first
-   snapshot at or past the proof's first tick has arrived: one snapshot of the
-   stream after the cut, plus at most two background program builds (one in
-   flight at the cut, one the cut composes), plus one frame for the lag mark.
-   `world.screens` reads the door's last verdict on each session screen
-   (`WorldScreenBinder.DescribeFrameDoor`): the frame it was taken on, the proof
-   and any lead it judged against, and each drawable frame's stamp, so whether
-   the frames after a cut carry the new generation is read, never judged from
-   pixels.
+6. **Sharing by proof's checks.** `world.screens` reads the frame door's
+   verdict (`WorldScreenBinder.DescribeFrameDoor`), and the
+   [session cut lab](../../../worlds/debug/labs/session-cut.md)'s fifth check
+   reads it across a cut and a return.
    *Check, offscreen:* in the debug world the painting wing's windows still
    share (the residency count is what it was), with the positive control that
    each draws. A restricted placement added to the destination by
@@ -1072,7 +945,7 @@ state and copies follow the label:
    by one and its capture does not show the placement. A policy table replaced
    while a delivery is queued: no frame is drawn from the shared residency
    under the old proof.
-7. **The mesh fence.**
+7. **The mesh fence.** It also covers the baked meshes a shared scene reuses.
    *Check, offscreen:* a cut while an old bake completes and a new dynamic form
    is requested draws the floor or the fallback, never the earlier mesh.
 8. **The picture checks the disclosure plan names.** Narrow a full view to a
@@ -1083,63 +956,21 @@ state and copies follow the label:
    opportunity from the cut, since a capture of graph output cannot say what
    the swapchain held.
 
-Steps 1 and 2 are independent. Step 3 needs step 2, step 4 needs steps 1 and
-3, step 5 needs step 2, step 6 needs steps 1 and 4, and step 7 needs step 4.
-
-## What it deletes
-
-Each item is deleted in the step named for it above, never before.
-
-- On the authority's side: the whole-replica test and the second policy copy
-  it stood for (deleted in step 6).
-- On the viewer's side: `WorldViewerAccess` and `WorldSessionAccess`,
-  `WorldViewAccess`, the generated-name grammar in `WorldScreenBinder.AccessOf`,
-  the binder's `ContentAccess` and delivery mark,
-  `WorldScreenBinder.WithdrawOwnSource` and
-  `WorldScreenBinder.WithdrawInfinityResidency`. The access epoch, its table in
-  `WorldViewGraphHost.BindAccess`, the epoch maximum in
-  `WorldScreenBinder.WalkRoute`, the retired access value (now `WorldViewAccess.Withheld`) and the withdrawal
-  call went in step 3.
-- In the render graph, gone in step 3: the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), the
-  withdrawal list and edge walk, the node's publication withdrawal (WithdrawPublication, deleted in step 3)
-  and the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) with its one
-  implementation. The separate capture-taint bookkeeping, which becomes one
-  state of the label, remains.
+Step 7 needs step 4; the other open steps depend only on built ones. Each
+guard is deleted in the step named for it above, never before.
 
 ## Systems considered
 
-Searched before proposing a generation or a key.
+What the open steps build on or replace:
 
-- `WorldDeliveryCursor.Sequence` counts a stream's deliveries and keeps
-  counting across a withheld span, so it cannot say that access shrank. The
-  cursor is the right owner for the generation, and its row identities are the
-  start of the delivered images a cut is computed from.
-- `WorldDocumentVersion` names an install by activation and ordinal. Its
-  activation bounds what an equivalence proof may be compared within.
 - `WorldSessionMirror.DeliveryWork` counts the definitions, snapshots and state
   deliveries a mirror applied: the viewer-side delivery mark the binder's guard
   reads. `WorldSessionMirror.SnapshotRevision` is the stream's declared-set
   revision, which moves only when the delivered roster does, so it marks no
-  delivery.
-- `WorldDisclosureImages.Audience` is a cache key for one policy table. The
-  first draft reused it as an access key on the wire; the design review showed
-  that it leaks the table's size and does not survive a table change, so it is
-  kept as what it is.
-- `StateArena.DisclosureRevision` is one number for every recipient and moves
-  for hidden changes, so a recipient must not be shown it.
-- The render graph's taint (`DeliveryLabel.External` on
-  `RenderGraphExternalOutput.Label`, replaced from the earlier boolean in step
-  2, together with `IRenderGraphPackageFactory.TaintOf` and
-  `SdfWorldTables.ProjectTaintedSourcesAgain`)
-  is the plumbing the label rides, and the capture repair is the precedent for
-  re-reducing lighting from its sources.
-- `RenderGraphSlotResults` is the precedent for a result that waits on a slot,
-  and gains the generation.
+  delivery. Step 4 deletes the mark with the guard.
 - The session source's `Fallback` colour is the authored answer to "what does a
-  screen with nothing to show draw".
-
-No per-stream disclosure generation existed on either side; step 1 added it
-as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
+  screen with nothing to show draw", which a route whose replacement residency
+  is not ready shows.
 
 ## Open questions and their owners
 
@@ -1148,8 +979,9 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
   or narrows the fence.
 - Whether the retained set should lose a route that the node's stored contents
   can no longer hold, so that a view which stopped showing a screen long ago is
-  not restarted when that screen's session is cut. The step 3 lane measures how
-  often that restart happens on the benchmark route before adding it.
+  not restarted when that screen's session is cut (`ShaderPipelineRenderNode.Retain`
+  unions every label a node stored since its generation began). Measure how often that restart
+  happens on the benchmark route before adding it.
 - The lease an admission grants a stream after a lost connection. The default
   of none is built: a remote observer's span closes as its session ends, which
   blanks a neighbour's view on a network hiccup. The authored surface is not:
