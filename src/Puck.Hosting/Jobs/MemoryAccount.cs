@@ -199,7 +199,10 @@ public sealed class MemoryAccount {
     private long m_pressureAt;
     private long m_pressureTrims;
     // How many times each cause marked pressure (Press), by its place in PressureCauses: which signal drives the trims.
-    private readonly long[] m_pressureMarks = new long[PressureCauses.Length];
+    // Sized by a constant, not PressureCauses.Length: Shared is constructed in the static initializer, before the static
+    // PressureCauses array declared below it is assigned.
+    private readonly long[] m_pressureMarks = new long[PressureCauseCount];
+    private const int PressureCauseCount = DeviceRefused + 1;
     private static readonly string[] PressureCauses = ["play-refused", "past-limit", "over-limit", "low-memory", "device-refused"];
     private const int PlayRefused = 0;
     private const int PastLimit = 1;
