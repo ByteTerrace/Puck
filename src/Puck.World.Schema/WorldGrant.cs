@@ -215,7 +215,8 @@ public static class WorldSectionFacts {
     /// <summary>Returns whether only the operator and the authority mutate a section, whatever grants say: the world's
     /// own program (<see cref="IsProgram"/>), who may do what (<see cref="WorldSection.Grants"/>), and who may connect
     /// and what they are minted (<see cref="WorldSection.Admission"/>). The mutation door refuses any other principal's
-    /// mutation of one before it reads a grant, and no seat is seeded a row over one.</summary>
+    /// mutation of one before it reads a grant, the grant door refuses a <c>Mutate</c> row over one to any grantee that is
+    /// not an operator, and no seat is seeded a row over one.</summary>
     /// <param name="section">The section.</param>
     /// <returns><see langword="true"/> for the program sections, grants and admission.</returns>
     public static bool IsOperatorOnly(this WorldSection section) =>

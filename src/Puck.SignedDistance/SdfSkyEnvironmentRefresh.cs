@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -111,5 +112,5 @@ public sealed class SdfSkyEnvironmentRefresh {
         return false;
     }
 
-    private static float Brightest(Vector3 irradiance) => MathF.Max(x: irradiance.X, y: MathF.Max(x: irradiance.Y, y: irradiance.Z));
+    private static float Brightest(Vector3 irradiance) => VectorFunctions.MaxComponent(value: irradiance);
 }

@@ -225,7 +225,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
 
     /// <inheritdoc/>
     /// <remarks>Invariant: everything a seat holds of its prediction (the cached answer, the path, the trail of tips, the
-    /// correction, the leads and the clock its input is timed by) was taken in one delivery span of one authority's
+    /// correction, the leads, the sent batches and the clock its input is timed by) was taken in one delivery span of one authority's
     /// mirror, of one incarnation of the body. This is the one door every prediction passes: it binds the seat to the
     /// span and body it reads before anything is read or answered (<see cref="Bind"/>), forgets all of it when either
     /// moved, and refuses an answer whose span moved while it was computed.</remarks>
@@ -282,9 +282,12 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         // The leads are timed again from the answers the new span gives, the one standing as it opens taken as seen.
         seat.Leads.Clear();
         seat.Incarnation = null;
-        // The seat's clock was anchored on the replaced span's ticks; its next send anchors it on the new span's.
-        if (timed && remote) {
-            client.SeatSentInput(slot: slot).Clock.Reset();
+        // The sent batches were stamped, and the seat's clock anchored, on the replaced span's ticks; the next send anchors
+        // it on the new span's, and only batches sent from here are timed against the new span's answers. This holds
+        // whatever the seat binds to now: a replaced span withdraws the seat's input publication with everything else,
+        // so the seat is first bound to no route, and the new span reaches it only after that.
+        if (timed) {
+            client.SeatSentInput(slot: slot).Restart();
         }
         return span;
     }
@@ -304,7 +307,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"last missed by {(double)error:0.###} m")
             : "no prediction answered yet");
 
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent lands {((seat.Leads.Count == 0) ? 0L : seat.Leads.Aggregate)} tick(s) past the seat's clock (the least of the last {seat.Leads.Count} answered batches' answer tick less sent seat-clock tick), the authority's clock moved {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's; {counts}");
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"predicted {seat.Body.Steps} tick(s) past tick {seat.Body.ContinuationTick}, {missed}; an input sent lands {((seat.Leads.Count == 0) ? 0L : seat.Leads.Aggregate)} tick(s) past the seat's clock (the least of the last {seat.Leads.Count} answered batches' answer tick less sent seat-clock tick), the authority's clock drifted {client.SeatSentInput(slot: slot).Clock.Moved} tick(s) against the seat's since it settled, after the seat's clock stood still across {client.SeatSentInput(slot: slot).Clock.Shifted} tick(s); {counts}");
     }
     // Names the parts counted, with how many each: empty while none has. A count past the named parts is named last.
     private static string DescribeParts(long[] counts, int named, string last = "engine tick", string prefix = ": ") {

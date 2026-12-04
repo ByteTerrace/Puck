@@ -170,6 +170,7 @@ public sealed partial class WorldDocument {
             NarrateProducts(plan: plan!.Value, population: false);
             detail = ", presentation install, state kept";
         }
+        authority.Reauthorize();
         return true;
     }
 
