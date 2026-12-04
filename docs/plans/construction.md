@@ -69,6 +69,16 @@ against the engine, and from the engine's own decisions.
   one world-aligned lattice with one owner per sample and per crossing cell, and
   an edit invalidates the dependants on both sides of a seam. Transition cells
   between detail levels come only after same-level seams hold.
+- **The ground keeps its layers.** An edit changes the shape by a delta held
+  apart from the authored ground, and what a surface is for (a path's tread, a
+  camp's floor) is its own channel, independent of the digging. Undoing the
+  shape restores the ground and keeps the intent; covering a surface (snow,
+  water) hides its look without erasing what it is for. This comes from a
+  second experiment, a terrain-to-trail proof after
+  [Moppe](https://github.com/mbrock/moppe/blob/9f497bd1d9e837c5d7e0ec18c2611a5491c9f62a/docs/trails.md).
+- **An edit is checked before it commits.** An edit that must meet a bound
+  (a grade, a reach, a support) is solved against its cut and fill limits
+  first, and an infeasible one is refused with the world unchanged.
 
 ## What is not yet known
 
@@ -83,6 +93,11 @@ against the engine, and from the engine's own decisions.
   beats the stock path on matched runs (the same edits, camera, quality and
   starting state, run A/B/B/A) and moves the edit-to-presented time, not only
   the bake's own work.
+- **What an edit reaches beyond its pages.** The page bound covers geometry,
+  not the fields derived from it. In the terrain-to-trail proof, 628 changed
+  ground cells changed 551 drainage edges, and a replanned route can move
+  whole. Water, navigation and lighting each need their own answer to what an
+  edit invalidates.
 - **The look of an edit.** Seams, thin detail and material at a cut are judged
   on a settled scene from every side.
 - **Research.** Before the build, a research pass across model families, with
