@@ -15,10 +15,10 @@ on `lead/winter`. The lead sets the times when the wave starts.
 
 | Item | Owner | Depends on | State |
 |---|---|---|---|
-| Shared test scaffolding (the dedup sweep's item 5) | Steam Machine | nothing | in the lane's final build; pushed as soon as it hands back |
+| The three stopped lane branches, compared with the tree ([hand-off](open-items.md#start-here), step 3) | lead | nothing | not started |
 | One admission-facts record across tapes and checkpoints | RTX 2060 | nothing | running; lands at the first window after it is pushed |
-| Menu rules refused every tick: per-player rows reserve room at layout, and growing one row stops relocating every column ([hand-off](open-items.md#start-here), step 4) | lead | a talk with the owner | not started |
+| Menu rules refused every tick: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4) | lead | a talk with the owner | not started |
 | The moon as its own package, linked by the worlds that show it ([hand-off](open-items.md#start-here), step 4) | lead | a talk with the owner | not started |
 | Plans coherence pass over `docs/plans/` | lead | nothing | not started |
-| `puck` verb review | lead, with the owner | nothing | not started |
+| `puck` verb review: keep what the team uses, delete the rest with its docs and tests | an agent the lead briefs | nothing | not started |
 | Azure validation run on `lead/winter`, then `main` | lead | the dedup items above | held |

@@ -104,14 +104,19 @@ lead checks it against this list. The newest report doesn't set the order.
    land in fixed windows with one combined check. Ask each partner for its
    state with `SendMessage`.
 3. Land what [the wave plan](wave.md) lists as waiting, in one window:
-   Steam's shared test-scaffolding branch and the 2060's admission-facts
-   branch (one record across tapes and checkpoints, a format change), each
-   when its partner pushes it. Three
-   stopped lane branches still hold unmerged work: `lane/withdrawal-door`
-   (the withdrawal reset is unbuilt), `lane/quiet-readings` (unbuilt past one
-   project) and `lane/dsl-defects` (transpiler failures needing language
-   decisions). Rule on each against the current tree: brief it, or delete it
-   with the owner's word.
+   the 2060's admission-facts branch (one record across tapes and
+   checkpoints, a format change) when the 2060 pushes it. Three lane branches
+   stopped mid-work at an owner's reset, each ending in a WIP commit; none was
+   rejected, and each is compared with the current tree before anything else:
+   - `lane/withdrawal-door`: its first commit (a scene proof stands only in
+     the generation it was issued under) is finished and lands after a check;
+     the withdrawal reset in its second is started but unbuilt, and the
+     hosted world admits no one until it is done.
+   - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
+     reads, tied to `puck measure`, so the verb review (step 6) decides it.
+   - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
+     fix. The transpiler suite was made green on another path since, so check
+     which fixes are already covered and land the rest.
 4. Fix the two defects the last windowed boots of the gallery found. The owner
    wants both settled on the lead machine after talking them through:
    - **The menu rules are refused every tick** (`world.rule.failures` counts
@@ -119,18 +124,18 @@ lead checks it against this list. The newest report doesn't set the order.
      player's cell on its first write, and growing a row re-lays out the whole
      arena: `StateArena.ReservationWork` prices that at about 1.6 million units
      in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
-     growth is refused, and the rule retries every tick. The fix is in the
-     engine: rows written per player reserve room for the population ceiling
-     when the layout is built, and growing one row stops relocating every
-     column. Then check that a `row[$each]` text row mints per body in the live
-     gallery.
+     growth is refused, and the rule retries every tick. The fix at the cause
+     makes growth cost what it adds: growing one row touches only that row,
+     never relocating every column. Reserving room for the player ceiling at
+     layout can then be an authored option, not the fix. Then check that a
+     `row[$each]` text row mints per body in the live gallery.
    - **The moon in the gallery's sky is refused at boot**: `worlds/gallery/day.puck`
      names destination `moon`, which no live world declares; the moon world
      exists only in `experimental/debug-world/`. The owner's direction: the
-     moon is a module of its own, owned by neither the gallery nor the debug
-     world. It becomes its own package (the moon world, plus the shared frame now
-     in `worlds/gallery/moon-frame.puck`), linked as a destination by the worlds
-     that show it. The gallery stays isolated until world linking, so its sky
+     moon world is its own package, owned by neither the gallery nor the debug
+     world. That package holds the moon world and the shared frame now in
+     `worlds/gallery/moon-frame.puck`, and the worlds that show the moon link
+     it as a destination. The gallery stays isolated until world linking, so its sky
      entry waits or moves.
 5. Make the plans coherent: go through `docs/plans/`, delete what is closed,
    fold what overlaps, and leave `open-items.md` and `wave.md` as the live plan.
