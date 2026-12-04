@@ -22,8 +22,14 @@ namespace Puck.SdfVm;
 // era (2^EraBits lighting jumps, a quarter of the wrapped range), and the floor never stands before the era's first
 // epoch, so each comparison of a probe's epoch, with the floor (AtOrPastFloor, sdfMeshIrradianceShown) or with the
 // current epoch (the bounce's fence), spans less than half the range and reads as the unwrapped one would. Enforced by
-// StartEra, the one place an era begins: it forgets the volume's publication and lays the volume out afresh, and the
-// device's first relight of the new era clears its table before it writes (SdfMeshProbeGpuWork.m_clearedEra).
+// making the era part of each store's identity, so no store outlives its era and nothing has to be cleared in place:
+// - the volume's words are made for one era (VolumeWords.Era), and the windows stand only over words of the current one
+//   (WindowsStand), so the staging after StartEra lays the volume out afresh, with empty caches, whatever its windows did;
+// - the device's feedback table is made for one era too: a relight of another era retires it through the tables'
+//   retirement, after the views and jobs that read it, and makes a new one (SdfMeshProbeGpuWork.TryTake);
+// - every result in flight is dropped on landing unless its era still stands: a relight batch or a reading by its
+//   geometry, which StartEra advances (Stands, KeepsGpuPublication), and a camera sample by its era (ReadCameraSample),
+//   and StartEra drops the camera samples the volume holds.
 public sealed partial class SdfMeshIrradiance {
     // The union of the labels of the openings the captures since the latest withdrawal lit from; public while none did.
     private readonly DeliveryLabelUnion m_lightLabel = new();
@@ -41,13 +47,18 @@ public sealed partial class SdfMeshIrradiance {
     private int m_withdrawals;
     // The bits of a lighting epoch below its era: an era is a quarter of the wrapped epoch's range, so two epochs of one
     // era, or an era's epoch and the floor, which never stands before its era, differ by less than half of it.
-    private static readonly int EraBits = (BitOperations.PopCount(value: SdfMeshIrradianceProbe.EpochMask) - 2);
+    /// <summary>The bits of a lighting epoch below its era in production: an era is a quarter of the wrapped epoch's range.</summary>
+    public static readonly int DefaultEraBits = (BitOperations.PopCount(value: SdfMeshIrradianceProbe.EpochMask) - 2);
+    private readonly int m_eraBits;
     // The era of the latest capture (EraOf). Under the gate.
     private int m_era;
 
+    /// <summary>The epoch era of the latest capture the volume took.</summary>
+    public int Era => Volatile.Read(location: ref m_era);
+
     // The epoch era a lighting epoch falls in, by floor division, so an epoch past int's range still steps it once an era;
     // a relight carries its lighting's to the device (SdfMeshProbeGpuWork.Relight).
-    private static int EraOf(int epoch) => (epoch >> EraBits);
+    private int EraOf(int epoch) => (epoch >> m_eraBits);
 
     // Settles the volume's light against the frame's latch, under the gate, before the frame stages: a light made from an
     // opening whose span has ended is withdrawn. An unlatched latch (no settle has run) refuses nothing here.
@@ -67,10 +78,14 @@ public sealed partial class SdfMeshIrradiance {
         m_floor = ((((uint)((m_lighting?.Epoch ?? 0) + 1)) & SdfMeshIrradianceProbe.EpochMask) + 1u);
         m_geometrySerial = NextGeometrySerial();
         m_published = (m_published with { Geometry = m_geometrySerial, Floor = m_floor });
+        DropCameraSamples();
+        Owe();
+    }
+    // Drops every camera sample the volume holds, and makes the one in flight ask again as it lands; under the gate.
+    private void DropCameraSamples() {
         m_gpuCameraSample = null;
         m_gpuCameraSampleAskedOf = null;
         Array.Clear(array: m_cameraSamples);
-        Owe();
     }
     // Records that a capture landed, under the gate: the openings it lit from join the volume's label, and a withdrawal's
     // capture is no longer owed. A capture of a new epoch era starts it (StartEra).
@@ -83,19 +98,25 @@ public sealed partial class SdfMeshIrradiance {
         if (era != m_era) { StartEra(era: era); }
     }
     // Starts an epoch era, under the gate: no reader reaches a probe relit before it. The publication is withdrawn at once,
-    // so the views read no level and no camera sample is asked until a relight of the new era lands (Unpublish); the
-    // geometry steps, so no batch begun before stands; the volume is laid out afresh at the next staging (a resize,
-    // which clears the caches and takes new host words), and the device's first relight of the era clears its table. A
-    // floor moves up to the era's first epoch, below which nothing stands. The probes are traced and relit again, once
-    // an era.
+    // so the views read no level and no camera sample is asked until a relight of the new era lands (Unpublish), and the
+    // samples held are dropped; the geometry steps, so no batch or reading begun before stands; the volume's words
+    // stop standing (WindowsStand), so the next staging lays the volume out afresh in new words with empty caches; and the
+    // first relight of the era replaces the device's table (SdfMeshProbeGpuWork.TryTake). A floor moves up to the era's
+    // first epoch, below which nothing stands. The probes are traced and relit again, once an era.
     private void StartEra(int era) {
         m_era = era;
         Unpublish();
         AdvanceGeometry();
-        m_windowValid = false;
-        if (m_floor != 0u) { m_floor = ((((uint)(era << EraBits)) & SdfMeshIrradianceProbe.EpochMask) + 1u); }
+        DropCameraSamples();
+        if (m_floor != 0u) { m_floor = ((((uint)(era << m_eraBits)) & SdfMeshIrradianceProbe.EpochMask) + 1u); }
         m_published = (m_published with { Floor = m_floor });
     }
+    // Whether the windows stand over words of the current era: laid out (m_windowValid) in words made for it
+    // (VolumeWords.Era). Every reader of the windows, and the staging's choice to lay them out again (VolumeChangeOf),
+    // reads this, so a window move in the staging that started an era cannot keep the old era's words.
+    /// <summary>Gets whether the windows stand over words made for the current epoch era; false from the capture that starts
+    /// an era until a staging lays the volume out afresh.</summary>
+    public bool WindowsStand =>(m_windowValid && (m_volume.Era == m_era));
     // Whether a probe relit under `epoch` stands at or past the views' floor. KEEP IN SYNC with sdfMeshIrradianceShown
     // (shade/sdf-mesh-irradiance.hlsli).
     private static bool AtOrPastFloor(int epoch, uint floor) =>

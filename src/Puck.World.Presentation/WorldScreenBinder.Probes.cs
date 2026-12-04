@@ -493,6 +493,7 @@ public sealed partial class WorldScreenBinder {
     // it on its own device, which keeps its own reference to the shared texture and fence.
     private void Detach(ViewExportFeed feed) {
         feed.Slots.Retire();
+        feed.Unlink();
 
         if (m_cameraViews.TryGetValue(
             key: feed.Name,
@@ -676,7 +677,8 @@ public sealed partial class WorldScreenBinder {
         // frames in the ring. So a source joins the ring's provenance the first time it is read and leaves it only when
         // the ring is released: every view export read since then (m_readViews), whose labels written since this feed
         // last read it each read drains (ViewExportFeed.ReadBy), so two writes between reads both count, a withheld frame
-        // the kernel may have sampled before the service refused it included; and every other probe's ring read since
+        // the kernel may have sampled before the service refused it included, and which leaves the list as it retires,
+        // its last labels folded in (TakeRetired); and every other probe's ring read since
         // then (m_readProbes), whose own provenance is folded in as it is read and carried into this one when that ring
         // is released before this one (Release), so an upstream ring's release never drops what it lent.
         //
@@ -706,6 +708,12 @@ public sealed partial class WorldScreenBinder {
                 probe.m_readers.Add(item: this);
             }
             m_sampled.Add(label: probe.Label());
+        }
+        // Takes a retired view export's last labels (ViewExportFeed.Unlink) and stops listing it: no frame of it can be
+        // sampled again, so what it lent stays in the ring's provenance and the export leaves m_readViews.
+        public void TakeRetired(ViewExportFeed view, in DeliveryLabel label) {
+            m_sampled.Add(label: in label);
+            _ = m_readViews.Remove(item: view);
         }
         private DeliveryLabel Label() {
             foreach (var view in m_readViews) { m_sampled.Add(label: view.ReadBy(reader: this)); }
