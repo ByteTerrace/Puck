@@ -14,7 +14,9 @@ public sealed partial class WorldGrants {
     private readonly Dictionary<int, SessionEntry> m_sessions = new();
     private readonly Dictionary<int, int> m_sessionEpochs = new();
     // Each admission dispatched but not yet applied, by ordinal: a blocked tick queues the admission, so its ordinal is
-    // held until it applies and an end before then queues behind it (EndSession).
+    // held until it applies. Only a pending session's admission applies live (DecidePendingSession); an end, a reset or a
+    // restore before then drops the reservation and retires its epoch (DropPendingSession), so the queued admission
+    // applies nothing and no later session is minted under its principal.
     private readonly Dictionary<int, Principal> m_pendingSessions = new();
 
     // One past the highest ordinal a session ever took here: the bound a read over every live session walks.
@@ -62,6 +64,8 @@ public sealed partial class WorldGrants {
     // Replaces the session table with a checkpoint's: each session under its own principal, with the body it was
     // embodied in and the input its viewer last forwarded. Its rows were restored with every other grantee's.
     private void RestoreSessions(IReadOnlyList<WorldSessionCheckpoint> sessions) {
+        // An admission still queued belongs to the world the restore replaces: it ends with it.
+        DropPendingSessions(reason: "world.session.restored");
         m_sessions.Clear();
         NoteInputFactsMoved();
 
@@ -255,24 +259,60 @@ public sealed partial class WorldGrants {
     /// <param name="refusal">The named refusal, on failure.</param>
     /// <returns><see langword="true"/> when the session ended.</returns>
     internal bool EndSession(Principal session, out string refusal) {
-        // A session whose admission is still queued ends behind it in the same ordered queue, so the end applies after
-        // the rows the admission mints and takes them.
-        var pending = IsPendingSession(principal: session);
-
-        if (!pending && !IsAdmittedSession(principal: session)) {
+        refusal = string.Empty;
+        // A session whose admission is still queued ends here: its admission, when it drains, finds no reservation and
+        // applies nothing, so neither is taped.
+        if (IsPendingSession(principal: session)) {
+            DropPendingSession(reason: "world.session.ended", session: session);
+            return true;
+        }
+        if (!IsAdmittedSession(principal: session)) {
             refusal = $"{session.Describe()} is not a live session on this world";
 
             return false;
         }
 
         Host.DispatchServerEvent(
-            ordered: pending,
+            ordered: false,
             input: true,
             serverEvent: new WorldServerEvent.SessionEnded(Session: session)
         );
-        refusal = string.Empty;
 
         return true;
+    }
+    /// <summary>Decides a live session admission as it applies: only a session whose reservation still stands is
+    /// admitted, against its admitting row as the admission section stands now, so an admission queued across an
+    /// admission change is re-decided as an admitted session is (<see cref="SessionAdmissionChanges"/>). A row gone or
+    /// at another tier drops the reservation; a row whose grants changed admits the session under its current
+    /// grants.</summary>
+    /// <param name="admitted">The dispatched admission.</param>
+    /// <returns>The admission to apply and tape, or <see langword="null"/> when none applies.</returns>
+    internal WorldServerEvent.SessionAdmitted? DecidePendingSession(WorldServerEvent.SessionAdmitted admitted) {
+        var session = admitted.Session;
+
+        if (!IsPendingSession(principal: session)) { return null; }
+        if (admitted.Admission is not { } admission) { return admitted; }
+        if ((WorldAdmissionDoor.AdmittingArrivalRow(entries: Host.Definition.Admission, admission: admission, kind: WorldAdmissionArrival.Session) is not { } row) ||
+            (row.Tier != admitted.Tier)) {
+            DropPendingSession(reason: "world.session.unadmitted", session: session);
+            return null;
+        }
+        return (row.Grants.SequenceEqual(second: admitted.Templates)
+            ? admitted
+            : (admitted with { Templates = row.Grants, MintedGrants = MintGrants(bodyIndex: 0, grantee: session, named: true, templates: row.Grants) }));
+    }
+    // Drops a session whose admission was dispatched but has not applied: its epoch retires, so no later session is
+    // minted under its principal, and its observation detaches.
+    private void DropPendingSession(Principal session, string reason) {
+        _ = m_pendingSessions.Remove(key: session.Index);
+        m_sessionEpochs[session.Index] = Math.Max(
+            val1: session.Generation,
+            val2: m_sessionEpochs.GetValueOrDefault(key: session.Index)
+        );
+        if (m_host is not null) { Host.DetachSessionSink(reason: reason, session: session); }
+    }
+    private void DropPendingSessions(string reason) {
+        foreach (var pending in m_pendingSessions.Values.ToArray()) { DropPendingSession(reason: reason, session: pending); }
     }
     /// <summary>Applies an admitted session: registers it under its epoch and installs its rows through the ordinary
     /// grant door.</summary>
@@ -321,9 +361,19 @@ public sealed partial class WorldGrants {
             _ = TryApplyGrant(grant: grant, actor: Principal.World);
         }
     }
-    /// <summary>Applies an embodiment: records the body and installs the body-relative rows.</summary>
+    /// <summary>Applies an embodiment: records the body and installs the body-relative rows. An embodiment whose session
+    /// ended, or whose body a later generation took, before it applied mints nothing.</summary>
     /// <param name="embodied">The event.</param>
-    internal void ApplySessionEmbodied(WorldServerEvent.SessionEmbodied embodied) {
+    /// <returns><see langword="true"/> when the embodiment applied.</returns>
+    internal bool ApplySessionEmbodied(WorldServerEvent.SessionEmbodied embodied) {
+        if (
+            !IsAdmittedSession(principal: embodied.Session) ||
+            !Host.Population.IsActive(index: embodied.BodyIndex) ||
+            (Host.Population.Generation(index: embodied.BodyIndex) != embodied.BodyGeneration)
+        ) {
+            return false;
+        }
+
         var entry = m_sessions[embodied.Session.Index];
 
         if ((entry.BodyIndex != embodied.BodyIndex) || (entry.BodyGeneration != embodied.BodyGeneration)) { Host.Input.Reset(embodied.Session); }
@@ -337,6 +387,7 @@ public sealed partial class WorldGrants {
                 grant: grant
             );
         }
+        return true;
     }
     /// <summary>Applies an ended session: revokes its rows and forgets it, keeping its epoch retired.</summary>
     /// <param name="ended">The event.</param>
@@ -519,12 +570,12 @@ public sealed partial class WorldGrants {
 
     /// <summary>Ends every live session, detaching each observation, once a reset took their rows. Their epochs stay
     /// retired, so a screen observing through one admits a new session under the installed policy.</summary>
-    /// <remarks>A session whose admission is still queued is ended behind it (<see cref="EndSession"/>), so it never
-    /// applies after the reset as a session nothing observes.</remarks>
+    /// <remarks>A session whose admission is still queued is dropped with them, so its admission applies nothing when it
+    /// drains.</remarks>
     internal void EndSessions() {
         foreach (var session in m_sessions.Values) { Host.Input.Reset(session.Principal); }
         m_sessions.Clear();
-        foreach (var pending in m_pendingSessions.Values.ToArray()) { _ = EndSession(refusal: out _, session: pending); }
+        DropPendingSessions(reason: "world.session.rebuilt");
         NoteInputFactsMoved();
         Host.DetachSessionSinks(reason: "world.session.rebuilt");
     }

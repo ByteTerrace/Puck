@@ -258,9 +258,7 @@ public sealed partial class WorldDocument {
             // installed; the candidate's admission mints what it still grants each one now, a session whose admitting row
             // is gone ends, and a reset ends every session, so every door that replaces the admission section
             // re-authorizes alike.
-            if (stage.Authority.PeerRows is { } peers) { Host.GrantTable.ReauthorizePeers(candidate: candidate, priorPeerRows: peers); }
-            if (stage.Authority.Sessions is { } sessions) { Host.GrantTable.ReauthorizeSessions(changes: sessions); }
-            if (stage.Authority.EndsSessions) { Host.GrantTable.EndSessions(); }
+            stage.Authority.Reauthorize();
         } finally {
             stage.Dispose();
         }

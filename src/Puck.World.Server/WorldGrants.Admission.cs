@@ -208,7 +208,8 @@ public sealed partial class WorldGrants {
         }
     }
     /// <summary>Removes a peer admitted by a transfer whose multi-member commit is rolling back, including every
-    /// generation-scoped grant minted with it.</summary>
+    /// generation-scoped grant minted with it. Its admission, should it not have applied yet, finds the generation gone
+    /// and mints nothing (<see cref="WorldPopulation.Stands"/>).</summary>
     internal void RollbackTransferredEntity(int slot) {
         if (Host.Population.TryCaptureTransferredEntity(
             index: slot,

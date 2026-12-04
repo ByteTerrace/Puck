@@ -289,21 +289,28 @@ public sealed partial class WorldGrants {
             IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peerRows, IReadOnlyList<SessionReadmission>? sessions) {
             m_owner = owner; m_candidate = candidate; m_adds = adds; m_removes = removes; m_reset = reset; m_checkpoint = checkpoint;
             m_resetSessionEpochs = resetSessionEpochs;
-            PeerRows = peerRows;
-            Sessions = sessions;
+            m_peerRows = peerRows;
+            m_sessions = sessions;
         }
 
-        /// <summary>Gets the rows each connected peer held before this transition, by body index, when the transition
-        /// re-authorizes peers (a reset, or a changed admission policy); <see langword="null"/> otherwise. The install door
-        /// hands them to <see cref="ReauthorizePeers"/> once the document installs.</summary>
-        internal IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? PeerRows { get; }
-        /// <summary>Gets whether the transition is a reset, which takes every live session's rows, so the install door ends
-        /// the sessions (<see cref="EndSessions"/>) once the document installs.</summary>
-        internal bool EndsSessions => m_reset;
-        /// <summary>Gets what a changed admission policy decided for each session an admission row admitted
-        /// (<see cref="SessionAdmissionChanges"/>), whose taken rows this transition removes; <see langword="null"/>
-        /// otherwise. The install door applies it (<see cref="ReauthorizeSessions"/>) once the document installs.</summary>
-        internal IReadOnlyList<SessionReadmission>? Sessions { get; }
+        // The rows each connected peer held before this transition, by body index, when it re-authorizes peers (a reset,
+        // or a changed admission policy), and what a changed admission policy decided for each session an admission row
+        // admitted (SessionAdmissionChanges), whose taken rows this transition removes.
+        private readonly IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? m_peerRows;
+        private readonly IReadOnlyList<SessionReadmission>? m_sessions;
+
+        /// <summary>Finishes what this transition decided for the principals an admission section admitted, once the
+        /// candidate document stands: each re-authorized peer is minted what the candidate's admission still grants it
+        /// (<see cref="ReauthorizePeers"/>), each re-decided session ends or takes its row's grants
+        /// (<see cref="ReauthorizeSessions"/>), and a reset ends every session (<see cref="EndSessions"/>). Every door
+        /// that installs a document transition calls it after <see cref="Install"/>, narrow installs included, so a
+        /// change to the admission section re-authorizes alike whichever door carried it; for a transition that changes
+        /// no admission and resets nothing it does nothing.</summary>
+        internal void Reauthorize() {
+            if (m_peerRows is { } peers) { m_owner.ReauthorizePeers(candidate: m_candidate!, priorPeerRows: peers); }
+            if (m_sessions is { } sessions) { m_owner.ReauthorizeSessions(changes: sessions); }
+            if (m_reset) { m_owner.EndSessions(); }
+        }
 
         internal static bool TryPrepare(WorldGrants owner, Principal actor, WorldDefinition? current, WorldDefinition? candidate,
             IReadOnlyList<WorldGrant> adds, IReadOnlyList<WorldGrant> removes, bool grantsWrite,

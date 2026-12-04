@@ -750,12 +750,22 @@ public sealed partial class WorldTick {
     /// <param name="serverEvent">The ordered event.</param>
     /// <param name="input">Whether the event is an authority input the tape records (see
     /// <see cref="DispatchServerEvent"/>).</param>
+    /// <param name="replayed">Whether the event comes from a tape rather than from the door that dispatched it.</param>
+    /// <remarks>A principal's rows live exactly as long as the principal. An end revokes what the principal holds as the
+    /// end applies, and an admission mints only for a principal that still stands as it applies: a live admission whose
+    /// principal ended between its dispatch and its apply (a body rolled back, departed or retired while its event
+    /// waited behind a held tick, a session ended, reset or restored away) applies nothing and is not taped. A replayed
+    /// admission is the one that applied, so it applies as recorded.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="serverEvent"/> is <see langword="null"/>.</exception>
-    internal void ApplyServerEvent(WorldServerEvent serverEvent, bool input) {
+    internal void ApplyServerEvent(WorldServerEvent serverEvent, bool input, bool replayed = false) {
         ArgumentNullException.ThrowIfNull(argument: serverEvent);
 
         switch (serverEvent) {
             case WorldServerEvent.PeerAdmitted admitted:
+                if (!replayed) {
+                    if (Standing(admitted: admitted) is not { } standing) { return; }
+                    serverEvent = admitted = standing;
+                }
                 foreach (var peer in admitted.Entries) {
                     Host.Population.ApplyPeerAdmitted(
                         grantTemplates: [],
@@ -839,11 +849,15 @@ public sealed partial class WorldTick {
 
                 break;
             case WorldServerEvent.SessionAdmitted admitted:
+                if (!replayed) {
+                    if (Host.GrantTable.DecidePendingSession(admitted: admitted) is not { } decided) { return; }
+                    serverEvent = admitted = decided;
+                }
                 Host.GrantTable.ApplySessionAdmitted(admitted: admitted);
 
                 break;
             case WorldServerEvent.SessionEmbodied embodied:
-                Host.GrantTable.ApplySessionEmbodied(embodied: embodied);
+                if (!Host.GrantTable.ApplySessionEmbodied(embodied: embodied)) { return; }
 
                 break;
             case WorldServerEvent.SessionEnded ended:
@@ -863,6 +877,25 @@ public sealed partial class WorldTick {
         if (input) {
             Host.ServerEventTap?.Invoke(obj: serverEvent);
         }
+    }
+    // A live admission narrowed to the occupants that still stand, with only their minted rows; null when none does.
+    private WorldServerEvent.PeerAdmitted? Standing(WorldServerEvent.PeerAdmitted admitted) {
+        var population = Host.Population;
+        var standing = 0;
+
+        foreach (var peer in admitted.Entries) {
+            if (population.Stands(peer: in peer)) { standing++; }
+        }
+        if (standing == admitted.Entries.Count) { return admitted; }
+        if (standing == 0) { return null; }
+
+        var entries = admitted.Entries.Where(predicate: peer => population.Stands(peer: in peer)).ToArray();
+        var grantees = entries.Select(selector: static peer => peer.Identity).ToHashSet();
+
+        return new WorldServerEvent.PeerAdmitted(
+            Entries: entries,
+            MintedGrants: [.. admitted.MintedGrants.Where(predicate: grant => ((grant.Grantee.Kind != GranteeKind.Principal) || grantees.Contains(item: grant.Grantee.Principal)))]
+        );
     }
     /// <summary>The administrative drain — applies every buffered document-level operation (mutations, rebuilds,
     /// undo, addon lifecycle changes) without advancing simulation time: no addon tick, no intent drain, no body

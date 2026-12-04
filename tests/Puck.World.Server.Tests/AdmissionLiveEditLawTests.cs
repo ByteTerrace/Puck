@@ -1,4 +1,7 @@
+using Puck.Abstractions.Waiting;
 using Puck.Commands;
+using Puck.Hosting;
+using Puck.Maths;
 
 using Xunit;
 
@@ -96,6 +99,50 @@ public sealed class AdmissionLiveEditLawTests {
 
         foreach (var principal in ended) {
             Assert.Empty(collection: fixture.Server.GrantRows(principal: principal));
+        }
+    }
+
+    [Fact]
+    public void TransferRollbacksDuringAHeldTickLeaveNoRowsAndFreeTheirSlots() {
+        // A tick held between its prepare and its execute queues every lifecycle event dispatched on its preparing
+        // thread. Each traveler lands (its body activates and its admission, minting control over everything, waits in
+        // the queue) and is rolled back (its body leaves) before the queue drains. The admission must find its generation
+        // gone and mint nothing, and the index must take the next arrival.
+        const int Count = 3;
+        var document = Fixtures.PeerPopulationDocument(networkPlayers: Count);
+
+        using var fixture = Fixtures.FreshServer(definition: (document with {
+            PopulationRaw = (document.Population with { CapacityRaw = (document.Population.LocalSeats + Count) }),
+        }));
+        var server = fixture.Server;
+        var population = server.Population;
+        var occupant = new WorldTransferredOccupant(TravelTurn: FixedQ4816.Zero, Placed: false);
+        var context = new FixedStepContext(0, Fixtures.StepTicks, Fixtures.StepTicks);
+        var rolledBack = new List<Principal>();
+        var prepared = WorldServerStepShell.Prepare(server, null, in context, WaitDeadline.In(TimeSpan.FromSeconds(10)));
+
+        for (var index = 0; (index < Count); index++) {
+            var slot = (document.Population.LocalSeats + index);
+
+            Assert.True(condition: population.TryAdmitTransferredEntityAt(admitted: out var landed, occupant: occupant, refusal: out var refusal, slot: slot, source: IntentSource.Idle),
+                userMessage: refusal);
+            server.DispatchServerEvent(ordered: false, input: false, serverEvent: new WorldServerEvent.PeerAdmitted(Entries: [landed], MintedGrants: [
+                new WorldGrant(Grantee: landed.Identity, Capability: WorldCapability.Control, Subject: GrantSubject.All, Exclusive: false),
+            ]));
+            Assert.Empty(collection: server.GrantRows(principal: landed.Identity));
+            Assert.True(condition: population.TryDetachSeatForTransfer(profile: out _, slot: slot));
+            rolledBack.Add(item: landed.Identity);
+        }
+
+        Assert.True(condition: WorldServerStepShell.Execute(in prepared).Completed);
+        fixture.Step();
+
+        foreach (var principal in rolledBack) {
+            Assert.Empty(collection: server.GrantRows(principal: principal));
+            Assert.False(condition: population.IsActive(index: principal.Index), userMessage: $"{principal.Describe()}'s admission was expected to leave its body where the rollback left it");
+            Assert.True(condition: population.TryAdmitTransferredEntityAt(admitted: out var next, occupant: occupant, refusal: out var refusal, slot: principal.Index, source: IntentSource.Idle),
+                userMessage: refusal);
+            Assert.Equal(expected: (principal.Generation + 1), actual: next.Admission.Generation);
         }
     }
 
