@@ -25,4 +25,7 @@ The first three rows were meant to have landed before this wave; they go first.
 | Menu rules refused every tick: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4) | lead | nothing | not started |
 | The moon world as its own package, linked by the worlds that show it ([hand-off](open-items.md#start-here), step 4) | lead | nothing | not started |
 | `puck` verb review: keep what the team uses, delete the rest with its docs and tests | an agent the lead briefs | nothing | not started |
-| Azure validation run on `lead/winter`, then `main` | lead | nothing | held for a green run |
+| The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read in the gallery boot's `host.frames` without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window | owed |
+| `p2060/release-shipment-ci` ("the release ships the packages its entry reads, not the whole worlds tree") looks like the fix for [the host release shipping only the official package](open-items.md#the-release); the 2060 never reported it. Check it against that item and land it | lead, with the 2060 | nothing | pushed, unreported |
+| `lane/idle-work` (a bench round handed back before this wave): land it or delete it with the owner's word | lead | nothing | not started |
+| Azure validation run on `lead/winter` (the release run was started on the final tip; the run before it failed on an earlier commit at its test shards and its missing cache sets), then `main` | lead | nothing | held for a green run |
