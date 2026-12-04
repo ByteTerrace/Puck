@@ -163,7 +163,7 @@ public sealed class VectorNearestWorkLawTests {
     [Theory]
     public void TheRankingScoresEachAdmittedCandidateExactlyOnce(int k, bool farthest, bool isFixedScore) {
         var memories = new CountingMemory[Capacity];
-        var candidates = new NearestCandidate[Capacity];
+        var candidates = new (CellName Key, ReadOnlyMemory<sbyte> Components, bool Admitted)[Capacity];
         var excluded = RulesFixture.Name(value: "c7");
 
         for (var i = 0; (i < Capacity); i++) {
@@ -174,10 +174,10 @@ public sealed class VectorNearestWorkLawTests {
             }
 
             memories[i] = new CountingMemory(components: components);
-            candidates[i] = new NearestCandidate(
-                Admitted: ((i % 5) != 0),
+            candidates[i] = (
+                Key: RulesFixture.Name(value: $"c{i}"),
                 Components: memories[i].Memory,
-                Key: RulesFixture.Name(value: $"c{i}")
+                Admitted: ((i % 5) != 0)
             );
         }
 
@@ -189,16 +189,21 @@ public sealed class VectorNearestWorkLawTests {
 
         // Handing out a manager's memory reads it once to learn its length; only reads after that are scorings.
         var handedOut = memories.Select(selector: static memory => memory.Reads).ToArray();
-        var matched = VectorTransforms.SelectNearest(
-            candidates: candidates,
-            excludeKey: excluded,
+        var selection = new VectorTransforms.NearestSelection(
             farthest: farthest,
             isFixedScore: isFixedScore,
-            k: k,
             query: query,
             results: new VectorTransforms.NearestMatch[k],
             threshold: null
         );
+
+        foreach (var candidate in candidates) {
+            if (candidate.Admitted && (candidate.Key != excluded)) {
+                selection.Consider(key: candidate.Key, vector: candidate.Components.Span);
+            }
+        }
+
+        var matched = selection.Finish();
         var eligible = candidates.Count(predicate: candidate => (candidate.Admitted && (candidate.Key != excluded)));
 
         Assert.Equal(

@@ -406,7 +406,18 @@ modules. The
 hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from
 whatever its predecessor left
-([CI](../development/ci.md#world-maintenance-and-recovery)). To run a release:
+([CI](../development/ci.md#world-maintenance-and-recovery)).
+
+The host release ships only the official package. `world host build`
+(`WorldHostCommand`) copies `worlds/official` into a flat `worlds/`, so every
+official machine, which names its cartridge under `../gallery/cartridges/`, is
+hosted with no cartridge (the silo now checkpoints such a machine as empty
+rather than refusing). The fix plans the host release from `WorldShipment.Of`,
+as `world player` does: every package the composition reads, laid out under
+`worlds/<package>/`, with the silo's document directory and the Azure layout
+following it.
+
+To run a release:
 
 1. Run the bulk window on the head, and produce each backend's cache set for
    the commit being pushed

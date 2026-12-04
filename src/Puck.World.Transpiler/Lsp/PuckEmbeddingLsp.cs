@@ -395,7 +395,7 @@ internal static class PuckEmbeddingLsp {
         sb.AppendLine(handler: $"- **Vector:** `{currentEntry.Vector}`\n");
 
         // Find three nearest locked texts
-        if (StateVector.TryParseBase64Url(currentEntry.Vector, space.Identity.Dimensions, out var currentVector, out _)) {
+        if (StateVector.TryParseBase64Url(currentEntry.Vector, space.Identity.Dimensions, VectorMetric.Cosine, out var currentVector, out _)) {
             var nearestList = new List<(string Text, long Score)>();
 
             foreach (var other in space.Entries.Values) {
@@ -403,7 +403,7 @@ internal static class PuckEmbeddingLsp {
                     continue;
                 }
 
-                if (StateVector.TryParseBase64Url(other.Vector, space.Identity.Dimensions, out var otherVector, out _)) {
+                if (StateVector.TryParseBase64Url(other.Vector, space.Identity.Dimensions, VectorMetric.Cosine, out var otherVector, out _)) {
                     var dot = SignedByteVectorFunctions.Dot(left: currentVector.Components, right: otherVector.Components);
 
                     nearestList.Add(item: (other.Text, dot));

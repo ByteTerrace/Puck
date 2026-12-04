@@ -2,6 +2,7 @@ using Puck.Commands;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
+using Puck.Networking;
 
 namespace Puck.World.Protocol;
 
@@ -859,7 +860,25 @@ public readonly record struct GrantVerdict(GrantRule Rule, Grantee? Reserver = n
 /// <param name="HoldCeiling">The timed-channel-press ceiling in raw Q16.16 seconds. Legal only on a
 /// <see cref="WorldCapability.Drive"/> row and bounded by the server's engine backstop. Omission selects
 /// <see cref="DefaultHoldSeconds"/>; zero forbids timed holds while leaving live held input untouched.</param>
-public readonly record struct WorldGrant(Grantee Grantee, WorldCapability Capability, GrantSubject Subject, bool Exclusive, ushort? Budget = null, WorldChannelSelection? Reach = null, WorldChannelSelection? Consent = null, long? Ceiling = null, MutationKindMask? KindMask = null, ushort? EventBudget = null, long? HoldCeiling = null, DocumentWriteMask? WriteMask = null) {
+/// <remarks>Its wire form is generated from this declaration; a grantee travels only in a live grant row's shape
+/// (<see cref="WorldGrantWire.IsLiveGrantee"/>), checked on write and on read.</remarks>
+[WireRecord]
+public readonly partial record struct WorldGrant(
+    [WireSent, WireCheck(typeof(WorldGrantWire), nameof(WorldGrantWire.IsLiveGrantee))] Grantee Grantee,
+    [WireSent] WorldCapability Capability,
+    [WireSent] GrantSubject Subject,
+    [WireSent] bool Exclusive,
+    [WireSent] ushort? Budget = null,
+    [WireSent] WorldChannelSelection? Reach = null,
+    [WireSent] WorldChannelSelection? Consent = null,
+    [WireSent] long? Ceiling = null,
+    [WireSent] MutationKindMask? KindMask = null,
+    [WireSent] ushort? EventBudget = null,
+    [WireSent] long? HoldCeiling = null,
+    [WireSent] DocumentWriteMask? WriteMask = null) {
+    /// <summary>The fewest bytes the grant's wire form takes: a group grantee with an empty name, the capability, the
+    /// smallest subject, the exclusive flag and the eight absent optionals' presence bytes.</summary>
+    public const int MinimumBytes = (3 + 1 + WorldGrantWire.SubjectMinimumBytes + 1 + 8);
     /// <summary>The default timed-press policy, in seconds, for a Drive row that omits <see cref="HoldCeiling"/>.</summary>
     public const float DefaultHoldSeconds = 2f;
 }

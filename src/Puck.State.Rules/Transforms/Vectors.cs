@@ -62,6 +62,31 @@ public static partial class ArenaTransforms {
             vector: in vector
         );
     }
+    private static bool TryPoint(in ArenaTransformContext context, ArenaTransform.Point point, in ArenaTransformBinding binding, out bool moved, out EffectRefusal refusal) {
+        var request = new VectorPointRequest(
+            IntoKey: binding.KeyOr(own: point.IntoKey),
+            IntoRowOrdinal: point.IntoRowOrdinal,
+            RawComponents: point.RawComponents
+        );
+        var generation = GenerationOf(
+            arena: context.Arena,
+            rowOrdinal: point.IntoRowOrdinal
+        );
+
+        return Landed(
+            applied: ArenaVectorTransforms.TryPoint(
+                arena: context.Arena,
+                refusal: out var vector,
+                request: in request
+            ),
+            arena: context.Arena,
+            generation: generation,
+            moved: out moved,
+            refusal: out refusal,
+            rowOrdinal: point.IntoRowOrdinal,
+            vector: in vector
+        );
+    }
     private static bool TryMean(in ArenaTransformContext context, ArenaTransform.Mean mean, in ArenaTransformBinding binding, out bool moved, out EffectRefusal refusal) {
         var request = new VectorMeanRequest(
             FromRowOrdinal: mean.FromRowOrdinal,

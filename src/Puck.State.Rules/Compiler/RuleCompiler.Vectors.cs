@@ -161,11 +161,19 @@ public static partial class RuleCompiler {
             b: right.Space.Name.Value,
             comparisonType: StringComparison.Ordinal
         ) ||
-            (left.Space.Identity != right.Space.Identity)
+            !left.Space.SameKind(other: right.Space)
         ) {
             throw new RuleException(
                 detail: $"'{verb}' vector call spaces mismatch: left is '{left.Space.Name}', right is '{right.Space.Name}'",
                 refusal: RuleRefusal.VectorSpaceMismatch,
+                ruleName: ruleName
+            );
+        }
+
+        if ((operation == ExpressionOp.Similarity) && (left.Space.Metric == VectorMetric.Euclidean)) {
+            throw new RuleException(
+                detail: $"'{verb}' vector similarity is undefined in euclidean space '{left.Space.Name}', whose vectors are positions; rank by distance with nearest, or compare with dot",
+                refusal: RuleRefusal.VectorMetricMismatch,
                 ruleName: ruleName
             );
         }
@@ -206,7 +214,7 @@ public static partial class RuleCompiler {
             a: space.Name.Value,
             b: expectedSpace.Name.Value,
             comparisonType: StringComparison.Ordinal
-        ) || (space.Identity != expectedSpace.Identity))
+        ) || !space.SameKind(other: expectedSpace))
         ) {
             throw new RuleException(
                 detail: $"{where} vector space mismatch: row '{rowName}' is in space '{space.Name}', but expected space '{expectedSpace.Name}'",
@@ -308,6 +316,7 @@ public static partial class RuleCompiler {
         if (!StateVector.TryParseBase64Url(
             dimensions: space.Identity.Dimensions,
             error: out var error,
+            metric: space.Metric,
             text: literal,
             vector: out var parsed
         )) {
@@ -361,6 +370,53 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 verb: "mean"
             )
+        );
+    }
+    private static VectorPointEffect ResolveVectorPointTransform(StateTransform.VectorPoint point, string ruleName, RuleCompileContext context) {
+        var into = ResolveVectorDestination(
+            context: context,
+            intoSpelling: point.Into,
+            ruleName: ruleName,
+            where: "point into"
+        );
+        var space = into.Space;
+
+        if (space.Metric != VectorMetric.Euclidean) {
+            throw new RuleException(
+                detail: $"point into '{point.Into}' writes a position, which only a euclidean space holds; space '{space.Name}' is {space.Metric}",
+                refusal: RuleRefusal.VectorMetricMismatch,
+                ruleName: ruleName
+            );
+        }
+        if ((point.From?.Count ?? 0) != space.Identity.Dimensions) {
+            throw new RuleException(
+                detail: $"point into '{point.Into}' lists {(point.From?.Count ?? 0)} values where space '{space.Name}' has {space.Identity.Dimensions} dimensions",
+                refusal: RuleRefusal.VectorSpaceMismatch,
+                ruleName: ruleName
+            );
+        }
+
+        var components = new CompiledProgram[point.From!.Count];
+
+        for (var index = 0; (index < components.Length); index++) {
+            components[index] = new CompiledProgram(tokens: CompileExpression(
+                context: context,
+                expression: point.From[index],
+                kind: CellKind.Fixed,
+                result: out _,
+                resultKind: CellKind.Fixed,
+                ruleName: ruleName,
+                verb: $"point component {index.ToString(provider: CultureInfo.InvariantCulture)}"
+            ));
+        }
+
+        return new VectorPointEffect(
+            components: components,
+            describe: $"point {into.Describe}",
+            dimensions: space.Identity.Dimensions,
+            key: into.Key,
+            keyFrom: into.KeyFrom,
+            rowOrdinal: into.RowOrdinal
         );
     }
     private static VectorMixEffect ResolveVectorMixTransform(StateTransform.Mix mix, string ruleName, RuleCompileContext context) {
@@ -618,10 +674,13 @@ public static partial class RuleCompiler {
             out var unlessWithin
         ) ||
             (unlessWithin.Value < 0L) ||
-            (unlessWithin.Value > FixedQ4816.One.Value)
+            ((space.Metric == VectorMetric.Cosine) && (unlessWithin.Value > FixedQ4816.One.Value))
         ) {
             throw new RuleException(
-                detail: $"remember unlessWithin '{remember.UnlessWithin}' must be a decimal in [0, 1]",
+                detail: ((space.Metric == VectorMetric.Cosine)
+                    ? $"remember unlessWithin '{remember.UnlessWithin}' must be a cosine similarity in [0, 1]"
+                    : $"remember unlessWithin '{remember.UnlessWithin}' must be a distance of at least 0, in euclidean space '{space.Name}''s units"
+                ),
                 refusal: RuleRefusal.VectorRememberShape,
                 ruleName: ruleName
             );

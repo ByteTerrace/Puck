@@ -235,6 +235,17 @@ public sealed class RuleRefusalLawTests {
                 name: "remember"
             )
         ),
+        // A position written into a cosine space: the metric is checked before the dimensions.
+        [RuleRefusal.VectorMetricMismatch] = static () => Compile(
+            context: VectorFixture.Context(),
+            rule: RulesFixture.Rule(
+                effects: [new ActionEffect.TransformState(Transform: new StateTransform.VectorPoint(
+                    From: [],
+                    Into: "wide"
+                ))],
+                name: "point"
+            )
+        ),
         [RuleRefusal.TransformWidensAudience] = static () => Compile(
             context: VectorFixture.Context(hidden: "bank"),
             rule: RulesFixture.Rule(
