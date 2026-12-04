@@ -358,7 +358,17 @@ disclosure tier, plus a `population:` group naming admitted and transferred
 remote bodies, including control sessions without a QUIC listener. Verified
 identities and endpoints are included only for the host console;
 `world.admission` echoes the document's own authored entries and each
-one's `disclosure`. `world.projection` echoes what this authority would hand a
+one's `disclosure`. The operator edits them on the running authority with no
+restart or reload: `world.admission add <row-json>` upserts a row (keyed by
+domain, subject and arrival kind), `world.admission pin <subject>
+<spki-base64>` upserts the row that trusts one P-256 key signing directly as
+that subject (`WorldAdmissionEntry.Pin`, the row `puck world federate` writes),
+and `world.admission remove <domain> [subject]` drops the identity's rows. Each
+is a journalled `admission` mutation, so `world.undo`, `world.save` and
+checkpoints carry it. A peer already connected under a removed or narrowed row
+is re-authorized in the tick the edit applies, as a reload would: it loses the
+grants the row no longer mints, and its connection closes at its next
+credential check. `world.projection` echoes what this authority would hand a
 peer at each tier—the byte size and the section inventory—or at the tier a
 named federation namespace resolves to.
 

@@ -917,14 +917,10 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         );
 
         foreach (var section in Enum.GetValues<WorldSection>()) {
-            // Grants is META-authority: mutating it authors who may do what. Only the console is seeded over it; a
-            // seat that needs it is granted it deliberately, and AllowsAllSections cannot pass for a seat either. A
-            // program section is the authority's alone: the recipient door refuses a seat's mutation of it by kind,
-            // so a seeded row would name a door that never opens.
-            if (
-                ((section == WorldSection.Grants) || section.IsProgram()) &&
-                !IsOperator(principal: principal)
-            ) {
+            // An operator-only section (grants, admission, the program) is written by the operator alone: the
+            // mutation door refuses everyone else whatever they hold, so a seeded row would name a door that never
+            // opens, and AllowsAllSections cannot pass for a seat either.
+            if (section.IsOperatorOnly() && !IsOperator(principal: principal)) {
                 continue;
             }
 

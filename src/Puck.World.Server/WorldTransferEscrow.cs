@@ -635,7 +635,7 @@ public sealed partial class WorldTransferEscrow {
     }
 
     // Whether the arrival verdict's own templates would mint Drive over the body a commit assigns. Resolved through
-    // WorldAdmissionGrant.SubjectFor, so this asks exactly what WorldServer.BuildAdmissionGrants will produce.
+    // WorldAdmissionGrant.SubjectFor, so this asks exactly what WorldAdmissionGrant.MintFor will produce.
     private static bool ArrivalDrives(WorldAdmissionVerdict? arrival, int slot) {
         if (arrival is not { } verdict) {
             return false;

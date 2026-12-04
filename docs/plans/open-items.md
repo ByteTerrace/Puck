@@ -4061,7 +4061,7 @@ private-install activation measurement.
 - [medium] A front that ends says why only on standard error: write the reason
   where an operator can read it later.
 - [low] The reported attachment loss on `world.reset`
-  (`WorldGrants.EndSessionsForRebuild` against `WorldControlCommandModule`'s
+  (`WorldGrants.EndSessions` against `WorldControlCommandModule`'s
   console endpoint).
 - [low] Operator writes still fire the `mutation.applied` cue; `world.grants`
   and `world.affordances` answer in one long line `puck_exec` cannot narrow.
