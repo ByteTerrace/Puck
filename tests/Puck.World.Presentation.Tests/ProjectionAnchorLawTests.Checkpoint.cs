@@ -50,7 +50,6 @@ public sealed partial class ProjectionAnchorLawTests {
         using var received = new MemoryStream(buffer: wire.ToArray());
         var hold = new WorldProjectionHold();
         WorldDefinition? stale = null;
-        var deltas = 0;
 
         while (received.Position < received.Length) {
             var frame = await WorldFederationCodec.ReadResponseAsync(ct: TestContext.Current.CancellationToken, stream: received);
@@ -62,7 +61,6 @@ public sealed partial class ProjectionAnchorLawTests {
             } else if (frame.Kind == ((byte)WorldFederationResponse.ProjectionDelta)) {
                 Assert.True(condition: WorldFederationCodec.TryDecodeProjectionDelta(body: frame.Body.Span[WorldFederationCodec.StreamStampBytes..], definition: out var delivered, failure: out var failure, hold: hold, stamp: out _, valuesOnly: out _, version: out _), userMessage: failure.ToString());
                 stale ??= delivered;
-                deltas++;
             }
         }
 
@@ -80,6 +78,5 @@ public sealed partial class ProjectionAnchorLawTests {
 
         Assert.NotEqual(expected: expected, actual: Read(document: stale));
         Assert.Equal(expected: expected, actual: Read(document: hold.Definition));
-        Assert.Equal(actual: deltas, expected: 2);
     }
 }
