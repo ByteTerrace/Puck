@@ -54,7 +54,7 @@ Not ported again:
 | Sky, atmosphere and indirect-light canaries | `skies.puck`, the `gi-corner` room, `quality.puck` |
 | The island's garden district: flocks, a stalker, wall crawling, rumour | the garden's pond plot (`pond.puck`, [garden.md](../../experimental/debug-world/garden.md)), `garden-crowd.puck` at 128 creatures, the standard's `crawlHold` |
 | `moth-courtyard.puck`'s meadow and foliage | [the meadow](../../experimental/debug-world/meadow.md) (`meadow.puck`), the standard's `foliage.puck` |
-| `modules/dive.puck`'s pool as a medium lattice; the `flow-conservation-live` and `lattice-draw-fill` canaries' flow across basins | `worlds/debug/water.puck` and the standard's `hydrology`: the pool is a medium a body swims in, and the chain from glacier to aquifer is a conserved flow on a lattice ([the water plan](water.md) holds what its look still owes) |
+| `modules/dive.puck`'s pool as a medium lattice; the `flow-conservation-live` and `lattice-draw-fill` canaries' flow across basins | the old debug world's `experimental/debug-world/water.puck` (prior art) and the standard's `hydrology`: the pool is a medium a body swims in, and the chain from glacier to aquifer is a conserved flow on a lattice ([the water plan](water.md) holds what its look still owes) |
 
 ## Lanes, in order
 

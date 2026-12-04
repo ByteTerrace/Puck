@@ -68,10 +68,14 @@ on its front like any plaque.
 
 ## The capabilities it wires, and how each is used for real
 
+The press's own source is prior art in `experimental/debug-world/press.puck`
+(`press.puck` below); the standard's typing module and the fresh debug world's score
+carry what has been rebuilt.
+
 | Capability | What the press does with it | Authored in |
 |---|---|---|
 | Typed text as input | Every character is a Text event at the time it was typed, judged by one rule against the word's letters. A replay reproduces every keystroke. | `typingPlay` in `worlds/standard/typing.puck` |
-| Keyboard lamps | The `keyLights` section lights the next letter, the two after it, each waiting word's first letter and the stand-up key, from state cells and the active binding page, and flashes on a hit, a miss and a lost slug. | `worlds/debug/press.puck` |
+| Keyboard lamps | The `keyLights` section lights the next letter, the two after it, each waiting word's first letter and the stand-up key, from state cells and the active binding page, and flashes on a hit, a miss and a lost slug. | `press.puck` |
 | Text on a part | Each slug carries its lane's word as a text paint on its top face: lettering laid out from the lane's state cells each frame, lit as the brass is, riding the slug down the bed, with no bake when the word changes. The proof pinned by the case is another, set from the run's page, score, best and slugs left. | `press.puck` (`paints[].text`), drawn through `WorldSurfaceTexts` |
 | Per-glyph text | A slug's word is marked up: a `caret` effect fades the typed letters into the brass and lifts the next, and the rule swaps it for `shake` for a moment after a miss. | `press.puck`, each glyph's channel from `TextGlyphChannel` |
 | Seated framing | Sitting eases the seat's camera onto a view of the bed and standing eases it back: a `views.framings` row that reads the play's `typingSeat` cell and names a camera program the place authors. | `press.puck` (`views.framings`, `views.programs`) |

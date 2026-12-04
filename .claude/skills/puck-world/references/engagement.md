@@ -829,7 +829,7 @@ it keeps running from memory. No verb lists a hard-coded set or scans outside
 the authored folders. The shipped cartridges sit in the package that loads them,
 one folder per forge target (the gallery's games under `worlds/gallery/cartridges/cgb/`,
 `dmg/`, `agb/` and `deck/`; the test cartridges under `worlds/debug/cartridges/`),
-and the debug world's device row (`worlds/debug/devices.puck`, `devices.md`) lists
+and the old debug world's device row (prior art in `experimental/debug-world/devices.puck` and `devices.md`) lists
 each device's shipped folder, then its `roms/` folder. Provider operations, a
 swap among them, are refused while `replay.record` runs (`WhileRecording`).
 

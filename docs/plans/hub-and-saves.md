@@ -836,8 +836,8 @@ measured the parts by encoding the same checkpoint with a part emptied:
 
 | World | Image | Embedded definition | Undo base identical | Arena section | Population entries | Addon bytes |
 |---|---|---|---|---|---|---|
-| `worlds/debug/garden.puck` | 886,298 | 353,491 | yes | 14,115 | 32 | 0 |
-| `worlds/debug/night.puck` | 323,333 | 310,314 | yes | 10,186 | 0 | 0 |
+| `experimental/debug-world/garden.puck` (prior art) | 886,298 | 353,491 | yes | 14,115 | 32 | 0 |
+| `experimental/debug-world/night.puck` (prior art) | 323,333 | 310,314 | yes | 10,186 | 0 | 0 |
 | `worlds/debug/debug.puck` | 35,106,108 | 13,017,151 | no (a second 13 MB) | 706,342 | 557 | 1,360,199 |
 
 The derived documents are 40% of the garden's image, 96% of the night's and

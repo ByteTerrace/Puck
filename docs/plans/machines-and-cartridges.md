@@ -32,7 +32,7 @@ below names its part.
 ## The forcing artifact
 
 The device row and cabinets of the debug world, the
-[forcing world](state-and-language.md#the-forcing-world) (`worlds/debug/devices.puck`
+[forcing world](state-and-language.md#the-forcing-world) (the prior-art `experimental/debug-world/devices.puck`
 and its stands): one parameterized cabinet module taking a placement, a facing,
 an engine, and a cartridge asset, declaring a machine and a screen whose source
 is that machine's video output named as a sibling, exporting the display as a

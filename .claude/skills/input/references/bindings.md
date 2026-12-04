@@ -515,7 +515,7 @@ samples already collected in that page interval, including an open and close
 within one snapshot, and consumes a relative sample that caused the transition.
 Later samples resume on the new page. Rings read their labels and icons through
 `state.wheelLabels`/`state.wheelIcons`. The standard has Act, View and Bar;
-`worlds/debug/controls.puck` adds Places through its refinement. Up to four
+the old debug world's `experimental/debug-world/controls.puck` (prior art) added Places through its refinement. Up to four
 rings fit the overlay reservation, whose writer and schema share one bound.
 
 **Trigger-held pages** (the live example is `controls.puck`'s `pad-pages` row): declare
@@ -535,7 +535,7 @@ already does for any command a leaner shape lacks. The bar's Debug and Tour page
 (`world.quality next`, `world.rates toggle`), `world.screenshot` and `world.history on` directly. Authority diagnostics
 (`world.inspect`, `world.debug-view`) are operator commands and have no standard seat binding. An
 imported module's state rows are private, so a binding in another module that reads one
-(`worlds/debug/controls.puck`'s wheel names `wheelLabels`) needs the owner's `exports { bindings [...] }`.
+(the prior-art `experimental/debug-world/controls.puck`'s wheel names `wheelLabels`) needs the owner's `exports { bindings [...] }`.
 `WorldWheelFeed` owns logical gesture state and optional presentation;
 its drawn labels, icons and hub label come from `WorldWheelRings`
 (`Puck.World.Client`), which reads the label and icon rows through the seat's

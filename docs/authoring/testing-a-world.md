@@ -9,14 +9,17 @@ world cannot show: a replay that must reproduce, an exact fixed-point or timing
 result, a refusal and its control, or a rule edge case only a constructed
 position reaches. A feature is shown by running it, and in the debug world by a
 [sweep](../reference/cli.md#puck-sweepa-worlds-sweep) signal. A test
-world that reads no machine stops its machines (the debug world's fixtures
-import `stopped-machines`), since emulating them is most of a tick's cost.
+world that reads no machine stops its machines (`worlds/gallery/gallery-tests.puck`
+sets `running: false` on each of the gallery's), since emulating them is most of a
+tick's cost.
 
 ```puck
 schema: "puck.world.definition.v1"
-basis: "debug"
-documentId: "addons-tests"
-import "stopped-machines"
+basis: "gallery"
+documentId: "gallery"
+import "building/layout"
+
+machines: map(toyboxMachines, name => { name: name, running: false })
 
 test "the watchdog records the tick a body is first under the floor" {
   when {

@@ -531,8 +531,8 @@ seat's keyboard.
 fixed step and publishes the keyboard-holding seat's to the driver. A World
 that opens no physical device (headless, or `--devices none`) registers no
 driver and still paints every legend onto a reference board of one lamp per
-mapped key, which `lights.state` reads. The debug world's press
-(`worlds/debug/press.puck`) is the live example.
+mapped key, which `lights.state` reads. The old debug world's press
+(prior art in `experimental/debug-world/press.puck`) is the worked example.
 
 The transport and composer have been exercised on a Logitech G915 LampArray
 (115 lamps, 33-millisecond minimum update), a G502 mouse, and a POWERPLAY pad.

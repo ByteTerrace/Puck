@@ -1,5 +1,8 @@
 # The terrain pass
 
+Paths under `experimental/debug-world/` name the old debug world, prior art that
+nothing builds; its places are rebuilt in the gallery, the labs and the standard.
+
 The owner found the valley's walls soft white masses with metre-scale grain, no
 material, clipped exposure and no sense of distance, and ruled a real terrain
 pass of generic engine capabilities plus two standard terrain material sets,
@@ -14,7 +17,7 @@ the rest.
 |---|---|---|
 | Creation relief | `CreationNoiseDocument` (`src/Puck.World.Authoring/Authoring/CreationDocument.cs`), `SdfOp.NoiseDisplace`; GPU `sdfValueNoise3` (`field/sdf-noise.hlsli`), CPU `SdfFieldEvaluator.WeightedRelief` (`Queries/SdfFieldEvaluator.PointWalk.cs`) over the shared formula `SdfFieldFormulas.ReliefField` | fBm value noise added to the field: `MaxAmplitude` 4 m, `MaxNoiseOctaves` 8, no ridges, warp or erosion. |
 | Smooth blends | `ShapeDocument.MaxSmooth` | 0.5 m, so a 400 m wall is hard-unioned masses. |
-| The valley | `worlds/debug/valley.puck`, `worlds/standard/terrain.puck` | Eight sectors of three superellipsoids, 4 m fBm at 0.02 cycles/m, one rock slot carrying the terrain program (`valleyRockBands`). `terrainFloorCut` keeps buried halves off the lattice. |
+| The valley | `experimental/debug-world/valley.puck`, `worlds/standard/terrain.puck` | Eight sectors of three superellipsoids, 4 m fBm at 0.02 cycles/m, one rock slot carrying the terrain program (`valleyRockBands`). `terrainFloorCut` keeps buried halves off the lattice. |
 | Bake detail | `CreationNoiseDocument.DetailSpacing`, `WorldShapeDetail.PartsOf` | A scoped creation declares a part a shape and one for its relief, so each refines its own box. One lattice's fine-sample budget (`SdfSampledLattice.MaxFineSamples`) still holds a sector coarser than the 1.56 m its relief declares: the north-west wall bakes at 2.5 m ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#groups-poses-and-materials)). |
 | Contact | `WorldColliderSet`, `FixedStaticCollider` (analytic convex kinds and the relief's field collider, `FixedStaticColliderKind.Field`); `FixedFieldContactSolver`, the world-wide field provider the debug world does not select | A relieved copy collides as its fixed-point field, authored blends included; an unrelieved copy keeps analytic primitive unions. Both field paths read one certified surface solve; what remains of it is in [certified field contact](open-items.md#certified-field-contact). |
 | Materials | The standard's `terrain` program and `terrainMaterial` (`worlds/standard/terrain.puck`), the `weathered` program (`worlds/standard/shading.puck`), and the fixed weathering layer (`shade/shade-weathering.hlsli`) the [shader plan's step 6](author-shaders.md#the-remaining-steps) deletes | Up to four bands by slope, altitude (repeating for strata) and curvature, with breakup; no detail relief, and curvature only as fine as the baked normals. Both standard sets are unwritten. |
@@ -69,7 +72,7 @@ to its amplitude, so anything placed against an analytic surface sinks or
 floats. On the debug world's north-west wall the lake's bowl is a
 subtraction in the sector's own creation (`terrainBasin` in
 `worlds/standard/terrain.puck`, fed by `valleyBasins` in
-`worlds/debug/water-site.puck`), and the sector's relief is applied after it
+`experimental/debug-world/water-site.puck`), and the sector's relief is applied after it
 to the whole composed field (`CreationStampEmitter.EmitNoise`, inside the
 creation's field scope). The lake's water, its lining and its stones are
 separate placements positioned from the analytic bowl (`lakeBowlFloor`), so
@@ -154,7 +157,7 @@ corpus.
 The standard terrain library gives the debug world its spelling. Its
 `terrainRelief` template gains a `masks` parameter, and a new
 `terrainCarveMask` function returns one mask entry built from the same basin
-rows `terrainBasin` carves and the cut rows `terrainCut` carves. In `worlds/debug/valley.puck` the sector's call
+rows `terrainBasin` carves and the cut rows `terrainCut` carves. In `experimental/debug-world/valley.puck` the sector's call
 becomes `terrainRelief(seed: sector.seed, masks: …)` over
 `filter(valleyBasins, b => b.sector == sector.name)`. The lake's basin and its
 outlet then share one entry, so the bowl and the sill form one region. All of
@@ -164,13 +167,13 @@ the document a hand-written `mask` block would.
 Other places in the debug world that the mask serves, each to be done by its
 own place's lane once the mask lands:
 
-- **The falls.** `fallsProfile` in `worlds/debug/water-site.puck` follows the
+- **The falls.** `fallsProfile` in `experimental/debug-world/water-site.puck` follows the
   analytic face (`sectorFace`), so the relief moves the rock under the ribbon.
   This is inferred from how the profile is defined; it has not been
   reproduced. Nothing is carved here, so the region is used only as a mask: a
   chain of capsules along the profile (a `map` over its points),
   `inside: 0`, a fade of a few metres.
-- **The overlook deck.** `valley-overlook` (`worlds/debug/valley.puck`) is kept
+- **The overlook deck.** `valley-overlook` (`experimental/debug-world/valley.puck`) is kept
   in a separate unrelieved prototype so the deck collides where it is drawn.
   The south-west sector's wall behind it is still relieved, though. A pad mask
   over the deck's footprint keeps that wall where the deck meets it.
@@ -395,7 +398,7 @@ dearest:
    The preview should show a smooth bowl with relieved rock beyond the band.
    The audit should show no new open edges or slivers.
 2. **Headless, in the world.** Add a `test` block to a new
-   `worlds/debug/water-site-tests.puck`. It poses a body on the bowl's dry
+   `water-site-tests.puck` beside the rebuilt water site's source. It poses a body on the bowl's dry
    wall, above the waterline between 324.5 and 336 m, at a height computed
    from `lakeBowlFloor`, runs a few ticks, and expects `bodyPosition` to stay
    at that height within the body's skin. Unmasked, the body is pushed up out
@@ -406,7 +409,7 @@ dearest:
    spelling is the implementer's to confirm against
    [testing a world](../authoring/testing-a-world.md).
 3. **Windowed** (the lead's batched window). Capture the lake from
-   `worlds/debug/measure-water.json`'s `lake` view and from the shore, on both
+   the prior-art `experimental/debug-world/measure-water.json`'s `lake` view and from the shore, on both
    backends, after `world.wait bakes`. The lining and the stones should show
    where they are authored, the bowl's rim should blend into relieved rock with
    no visible seam where the band ends, and the wall around should keep its
@@ -437,7 +440,7 @@ dearest:
   ([step B](terrain-pass/relief-mask-design.md#b-the-band-as-a-wavelength)).
 - **Step C: the exhibit and the gallery.** The lake's mask is authored
   (`terrainCarveMask` in `worlds/standard/terrain.puck`, the sector's call in
-  `worlds/debug/valley.puck`), and the gallery's RELIEF MASK exhibit
+  `experimental/debug-world/valley.puck`), and the gallery's RELIEF MASK exhibit
   (`shape-noise-mask` in `worlds/gallery/shapes.puck`) stands before NOISE: a
   relieved slab with a bowl pressed into it, under one mask over the bowl and
   one that keeps the relief on the slab, so plinth and plaque stay clean in
@@ -727,7 +730,7 @@ Steps 0 and 1 come first because the gap steps read against them. Steps 2, 5
 and 8 are not gaps and follow: step 8 is the work that would otherwise tune
 around steps 3, 4 and 6.
 
-Stills are the sweep's six `valley` stops (`worlds/debug/sweep.json`), settled
+Stills are the old sweep's six `valley` stops (prior art, `experimental/debug-world/sweep.json`), settled
 under `world.lockstep` on both backends, before and after on one build pair.
 The frame bar is read by [the one recipe](streaming-and-memory.md#how-the-bars-are-read)
 at those poses, with `world.gpu-timing` beside it; bake numbers come from
