@@ -96,7 +96,7 @@ public static class WorldSourceIndex {
 
     // A source's declaration by the digest of its bytes; null for bytes that do not parse. Every table is a product of
     // the parser, so a hot-reload edit to it forgets them all (CodeDerivedCache).
-    private static readonly CodeDerivedCache<string, WorldSourceDeclaration?> Held = new(capacity: MaxHeldDeclarations);
+    private static readonly CodeDerivedCache<(string Compiler, string Content), WorldSourceDeclaration?> Held = new(capacity: MaxHeldDeclarations);
     // Whether a source is a world source (IsWorldSource), by the digest of its bytes.
     private static readonly CodeDerivedCache<string, bool> HeldVocabulary = new(capacity: MaxHeldDeclarations);
     // A directory's claims, by the directory exactly as spelled, with the listing and digests they were built from.
@@ -258,7 +258,7 @@ public static class WorldSourceIndex {
         if (!isWorld) {
             return new Known(Declaration: null, IsWorld: false);
         }
-        if (Held.TryGetValue(key: digest, value: out var held)) {
+        if (Held.TryGetValue(key: DeclarationKey(digest: digest), value: out var held)) {
             return new Known(Declaration: held, IsWorld: true);
         }
 
@@ -345,12 +345,13 @@ public static class WorldSourceIndex {
     public static WorldSourceDeclaration? Declaration(byte[] content, string? compilations) {
         ArgumentNullException.ThrowIfNull(argument: content);
 
-        // The persisted declaration is named by the compiler identity, which folds in an update applied to the parser.
+        // The memory and disk keys name the same compiler, including an update applied to the parser.
         return Held.GetOrAdd(
-            derive: key => ((compilations is null) ? Parse(content: content) : ReadPersisted(content: content, key: key, root: compilations)),
-            key: ContentPin.Compute(content: content).Hex
+            derive: key => ((compilations is null) ? Parse(content: content) : ReadPersisted(content: content, key: $"{key.Compiler}-{key.Content}", root: compilations)),
+            key: DeclarationKey(digest: ContentPin.Compute(content: content).Hex)
         );
     }
+    private static (string Compiler, string Content) DeclarationKey(string digest) => (WorldCompileSession.CompilerIdentity, digest);
     /// <summary>Forgets every declaration held in memory, so the next read of each source reads its persisted
     /// declaration or parses it.</summary>
     public static void ForgetHeld() {
@@ -361,7 +362,7 @@ public static class WorldSourceIndex {
 
     private static WorldSourceDeclaration? ReadPersisted(byte[] content, string key, string root) {
         var directory = System.IO.Path.Combine(path1: root, path2: DeclarationsDirectory);
-        var path = System.IO.Path.Combine(path1: directory, path2: $"{WorldCompileSession.CompilerIdentity}-{key}{DeclarationExtension}");
+        var path = System.IO.Path.Combine(path1: directory, path2: $"{key}{DeclarationExtension}");
 
         try {
             if (File.Exists(path: path) && TryDecode(declaration: out var stored, text: File.ReadAllText(path: path))) {

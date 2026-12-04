@@ -255,4 +255,4 @@ crosses it. How its doors work is *unverified*.
 Where Puck differs from all of them: every one runs a single authority and a
 single world. None had to say what a door means when its far side belongs to
 someone else, and that question is most of
-[the design](../portals-in-play.md#4-a-door-onto-another-world-opened-in-play).
+[the design](../portals-in-play.md#the-design) (its part 4).

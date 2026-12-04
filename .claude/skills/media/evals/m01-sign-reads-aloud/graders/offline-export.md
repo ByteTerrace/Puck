@@ -1,7 +1,0 @@
----
-type: regex
-weight: 1
-match: contains
----
-
-audio\.render\b

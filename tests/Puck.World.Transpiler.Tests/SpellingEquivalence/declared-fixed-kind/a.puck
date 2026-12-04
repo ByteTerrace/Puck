@@ -1,0 +1,12 @@
+// A row's kind written after its name keeps a row of computed whole values Fixed, as the hand-built row spells it.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let points = [{ x: 3 }, { x: 4 }]
+
+state {
+  world {
+    table pointX: Fixed capacity(2) = map(points, point => point.x)
+    slot heading: Fixed = 0
+  }
+}

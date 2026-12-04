@@ -74,7 +74,6 @@ public static class PuckRootCommand {
     public static RootCommand Create(TimeProvider clock, bool schemaBootstrap) {
         var shaders = ShadersCommand.Create();
         shaders.Subcommands.Add(ShadeCompileCommand.Create());
-        shaders.Subcommands.Add(ShadeCompileCommand.CreateFunctionMemory());
         Command[] verbs = (schemaBootstrap ? [SchemaCommand.Create(clock: clock)] : [
             AffectedCommand.Create(),
             AgentsCommand.Create(),

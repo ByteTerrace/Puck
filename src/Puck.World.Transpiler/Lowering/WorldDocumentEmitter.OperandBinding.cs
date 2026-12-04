@@ -171,9 +171,8 @@ public static partial class WorldDocumentEmitter {
         internal ExpressionNode CompileTime(OperandExpressionNode operand) => ((operand.Syntax is { } syntax)
             ? ToCompileTime(node: syntax, operand: operand) : RefuseCompileTime(operand: operand));
         internal JsonNode? CompileTimeRead(OperandExpressionNode operand) {
-            var node = operand.Syntax;
+            var node = ((operand.Syntax is { } syntax) ? Syntax.Ungrouped(node: syntax) : null);
 
-            while (node is Syntax.SourceGroup group) { node = group.Value; }
             return (((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node))
                 ? DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope)
                 : null);
@@ -233,6 +232,10 @@ public static partial class WorldDocumentEmitter {
 
                         return FoldChoice(condition: condition, whenFalse: whenFalse, whenTrue: whenTrue, written: ternary);
                     }
+                // A builtin only the document language has is a compile-time value: `length(seats)` is the number it
+                // evaluates to, as it is in a document value.
+                case Syntax.SourceCall call when IsCompileTimeCall(call: call):
+                    return ElementSyntax(operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: call, operand: operand), scope));
                 default:
                     return node;
             }
@@ -521,7 +524,7 @@ public static partial class WorldDocumentEmitter {
             if (key is Syntax.SourceGroup) {
                 Refuse(message: "row[(expression)] is retired; use row[expression]. Brackets already evaluate their contents.", span: operand.Span);
             }
-            while (key is Syntax.SourceGroup group) { key = group.Value; }
+            key = Syntax.Ungrouped(node: key);
             if ((m_keyDepth > 0) && (key is Syntax.SourceName { Name: "$value" })) {
                 Refuse(message: "slot[$value] inside brackets is retired; use the slot name directly: row[slot].", span: operand.Span);
                 Write(index.Target, DocumentValueForm.Expression, operand);
@@ -582,6 +585,20 @@ public static partial class WorldDocumentEmitter {
             }
             if (call.Name == "local") {
                 Refuse(message: "local(name) is retired; read the local by its bare name: name.", span: operand.Span);
+                m_text.Append(value: '0');
+                return;
+            }
+            // A compile-time call where Fold does not reach (an argument of a call the rule makes) is its value too, and
+            // a document-only builtin that is not one reads state.
+            if (IsCompileTimeCall(call: call)) {
+                Write(form: DocumentValueForm.Expression, node: Fold(node: call, operand: operand), operand: operand);
+                return;
+            }
+            if (IsDocumentOnlyBuiltin(name: call.Name)) {
+                Refuse(message: DiagnosticText.Compose(
+                    fix: "Pass it values the compiler knows (literals, lets, template parameters or loop variables), or fold a row with sum, count, any, all, minimum or maximum",
+                    problem: $"'{call.Name}' is evaluated at compile time, and an argument here reads what the rule reads as it runs"
+                ), span: operand.Span);
                 m_text.Append(value: '0');
                 return;
             }
@@ -659,10 +676,23 @@ public static partial class WorldDocumentEmitter {
                 switch (node) {
                     case Syntax.SourceAccess access: node = access.Target; break;
                     case Syntax.SourceIndex index: node = index.Target; break;
+                    case Syntax.SourceCall call: return IsCompileTimeCall(call: call);
                     default: return false;
                 }
             }
         }
+        // A call of a builtin the document language has and the rule language does not (`scalars`, `length`, `map` and
+        // the rest of DocumentBuiltins.Collections, less the names a rule folds or calls itself), over values the
+        // compiler knows; or a lambda-free aggregate (`sum(weights)`) of a list the compiler knows, which the rule's
+        // own aggregate of that name would read as a row. WriteCall refuses a document-only builtin whose arguments
+        // read state. `reduce` is also the rule language's row aggregate (`reduce(sum, row)`), and its fold over a
+        // compile-time list is Expand's (TryExpandReduce).
+        private bool IsCompileTimeCall(Syntax.SourceCall call) =>
+            ((IsDocumentOnlyBuiltin(name: call.Name) && call.Arguments.All(predicate: IsCompileTimeArgument)) ||
+            ((call.Name is "sum" or "count" or "any" or "all" or "minimum" or "maximum") && (call.Arguments is [{ Name: null, Value: not Syntax.SourceLambda } list]) &&
+                IsListShaped(node: Syntax.Ungrouped(node: list.Value)) && IsCompileTime(node: list.Value)));
+        private static bool IsDocumentOnlyBuiltin(string name) =>
+            ((name != "reduce") && DocumentBuiltins.Collections.ContainsKey(key: DocumentBuiltins.Canonical(name: name)) && !Syntax.IsReservedName(name: name));
         private ExpressionNode ToCompileTime(Syntax.SyntaxNode node, OperandExpressionNode operand) => PuckParser.OperandSource(
             operand, node, atomAt: index => AtomAt(index: index, operand: operand), readAccess: access =>
                 (((QualifiedName.From(syntax: access)?.ToString() is { } qualified) && scope.TryReadBinding(qualified, out _))

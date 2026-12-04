@@ -1,10 +1,12 @@
 # Worlds and federation: decisions
 
 The choices behind trust, custody, settlement and seams between worlds, as the
-[MMO foundations round](../plans/mmo-foundations.md) settled them. Each entry
-states what was decided, the reasoning that still holds and the evidence it
-rests on; [the synthesis memo](../plans/mmo-foundations/synthesis.md) holds the
-options weighed, the attacks each closes and the review answers. The current
+MMO foundations round settled them. Each entry states what was decided, the
+reasoning that still holds and the evidence it rests on;
+[the synthesis memo](mmo-foundations/synthesis.md) holds the options weighed,
+the attacks each closes ([the attack catalogue](mmo-foundations/attacks.md),
+[attacks on the synthesis](mmo-foundations/synthesis-attacks.md)) and the
+review answers. The current
 model, and what the code does today, is owned by
 [Worlds and federation](../architecture/worlds.md); this page owns where that
 model is going. The work these decisions order lives in
@@ -19,6 +21,30 @@ put to the owner proved settled by rulings already in `AGENTS.md` and the
 world model's invariants; each is stated below with the ruling it rests on.
 Three stay the owner's, and the owner has deferred them
 ([deferred calls](#the-owners-deferred-calls)).
+
+## What the owner said in the MMO foundations round
+
+The owner's statements the round worked from, beside the purpose AGENTS.md
+records:
+
+- Portals are meant to solve many of an MMO's hard problems.
+- The card and board game systems exist to satisfy the "casino fantasy" that
+  many RPGs implement poorly.
+- Puck's world model (every zone, character and server is the same kind of
+  world, with its authority placed per world) changes how nearly everything is
+  implemented. Remote servers can and will be authoritative; escrow and the
+  related concepts exist because of the tension between worlds of different
+  authority.
+- Visible portals are the wrong default for shards and layers; hidden seams may
+  fit them.
+- The line between client and server is blurred in Puck because of federation.
+  Direct player-to-player interaction, if implemented, is in effect raw PvP.
+- Azure and Entra are one provider, not the design: identity, issuance, key
+  lifetimes, revocation, storage and hosting sit behind Puck's own
+  abstractions, so Puck could move off Azure.
+- Local games reveal the MMO ([the ruling](play.md#the-game)); it came after
+  the round closed and changes none of its decisions, but puts the move from a
+  local authority to a hosted one into a player's first hours.
 
 ## Three answers for anything worth fighting over
 
@@ -47,9 +73,7 @@ The table is a proposal for the standard package to author, never an engine
 enum: the engine ships mechanisms and the game supplies names (the world
 model's invariant 3).
 
-**Evidence.** [Synthesis, classes of value](../plans/mmo-foundations/synthesis.md#2-classes-of-value);
-[economy, question 4](../plans/mmo-foundations/economy.md#question-4-and-attack-question-1-classes-of-value);
-[custody, question 4](../plans/mmo-foundations/custody.md#round-question-4-and-attack-question-1-classes-of-value).
+**Evidence.** [Synthesis, classes of value](mmo-foundations/synthesis.md#2-classes-of-value).
 
 ## Scarce value settles at one door per domain
 
@@ -93,10 +117,9 @@ assumed" ([the idea in plain terms](../architecture/worlds.md#the-idea-in-plain-
 allows; a friends-only world that wants no centre runs forkable personal
 worlds and settles nothing.
 
-**Evidence.** [Synthesis, decision 3](../plans/mmo-foundations/synthesis.md#decision-3-custody-of-owned-things)
-and [the Settlement abstraction](../plans/mmo-foundations/synthesis.md#3-abstractions-not-providers);
-[custody, question 3](../plans/mmo-foundations/custody.md#round-question-3-custody-and-the-hypothesis);
-attacks B1, B2 and B5 in [attacks on the synthesis](../plans/mmo-foundations/synthesis-attacks.md).
+**Evidence.** [Synthesis, decision 3](mmo-foundations/synthesis.md#decision-3-custody-of-owned-things)
+and [the Settlement abstraction](mmo-foundations/synthesis.md#3-abstractions-not-providers);
+attacks B1, B2 and B5 in [attacks on the synthesis](mmo-foundations/synthesis-attacks.md).
 
 ### Settlement domains are sealed
 
@@ -169,8 +192,8 @@ attack pass forced:
 character, and it could confirm one incarnation into many worlds at once; only
 an authority the player does not host can hold the seat for value.
 
-**Evidence.** [Synthesis, decision 3](../plans/mmo-foundations/synthesis.md#decision-3-custody-of-owned-things);
-attacks B4 and B17 in [attacks on the synthesis](../plans/mmo-foundations/synthesis-attacks.md);
+**Evidence.** [Synthesis, decision 3](mmo-foundations/synthesis.md#decision-3-custody-of-owned-things);
+attacks B4 and B17 in [attacks on the synthesis](mmo-foundations/synthesis-attacks.md);
 [the custody protocol](../plans/companion-redesign.md#1-vocabulary).
 
 ### Recall after a missed lease
@@ -251,10 +274,8 @@ string and the namespace is the only verified fact about a federated arrival.
 "A level is a durable counter someone called a level" (invariant 3), and the
 standard is authored, never baked in.
 
-**Evidence.** [Synthesis, decision 4](../plans/mmo-foundations/synthesis.md#decision-4-value-across-trust-boundaries);
-[persistence, question 8](../plans/mmo-foundations/persistence.md#attack-question-8-what-a-visited-world-gets-to-write);
-[custody, question 2](../plans/mmo-foundations/custody.md#attack-question-2-when-progress-becomes-durable);
-attacks A1 to A3 in [the attack catalogue](../plans/mmo-foundations/attacks.md#a1-the-self-owned-character).
+**Evidence.** [Synthesis, decision 4](mmo-foundations/synthesis.md#decision-4-value-across-trust-boundaries);
+attacks A1 to A3 in [the attack catalogue](mmo-foundations/attacks.md#a1-the-self-owned-character).
 
 ## Player state across author edits
 
@@ -280,8 +301,7 @@ seed fails at the first retune. "Authors rule" makes carrying the neutral
 default and the conversion the author's program, and keeps retention, an
 operating policy, out of engine design.
 
-**Evidence.** [Synthesis, decision 2](../plans/mmo-foundations/synthesis.md#decision-2-player-state-across-author-edits);
-[persistence, question 2](../plans/mmo-foundations/persistence.md#round-question-2-player-state-across-author-edits);
+**Evidence.** [Synthesis, decision 2](mmo-foundations/synthesis.md#decision-2-player-state-across-author-edits);
 [durable images](../plans/hub-and-saves.md#durable-images).
 
 ## Seams
@@ -317,8 +337,7 @@ mid-cast vanish first and built the predicate as the fix. Framed transitions
 everywhere remain a world's choice. How the standard's layer move feels is the
 owner's deferred call.
 
-**Evidence.** [Synthesis, decision 5](../plans/mmo-foundations/synthesis.md#decision-5-seams);
-[seams, options](../plans/mmo-foundations/seams.md#3-options-for-puck).
+**Evidence.** [Synthesis, decision 5](mmo-foundations/synthesis.md#decision-5-seams).
 
 ### Body interest and acknowledgements
 
@@ -354,7 +373,8 @@ which sends the stream through its document door and a new primer.
 
 A seat whose authority runs in another process steps its own body ahead of the
 last delivery with the authority's own body step, never a second motion model
-([the memo](../plans/multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)).
+(an extrapolation walks through walls and needs a copy per kit; the open
+follow-ups are [the multi-seat plan's](../plans/multi-seat-client.md#open-steps)).
 After each tick the authority captures each remote human's population entry and
 the world's attached solid poses and delivers them to that body's owner alone
 (`WorldOwnBody`, owner-scoped like `WorldInputAnswer`). The client restores the
@@ -366,7 +386,14 @@ divergence. The prediction stops at what lies outside the body after the
 continuation's tick (other bodies, a moving solid's later motion, a rule's
 register write), which the next delivery corrects; a body riding another is not
 predicted. The authority stays authoritative: nothing a prediction does reaches
-it.
+it. The client project cannot name the step, so the only prediction runs
+behind `IWorldSeatPrediction` in the composition root, from the client's own
+copy of the document (the presentation tier withholds the step's content), and
+stops before any step through a portal door. Each seat's predicted body is kept
+as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
+and replayed from a continuation only when a part or a taken batch differs;
+`world.prediction check on` replays every continued prediction and counts the
+tips that differ.
 
 ### The wire's transport lane
 
@@ -459,7 +486,7 @@ invariants that one authority simulates a body and that foreign state enters at
 one boundary.
 
 **Evidence.** [Cross-world interaction](../plans/cross-world.md);
-[portals in play, section 4](../plans/portals-in-play.md#4-a-door-onto-another-world-opened-in-play);
+[portals in play, section 4](../plans/portals-in-play.md#the-design);
 `worlds/debug/follows-tests.puck`; the old debug world's moon doors,
 `experimental/debug-world/moon-door-tests.puck` (prior art).
 
@@ -487,7 +514,7 @@ follows, delivered late, and reduced before it touches a body:
   author's rules write, so leaving the rails and rejoining them is the
   author's policy. A body rejoining closes on the orbit at an authored speed;
   rejoining on a conic fitted to where a perturbed body then is, is the
-  [plan's first open item](../plans/cross-world.md#left-open).
+  [plan's first open item](../plans/cross-world.md#open-cross-world-interactions).
 - **A seam between two pulls is derived.** Where two worlds' pulls balance
   follows from their masses and separation; the author computes it in the
   document, so a seam moves when a mass is edited.
@@ -530,6 +557,10 @@ across it is felt inside it.
   so a checkpoint, a replay and a world that skipped ticks all read the same
   position. A body off its orbit closes on it by a rule that reads only where
   the body and the orbit stand that tick.
+- A star is a world of its own on closed-form orbits (`FixedConicOrbit`). Other
+  worlds in its system follow its clock and derive their directional light and
+  disc from the viewer's position (`WorldRenderLightSource`) with no per-tick
+  position replication.
 
 **Attacks it closes.** A hostile leader can lie only about its own rows: an
 absurd mass is input the follower's own gravity section scales and its rules
@@ -544,7 +575,7 @@ gravity flip and a sun going out are rules over these mechanisms); brute force
 is a defect when mathematics answers directly (a tide per world, a closed-form
 orbit).
 
-**Evidence.** [Cross-world interaction, physics across worlds](../plans/cross-world.md#physics-across-worlds).
+**Evidence.** [Cross-world interaction, physics across worlds](../plans/cross-world.md#physics--celestial-worlds-open-items).
 
 ## Simulation follows attention
 
@@ -681,9 +712,8 @@ citizen is where it stood, not where its errand would have taken it. A
 machine's attention reads only its own world: an observer looking in from
 another world, through a painting or a portal, attends nothing, because how
 near anyone stands to that surface is a fact of the observing world and reaches
-this one only as input. The
-[plan](../plans/simulation-attention.md) owns the adjacency, the coast and the
-observer's reading as steps.
+this one only as input. [Cross-world interaction](../plans/cross-world.md)
+owns the adjacency, the coast and the observer's reading as steps.
 
 **Rulings it rests on.** Determinism pins the mapping (rule 4); authors rule (a
 world's document, never the engine, decides whether attention may matter);
@@ -691,8 +721,7 @@ brute force is a defect where a closed form answers; the CPU, GPU and memory
 foundation, which names simulation that runs for nobody as an architecture
 defect.
 
-**Evidence.** [Simulation follows attention](../plans/simulation-attention.md);
-`worlds/debug/attention-tests.puck`; `worlds/debug/machine-attention-tests.puck`;
+**Evidence.** `worlds/debug/attention-tests.puck`; `worlds/debug/machine-attention-tests.puck`;
 and a clean measurement window on the RTX 4070 in which unseen worlds ticked at
 full rate: the city's instance spent several milliseconds of step a frame while
 the player walked the hall (that machine's readings belong to the commit that
@@ -736,9 +765,8 @@ so the host sees every hand and chooses the dice. Encrypted dealing removes the
 dealer's knowledge but not seated players' collusion, and both need the same
 escrow and transcript policy, which the independent dealer proves first.
 
-**Evidence.** [Synthesis, decision 6](../plans/mmo-foundations/synthesis.md#decision-6-the-tables);
-[economy](../plans/mmo-foundations/economy.md#the-hypothesis-stakes-as-escrowed-custody);
-attacks A4 and A5 in [the attack catalogue](../plans/mmo-foundations/attacks.md#a4-the-host-sees-every-hand).
+**Evidence.** [Synthesis, decision 6](mmo-foundations/synthesis.md#decision-6-the-tables);
+attacks A4 and A5 in [the attack catalogue](mmo-foundations/attacks.md#a4-the-host-sees-every-hand).
 
 ## Contested places and fights between player hosts
 
@@ -771,11 +799,10 @@ contact with a cross-authority rule today, and scarce rights move only through
 a door that accepts outcomes from vouched roles, so "Authors rule" can leave
 the choice of fights to each world.
 
-**Evidence.** [Synthesis, decision 8](../plans/mmo-foundations/synthesis.md#decision-8-where-a-contested-place-runs);
-[seams, options](../plans/mmo-foundations/seams.md#3-options-for-puck);
-[A10](../plans/mmo-foundations/attacks.md#a10-seam-shoving),
-[B12](../plans/mmo-foundations/synthesis-attacks.md#b12-the-c2-witness-has-no-step)
-and [B14](../plans/mmo-foundations/synthesis-attacks.md#b14-pinned-at-the-seam).
+**Evidence.** [Synthesis, decision 8](mmo-foundations/synthesis.md#decision-8-where-a-contested-place-runs);
+[A10](mmo-foundations/attacks.md#a10-seam-shoving),
+[B12](mmo-foundations/synthesis-attacks.md#b12-the-c2-witness-has-no-step)
+and [B14](mmo-foundations/synthesis-attacks.md#b14-pinned-at-the-seam).
 
 ## Revocation below expiry
 
@@ -798,8 +825,7 @@ moderation at MMO scale has no lever without revocation, and `Puck.Attestation`
 has none. A short window makes bans bite fast and makes snapshot delivery a
 single point of denial for the domain; the operator weighs that trade.
 
-**Evidence.** [Synthesis, decision 9](../plans/mmo-foundations/synthesis.md#decision-9-revocation-below-expiry);
-[custody, revocation](../plans/mmo-foundations/custody.md#attack-question-6-revocation-choices).
+**Evidence.** [Synthesis, decision 9](mmo-foundations/synthesis.md#decision-9-revocation-below-expiry).
 
 ## What a player host may be
 
@@ -820,8 +846,7 @@ admission is each world's choice; the settlement invariant already keeps
 anything scarce off a host the player controls. A host that wants its own
 economy runs a domain of its own.
 
-**Evidence.** [Synthesis, decision 10](../plans/mmo-foundations/synthesis.md#decision-10-what-a-player-host-may-be);
-[custody, question 3](../plans/mmo-foundations/custody.md#attack-question-3-what-a-desktop-must-persist-and-what-it-proves).
+**Evidence.** [Synthesis, decision 10](mmo-foundations/synthesis.md#decision-10-what-a-player-host-may-be).
 
 ## Abstractions, not providers
 
@@ -855,8 +880,7 @@ provider is one implementation ("Puck is provider-independent" in `AGENTS.md`):
   replayed as data; a party never declares its counterparty's deadline, and a
   paused player host's ticks never serve as a shared economic deadline.
 
-**Evidence.** [Synthesis, abstractions](../plans/mmo-foundations/synthesis.md#3-abstractions-not-providers);
-[Puck as it is, attestation](../plans/mmo-foundations/puck-today.md#3-attestation).
+**Evidence.** [Synthesis, abstractions](mmo-foundations/synthesis.md#3-abstractions-not-providers).
 
 ## Players are admitted through their host's issuer
 
@@ -1046,6 +1070,109 @@ after a restore, and `FederationTravelerWordLawTests` carries absence and
 retirement across a socket. What the design leaves unbuilt or unshown is in
 [a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
 
+## A remote seat plays as it plays locally
+
+A seat joined to an authority in another process plays as it plays locally,
+and each defect the headless pair showed is fixed at its cause.
+
+**Input arrives without a backlog, is re-timed at the door and is never
+dropped silently** (`WorldTick.ApplyFederatedIntents`, the one place a remote
+batch enters the tick). The client writes each batch as it is made and waits
+for no acknowledgement, since the answer returns in deliveries
+(`WorldInputAnswer`); batches are never merged or replaced, because one can
+carry a pointer's movement or a return to neutral with no event to mark it.
+The authority decides when a remote input happened: a claimed capture time
+inside the world's lateness allowance
+(`WorldInputHistory.MaximumLatenessSeconds`) in an interval it still holds is
+kept, and any other is moved to the tick that applies it, at or after the
+stream's last event, so events stay in order. A world that wants remote timing
+honoured more exactly authors a larger allowance and accepts that a player may
+act on what it let them see. A batch naming an epoch the authority has left is
+dropped; a current-epoch batch refused for any reason but permission resets
+that input owner into a new epoch the client continues from. **Invariant:**
+every event a remote seat sends in the current epoch is applied once, in order,
+or its stream restarts and says so; the door is the only caller of the
+admission for a remote batch, and its refusal branch has no path past the
+reset. A seat submits once per delivery; the authority repeats the held image
+on each tick, so a world stepping several times per delivery loses no input.
+
+**Admission says what kind of arrival it admits.** An admission row
+(`WorldAdmissionEntry`) names the kinds it admits, windows, visitors or both,
+and a row that names none admits both; the validator's rule that rows differ
+gains the kind. The standard package's visitor row grants an exclusive `Drive`
+and an `Observe` over the body the admission assigns, and no engine default
+admits anyone. The remote authority's name stays pinned by the client's own
+document: a name read from the handshake would let any authority under a
+shared root answer for the world the player meant to join.
+
+**A client simulates only what it presents.** A host that does not listen
+pauses its boot world while no seat stands in it, nothing it presents shows
+it, and no transfer, custody or unsettled crossing refers to it
+(`WorldInstanceHost.ReapIfEmpty`'s conditions); a paused world still drains its
+administrative work and resumes when a seat returns.
+
+**A remote seat presents its own prediction.** Each frame draws a joined seat's
+body routed to another process at its prediction (`WorldSeatPrediction`),
+interpolated between its last two ticks, in one place
+(`WorldClient.PresentPredictedSeats`), so the chase camera, rig and anchors
+follow it with no second path. A replaced path is a correction the player sees
+only where it holds another pose for the tick last presented; it reaches the
+frame as a numbered `WorldPredictionCorrection`, eased out over the seat's lead
+by the delivered bodies' render-error easer, and snaps past the world's
+`motion.maxSmoothError`. The lead is measured, not mapped: the least of the
+recent answers' authority tick less the seat-clock tick the batch was sent at.
+`world.prediction` and each benchmark chapter count the presented corrections.
+A presentation-tier stream seals each delivery with a digest of what its
+recipient must hold (`WorldProjectionProvenance.Check`, `WorldProjectionDigest`,
+checked by `WorldProjectionHold.Audit`), and a snapshot record carries its whole
+tick image's digest periodically (`WorldSnapshot.Check`), counted in
+`WorldDeliveryWork`. A seat riding another body, or standing on a car a rule
+moves, is not predicted exactly: the rules that move the car run only on the
+authority, over state the client is not disclosed.
+
+**A route's seat is judged by its authority's state.** A loaded host and a
+wide-area link look the same to a client: deliveries arrive late, in bursts
+and with gaps, so a seat driver that reads wall time or an unanswered input
+as the authority's state fails. The benchmark's seat driver reads the body
+only through `WorldSeatSenses`, which reads the delivered mirror and the
+authority's input answers, steers from the predicted body while the
+authority's last answer missed it by less than `WorldSeatSenses.ConfirmedMetres`,
+and judges walls, the corridor and its chapter clock (`WorldSeatDriver.ChargedTicks`,
+counted in delivered authority ticks) from the delivery. The client writes its
+cumulative acknowledgement from its own task so a stalled write never stops
+reads; a remote `body.pose spawn:<id>` is resolved by the authority that
+declares the spawn (`WorldCommand.PoseSpawn`); a stick asks for an absolute
+speed whose approach converges at any lag. The pair's seeded delivery schedule
+(`PeerDeliverySchedule`, `--peer-jitter-ms`, `--peer-jitter-seed`, and
+`puck benchmark --remote --jitter-ms`) reproduces a failure under jitter.
+
+## A client's federation identity is per run, and its travellers lapse on the authority's tick
+
+A listening world keeps its exact `host.authorityNamespace`. A non-listening
+client mints one 128-bit session id at process boot, signs `challenge ||
+session` under its key, and authenticates as `<domain>/<subject>/<session>`
+(`WorldAttestedAuthenticator`), the domain being the direct key's or the
+issuer root's fingerprint, so sequential rejoins and concurrent clients
+sharing a document namespace or key never collide on a transfer key, a source
+floor or an entity address, and a disposable install needs no durable crossing
+log. Transport reconnects within a run keep the identity. When every traveller
+stream of a transferred human closes, `WorldPeerHost` parks the peer; a stream
+re-attached before `bodies.reconnectGraceSeconds` unparks it and re-mints its
+`Visitor` grants, and expiry on the simulation tick (`ReclaimExpiredParks`)
+retires the body and its escrow admission. **Invariants:** a connection
+authenticates as a session only if the domain's key signed the exact bytes
+issued on that connection, and every later leaf on it carries that exact
+`sourceAuthority` (checked at every frame door); whether a disconnected
+traveller is embodied at tick `T` is a pure function of the tick-thread
+lifecycle events and the compiled grace (`ApplyPeerDisconnected` stamps the
+deadline, `ReclaimExpiredParks` sweeps by tick), never wall-clock time on a
+socket thread. Another client cannot squat a namespace or fence visitors out,
+a key holder cannot claim another key's domain or forge a session, and a
+crashed client holds its `networkPlayers` slot at most for the authored grace.
+Rejected: a durable per-client identity backed by a client crossing log, which
+still collides across two windows holding one credential, loses its counter on
+a fresh install, and treats a client's boot launchpad as a federated world.
+
 ## The owner's deferred calls
 
 Three questions stay the owner's, deferred until the systems they depend on
@@ -1055,26 +1182,32 @@ funds a bounded prototype. [Owner decisions](../plans/open-items.md#owner-decisi
 lists them with the condition that brings each back.
 
 1. **The casino product**: table-local score, earned chips, purchased chips,
-   tradeable stakes or real money, for which territories and ages. Table-local
-   score takes the settlement door out of the tables' path; the last two rows
-   need counsel before any schema.
+   tradeable stakes or real money, for which territories and ages, a business
+   and legal call. It returns when the economy's design exists. Table-local
+   score takes the settlement door out of the tables' path; every other row
+   needs it, and the last two need counsel before any schema. The door and the
+   tables serve every row, so no step waits.
 2. **The scope of hidden dealing**: whether Puck builds dealing that hides
    cards even from the dealer (verifiable encrypted dealing). Which dealer a
-   table uses stays its author's choice.
+   table uses stays its author's choice. It returns when per-seat table
+   sessions and the settlement door have landed. An independent dealer is built
+   either way; the other answer funds the encrypted-dealing prototype and
+   accepts its cost in proof work and abort handling.
 3. **How the standard's layer move feels**: a transition area out of combat,
-   or a countdown in place with a rising cooldown. Both are authored data on
-   one neutral layer mechanism.
+   or a countdown in place with a rising cooldown, a feel call. It returns when
+   the layer mechanism exists. Both are authored data on one neutral layer
+   mechanism, which the engine builds neutral.
 
 What would reopen a decision here (a settlement latency the owner will not
 accept, a working encrypted-dealing prototype, a desktop that fails to recover
 crossings through a kill, a reproduction of parallel seating) is listed in
-[the synthesis](../plans/mmo-foundations/synthesis.md#8-what-would-change-the-answer).
+[the synthesis](mmo-foundations/synthesis.md#8-what-would-change-the-answer).
 
 ## Building it
 
-The memo's [order of work](../plans/mmo-foundations/synthesis.md#6-the-order-of-work)
+The memo's [order of work](mmo-foundations/synthesis.md#6-the-order-of-work)
 is filed where each step's cause lives, and each names its check in
-[the memo's debug-world checks](../plans/mmo-foundations/synthesis.md#5-how-the-debug-world-proves-each-favoured-option):
+[the memo's debug-world checks](mmo-foundations/synthesis.md#5-how-the-debug-world-proves-each-favoured-option):
 
 - the write door, the durable award commit, identity recomposition and the
   desktop crossing log: [the hub plan's build order](../plans/hub-and-saves.md#build-order);
@@ -1087,13 +1220,13 @@ is filed where each step's cause lives, and each names its check in
 - per-seat table sessions and the tables with stakes:
   [card tables](../plans/open-items.md#card-tables-in-the-board-game-room);
 - body disclosure in the recipient view: [disclosure](../plans/disclosure.md#open-items);
-- signed remote write-back: [remote home adoption](../plans/records-and-pools.md#remote-home-adoption).
+- signed remote write-back: [state and language](../plans/state-and-language.md#s7--records-and-pools)'s
+  remote home adoption.
 
 ## What the state-of-the-art audit found ahead
 
-An audit of Puck's algorithms against published and shipped practice
-([the record](../plans/state-of-the-art/audit.md)) judged the federation and
-network side ahead in structure and a generation behind in scale:
+An audit of Puck's algorithms against published and shipped practice judged
+the federation and network side ahead in structure and a generation behind in scale:
 
 - *One deterministic world per authority, with durably fenced crossings.* The
   audit placed this ahead of the shipped designs it compared: each world has one
@@ -1104,12 +1237,16 @@ network side ahead in structure and a generation behind in scale:
 - *A new option that follows from both: tick dilation per world.* A world over its
   allowance steps slower in wall time while its history stays the same, as EVE
   slows a congested system, with no runtime split of the place. It is recorded in
-  [the synthesis](../plans/mmo-foundations/synthesis.md#4-puck-native-combinations)
-  and is open work, not a decision.
+  [the synthesis](mmo-foundations/synthesis.md#4-puck-native-combinations)
+  and is open work, not a decision
+  ([the transfers packet](../plans/open-items.md#transfers-federation-and-server)
+  holds it with its check).
 - *Behind in scale, and filed as open work:* interest priority
   under a byte budget, the wire's encoding, and incremental checkpoints
-  ([the transfers packet](../plans/open-items.md#transfers-federation-and-server)).
+  ([replication and the wire](../plans/replication.md) holds their design and
+  order; [the transfers packet](../plans/open-items.md#transfers-federation-and-server)
+  the defects beside it).
 
 ---
 
-[Decisions](README.md) · [Worlds and federation](../architecture/worlds.md) · [Companions](companions.md) · [MMO foundations](../plans/mmo-foundations.md) · [Synthesis](../plans/mmo-foundations/synthesis.md)
+[Decisions](README.md) · [Worlds and federation](../architecture/worlds.md) · [Companions](companions.md) · [Synthesis](mmo-foundations/synthesis.md)

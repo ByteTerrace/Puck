@@ -21,7 +21,10 @@ public sealed class RunCancellationLawTests {
 
         cancellation.Cancel();
 
-        var exit = await command.Parse(args: (motion ? ["--list"] : [])).InvokeAsync(cancellationToken: cancellation.Token);
+        string[] arguments = motion
+            ? ["--world", "worlds/debug/labs/moth.puck", "--scenarios", "worlds/debug/labs/moth-motion.scenarios.json", "--list"]
+            : ["--world", "tests/Puck.Counters/avatar.puck", "--script", "tests/Puck.Counters/avatar.script.txt"];
+        var exit = await command.Parse(args: arguments).InvokeAsync(cancellationToken: cancellation.Token);
 
         Assert.Equal(actual: exit, expected: CliExit.Cancelled);
     }

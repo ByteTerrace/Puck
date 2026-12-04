@@ -112,7 +112,7 @@ ruling that the engine is generic is in [AGENTS.md](../../AGENTS.md).
   to the hub and exit to the desktop now, the Mods surface, settings and focus
   recovery later. It draws only while open, under a host root no world or mod
   namespace reaches, so none can cover it or intercept its input;
-  [the hub memo](../plans/hub-and-saves.md#12-the-menu) designs it.
+  [the hub plan](../plans/hub-and-saves.md) designs it.
 - **The player sees what each mod does**: a Mods surface lists each mod's
   permissions and use with per-mod show-UI, input and sound toggles, and a held
   key shows who drew anything on screen.

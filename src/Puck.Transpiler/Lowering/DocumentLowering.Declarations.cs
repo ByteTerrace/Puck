@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
@@ -123,6 +124,25 @@ public static partial class DocumentLowering {
                     break;
             }
         }
+    }
+    /// <summary>Returns the row a declaration names as a reference (a pile's token row): an interpolated name evaluated
+    /// in <paramref name="scope"/>, a bare name a template parameter, loop variable or <c>let</c> binds to text read as
+    /// that text, as an effect's target reads it, and any other bare name as written.</summary>
+    /// <param name="written">The name as written, empty when <paramref name="expression"/> computes it.</param>
+    /// <param name="expression">The interpolated name, or <see langword="null"/> for a name written out.</param>
+    /// <param name="scope">The scope the declaration lowers in.</param>
+    /// <returns>The row's name; empty after a refusal reported into the scope's diagnostics.</returns>
+    public static string ResolveRowReference(string written, ExpressionNode? expression, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(written);
+        ArgumentNullException.ThrowIfNull(scope);
+
+        if (expression is not null) {
+            return ComputedText(expression: expression, scope: scope, what: "A row reference's name");
+        }
+
+        return (((written.Length > 0) && scope.TryReadBinding(written, out var bound) && (bound is JsonValue text) && text.TryGetValue<string>(value: out var named) && (named.Length > 0))
+            ? named
+            : written);
     }
     // A computed name or key: the text an interpolation or bracketed expression evaluates to, a number by the spelling a
     // document writes it in. Anything else is refused where it is written, and reads as the empty text.
