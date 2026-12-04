@@ -788,7 +788,13 @@ public sealed class PuckShaderBuild : Task, ICancelableTask {
 
         foreach (var output in (Outputs ?? Array.Empty<ITaskItem>())) {
             request.Append(value: output.GetMetadata(metadataName: "Stage")).Append(value: '\t').Append(value: output.GetMetadata(metadataName: "Backend")).Append(value: '\t')
-                .Append(value: Path.GetFullPath(path: output.GetMetadata(metadataName: "SourcePath"))).Append(value: '\t').Append(value: output.GetMetadata(metadataName: "FullPath")).Append(value: '\n');
+                .Append(value: Path.GetFullPath(path: output.GetMetadata(metadataName: "SourcePath"))).Append(value: '\t').Append(value: output.GetMetadata(metadataName: "FullPath"));
+
+            // A probe kernel's output names its entry point (ShaderBuildOutput.KernelEntry).
+            var kernelEntry = output.GetMetadata(metadataName: "KernelEntry");
+
+            if (kernelEntry.Length != 0) { request.Append(value: '\t').Append(value: kernelEntry); }
+            request.Append(value: '\n');
         }
         Directory.CreateDirectory(path: Path.GetDirectoryName(path: requestPath));
         File.WriteAllText(requestPath, request.ToString());

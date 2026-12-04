@@ -187,15 +187,87 @@ public sealed partial class WorldScreenBinder {
             m_targetDevice.RemoveDependent();
         }
     }
-    // Provisions a probe's ring of the requested extent on the render adapter: shared simultaneous-access targets and the
-    // shared fence the kernel signals. Returns the refusal that leaves the probe dark, or null.
-    private string? ProvisionProbeRing(IGpuDeviceContext deviceContext, ProbeFeed feed, long adapterLuid, int width, int height) {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(
-            major: 10,
-            minor: 0,
-            build: 10240
-        )) {
-            return "shared probe textures need Windows 10";
+    // A view export or probe output slot on a host that shares no surfaces (!m_exportsSurfaces), whose probe kernels run
+    // on the render device itself: an image of the render device that nothing shares. Its writer orders every write by its
+    // place on the queue, so a write completes without a fence. Disposing it hands the image to the device's retirement,
+    // which destroys it once the queue work already submitted against it has finished; its handles read zero from then on,
+    // which a kernel cycle recorded later checks for (GpuDeviceProbeKernelHost) rather than record against a destroyed
+    // image.
+    private sealed class DeviceLocalImage(IGpuImage image, GpuDeviceRetirement retirement) : IGpuExportableImage {
+        private IGpuImage? m_image = image;
+
+        public GpuPixelFormat Format { get; } = image.Format;
+        public uint Height { get; } = image.Height;
+        public nint ImageHandle => (m_image?.ImageHandle ?? 0);
+        public nint ImageViewHandle => (m_image?.ImageViewHandle ?? 0);
+        public nint SharedFenceHandle => 0;
+        public nint SharedHandle => 0;
+        public GpuImageUsage Usage { get; } = image.Usage;
+        public uint Width { get; } = image.Width;
+
+        public static DeviceLocalImage Create(IGpuDeviceContext device, GpuPixelFormat format, uint width, uint height, string part, int index = GpuObjectName.NoIndex) => new(
+            image: device.Services.ImageFactory.Create(
+                format: format,
+                height: height,
+                name: new GpuObjectName(index: index, owner: "probes", part: part),
+                usage: GpuImageUsage.Sampled,
+                width: width
+            ),
+            retirement: device.Services.Retirement
+        );
+
+        public void BeginWrite() { }
+        public ulong CompleteWrite() => 0UL;
+        public void Dispose() {
+            if (m_image is { } owned) {
+                m_image = null;
+                retirement.Retire(item: owned);
+            }
+        }
+    }
+    // Provisions a probe's ring of the requested extent: on a host whose kernels run on the render device, images of the
+    // render device the kernel writes on its queue; otherwise shared simultaneous-access targets on the render adapter and
+    // the shared fence the kernel signals from its own device. Returns the refusal that leaves the probe dark, or null.
+    private string? ProvisionProbeRing(IGpuDeviceContext deviceContext, ProbeFeed feed, int width, int height) {
+        if (!m_exportsSurfaces) {
+            var local = new IGpuExportableImage[SharedTargetCount];
+
+            for (var index = 0; (index < local.Length); index++) {
+                local[index] = DeviceLocalImage.Create(
+                    device: deviceContext,
+                    format: GpuPixelFormat.R8G8B8A8Unorm,
+                    height: (uint)height,
+                    index: index,
+                    part: $"probe output {feed.Id}",
+                    width: (uint)width
+                );
+            }
+
+            var ring = new LatestSlotPublication();
+
+            ring.Configure(targetCount: local.Length);
+            feed.Targets = new SharedTargetRing(
+                fence: null,
+                images: local,
+                importedSurfaces: null,
+                imports: null,
+                ring: ring,
+                targetDevice: null
+            );
+            feed.Output = new ProbeKernelOutput(
+                Width: width,
+                Height: height,
+                TargetFormat: GpuPixelFormat.R8G8B8A8Unorm,
+                SharedTargetHandles: feed.Targets.SharedHandles,
+                Slots: ring,
+                SharedFenceHandle: 0,
+                Images: local
+            );
+
+            return null;
+        }
+        if (m_renderAdapterLuid is not { } adapterLuid) {
+            return "the render adapter reports no LUID";
         }
         if (!TryProvisionSharedRing(
             adapterLuid: adapterLuid,
@@ -335,9 +407,11 @@ public sealed partial class WorldScreenBinder {
     // no ring is handed out, so the probe reading it ends its run and drops its output ring (WorldProbes), sampling nothing
     // of the slot, and starts again on a new ring once a frame of the current spans completes into the image.
     private static ProbeKernelInput.Ring? ReadyRing(ViewExportFeed feed, IGpuExportableImage image, in DeliveryLatch latch) {
+        var local = (image is DeviceLocalImage);
+
         feed.Withheld = false;
         if (
-            (0 == image.SharedHandle) ||
+            ((0 == image.SharedHandle) && !local) ||
             !feed.Slots.HasCompletedFrame ||
             !ReferenceEquals(
                 objA: feed.CompletedGeneration,
@@ -363,7 +437,9 @@ public sealed partial class WorldScreenBinder {
                 SharedFenceHandle: image.SharedFenceHandle,
                 SharedTargetHandles: [image.SharedHandle],
                 Slots: feed.Slots,
-                Width: ((int)feed.Width)
+                Width: ((int)feed.Width),
+                Images: (local ? [image] : null),
+                ImageLayout: GpuImageLayout.External
             );
             feed.InputGeneration = image;
         }
@@ -393,12 +469,57 @@ public sealed partial class WorldScreenBinder {
 
         return true;
     }
+    // Opens the kernel host on the render device the first time a probe asks for it, on a host that shares no surfaces
+    // with a device of the kernels' own. It runs SPIR-V on a Vulkan device; the Direct3D 12 host always shares surfaces.
+    private bool TryOpenDeviceKernels([NotNullWhen(true)] out IProbeKernelHost? host, out string fault) {
+        if (m_renderedKernels is { } open) {
+            host = open;
+            fault = "";
+
+            return true;
+        }
+        if (m_hostsOnDirectX) {
+            host = null;
+            fault = "the build compiles no probe kernel for a Direct3D 12 render device, which shares surfaces with a kernel device of its own";
+
+            return false;
+        }
+        if (m_probeDevice is not { } device) {
+            host = null;
+            fault = "the render device has not published yet";
+
+            return false;
+        }
+
+        var opened = new GpuDeviceProbeKernelHost(
+            bytecodeExtension: ShaderBytecode.FileExtension(hostsOnDirectX: false),
+            device: device
+        );
+
+        m_renderedKernels = opened;
+        host = opened;
+        fault = "";
+
+        return true;
+    }
     // Wakes the render adapter's kernel host, when one is open, so every kernel whose trigger published runs.
     private void SignalRenderedKernels() => m_renderedKernels?.Signal();
-    // The factory a view export's image is created on the render device through: the render device's own shared texture
-    // on the Direct3D 12 host, or one the binder's headless Direct3D 12 device makes for the Vulkan host to import.
+    // The factory a view export's image is created on the render device through: an image of the render device alone on
+    // a host that shares no surfaces, whose kernels read it on the render device; otherwise a shared texture its kernels'
+    // own device opens (SharedExportFactory).
+    private Func<IGpuDeviceContext, IGpuExportableImage> ExportFactory(uint width, uint height) => (m_exportsSurfaces
+        ? SharedExportFactory(height: height, width: width)
+        : device => DeviceLocalImage.Create(
+            device: device,
+            format: ViewExportFormat,
+            height: height,
+            part: "view export",
+            width: width
+        ));
+    // The render device's own shared texture on the Direct3D 12 host, or one the binder's headless Direct3D 12 device makes
+    // for the Vulkan host to import.
     [SupportedOSPlatform("windows10.0.10240")]
-    private Func<IGpuDeviceContext, IGpuExportableImage> ExportFactory(uint width, uint height) => (m_hostsOnDirectX
+    private Func<IGpuDeviceContext, IGpuExportableImage> SharedExportFactory(uint width, uint height) => (m_hostsOnDirectX
         ? device => SurfaceExports.ExporterOn(device: device).CreateSharedComputeImage(
             format: ViewExportFormat,
             height: height,

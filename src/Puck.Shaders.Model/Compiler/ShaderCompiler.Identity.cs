@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Gpu;
 using System.Globalization;
 using Puck.Abstractions.Presentation;
 
@@ -74,9 +75,11 @@ public sealed partial class ShaderCompiler {
     /// nothing.</param>
     /// <param name="spirvOptimization">The DXC optimization level, 0 to 3, the SPIR-V step compiles at: a compiler's
     /// <see cref="SpirvOptimization"/>.</param>
+    /// <param name="probeKernel">Whether the stage is a kernel-class probe's, whose SPIR-V step adds
+    /// <see cref="ProbeKernelBindings.SpirvOptions"/>.</param>
     /// <returns>The SPIR-V step, then the DXIL step.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="spirvOptimization"/> is not from 0 to 3.</exception>
-    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, int spirvOptimization, QualityTier? tier = null) {
+    public static IReadOnlyList<ShaderCompileStep> StepsOf(ShaderStage stage, string entryPoint, int spirvOptimization, QualityTier? tier = null, bool probeKernel = false) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: entryPoint);
         _ = CheckedSpirvOptimization(level: spirvOptimization);
 
@@ -90,7 +93,7 @@ public sealed partial class ShaderCompiler {
         // SPIR-V's level is the build's (DefaultSpirvOptimization says why it defaults to -O0); -O0 still legalizes.
         return [
             new ShaderCompileStep(
-                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", $"-O{spirvOptimization.ToString(provider: CultureInfo.InvariantCulture)}", "-T", profile, "-E", entryPoint, .. defines],
+                Options: ["-spirv", $"-fspv-target-env=vulkan{VulkanVersion}", "-fspv-entrypoint-name=main", "-enable-16bit-types", $"-O{spirvOptimization.ToString(provider: CultureInfo.InvariantCulture)}", "-T", profile, "-E", entryPoint, .. defines, .. (probeKernel ? ProbeKernelBindings.SpirvOptions : [])],
                 Tool: DxcTool
             ),
             new ShaderCompileStep(
@@ -126,6 +129,7 @@ public sealed partial class ShaderCompiler {
                 Stage: stage.Stage,
                 Steps: StepsOf(
                     entryPoint: stage.EntryPoint,
+                    probeKernel: stage.ProbeKernel,
                     spirvOptimization: SpirvOptimization,
                     stage: stage.Stage,
                     tier: request.Tier

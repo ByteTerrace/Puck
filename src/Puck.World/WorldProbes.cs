@@ -435,8 +435,14 @@ internal sealed partial class WorldProbes : ISnapshotInputCapture, IDisposable {
         } else {
             builder.Append(value: " state=idle");
 
-            if (instance.Fault is { } fault) {
-                builder.Append(value: " fault=").Append(value: fault);
+            // An idle probe always says why: what it waits on, or what refused or ended its run. A run that ended since
+            // the last service names its own fault, which the next service adopts.
+            if (instance.Run is { IsEnded: true } ended) {
+                builder.Append(value: " fault=").Append(value: (ended.Fault ?? "the probe kernel run ended"));
+            } else if (instance.Fault is { } fault) {
+                builder.Append(value: (instance.Waiting ? " waiting=" : " fault=")).Append(value: fault);
+            } else {
+                builder.Append(value: " waiting=a first service");
             }
         }
 
@@ -853,6 +859,13 @@ internal sealed partial class WorldProbes : ISnapshotInputCapture, IDisposable {
         public required byte[] Constants { get; init; }
         public List<ControlState> ControlBindings { get; } = [];
         public string? Fault { get; set; }
+        // Whether Fault names what the instance waits on (a socket or ring that is coming) rather than a refusal or a
+        // run's fault.
+        public bool Waiting { get; set; }
+        // The run fault last written to the log, so a run that keeps ending the same way is logged once.
+        public string? LoggedRunFault { get; set; }
+        // The timestamp before which a run that ended is not started again.
+        public long RetryAt { get; set; }
         public required ProbeKernelInput[] Inputs { get; init; }
         public required string Label { get; init; }
         public (int Width, int Height)? OutputExtent { get; set; }

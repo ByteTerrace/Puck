@@ -660,18 +660,20 @@ public sealed class WorldScreenBinderLawTests {
         binder.ReleaseProbeCameraDemand(camera: new WorldCameraSettings(Profile: rich), contextSeat: 1);
         binder.ReleaseProbeCameraDemand(camera: new WorldCameraSettings(), contextSeat: 1);
 
-        // A probe's output ring waits for a publish to provision it, on an adapter the render device names.
+        // A probe's output ring waits for a publish to provision it; a binder that shares no surfaces provisions it on the
+        // render device, with no shared fence.
         Assert.False(condition: binder.TryGetProbeOutput(fault: out var fault, generation: out _, height: 8, id: "fresh", output: out _, width: 8));
         Assert.Equal(actual: fault, expected: "probe output awaiting provisioning");
         Assert.False(condition: binder.TryGetProbeOutput(fault: out _, generation: out _, height: 8, id: "probe", output: out _, width: 8));
         scene.Present(context: scene.Frame(device: new FakeGpuDevice()));
-        Assert.False(condition: binder.TryGetProbeOutput(fault: out fault, generation: out _, height: 8, id: "probe", output: out _, width: 8));
-        Assert.Equal(actual: fault, expected: "the render adapter reports no LUID");
+        Assert.True(condition: binder.TryGetProbeOutput(fault: out _, generation: out _, height: 8, id: "probe", output: out var provisioned, width: 8));
+        Assert.Equal(actual: provisioned.Images?.Count, expected: provisioned.SharedTargetHandles.Count);
+        Assert.Equal(actual: provisioned.SharedFenceHandle, expected: 0);
         binder.BindProbeRun(id: "probe", run: null!);
         binder.ReleaseProbeOutput(id: "probe");
         binder.ReleaseProbeOutput(id: "other");
-        Assert.False(condition: binder.TryGetRenderedKernelHost(fault: out fault, host: out _));
-        Assert.Equal(actual: fault, expected: "the render adapter reports no LUID yet");
+        Assert.True(condition: binder.TryGetRenderedKernelHost(fault: out _, host: out var host));
+        Assert.Equal(actual: host.BytecodeExtension, expected: ".spv");
 
         // A view export waits for the camera's view to render, and is made again for a view released and registered anew.
         Assert.False(condition: binder.TryGetViewExport(cameraName: "missing", fault: out _, generation: out _, ring: out _));
@@ -693,15 +695,15 @@ public sealed class WorldScreenBinderLawTests {
         Assert.False(condition: binder.TryGetViewExport(cameraName: "cam", fault: out _, generation: out _, ring: out _));
     }
     [Fact]
-    public void ARenderAdapterTheDeviceNamesOpensItsKernelHost() {
-        using var scene = new BinderScene();
+    public void ADirectXHostThatSharesNoSurfacesOpensNoKernelHost() {
+        using var scene = new BinderScene(options: new BinderOptions(HostsOnDirectX: true));
         var binder = scene.Binder;
 
         // A frame over screens that show nothing external converts no capture fill until a HUD frame names a webcam.
         binder.ReconcileScreens(materials: [], screens: [scene.Rows[0]]);
         scene.Present(context: scene.Frame(device: new FakeGpuDevice { AdapterLuid = 7L }));
         Assert.False(condition: binder.TryGetRenderedKernelHost(fault: out var fault, host: out _));
-        Assert.Equal(actual: fault, expected: "this platform hosts no probe kernels");
+        Assert.StartsWith(actualString: fault, expectedStartString: "the build compiles no probe kernel for a Direct3D 12 render device");
         binder.RetainFrameSource(seat: 1, source: WorldImageProducerSettings.SourceOf(id: WorldImageProducerSettings.CameraId, settings: new WorldCameraSettings()));
         scene.Present(context: scene.Frame(device: new FakeGpuDevice { AdapterLuid = 7L }));
     }
