@@ -61,7 +61,7 @@ Four stages carry a world to a viewer's picture, and each has an owner today.
 
 The withdrawn lane added a guard at stages 3 and 4: `WorldViewerAccess` (an
 access level and an epoch), `WorldViewGraphHost.BindAccess` calling
-`IRenderGraphInstances.Withdraw`, and `WorldScreenBinder.ContentAccess`
+the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), and `WorldScreenBinder.ContentAccess`
 releasing a residency that holds wider content.
 
 ## What the security review found, checked against the code
@@ -133,20 +133,9 @@ Confirmed. The frame reconciles the instance set before it binds access:
 `Reconcile` reconfigures the runtime in the same call when the screens' views
 changed (`src/Puck.World.Client/WorldViewGraphHost.cs:1297`). A session view
 that ended is by then absent from the set, and `EnsureAccessTables` only carries
-surviving instances' epochs into the new ordinal table:
-
-`src/Puck.World.Client/WorldViewGraphHost.cs:664-671`
-
-```csharp
-                for (var index = 0; (index < count); index++) {
-                    var old = previous.IndexOf(name: instances[index].Name);
-
-                    if ((old >= 0) && m_accessSeen[old]) {
-                        nextEpochs[index] = m_accessEpochs[old];
-                        nextSeen[index] = true;
-                    }
-                }
-```
+surviving instances' epochs into the new ordinal table: for each instance of
+the new set, an epoch was copied only when the instance's name was found in the
+previous set and had been seen there. Step 3 deleted that epoch table.
 
 The reconfiguration keeps every surviving consumer's own outputs as they are
 (`src/Puck.Shaders/Graph/RenderGraphRuntime.Standing.cs:228-230` returns an
@@ -177,14 +166,14 @@ revision counters, not traced.
 
 ### A node's own history survives a withdrawal
 
-`ShaderPipelineRenderNode.WithdrawPublication` clears the publication and marks
+the node's publication withdrawal (WithdrawPublication, deleted in step 3) clears the publication and marks
 it lost. The node keeps its history storage.
 
 Only `ShaderPipelineRenderNode.Reset` marks the node's storage uninitialized
 (`src/Puck.Shaders/ShaderPipelineRenderNode.Tracker.cs`). An authored
 pane or post graph with a feedback image therefore blends the old picture into
 its next render. The SDF views restart their own temporal resolve through
-`SdfWorldPasses.OnOutputsForgotten`; an authored graph has no such hook.
+its forget hook (now `SdfWorldPasses.DropGeneration`); an authored graph has no such hook.
 
 ### Retained copies
 
@@ -208,23 +197,11 @@ Confirmed, three ways.
 
 ### Lighting reduced from a withdrawn screen
 
-Partly true. The default hook does nothing, and the environment producer does
-not override it:
-
-`src/Puck.Shaders/Graph/RenderGraphPackageRecorders.cs`
-
-```csharp
-    void OnOutputsForgotten(string instance) { }
-```
-
-The reduced screen light is also not only a graph output. Every world set binds
-the residency's buffer directly:
-
-`src/Puck.SdfVm/SdfWorldTables.Bindings.cs:125`
-
-```csharp
-        WriteWorldBuffer(buffer: ScreenEmission, member: SdfWorldPackage.ScreenLights, set: set);
-```
+Partly true. The package forget hook's default did nothing, and the
+environment producer did not override it. The reduced screen light is also not
+only a graph output: every world set bound the residency's buffer directly
+(`SdfWorldTables.WriteWorldSet`), which step 3 routes through the one binder,
+`SdfWorldTables.LightingBuffer`.
 
 So forgetting a graph record does not stop a view sampling the earlier
 reduction while the next one is held, pending or incomplete. On the ordinary
@@ -925,8 +902,8 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    capture conversion writes through the one writer; the frame latch exists and
    decisions take it; a node validates held bindings when it records. A
    session's route comes from today's `WorldViewerAccess`, which replaces the
-   span wherever its epoch moves now. `IRenderGraphInstances.Withdraw`, its
-   edge walk and `IRenderGraphPackageFactory.OnOutputsForgotten` stay in
+   span wherever its epoch moves now. the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), its
+   edge walk and the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) stay in
    force.
    *Check, device-free, beside `RenderGraphRuntimeLawTests`:* a producer cut
    and removed by a reconfiguration in the same frame leaves no reader its
@@ -972,8 +949,8 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    pre-cut content with the post-cut span. A view any of whose spans has ended
    is unavailable, so its node pauses. `WorldViewGraphHost.BindAccess` hands
    each view its route (`IRenderGraphInstances.SetRoute`) beside
-   `IRenderGraphInstances.Withdraw`, its edge walk and
-   `IRenderGraphPackageFactory.OnOutputsForgotten`, which all stay. The checks
+   the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), its edge walk and
+   the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`), which all stay. The checks
    are `RenderGraphRuntimeLawTests` in
    `tests/Puck.Shaders.Tests/RenderGraphRuntimeLawTests.Withdrawal.cs` (the
    four above, and a paused view whose route moves) and
@@ -1000,11 +977,11 @@ for the display. The second and third kinds are GPU legs the lead schedules.
 3. **The withdrawal reset, generation-owned cells and labelled publications.**
    The reset of part 5; the owners of part 6 moved as its table lists; exports,
    probes and comparison holds labelled and checked at each read. Only now are
-   `IRenderGraphInstances.Withdraw`, the edge walk,
-   `ShaderPipelineRenderNode.WithdrawPublication` and
-   `IRenderGraphPackageFactory.OnOutputsForgotten` deleted, with the epoch
+   the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), the edge walk,
+   the node's publication withdrawal (WithdrawPublication, deleted in step 3) and
+   the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) deleted, with the epoch
    table in `WorldViewGraphHost.BindAccess`, the epoch maximum in
-   `WorldScreenBinder.WalkRoute` and `WorldViewAccess.Retired`.
+   `WorldScreenBinder.WalkRoute` and the retired access value (now `WorldViewAccess.Withheld`).
    *Check, device-free:* a feedback image written before a cut reads
    uninitialized after it; a pass held by its cadence over an intermediate
    written before the cut records again; a deferred hand-over settled after the
@@ -1140,11 +1117,11 @@ Each item is deleted in the step named for it above, never before.
   `WorldScreenBinder.WithdrawOwnSource` and
   `WorldScreenBinder.WithdrawInfinityResidency`. The access epoch, its table in
   `WorldViewGraphHost.BindAccess`, the epoch maximum in
-  `WorldScreenBinder.WalkRoute`, `WorldViewAccess.Retired` and the withdrawal
+  `WorldScreenBinder.WalkRoute`, the retired access value (now `WorldViewAccess.Withheld`) and the withdrawal
   call went in step 3.
-- In the render graph, gone in step 3: `IRenderGraphInstances.Withdraw`, the
-  withdrawal list and edge walk, `ShaderPipelineRenderNode.WithdrawPublication`
-  and `IRenderGraphPackageFactory.OnOutputsForgotten` with its one
+- In the render graph, gone in step 3: the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), the
+  withdrawal list and edge walk, the node's publication withdrawal (WithdrawPublication, deleted in step 3)
+  and the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) with its one
   implementation. The separate capture-taint bookkeeping, which becomes one
   state of the label, remains.
 
