@@ -1242,8 +1242,9 @@ Outside these zones a body keeps the size it last took (the owner's design):
 the stairs and the lifts are the routes that size a body, and a body with no
 pass meets each level-1 branch's barrier whatever its size. The other way off
 level 1 is through a net ([the lattice](#the-lattice)): at Alice's size a body
-slips through the mesh into the void, and keeps that size until a stair or a
-lift sizes it again.
+slips through the mesh into the void and stays small (owner). It has two ways
+back to full size: a steward on level 0 restores it, or it climbs back to
+level 2 and leaves it by a lift or a stair, which sizes it.
 
 **The passes.** A body holding either of the wonder passes (layout.puck's
 `wonderPasses`) nonzero takes its full size in every zone, so level 1, its
