@@ -96,41 +96,56 @@ lead checks it against this list. The newest report doesn't set the order.
 
 **To continue where the last lead stopped**, in order:
 
-1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
-   checkout to `origin/lead/winter` (the session-start provenance hook names a
-   mismatch), and work from a worktree on `lead/winter`.
-2. Check in on the areas in flight. Each machine owns its areas through to
-   their done line:
-   - **Client/server play** (the Steam Machine partner,
-     [the partners](#the-partners)): [Next](#next) item 4.
-   - **The consumer leg of M1** (the RTX 2060 partner): a player build of
-     the official world, joined to a hosted authority.
-   - **On the lead machine:** the official world, the failing suites, and the
-     stopped lanes' work below, in the goal's order.
-   - Ask each partner for its state with `SendMessage`, and merge what they
-     have pushed.
-   - **Stopped at the owner's reset**, each pushed and waiting on a brief:
-     `lane/official-world`; multi-seat (a design only, with no branch; its
-     step 2 design is the member proof in
-     [a multi-seat client](#a-multi-seat-client), and the four-seat test must use the official world's admission,
-     not a benchmark-staged row), `lane/withdrawal-door` (the scene-proof
-     generation fix is done; the withdrawal reset is unbuilt),
-     `lane/memory-floor` (priority placement in the mesh region; its laws
-     have not run), `lane/quiet-readings` (unbuilt past one project),
-     `lane/dsl-defects` (the transpiler suite down to 9 failures, each
-     needing a language decision), and `lane/sdfvm-red` (the shared fake
-     GPU's handle fix; its render-grid and memory-budget test changes need
-     checking for workarounds). The remaining red suites are Abstractions,
-     DirectX, Shaders, SignedDistance, World.Client, World.Games,
-     World.Presentation and World.Silo, plus the CLI and World test projects
-     the earlier compile error kept from building.
-3. Run the [verification debts](#verification-debts) that run now, in one
-   windowed pass of the labs and the gallery root, and send each failure to a
-   lane.
-4. Make `main` green ([failing tests to route](#failing-tests-to-route)), then
-   start [Next](#next) from the top as lane slots free. Use the
-   [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
-   motion.
+1. Read AGENTS.md, then load the orchestration skill and read its
+   [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
+   the process this team runs by. Fast-forward the main checkout to
+   `origin/lead/winter` and work from a worktree on `lead/winter`.
+2. Write `docs/plans/wave.md` for the first wave before starting any lane, and
+   land in fixed windows with one combined check. Ask each partner for its
+   state with `SendMessage`.
+3. Land what [the wave plan](wave.md) lists as waiting, in one window:
+   Steam's shared test-scaffolding branch and the 2060's admission-facts
+   branch (one record across tapes and checkpoints, a format change), each
+   when its partner pushes it. Three
+   stopped lane branches still hold unmerged work: `lane/withdrawal-door`
+   (the withdrawal reset is unbuilt), `lane/quiet-readings` (unbuilt past one
+   project) and `lane/dsl-defects` (transpiler failures needing language
+   decisions). Rule on each against the current tree: brief it, or delete it
+   with the owner's word.
+4. Fix the two defects the last windowed boots of the gallery found. The owner
+   wants both settled on the lead machine after talking them through:
+   - **The menu rules are refused every tick** (`world.rule.failures` counts
+     thousands of `MutationRejected` within minutes). Per-player rows mint a
+     player's cell on its first write, and growing a row re-lays out the whole
+     arena: `StateArena.ReservationWork` prices that at about 1.6 million units
+     in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
+     growth is refused, and the rule retries every tick. The fix is in the
+     engine: rows written per player reserve room for the population ceiling
+     when the layout is built, and growing one row stops relocating every
+     column. Then check that a `row[$each]` text row mints per body in the live
+     gallery.
+   - **The moon in the gallery's sky is refused at boot**: `worlds/gallery/day.puck`
+     names destination `moon`, which no live world declares; the moon world
+     exists only in `experimental/debug-world/`. The owner's direction: the
+     moon is a module of its own, owned by neither the gallery nor the debug
+     world. It becomes its own package (the moon world, plus the shared frame now
+     in `worlds/gallery/moon-frame.puck`), linked as a destination by the worlds
+     that show it. The gallery stays isolated until world linking, so its sky
+     entry waits or moves.
+5. Make the plans coherent: go through `docs/plans/`, delete what is closed,
+   fold what overlaps, and leave `open-items.md` and `wave.md` as the live plan.
+   Several open items still name `gallery-root`, which is now
+   `worlds/gallery/gallery.puck`.
+6. Go through the `puck` verbs with the owner: keep what the team uses
+   (`test --reproduce`, `compile --validate`, `docs links`, `lease`), and
+   delete what does not pull its weight with its docs and tests. `puck
+   measure`'s queue held only failed, withdrawn or old answers, and `puck
+   landing handback` went unused.
+7. `main` is held until the dedup branches land and an Azure validation run
+   on `lead/winter` is green; none has been green yet. The host release ships
+   only the official package ([the release](#the-release)). Then start
+   [Next](#next) from the top, judging changes in motion with the
+   [gallery benchmark](benchmark.md#what-the-lead-runs).
 
 **Focus.** The CPU, GPU and memory foundation and what the owner has placed
 within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
@@ -210,8 +225,8 @@ lead messages by name (`SendMessage`; `ListAgents` shows whether it is connected
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
-| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | the networking and wire areas end to end, client/server play included; each pushed tip checked on Linux, AMD and RADV and joined to the lead's authority as a remote client; bringing Puck's GPU path up on it; runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
 and on RADV, so platform bring-up hurdles it meets come first

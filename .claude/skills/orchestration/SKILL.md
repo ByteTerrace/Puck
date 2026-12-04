@@ -19,9 +19,9 @@ Lanes improve the engine, CI/CD deploys what lands, and a consumer machine plays
 working in concert (the owner's ruling). The lead keeps four loops turning at once, and no loop waits
 on another:
 
-1. **Engine work.** Lanes code continuously from the plans; the lead merges as they hand back and
-   pushes the integration branch every few merges.
-2. **The bulk window**, every few hours or every eight to ten merges, on the pushed tip
+1. **Engine work.** Lanes code continuously from the wave plan; what has handed back lands together
+   at the next landing window ([work as one team](#work-as-one-team)), never one branch at a time.
+2. **The bulk window**, every few hours, on the pushed tip
    ([below](#spend-verification-not-writing)). Failures go to fix lanes.
 3. **A release.** A green window starts the Azure validation run on the integration branch, and the
    lead produces that head's mesh cache sets beside it (`puck world player … --target …` then
@@ -30,8 +30,8 @@ on another:
    channel when no set matches the build's bake identity. When the run is green, the integration
    branch goes to `main` under AGENTS.md's standing exception, and the lead watches the release to
    the end. A red pipeline is fixed on the integration branch as ordinary work, and the pipeline is
-   kept fast. While the gallery is the focus, the release still builds the debug world, and a red
-   release run is not chased (AGENTS.md, "Puck's purpose").
+   kept fast. The release builds the official world (`worlds/official`, importing the gallery), and
+   while the gallery is the focus a red release run is not chased (AGENTS.md, "Puck's purpose").
 4. **The consumer machine.** Each release's player build goes to a partner machine that stands in for
    a consumer, which plays it locally and against the hosted server as a player meets the game: local
    games first, then the MMO they reveal. Its readings come back through its session, judged against
@@ -83,6 +83,45 @@ criteria per stage and view (each checkable by a capture, counter or state readi
 authoring as first-class lanes. A gap inside the feature's scope is the feature's work, never an
 open item or "authoring gap". The feature is accepted only by an end-to-end capture series against
 the owner's words and the art direction, not by its lanes' separate evidence.
+
+## Work as one team
+
+The three machines are one team, and the lead runs it from a plan, not from its inbox (the owner's
+correction, after a day of per-branch merges, repeated checks and questions a ruling already
+answered). The owner should never have to supervise to get efficiency.
+
+- **One wave plan, in git.** At the start of a wave the lead writes `docs/plans/wave.md` and pushes
+  it: each item, its one owner, what it depends on, and the landing times. Every lead reads and
+  updates that file; a message only says to look at it.
+- **Machines own areas, end to end.** Each partner plans, builds and finishes inside its areas
+  ([the partners](../../../docs/plans/open-items.md#the-partners)) without routing through the
+  lead. A finding goes to its area's owner. Work that chains stays with one owner; when it cannot,
+  the dependent lane starts from the other lane's branch and never waits on a push.
+- **Fixed landing windows, one check each.** Whatever has reached `origin` by a window's time lands
+  in one batch, never one batch per branch. A lane hands back with its own build and its lead pushes
+  the branch at once, without rebuilding or re-validating it. The lead's batch is the one
+  integration check: build Puck.World and Puck.Cli, regenerate shaders and schema, `schema --check`,
+  `docs links`, `compile --validate` of every world under `worlds/debug`, `worlds/gallery`,
+  `worlds/official` and the labs, the reproduce replays of the test worlds the batch touches, and a
+  whole-solution Release build, which catches test projects no branch's check compiled. It pushes
+  only when all of that passes.
+- **Live checks belong to every window.** Each window boots the gallery windowed on D3D12 and on
+  Vulkan, waits for `world.wait bakes`, and reads `world.rule.failures` and the log beside a settled
+  capture. A rule refused every tick went undetected for an afternoon because these boots were
+  skipped.
+- **Verification is split by what each machine proves** (the owner's ruling). The lead machine is
+  the primary verifier, with the fastest hardware: the integration check, both backends, live state,
+  quiet-window timing and looks. The machine of another OS and GPU family checks each pushed tip on
+  its platform and joins the lead's authority as a remote client. The weaker machine checks each
+  pushed tip against its own frame and memory bars from its clean player install. Partners verify
+  the pushed tip after a landing, never individual branches.
+- **Decide what a ruling covers.** A question a ruling or this skill already answers is decided and
+  reported, never put to the owner.
+- **A wind-down has a cutoff.** When the owner says to wind down, the lead names a time and tells
+  every partner; what has landed by then ships, and the rest waits for the next push.
+- **Coordination is a habit, not a tool.** A coordination failure is fixed in this skill, never with
+  a new verb, queue or board (the owner judged a merge-queue and board verb over-engineered). A
+  `puck` verb that does not earn its keep is deleted (AGENTS.md).
 
 ## Write and track assignments
 
