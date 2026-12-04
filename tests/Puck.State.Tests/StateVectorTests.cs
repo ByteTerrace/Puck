@@ -89,16 +89,16 @@ public sealed class StateVectorTests {
         Assert.DoesNotContain(actualString: base64, expectedSubstring: "+");
         Assert.DoesNotContain(actualString: base64, expectedSubstring: "/");
 
-        Assert.True(condition: StateVector.TryParseBase64Url(dimensions: 32, error: out var err1, text: base64, vector: out var parsedWithDim), userMessage: err1);
+        Assert.True(condition: StateVector.TryParseBase64Url(dimensions: 32, error: out var err1, metric: VectorMetric.Cosine, text: base64, vector: out var parsedWithDim), userMessage: err1);
         Assert.Equal(actual: parsedWithDim, expected: original);
 
-        Assert.True(condition: StateVector.TryParseBase64Url(error: out var err2, text: base64, vector: out var parsedInferred), userMessage: err2);
+        Assert.True(condition: StateVector.TryParseBase64Url(error: out var err2, metric: VectorMetric.Cosine, text: base64, vector: out var parsedInferred), userMessage: err2);
         Assert.Equal(actual: parsedInferred, expected: original);
     }
     [Fact]
     public void TryParseBase64Url_InvalidInputs_Refused() {
         // Empty
-        Assert.False(condition: StateVector.TryParseBase64Url(dimensions: 8, error: out var err1, text: "", vector: out _));
+        Assert.False(condition: StateVector.TryParseBase64Url(dimensions: 8, error: out var err1, metric: VectorMetric.Cosine, text: "", vector: out _));
         Assert.Contains(actualString: err1, expectedSubstring: "empty");
 
         // Mismatched dimension
@@ -108,11 +108,11 @@ public sealed class StateVectorTests {
         Assert.True(condition: StateVector.TryCreate(components: components, error: out _, vector: out var vec));
         var b64 = vec!.ToBase64Url();
 
-        Assert.False(condition: StateVector.TryParseBase64Url(dimensions: 16, error: out var err2, text: b64, vector: out _));
+        Assert.False(condition: StateVector.TryParseBase64Url(dimensions: 16, error: out var err2, metric: VectorMetric.Cosine, text: b64, vector: out _));
         Assert.Contains(actualString: err2, expectedSubstring: "does not match expected dimensions");
 
         // Corrupted base64
-        Assert.False(condition: StateVector.TryParseBase64Url(error: out var err3, text: "!!!notbase64!!!", vector: out _));
+        Assert.False(condition: StateVector.TryParseBase64Url(error: out var err3, metric: VectorMetric.Cosine, text: "!!!notbase64!!!", vector: out _));
         Assert.Contains(actualString: err3, expectedSubstring: "Failed to decode");
     }
 }
