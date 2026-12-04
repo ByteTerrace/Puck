@@ -136,9 +136,11 @@ public sealed partial record SdfMesh {
     }
 
     /// <summary>Lets go of the planes of every published mesh that has stood unneeded for <see cref="IdleSeconds"/>, or of
-    /// every unneeded one when <paramref name="all"/> is set (the host account's trim): a residency calls it once a frame.
-    /// The planes come back from the store when next held.</summary>
-    /// <param name="all">Whether to let go of every unneeded mesh's planes, however recently it idled.</param>
+    /// every unneeded one when <paramref name="all"/> is set: a residency calls it once a frame, with the window. Memory
+    /// pressure never shortens the window, since the reads that follow a landing restore what it lets go early. The
+    /// planes come back from the store when next held.</summary>
+    /// <param name="all">Whether to let go of every unneeded mesh's planes, however recently it idled: a law that makes
+    /// the next hold restore them.</param>
     public static void ReleaseIdle(bool all = false) {
         var cutoff = (all ? long.MaxValue : (System.Diagnostics.Stopwatch.GetTimestamp() - ((long)(IdleSeconds * System.Diagnostics.Stopwatch.Frequency))));
 
