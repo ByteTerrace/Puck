@@ -100,9 +100,10 @@ lead checks it against this list. The newest report doesn't set the order.
    [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
    the process this team runs by. Fast-forward the main checkout to
    `origin/lead/winter` and work from a worktree on `lead/winter`.
-2. Write `docs/plans/wave.md` for the first wave before starting any lane, and
-   land in fixed windows with one combined check. Ask each partner for its
-   state with `SendMessage`.
+2. Work from [the wave plan](wave.md), already written: its three goals and
+   each machine's first moves, which every lead starts without waiting to be
+   briefed. Name the landing times in your first message to the partners,
+   and land in fixed windows with one combined check.
 3. Land what [the wave plan](wave.md) lists as waiting, in one window:
    the 2060's admission-facts branch (one record across tapes and
    checkpoints, a format change) when the 2060 pushes it. Three lane branches
