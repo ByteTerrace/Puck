@@ -3,7 +3,6 @@ using System.Runtime.Versioning;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
-using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.Shaders;
 using Puck.SignedDistance;
@@ -38,9 +37,7 @@ public sealed class WorldTimelineLeverGpuLawTests {
         var cache = new GpuPassPipelineCache();
         var pipelines = new SdfWorldPipelineCatalog(new GpuRegionCopyPass(target: target, pipelines: cache), new SdfMeshRasterPass(target: target, pipelines: cache));
         using var view = new SdfTestView(new SdfWorldResidency(pipelines, source, pipelines.LoadDeployed(target: target), SdfTestView.Instance, 32, 32), pipelines, device, 32, hostsOnDirectX: (target == ShaderTarget.Dxil));
-        var context = new FrameContext(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = device }),
-            StepTicks: 0, TargetHeight: 32, TargetWidth: 32);
+        var context = SdfTestFrames.Context(device: device, extent: 32);
 
         TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
         device.WaitIdle();

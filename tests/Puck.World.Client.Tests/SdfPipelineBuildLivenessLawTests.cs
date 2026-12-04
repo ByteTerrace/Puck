@@ -1,12 +1,7 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Commands;
-using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.Shaders;
-using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
 
@@ -82,18 +77,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
         // Disposed before the node, so a failing assertion releases the held build instead of leaving the node's
         // disposal waiting on it.
         using var opener = new GateOpener(gate: gate);
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
         var emptyFrames = 0;
 
         // One host frame: drain the console, then produce.
@@ -175,18 +159,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
         // Disposed before the node, so a failing assertion releases the held build instead of leaving the node's
         // disposal waiting on it.
         using var opener = new DriverOpener(driver: driver);
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         Assert.False(condition: node.Produce(context: in context));
         driver.WaitUntilFull();
@@ -279,35 +252,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
 
         return created;
     }
-    private static SdfFrame Frame() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return new SdfFrame(
-            Program: builder.Build(),
-            ProgramChanged: false,
-            Time: 0f,
-            Views: [new SdfViewSnapshot(
-                Camera: CameraSnapshot.LookAt(
-                    fieldOfViewRadians: 1f,
-                    position: new Vector3(x: 0f, y: 0f, z: -5f),
-                    target: Vector3.Zero,
-                    viewportHeight: Extent,
-                    viewportWidth: Extent
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
-                )
-            )]
-        );
-    }
+    private static SdfFrame Frame() => SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent);
 
     private sealed class GateOpener(ManualResetEventSlim gate) : IDisposable {
         public void Dispose() => gate.Set();

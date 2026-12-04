@@ -1,4 +1,3 @@
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -84,18 +83,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
         ), userMessage: refusal?.Message);
 
         using var owned = runtime;
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
         var index = 0L;
 
         void Produce() {

@@ -1,9 +1,6 @@
-using System.Numerics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Hosting;
@@ -11,7 +8,6 @@ using Puck.Launcher;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.Shaders;
-using Puck.SignedDistance;
 using Puck.Testing;
 using Puck.World.Server;
 using Xunit;
@@ -185,18 +181,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
                 simulation: Simulation
             );
             m_stepTicks = FixedTickConversion.PerRate(ratePerSecond: Simulation.RatePerSecond);
-            m_context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = gpu,
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            m_context = SdfTestFrames.Context(device: gpu, extent: Extent);
         }
 
         public WorldCaptureScheduler Scheduler { get; }
@@ -378,35 +363,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
         }
     }
 
-    private static SdfFrame Frame() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return new SdfFrame(
-            Program: builder.Build(),
-            ProgramChanged: false,
-            Time: 0f,
-            Views: [new SdfViewSnapshot(
-                Camera: CameraSnapshot.LookAt(
-                    fieldOfViewRadians: 1f,
-                    position: new Vector3(x: 0f, y: 0f, z: -5f),
-                    target: Vector3.Zero,
-                    viewportHeight: Extent,
-                    viewportWidth: Extent
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
-                )
-            )]
-        );
-    }
+    private static SdfFrame Frame() => SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent);
 
     public void Dispose() => m_directory.Dispose();
     /// <summary>Law 1: with the engine's pipeline build held, a capture armed at its tick holds the clock there; the

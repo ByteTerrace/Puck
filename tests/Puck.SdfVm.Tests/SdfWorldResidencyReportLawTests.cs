@@ -1,7 +1,4 @@
 using System.Numerics;
-using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.Shaders;
 using Puck.SignedDistance;
@@ -52,26 +49,7 @@ public sealed class SdfWorldResidencyReportLawTests {
 
         return builder.Build();
     }
-    private static SdfFrame Frame(SdfProgram program) => new(
-        Program: program,
-        ProgramChanged: false,
-        Time: 0f,
-        Views: [new SdfViewSnapshot(
-            Camera: CameraSnapshot.LookAt(
-                fieldOfViewRadians: 1f,
-                position: new Vector3(x: 0f, y: 0f, z: -5f),
-                target: Vector3.Zero,
-                viewportHeight: Extent,
-                viewportWidth: Extent
-            ),
-            Region: new NormalizedRect(
-                Height: 1f,
-                Width: 1f,
-                X: 0f,
-                Y: 0f
-            )
-        )]
-    ) {
+    private static SdfFrame Frame(SdfProgram program) => SdfTestFrames.Of(program: program, extent: Extent) with {
         Volumes = [new SdfVolume(
             Axis: 1f,
             DynamicSlot: SdfProgram.NoDynamicTransformSlot,
@@ -96,18 +74,7 @@ public sealed class SdfWorldResidencyReportLawTests {
         pipelines: SdfTestPipelines.Cache(),
         width: Extent
     );
-    private static FrameContext Context() => new(
-        AccumulatorTicks: 0UL,
-        DeltaTicks: 0UL,
-        ElapsedTicks: 0UL,
-        FrameDeltaTicks: 0UL,
-        Host: new HostContext(capabilities: new Dictionary<Type, object> {
-            [typeof(IGpuDeviceContext)] = new FakeGpuDevice(),
-        }),
-        StepTicks: 0UL,
-        TargetHeight: Extent,
-        TargetWidth: Extent
-    );
+    private static FrameContext Context() => SdfTestFrames.Context(device: new FakeGpuDevice(), extent: Extent);
     // The debug view mode a pass block of the residency's latest frame carries, as a view's pass writes it.
     private static int BlockDebugMode(SdfWorldResidency residency, SdfFrame frame) {
         var block = new byte[SdfFrameBlock.SizeBytes];

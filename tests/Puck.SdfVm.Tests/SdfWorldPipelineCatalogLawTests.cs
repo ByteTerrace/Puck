@@ -1,10 +1,6 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
-using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
 
@@ -78,54 +74,15 @@ public sealed class SdfWorldPipelineCatalogLawTests {
         );
     }
 
-    private static FrameContext Context(FakeGpuDevice gpu) => new(
-        AccumulatorTicks: 0UL,
-        DeltaTicks: 0UL,
-        ElapsedTicks: 0UL,
-        FrameDeltaTicks: 0UL,
-        Host: new HostContext(capabilities: new Dictionary<Type, object> {
-            [typeof(IGpuDeviceContext)] = gpu,
-        }),
-        StepTicks: 0UL,
-        TargetHeight: Extent,
-        TargetWidth: Extent
-    );
+    private static FrameContext Context(FakeGpuDevice gpu) => SdfTestFrames.Context(device: gpu, extent: Extent);
     private static long Created(SdfWorldPipelineCatalog catalog) =>
         Read(
             kind: GpuWork.PipelinesCreated,
             source: catalog.Pipelines.Work
         );
     private static SdfWorldResidency Node(SdfWorldPipelineCatalog pipelines) {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        var frame = new SdfFrame(
-            Program: builder.Build(),
-            ProgramChanged: false,
-            Time: 0f,
-            Views: [new SdfViewSnapshot(
-                Camera: CameraSnapshot.LookAt(
-                    fieldOfViewRadians: 1f,
-                    position: new Vector3(x: 0f, y: 0f, z: -5f),
-                    target: Vector3.Zero,
-                    viewportHeight: Extent,
-                    viewportWidth: Extent
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
-                )
-            )]
-        );
-
         return new SdfWorldResidency(
-            frameSource: new FixedFrameSource(frame: frame),
+            frameSource: new FixedFrameSource(frame: SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent)),
             height: Extent,
             kernels: SdfTestPipelines.Kernels(),
             name: "world",

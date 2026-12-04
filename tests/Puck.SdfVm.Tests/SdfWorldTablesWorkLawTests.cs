@@ -1,11 +1,9 @@
 using System.Numerics;
 using System.Text;
-using Puck.Abstractions.Cameras;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Shaders;
 using Puck.SignedDistance;
-using Puck.Abstractions.Counting;
 using Puck.Testing;
 using Xunit;
 
@@ -145,7 +143,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             seed: 0U
         );
         var options = new SdfWorldTablesOptions(
-            Program: Program()
+            Program: SdfTestFrames.UnitSphere()
         );
 
         GpuDescriptorHeapBudget Heap(uint views) => new(capabilities: (GpuDeviceCapabilities.FromDirectX(
@@ -314,17 +312,6 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: Upload));
     }
 
-    private static SdfProgram Program() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return builder.Build();
-    }
-
     private static void AssertFirstUpload(Rig rig) {
         var sample = new GpuWorkSample();
         Assert.True(rig.Engine.Work.TryReadCompleted(sample));
@@ -341,7 +328,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
             Gpu = gpu;
 
-            var program = Program();
+            var program = SdfTestFrames.UnitSphere();
             var owned = (ledger ?? new GpuWorkLedger(
                 framesInFlight: SdfWorldTables.FrameRingSize,
                 name: "gpu.sdf-tables"
@@ -391,26 +378,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             );
             // Under the levers a World presents with (WorldRenderSettings): with them off every static shadow layer is drawn
             // again on every upload (SdfUpdateRates.ShadowDistant), so no upload would be still.
-            Frame = new SdfFrame(
-                Program: program,
-                ProgramChanged: false,
-                Time: 0f,
-                Views: [new SdfViewSnapshot(
-                    Camera: CameraSnapshot.LookAt(
-                        fieldOfViewRadians: 1f,
-                        position: new Vector3(x: 0f, y: 0f, z: -5f),
-                        target: Vector3.Zero,
-                        viewportHeight: Extent,
-                        viewportWidth: Extent
-                    ),
-                    Region: new NormalizedRect(
-                        Height: 1f,
-                        Width: 1f,
-                        X: 0f,
-                        Y: 0f
-                    )
-                )]
-            ) { ShadeDefault = shadeDefault, UpdateRates = SdfUpdateRates.All };
+            Frame = SdfTestFrames.Of(program: program, extent: Extent) with { ShadeDefault = shadeDefault, UpdateRates = SdfUpdateRates.All };
         }
 
         public GpuPassPipelineCache Cache { get; } = new();

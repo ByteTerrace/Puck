@@ -1,10 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Commands;
-using Puck.Hosting;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -251,18 +248,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             pipelines: SdfTestPipelines.Cache(regionCopy: UploadModelGpu.RegionCopyBytecode),
             width: Extent
         );
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         node.ProduceFirstFrame(context: in context);
 
@@ -774,26 +760,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
     // One 64×64 view looking at the origin, at the given time, carrying the given transforms, under the levers a World
     // presents with (WorldRenderSettings): with them off every static shadow layer is drawn again on every upload
     // (SdfUpdateRates.ShadowDistant), so no upload of the residency would be still.
-    internal static SdfFrame Frame(SdfProgram program, float time, DynamicTransform[] transforms) => new(
-        Program: program,
-        ProgramChanged: false,
-        Time: time,
-        Views: [new SdfViewSnapshot(
-            Camera: CameraSnapshot.LookAt(
-                fieldOfViewRadians: 1f,
-                position: new Vector3(x: 0f, y: 0f, z: -5f),
-                target: Vector3.Zero,
-                viewportHeight: Extent,
-                viewportWidth: Extent
-            ),
-            Region: new NormalizedRect(
-                Height: 1f,
-                Width: 1f,
-                X: 0f,
-                Y: 0f
-            )
-        )]
-    ) {
+    internal static SdfFrame Frame(SdfProgram program, float time, DynamicTransform[] transforms) => SdfTestFrames.Of(program: program, extent: Extent, time: time) with {
         DynamicTransforms = transforms,
         UpdateRates = SdfUpdateRates.All,
     };
