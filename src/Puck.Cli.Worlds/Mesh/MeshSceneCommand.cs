@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 
+using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.World.Client;
@@ -117,7 +118,7 @@ public static class MeshSceneCommand {
         var triangles = draws.Sum(selector: static draw => ((long)draw.Mesh.TriangleCount));
 
         output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"mesh scene: {CliPaths.ToDisplay(fullPath: fullPath)}, {draws.Count} static draw(s) with stored meshes ({missing} without), {triangles} triangles; store {meshes}, bake identity {identity:x32}"));
-        output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"  change: {labels[changed]}, {target.Mesh.TriangleCount} triangles, probes about ({center.X:0.0}, {center.Y:0.0}, {center.Z:0.0})"));
+        output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"  change: {labels[changed]}, {target.Mesh.TriangleCount} triangles, probes about {new VectorText(decimals: 1, padded: true, value: center)}"));
 
         var full = Timed(label: "build", build: () => SdfMeshIrradianceScene.Build(draws: draws), output: output);
 

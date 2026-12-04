@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 
 namespace Puck.World.Server;
 
@@ -124,7 +125,7 @@ public sealed partial class WorldTick {
             );
             var line = string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"'{placement.Id}' prototype={placement.ShownPrototypeId} at ({frame.Position.X:0.##}, {frame.Position.Y:0.##}, {frame.Position.Z:0.##}) yaw {frame.YawDegrees:0.#} scale {placement.Scale.Reference ?? placement.Scale.Value.ToString("G", CultureInfo.InvariantCulture)}"
+                handler: $"'{placement.Id}' prototype={placement.ShownPrototypeId} at {new VectorText(decimals: 2, value: frame.Position)} yaw {frame.YawDegrees:0.#} scale {placement.Scale.Reference ?? placement.Scale.Value.ToString("G", CultureInfo.InvariantCulture)}"
             );
 
             if (placement.Parent is { } parent) {

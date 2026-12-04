@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SdfVm;
 
@@ -34,13 +35,13 @@ public readonly record struct SdfMeshProbeReport((int X, int Y, int Z) Cell, Vec
     /// inside share, validity, relights, cube readings and the terms of its weight.</summary>
     /// <returns>The line.</returns>
     public string Describe() {
-        var head = string.Create(provider: CultureInfo.InvariantCulture, $"[world.probe: level={Level} cell=({Cell.X}, {Cell.Y}, {Cell.Z}) at=({Position.X:0.###}, {Position.Y:0.###}, {Position.Z:0.###})");
+        var head = string.Create(provider: CultureInfo.InvariantCulture, $"[world.probe: level={Level} cell=({Cell.X}, {Cell.Y}, {Cell.Z}) at={new VectorText(decimals: 3, value: Position)}");
 
         if (!Present) { return (head + " absent]"); }
 
         var state = (Invalid ? "invalid" : ((Offset == Vector3.Zero) ? "valid" : "moved"));
 
         return string.Create(provider: CultureInfo.InvariantCulture,
-            $"{head} offset=({Offset.X:0.###}, {Offset.Y:0.###}, {Offset.Z:0.###}) inside={Inside:0.###} {state} relights={Passes} sky={Sky:0.###} luminance={Luminance:0.###} trilinear={Trilinear:0.###} facing={Facing:0.###} visibility={Visibility:0.###} {(Front ? "front" : "behind")} weight={Weight:0.####}]");
+            $"{head} offset={new VectorText(decimals: 3, value: Offset)} inside={Inside:0.###} {state} relights={Passes} sky={Sky:0.###} luminance={Luminance:0.###} trilinear={Trilinear:0.###} facing={Facing:0.###} visibility={Visibility:0.###} {(Front ? "front" : "behind")} weight={Weight:0.####}]");
     }
 }

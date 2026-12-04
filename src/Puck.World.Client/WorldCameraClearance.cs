@@ -625,7 +625,7 @@ public sealed class WorldCameraClearance {
     public string Describe() {
         var placed = string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"boomEye=({Eye.X:0.###},{Eye.Y:0.###},{Eye.Z:0.###}) boomTarget=({Target.X:0.###},{Target.Y:0.###},{Target.Z:0.###}) boom={Length:0.###}/{AuthoredLength:0.###} rise={float.RadiansToDegrees(radians: Rise):0.#} near={Near:0.###} fade={(1f - BodyOpacity):0.###} clearance={Mode.ToString().ToLowerInvariant()}"
+            handler: $"boomEye={VectorText.Compact(decimals: 3, parenthesised: true, value: Eye)} boomTarget={VectorText.Compact(decimals: 3, parenthesised: true, value: Target)} boom={Length:0.###}/{AuthoredLength:0.###} rise={float.RadiansToDegrees(radians: Rise):0.#} near={Near:0.###} fade={(1f - BodyOpacity):0.###} clearance={Mode.ToString().ToLowerInvariant()}"
         );
 
         if (Parameters is not { } p) {
@@ -634,7 +634,7 @@ public sealed class WorldCameraClearance {
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"{placed} cutaway={(p.Cutaway ? "true" : "false")} eyeRadius={p.EyeRadius:0.###} surfaceSkin={p.SurfaceSkin:0.###} maxRise={float.RadiansToDegrees(radians: p.MaxRise):0.#} minimumBoom={p.MinimumBoom:0.###} fadeStart={p.FadeStart:0.###} fadeEnd={p.FadeEnd:0.###} closeTarget=({p.CloseTarget.X:0.###},{p.CloseTarget.Y:0.###},{p.CloseTarget.Z:0.###}) closeTargetStart={p.CloseTargetStartFraction:0.###} closeTargetFull={p.CloseTargetFullFraction:0.###} nearMargin={p.NearMargin:0.###} retractionSkin={p.RetractionSkin:0.###} obstructedTargetSkin={p.ObstructedTargetSkin:0.###}"
+            handler: $"{placed} cutaway={(p.Cutaway ? "true" : "false")} eyeRadius={p.EyeRadius:0.###} surfaceSkin={p.SurfaceSkin:0.###} maxRise={float.RadiansToDegrees(radians: p.MaxRise):0.#} minimumBoom={p.MinimumBoom:0.###} fadeStart={p.FadeStart:0.###} fadeEnd={p.FadeEnd:0.###} closeTarget={VectorText.Compact(decimals: 3, parenthesised: true, value: p.CloseTarget)} closeTargetStart={p.CloseTargetStartFraction:0.###} closeTargetFull={p.CloseTargetFullFraction:0.###} nearMargin={p.NearMargin:0.###} retractionSkin={p.RetractionSkin:0.###} obstructedTargetSkin={p.ObstructedTargetSkin:0.###}"
         );
     }
 }

@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 
 using Puck.Abstractions.Jobs;
+using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 
@@ -117,7 +118,7 @@ internal static class MeshFieldLevels {
             Field: field,
             Follow: follow,
             HalfDiagonal: levels.HalfDiagonal,
-            Lipschitz: string.Create(provider: CultureInfo.InvariantCulture, handler: $"step scale {union.StepScale:0.###}, lower/upper {levels.LowerOverUpper:0.###} at ({levels.LowerOverUpperWitness.At.X:0.####}, {levels.LowerOverUpperWitness.At.Y:0.####}, {levels.LowerOverUpperWitness.At.Z:0.####}) value {Mm(metres: levels.LowerOverUpperWitness.Value)} mm upper {Mm(metres: levels.LowerOverUpperWitness.Upper)} mm{(levels.Certified ? ", certified" : ", uncertified")}"),
+            Lipschitz: string.Create(provider: CultureInfo.InvariantCulture, handler: $"step scale {union.StepScale:0.###}, lower/upper {levels.LowerOverUpper:0.###} at {new VectorText(decimals: 4, value: levels.LowerOverUpperWitness.At)} value {Mm(metres: levels.LowerOverUpperWitness.Value)} mm upper {Mm(metres: levels.LowerOverUpperWitness.Upper)} mm{(levels.Certified ? ", certified" : ", uncertified")}"),
             Members: Math.Max(val1: 1, val2: members.Count),
             OracleCycles: oracleCycles,
             OracleEvaluations: work.Oracle,

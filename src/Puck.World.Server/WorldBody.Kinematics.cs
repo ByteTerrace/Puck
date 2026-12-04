@@ -88,7 +88,7 @@ public readonly partial record struct BodyKinematicsWitness(
     /// name.</summary>
     /// <returns>The <c>name=value</c> pairs, a time in seconds and a length in metres.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"stepUps={StepUps} stepRefusals={StepRefusals} stepRise={((double)StepRise):0.000} snaps={Snaps} leaves={Leaves} landings={Landings} airborneLongest={((double)Seconds(ticks: AirborneLongest)):0.000} stuckLongest={((double)Seconds(ticks: StuckLongest)):0.000} slopeRefusals={SlopeRefusals} penetration={((double)Penetration):0.0000} refusal={RefusalOutcome} refusalHeight={((double)RefusalHeight):0.0000} refusalNormal=({((double)RefusalNormal.X):0.000},{((double)RefusalNormal.Y):0.000},{((double)RefusalNormal.Z):0.000}) refusalAt=({((double)RefusalPosition.X):0.000},{((double)RefusalPosition.Y):0.000},{((double)RefusalPosition.Z):0.000})");
+        handler: $"stepUps={StepUps} stepRefusals={StepRefusals} stepRise={((double)StepRise):0.000} snaps={Snaps} leaves={Leaves} landings={Landings} airborneLongest={((double)Seconds(ticks: AirborneLongest)):0.000} stuckLongest={((double)Seconds(ticks: StuckLongest)):0.000} slopeRefusals={SlopeRefusals} penetration={((double)Penetration):0.0000} refusal={RefusalOutcome} refusalHeight={((double)RefusalHeight):0.0000} refusalNormal={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalNormal)} refusalAt={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalPosition)}");
 
     private static FixedQ4816 Seconds(ulong ticks) => FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ticks);
 }

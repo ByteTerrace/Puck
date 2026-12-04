@@ -122,11 +122,6 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
         provider: CultureInfo.InvariantCulture,
         handler: $"{((step.Mapping.Source.Kind == SourceHandleKind.Producer) ? "producer" : "instance")}:{step.Mapping.Source.Name} {(step.Hit.IsOnSource ? $"pixel {step.Hit.PixelX},{step.Hit.PixelY}" : "off-source")}"
     );
-    // A point as the echo prints it, to two decimals.
-    private static string DescribePoint(Vector3 point) => string.Create(
-        provider: CultureInfo.InvariantCulture,
-        handler: $"{point.X:0.##},{point.Y:0.##},{point.Z:0.##}"
-    );
     // A published pane's position in drawing order, found by reference; -1 when it is no longer published.
     private static int IndexOf(IReadOnlyList<SourceMapping> panes, SourceMapping pane) {
         for (var index = 0; (index < panes.Count); index++) {
@@ -212,7 +207,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
                 ? "no-runtime"
                 : string.Create(
                     provider: CultureInfo.InvariantCulture,
-                    handler: $"{walk.End} steps={walk.Steps.Count}{((walk.Instance >= 0) ? $" in {host.InstanceName(index: walk.Instance)}" : string.Empty)}{((walk.Steps.Count > 0) ? $" last {DescribeStep(step: walk.Steps[^1])}" : string.Empty)}{((walk.Surface is { } surface) ? $" surface {DescribePoint(point: surface.ToVector3())}" : string.Empty)}"
+                    handler: $"{walk.End} steps={walk.Steps.Count}{((walk.Instance >= 0) ? $" in {host.InstanceName(index: walk.Instance)}" : string.Empty)}{((walk.Steps.Count > 0) ? $" last {DescribeStep(step: walk.Steps[^1])}" : string.Empty)}{((walk.Surface is { } surface) ? $" surface {VectorText.Compact(decimals: 2, value: surface.ToVector3())}" : string.Empty)}"
                 ));
 
             _ = builder.Append(

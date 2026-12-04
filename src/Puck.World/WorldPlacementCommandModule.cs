@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Server;
 using Puck.World.Protocol;
 
@@ -81,16 +82,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             any = true;
             var boundary = adjacency.Boundary;
 
-            _ = builder.Append(value: $" {adjacency.Name}[destination={adjacency.Destination} counterpart={adjacency.Counterpart} center={boundary.Center.X.ToString(
-                format: "0.###",
-                provider: CultureInfo.InvariantCulture
-            )},{boundary.Center.Y.ToString(
-                format: "0.###",
-                provider: CultureInfo.InvariantCulture
-            )},{boundary.Center.Z.ToString(
-                format: "0.###",
-                provider: CultureInfo.InvariantCulture
-            )} yaw={boundary.OutwardYawDegrees.ToString(
+            _ = builder.Append(value: $" {adjacency.Name}[destination={adjacency.Destination} counterpart={adjacency.Counterpart} center={VectorText.Compact(decimals: 3, value: boundary.Center)} yaw={boundary.OutwardYawDegrees.ToString(
                 format: "0.###",
                 provider: CultureInfo.InvariantCulture
             )} pitch={boundary.OutwardPitchDegrees.ToString(
@@ -217,7 +209,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
                 var worldPosition = position.ToVector3();
                 var yawDegrees = float.RadiansToDegrees(radians: ((float)yaw));
 
-                _ = builder.Append(value: $" {placement.Id}[{carrier} pos=({worldPosition.X:0.00}, {worldPosition.Y:0.00}, {worldPosition.Z:0.00}) yaw={yawDegrees:0}°]");
+                _ = builder.Append(value: $" {placement.Id}[{carrier} pos={new VectorText(decimals: 2, padded: true, value: worldPosition)} yaw={yawDegrees:0}°]");
             } else {
                 _ = builder.Append(value: $" {placement.Id}[{carrier} absent — {reason}]");
             }
@@ -271,7 +263,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             var body = latched[index];
             var position = (population.EntryBody(index: body)?.FixedPosition.ToVector3());
 
-            _ = builder.Append(value: ((index > 0) ? "," : string.Empty)).Append(provider: CultureInfo.InvariantCulture, handler: $"body:{body}@{((position is { } at) ? $"({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})" : "inactive")}");
+            _ = builder.Append(value: ((index > 0) ? "," : string.Empty)).Append(provider: CultureInfo.InvariantCulture, handler: $"body:{body}@{((position is { } at) ? new VectorText(decimals: 2, padded: true, value: at).ToString() : "inactive")}");
         }
         if (latched.Count > MaxRegionOccupantsListed) {
             _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $",+{(latched.Count - MaxRegionOccupantsListed)}");
@@ -413,7 +405,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             var source = (placement?.Inhabit?.Source.ToString() ?? "?");
             var position = body.Position;
 
-            _ = builder.Append(value: $" {placementId}[creation={prototypeId} kit={kit} source={source} body={index} pos={position.X:0.0},{position.Y:0.0},{position.Z:0.0}]");
+            _ = builder.Append(value: $" {placementId}[creation={prototypeId} kit={kit} source={source} body={index} pos={VectorText.Compact(decimals: 1, padded: true, value: position)}]");
         }
 
         return builder.Append(value: (any

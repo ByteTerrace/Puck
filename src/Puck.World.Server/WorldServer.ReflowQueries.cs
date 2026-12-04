@@ -1,5 +1,6 @@
 using Puck.Commands;
 using System.Globalization;
+using Puck.Maths;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -94,7 +95,7 @@ public sealed partial class WorldServer {
 
                 return string.Create(
                 CultureInfo.InvariantCulture,
-                $"{edit.Placement.Id} -> world ({frame.Position.X:0.###}, {frame.Position.Y:0.###}, {frame.Position.Z:0.###}), scale={frame.Scale:0.###}"
+                $"{edit.Placement.Id} -> world {new VectorText(decimals: 3, value: frame.Position)}, scale={frame.Scale:0.###}"
             );
             });
 

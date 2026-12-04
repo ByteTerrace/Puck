@@ -121,11 +121,7 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
         refusal = EffectRefusal.None;
 
         return (mutation.Kind switch {
-            MutationKind.Write => ApplyWrite(
-            mutation: in mutation,
-            refusal: out refusal
-        ),
-            MutationKind.WriteText => ApplyText(
+            MutationKind.Write or MutationKind.WriteText => ApplyCell(
             mutation: in mutation,
             refusal: out refusal
         ),
@@ -314,7 +310,10 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
             refusal: out refusal
         );
     }
-    private bool ApplyText(in Mutation mutation, out EffectRefusal refusal) {
+    // A write to a cell the row does not hold mints it where the row's shape admits one. A number goes through the
+    // live door, so an advancing or cycling cell rebases rather than overwriting its base; a text goes through the
+    // stored door, since no trait reads a text cell's clock.
+    private bool ApplyCell(in Mutation mutation, out EffectRefusal refusal) {
         var key = mutation.Key;
         var ordinal = mutation.RowOrdinal;
         var present = Arena.TryRead(
@@ -322,55 +321,27 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
             rowOrdinal: ordinal,
             value: out var before
         );
-
-        if (!Arena.TryWriteTextOrMint(
-            key: key,
-            evicted: out _,
-            reason: out var reason,
-            rowOrdinal: ordinal,
-            text: mutation.Text
-        )) {
-            refusal = EffectRefusal.Of(
-                code: RuleEffectRefusal.MutationRejected,
-                reason: reason
-            );
-
-            return false;
-        }
-
-        refusal = EffectRefusal.None;
-
-        return (
-            !present ||
-            (before.Kind != CellKind.Text) ||
-            !string.Equals(
-            a: before.AsText,
-            b: mutation.Text,
-            comparisonType: StringComparison.Ordinal
-        )
-        );
-    }
-    // A write to a cell the row does not hold mints it where the row's shape admits one; every other write goes
-    // through the live door, so an advancing or cycling cell rebases rather than overwriting its base.
-    private bool ApplyWrite(in Mutation mutation, out EffectRefusal refusal) {
-        var key = mutation.Key;
-        var ordinal = mutation.RowOrdinal;
-        var time = Time;
-        var present = Arena.TryRead(
-            key: key,
-            rowOrdinal: ordinal,
-            value: out var before
+        string reason;
+        var stored = ((mutation.Kind == MutationKind.WriteText)
+            ? Arena.TryWriteOrMint(
+                evicted: out _,
+                key: key,
+                reason: out reason,
+                rowOrdinal: ordinal,
+                value: CellValue.Text(value: mutation.Text)
+            )
+            : Arena.TryWriteLiveOrMint(
+                evicted: out _,
+                key: key,
+                operand: mutation.Operand,
+                reason: out reason,
+                rowOrdinal: ordinal,
+                time: Time,
+                write: mutation.Write
+            )
         );
 
-        if (!Arena.TryWriteLiveOrMint(
-            evicted: out _,
-            key: key,
-            operand: mutation.Operand,
-            reason: out var reason,
-            rowOrdinal: ordinal,
-            time: in time,
-            write: mutation.Write
-        )) {
+        if (!stored) {
             refusal = EffectRefusal.Of(
                 code: RuleEffectRefusal.MutationRejected,
                 reason: reason
@@ -382,7 +353,8 @@ public class ArenaEffectHost : IEffectHost, IArenaTransformHost, IArenaUndoHost 
         refusal = EffectRefusal.None;
 
         // An admitted write that left the cell exactly as it was is not a refusal and not a move: a level gate
-        // re-fires every tick it holds, and the read-back says so rather than claiming a change.
+        // re-fires every tick it holds, and the read-back says so rather than claiming a change. The read-back
+        // compares a text ordinally and a number by its stored bits.
         return (
             !present ||
             !Arena.TryRead(

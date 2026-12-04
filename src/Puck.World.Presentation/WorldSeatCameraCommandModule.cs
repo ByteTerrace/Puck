@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Client;
 
 namespace Puck.World;
@@ -130,17 +131,17 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         Add(key: "epoch", value: $"{route.Epoch}");
         Add(key: "resolved", value: $"{Flag(value: resolved)}");
         if (resolved) {
-            Add(key: "anchor", value: $"({anchor.X:0.###},{anchor.Y:0.###},{anchor.Z:0.###})");
+            Add(key: "anchor", value: $"{VectorText.Compact(decimals: 3, parenthesised: true, value: anchor)}");
         }
         Add(key: "yawReference", value: $"{control.YawReference.ToString().ToLowerInvariant()}");
         Add(key: "yawSensitivity", value: $"{seatLook.YawSensitivity:0.#####}");
         Add(key: "pitchSensitivity", value: $"{seatLook.PitchSensitivity:0.#####}");
         Add(key: "stickLookRate", value: $"{seatLook.StickLookRate:0.#####}");
         Add(key: "gyroScale", value: $"{gyro.Scale:0.#####}");
-        Add(key: "gyroDeadZone", value: $"({gyro.DeadZone.X:0.#####},{gyro.DeadZone.Y:0.#####},{gyro.DeadZone.Z:0.#####})");
+        Add(key: "gyroDeadZone", value: $"{VectorText.Compact(decimals: 5, parenthesised: true, value: gyro.DeadZone)}");
         Add(key: "gyroInvert", value: $"({Flag(value: gyro.InvertX)},{Flag(value: gyro.InvertY)},{Flag(value: gyro.InvertZ)})");
-        Add(key: "gyroYaw", value: $"({gyro.Yaw.X:0.#####},{gyro.Yaw.Y:0.#####},{gyro.Yaw.Z:0.#####})");
-        Add(key: "gyroPitch", value: $"({gyro.Pitch.X:0.#####},{gyro.Pitch.Y:0.#####},{gyro.Pitch.Z:0.#####})");
+        Add(key: "gyroYaw", value: $"{VectorText.Compact(decimals: 5, parenthesised: true, value: gyro.Yaw)}");
+        Add(key: "gyroPitch", value: $"{VectorText.Compact(decimals: 5, parenthesised: true, value: gyro.Pitch)}");
         Add(key: "invertYaw", value: $"{Flag(value: seatLook.InvertYaw)}");
         Add(key: "invertPitch", value: $"{Flag(value: seatLook.InvertPitch)}");
         Add(key: "minPitch", value: $"{float.RadiansToDegrees(radians: control.MinPitch):0.##}");
@@ -157,18 +158,18 @@ public sealed class WorldSeatCameraCommandModule(WorldClient client, PlayerRoste
         Add(key: "orbit", value: $"{Flag(value: (seat?.Orbiting ?? false))}");
         Add(key: "steer", value: $"{Flag(value: (seat?.PointerSteering ?? false))}");
         Add(key: "motionControls", value: $"{Flag(value: (seat?.MotionControlsActive ?? false))}");
-        Add(key: "angularVelocity", value: $"({angularVelocity.X:0.####},{angularVelocity.Y:0.####},{angularVelocity.Z:0.####})");
+        Add(key: "angularVelocity", value: $"{VectorText.Compact(decimals: 4, parenthesised: true, value: angularVelocity)}");
 
         if (presented.Present || state is not null) {
             var eye = (presented.Present ? presented.Camera.Position : state!.PresentedEye);
             var target = (presented.Present ? presented.Target : state!.PresentedTarget);
-            Add(key: "eye", value: $"({eye.X:0.###},{eye.Y:0.###},{eye.Z:0.###})");
-            Add(key: "target", value: $"({target.X:0.###},{target.Y:0.###},{target.Z:0.###})");
+            Add(key: "eye", value: $"{VectorText.Compact(decimals: 3, parenthesised: true, value: eye)}");
+            Add(key: "target", value: $"{VectorText.Compact(decimals: 3, parenthesised: true, value: target)}");
         }
         if (presented.Present) {
             var forward = presented.Camera.Forward;
 
-            Add(key: "forward", value: $"({forward.X:0.###},{forward.Y:0.###},{forward.Z:0.###})");
+            Add(key: "forward", value: $"{VectorText.Compact(decimals: 3, parenthesised: true, value: forward)}");
         }
         if (state is not null) {
             Add(key: "autoFirstPerson", value: $"{Flag(value: state.AutomaticFirstPerson(control: control, feel: seatLook))}");

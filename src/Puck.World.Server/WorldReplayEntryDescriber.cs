@@ -35,7 +35,7 @@ public static class WorldReplayEntryDescriber {
         var body = command switch {
             WorldCommand.SnapPose pose => string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"pose {entity} pos=({pose.Position.X:0.##}, {pose.Position.Y:0.##}, {pose.Position.Z:0.##}) yaw={pose.YawRadians:0.###} pitch={pose.PitchRadians:0.###} roll={pose.RollRadians:0.###}"
+            handler: $"pose {entity} pos={new VectorText(decimals: 2, value: pose.Position)} yaw={pose.YawRadians:0.###} pitch={pose.PitchRadians:0.###} roll={pose.RollRadians:0.###}"
         ),
             WorldCommand.PoseSpawn spawnPose => $"pose {entity} spawn='{spawnPose.SpawnId}'",
             WorldCommand.EnqueueSegment segment => string.Create(

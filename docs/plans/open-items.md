@@ -401,7 +401,7 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 The Azure release keeps running while the gallery is the focus, and a red run
 is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
-and `AzureCommand.HostedWorldSource`), which composes the gallery package's
+and `CliPaths.OfficialWorld`), which composes the gallery package's
 modules. The
 hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from

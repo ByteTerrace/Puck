@@ -10,6 +10,7 @@ using Puck.Assets;
 using Puck.Commands;
 using Puck.Hosting.Telemetry;
 using Puck.Launcher;
+using Puck.Maths;
 using Puck.World.Protocol;
 using Puck.World.Server;
 using Puck.World.Transpiler;
@@ -682,7 +683,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     // tick is the host's; the reading says which authority tick it was delivered for.
     private static Read? ReadOf(Puck.World.Client.WorldSeatSenses.Reading? read, ulong tick) => ((read is { } seat)
         ? new Read(
-            Answer: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[delivered: body:{seat.Index} of {seat.World} at its tick {seat.Body.Tick} pos=({seat.Body.Position.X:0.00}, {seat.Body.Position.Y:0.00}, {seat.Body.Position.Z:0.00}) facts={((seat.Body.Facts == Puck.Physics.Motion.BodyFacts.None) ? "none" : Puck.Physics.Motion.BodyFactVocabulary.Describe(facts: seat.Body.Facts))} vel=({seat.Body.Velocity.X:0.00}, {seat.Body.Velocity.Y:0.00}, {seat.Body.Velocity.Z:0.00}) places={((seat.Places.Count == 0) ? "none" : string.Join(separator: ',', values: seat.Places))}]"),
+            Answer: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[delivered: body:{seat.Index} of {seat.World} at its tick {seat.Body.Tick} pos={new VectorText(decimals: 2, padded: true, value: seat.Body.Position)} facts={((seat.Body.Facts == Puck.Physics.Motion.BodyFacts.None) ? "none" : Puck.Physics.Motion.BodyFactVocabulary.Describe(facts: seat.Body.Facts))} vel={new VectorText(decimals: 2, padded: true, value: seat.Body.Velocity)} places={((seat.Places.Count == 0) ? "none" : string.Join(separator: ',', values: seat.Places))}]"),
             Tick: tick)
         : null);
 
