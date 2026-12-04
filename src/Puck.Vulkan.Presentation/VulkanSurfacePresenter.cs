@@ -80,9 +80,7 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
         Deactivate();
     }
     /// <inheritdoc/>
-    public void Present(Surface surface) {
-        m_compositor.Blit(surface: surface);
-    }
+    public bool Present(Surface surface) => m_compositor.Blit(surface: surface);
     /// <inheritdoc/>
     /// <remarks>Waits through <c>VK_KHR_present_wait</c> on a FIFO swapchain until the present before the last is
     /// visible, so one frame stays queued behind the display. FIFO presents on every vertical blank and has no sync

@@ -9,10 +9,19 @@ namespace Puck.World.Client;
 public sealed class WorldNetMirror {
     private readonly Dictionary<string, (Vector3[] Previous, Vector3[] Current)> m_nets = new(comparer: StringComparer.Ordinal);
 
+    // The nets the delivery in progress named first.
+    private readonly List<(Vector3[] Previous, Vector3[] Current)> m_firstSeen = [];
+    private bool m_restarting;
+
     /// <summary>Copies one tick's delivered nodes: every net's current offsets become its previous ones, then each
-    /// delivered node takes its new offset. A net first seen holds the most nodes a net takes.</summary>
+    /// delivered node takes its new offset. A net first seen holds the most nodes a net takes, and its first offsets
+    /// are both of its endpoints, so a frame never draws it moving in from zero.</summary>
     /// <param name="nodes">The tick's delivered nodes.</param>
     public void Deliver(ReadOnlySpan<WorldNetNode> nodes) {
+        if (m_restarting) {
+            m_restarting = false;
+            m_nets.Clear();
+        }
         foreach (var (previous, current) in m_nets.Values) { current.CopyTo(array: previous, index: 0); }
         if (nodes.IsEmpty) { return; }
         foreach (var node in nodes) {
@@ -20,10 +29,17 @@ public sealed class WorldNetMirror {
             if (!m_nets.TryGetValue(key: node.Placement, value: out var net)) {
                 net = (new Vector3[(WorldPlacementNet.MaxNodesPerEdge * WorldPlacementNet.MaxNodesPerEdge)], new Vector3[(WorldPlacementNet.MaxNodesPerEdge * WorldPlacementNet.MaxNodesPerEdge)]);
                 m_nets.Add(key: node.Placement, value: net);
+                m_firstSeen.Add(item: net);
             }
             net.Current[node.Node] = node.Offset.ToVector3();
         }
+        if (m_firstSeen.Count == 0) { return; }
+        foreach (var (previous, current) in m_firstSeen) { current.CopyTo(array: previous, index: 0); }
+        m_firstSeen.Clear();
     }
+    /// <summary>Starts every net over: the next delivery forgets the nets held before it, so each net it names is first
+    /// seen again. Until then reads keep the offsets held.</summary>
+    public void Restart() => m_restarting = true;
     /// <summary>Reads a net's node offsets at an interpolation fraction between the previous delivered tick and the
     /// latest, or zero for a net no delivery has named.</summary>
     /// <param name="placementId">The placement carrying the net.</param>

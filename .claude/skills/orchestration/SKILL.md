@@ -113,6 +113,7 @@ The lead's batch is the one integration check, and the lead pushes only when it 
 - `puck compile --validate` every root under `worlds/gallery`, `worlds/official`, `worlds/debug` and the labs;
 - the reproduce replays of the test worlds the batch touches;
 - a whole-solution Release build (`Puck.slnx`), which catches test projects no branch's check compiled;
+- a headless boot of one world from the merged tip (`puck_world_start`, a lab is enough), read with `world.rule.failures`: a build cannot catch a crash at startup, such as a static initializer that runs out of order;
 - a new project reference from a packable project runs `puck nuget pack --output <scratch> --no-build`;
 - a world-document change is shown by booting the world;
 - `puck docs links`, since two lanes that each pass can break each other's citations;

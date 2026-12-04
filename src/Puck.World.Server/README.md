@@ -3064,7 +3064,10 @@ session does not: the keyframe carries every admitted session, and the restore
 reaches its observer only through `WorldServer.RewindStreams`, which opens the
 next span of every stream the world delivers, so the observer drops what the
 replaced timeline showed and draws the restored world only under a proof issued
-afresh. A session opening, ending or embodying inside the span is a recorded
+afresh. The local client reads the fan-out through the same kind of ingress
+(`WorldStreamIngress`), so the restored timeline's first record starts every
+body's interpolation over before it is applied: the first restored snapshot
+seeds both pose endpoints and drops correction offsets. A session opening, ending or embodying inside the span is a recorded
 session event and refuses the seek.
 A keyframe also refuses when the document's score differs from the running boot
 music plan. Owned documents retain their individual asset directories in the

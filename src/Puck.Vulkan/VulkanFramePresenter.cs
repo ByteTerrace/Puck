@@ -16,6 +16,11 @@ namespace Puck.Vulkan;
 public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     private const ulong FrameAcquireTimeoutNanoseconds = 0;
     private const ulong FrameFenceWaitTimeoutNanoseconds = 0;
+    // How long a frame that must replace what the display shows waits for its fence and for an image, each, before it
+    // skips: long enough for a presenting display to return an image at any refresh rate it runs, short enough that a
+    // display taking none (a hidden FIFO surface never releases one) cannot hold the pump. A skip leaves the replacement
+    // owed, and the next frame waits again.
+    private const ulong ReplacementWaitNanoseconds = 100_000_000UL;
     // vkWaitForPresentKHR takes the swapchain under external synchronization, so it cannot move off the pump thread that
     // presents. The pump therefore bounds it: the queue wait gives one present at most this long, the timing sample only
     // polls, and after PresentWaitMissLimit queue waits in a row time out (a present that never displays: an occluded or
@@ -113,7 +118,8 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         VulkanFrameSynchronization frameSynchronization,
         VulkanLogicalDevice logicalDevice,
         Action<uint> recordAcquiredImage,
-        VulkanSwapchain swapchain
+        VulkanSwapchain swapchain,
+        bool waits = false
     ) {
         ArgumentNullException.ThrowIfNull(commandResources);
         ArgumentNullException.ThrowIfNull(frameSynchronization);
@@ -124,7 +130,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         var waitResult = m_frameSynchronizationApi.WaitForFence(
             device: logicalDevice.Commands,
             fenceHandle: frameSynchronization.InFlightFenceHandle,
-            timeout: FrameFenceWaitTimeoutNanoseconds
+            timeout: (waits ? ReplacementWaitNanoseconds : FrameFenceWaitTimeoutNanoseconds)
         );
 
         if (IsFrameUnavailable(result: waitResult)) {
@@ -146,7 +152,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
             ImageAvailableSemaphoreHandle: frameSynchronization.ImageAvailableSemaphoreHandle,
             InFlightFenceHandle: 0,
             SwapchainHandle: swapchain.Handle,
-            TimeoutNanoseconds: FrameAcquireTimeoutNanoseconds
+            TimeoutNanoseconds: (waits ? ReplacementWaitNanoseconds : FrameAcquireTimeoutNanoseconds)
         );
         var acquireResult = m_framePresentationApi.AcquireNextImage(
             imageIndex: out var imageIndex,

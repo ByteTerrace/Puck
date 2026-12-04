@@ -393,10 +393,18 @@ public sealed class VulkanRenderer(
         CreateDeviceChain(binding: binding);
     }
     /// <summary>Records and presents one frame from caller-supplied draw commands and the pipelines they
-    /// reference. A no-op until the first successful <see cref="BeginFrame"/>.</summary>
-    public void Present(
+    /// reference, over the image the present pass clears to opaque black; no draw commands present the cleared image. A
+    /// no-op until the first successful <see cref="BeginFrame"/>.</summary>
+    /// <param name="drawCommands">The draw commands, in order; may be empty.</param>
+    /// <param name="graphicsPipelines">The pipelines the draw commands name; may be empty when they are.</param>
+    /// <param name="waits">Whether the frame waits, for a bounded time, for its fence and a swapchain image rather than
+    /// skipping at once: a frame that must replace what the display shows.</param>
+    /// <returns><see langword="true"/> when the frame was presented.</returns>
+    /// <exception cref="DeviceLostException">The present reported a lost device or surface.</exception>
+    public bool Present(
         IReadOnlyList<VulkanDrawCommand> drawCommands,
-        IReadOnlyDictionary<AssetContentHash, IGpuPipeline> graphicsPipelines
+        IReadOnlyDictionary<AssetContentHash, IGpuPipeline> graphicsPipelines,
+        bool waits = false
     ) {
         ArgumentNullException.ThrowIfNull(drawCommands);
         ArgumentNullException.ThrowIfNull(graphicsPipelines);
@@ -405,7 +413,7 @@ public sealed class VulkanRenderer(
             (m_device is null) ||
             (m_swapchain is null)
         ) {
-            return;
+            return false;
         }
 
         var outcome = framePresenter.Present(
@@ -421,7 +429,8 @@ public sealed class VulkanRenderer(
                 renderPass: m_renderPass!,
                 swapchain: m_swapchain
             ),
-            swapchain: m_swapchain
+            swapchain: m_swapchain,
+            waits: waits
         );
 
         if (outcome.Result == VulkanFramePresentationResult.Presented) {
@@ -443,6 +452,10 @@ public sealed class VulkanRenderer(
             // compute still ran; only its blit is dropped.
             Presentation.RecordSkip();
         }
+
+        // A suboptimal swapchain's frame is presented before the recreate outcome reports it; counting it as not presented
+        // only owes one more present.
+        return (outcome.Result == VulkanFramePresentationResult.Presented);
     }
     /// <summary>Recreates the lost chain IN PLACE — keeping this renderer's object identity so the published
     /// device-context capability and every node that resolved it stay valid (they release + rebuild their own resources).

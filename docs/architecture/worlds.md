@@ -1050,7 +1050,16 @@ observing, at a cut or when a checkpoint is restored. The window joins the scene
 the destination's endpoint while the proof holds (`WorldInstanceHost.ShareOf`), and draws from it only on a
 frame whose own stamp of the deliveries it was composed from the proof covers
 (`WorldScreenBinder.FramesShared`), being paused otherwise; disclosure is never traded for the memory the shared residency saves, and
-the window's input stays on the session either way.
+the window's input stays on the session either way. A frame is drawn only when a proof it is judged by names its stream and
+generation (`WorldSceneShare.Names`). When the frame the presentation captured is covered and the one its tables still hold is
+not, the window stays paused and the residency owes a preparation on every frame until a pack replaces the refused frame
+(`SdfWorldResidency.RefusePackedFrame`), so a window that is the residency's only reader is not left paused.
+
+A world presented from another authority's delivery learns what its screens observe from a relayed table
+(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the first tick of the unbroken run
+over which its authority found it so (`WorldRelayedSession.Since`), and the proof the presentation copies covers only that
+stream's generation from that tick. The authority relays the table ahead of every other record of a tick, so the table that
+withholds a session reaches the reader before any content of the tick that ended the run.
 
 A world's authority owns the sessions its screens and named infinity layers observe through.
 `WorldInstanceHost` opens one for every screen or placement face whose source is a session and every

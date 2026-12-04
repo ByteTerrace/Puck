@@ -18,9 +18,35 @@ namespace Puck.Shaders;
 // (RenderGraphRuntime.Bind), so the span that ends a producer's retained label ends every reader's too, in the same pass.
 // It stops where the label does: at an external producer, which keeps its own latest output and whose readers carry its
 // label, and at an export already copied out of the runtime, which carries the label of its own slot.
+//
+// The display is the last reader the label does not reach: forgetting the root's output stops the runtime handing its
+// image out again, but the swapchain keeps showing whatever was presented last, and a present can be skipped. So the
+// runtime keeps the union of the labels of every root surface it handed its host since it last asked for a replacement
+// (m_handed), and the first frame whose latch refuses that union hands its surface marked to replace what is shown
+// (Surface.ReplacesShown), empty or not.
+//
+// Invariant: once a span ends, the display stops showing anything made under it at the first present after the latch
+// that saw it end. Enforced by Handed, the one door every root surface leaves the runtime through, together with the
+// host, which keeps the mark on every surface it hands its presenter until a present succeeds
+// (WindowHostPresentation.m_replacementOwed), and the presenters, which present the surface or a cleared frame for a
+// marked one, never skipping it for a pipeline still building (DirectXSurfaceCompositor.Blit, SurfaceCompositor.Blit).
 public sealed partial class RenderGraphRuntime {
     // Instances whose retained state was reset and that have not rendered since: each renders again whenever it is shown.
     private readonly HashSet<string> m_withdrawing = new(comparer: StringComparer.Ordinal);
+    // The labels of the root surfaces handed to the host since the last one marked to replace what the display shows: the
+    // display shows one of them, or a frame it was told to replace.
+    private readonly DeliveryLabelUnion m_handed = new();
+
+    // Hands the frame's root surface to the host, marked to replace what the display shows when the latch refuses a
+    // surface handed since the last mark; an empty surface so marked asks for a cleared frame.
+    private Surface Handed(Surface image, in DeliveryLabel label) {
+        var replaces = !m_handed.Build().Allows(latch: in m_latch);
+
+        if (replaces) { m_handed.Clear(); }
+        if (!image.IsEmpty) { m_handed.Add(label: in label); }
+
+        return (replaces ? image.ReplacingShown() : image);
+    }
 
     /// <inheritdoc/>
     /// <exception cref="ObjectDisposedException">The runtime is disposed.</exception>

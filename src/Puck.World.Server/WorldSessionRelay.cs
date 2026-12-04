@@ -15,7 +15,11 @@ namespace Puck.World.Server;
 /// <param name="Tier">What the screen's session is disclosed of its destination.</param>
 /// <param name="Withheld">Why the recipient is not shown the screen's picture, or <see langword="null"/> while the
 /// session is disclosed exactly what the stream is, so the stream's own picture is the session's.</param>
-public readonly record struct WorldRelayedSession(int Screen, bool Self, WorldDisclosureTier Tier, string? Withheld);
+/// <param name="Since">The first delivered tick of the unbroken run of ticks over which the authority found the session
+/// disclosed exactly what the stream is, so the stream's picture of any tick from it on, while the session stays shown,
+/// is the session's; zero while <paramref name="Withheld"/> names a reason. A table that withholds the session ends the
+/// run, and the next run starts at the tick it is found again.</param>
+public readonly record struct WorldRelayedSession(int Screen, bool Self, WorldDisclosureTier Tier, string? Withheld, ulong Since = 0UL);
 
 /// <summary>One table of what a world's screens observe, as a stream presenting the world relayed it, with the stamp it
 /// came under: it stands only in the span of the stream it was relayed in, whose mirror a presentation checks it
@@ -44,13 +48,19 @@ public static class WorldSessionRelay {
     /// <summary>Composes what each screen of a world observes as the stream whose view is <paramref name="stream"/>
     /// may be told it: a screen observing its own world is shown from the stream's picture while the session is
     /// disclosed exactly what the stream is and redacts no body, and withheld by name otherwise; a screen observing
-    /// another world is withheld without naming it. Call on the thread that steps the world, from the stream's
-    /// delivery.</summary>
+    /// another world is withheld without naming it. A shown session carries the run of ticks it has been shown over
+    /// (<see cref="WorldRelayedSession.Since"/>): the run it held in <paramref name="previous"/>, or one starting at
+    /// <paramref name="tick"/>. Call on the thread that steps the world, from the stream's delivery.</summary>
     /// <param name="server">The world.</param>
     /// <param name="stream">The view the stream is composed through.</param>
     /// <param name="into">Receives the table, cleared first, in the order the host holds the screens.</param>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static void Compose(WorldServer server, WorldRecipientView stream, List<WorldRelayedSession> into) {
+    /// <param name="previous">The table the stream last composed, when it was composed at this tick or the tick before,
+    /// so a session shown in it has been shown without a break; <see langword="null"/> when a tick between went
+    /// uncomposed, which ends every run.</param>
+    /// <param name="tick">The delivered tick the table is composed at.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="server"/>, <paramref name="stream"/> or
+    /// <paramref name="into"/> is <see langword="null"/>.</exception>
+    public static void Compose(WorldServer server, WorldRecipientView stream, List<WorldRelayedSession> into, IReadOnlyList<WorldRelayedSession>? previous, ulong tick) {
         ArgumentNullException.ThrowIfNull(argument: server);
         ArgumentNullException.ThrowIfNull(argument: stream);
         ArgumentNullException.ThrowIfNull(argument: into);
@@ -67,22 +77,41 @@ public static class WorldSessionRelay {
             var self = (session.Source.Destination is WorldFaceRoutes.SelfDestination);
             var observation = session.Observation;
 
-            into.Add(item: (self
-                ? new WorldRelayedSession(
-                    Screen: screen.Index,
-                    Self: true,
-                    Tier: (observation?.Tier ?? WorldDisclosureTier.Frames),
-                    Withheld: ((observation is null)
-                        ? (session.Refusal ?? ObservesNothing)
-                        : (!observation.Observes(server: server) || !observation.CanObserve)
-                            ? ObservesNothing
-                            : !stream.DisclosesAlike(other: observation.View)
-                                ? DisclosedOtherwise
-                                : !WorldSessionObservation.RedactsNoBody(server: server)
-                                    ? RedactsBodies
-                                    : null))
-                : new WorldRelayedSession(Screen: screen.Index, Self: false, Tier: WorldDisclosureTier.Frames, Withheld: OtherWorld)));
+            if (!self) {
+                into.Add(item: new WorldRelayedSession(Screen: screen.Index, Self: false, Tier: WorldDisclosureTier.Frames, Withheld: OtherWorld));
+                continue;
+            }
+            var withheld = ((observation is null)
+                ? (session.Refusal ?? ObservesNothing)
+                : (!observation.Observes(server: server) || !observation.CanObserve)
+                    ? ObservesNothing
+                    : !stream.DisclosesAlike(other: observation.View)
+                        ? DisclosedOtherwise
+                        : !WorldSessionObservation.RedactsNoBody(server: server)
+                            ? RedactsBodies
+                            : null);
+            var tier = (observation?.Tier ?? WorldDisclosureTier.Frames);
+
+            into.Add(item: new WorldRelayedSession(
+                Screen: screen.Index,
+                Self: true,
+                Since: ((withheld is not null) ? 0UL : (ShownSince(previous: previous, screen: screen.Index, at: into.Count, tier: tier) ?? tick)),
+                Tier: tier,
+                Withheld: withheld
+            ));
         }
+    }
+    // The first tick of the run a screen's session was shown over in the previous table, or none when it was not shown
+    // there under the same tier. The host keeps its screens in one order, so the row at the same place is tried first.
+    private static ulong? ShownSince(IReadOnlyList<WorldRelayedSession>? previous, int screen, int at, WorldDisclosureTier tier) {
+        if (previous is null) { return null; }
+        if ((at < previous.Count) && (previous[at].Screen == screen)) { return Shown(row: previous[at]); }
+        foreach (var row in previous) {
+            if (row.Screen == screen) { return Shown(row: row); }
+        }
+        return null;
+
+        ulong? Shown(WorldRelayedSession row) => ((row.Self && (row.Withheld is null) && (row.Tier == tier)) ? row.Since : null);
     }
     /// <summary>Finds, in the world a recipient was delivered, the session source a relayed screen's session observes
     /// through: for a screen observing its own world, the face's self route (<see cref="WorldFaceRouting.Self"/>) or the
@@ -127,6 +156,7 @@ public static class WorldSessionRelay {
             w.WriteBoolean(value: session.Self);
             w.WriteByte(value: (byte)session.Tier);
             w.WriteNullableString(value: session.Withheld);
+            w.WriteUInt64(value: session.Since);
         });
         return writer.ToArray();
     }
@@ -141,7 +171,8 @@ public static class WorldSessionRelay {
             Screen: r.ReadInt32(),
             Self: r.ReadBoolean(),
             Tier: (WorldDisclosureTier)r.ReadByte(),
-            Withheld: r.ReadNullableString(field: "relayed session withheld")
+            Withheld: r.ReadNullableString(field: "relayed session withheld"),
+            Since: r.ReadUInt64()
         ));
 
         if (!reader.TryFinish(failure: out var finished)) {
