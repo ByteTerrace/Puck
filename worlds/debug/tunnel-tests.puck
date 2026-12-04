@@ -82,16 +82,16 @@ rule "tunnel-size-step" {
   }
   tunnelSizeLast = now
 }
-// The furthest the false wall's left leaf turned, and the least it stood turned once the walk had begun its exit.
+// The furthest the false wall turned, and the least it stood turned once the walk had begun its exit.
 rule "tunnel-door-peak" {
-  when `sizeTunnel-gallery`.left > tunnelDoorPeak
+  when `sizeTunnel-gallery`.turn > tunnelDoorPeak
   mode: Level
-  tunnelDoorPeak = `sizeTunnel-gallery`.left
+  tunnelDoorPeak = `sizeTunnel-gallery`.turn
 }
 rule "tunnel-door-least" {
-  when tunnelSlipReached >= 0 and `sizeTunnel-gallery`.left < tunnelDoorLeast
+  when tunnelSlipReached >= 0 and `sizeTunnel-gallery`.turn < tunnelDoorLeast
   mode: Level
-  tunnelDoorLeast = `sizeTunnel-gallery`.left
+  tunnelDoorLeast = `sizeTunnel-gallery`.turn
 }
 
 test "a small walker crosses from hatch to hatch and on out of the false wall at full size" {
@@ -116,7 +116,7 @@ test "a small walker crosses from hatch to hatch and on out of the false wall at
     tunnelWalkSize[$"{tunnelAt(tunnelWalk, "hall")}"] > 0.999
     tunnelSizeStepPeak <= tunnelSizeStepMost
     tunnelDoorPeak >= tunnelDoorSwing
-    `sizeTunnel-gallery`.left == 0
+    `sizeTunnel-gallery`.turn == 0
   }
 }
 
