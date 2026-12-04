@@ -431,24 +431,15 @@ the return for good, or one that cannot be reached sends the traveller through
 the door's `fallback`, narrating why, so a gone or unknown origin never
 strands it and a forged record steers no host into dialling anywhere.
 
-The invariant, and its one door: **a world lands a return only for a member
-whose departure it recorded, at a later epoch than it recorded.** The record
-is only as honest as the last authority that sent the traveller, so a forged
-one could name a world that never sent it and have an honest host deliver it
-there. A return reservation says it is one
-(`WorldTransferReservationRequest.ReturnsToOrigin`). Every departure detaches
-through `WorldServer.DetachForTransfer` (a crossing log's redo of a departure
-included), which records the incarnation and the epoch it left at in the
-escrow's departure table; a rollback that restores the body, a landing back
-here and the traveller's retirement forget it. The escrow lands each member of
-a return, companions included, only through `WorldTransferEscrow.Departed`:
-a namespace match is no evidence, an incarnation never sent away is refused,
-and so is one replaying the epoch it left at. The epoch is compared rather
-than matched because a traveller that walked on across seams carries a later
-epoch and no further door, and still comes back honestly. A companion coming
-home is decided by home's custody records instead, which bind custodian and
-epoch exactly. The table rides the escrow checkpoint, so a replay on either
-side decides the same without the other host.
+Whether the world a return reaches lands it is custody's question, decided in
+[every arrival is decided by custody records](worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door).
+The way back is only as honest as the last authority that sent the traveller,
+so a return reservation says it is one
+(`WorldTransferReservationRequest.ReturnsToOrigin`) and the world it reaches
+refuses a traveller it holds no record of sending. What is built checks only
+that: the escrow's departure table (`WorldTransferEscrow.Departed`) records
+that an incarnation left and at what epoch, binds the return to no custodian,
+and is replaced by that decision's door.
 
 Designed, not built (the engine lacks each piece named here):
 

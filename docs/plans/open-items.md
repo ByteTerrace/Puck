@@ -3057,7 +3057,8 @@ frames. Nothing of the plan is built.
 
 ### Transfers, federation and server
 
-Owner: specialist, transfers and server · high · Next: the
+Owner: specialist, transfers and server · high · Next: the arrival door (the
+first item below, an unsound trust boundary); then the
 [custody protocol](companion-redesign.md#9-build-plan)'s build plan from step
 6 (the separation sweep, stranding, shed and retire), step 7 with the
 lease-missed recall; then the uncertain crossing, opened by a two-silo
@@ -3070,6 +3071,66 @@ waits behind that plan.
 
 Federation and transfers:
 
+- [high] The arrival door and a custody row for every traveller
+  ([decision](../decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door)).
+  Today any admitted peer can land a traveller that is away, at an epoch that
+  then fences the real one out; a return can land while its departure is
+  unsettled; a rollback onto an occupied slot leaves the departure standing;
+  and a plain arrival is never checked against a body already here
+  (`WorldTransferEscrow.Departed`, `TravelerRefusal`). The design is reviewed
+  by another family before it is built. One push, in this order; steps 2 and
+  3 land together, and until step 4 a return from any world but the custodian
+  on record is refused:
+  1. The model first: extend
+     [the custody model](companion-redesign.md#8-the-model)
+     (`CompanionCustodyModelLawTests`) with the untitled row, the report and
+     the five standings. Its invariants: one authority never holds two of one
+     incarnation, and a row moves only on its named custodian's report.
+  2. The ledger: `WorldCompanionCustody` becomes `WorldCustody`, folds every
+     member's departure and settlement (`Folds` and `Concerns` lose their
+     companion tests) and keeps the standing rows, which its state hash
+     covers; `WorldTransferEscrowCheckpoint.Departures` becomes the row table.
+     The rows are checkpointed as state: a plain traveller's records never
+     join the reducer's history (`WorldCompanionCustody.History`), which keeps
+     every folded record and prunes none.
+     Delete `WorldTransferEscrow.Departures.cs` and its callers in
+     `WorldServer.DetachForTransfer`, `RestoreDetachedForTransfer`,
+     `WorldInstanceHost.RedoDeparture`, `CommitLease` and `RetireIncarnation`.
+  3. The door: a new `ArrivalRefusal` on `WorldTransferEscrow` replaces the
+     custody clauses of `TravelerRefusal` and `CompanionRefusal`, and
+     `ReturnRefusal`;
+     `ReservationHopQuestion` and `CommitHopQuestion` call it to learn what to
+     ask. Delete `TryKnownMobilityEpoch` and the scan in `EmbodiesIncarnation`
+     (the population keeps an index from incarnation to body index). A refusal
+     for a standing that may change answers
+     `WorldTransferReservationReply.Transient`.
+  4. The report and the confirmation: `OwedHopNotices` covers every member
+     minted elsewhere whose minting authority the world can reach; `SettleHop`
+     names the destination and records the hop of an untitled incarnation from
+     its named custodian; `ConfirmHops` answers from the row. The host's drain
+     (`WorldInstanceHost.Companions.cs`) and the custody codec
+     (`WorldFederationCodec.Custody.cs`) carry them.
+  5. `carries` on `WorldAdmissionEntry` (`any`, `minted`, `confirmed`),
+     through the schema, its validator and the `.puck` vocabulary.
+  6. The server README's transfer section, the puck-world skill's authority
+     map, the custody plan's vocabulary and a hazards row for the door.
+
+  Check (`ReturnCustodyLawTests`, each schedule also re-driven from its tapes
+  alone to the same hashes, and `CompanionCustodyRefinementLawTests` following
+  the model): a third party's arrival for a traveller that is away is refused
+  and changes nothing, with `ReturnsToOrigin` set and clear, and the real
+  return then lands; a return offered while the departure is unsettled is
+  refused, the destination then answers that it holds nothing, and one body
+  carries the incarnation after the restore; a rollback onto an occupied slot
+  leaves the incarnation leaving, refuses its arrival, and the later restore
+  leaves one body; an arrival of an incarnation embodied here is refused at
+  the reservation, and at the commit when the body appeared between the two;
+  `A -> B -> C -> A` lands once B's report is recorded, is transient before,
+  and a report from a world the row does not name moves nothing; a checkpoint
+  taken while leaving and while away restores the same standing; `carries:
+  minted` and `confirmed` refuse what `any` lands. The door is a trust
+  boundary, so its build gets the cross-family review
+  [hazards](../development/hazards.md#silent-invariants) requires.
 - [medium] A body crossing a seam waits on the source's clock: an adjacency
   arrival fences its next step behind the source's consumed engine tick
   (`WorldBody.ApplyContinuumTrajectory`, `TryBeginOrdinaryAdvance`), assuming

@@ -239,6 +239,253 @@ never confused with a spawned one.
 **Why.** Epochs fence only with a durable allocator and a comparison at every
 accepted effect; a desktop without a log loses its consumed epochs at a crash.
 
+### Every arrival is decided by custody records, at one door
+
+**Decided; not built.** The code runs the departure table this replaces
+(`WorldTransferEscrow.Departed`), which is unsound in four ways. It binds a
+return to no custodian, so any admitted peer can land a traveller that is
+standing somewhere else. It counts a departure from the detach, before the
+crossing settles. A rollback that finds its slot occupied leaves the departure
+standing. And an arrival that does not call itself a return consults no record
+at all, not even for a body already standing here. The four share a cause: a
+mobility identity is what a sender says, and the table remembers only that an
+incarnation once left.
+
+**The invariant** has two halves, and it binds every arrival, not only one
+that calls itself a return:
+
+1. *Presence.* At one authority an incarnation is in exactly one standing:
+   **embodied** (a body carries it, live or parked), **leased** (an accepted
+   arrival holds it), **leaving** (detached for a crossing that has not
+   settled, or that settled as not arrived and whose body is not yet back),
+   **away** (this authority's settled crossing landed it elsewhere) or
+   **unknown**. An arrival is leased only from away or unknown.
+2. *Custody.* An authority that holds a record of where an incarnation went
+   lands it only from its custodian of record, at an epoch no lower than the
+   record's. The custodian of record is the one the authority's own record
+   names or, at a world that did not mint the incarnation, the one its minting
+   authority names when asked. A record is written by its authority's own
+   durable settlement and moves only on the word of the custodian it names.
+   An authority never takes a sender's word about an incarnation it minted
+   itself: with no record, it did not send it.
+
+"Only the current custodian can land a return, once the crossing has settled"
+is the same rule made checkable: the current custodian is the one the deciding
+world's own record names, because nothing a sender asserts is evidence, and
+settled means the settlement record is durable.
+`WorldTransferReservationRequest.ReturnsToOrigin` stays the sender's statement
+and can only add a refusal: a world with no record refuses an arrival that
+claims to be a return.
+
+**The door** is one new method on the transfer escrow (`WorldTransferEscrow`),
+`ArrivalRefusal`: a pure function of the authenticated caller
+(`WorldTransferCaller.Authority`), the member's mobility identity, the
+incarnation's standing and the answers in hand, giving the named refusal or
+none. The standing is read from the custody reducer
+(`WorldCompanionCustody`, renamed `WorldCustody` because it no longer serves
+companions alone) and from the population. Every arrival passes it:
+
+- a reservation, for each member (`ReserveAdmitted`): a plain traveller, a
+  companion, a seam crossing and an `$origin` return are one reservation;
+- the commit, again, under the authority gate (`CommitLease`), since a
+  standing can change between the two;
+- recovery, where the crossing log's redo restores a lease (`RestoreLease`);
+- a replay's re-drive (`TryReland`), which lands the recorded verdict, asks no
+  one, and still passes the presence half.
+
+The pass that decides what to ask another authority (`ReservationHopQuestion`,
+`CommitHopQuestion`) calls the same function, so a question and a verdict
+cannot disagree. The standing itself changes in three places, each already
+shared by live play, recovery and replay: the detach and its rollback
+(`WorldServer.DetachForTransfer`, `RestoreDetachedForTransfer`), the fold of a
+durable crossing record (`WorldServer.ApplyCustodyRecord`), and the escrow's
+one landing.
+
+**Who the record names.** The authority that minted an incarnation (the
+`Authority` of `WorldMobilityIdentity.Incarnation`) keeps its custody record.
+For a titled incarnation that record is the title the custody protocol already
+keeps, and its title authority grants each hop before it happens. For every
+other incarnation the minting authority keeps a row of the same shape, without
+the grant:
+
+- Its own settlement writes the row: away with custodian X, at the epoch the
+  traveller landed with. It lands the traveller again only from X.
+- When X hands the traveller on to Y, X reports the settled hand-off to the
+  minting authority. Because X is the custodian the row names, the minting
+  authority records the hop and settles it from Y's own answer
+  (`IWorldCustodyPeer.QueryCustody`, which already answers only the minting
+  authority), and the row names Y. A report from anyone else changes nothing.
+  The report follows the hand-off and never holds it up.
+- Any other world keeps a row from its own settled departure. It lands the
+  traveller from the custodian that row names; from any other sender it asks
+  the minting authority, and lands the traveller only if the answer names the
+  sender.
+- A world that did not mint the incarnation and has no row applies its
+  admission row's `carries` (below).
+
+A grant before the hop buys exclusivity, which only a title needs. A report
+after it buys the way back, which every traveller needs. Both use the custody
+protocol's existing messages (`RequestHopAsync`, `SettleHop`, `QueryCustody`,
+`ConfirmHopsAsync`) and its durable outbox (`OwedHopNotices`); no message kind
+is added. So `A -> B -> C -> A` lands: B reports when its hand-off to C
+settles, A's row names C, and C's return matches it. A seam is a hand-off like
+any other, so a traveller that walked on across seams comes back the same way.
+
+The alternatives, weighed on the same five counts:
+
+- **Binding to the next custodian alone** is sound, free and replayable, and
+  stays the first test a row applies. Alone it refuses `A -> B -> C -> A`.
+- **Signed hand-off chains.** The returning world can check only links signed
+  by authorities its own admission rows pin, so a link from a world it never
+  met proves nothing; a chain grows with every hand-off, seams included, where
+  the way back does not; a link has no expiry (federation claims are short and
+  wall-clock windowed, so a durable link is a new class of credential), which
+  leaves every former custodian able to extend a valid prefix for ever; and a
+  signature checked inside a step breaks the rule that a simulation records an
+  admission verdict instead of verifying.
+- **Asking down the chain at return time** (the custodian the record names,
+  then whoever it names) costs nothing per hop but needs every intermediate
+  world alive when the traveller returns, and in a hosted world wakes each
+  zone on the path. Forwarding routes show the price: an instance cannot be
+  reaped while a route passes through it (`HasForwardingFrom`).
+- **A grant for every hop of every traveller** blocks each seam on the minting
+  authority. It is decided for characters, at the hub plan's H14, where
+  exclusivity is the point, and is unnecessary anywhere else.
+
+**What the returning world holds and verifies.** Its own durable records; the
+namespace of whoever is speaking; and answers to questions it asked itself,
+recorded before use. Nothing is signed for custody. The one cryptographic fact
+is the one the federation handshake already proves against this world's
+admission rows (a `signsDirectly` pin or a vouching root, with a short-lived
+claim checked when the connection opens): the caller's namespace, carried into
+the step as `WorldTransferCaller`.
+
+**Replay** decides from recorded state alone. The standing is a fold of
+records the tape carries (`WorldServer.CustodyTap`) and of detaches and
+restores the tape carries as its departure entries. The minting authority's
+answer is an input to the reservation, as a hop grant's confirmation is
+today, and is fixed in the durable arrival record, which a re-drive lands
+without asking. An accepted report is a durable hop record, folded on replay
+and never decided again. No decision reads a clock.
+
+**Memory.** One row for each incarnation that is leaving or away, held in the
+escrow checkpoint as a table, not as a history of records, and covered by the
+reducer's state hash. The table is bounded by
+`WorldTransferEscrowCheckpoint.MaxRows`; at the bound the oldest away row goes,
+one for an incarnation minted elsewhere first, and the loss is counted. A
+forgotten traveller is unknown here, never wrongly landed. A report costs one
+message, one question and one acknowledgement, only when neither end of the
+hand-off is the minting authority and the reporting world can reach it (a row
+of the same host, or an endpoint its admission rows vouch for,
+`WorldAdmissionEntry.ReachedAt`). An authority with rows away stays reachable
+or carries them in its durable image, as one with titles abroad does
+(`TitlesAbroad`).
+
+**What a hostile peer can still do** once it has seen a traveller's
+incarnation and epoch:
+
+- At the minting authority, or at any world whose row names another custodian:
+  nothing. Its arrival is refused, its report is ignored, and a refusal writes
+  no row and no epoch, so it cannot fence the real traveller out. The
+  high-water epoch an arrival is compared against is the row's, never the
+  largest epoch any sender claimed (`TryKnownMobilityEpoch` is deleted).
+- At a world that did not mint the traveller and has no row, under the
+  neutral `carries`, it can land a body under that name while it is admitted
+  there. The real traveller is refused entry to that one world while the
+  impostor stands; afterwards the world's row names the impostor's sender, so
+  the real arrival asks the minting authority and replaces the row.
+  `carries: minted` or `confirmed` closes this.
+- A former custodian can do the same at a world that did not mint the
+  traveller and whose own row still names it; `carries: confirmed` closes it.
+  At the minting authority it loses its word when its report is recorded.
+- The custodian the record names can keep, copy or return the body at will.
+  That is custody; outside a settlement domain parallel presence is accepted
+  and earns nothing settled, and where it matters the incarnation carries a
+  title.
+
+**Settlement.** When a departure is recorded, and when it is cleared:
+
+| Event, and its door | Standing afterwards |
+|---|---|
+| A body is detached (`DetachForTransfer`) | leaving, under that transfer |
+| The durable departure record folds, live or in the log's redo | leaving, unchanged |
+| The durable settlement names the member landed | away: the destination, at one past the epoch it left with |
+| The settlement names the member retired | none |
+| The settlement names the member neither landed nor retired (an aborted crossing, a destination that answers it holds nothing, a member the destination left out) | leaving, until the rollback puts the body back |
+| The rollback restores the body (`RestoreDetachedForTransfer`) | embodied |
+| The rollback finds its slot occupied | leaving: the retained obligation holds the incarnation, and every arrival of it is refused until the body is back |
+| The traveller lands here again | embodied |
+| The traveller is retired (`RetireIncarnation`, or its custodian's notice) | none |
+
+A refused reservation detaches nothing and writes no row. A restore reads the
+table from the image and redoes the crossing log from
+`WorldTransferEscrowCheckpoint.CrossingSequence`, through the same fold. An
+inexact image follows [the rule above](#an-unreachable-title-authority-a-crash-and-an-inexact-image):
+it asks the minting authority before it relies on a row. A row whose custodian
+is unreachable waits, as a title does; the standard's
+[recall margin](#recall-after-a-missed-lease) ends the wait and drops the row,
+after which the copy abroad cannot come back as that incarnation, as a
+recalled title's twin cannot.
+
+A refusal for a standing that may yet change (leaving, or away with a
+custodian whose report has not arrived) is transient
+(`WorldTransferReservationReply.Transient`): the destination could not decide
+yet, so the source keeps its attempt and asks again until the attempt's own
+deadline, and an origin door does not take its fallback on the first answer.
+
+**Live embodiment.** Every member of every arrival satisfies all four, at the
+reservation and again at the commit, inside `ArrivalRefusal`:
+
+- no body here carries the incarnation, live or parked. The population keeps
+  an index from incarnation to body index, replacing the scan in
+  `EmbodiesIncarnation`;
+- no other lease holds it;
+- it is not leaving here;
+- no other member of the same reservation names it.
+
+A re-drive checks them too. They read recorded state, so a failure there is a
+replay refusal.
+
+**The authored surface.** One new choice is an author's: what a peer's word is
+worth for a traveller neither it nor this world minted. It is `carries` on the
+admission row (`WorldAdmissionEntry`):
+
+- `any`, the neutral default: the traveller lands unless this world's own row
+  names another custodian. An arrival lands unless an authored option refuses
+  it, and a world with no admission rows already admits no one.
+- `minted`: with no row of this world's, only an incarnation the peer's own
+  namespace minted lands, the rule a closed rewind group already applies to
+  its guests (`WorldTransferBoundary.GuestReservationRefusal`).
+- `confirmed`: the traveller lands only when its minting authority confirms
+  the peer holds it, whatever this world's own row says.
+
+The recall margin and a door's `fallback` and `onRefused` are authored
+already.
+
+**Building it.** [The plan](../plans/open-items.md#transfers-federation-and-server)
+holds the order, the files and the laws. In short: the custody model first;
+then the ledger and the door together, which delete the departure table
+(`WorldTransferEscrow.Departures.cs`), the three refusal paths the door
+replaces (`TravelerRefusal`'s custody clauses, `CompanionRefusal`'s,
+`ReturnRefusal`), `TryKnownMobilityEpoch` and the scan in
+`EmbodiesIncarnation`; then the report and the confirmation; then `carries`.
+The laws are the four failing schedules, the three-world return, replay from
+the tapes alone and restore from a checkpoint.
+
+**Why.** A record a world wrote itself is the only evidence it has about a
+traveller, and the custody protocol already keeps such records, with a durable
+outbox, a model and a replay tap. A second mechanism beside it (the departure
+table, a signed chain) is weaker and duplicates it. Extending the reducer to
+every traveller also leaves the hub plan's H14 less to build: a character
+becomes a titled incarnation whose hops take the grant.
+
+**Evidence.** The four failing schedules, which
+[the build's laws](../plans/open-items.md#transfers-federation-and-server)
+keep with the files and types the build changes;
+[the custody protocol](../plans/companion-redesign.md#1-vocabulary), whose
+reducer, messages and outbox this extends; [the way back](play.md#portals-and-their-panels),
+whose landing this decides.
+
 ## What a visited world may write
 
 **Decided.**
@@ -1311,7 +1558,9 @@ is filed where each step's cause lives, and each names its check in
 - the write door, the durable award commit, identity recomposition and the
   desktop crossing log: [the hub plan's build order](../plans/hub-and-saves.md#build-order);
 - the lease-missed recall: [the custody protocol's build plan](../plans/companion-redesign.md#9-build-plan);
-- the seam clamp's residual rules, the neighbour replay packet, remote seating
+- the arrival door and the custody row every traveller gets
+  ([the decision](#every-arrival-is-decided-by-custody-records-at-one-door)),
+  the seam clamp's residual rules, the neighbour replay packet, remote seating
   into a spawned place and the layer mechanism:
   [transfers, federation and server](../plans/open-items.md#transfers-federation-and-server);
 - the settlement door, the identity abstractions and roles, revocation and the
