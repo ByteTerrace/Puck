@@ -110,6 +110,7 @@ public static class McpCommand {
                     .. ((world.AuthorityNamespace is { } authorityNamespace) ? ["--authority-namespace", authorityNamespace] : Array.Empty<string>()),
                     .. ((world.FederationKeyFile is { } key) ? ["--federation-key-file", key] : Array.Empty<string>()),
                     .. ((world.FederationSubject is { } subject) ? ["--federation-subject", subject] : Array.Empty<string>()),
+                    .. ((world.ConnectKey is { } connectKey) ? ["--connect-key", connectKey] : Array.Empty<string>()),
                     .. ((world.Width is { } width) ? ["--width", width.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : Array.Empty<string>()),
                     .. ((world.Height is { } height) ? ["--height", height.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : Array.Empty<string>()),
                     .. ((world.FrameBar is { } frameBar) ? ["--frame-bar", frameBar] : Array.Empty<string>()),

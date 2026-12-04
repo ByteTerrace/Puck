@@ -51,6 +51,8 @@ public sealed record OperatorWorldLaunch(
 /// <see langword="null"/> for none.</param>
 /// <param name="FederationSubject">The subject the World signs its federation claims under (<c>--federation-subject</c>), which
 /// its peers' admission rows name; <see langword="null"/> for the document's namespace, else the boot instance's name.</param>
+/// <param name="ConnectKey">With <paramref name="Connect"/>, the remote authority's lowercase SHA-256 transport key fingerprint
+/// (<c>--connect-key</c>) the destination is authenticated by; <see langword="null"/> for the document's admission rows.</param>
 /// <param name="Width">The window's client width in pixels, or <see langword="null"/> for the document's.</param>
 /// <param name="Height">The window's client height in pixels, or <see langword="null"/> for the document's.</param>
 /// <param name="FrameBar">The device profile whose frame bar sizes the window (<c>--frame-bar</c>): a profile's name, or
@@ -65,7 +67,7 @@ public sealed record OperatorWorldLaunch(
 /// whole life, so its timing readings can stamp quiet.</param>
 public sealed record OperatorWorldRequest(string Checkout, string Document, Puck.World.WorldBackendPreference? Backend, string? CacheDirectory, string? CaptureTool, string Holder, string? Lane,
     bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan Wait,
-    string? Listen = null, string? Connect = null, string? AuthorityNamespace = null, string? FederationKeyFile = null, string? FederationSubject = null, int? Width = null, int? Height = null, string? FrameBar = null,
+    string? Listen = null, string? Connect = null, string? AuthorityNamespace = null, string? FederationKeyFile = null, string? FederationSubject = null, string? ConnectKey = null, int? Width = null, int? Height = null, string? FrameBar = null,
     IReadOnlyList<string>? WithheldGpu = null, Puck.Abstractions.Gpu.GpuValidation DebugLayers = Puck.Abstractions.Gpu.GpuValidation.Off,
     IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false);
 /// <summary>A started World, or why none started.</summary>
@@ -201,6 +203,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         string? connect = null;
         string? authorityNamespace = null;
         string? federationSubject = null;
+        string? connectKey = null;
         string? federationKeyFile = null;
         int? width = null;
         int? height = null;
@@ -240,6 +243,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 if (key == "listen") { listen = value.GetString(); } else { connect = value.GetString(); }
             } else if ((key is "authorityNamespace" or "federationSubject") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n', '\0']) < 0)) {
                 if (key == "authorityNamespace") { authorityNamespace = value.GetString(); } else { federationSubject = value.GetString(); }
+            } else if ((key == "connectKey") && (value.ValueKind == JsonValueKind.String) && Puck.Abstractions.ContentDigest.IsHex(text: value.GetString()) && (value.GetString()!.ToLowerInvariant() == value.GetString())) {
+                connectKey = value.GetString();
             } else if ((key == "federationKeyFile") && (value.ValueKind == JsonValueKind.String) && Path.IsPathFullyQualified(path: (value.GetString() ?? string.Empty)) && File.Exists(path: value.GetString()!)) {
                 federationKeyFile = Path.GetFullPath(path: value.GetString()!);
             } else if ((key is "width" or "height") && (value.ValueKind == JsonValueKind.Number) && value.TryGetInt32(value: out var pixels) && (pixels is >= 64 and <= 16384)) {
@@ -324,7 +329,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 CallToolResult result;
 
                 try {
-                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) {
                     result = Refuse($"Start {id} was cancelled or reached its {seconds}-second deadline; any World it launched was stopped.");
                 } catch (Exception error) {
@@ -366,7 +371,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         return Result(metadata: metadata);
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
-        bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, int? width, int? height, string? frameBar,
+        bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, string? connectKey, int? width, int? height, string? frameBar,
         string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
         var budget = TimeSpan.FromSeconds(seconds: seconds);
         var runDirectory = Path.Combine(
@@ -386,7 +391,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             start = await launch!.Start(
                 new OperatorWorldRequest(Backend: backend, CacheDirectory: cacheDirectory, CaptureTool: captureTool, Checkout: checkout, Document: path, Holder: holder, Lane: lane,
                     Lockstep: lockstep, OwnerPlay: ownerPlay, Paused: paused, StateDirectory: state, TemporaryDirectory: attachment.Target, Wait: budget, Windowed: windowed,
-                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment, Measure: measure),
+                    Listen: listen, Connect: connect, AuthorityNamespace: authorityNamespace, FederationKeyFile: federationKeyFile, FederationSubject: federationSubject, ConnectKey: connectKey, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment, Measure: measure),
                 text => progress.Stage = text,
                 cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);
