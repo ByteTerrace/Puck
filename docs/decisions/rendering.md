@@ -1948,15 +1948,23 @@ version of the world (`WorldDocumentVersion`): read from the mesh library's stor
 product's name, and otherwise derived and written there (`SdfFarProduct.Build`). The name is a digest of each static
 draw's source, placement and material ids and of the options, under the bake's identity, whose closure the
 derivation's code is part of (`SdfMeshBakeClosure.BakeRoots`). A draw of a bake group is named by the group's shape
-(`SdfMeshBakeGroup.Shape`), which no tier changes, so a product derived while the residency stood at one set of
-tiers is the product at every other: the tiers differ by less than the product's cell, and a name that read the
-tiers would miss on every boot that settled differently. A product is therefore derived once per store, a shipped
+(`SdfMeshBakeGroup.Shape`), which no tier changes, and the product reads every group at its far tier
+(`SdfMeshTier.Far`: the coarser of the group's floor and the rung under half the product's cell, its coarsest rung
+where its box stays under the product's least size), so a product derived from one residency is the product of every
+other, and a name that read the tiers would miss on every boot that settled differently. While a product is owed, its
+source's bake demands that tier of every static, opaque, undisplaced group beside what its views demand
+(`SdfMeshPathBake.FarDemand`), and the product is taken once that tier has landed or the detail has settled against
+it (`SdfMeshPathBake.FarTierLanded`): a world's residency demand is the union of its views' and its far viewers', and
+a far viewer's never asks more than the far tier, which costs about what the world's floors do. A product is therefore derived once per store, a shipped
 cache set carries it as it carries any mesh, and the log line of each product says `stored` or `derived`. The stored
 product is a library mesh: native storage under the account, whose planes are let go while no view draws it. The
 derivation's tables are native and charged to one workspace owner, and a refusal makes the product wait and ask
-again rather than fail. The boot world's product comes from the presentation's own residency; a view of a world no
-residency here holds draws that world whole once and builds the product from that residency, then swaps to it (the
-derive on a miss). The publishing world authors what it shows (`render.farProduct`: the cell, and the smallest part
+again rather than fail. A product is taken from a residency the presentation holds anyway, found at one door
+(`WorldScreenBinder.FarSourceOf`): the boot world's own, or the routed scene of the world's endpoint (a door's glass
+onto it, or a seat presented there) when the sky view's session is proven to share that world's whole scene. A sky view
+of such a world draws its fallback until the product is built and makes no residency of its own. Only a view of a
+world no residency here holds draws that world whole once, its residency demanding the far tier, and builds the
+product from it, then swaps to it (the derive on a miss). The publishing world authors what it shows (`render.farProduct`: the cell, and the smallest part
 kept), since a far look is the author's choice.
 
 **Its residency composes the product alone.** The view's scene is one emitter that emits the product's materials and
@@ -1975,9 +1983,9 @@ keeps the whole world resident and unparked; per-group far tiers in the mesh sto
 for every far world. The merged product holds one mesh a world, bakes nothing, and its triangle count is bounded by
 the surface area over the cell squared. Invariant: a far entry draws only a product built from the document version
 its source residency's world holds now, enforced at `WorldScreenBinder.FarProductOf`. Where it stops: a product is
-found only after a residency of its world has settled, since its name is read from that residency's draws, so a far
-view of a world nothing here holds still draws it whole once before the store answers; and the boot world's product
-is answered at boot whether or not a view will ask for it.
+found only after a residency of its world has landed its far tier, since its name is read from that residency's draws,
+so a far view of a world nothing here holds still draws it whole once before the store answers; and the boot world's
+product is answered at boot when its document offers one, whether or not a view will ask for it.
 
 ## The frame graph and nesting
 

@@ -22,6 +22,14 @@ namespace Puck.SdfVm;
 /// the residency a product is derived from may stand at any tiers: a product derived under one tier set serves every
 /// other, since the tiers differ by less than the product's cell. Dynamic content (a moving body, a skinned or displaced
 /// mesh, glass) is absent: a far viewer sees the world's ground and standing masses, never its motion.</para>
+/// <para>The contract with the bake: a product reads the far tier (<see cref="SdfMeshTier.Far"/>) and nothing finer is
+/// owed for it. The residency it is taken from holds <see cref="SdfMeshPathBake.FarDemand"/> while the product is owed,
+/// which demands every static, opaque, undisplaced group at its far tier at least, the coarser of its floor and the rung
+/// under half the product's cell, its coarsest rung where its box stays under the least size; the product is taken once
+/// <see cref="SdfMeshPathBake.FarTierLanded"/> holds. It reads, per static draw, the drawn mesh's coarsest level, its
+/// placement and material base, and its bake group's shape and material ids (<see cref="SdfMeshPathBake.DescribeShown"/>);
+/// its key (<see cref="Key"/>) digests those and the options, never a tier, so a product derived at the far tier serves a
+/// residency standing at any finer one.</para>
 /// <para>Invariant: every triangle of the product reads a material the product carries. Enforced in <see cref="Build"/>,
 /// the one door that makes a product: its materials are the ids its inputs' groups carry, in ascending order
 /// (<see cref="Inputs"/>), a derived triangle is numbered by its id's place among them, and a triangle whose id is not
