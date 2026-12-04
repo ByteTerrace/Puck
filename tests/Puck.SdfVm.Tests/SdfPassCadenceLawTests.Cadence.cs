@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Shaders;
@@ -23,6 +24,105 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         Assert.Equal(expected: ((string[])[SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views,
             .. (temporal ? new[] { SdfWorldPackage.Resolve } : []), SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display]),
             actual: Executed(work: CadenceWork(rig: rig)));
+        rig.StandConverged();
+    }
+    [InlineData("drift", false)]
+    [InlineData("twinkle", false)]
+    [InlineData("fog-color", false)]
+    [InlineData("volume", false)]
+    [InlineData("fog-density", false)]
+    [InlineData("haze", false)]
+    [InlineData("medium", false)]
+    [InlineData("light-color", false)]
+    [InlineData("palette", false)]
+    [InlineData("geometry-only", false)]
+    [InlineData("sky-field-scale", false)]
+    [InlineData("indirect-sources", false)]
+    [InlineData("shadow-direction", false)]
+    [InlineData("camera", false)]
+    [InlineData("drift", true)]
+    [InlineData("fog-density", true)]
+    [InlineData("haze", true)]
+    [InlineData("medium", true)]
+    [InlineData("light-color", true)]
+    [InlineData("palette", true)]
+    [InlineData("geometry-only", true)]
+    [InlineData("sky-field-scale", true)]
+    [InlineData("indirect-sources", true)]
+    [InlineData("shadow-direction", true)]
+    [InlineData("camera", true)]
+    [Theory]
+    public void CadenceRunsExactlyTheChangedClass(string change, bool reduced) {
+        using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, renderScale: (reduced ? 0.25f : 1f));
+
+        rig.StandConverged();
+        var frame = rig.SourceFrame;
+        string[] executed = [SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
+
+        switch (change) {
+            case "sky-field-scale":
+                frame = frame with { Views = [frame.Views[0] with { Quality = frame.Views[0].Quality with { SkyFieldScale = .5f } }] };
+                break;
+            case "geometry-only":
+                // A sky layer's geometry is published unexposed (its expose share is zero, a lighting value), so the
+                // shading passes run again beside the composite, which reads the flag.
+                frame = frame with { Views = [frame.Views[0] with { Quality = frame.Views[0].Quality with { GeometryOnly = true } }] };
+                goto case "lighting";
+            case "drift": frame.Sky.First<SdfSkyClouds>().DriftOffset = new Vector2(x: 0.125f, y: 0.25f); break;
+            case "twinkle": frame.Sky.First<SdfSkyStars>().TwinklePhase = 0.37f; break;
+            case "fog-color": frame.Sky.First<SdfSkyGradient>().SetStop(color: new Vector3(x: 0.2f, y: 0.1f, z: 0.3f), elevation: -1f, index: 0); break;
+            case "volume":
+                frame = frame with {
+                    Volumes = [new SdfVolume(Kind: SdfVolumeKind.Cloud, Position: Vector3.Zero,
+                Rotation: Quaternion.Identity, HalfExtent: Vector3.One, DynamicSlot: SdfProgram.NoDynamicTransformSlot,
+                Axis: 1f, Width: 1f, Speed: 0.5f, Seed: 123u, Steps: 8,
+                Ramp: [new SdfDensityStop(Density: 0f, Color: Vector3.Zero), new SdfDensityStop(Density: 1f, Color: Vector3.One)],
+                Intensity: 1f, Extinction: 0.5f)],
+                }; break;
+            case "fog-density": frame.Sky.Atmosphere.FogDensity = 0.08f; goto case "lighting";
+            case "haze": frame.Sky.Atmosphere.HazeAmount = 0.2f; goto case "lighting";
+            case "medium": frame.Sky.Atmosphere.MediumExtinction = 0.2f; goto case "lighting";
+            case "light-color": frame.Lights.Set(index: 0, light: frame.Lights[0] with { Color = new Vector3(x: 0.2f, y: 0.4f, z: 0.6f) }); goto case "lighting";
+            case "palette":
+                frame = frame with {
+                    Program = SdfProgram.Of(SdfFieldGraph.Admit(new SdfFieldEmission(frame.Program.Instructions),
+                    new SdfAppearance([new SdfMaterial(new Vector3(x: .2f, y: .4f, z: .6f))]))),
+                    ProgramChanged = true,
+                };
+                goto case "lighting";
+            case "indirect-sources":
+                frame = frame with { IndirectSources = SdfIndirectSources.Direct | SdfIndirectSources.Emission };
+                goto case "lighting";
+            case "lighting": executed = [SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views, .. (reduced ? new[] { SdfWorldPackage.Resolve } : []), .. executed]; break;
+            case "shadow-direction":
+                frame.Lights.Set(index: 0, light: frame.Lights[0] with { Direction = new Vector3(x: 0.8f, y: 0.2f, z: 0.1f) });
+                executed = [SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views, .. (reduced ? new[] { SdfWorldPackage.Resolve } : []), .. executed];
+                break;
+            case "camera":
+                frame = frame with { Views = [frame.Views[0] with { Camera = CameraSnapshot.LookAt(position: new Vector3(x: 1f, y: 0f, z: -5f), target: Vector3.Zero, fieldOfViewRadians: 1f, viewportWidth: Extent, viewportHeight: Extent) }] };
+                executed = [SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views, .. (reduced ? new[] { SdfWorldPackage.Resolve } : []), .. executed];
+                break;
+        }
+        rig.SourceFrame = frame with { };
+        rig.Produce();
+        var work = CadenceWork(rig: rig);
+
+        Assert.Equal(expected: string.Join(' ', executed), actual: string.Join(' ', Executed(work: work)));
+        var dispatches = GpuWork.SubmissionKinds.IndexOf(value: GpuWork.Dispatches);
+        var indirect = GpuWork.SubmissionKinds.IndexOf(value: GpuWork.IndirectDispatches);
+        var barriers = GpuWork.SubmissionKinds.IndexOf(value: GpuWork.BufferBarriers);
+
+        for (var pass = 0; (pass < work.PassLabels.Length); pass++) {
+            if (work.GetPassState(pass: pass) == GpuPassState.Executed) {
+                _ = work.TryGetPassCount(column: dispatches, pass: pass, value: out var directCount);
+                _ = work.TryGetPassCount(column: indirect, pass: pass, value: out var indirectCount);
+                Assert.Equal(actual: (directCount + indirectCount), expected: 1L);
+            } else {
+                Assert.False(condition: work.TryGetPassCount(column: barriers, pass: pass, value: out _));
+                Assert.False(condition: work.TryGetPassCount(column: dispatches, pass: pass, value: out _));
+            }
+        }
+        rig.SettleLighting();
         rig.StandConverged();
     }
     [Fact]

@@ -203,7 +203,8 @@ public sealed partial class WorldRoutedPresentationLawTests {
             Assert.Equal(expected: "domains", actual: thrown.ParamName);
         }
     }
-    // The routed sky and the frame's time follow the destination while the viewer's clock stays fixed.
+    // A routed view's sky clock and frame time are the destination's presentation clock, not the viewer's. That clock
+    // interpolates by wall time between images, so the frame's time is bounded by readings taken either side of it.
     [Fact]
     public void ARoutedViewKeepsTheDestinationsPresentationTime() {
         using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
@@ -218,11 +219,12 @@ public sealed partial class WorldRoutedPresentationLawTests {
             Time = 3f,
         });
 
+        var before = (float)north.Mirror.PresentationSeconds;
         var frame = Capture(source: scene.FrameSource);
 
         Assert.NotEqual(expected: viewer.Clock, actual: frame.Clock);
         Assert.Equal(actual: frame.Clock, expected: north.FollowState().Presented);
-        Assert.Equal(actual: frame.Time, expected: (float)north.Mirror.PresentationSeconds);
+        Assert.InRange(actual: frame.Time, low: before, high: (float)north.Mirror.PresentationSeconds);
         Assert.NotEqual(expected: viewer.Time, actual: frame.Time);
         var time = frame.Time;
 
@@ -230,11 +232,12 @@ public sealed partial class WorldRoutedPresentationLawTests {
             EngineTick = 50400UL,
             Tick = 2UL,
         }, stream: default);
+        var after = (float)north.Mirror.PresentationSeconds;
         var advanced = scene.FrameSource.CaptureFrame(deltaSeconds: 5f, height: 36U, interpolationAlpha: 1f, width: 64U)!;
 
         Assert.Equal(actual: advanced.Clock, expected: north.FollowState().Presented);
         Assert.Equal(actual: advanced.Clock.Whole, expected: 50400UL);
-        Assert.Equal(actual: advanced.Time, expected: (float)north.Mirror.PresentationSeconds);
+        Assert.InRange(actual: advanced.Time, low: after, high: (float)north.Mirror.PresentationSeconds);
         Assert.True(condition: (advanced.Time > time));
     }
 }
