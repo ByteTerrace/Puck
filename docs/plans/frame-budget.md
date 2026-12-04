@@ -77,6 +77,76 @@ record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
 3. *Motion in the sample record* (step 4 above). Check: `resolve` under
    0.7 ms standing and moving.
 
+## The filter and the resolve pay only for what they decide
+
+After step 1, on the Steam Machine at the gallery spawn (partial readings):
+`views` 6.25 ms, `views-filter` 2.57, `resolve` 2.27, `surface` 1.97, the
+queue busy about 17.8 ms a frame against the 16.7 ms bar.
+
+**Where the time goes**, read from the kernels:
+
+- *The filter*, one 8×8 group a tile: the edge search's 16×16 apron tile (four
+  record words and a camera ray an entry, the pair seeding, the per-pixel line
+  search) in views whose programs read `edge.*`; the filter's 11×11 window
+  (five record words and a ray an entry) and sixteen taps of nine group words a
+  lane; the tile's light lists. Step 1's rate decision added about 0.3 ms by
+  reading again what the group already held: every lane re-read the anchor's
+  record and ray, its own pixel's record, which the stage had loaded, and up to
+  two ring pixels' whole surface samples (eight words and a ray each), pixels
+  the filter's window holds in group memory, and every lane went on testing
+  after the anchor had already ruled the tile out. A view whose rate plan is
+  rated but which does not decide on a frame (the first of an epoch, the editor
+  grid, a debug view) left every tile qualified, so that frame shaded every
+  tile at quarter rate.
+- *The resolve*, one 8×8 group of output pixels: the 12×12 sample tile (the
+  visibility record, colour, reactivity, a ray, and the glass tiles' words for
+  every entry), the 3×3 gather, the nearest hit's previous point (step 4 above),
+  the history and the stationary window. Step 1 added, for every pixel of every
+  frame, eighteen more tile colours unpacked and converted to luma for the axis
+  contrast, before anything said whether the pixel could be marked smooth at
+  all. The glass words are loaded for every entry even in a view that reads no
+  glass from the tile.
+
+**Why the image crawls at quarter rate.** The smooth marks the filter decides
+by are measured on the samples views shaded, and at quarter rate a 2×2 cell
+holds one sample. A forward difference between neighbouring samples reads zero
+inside a cell and two pixels' change across one, so a tile that measured smooth
+at full rate measures twice as rough once it is quarter-rated, falls back to
+full rate, measures smooth again, and so on. Neighbouring tiles refresh one
+frame apart, so the oscillation couples across tile borders and does not
+repeat with the jitter's period. Each flip changes one phase of the stationary
+window by the difference between a quarter and a full sample, an eighth of the
+local gradient: the 4-to-10-level crawl. The rotation of the sample through the
+cell and the staggered refresh are each the same at a given phase in every
+period, so neither crawls alone.
+
+**The change.**
+
+1. *One tile pass decides.* The filter's window carries each entry's identity
+   and material when the tile decides, and the decision reads the anchor, the
+   lane's own pixel and the ring from it. The tile's first lane tests the
+   anchor's draw and material before the window's barrier, so the barrier
+   publishes the anchor's verdict and every lane skips a tile it ruled out. A
+   tile that does not decide qualifies nothing. *Check:* the filter's detail
+   row `rate-tiles` reads the tiles that decided as steps and those the anchor
+   kept open as texels, beside the bins' quarter rows.
+2. *The resolve marks smooth only where it can.* The axis contrast is read only
+   for a pixel that passed every other condition. The glass words are loaded
+   only in a view that reads them. *Check:* RADV kernel statistics for
+   `sdf-resolve` (registers, spills) before and after.
+3. *A measure the rate does not move.* The contrast is half the central
+   difference, the change between samples two pixels apart, which reads the
+   same gradient at full and quarter rate, and a pixel marked smooth stays
+   marked until its contrast passes half as much again as the mark asked
+   (hysteresis on the history's marks). *Check:* with the camera held, the bins'
+   quarter rows read the same count frame after frame once the scene is
+   settled, and the presented burst shows no more crawl at `high` than at
+   `views-rate 1`.
+
+The next structural step, if the filter still costs over 2 ms: decide the rate
+before the filter's phases, so a quarter tile's filter runs only its sixteen
+sampled pixels, sixteen lanes a tile and four tiles a group as views does.
+
 ## The frame's architecture, what is left
 
 The rules [the rendering register](../decisions/rendering.md#the-pipeline-foundation)
