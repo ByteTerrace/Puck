@@ -463,8 +463,37 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 // so the filtered visibility times it is the window's mean of each channel's light; white where the window keeps none.
 // A lane that is no hit returns no occlusion, full visibility and white. Every lane of the group calls it, a lane past
 // the render extent included, since it holds the group's barriers, and its last barrier frees the tile memory for the
-// next phase.
-void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
+// next phase. A kernel that reads the window for more than the taps loads it (sdfViewsFilterLoad), runs the taps
+// (sdfViewsFilterTaps) and its own reads, and frees it with a barrier of its own.
+//
+// A window entry is ten words: its surface point and its occlusion word (a half, -1 for none, with the entry's material
+// saturated at SDF_SCREEN_MATERIAL in the high half), its unit normal and its visibility identity, then its K and tint
+// words. Only a load that asks for `surfaces` (the views filter pass's rate decision, sdf-views-rate.hlsli) fills the
+// material and the identity, and the normal without `shadows`; every other load leaves them zero. An identity of zero is
+// the background's (SDF_VISIBILITY_KIND_BACKGROUND), which no hit shows, and an entry past the image or a miss holds it.
+uint sdfViewsFilterEntry(uint2 at) {
+    return ((at.y * SDF_VIEWS_FILTER_WINDOW_EDGE) + at.x);
+}
+float3 sdfViewsFilterPoint(uint entry) {
+    uint position = (4u * entry);
+
+    return asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u]));
+}
+float3 sdfViewsFilterFace(uint entry) {
+    uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * entry));
+
+    return asfloat(uint3(sdfViewsTile[facing], sdfViewsTile[facing + 1u], sdfViewsTile[facing + 2u]));
+}
+// An entry's visibility identity and its material saturated at SDF_SCREEN_MATERIAL: two entries agree on both exactly
+// when they show one draw's one material below the screen material.
+uint2 sdfViewsFilterKeys(uint entry) {
+    return uint2(sdfViewsTile[(SDF_VIEWS_FILTER_NORMAL_BASE + (4u * entry)) + 3u], (sdfViewsTile[(4u * entry) + 3u] >> 16u));
+}
+#if SDF_SCREEN_MATERIAL != 0xFFFF
+#error A filter window entry saturates its material at the screen material in sixteen bits.
+#endif
+
+void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
     int2 origin = (int2(p.pixel - lane) - 2);
@@ -477,8 +506,10 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
 
         if (index < SDF_VIEWS_FILTER_WINDOW_ENTRIES) {
             int2 pixel = (origin + int2((index % SDF_VIEWS_FILTER_WINDOW_EDGE), (index / SDF_VIEWS_FILTER_WINDOW_EDGE)));
-            float4 entry = float4(0.0, 0.0, 0.0, -1.0);
+            float3 entry = float3(0.0, 0.0, 0.0);
+            uint occlusion = (f32tof16(-1.0) & 0xFFFFu);
             float3 face = float3(0.0, 0.0, 0.0);
+            uint identity = 0u;
             uint word = 0u;
             uint tintWord = 0u;
 
@@ -486,7 +517,9 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
                 uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
                 float entryT = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
                 uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
-                uint packedNormal = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
+                uint packedNormal = ((shadows || surfaces) ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
+                uint material = (surfaces ? min((sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask), 0xFFFFu) : 0u);
+                uint entryIdentity = (surfaces ? sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord] : 0u);
                 uint shadowWord = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] : 0u);
                 uint transmitted = (shadows ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
 
@@ -494,8 +527,10 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
                 if (entryT < p.farDistance) {
                     float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) / float2(dims)));
 
-                    entry = float4((p.rayOrigin + (direction * entryT)), f16tof32(shading >> 16u));
+                    entry = (p.rayOrigin + (direction * entryT));
+                    occlusion = ((shading >> 16u) | (material << 16u));
                     face = sdfVisibilityUnpackNormal(packedNormal);
+                    identity = entryIdentity;
                     word = shadowWord;
                     tintWord = transmitted;
                 }
@@ -508,18 +543,21 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
             sdfViewsTile[position] = asuint(entry.x);
             sdfViewsTile[position + 1u] = asuint(entry.y);
             sdfViewsTile[position + 2u] = asuint(entry.z);
-            sdfViewsTile[position + 3u] = asuint(entry.w);
+            sdfViewsTile[position + 3u] = occlusion;
             sdfViewsTile[facing] = asuint(face.x);
             sdfViewsTile[facing + 1u] = asuint(face.y);
             sdfViewsTile[facing + 2u] = asuint(face.z);
-            sdfViewsTile[facing + 3u] = 0u;
+            sdfViewsTile[facing + 3u] = identity;
             sdfViewsTile[shadowPair] = word;
             sdfViewsTile[shadowPair + 1u] = tintWord;
         }
     }
 
     GroupMemoryBarrierWithGroupSync();
+}
 
+void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
+    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     float tolerance = (2.0 * (p.pixelFootprint * t));
     float ambientSum = 0.0;
     float4 shadowSum = float4(0.0, 0.0, 0.0, 0.0);
@@ -536,7 +574,8 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
                 uint position = (4u * index);
                 uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * index));
                 uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
-                float4 entry = asfloat(uint4(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u], sdfViewsTile[position + 3u]));
+                float4 entry = float4(asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u])),
+                    f16tof32(sdfViewsTile[position + 3u] & 0xFFFFu));
                 float3 face = asfloat(uint3(sdfViewsTile[facing], sdfViewsTile[facing + 1u], sdfViewsTile[facing + 2u]));
                 uint word = sdfViewsTile[shadowPair];
                 float w = ((entry.w < 0.0) ? 0.0 : saturate(1.0 - (abs(dot((entry.xyz - surfacePoint), normal)) / tolerance)));
@@ -553,8 +592,6 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
         }
     }
 
-    GroupMemoryBarrierWithGroupSync();
-
     ambient = (hit ? (ambientSum / max(weight, 1.0e-4)) : 1.0);
     tint = ((shadowSum.x > 0.0) ? saturate(tintSum / shadowSum.x) : float3(1.0, 1.0, 1.0));
     shadowsOut = float4(
@@ -562,6 +599,12 @@ void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, flo
         ((shadowWeight.y > 0.0) ? (shadowSum.y / shadowWeight.y) : 1.0),
         ((shadowWeight.z > 0.0) ? (shadowSum.z / shadowWeight.z) : 1.0),
         ((shadowWeight.w > 0.0) ? (shadowSum.w / shadowWeight.w) : 1.0));
+}
+
+void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
+    sdfViewsFilterLoad(p, shadows, false);
+    sdfViewsFilterTaps(p, hit, surfacePoint, normal, t, ambient, shadowsOut, tint);
+    GroupMemoryBarrierWithGroupSync();
 }
 #endif
 

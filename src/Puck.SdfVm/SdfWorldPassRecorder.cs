@@ -47,8 +47,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
-    // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the two after it).
-    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled"];
+    // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the three after it); `rate-tiles`
+    // counts the tiles that decided their rate as steps and those whose anchor held the decision open as texels.
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles"];
     // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
     private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.

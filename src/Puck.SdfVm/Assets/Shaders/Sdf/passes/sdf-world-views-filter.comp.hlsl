@@ -17,10 +17,13 @@
 groupshared uint sdfViewsTilePrograms;
 
 void sdfViewsFilterStage(SdfPixel p) {
-    // The levers and the view's mode are uniform across the group, so every lane reaches every barrier or none does.
+    // The levers, the view's mode and the tile's rate decision are uniform across the group, so every lane reaches every
+    // barrier or none does.
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
+    bool rate = sdfViewsRateOpens(p);
+    bool windowed = (ambientFilter || shadowFilter || rate);
     bool first = all((p.pixel % SDF_VISIBILITY_GROUP_EDGE) == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
     // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live.
@@ -29,10 +32,10 @@ void sdfViewsFilterStage(SdfPixel p) {
 
     if (first) {
         sdfViewsTilePrograms = 0u;
-        sdfViewsRateQualifies = 1u;
     }
-    // A phase's barriers, or this one, order the initialization before any lane's bin.
-    if (!(ambientFilter || shadowFilter || edgeSearch)) {
+    bool anchored = sdfViewsRateOpen(p, rate);
+    // A phase's barriers, or this one, order the initializations before any lane's bin or narrowing.
+    if (!(windowed || edgeSearch)) {
         GroupMemoryBarrierWithGroupSync();
     }
     uint edges = SdfViewsEdgesNone;
@@ -54,22 +57,27 @@ void sdfViewsFilterStage(SdfPixel p) {
 
     float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
 
-    if (ambientFilter || shadowFilter) {
-        float ambient;
-        float4 shadows;
-        float3 tint;
+    // The filter's window serves the taps and the rate decision; the barrier after the program bits frees it.
+    if (windowed) {
+        sdfViewsFilterLoad(p, shadowFilter, rate);
+        if (ambientFilter || shadowFilter) {
+            float ambient;
+            float4 shadows;
+            float3 tint;
 
-        sdfViewsFilter(p, shadowFilter, hit, surfacePoint, s.normal, s.t, ambient, shadows, tint);
-        if (hit) {
-            uint2 words = sdfViewsFilterPack(ambient, shadows);
+            sdfViewsFilterTaps(p, hit, surfacePoint, s.normal, s.t, ambient, shadows, tint);
+            if (hit) {
+                uint2 words = sdfViewsFilterPack(ambient, shadows);
 
-            sdfViewsFilterRecordsRW[record] = words.x;
-            sdfViewsFilterRecordsRW[record + 1u] = words.y;
-            if (shadowFilter) {
-                sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
+                sdfViewsFilterRecordsRW[record] = words.x;
+                sdfViewsFilterRecordsRW[record + 1u] = words.y;
+                if (shadowFilter) {
+                    sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
+                }
+                sdfWorkTexels = 1u;
             }
-            sdfWorkTexels = 1u;
         }
+        sdfViewsRateNarrow(p, rate, edges, surfacePoint);
     }
     if (hit) {
         SdfShadeBinding binding = sdfShadeBinding(s.material);
@@ -78,7 +86,6 @@ void sdfViewsFilterStage(SdfPixel p) {
             InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
         }
     }
-    sdfViewsRateNarrow(p, sdfViewsRateDecides(p.viewMode), edges);
     GroupMemoryBarrierWithGroupSync();
 
     // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
@@ -94,6 +101,14 @@ void sdfViewsFilterStage(SdfPixel p) {
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = tileBin;
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
+    }
+
+    // The tiles that decided, as steps, and those the anchor held open, as texels; the bins pass counts those that
+    // qualified.
+    uint opened = ((first && rate) ? 1u : 0u);
+
+    if (WaveActiveAnyTrue(opened != 0u)) {
+        puckCountDetail(SdfViewsFilterRateDetail, opened, (anchored ? 1u : 0u), 0u, 0u, 0u);
     }
 }
 
