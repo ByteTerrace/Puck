@@ -1,0 +1,56 @@
+// The far-disclosure lab: two worlds hanging in the sky over a floor, each a sky view that asks for its world's far
+// product (far-disclosure-sky.puck), which holds every static placement of that world. A world's far product is shown
+// only to a viewer whose session that world's authority proves is handed its whole scene. On the left, `whole`
+// (session-cut-shown.puck) admits the sky's session whole, so the view draws its far product; on the right, `part`
+// (far-disclosure-shown.puck) admits it at less than that, so the view draws the world as its session delivers it and
+// names, reads and builds no product of it. Both show the same three columns, so the two read alike while only the
+// left holds no residency of its world.
+//
+//   world.far                  the far products: `whole` is stored or derived, `part` has none
+//   world.residency            the right view's residency composes `part` from its session; the left's, the product
+//
+// Boot it with `--world worlds/debug/labs/far-disclosure.puck`; the seat boots facing the two.
+
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-far-disclosure"
+
+import "far-disclosure-sky"
+import "lab-standard"
+import "lab-kit"
+import "../../standard/inter"
+
+metadata {
+  title: "Far-disclosure lab"
+  description: "Two worlds in the sky, each asking for its far product: the one that admits the sky whole draws it, the one that admits it in part draws what its session is handed."
+}
+
+interText()
+labFloor(halfX: 12, halfZ: 12)
+
+labSign(
+  id: "far-sign",
+  title: "FAR-DISCLOSURE LAB",
+  note: "Left: a world that admits this sky whole, drawn from its far product. Right: one that admits it in part, drawn as its session delivers it.",
+  x: -2.8,
+  z: 1.5
+)
+
+// Both worlds start for the sky's read, since no door or seat here starts them.
+references [
+  { document: "session-cut-shown", name: "whole" }
+  { document: "far-disclosure-shown", name: "part" }
+]
+
+destinations [
+  { durability: persisted, name: "whole", reference: "whole", scope: global, starts: true }
+  { durability: persisted, name: "part", reference: "part", scope: global, starts: true }
+]
+
+spawnPoints [{ id: "hero", position [0, 0, 4], yawDegrees: 0 }]
+
+bodies {
+  capacity: 4
+  localSeats: 4
+  seatSpawns [hero]
+}

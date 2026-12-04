@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh-bake' (sha256/b986fa472f465810c15475f4b8e58911ea5f1020b94b2600084a6e482a6d81a2). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh-bake' (sha256/feb21e2a4610a0e6c2bc453c6f0140e6f1cd97f5f86a2fa72f82c2c552a8e926). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 #define PUCK_SHADER_INTERFACE_SDF_MESH_BAKE
 
@@ -156,8 +156,8 @@ struct SdfMeshBakePass {
     [[vk::offset(15376)]] uint workCounterRow;
     [[vk::offset(15380)]] uint workCounterRowDetail;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsaC83A8028 : register(b0, space3);
-#define passGroup passGroupIsaC83A8028
+[[vk::binding(0, 3)]] ConstantBuffer<SdfMeshBakePass> passGroupIsa67369196 : register(b0, space3);
+#define passGroup passGroupIsa67369196
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfInstanceMasks : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfInstanceMasksRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<uint> meshBakeSamplesRW : register(u3, space3);
@@ -291,29 +291,38 @@ void puckCountWork(uint steps, uint texels) {
 // Named rows are disjoint from the plain pass row; the ledger sums both once the submission completes.
 // The active lanes may name different rows (divergent layer evaluation): each distinct row among them in turn
 // sums its lanes' counts across the wave, and that row's first lane adds each sum, so a wave adds once a row
-// rather than once a lane.
+// rather than once a lane. Every active lane stays in the loop, whose exit is a wave-uniform value: the waterfall
+// form (loop until WaveReadLaneFirst(detail) == detail, then break) leaves the other lanes in a loop with no side
+// effect, which DXC's -O3 assumes terminates, so it deletes the test and every lane adds into the first lane's row.
 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
-    [loop] for (;;) {
-        if (WaveReadLaneFirst(detail) == detail) {
-            uint waveSteps = WaveActiveSum(steps);
-            uint waveTexels = WaveActiveSum(texels);
-            uint waveEvaluations = WaveActiveSum(evaluations);
-            uint waveHashes = WaveActiveSum(hashes);
-            uint waveLoads = WaveActiveSum(loads);
+    bool pending = true;
 
-            if (WaveIsFirstLane()) {
-                uint row = ((passGroup.workCounterRowDetail + detail) * PuckWorkRowWords);
-                puckAddWork((row + PuckWorkStepsWord), waveSteps);
-                puckAddWork((row + PuckWorkTexelsWord), waveTexels);
-                puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
-                puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
-                puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
-            }
+    [loop] for (;;) {
+        uint next = WaveActiveMin(pending ? detail : 0xFFFFFFFFu);
+
+        if (next == 0xFFFFFFFFu) {
             break;
         }
+
+        bool mine = (pending && (detail == next));
+        uint waveSteps = WaveActiveSum(mine ? steps : 0u);
+        uint waveTexels = WaveActiveSum(mine ? texels : 0u);
+        uint waveEvaluations = WaveActiveSum(mine ? evaluations : 0u);
+        uint waveHashes = WaveActiveSum(mine ? hashes : 0u);
+        uint waveLoads = WaveActiveSum(mine ? loads : 0u);
+
+        if (WaveIsFirstLane()) {
+            uint row = ((passGroup.workCounterRowDetail + next) * PuckWorkRowWords);
+            puckAddWork((row + PuckWorkStepsWord), waveSteps);
+            puckAddWork((row + PuckWorkTexelsWord), waveTexels);
+            puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
+            puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
+            puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
+        }
+        pending = (pending && !mine);
     }
 }
 void puckCountShapes(uint shapes, uint gradients) {

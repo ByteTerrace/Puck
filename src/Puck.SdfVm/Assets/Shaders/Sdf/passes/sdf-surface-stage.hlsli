@@ -3,10 +3,12 @@
 // and cascaded shadow blocker searches on a shared reduced-rate cell grid (`passGroup.surfaceQuality`) with tangent-plane
 // bilateral upsampling, skips non-penumbra tiles, narrows optical extinction reads to glass shadow blocks, and evaluates
 // penumbra percentage-closer filtering with single-instruction 2x2 GatherRed quads, reconstructed by the cubic B-spline over
-// 4x4 texels where the penumbra is narrower than the map resolves (sdfMeshShadowSplineTap).
+// 4x4 texels where the penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Once the records are stored,
+// a view that decides its shading rate surveys each 8x8 tile the group holds (sdf-views-rate.hlsli).
 #ifndef PASSES_SDF_SURFACE_STAGE_HLSLI
 #define PASSES_SDF_SURFACE_STAGE_HLSLI
 #ifdef SDF_SURFACE_PASS
+#include "sdf-views-rate.hlsli"
 #include "../frame/sdf-mesh-pyramid.hlsli"
 #include "../frame/sdf-optical-depth.hlsli"
 #include "../frame/sdf-shadow-optical.hlsli"
@@ -1008,6 +1010,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (active) {
         sdfStoreVisibilityRecord(worldVisibilityRecord(pixel, viewIndex), value);
     }
+    sdfViewsRateSurvey(sdfPixelAt(view, pixel, viewIndex), local, hit,
+        uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask)), surfacePoint, value.normal, resolved);
 }
 
 #endif

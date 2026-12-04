@@ -31,10 +31,9 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
         );
         var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
-        TestLiveness.Until(
+        view.Residency.Until(
             step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason,
-            wait: view.Residency.WaitPipelineBuilds
+            reason: () => view.NotReadyReason
         );
 
         for (var frameIndex = 0; (frameIndex < 3); frameIndex++) {
@@ -98,10 +97,9 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
         );
         var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
-        TestLiveness.Until(
+        view.Residency.Until(
             step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason,
-            wait: view.Residency.WaitPipelineBuilds
+            reason: () => view.NotReadyReason
         );
         for (var frameIndex = 1; (frameIndex <= 3); frameIndex++) {
             current = frame with {

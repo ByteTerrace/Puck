@@ -55,6 +55,47 @@ public static class BoxCells3 {
         ((cell.X == Math.Max(val1: queryLow.X, val2: itemLow.X)) &&
         (cell.Y == Math.Max(val1: queryLow.Y, val2: itemLow.Y)) &&
         (cell.Z == Math.Max(val1: queryLow.Z, val2: itemLow.Z)));
+    /// <summary>Returns the cells of the box from <paramref name="low"/> to <paramref name="high"/>, inclusive along each
+    /// axis, in X-fastest order. A box whose high corner lies below its low corner along any axis holds no cell.</summary>
+    /// <param name="low">The box's inclusive low corner.</param>
+    /// <param name="high">The box's inclusive high corner.</param>
+    /// <returns>The box's cells, which <see langword="foreach"/> enumerates without allocating.</returns>
+    public static RangeCells Range((int X, int Y, int Z) low, (int X, int Y, int Z) high) => new(high: high, low: low);
+
+    /// <summary>The cells of an inclusive box in X-fastest order (<see cref="Range"/>), and their enumerator.</summary>
+    public struct RangeCells {
+        private readonly int m_lowX;
+        private readonly int m_lowY;
+        private readonly int m_highX;
+        private readonly int m_highY;
+        private readonly int m_highZ;
+        private int m_x;
+        private int m_y;
+        private int m_z;
+
+        internal RangeCells((int X, int Y, int Z) low, (int X, int Y, int Z) high) {
+            (m_lowX, m_lowY, m_highX, m_highY, m_highZ) = (low.X, low.Y, high.X, high.Y, high.Z);
+            // An empty box starts at its high corner, from which the first step passes the end of every axis.
+            (m_x, m_y, m_z) = (((high.X < low.X) || (high.Y < low.Y) || (high.Z < low.Z)) ? high : ((low.X - 1), low.Y, low.Z));
+        }
+
+        /// <summary>Gets the cell the enumeration stands at.</summary>
+        public readonly (int X, int Y, int Z) Current => (m_x, m_y, m_z);
+
+        /// <summary>Returns the box as its own enumerator, standing before its first cell.</summary>
+        /// <returns>A copy of the box.</returns>
+        public readonly RangeCells GetEnumerator() => this;
+        /// <summary>Steps to the next cell, X fastest.</summary>
+        /// <returns><see langword="true"/> while the box holds a cell not yet visited.</returns>
+        public bool MoveNext() {
+            if (++m_x <= m_highX) { return true; }
+            m_x = m_lowX;
+            if (++m_y <= m_highY) { return true; }
+            m_y = m_lowY;
+
+            return (++m_z <= m_highZ);
+        }
+    }
 
     private static void ValidateDims((int X, int Y, int Z) dims) {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value: dims.X, other: 0, paramName: nameof(dims));

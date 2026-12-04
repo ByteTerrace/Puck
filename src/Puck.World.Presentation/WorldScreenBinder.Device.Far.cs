@@ -10,8 +10,8 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 // What each world shows of itself to a far viewer (SdfFarProduct), one product per world a sky view asks for
-// (InfinityViewSpec.FarProduct), answered once per version of that world's definition and shared by every sky view that
-// asks for it. The mesh library's store keeps a product under the name of the world's plan (SdfFarProduct.Take), so each
+// (InfinityViewSpec.FarProduct) or a window may draw while its glass is small (FarWindowOf), answered once per version of
+// that world's definition and shared by every sky view and window that asks for it. The mesh library's store keeps a product under the name of the world's plan (SdfFarProduct.Take), so each
 // version is first named and read: from the frame of a residency the presentation holds of the world anyway, or, for a
 // world none holds, from a probe that composes the world's frame on the CPU and makes no residency. A stored product is
 // installed straight away, with no bake and no far tier, and the log line of each says whether it was stored or derived.
@@ -26,6 +26,18 @@ namespace Puck.World;
 // fallback while the store is read, and on a miss is drawn by its own residency until the product is built; that
 // residency demands the far tier alone (its views see the world a few pixels wide), so it is the product's source; it
 // goes once the view draws the product. A world nothing views from afar and whose document offers none builds no product.
+// A world the store misses is drawn whole by one consumer at a time: a sky layer fitted to a camera before a window
+// (FarSkyDraws), so only one whole residency stands while the product is derived.
+//
+// Invariant: a far product is drawn only for a viewer whose session its authority proves is handed the shown world's
+// whole scene now, and is named and derived only from such a session's content, since it holds every static placement of
+// the world. Enforced at ContentAccess, the door every residency a sky layer or a window draws through is made at
+// (InfinityResidencyOf, SessionResidencyOf): a source composing a product is charged as content delivered under
+// Everything, so none is made for a viewer handed less, and the settle releases one whose viewer's access narrows. The
+// plan routes by the same proof (SeesWhole, in ReplanInfinity and FarWindowOf), so a viewer handed less draws its world
+// as its own session delivers it, and the product's sources take it too (FarSourceOf, FarLayerSourceOf, the probe
+// ReadFarProduct makes). A world held only by another host's authority has no session here to prove it (a window or a
+// sky view onto one opens none, WorldInstanceHost.TryResolveObservedDestination), so it draws no product.
 //
 // Invariant: a far entry draws only a product built from the document version its source's world holds now. Enforced at
 // the one door that hands a product to the plan, FarProductOf, which answers only a product whose version is its source
@@ -57,9 +69,14 @@ public sealed partial class WorldScreenBinder {
     private long m_farStored;
     private long m_farMisses;
     // The worlds the current plans draw from their far product, each with the session its latest plan observes it
-    // through (InfinityRoot.FarWants), gathered each reconcile. The boot world builds its product only when it declares
+    // through (InfinityRoot.FarWants), and the worlds windows may draw from theirs (WantWindowFarProducts), gathered each
+    // reconcile. The boot world builds its product only when it declares
     // render.farProduct or is among them: a world nothing views from afar builds none.
     private readonly Dictionary<string, WorldObservedSession?> m_farWanted = new(comparer: StringComparer.Ordinal);
+    // Of those, the worlds a sky layer asks for in a plan some camera is fitted to (InfinityRoot.Consumers), gathered with
+    // them: a layer whose world the store missed draws that world whole to derive its product (FarWaits), so a window
+    // wanting the same product waits for it rather than drawing a second whole residency (FarSkyDraws).
+    private readonly HashSet<string> m_farSkyFitted = new(comparer: StringComparer.Ordinal);
 
     // Whether the boot world's residency builds the boot world's product: its document offers one (render.farProduct),
     // or a planned view asks for it, taking the product's defaults.
@@ -80,7 +97,7 @@ public sealed partial class WorldScreenBinder {
         if (instance == WorldDefinitionLoader.BootInstanceName) {
             return (((ViewHost is { IsReleased: false } host) && (Observations.BootEndpoint is { } boot)) ? (boot.Mirror, host) : null);
         }
-        if (hosted?.Observation is not { Ended: false, Window: { } endpoint, Proof.SharesAuthority: true }) { return null; }
+        if ((hosted?.Observation is not { Ended: false, Window: { } endpoint } observation) || !SeesWhole(access: AccessOf(observation: observation))) { return null; }
         foreach (var (scene, residency) in m_routedResidencies) {
             if (ReferenceEquals(objA: scene.Endpoint, objB: endpoint) && !residency.IsReleased) { return (scene.Mirror, residency); }
         }
@@ -111,15 +128,22 @@ public sealed partial class WorldScreenBinder {
         if (residency is { IsReleased: false }) { residency.MeshPathBake.FarDemand = options; }
     }
     // The residency of a sky view that draws a world no other residency holds until its product is built, the product's
-    // source then (CreateInfinity): the planned layer's own entry while it draws no product.
+    // source then (CreateInfinity): the planned layer's own entry while it draws no product, and only while its session
+    // is handed the world's whole scene, so a product is never named from less than that.
     private (WorldSessionMirror Mirror, SdfWorldResidency Residency)? FarLayerSourceOf(string instance) {
         foreach (var entry in InfinityEntries()) {
-            if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance) && (entry.Residency is { IsReleased: false } residency)) {
+            if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance) && SeesWhole(access: entry.Access.Level)
+                && (entry.Residency is { IsReleased: false } residency)) {
                 return (entry.Mirror, residency);
             }
         }
         return null;
     }
+    // Whether a sky layer draws a world whole, or will once the store misses its version, to derive its product: the one
+    // source a version the store missed is derived from while no residency holds the world anyway, so a window wanting
+    // the product waits on it (FarWindowOf). A layer counts from the reconcile its plan asks for the product with a camera
+    // fitted to it, before its own residency is made, so a window and a layer never both draw the world whole for it.
+    private bool FarSkyDraws(string instance) => (m_farSkyFitted.Contains(item: instance) || (FarLayerSourceOf(instance: instance) is not null));
 
     // Reads each product whose world's version the store has not answered for, builds each the store missed whose source's
     // far tier has landed, installs each read or build that finished, and lets go of the far demand and the probe of every
@@ -128,11 +152,14 @@ public sealed partial class WorldScreenBinder {
         if ((m_renderProbe is { } probe) && (probe.FarProducts is null)) { probe.FarProducts = DescribeFarProducts; }
         ReleaseRetiredFarProducts();
         m_farWanted.Clear();
+        m_farSkyFitted.Clear();
         foreach (var root in m_infinityRoots.Values) {
             foreach (var (instance, hosted) in root.FarWants) {
                 m_farWanted[instance] = ((hosted is null) ? null : Observations.Current(token: hosted.Token));
+                if (root.Consumers.Count != 0) { _ = m_farSkyFitted.Add(item: instance); }
             }
         }
+        WantWindowFarProducts();
         if ((Observations.BootEndpoint is { } boot) && BootOffersFarProduct(mirror: boot.Mirror)) {
             PublishFarProduct(instance: WorldDefinitionLoader.BootInstanceName, hosted: null);
         }
@@ -220,7 +247,7 @@ public sealed partial class WorldScreenBinder {
             state.ReleaseProbe();
             frame = source.Frame;
         } else {
-            if ((hosted is null) || (AccessOf(observation: hosted.Observation) == WorldSessionAccess.None)) { return; }
+            if ((hosted is null) || !SeesWhole(access: AccessOf(observation: hosted.Observation))) { return; }
             state.Probe ??= new FarProbe(emitter: new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs) {
                 SkyLayers = SkyLayers,
                 Session = Settings,
@@ -331,7 +358,7 @@ public sealed partial class WorldScreenBinder {
                     break;
                 }
             }
-            if (drawn) { continue; }
+            if (drawn || WindowDraws(product: product)) { continue; }
             m_retiredFarProducts.RemoveAt(index: at);
             product.Dispose();
         }

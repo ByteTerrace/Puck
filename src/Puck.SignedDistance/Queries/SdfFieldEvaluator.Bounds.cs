@@ -576,10 +576,10 @@ public sealed partial class SdfFieldEvaluator {
 
                         if (affine) { affineCandidate = Meet(form: affineCandidate, interval: ref candidate); }
 
-                        // An inert join, its candidate past the accumulator, leaves every point's accumulator as it was,
-                        // so the interval that encloses them stands as it is, tighter than the blend's rule would
-                        // leave it.
-                        if (regional && RegionJoinClears(farther: candidate, instruction: in instruction, nearer: result, strictly: false)) {
+                        // An inert join, its candidate past the accumulator by the blend's reach, leaves every point's
+                        // accumulator as it was, so the interval that encloses them stands as it is, tighter than the
+                        // blend's rule would leave it.
+                        if (regional && JoinLeavesAccumulator(accumulator: result, candidate: candidate, instruction: in instruction)) {
                             if (inert) {
                                 record!.Add(item: (live, index));
                                 live = (index + 1);
@@ -602,8 +602,8 @@ public sealed partial class SdfFieldEvaluator {
 
                         if (
                             opens && !maySkip && !nested && (scopeDepth == 0) &&
-                            RegionJoinClears(farther: result, instruction: in instruction, nearer: candidate, strictly: true) &&
-                            RegionJoinClears(farther: FixedInterval.FromPoint(value: FarDistance), instruction: in instruction, nearer: candidate, strictly: true)
+                            JoinTakesCandidate(accumulator: result, candidate: candidate, instruction: in instruction) &&
+                            JoinTakesCandidate(accumulator: FixedInterval.FromPoint(value: FarDistance), candidate: candidate, instruction: in instruction)
                         ) {
                             var kept = 0;
 
@@ -617,7 +617,7 @@ public sealed partial class SdfFieldEvaluator {
                             live = Math.Max(val1: live, val2: chain);
                         }
 
-                        var blended = BlendBounds(blend: instruction.Blend, candidate: candidate, current: result, smoothRadius: instruction.Bounds1X);
+                        var blended = BlendBounds(blend: instruction.Blend, candidate: candidate, current: result, smoothRadius: instruction.Bounds1X, operand: FixedInterval.FromPoint(value: FixedQ4816.Zero));
                         var unblended = affineResult;
 
                         if (affine) {
@@ -657,26 +657,32 @@ public sealed partial class SdfFieldEvaluator {
 
         return result;
     }
-    // Whether one operand of a shape's join stands past the other at every point of a box by enough that the blend
-    // returns the nearer one to the bit, with its material: at or past it for a union, and past it by the identity margin
-    // for a smooth union, whose weight then rounds to exactly one or exactly zero. A union returns the accumulator on a
-    // tie, so the candidate is the nearer one only when it is strictly nearer. No other blend is judged.
-    //
-    // The margin on the candidate's side: for b − a ≤ −(k + ⌊k·2⁻¹⁵⌋ + 16) raws, ½·(b − a) rounds to at most
-    // −(k + ⌊k·2⁻¹⁵⌋ + 15)/2, whose quotient by k is below −½ before it rounds, so it rounds to −½ or less however the
-    // division rounds, and the weight clamps to zero.
-    private static bool RegionJoinClears(in CompiledInstruction instruction, FixedInterval nearer, FixedInterval farther, bool strictly) {
-        if (nearer.IsUnbounded || farther.IsUnbounded) {
+    // Whether a shape's candidate stands past the accumulator at every point of a box by the blend's reach
+    // (SdfFieldBlends.GuardOf), so the blend returns the accumulator to the bit, with its derivatives and its material.
+    private static bool JoinLeavesAccumulator(in CompiledInstruction instruction, FixedInterval accumulator, FixedInterval candidate) {
+        if (
+            accumulator.IsUnbounded || candidate.IsUnbounded ||
+            (SdfFieldBlends.GuardOf(value: ((SdfBlendOp)instruction.Blend)) is not { } reach) ||
+            !SegmentGuard.None.TryWiden(guard: reach, radius: BlendRadiusReach(instruction: in instruction), widened: out var guard)
+        ) {
             return false;
         }
 
-        var clearance = (((Int128)farther.Lower.Value) - nearer.Upper.Value);
+        return (candidate.Lower.Value >= guard.Threshold(above: accumulator.Upper, below: accumulator.Lower));
+    }
+    // Whether a shape's candidate stands below the accumulator at every point of a box by the blend's reach read the other
+    // way (SdfFieldBlends.SymmetricReachOf), so the blend returns the candidate to the bit, with its derivatives and its
+    // material. A join returns the accumulator on a tie, so the candidate must stand strictly below.
+    private static bool JoinTakesCandidate(in CompiledInstruction instruction, FixedInterval accumulator, FixedInterval candidate) {
+        if (accumulator.IsUnbounded || candidate.IsUnbounded || (SdfFieldBlends.SymmetricReachOf(value: ((SdfBlendOp)instruction.Blend)) is not { } reach)) {
+            return false;
+        }
 
-        return (SdfFieldBlends.CullGuardOf(value: ((SdfBlendOp)instruction.Blend)) switch {
-            SdfCullGuardAction.Union => (strictly ? (clearance > 0) : (clearance >= 0)),
-            SdfCullGuardAction.SmoothUnion => (clearance >= SmoothUnionIdentityMargin(smoothRadius: SmoothRadiusReach(instruction: in instruction))),
-            _ => false,
-        });
+        var radius = BlendRadiusReach(instruction: in instruction);
+        var clearance = (((Int128)accumulator.Lower.Value) - candidate.Upper.Value);
+
+        return (clearance > SdfFieldBlends.RadiiRaws(radii: reach.Above, radius: radius)) &&
+            ((reach.Floor is not { } floor) || (accumulator.Lower.Value >= SdfFieldBlends.RadiiRaws(radii: floor, radius: radius)));
     }
     // The box folds, the cold half of WalkBounds' switch, kept out of it so its hot cases inline their helpers.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -828,9 +834,6 @@ public sealed partial class SdfFieldEvaluator {
     private static readonly FixedInterval TableSlack = new(lower: -FixedQ4816.Epsilon, upper: FixedQ4816.Epsilon);
     private static FixedInterval Widened(FixedQ4816 value) => (Point(value: value) + TableSlack);
     private static FixedInterval TableValue(FixedQ4816 value, bool inexact) => (inexact ? Widened(value: value) : Point(value: value));
-    // The largest smooth radius a blend's enclosure holds (the carrier's greatest for an unbounded one), which every
-    // margin and rounding allowance rising in the radius is charged at.
-    private static FixedQ4816 SmoothRadiusReach(in CompiledInstruction instruction) => instruction.Bounds1X.Upper;
     // A Rotate in the affine reading: the generated turn by the quaternion's raws, and, for a quaternion off the grid,
     // what any quaternion of its enclosure turns the point by beyond it. Both lie in the enclosed map's entries
     // (RotationBounds, built from the enclosure), so each entry's difference is at most its width, and axis i moves by at
@@ -1014,103 +1017,50 @@ public sealed partial class SdfFieldEvaluator {
             upper: (FixedQ4816.Max(x: ScaleScope(candidate: candidate.Upper, scale: low), y: ScaleScope(candidate: candidate.Upper, scale: high)) + FixedQ4816.Epsilon));
     }
 
-    private static FixedInterval PopFieldBounds(FixedInterval candidate, FixedInterval saved, in CompiledInstruction instruction) {
-        var isStairs = (instruction.Blend is ((uint)SdfBlendOp.StairsUnion) or ((uint)SdfBlendOp.StairsSubtraction));
+    // A scope's pop: its field, scaled, joined into the saved one by the pop's blend over the pop's operand (a stairs'
+    // step count, a morph's weight; PopOperandInterval).
+    private static FixedInterval PopFieldBounds(FixedInterval candidate, FixedInterval saved, in CompiledInstruction instruction) => BlendBounds(
+        blend: instruction.Blend,
+        candidate: ScaleCandidateBounds(candidate: candidate, instruction: in instruction),
+        current: saved,
+        smoothRadius: instruction.Bounds1X,
+        operand: PopOperandInterval(instruction: in instruction)
+    );
+    // A blend over intervals. Every cell's formula lowers to intervals operation for operation (BlendShapeInterval,
+    // SdfFormula's interval reader), which proves no step of the point blend leaves the carrier but reads a repeated
+    // operand as two, so a smooth join's gap |b − a| widens with every blend of a chain. A monotone profile's form rises
+    // with x and y and falls with its radius (SdfFieldBlends.MonotoneOf), so over the box the exact blend lies between its
+    // values at two corners, and the point blend lies within its rounding allowance A of the exact one
+    // (SdfFieldBlends.AllowanceRaws): the point answers at those corners widened by 2A hold every point's, and the two
+    // readings are intersected, so a chain of joins widens by 4A a blend. Each role orients the corners: the composed
+    // field rises with the running field, rises with the candidate where the role's two signs agree and falls where they
+    // differ, and falls with the radius under the union's positive outer sign and rises under a negative one.
+    private static FixedInterval BlendBounds(FixedInterval current, FixedInterval candidate, uint blend, FixedInterval smoothRadius, FixedInterval operand) {
+        var stepped = BlendShapeInterval(current: current, candidate: candidate, blend: blend, smoothRadius: smoothRadius, operand: operand);
+        var value = ((SdfBlendOp)blend);
 
-        candidate = ScaleCandidateBounds(candidate: candidate, instruction: in instruction);
-
-        if (instruction.Blend == ((uint)SdfBlendOp.Morph)) {
-            var from = instruction.Bounds0Y;
-            var to = instruction.Bounds0Z;
-            var t = FixedInterval.Clamp(
-                value: ((Point(value: FixedQ4816.Zero) - from) / (to - from)),
-                minimum: FixedQ4816.Zero,
-                maximum: FixedQ4816.One
-            );
-
-            return (((Point(value: FixedQ4816.One) - t) * saved) + (t * candidate));
-        }
-
-        if (isStairs) {
-            var r = instruction.Bounds1X;
-            var n = instruction.Bounds1Z;
-            // The point walk steps only with at least one step of a positive radius; where the enclosures straddle that
-            // test, the field is either the stairs or the plain blend.
-            var always = (!r.IsUnbounded && !n.IsUnbounded && (n.Lower >= FixedQ4816.One) && (r.Lower > FixedQ4816.Zero));
-            var never = (!r.IsUnbounded && !n.IsUnbounded && ((n.Upper < FixedQ4816.One) || (r.Upper <= FixedQ4816.Zero)));
-
-            if (!never) {
-                var s = (r / n);
-                var twoS = (s * Point(value: Two));
-                var isSubtraction = (instruction.Blend == ((uint)SdfBlendOp.StairsSubtraction));
-                var u = (isSubtraction
-                    ? ((-candidate) - r)
-                    : (candidate - r));
-                var argument = ((u - saved) + s);
-                var m = (argument - (twoS * FixedInterval.Floor(value: (argument / twoS))));
-                var w = (m - s);
-                var stairs = (Point(value: Half) * ((u + saved) + FixedInterval.Abs(value: w)));
-                var stepped = (isSubtraction
-                    ? FixedInterval.Max(first: FixedInterval.Max(first: saved, second: -candidate), second: -stairs)
-                    : FixedInterval.Min(first: FixedInterval.Min(first: saved, second: candidate), second: stairs));
-
-                return (always ? stepped : FixedInterval.Union(first: stepped, second: BlendBounds(blend: instruction.Blend, candidate: candidate, current: saved, smoothRadius: instruction.Bounds1X)));
-            }
-        }
-
-        return BlendBounds(blend: instruction.Blend, candidate: candidate, current: saved, smoothRadius: instruction.Bounds1X);
-    }
-    // The blend formulas (BlendShape, SdfFieldFormulas) over intervals, operation for operation, over the smooth radius's
-    // enclosure.
-    private static FixedInterval BlendBounds(FixedInterval current, FixedInterval candidate, uint blend, FixedInterval smoothRadius) {
-        var smoothK = FixedInterval.Max(first: smoothRadius, second: Point(value: SmoothRadiusMin));
-        var chamfer = FixedInterval.Max(first: smoothRadius, second: Point(value: FixedQ4816.Zero));
-        var root = Point(value: SqrtHalf);
-
-        return SdfFieldBlends.IntervalBlendOf(value: ((SdfBlendOp)blend)) switch {
-            SdfIntervalBlendAction.SmoothUnion => SmoothUnionBounds(a: current, b: candidate, k: smoothK, kind: SdfFieldBlends.SmoothingOf(value: (SdfBlendOp)blend)),
-            SdfIntervalBlendAction.Subtraction => FixedInterval.Max(first: current, second: -candidate),
-            SdfIntervalBlendAction.Intersection => FixedInterval.Max(first: current, second: candidate),
-            SdfIntervalBlendAction.Xor => FixedInterval.Max(first: FixedInterval.Min(first: current, second: candidate), second: -FixedInterval.Max(first: current, second: candidate)),
-            SdfIntervalBlendAction.SmoothIntersection => -SmoothUnionBounds(a: -current, b: -candidate, k: smoothK, kind: SdfFieldBlends.SmoothingOf(value: (SdfBlendOp)blend)),
-            SdfIntervalBlendAction.SmoothSubtraction => -SmoothUnionBounds(a: candidate, b: -current, k: smoothK, kind: SdfFieldBlends.SmoothingOf(value: (SdfBlendOp)blend)),
-            SdfIntervalBlendAction.GrooveUnion => FixedInterval.Max(first: FixedInterval.Min(first: current, second: candidate), second: (chamfer - FixedInterval.Magnitude(x: current, y: candidate))),
-            SdfIntervalBlendAction.PipeUnion => FixedInterval.Min(first: FixedInterval.Min(first: current, second: candidate), second: (FixedInterval.Magnitude(x: current, y: candidate) - chamfer)),
-            SdfIntervalBlendAction.GrooveSubtraction => FixedInterval.Max(first: FixedInterval.Max(first: current, second: -candidate), second: (chamfer - FixedInterval.Magnitude(x: current, y: candidate))),
-            SdfIntervalBlendAction.PipeSubtraction => FixedInterval.Min(first: FixedInterval.Max(first: current, second: -candidate), second: (FixedInterval.Magnitude(x: current, y: candidate) - chamfer)),
-            SdfIntervalBlendAction.ChamferUnion => FixedInterval.Min(first: FixedInterval.Min(first: current, second: candidate), second: (((current + candidate) - chamfer) * root)),
-            SdfIntervalBlendAction.ChamferIntersection => FixedInterval.Max(first: FixedInterval.Max(first: current, second: candidate), second: (((current + candidate) + chamfer) * root)),
-            SdfIntervalBlendAction.ChamferSubtraction => FixedInterval.Max(first: FixedInterval.Max(first: current, second: -candidate), second: (((current - candidate) + chamfer) * root)),
-            SdfIntervalBlendAction.Union => FixedInterval.Min(first: current, second: candidate),
-            _ => throw new InvalidOperationException(message: "Invalid IntervalBlend action."),
-        };
-    }
-    // The smooth minimum of either kind (SdfBlendSmoothMinimum, SdfBlendCubicSmoothMinimum) over intervals. The exact
-    // polynomial smooth minimum rises with each operand (its gradient is (h, 1 − h), the cubic's (1 − h²/2, h²/2) with its
-    // own h), so over the box it lies between its values at the operands' lower ends and at their upper ends, and the
-    // point blend lies within its rounding allowance r of the exact one (SmoothBlendRoundingRaws): the answer is the point
-    // blend at those two corners widened by 2r, so a chain of smooth unions widens by 4r a blend. The operation-for-
-    // operation hull (the h ≤ 0 select joining both arms wherever the box reaches both) reads b − a twice and doubles its
-    // width at every blend, which leaves the carrier over a few trees' smooth unions and with it collapses the frame; it
-    // is kept only as the proof that no step of the point blend leaves the carrier, and the two are intersected.
-    // Over a radius enclosure the exact smooth minimum also falls as k rises (min(a, b) less k/4·max(0, 1 − |a − b|/k)²,
-    // or less (k − |a − b|)³/(6k²) inside the cubic's band), so the lower corner reads the greatest radius and the upper
-    // corner the least, each allowance at the greatest.
-    private static FixedInterval SmoothUnionBounds(FixedInterval a, FixedInterval b, FixedInterval k, SdfSmoothKind kind) {
-        if (k.IsUnbounded) {
-            return FixedInterval.Entire;
-        }
-
-        var cubic = (kind == SdfSmoothKind.Cubic);
-        var stepped = (cubic ? CubicSmoothMinimumHull(a: a, b: b, k: k) : QuadraticSmoothMinimumHull(a: a, b: b, k: k));
-
-        if (stepped.IsUnbounded) {
+        if (stepped.IsUnbounded || smoothRadius.IsUnbounded || !SdfFieldBlends.MonotoneOf(value: value)) {
             return stepped;
         }
 
-        var rounding = (2L * SmoothBlendRoundingRaws(k: k.Upper, kind: kind));
-        var lower = (cubic ? SdfBlendCubicSmoothMinimum(a: a.Lower, b: b.Lower, k: k.Upper) : SdfBlendSmoothMinimum(a: a.Lower, b: b.Lower, k: k.Upper));
-        var upper = (cubic ? SdfBlendCubicSmoothMinimum(a: a.Upper, b: b.Upper, k: k.Lower) : SdfBlendSmoothMinimum(a: a.Upper, b: b.Upper, k: k.Lower));
+        var role = SdfFieldBlends.RoleOf(value: value);
+        var falls = (role == SdfBlendRole.Subtraction);
+        var rises = (role != SdfBlendRole.Union);
+        var lower = BlendShape(
+            current: current.Lower,
+            candidate: (falls ? candidate.Upper : candidate.Lower),
+            blend: blend,
+            smoothRadius: (rises ? smoothRadius.Lower : smoothRadius.Upper),
+            operand: FixedQ4816.Zero
+        );
+        var upper = BlendShape(
+            current: current.Upper,
+            candidate: (falls ? candidate.Lower : candidate.Upper),
+            blend: blend,
+            smoothRadius: (rises ? smoothRadius.Upper : smoothRadius.Lower),
+            operand: FixedQ4816.Zero
+        );
+        var rounding = (2L * SdfFieldBlends.AllowanceRaws(value: value, radius: smoothRadius.Upper));
 
         return Intersect(
             first: stepped,
@@ -1119,32 +1069,6 @@ public sealed partial class SdfFieldEvaluator {
                 upper: (((Int128)upper.Value) + rounding)
             )
         );
-    }
-    private static FixedInterval QuadraticSmoothMinimumHull(FixedInterval a, FixedInterval b, FixedInterval k) {
-        var h = FixedInterval.Clamp(
-            value: (Point(value: Half) + ((Point(value: Half) * (b - a)) / k)),
-            minimum: FixedQ4816.Zero,
-            maximum: FixedQ4816.One
-        );
-        var oneMinusH = (Point(value: FixedQ4816.One) - h);
-        var lerp = (a + ((b - a) * oneMinusH));
-        var blended = ((h.Upper <= FixedQ4816.Zero)
-            ? b
-            : ((h.Lower > FixedQ4816.Zero)
-                ? lerp
-                : FixedInterval.Union(first: b, second: lerp)));
-
-        return (blended - ((k * h) * oneMinusH));
-    }
-    // The cubic's weight clamped to [0, 1], so the hull joins both of the point blend's arms.
-    private static FixedInterval CubicSmoothMinimumHull(FixedInterval a, FixedInterval b, FixedInterval k) {
-        var h = FixedInterval.Clamp(
-            value: (Point(value: FixedQ4816.One) - (FixedInterval.Abs(value: (b - a)) / k)),
-            minimum: FixedQ4816.Zero,
-            maximum: FixedQ4816.One
-        );
-
-        return (FixedInterval.Min(first: a, second: b) - ((((k * h) * h) * h) / Point(value: FixedQ4816.FromInteger(value: 6))));
     }
     // The interval between two raw ends, each held to the carrier: every point answer lies in the carrier, so clamping an
     // end that bounds them keeps it a bound.

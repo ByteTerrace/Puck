@@ -24,6 +24,7 @@ internal static partial class SdfFieldFormulas {
     private static readonly Scalar One = Literal(1);
     private static readonly Scalar Two = Literal(2);
     private static readonly Scalar Three = Literal(3);
+    private static readonly Scalar Four = Literal(4);
     private static readonly Scalar Six = Literal(6);
     // The carrier's least step, 2⁻¹⁶ (one raw).
     private static readonly Scalar Epsilon = Literal(1.0 / 65536.0);
@@ -214,34 +215,50 @@ internal static partial class SdfFieldFormulas {
         var floor = (One - (Literal(SuperellipsoidNormSlope) * (exponent - Two))) * norm;
         f.Return(Clamp(FiniteOr(approximate, norm), floor, norm));
     });
-    // The polynomial smooth minimum every smooth blend derives from. Both saturated endpoints return their input to the
-    // bit. Far (b at least k beyond a): h is exactly one and the answer is a, so a smooth instance skipped past its
-    // k-inflated cull bound leaves the accumulator exactly as evaluating it would. Near (a at least k beyond b): h is
-    // exactly zero and the answer is b, where a + (b - a) is not b when |a| >> |b| — the accumulator's seed is the far
-    // distance (1e9), so a segment whose first shape smooth-unions would otherwise collapse to a surface at the sample.
-    private static readonly SdfFormula<SdfScalar> SmoothMinimum = Helper("sdfBlendSmoothMinimum", static f => {
+    // The gap-form smooth minimum every soft join rounds with: min(a, b) − k·w(h), h = 1 − min(|a − b|, k)/k, over a
+    // kernel w with w(0) = 0 and 0 ≤ w′ ≤ ½. Out of the band (|a − b| ≥ k) the quotient is exactly one, h exactly zero and
+    // the answer min(a, b) to the raw, its gradient the nearer operand's, the far seed included; the quotient never
+    // exceeds one, so it never leaves the carrier. The weights (1 − w′, w′) are a convex pair, so the slope is at most the
+    // steeper operand's, and at a tie the Abs and Min duals read ½(a′ + b′) on both readers. The sag k·w(h) multiplies the
+    // radius first and divides by the kernel's constant last, each factor rounded to nearest and none above its exact
+    // cap, so the blend never reads above min(a, b), nor more than ⌈k·w(1)⌉ below it but by the kernel's own roundings.
+    private static SdfFormula<SdfScalar> GapMinimum(string name, Func<Scalar, Scalar, Scalar> sag) => Helper(name, f => {
         var a = f.ParameterOf<SdfScalar>("a");
         var b = f.ParameterOf<SdfScalar>("b");
         var k = f.ParameterOf<SdfScalar>("k");
-        var h = f.Bind("h", Clamp(Half + ((Half * (b - a)) / k), Zero, One));
-        f.ReturnIf(h <= Zero, b);
-        f.ReturnIf(h >= One, a);
-        f.Return(Lerp(a, b, One - h) - ((k * h) * (One - h)));
+        var h = f.Bind("h", One - (Min(Abs(b - a), k) / k));
+        f.Return(Min(a, b) - sag(k, h));
     });
-    // The cubic polynomial smooth minimum (C2: its curvature has no step at the band's edge, where the quadratic's seam
-    // shows a crease under a highlight): min(a, b) less k/6·h³, h = 1 − |a − b|/k, over the quadratic's band |a − b| < k.
-    // Its gradient weights (1 − h²/2, h²/2) are a convex pair and it sags at most k/6, under the quadratic's k/4, so every
-    // bound the quadratic's band and depth give (its halo, cull margins, sag and growth) holds for it. Outside the band it
-    // returns the nearer operand to the bit, the far seed included. min(a, b) is written (a + b − |a − b|)/2, exact in
-    // fixed point, so the |a − b| kink cancels against the cubic's slope at a tie and the gradient readers see no seam.
-    private static readonly SdfFormula<SdfScalar> CubicSmoothMinimum = Helper("sdfBlendCubicSmoothMinimum", static f => {
+    // Quadratic, w = h²/4: continuous in slope, sagging k/4.
+    private static readonly SdfFormula<SdfScalar> SmoothMinimum = GapMinimum("sdfBlendSmoothMinimum", static (k, h) => ((k * h) * h) / Four);
+    // Cubic, w = h³/6: continuous in curvature, sagging k/6.
+    private static readonly SdfFormula<SdfScalar> CubicSmoothMinimum = GapMinimum("sdfBlendCubicSmoothMinimum", static (k, h) => (((k * h) * h) * h) / Six);
+    // Circular, w = ½(1 + h − √(1 + 2h − h²)): a circular arc across the band, sagging k(1 − √½). It is read as
+    // h²/((1 + h) + √(1 + 2h − h²)), the same value without the difference of two near-equal terms, so it never reads below
+    // zero and keeps its relative precision near the band's edge. The root's argument stays in [1, 2] and the divisor in
+    // [2, 2 + √2].
+    private static readonly SdfFormula<SdfScalar> CircularSmoothMinimum = GapMinimum("sdfBlendCircularSmoothMinimum", static (k, h) =>
+        ((k * h) * h) / ((One + h) + Sqrt((One + (Two * h)) - (h * h))));
+    // The stairs union over its step count n: min(a, b, T(a, b)), T = ½((b − r) + a + |((b − r − a + s) mod 2s) − s|) with
+    // s = r/n, the hard seam where n is under one, r is not positive or r/n rounds to no raw. T stands at or past min(a, b)
+    // wherever |a − b| ≥ r, whatever its phase, so the phase's argument is held to [−2r, 2r], which holds every argument
+    // the band reaches, and its quotient by the period stays within the step count.
+    private static readonly SdfFormula<SdfScalar> StairsMinimum = Helper("sdfBlendStairsMinimum", static f => {
         var a = f.ParameterOf<SdfScalar>("a");
         var b = f.ParameterOf<SdfScalar>("b");
-        var k = f.ParameterOf<SdfScalar>("k");
-        var gap = f.Bind("gap", Abs(b - a));
-        f.ReturnIf(gap >= k, Min(a, b));
-        var h = f.Bind("h", One - (gap / k));
-        f.Return((((a + b) - gap) * Half) - ((((k * h) * h) * h) / Six));
+        var r = f.ParameterOf<SdfScalar>("r");
+        var n = f.ParameterOf<SdfScalar>("n");
+        var hard = f.Bind("hard", Min(a, b));
+        f.ReturnIf(n < One, hard);
+        f.ReturnIf(r <= Zero, hard);
+        var s = f.Bind("s", r / n);
+        f.ReturnIf(s <= Zero, hard);
+        var period = f.Bind("period", s * Two);
+        var span = f.Bind("span", r * Two);
+        var u = f.Bind("u", b - r);
+        var arg = f.Bind("arg", Clamp((u - a) + s, -span, span));
+        var m = f.Bind("m", arg - (period * Floor(arg / period)));
+        f.Return(Min(hard, Half * ((u + a) + Abs(m - s))));
     });
 
     // === The swept tube ===============================================================================================
@@ -492,48 +509,18 @@ internal static partial class SdfFieldFormulas {
         f.Return(SweepSearch(p, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset));
     });
 
-    // === Blends =======================================================================================================
-    // Each composes the candidate into the running field. The smooth family floors its radius at SmoothRadiusMin; the
-    // chamfer and round-seam families floor theirs at zero. No zero radius reaches the smooth or chamfer families: the
-    // field graph admits it as the hard operator (SdfFieldBlends.ZeroRadiusFormOf). A groove or pipe composes a zero
-    // radius by its own formula.
-
-    internal static readonly SdfFormula<SdfScalar> Union = Blend("sdfBlendUnion", static (f, current, candidate) => Min(current, candidate));
-    internal static readonly SdfFormula<SdfScalar> Subtraction = Blend("sdfBlendSubtraction", static (f, current, candidate) => Max(current, -candidate));
-    internal static readonly SdfFormula<SdfScalar> Intersection = Blend("sdfBlendIntersection", static (f, current, candidate) => Max(current, candidate));
-    internal static readonly SdfFormula<SdfScalar> Xor = Blend("sdfBlendXor", static (f, current, candidate) =>
-        Max(Min(current, candidate), -Max(current, candidate)));
-    internal static readonly SdfFormula<SdfScalar> SmoothUnion = Blend("sdfBlendSmoothUnion", static (f, current, candidate) =>
-        SmoothMinimum.Call(current, candidate, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> SmoothIntersection = Blend("sdfBlendSmoothIntersection", static (f, current, candidate) =>
-        -SmoothMinimum.Call(-current, -candidate, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> SmoothSubtraction = Blend("sdfBlendSmoothSubtraction", static (f, current, candidate) =>
-        -SmoothMinimum.Call(candidate, -current, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> CubicSmoothUnion = Blend("sdfBlendCubicSmoothUnion", static (f, current, candidate) =>
-        CubicSmoothMinimum.Call(current, candidate, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> CubicSmoothIntersection = Blend("sdfBlendCubicSmoothIntersection", static (f, current, candidate) =>
-        -CubicSmoothMinimum.Call(-current, -candidate, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> CubicSmoothSubtraction = Blend("sdfBlendCubicSmoothSubtraction", static (f, current, candidate) =>
-        -CubicSmoothMinimum.Call(candidate, -current, SmoothK(f)));
-    internal static readonly SdfFormula<SdfScalar> ChamferUnion = Blend("sdfBlendChamferUnion", static (f, current, candidate) =>
-        Min(Min(current, candidate), ((current + candidate) - Chamfer(f)) * SqrtHalf));
-    internal static readonly SdfFormula<SdfScalar> ChamferIntersection = Blend("sdfBlendChamferIntersection", static (f, current, candidate) =>
-        Max(Max(current, candidate), ((current + candidate) + Chamfer(f)) * SqrtHalf));
-    internal static readonly SdfFormula<SdfScalar> ChamferSubtraction = Blend("sdfBlendChamferSubtraction", static (f, current, candidate) =>
-        Max(Max(current, -candidate), ((current - candidate) + Chamfer(f)) * SqrtHalf));
-    internal static readonly SdfFormula<SdfScalar> GrooveUnion = Blend("sdfBlendGrooveUnion", static (f, current, candidate) =>
-        Max(Min(current, candidate), Chamfer(f) - Length(Vec2(current, candidate))));
-    internal static readonly SdfFormula<SdfScalar> PipeUnion = Blend("sdfBlendPipeUnion", static (f, current, candidate) =>
-        Min(Min(current, candidate), Length(Vec2(current, candidate)) - Chamfer(f)));
-    internal static readonly SdfFormula<SdfScalar> GrooveSubtraction = Blend("sdfBlendGrooveSubtraction", static (f, current, candidate) =>
-        Max(Max(current, -candidate), Chamfer(f) - Length(Vec2(current, candidate))));
-    internal static readonly SdfFormula<SdfScalar> PipeSubtraction = Blend("sdfBlendPipeSubtraction", static (f, current, candidate) =>
-        Min(Max(current, -candidate), Length(Vec2(current, candidate)) - Chamfer(f)));
-    // A scope pop's morph: the saved field at weight zero and the scope's candidate at weight one, each to the bit.
-    internal static readonly SdfFormula<SdfScalar> Morph = Blend("sdfBlendMorph", static (f, current, candidate) => {
-        var weight = f.Formula.Input("weight", PopOperand);
-        return ((One - weight) * current) + (weight * candidate);
-    });
+    // === Material winners =============================================================================================
+    // Whether the candidate's material replaces the running field's. Each compare is strict, so the incumbent keeps a
+    // tie: a scoped shape resting on the ground is a locus of ties. A role's winner is the nearer operand in its polarity
+    // frame: the nearer for a union, the farther for an intersection, the cut for a subtraction.
+    internal static readonly SdfFormula<SdfCondition> NearerWins = Winner("sdfNearerWins", static (current, candidate, _) => candidate < current);
+    internal static readonly SdfFormula<SdfCondition> FartherWins = Winner("sdfFartherWins", static (current, candidate, _) => candidate > current);
+    internal static readonly SdfFormula<SdfCondition> CutWins = Winner("sdfCutWins", static (current, candidate, _) => -candidate > current);
+    // A morph hands the material over at its midpoint.
+    internal static readonly SdfFormula<SdfCondition> WeightWins = Helper<SdfCondition>("sdfWeightWins", static f =>
+        f.Return(f.Input("weight", PopOperand) >= Half));
+    // A composition that is the candidate's alone shows the candidate's material everywhere.
+    internal static readonly SdfFormula<SdfCondition> AlwaysWins = Winner("sdfAlwaysWins", static (_, _, _) => Equal(One, One));
     // A morph pop's weight: its lane's place between the two bounds.
     internal static readonly SdfFormula<SdfScalar> MorphWeight = Helper("sdfMorphWeight", static f => {
         var lane = f.Input("lane", MorphLane);
@@ -541,19 +528,199 @@ internal static partial class SdfFieldFormulas {
         var to = f.Input("to", Data0Z);
         f.Return(Clamp((lane - from) / (to - from), Zero, One));
     });
-    // The stairs: n continuous steps of total radius r across the seam, the hard seam where either is not positive.
-    internal static readonly SdfFormula<SdfScalar> StairsUnion = Stairs("sdfBlendStairsUnion", subtracts: false);
-    internal static readonly SdfFormula<SdfScalar> StairsSubtraction = Stairs("sdfBlendStairsSubtraction", subtracts: true);
 
-    // === Material winners =============================================================================================
-    // Whether the candidate's material replaces the running field's. Each compare is strict, so the incumbent keeps a
-    // tie: a scoped shape resting on the ground is a locus of ties.
-    internal static readonly SdfFormula<SdfCondition> NearerWins = Winner("sdfNearerWins", static (current, candidate, _) => candidate < current);
-    internal static readonly SdfFormula<SdfCondition> FartherWins = Winner("sdfFartherWins", static (current, candidate, _) => candidate > current);
-    internal static readonly SdfFormula<SdfCondition> CutWins = Winner("sdfCutWins", static (current, candidate, _) => -candidate > current);
-    // A morph hands the material over at its midpoint.
-    internal static readonly SdfFormula<SdfCondition> WeightWins = Helper<SdfCondition>("sdfWeightWins", static f =>
-        f.Return(f.Input("weight", PopOperand) >= Half));
+    // === Blends =======================================================================================================
+    // A blend is a role and a seam profile (SdfSeamProfile, SdfBlendRole): each profile's union form H(x, y) is written
+    // once below, and every cell's formula is the role's polarity of it, σa·H(σa·current, σb·candidate), generated by
+    // BlendCells. A form reads its radius through SmoothK (floored at SmoothRadiusMin) or Plain (floored at zero); the
+    // field graph admits a zero radius on a join as its hard role (SdfFieldBlends.ZeroRadiusFormOf). Each profile's
+    // declared properties are the claims SdfFieldBlends derives every facet from; the profile law checks them against the
+    // fixed-point and dual readers.
+
+    private static readonly SdfSeamProfile[] SeamProfiles = [
+        new() {
+            Name = "", Summary = "with a hard seam", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 0), (SdfBlendRole.Intersection, 3), (SdfBlendRole.Subtraction, 2)],
+            Form = static (f, x, y, _) => Min(x, y),
+            Radius = SdfSeamRadius.None, Lipschitz = SdfBlendLipschitzAction.Maximum,
+            Reach = new(Above: 0), Lower = new(Depth: 0, Run: 0), Upper = new(Rise: null), Monotone = true,
+        },
+        new() {
+            Name = "Smooth", Summary = "rounded by the quadratic smooth minimum over the blend radius, sagging a quarter of it", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 1), (SdfBlendRole.Intersection, 5), (SdfBlendRole.Subtraction, 6)],
+            Form = static (f, x, y, _) => SmoothMinimum.Call(x, y, SmoothK(f)),
+            Radius = SdfSeamRadius.Smooth, Feature = SdfSeamFeature.Arc, Kernel = SdfSmoothKind.Quadratic, Lipschitz = SdfBlendLipschitzAction.Maximum,
+            Reach = new(Above: 1), Lower = new(Depth: 0.25, Run: 1), Upper = new(Rise: null), Monotone = true,
+            Depth = 0.25, Halo = 1, Allowance = (9, 17),
+        },
+        new() {
+            Name = "CubicSmooth", Summary = "rounded by the cubic smooth minimum over the blend radius, continuous in curvature and sagging a sixth of it", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 17), (SdfBlendRole.Intersection, 18), (SdfBlendRole.Subtraction, 19)],
+            Form = static (f, x, y, _) => CubicSmoothMinimum.Call(x, y, SmoothK(f)),
+            Radius = SdfSeamRadius.Smooth, Feature = SdfSeamFeature.Arc, Kernel = SdfSmoothKind.Cubic, Lipschitz = SdfBlendLipschitzAction.Maximum,
+            Reach = new(Above: 1), Lower = new(Depth: 1.0 / 6.0, Run: 1), Upper = new(Rise: null), Monotone = true,
+            Depth = 1.0 / 6.0, Halo = 1, Allowance = (9, 17),
+        },
+        new() {
+            Name = "CircularSmooth", Summary = "rounded by the circular smooth minimum over the blend radius, an arc across the band sagging 1 − √½ of it", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 20), (SdfBlendRole.Intersection, 21), (SdfBlendRole.Subtraction, 22)],
+            Form = static (f, x, y, _) => CircularSmoothMinimum.Call(x, y, SmoothK(f)),
+            Radius = SdfSeamRadius.Smooth, Feature = SdfSeamFeature.Arc, Kernel = SdfSmoothKind.Circular, Lipschitz = SdfBlendLipschitzAction.Maximum,
+            Reach = new(Above: 1), Lower = new(Depth: CircularDepth, Run: 1), Upper = new(Rise: null), Monotone = true,
+            Depth = CircularDepth, Halo = 1, Allowance = (9, 15),
+        },
+        new() {
+            Name = "Chamfer", Summary = "bevelled by a 45° plane the blend radius across the seam", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 7), (SdfBlendRole.Intersection, 8), (SdfBlendRole.Subtraction, 9)],
+            Form = static (f, x, y, _) => Min(Min(x, y), ((x + y) - Plain(f)) * SqrtHalf),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Face, Lipschitz = SdfBlendLipschitzAction.Chamfer,
+            Reach = new(Above: 1, Floor: 1), Upper = new(Rise: null), Monotone = true,
+            Depth = 0.5, Halo = ChamferHalo, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Round", Summary = "filleted by a quarter circle of the blend radius, exact where the surfaces meet square", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 23), (SdfBlendRole.Intersection, 24), (SdfBlendRole.Subtraction, 25)],
+            // The lesser operand leads the max, so where it ties the radius the answer and its gradient are that operand's.
+            Form = static (f, x, y, _) => {
+                var r = Plain(f);
+                return Max(Min(x, y), r) - Length(Vec2(Max(r - x, Zero), Max(r - y, Zero)));
+            },
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Arc, Lipschitz = SdfBlendLipschitzAction.RoundSeam,
+            Reach = new(Above: 0, Floor: 1), Upper = new(Rise: null), Monotone = true,
+            Depth = CircularDepth, Halo = 1, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Stairs", Summary = "stepped across the blend radius in a scope's step count of continuous stairs", Kind = SdfSeamKind.Join,
+            Cells = [(SdfBlendRole.Union, 15), (SdfBlendRole.Intersection, 26), (SdfBlendRole.Subtraction, 16)],
+            Form = static (f, x, y, _) => StairsMinimum.Call(x, y, Plain(f), f.Formula.Input("steps", PopOperand)),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Step, Lipschitz = SdfBlendLipschitzAction.Maximum, Operand = SdfBlendOperand.Steps,
+            Reach = new(Above: 1), Lower = new(Depth: 0.5, Run: 1), Upper = new(Rise: null),
+            Depth = 0.5, Halo = 1, Allowance = (2, 0),
+        },
+        new() {
+            Name = "Groove", Summary = "with a round channel of the blend radius cut along the seam, measured in field units so its width follows the angle the surfaces meet at", Kind = SdfSeamKind.Feature,
+            Cells = [(SdfBlendRole.Union, 10), (SdfBlendRole.Intersection, 27), (SdfBlendRole.Subtraction, 13)],
+            Form = static (f, x, y, flipped) => flipped
+                ? Min(Min(x, y), Length(Vec2(x, y)) - Plain(f))
+                : Max(Min(x, y), Plain(f) - Length(Vec2(x, y))),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Arc, Lipschitz = SdfBlendLipschitzAction.RoundSeam,
+            Reach = new(Above: 0, Mirror: 1), FlippedReach = new(Above: 1), Lower = new(Depth: 0, Run: 0), Upper = new(Rise: null),
+            Halo = 1, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Pipe", Summary = "with a round bead of the blend radius laid along the seam, measured in field units so its width follows the angle the surfaces meet at", Kind = SdfSeamKind.Feature,
+            Cells = [(SdfBlendRole.Union, 11), (SdfBlendRole.Intersection, 28), (SdfBlendRole.Subtraction, 14)],
+            Form = static (f, x, y, flipped) => flipped
+                ? Max(Min(x, y), Plain(f) - Length(Vec2(x, y)))
+                : Min(Min(x, y), Length(Vec2(x, y)) - Plain(f)),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Arc, Lipschitz = SdfBlendLipschitzAction.RoundSeam,
+            Reach = new(Above: 1), FlippedReach = new(Above: 0, Mirror: 1), Lower = new(Depth: 1, Run: 1), Upper = new(Rise: 1),
+            Depth = 1, Halo = SilverRatio, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Square", Kind = SdfSeamKind.Guide,
+            Summary = "raising a square rib the blend radius tall and twice it wide on the running field's solid, along the candidate's surface",
+            CutSummary = "cutting a square channel the blend radius deep and twice it wide into the running field's solid, along the candidate's surface",
+            Cells = [(SdfBlendRole.Union, 29), (SdfBlendRole.Subtraction, 30)],
+            Section = static (f, x, y) => Max(x - Plain(f), Abs(y) - Plain(f)),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Face, Lipschitz = SdfBlendLipschitzAction.Maximum, Winner = SdfSeamWinner.Section,
+            Reach = new(Above: 1), Lower = new(Depth: 1, Run: 1), Upper = new(Rise: null),
+            Depth = 1, Halo = 1,
+        },
+        new() {
+            Name = "Vee", Kind = SdfSeamKind.Guide,
+            Summary = "raising a 45° ridge the blend radius tall on the running field's solid, along the candidate's surface",
+            CutSummary = "engraving a 45° V groove the blend radius deep into the running field's solid, along the candidate's surface",
+            Cells = [(SdfBlendRole.Union, 31), (SdfBlendRole.Subtraction, 32)],
+            // The ridge's 45° faces, and at least the height above its apex: the ridge lies within r of the subject, so
+            // x − r bounds the distance to it, and far from the ridge the section reads that exact height rather than a
+            // multiple of √½ (which the carriers round differently), and at r = 0 the subject exactly.
+            Section = static (f, x, y) => Max(((x - Plain(f)) + Abs(y)) * SqrtHalf, x - Plain(f)),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Face, Lipschitz = SdfBlendLipschitzAction.Chamfer, Winner = SdfSeamWinner.Section,
+            Reach = new(Above: 1, Floor: 1), Lower = new(Depth: RootHalf, Run: SilverRatio), Upper = new(Rise: null),
+            Depth = 0.5, Halo = ChamferHalo, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Tube", Summary = "The seam alone: a round tube of the blend radius where the two surfaces meet, in the candidate's material, keeping neither solid", Kind = SdfSeamKind.Single,
+            Cells = [(SdfBlendRole.Union, 33)],
+            Form = static (f, x, y, _) => Length(Vec2(x, y)) - Plain(f),
+            Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Arc, Lipschitz = SdfBlendLipschitzAction.RoundSeam, Winner = SdfSeamWinner.Always,
+            Lower = new(Depth: 1, Run: 1), Depth = 1, Halo = 1, KeepsSubject = false, Allowance = (1, 0),
+        },
+        new() {
+            Name = "Xor", Summary = "Keeps each solid where the other is not: the union less the overlap", Kind = SdfSeamKind.Single,
+            Cells = [(SdfBlendRole.Union, 4)],
+            Form = static (f, x, y, _) => Max(Min(x, y), -Max(x, y)),
+            Radius = SdfSeamRadius.None, Lipschitz = SdfBlendLipschitzAction.Maximum,
+            Reach = new(Above: 0, Mirror: 0), Lower = new(Depth: 0, Run: 0),
+        },
+        new() {
+            Name = "Morph", Summary = "A scope pop's morph: the saved field at weight zero and the scope's field at weight one, each to the raw, the weight its lane's place between two bounds", Kind = SdfSeamKind.Single,
+            Cells = [(SdfBlendRole.Union, 12)],
+            Form = static (f, x, y, _) => {
+                var weight = f.Formula.Input("weight", PopOperand);
+                return ((One - weight) * x) + (weight * y);
+            },
+            Radius = SdfSeamRadius.None, Lipschitz = SdfBlendLipschitzAction.Maximum, Operand = SdfBlendOperand.Weight, Winner = SdfSeamWinner.Weight,
+            Lower = new(Depth: 0, Run: 0), KeepsSubject = false, Allowance = (2, 0),
+        },
+    ];
+
+    // 1 − √½, the circular kernel's and the round seam's depth in radii.
+    private const double CircularDepth = 0.29289321881345254;
+    // The chamfer's halo, (2 + √2)/2 radii: where its bevel plane stops sagging below the hard seam at a tie.
+    private const double ChamferHalo = 1.7071067811865475;
+    // 1 + √2 radii: the pipe's halo, where its bead stops reading below the hard seam at a tie, and the V ridge's run.
+    private const double SilverRatio = 2.414213562373095;
+    // √½ radii, the V ridge's depth: its section reads at least the lesser operand less this.
+    private const double RootHalf = 0.7071067811865476;
+
+    // Every SdfBlendOp value, in profile order: its role's polarity of its profile's form, its winner and its operand.
+    internal static readonly SdfBlendCell[] BlendCells = [.. SeamProfiles.SelectMany(static profile => profile.Cells.Select(cell => BlendCellOf(profile: profile, role: cell.Role, id: cell.Id)))];
+
+    private static SdfBlendCell BlendCellOf(SdfSeamProfile profile, SdfBlendRole role, int id) {
+        var name = (profile.Kind == SdfSeamKind.Single) ? profile.Name : (profile.Name + role);
+        // The complement frame: a negative outer sign, which a seam feature's form reads.
+        var flipped = (role != SdfBlendRole.Union);
+        var formula = Blend("sdfBlend" + name, (f, current, candidate) => {
+            var x = flipped ? -current : current;
+            var y = (role == SdfBlendRole.Intersection) ? -candidate : candidate;
+            var h = (profile.Section is { } section) ? Min(x, section(f, x, y)) : profile.Form!(f, x, y, flipped);
+            return flipped ? -h : h;
+        });
+        // A guide's section wins where it is the answer: below the subject in the polarity frame.
+        var winner = profile.Winner switch {
+            SdfSeamWinner.Section => Helper<SdfCondition>("sdfWins" + name, f => {
+                var current = f.Input("current", Current);
+                var candidate = f.Input("candidate", Candidate);
+                var x = flipped ? -current : current;
+                f.Return(profile.Section!(new BlendRadius(f), x, candidate) < x);
+            }),
+            SdfSeamWinner.Always => AlwaysWins,
+            SdfSeamWinner.Weight => WeightWins,
+            _ => role switch {
+                SdfBlendRole.Union => NearerWins,
+                SdfBlendRole.Intersection => FartherWins,
+                _ => CutWins,
+            },
+        };
+        var summary = (profile.Kind == SdfSeamKind.Single)
+            ? profile.Summary + "."
+            : $"The {role.ToString().ToLowerInvariant()} {(((role == SdfBlendRole.Subtraction) && (profile.CutSummary is { } cut)) ? cut : profile.Summary)}.{RoleNote(role: role)}";
+
+        return new SdfBlendCell(
+            Name: name, Id: id, Summary: summary, Profile: profile, Role: role, Formula: formula, Winner: winner,
+            Operand: ((profile.Operand == SdfBlendOperand.Weight) ? MorphWeight : null), HandsSlot: (role == SdfBlendRole.Union)
+        );
+    }
+
+    // What an author must know of a role whatever its seam: an intersection's operand is everything accumulated so far, and
+    // a subtraction's distance is exact only where its subject is the nearest surface.
+    private static string RoleNote(SdfBlendRole role) => role switch {
+        SdfBlendRole.Intersection => " It intersects everything accumulated so far, not the preceding shape alone.",
+        SdfBlendRole.Subtraction => " Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        _ => "",
+    };
 
     // === The stream ===================================================================================================
     // What each instruction does to the walk: a point op maps the local point (and may scale the distances read through
@@ -697,22 +864,6 @@ internal static partial class SdfFieldFormulas {
         f.Return(edit(f, f.Input("distance", Distance))));
     private static SdfFormula<SdfCondition> Winner(string name, Func<Scalar, Scalar, SdfFormula<SdfCondition>, Condition> wins) => Helper<SdfCondition>(name, f =>
         f.Return(wins(f.Input("current", Current), f.Input("candidate", Candidate), f)));
-    private static SdfFormula<SdfScalar> Stairs(string name, bool subtracts) => Helper(name, f => {
-        var a = f.Input("current", Current);
-        var b = f.Input("candidate", Candidate);
-        var r = f.Input("smoothRadius", SmoothRadius);
-        var n = f.Input("steps", PopOperand);
-        var hard = subtracts ? Max(a, -b) : Min(a, b);
-        f.ReturnIf(n < One, hard);
-        f.ReturnIf(r <= Zero, hard);
-        var s = f.Bind("s", r / n);
-        var period = f.Bind("period", s * Two);
-        var u = f.Bind("u", (subtracts ? -b : b) - r);
-        var arg = f.Bind("arg", (u - a) + s);
-        var m = f.Bind("m", arg - (period * Floor(arg / period)));
-        var stairs = f.Bind("stairs", Half * ((u + a) + Abs(m - s)));
-        f.Return(subtracts ? Max(hard, -stairs) : Min(hard, stairs));
-    });
 
     // A 2D profile lifted to a solid, the family's one lift (data1.y > 0.5 extrudes along Z to ±liftAmount, else
     // revolves around Y at radial offset liftAmount). The profile parameters arrive inset by the edge-rounding radius
@@ -732,7 +883,7 @@ internal static partial class SdfFieldFormulas {
     }
 
     // A blend of the running field (current) and the shape's candidate. A blend that reads its radius declares it
-    // through SmoothK or Chamfer, which bind the floored radius once.
+    // through SmoothK or Plain, which bind the floored radius once.
     private static SdfFormula<SdfScalar> Blend(string name, Func<BlendRadius, Scalar, Scalar, Scalar> compose) {
         var f = new SdfFormula<SdfScalar>(name);
         var current = f.Input("current", Current);
@@ -742,13 +893,13 @@ internal static partial class SdfFieldFormulas {
     }
 
     private static Scalar SmoothK(BlendRadius radius) => radius.Floored("k", SmoothRadiusMin);
-    private static Scalar Chamfer(BlendRadius radius) => radius.Floored("chamfer", Zero);
+    private static Scalar Plain(BlendRadius radius) => radius.Floored("r", Zero);
 
     // The blend's radius operand, declared and floored on first use.
-    private sealed class BlendRadius(SdfFormula<SdfScalar> formula) {
+    internal sealed class BlendRadius(SdfFormula formula) {
         private Scalar? m_floored;
 
-        internal SdfFormula<SdfScalar> Formula => formula;
+        internal SdfFormula Formula => formula;
 
         internal Scalar Floored(string name, Scalar floor) {
             if (m_floored is { } bound) { return bound; }

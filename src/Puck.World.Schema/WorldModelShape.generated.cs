@@ -496,7 +496,6 @@ public static partial class WorldModelShape {
             [],
             [
                 M("maxRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "MaxRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).MaxRate),
-                M("tileSize", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "TileSize", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).TileSize),
             ],
             []),
         T(typeof(global::Puck.State.ActionEffect), true, JsonTypeInfoKind.Object, null,
@@ -3228,6 +3227,7 @@ public static partial class WorldModelShape {
                 M("trail", typeof(global::Puck.World.WorldCameraTrail), typeof(global::Puck.World.WorldCameraProgram), "Trail", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Trail),
                 M("shade", typeof(global::Puck.World.Authoring.ShadeReference), typeof(global::Puck.World.WorldCameraProgram), "Shade", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Shade),
                 M("shadeMode", typeof(global::System.Nullable<global::Puck.SignedDistance.SdfShadeOverride>), typeof(global::Puck.World.WorldCameraProgram), "ShadeMode", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).ShadeMode),
+                M("clock", typeof(global::System.Nullable<global::Puck.World.WorldCameraClock>), typeof(global::Puck.World.WorldCameraProgram), "Clock", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Clock),
                 M("anchorOp", typeof(global::Puck.World.WorldCameraProgramOp.Anchor), typeof(global::Puck.World.WorldCameraProgram), "AnchorOp", None),
                 M("blendOp", typeof(global::Puck.World.WorldCameraProgramOp.Blend), typeof(global::Puck.World.WorldCameraProgram), "BlendOp", None),
                 M("clampPitchOp", typeof(global::Puck.World.WorldCameraProgramOp.ClampPitch), typeof(global::Puck.World.WorldCameraProgram), "ClampPitchOp", None),
@@ -7210,6 +7210,7 @@ public static partial class WorldModelShape {
                 M("ripple", typeof(global::Puck.World.WorldOpeningRipple), typeof(global::Puck.World.WorldScreenSource.Session), "Ripple", Read | Write, static value => ((global::Puck.World.WorldScreenSource.Session)value).Ripple),
                 M("attention", typeof(global::Puck.World.WorldSessionAttention), typeof(global::Puck.World.WorldScreenSource.Session), "Attention", Read | Write, static value => ((global::Puck.World.WorldScreenSource.Session)value).Attention),
                 M("windowAdaptation", typeof(global::System.Single), typeof(global::Puck.World.WorldScreenSource.Session), "WindowAdaptation", Read | Write, static value => ((global::Puck.World.WorldScreenSource.Session)value).WindowAdaptation),
+                M("farProductBelow", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldScreenSource.Session), "FarProductBelow", Read | Write, static value => ((global::Puck.World.WorldScreenSource.Session)value).FarProductBelow),
             ],
             []),
         T(typeof(global::Puck.World.WorldScreenSource.Text), true, JsonTypeInfoKind.Object, null,

@@ -2720,7 +2720,7 @@ public static partial class CreationCanonicalizer {
                     Message: $"blend '{blend}' is not recognized.",
                     Path: $"shapes[{i}].blend"
                 ));
-            } else if (shape.Blend is SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction) {
+            } else if ((shape.Blend is { } stairs) && (SdfFieldBlends.OperandOf(value: stairs) == SdfBlendOperand.Steps)) {
                 // A stairs seam needs a radius to step over. Four field levels admit the shape's scope
                 // inside a group's and a text-bearing creation's enclosing scopes.
                 if (!(shape.SmoothRadius > 0f)) {
@@ -2729,7 +2729,7 @@ public static partial class CreationCanonicalizer {
                 if ((shape.Steps is { } steps) && ((steps < 1) || (steps > ShapeScope.MaxSteps))) {
                     errors.Add(item: new(Message: $"steps must be in [1, {ShapeScope.MaxSteps}].", Path: $"shapes[{i}].steps"));
                 }
-            } else if (shape.Blend is SdfBlendOp.Morph) {
+            } else if ((shape.Blend is { } morphing) && (SdfFieldBlends.OperandOf(value: morphing) == SdfBlendOperand.Weight)) {
                 if (shape.Morph is not { } morph) {
                     errors.Add(item: new(Message: "blend 'Morph' needs a morph facet naming its lane and range.", Path: $"shapes[{i}].morph"));
                 } else if (!SdfLanes.IsSlotLane(lane: morph.Lane) || !float.IsFinite(f: morph.From) || !float.IsFinite(f: morph.To) || (morph.From == morph.To)) {

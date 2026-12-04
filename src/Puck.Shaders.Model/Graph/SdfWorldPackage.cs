@@ -606,6 +606,8 @@ public static partial class SdfWorldPackage {
         Written(element: ShaderValueType.Uint, name: ShadeTilesWritten),
         Written(element: ShaderValueType.Uint, name: ShadeArgumentsWritten),
         Read(element: ShaderValueType.Uint, name: HistorySurface),
+        Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
+        Written(element: ShaderValueType.Uint, name: ViewsRateTilesWritten),
         Read(element: ShaderValueType.Uint, name: ViewsProbeHistory),
         Written(element: ShaderValueType.Uint, name: ViewsProbeHistoryWritten),
         Read(element: ShaderValueType.Uint4, name: ViewsReflections),

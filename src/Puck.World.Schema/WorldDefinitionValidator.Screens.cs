@@ -1504,6 +1504,16 @@ public static partial class WorldDefinitionValidator {
         if ((session.WindowAdaptation != 0f) && (session.Projection != WorldScreenProjection.Window)) {
             errors.Add(item: $"{path}.session.windowAdaptation requires projection 'window': only an opening adapts window exposure.");
         }
+        // The far product stands in for what a glass shows while the glass is small on the display, which only a window's
+        // glass is measured by.
+        if (session.FarProductBelow is { } farBelow) {
+            if (!float.IsFinite(f: farBelow) || (farBelow <= 0f)) {
+                errors.Add(item: $"{path}.session.farProductBelow must be finite and positive: it is the display pixels the glass spans.");
+            }
+            if (session.Projection != WorldScreenProjection.Window) {
+                errors.Add(item: $"{path}.session.farProductBelow requires projection 'window': only a window's glass is measured on the display.");
+            }
+        }
 
         if (
             (session.Fallback is { } fallback) &&

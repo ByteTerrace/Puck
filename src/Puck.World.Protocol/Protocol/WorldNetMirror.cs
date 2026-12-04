@@ -17,12 +17,17 @@ public sealed class WorldNetMirror {
     /// delivered node takes its new offset. A net first seen holds the most nodes a net takes, and its first offsets
     /// are both of its endpoints, so a frame never draws it moving in from zero.</summary>
     /// <param name="nodes">The tick's delivered nodes.</param>
-    public void Deliver(ReadOnlySpan<WorldNetNode> nodes) {
+    /// <param name="startsInterval">Whether the delivery starts a new interpolation interval
+    /// (<see cref="WorldSessionMirror.StartsInterval"/>). An image at the tick already held starts none: every net keeps
+    /// its previous offsets and only the delivered nodes' current offsets move.</param>
+    public void Deliver(ReadOnlySpan<WorldNetNode> nodes, bool startsInterval) {
         if (m_restarting) {
             m_restarting = false;
             m_nets.Clear();
         }
-        foreach (var (previous, current) in m_nets.Values) { current.CopyTo(array: previous, index: 0); }
+        if (startsInterval) {
+            foreach (var (previous, current) in m_nets.Values) { current.CopyTo(array: previous, index: 0); }
+        }
         if (nodes.IsEmpty) { return; }
         foreach (var node in nodes) {
             if (((uint)node.Node) >= (uint)(WorldPlacementNet.MaxNodesPerEdge * WorldPlacementNet.MaxNodesPerEdge)) { continue; }

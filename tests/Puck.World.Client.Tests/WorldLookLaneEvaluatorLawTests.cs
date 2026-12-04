@@ -168,10 +168,7 @@ public sealed class WorldLookLaneEvaluatorLawTests {
             actual: count,
             expected: 2
         );
-        mirror.RefreshRows(ordinals: moved.AsSpan(
-            length: count,
-            start: 0
-        ));
+        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         mirror.Apply(fraction: 1f);
         Assert.Equal(
             actual: WorldLookLaneEvaluator.Evaluate(

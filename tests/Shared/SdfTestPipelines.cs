@@ -115,16 +115,32 @@ internal static class SdfTestPipelines {
     public static void ProduceFirstFrame(this SdfWorldResidency residency, in FrameContext context) {
         var copy = context;
 
-        TestLiveness.Until(
+        residency.Until(
             step: () => {
                 residency.BeginFrame();
 
                 return residency.Prepare(context: in copy);
             },
-            reason: () => residency.NotReadyReason,
-            wait: residency.WaitPipelineBuilds
+            reason: () => residency.NotReadyReason
         );
         _ = residency.Stage(context: in context);
+    }
+    // Takes steps until the condition holds, waiting out the residency's pipeline builds between them under the liveness
+    // bound. A refusal (SdfWorldResidency.Refusal) fails the law at once: the residency retries it only when an input it
+    // was built from changes, so waiting never outlasts it. A law that expects a refusal detects it in its step.
+    public static void Until(this SdfWorldResidency residency, Func<bool> step, Func<string?>? reason = null) =>
+        TestLiveness.Until(
+            step: step,
+            reason: reason,
+            wait: cancellationToken => (residency.WaitPipelineBuilds(cancellationToken: cancellationToken) || NotRefused(residency: residency))
+        );
+    // Returns false, the residency having no build in flight, or fails the law with the refusal it stands on.
+    private static bool NotRefused(SdfWorldResidency residency) {
+        if (residency.Refusal is { } refusal) {
+            Xunit.Assert.Fail(message: $"The residency's build was refused, which no wait outlasts: {refusal}");
+        }
+
+        return false;
     }
     // Produces one frame of a ready residency: captures and packs it and submits its upload, as the render graph's
     // preparation does.

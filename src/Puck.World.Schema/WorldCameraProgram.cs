@@ -348,6 +348,18 @@ public enum WorldCameraHistory {
 /// uncovers another surface.</param>
 /// <param name="HalfLife">The seconds in which that share halves.</param>
 public sealed record WorldCameraTrail(float Strength, float HalfLife);
+/// <summary>The clock a camera program moves on over time (<see cref="WorldCameraProgram.Clock"/>): the boom its
+/// <see cref="WorldCameraProgramOp.Dynamics"/> row eases and a group subject's spread settle on it.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(StrictEnumConverter<WorldCameraClock>))]
+public enum WorldCameraClock {
+    /// <summary>The presentation time of the world the program frames (<c>WorldSessionMirror.PresentationSecondsAt</c>):
+    /// the camera stops when its world pauses, and a local view and a portal or session view of the same world move
+    /// together.</summary>
+    World,
+    /// <summary>The process's wall clock: the camera keeps moving while its world is paused, for presentation outside
+    /// the world such as a menu or an editor camera. Not reproducible run to run.</summary>
+    Wall,
+}
 /// <summary>An authored camera program — the ordered op list a rig resolves through every frame.</summary>
 /// <param name="Name">The stable name a <see cref="WorldCameraProgramOp.Blend"/> op selects this program by.</param>
 /// <param name="Version">The instruction-set version.</param>
@@ -361,6 +373,7 @@ public sealed record WorldCameraTrail(float Strength, float HalfLife);
 /// see-through look, a debug view, a photo mode's grade); absent, each surface wears its own material's.</param>
 /// <param name="ShadeMode">How <paramref name="Shade"/> meets each material's own program: laid over it (the default,
 /// <see cref="Puck.SignedDistance.SdfShadeOverride.Wrap"/>), or replacing it.</param>
+/// <param name="Clock">The clock the program moves on over time; absent, the world's (<see cref="WorldCameraClock.World"/>).</param>
 public sealed record WorldCameraProgram(
     [property: DocumentText("a camera program name")] string Name,
     [property: DocumentText("a schema or program version")] string Version,
@@ -369,7 +382,8 @@ public sealed record WorldCameraProgram(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraHistory? History = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraTrail? Trail = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.SignedDistance.SdfShadeOverride? ShadeMode = null
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.SignedDistance.SdfShadeOverride? ShadeMode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraClock? Clock = null
 ) {
     /// <summary>The supported camera-program instruction-set version.</summary>
     public const string CurrentVersion = "puck.camera.program.v1";

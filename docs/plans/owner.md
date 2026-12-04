@@ -4,6 +4,27 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
+- **Shared presentation for restricted sessions.** The proposal stops drawing one stream's scene for another session on the authority's proof, deleting the proof, the frame stamp, the frame door and the relayed table. The design is [frame provenance](disclosure/frame-provenance.md), on `lead/sharing-design`. Fable and Antigravity Neon reviewed it independently. Both say:
+  - drop that mechanism;
+  - don't approve the memo as written.
+
+  Their findings:
+  - The return built on content keys cannot share lighting or shadows between two streams.
+  - The cost table leaves out the 0.6–2.2 GB of host memory and the 175–695 ms crossing hitches that decision 10 measured.
+  - The deletions break the far-product sky path.
+
+  The two reviews offer options that combine:
+  - **Fable:** a window an author marks as "shows what its viewer sees" draws the viewer's own scene and needs no proof. It keeps the mirrors, the self screens and the warm crossing, locally and remotely.
+  - **Neon:** immutable, view-independent products are shared by a digest of their inputs, and sessions of one disclosure class ride one stream on the wire.
+
+  The lead recommends deferring, reshaped that way: build the viewer-relative windows before the relay is deleted, and take the two cheap readings first (the lapse's cost on the 2060, and what a remote player sees today).
+
+  The reports are the messages of `origin/review/sharing-fable` and `origin/review/sharing-neon`.
+
+- **Upstream reports ready for you to file.** Each page under [upstream bugs](../upstream/README.md) marked "Not filed yet" holds its draft. The newest is [DXC's waterfall loop](../upstream/dxc-waterfall-loop.md). It made every earlier Direct3D 12 per-category reading wrong: the sky layers, the shading bins, the probes, the glass probes and the reflection outcomes. Totals were right. The fix is landed and confirmed on the RTX 4070.
+
+- **The player channel's mesh cache sets.** The lead produces them from the commit pushed to `main`. Open items records that the producing Azure account lacks a data role on the official-content container, so the upload fails. If that is still true, granting the role is yours: [the player channel](../development/ci.md#the-player-channel).
+
 - **The Antigravity worktree `puck_gallery_demo_labs`** (under `C:/Users/kittoes0124/.gemini/antigravity/worktrees/Puck/`). Its branch is fully merged into `lead/winter`. It may back your own open Antigravity conversation, so the lead left it in place during the branch cleanup. Delete it, or keep it.
 
 - **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.

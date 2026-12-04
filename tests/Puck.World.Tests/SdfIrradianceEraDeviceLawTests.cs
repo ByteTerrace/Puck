@@ -60,21 +60,21 @@ public sealed class SdfIrradianceEraDeviceLawTests {
         string Reason() => $"{residency.NotReadyReason} {string.Join(separator: " | ", values: residency.Exposures.Describe())} {residency.MeshIrradiance.Describe()}";
 
         // The views read a published table, and the device's camera sample answers the medium's centre.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             Produce();
             return ((residency.Tables?.MeshIrradianceTable is not null) && !residency.VolumeLight.RowsOf(index: 0).IsEmpty);
-        }, reason: Reason, wait: residency.WaitPipelineBuilds);
+        }, reason: Reason);
 
         var ended = residency.Tables!.MeshIrradianceTable!;
         var era = residency.MeshIrradiance.Era;
         var reach = residency.MeshIrradiance.CameraSampleReach;
 
         // Each capture relights the light, one lighting jump; the frame whose capture crosses the era's end starts it.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             source.Jumps++;
             Produce();
             return (residency.MeshIrradiance.Era != era);
-        }, reason: Reason, wait: residency.WaitPipelineBuilds);
+        }, reason: Reason);
 
         var started = residency.MeshIrradiance.CameraSampleReach;
 
@@ -85,18 +85,18 @@ public sealed class SdfIrradianceEraDeviceLawTests {
 
         // The lighting stands from here: the new era's first relight makes a table of its own, which the views bind once
         // the old one is unbound, and the old one is never bound again.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             Produce();
             var bound = residency.Tables!.MeshIrradianceTable;
 
             Assert.False(condition: ReferenceEquals(objA: bound, objB: ended), userMessage: Reason());
             return (bound is not null);
-        }, reason: Reason, wait: residency.WaitPipelineBuilds);
+        }, reason: Reason);
         // The device's camera sample of the new era lands under the reach the era started, which nothing has moved since.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             Produce();
             return !residency.VolumeLight.RowsOf(index: 0).IsEmpty;
-        }, reason: Reason, wait: residency.WaitPipelineBuilds);
+        }, reason: Reason);
         Assert.Equal(expected: started, actual: residency.MeshIrradiance.CameraSampleReach);
         device.WaitIdle();
     }

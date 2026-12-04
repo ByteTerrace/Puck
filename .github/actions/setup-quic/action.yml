@@ -10,7 +10,10 @@ runs:
         curl --fail --silent --show-error --location --retry 6 --retry-all-errors --retry-delay 10 --output "$archive" https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
         echo "c13f01ac7c3001b51a9281d40dde666db5e037e05512840c319832f7852bfec4  $archive" | sha256sum --check --quiet
         sudo -n dpkg -i "$archive"
-        sudo -n apt-get update
-        sudo -n apt-get install -y --no-install-recommends libmsquic
+        # apt waits on a stalled mirror without end by default, so every fetch gives up after a minute without data and
+        # is retried.
+        apt=(-o Acquire::Retries=5 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
+        sudo -n apt-get "${apt[@]}" update
+        sudo -n apt-get "${apt[@]}" install -y --no-install-recommends libmsquic
       shell: bash
   using: composite

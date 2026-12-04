@@ -328,12 +328,19 @@ public sealed partial class WorldScreenBinder {
     /// records of its stream and of the fan-out it holds from), and each frame the residency may draw (<c>frame</c>,
     /// captured this frame, and <c>packed</c>, the one its tables hold) with its stamp (stream, generation, first and last
     /// tick, image revision and the lag mark) and whether the proofs covered
-    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>.</summary>
+    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>, or <c>far</c> for a
+    /// window drawing its world's far product and <c>far-waits</c> for one waiting on the store for it.</summary>
     /// <param name="index">The engine screen-surface index.</param>
     /// <returns>The readout, or <see langword="null"/> when the index carries no session projection.</returns>
     public string? DescribeFrameDoor(int index) {
         if (!m_slots.TryGetValue(key: index, value: out var slot) || (slot.Session is not { } feed)) { return null; }
-        if (!feed.Home && (feed.Route.Window is null)) { return "door=own"; }
+        if (!feed.Home && (feed.Route.Window is null)) {
+            return feed.FarDraw switch {
+                FarWindow.Product => "door=far",
+                FarWindow.Waits => "door=far-waits",
+                _ => "door=own",
+            };
+        }
         if (feed.FrameSharedAt < 0L) { return "door=unjudged"; }
         var builder = new StringBuilder();
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"door={(feed.FrameShared ? "covered" : "refused")}@frame:{feed.FrameSharedAt}");
@@ -395,6 +402,11 @@ public sealed partial class WorldScreenBinder {
     // door that makes a source (SessionResidencyOf, InfinityResidencyOf) makes none while the mirror holds wider content,
     // so the next one is made only from a delivery received under the narrower access. A viewer that may see nothing
     // keeps its source: nothing renders it then, and it is judged again when access returns.
+    //
+    // A source that composes its world's far product (SdfFarProduct) holds that world's whole static scene, whatever the
+    // viewer's mirror holds, so it is charged as content delivered under Everything (ChargeOf): none is made for a viewer
+    // its authority does not prove is handed the whole scene, and the settle releases one the moment its viewer's access
+    // narrows. This is the door every far product passes to be drawn for a viewer, sky layer and window alike.
     private sealed class ContentAccess(WorldSessionMirror mirror, WorldSessionAccess level) {
         private DeliveryMark m_seen = DeliveryMark.Of(mirror: mirror);
         private WorldSessionAccess m_settled = level;
@@ -421,9 +433,12 @@ public sealed partial class WorldScreenBinder {
             if (Mirror > Source) { Source = Mirror; }
             return ((access != WorldSessionAccess.None) && (access < Source));
         }
-        // Whether a source may be made now for a viewer with this access.
-        public bool MayMake(WorldSessionAccess access) => (Mirror <= access);
-        public void Made() => Source = Mirror;
+        // Whether a source may be made now for a viewer with this access, one composing a far product (product) or the
+        // mirror.
+        public bool MayMake(WorldSessionAccess access, bool product) => (ChargeOf(product: product) <= access);
+        public void Made(bool product) => Source = ChargeOf(product: product);
+
+        private WorldSessionAccess ChargeOf(bool product) => (product ? WorldSessionAccess.Everything : Mirror);
     }
     // A mirror's deliveries so far: the definitions, snapshots and state deliveries it applied, one of which moves with
     // every delivery, and the span its ingress holds.
@@ -461,4 +476,9 @@ public sealed partial class WorldScreenBinder {
         : ((observation.Proof is { SharesAuthority: true })
             ? WorldSessionAccess.Everything
             : (observation.CanObserve ? WorldSessionAccess.Disclosed : WorldSessionAccess.None)));
+    // Whether a viewer with this access may be shown its world's far product, or have one named or built from what it is
+    // delivered: only one its authority proves is handed the world's whole scene, since the product holds every static
+    // placement of the world, which a session handed less may not be shown. A viewer handed less draws its world as its
+    // own session delivers it, as any view does.
+    private static bool SeesWhole(WorldSessionAccess access) => (access == WorldSessionAccess.Everything);
 }

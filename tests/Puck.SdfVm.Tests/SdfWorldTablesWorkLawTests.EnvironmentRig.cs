@@ -36,8 +36,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) => Frame with { };
         public void Dispose() => m_view.Dispose();
-        public void Render() => TestLiveness.Until(step: () => m_view.Produce(context: m_context),
-            reason: () => m_view.NotReadyReason, wait: m_view.Residency.WaitPipelineBuilds);
+        public void Render() => m_view.Residency.Until(step: () => m_view.Produce(context: m_context), reason: () => m_view.NotReadyReason);
         // Renders still frames past a drifting sky's hold (SdfSkyEnvironmentRefresh.DriftFrames): an edit that keeps the
         // lit layers' kinds within those frames of the last projection joins the drift the next projection gathers, so a
         // law that wants an edit projected at once passes them first.
@@ -64,11 +63,10 @@ public sealed partial class SdfWorldTablesWorkLawTests {
                 bytes: kernels[SdfKernel.MeshBakeMask].ToArray());
             Assert.True(condition: m_view.Residency.RequestShaderReload(
                 compiler: new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache")), tree: scratch.RootPath));
-            TestLiveness.Until(step: () => {
+            m_view.Residency.Until(step: () => {
                 _ = m_view.Produce(context: m_context);
                 return (m_view.Residency.ShaderReloadStatus.State != "pending");
-            }, reason: () => $"the environment reload is {m_view.Residency.ShaderReloadStatus.State}",
-                wait: m_view.Residency.WaitPipelineBuilds);
+            }, reason: () => $"the environment reload is {m_view.Residency.ShaderReloadStatus.State}");
             Assert.Contains(expected: m_view.Residency.ShaderReloadStatus.State, collection: new[] { "applied", "unchanged" });
             return m_view.Residency.ShaderReloadStatus.ChangedPipelines;
         }

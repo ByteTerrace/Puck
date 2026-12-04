@@ -65,14 +65,13 @@ public sealed class SdfViewsReadinessLawTests {
         // Released, the views kernel builds and the captured program becomes live, including when the film gate has stayed
         // closed since the first capture.
         gate.Set();
-        TestLiveness.Until(
+        residency.Until(
             reason: () => residency.NotReadyReason,
             step: () => {
                 _ = residency.Produce(context: in context);
 
                 return residency.IsReady;
-            },
-            wait: residency.WaitPipelineBuilds
+            }
         );
         TestLiveness.Until(step: () => ready.IsCompleted);
         Assert.True(condition: ready.IsCompletedSuccessfully);

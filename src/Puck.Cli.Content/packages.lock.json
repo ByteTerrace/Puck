@@ -196,13 +196,6 @@
           "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )"
         }
       },
-      "ByteTerrace.Puck.Text": {
-        "type": "Project",
-        "dependencies": {
-          "ByteTerrace.Puck.Assets": "[0.1.0-alpha, )",
-          "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )"
-        }
-      },
       "ByteTerrace.Puck.Transpiler": {
         "type": "Project",
         "dependencies": {

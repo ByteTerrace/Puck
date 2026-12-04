@@ -28,16 +28,17 @@ public static class SdfBoundAlgebra {
     /// <param name="bound">The bound.</param>
     /// <returns><see langword="true"/> for the unbounded state.</returns>
     public static bool IsUnbounded(float bound) => float.IsPositiveInfinity(f: bound);
-    /// <summary>Whether <paramref name="blend"/> is an intersection, whose result is bounded by its smaller operand.</summary>
+    /// <summary>Whether <paramref name="blend"/> is an intersection whose result is bounded by its smaller operand: one
+    /// that reads at least <c>max(a, b)</c>.</summary>
     /// <param name="blend">The blend.</param>
-    /// <returns><see langword="true"/> for <see cref="SdfBlendOp.Intersection"/>, <see cref="SdfBlendOp.SmoothIntersection"/>
-    /// and <see cref="SdfBlendOp.ChamferIntersection"/>.</returns>
+    /// <returns><see langword="true"/> for every intersection but the pipe's, whose bead lays solid outside its
+    /// operands (<see cref="Growth"/>).</returns>
     public static bool IsIntersection(SdfBlendOp blend) => (SdfFieldBlends.Contains(value: blend) && SdfFieldBlends.IsIntersectionOf(value: blend));
     /// <summary>Whether <paramref name="blend"/> is a subtraction whose result is bounded by its accumulated operand: one
     /// that reads at least <c>max(a, -b)</c>. A pipe subtraction is not one, since its bead,
     /// <c>hypot(a, b) - radius</c>, lays solid outside its subject (<see cref="Growth"/>).</summary>
     /// <param name="blend">The blend.</param>
-    /// <returns><see langword="true"/> for every subtraction family member but <see cref="SdfBlendOp.PipeSubtraction"/>.</returns>
+    /// <returns><see langword="true"/> for every subtraction but <see cref="SdfBlendOp.PipeSubtraction"/>.</returns>
     public static bool IsSubtraction(SdfBlendOp blend) => (SdfFieldBlends.Contains(value: blend) && SdfFieldBlends.IsSubtractionOf(value: blend));
     /// <summary>Whether <paramref name="blend"/> only removes from what it blends into: an intersection or a subtraction
     /// (<see cref="IsIntersection"/>, <see cref="IsSubtraction"/>), so the shape it blends has no surface of its own and
@@ -47,10 +48,10 @@ public static class SdfBoundAlgebra {
     public static bool Carves(SdfBlendOp blend) => (IsIntersection(blend: blend) || IsSubtraction(blend: blend));
     /// <summary>Returns how far below the lesser of its operands' readings a blend's result may read, so that wherever
     /// the result reads at most a level <c>λ ≥ 0</c>, the lesser operand reads at most <c>λ</c> plus this: the outward
-    /// growth a composed solid can have past its operands. A smooth union sags by at most a quarter of its radius, a
-    /// chamfered union's bevel by at most half its radius, a pipe (union or subtraction) or stairs union by at most its
-    /// radius; every blend that reads at least the lesser operand (the hard set operations, xor, a morph, the
-    /// intersections, the other subtractions, the grooves) grows nothing. A blend this algebra does not know grows by its
+    /// growth a composed solid can have past its operands. A union grows by its seam profile's depth (a quarter of a
+    /// smooth join's radius, half a chamfer's or the stairs', <c>1 − √½</c> of a round's or a circular join's, a whole
+    /// radius for a pipe, a guide's raised section or the tube); a pipe subtraction or intersection by its radius; every
+    /// blend that reads at least the lesser operand grows nothing. A blend this algebra does not know grows by its
     /// radius.</summary>
     /// <param name="blend">The blend.</param>
     /// <param name="radius">The blend's radius, in field units, as authored; a smooth blend's floors at
@@ -61,13 +62,9 @@ public static class SdfBoundAlgebra {
 
         if (!SdfFieldBlends.Contains(value: blend)) { return magnitude; }
 
-        return SdfFieldBlends.BlendGrowthOf(value: blend) switch {
-            SdfBlendGrowthAction.None => 0f,
-            SdfBlendGrowthAction.QuarterRadiusFloor => (MathF.Max(x: magnitude, y: SdfProgram.SmoothRadiusMin) / 4f),
-            SdfBlendGrowthAction.HalfRadius => (magnitude / 2f),
-            SdfBlendGrowthAction.Radius => magnitude,
-            _ => throw new InvalidOperationException(message: "Invalid BlendGrowth action."),
-        };
+        var floored = (SdfFieldBlends.FloorsRadiusOf(value: blend) ? MathF.Max(x: magnitude, y: SdfProgram.SmoothRadiusMin) : magnitude);
+
+        return ((float)SdfFieldBlends.GrowthScaleOf(value: blend) * floored);
     }
     /// <summary>Composes a bound with the next operand's: the accumulated field <paramref name="blend"/> the operand.</summary>
     /// <param name="accumulated">The bound of the field so far.</param>

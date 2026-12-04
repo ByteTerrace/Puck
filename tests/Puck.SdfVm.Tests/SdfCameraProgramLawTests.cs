@@ -23,11 +23,11 @@ public sealed class SdfCameraProgramLawTests {
         ]);
         var rig = new SdfCameraProgramRig(set, scalarCount: 1, subjectCount: 0);
         rig.Scalars[0] = 1f;
-        var pose = rig.ResolvePose(new SdfAnchor(Vector3.Zero, Quaternion.Identity), default);
+        var pose = rig.ResolvePose(new SdfAnchor(Vector3.Zero, Quaternion.Identity));
         Assert.Equal(new SdfCameraFirstPerson(point, true, 0.5f, 0.45f), pose.FirstPerson);
         Assert.Equal(pose.FirstPerson, rig.FirstPerson);
         rig.Scalars[0] = 0f;
-        Assert.False(rig.ResolvePose(new SdfAnchor(Vector3.Zero, Quaternion.Identity), default).FirstPerson!.Value.Active);
+        Assert.False(rig.ResolvePose(new SdfAnchor(Vector3.Zero, Quaternion.Identity)).FirstPerson!.Value.Active);
     }
     [Fact]
     public void ASelectCarriesItsCaseClearanceAndABlendLerpsTheCloseTargetInTheSubjectsFrame() {
@@ -52,7 +52,7 @@ public sealed class SdfCameraProgramLawTests {
         var rig = new SdfCameraProgramRig(set, scalarCount: 1, subjectCount: 0);
 
         rig.Scalars[0] = 1f;
-        var blended = rig.ResolvePose(anchor: anchor, clock: default).Clearance!.Value;
+        var blended = rig.ResolvePose(anchor: anchor).Clearance!.Value;
 
         // The close target is placed in the subject's frame, turned a quarter about Z: up becomes -X.
         Assert.Equal(-0.6f, blended.CloseTarget.X, tolerance: 1e-5f);
@@ -62,14 +62,14 @@ public sealed class SdfCameraProgramLawTests {
         Assert.Equal(blended, rig.Clearance);
 
         rig.Scalars[0] = 2f;
-        var selected = rig.ResolvePose(anchor: anchor, clock: default).Clearance!.Value;
+        var selected = rig.ResolvePose(anchor: anchor).Clearance!.Value;
 
         Assert.True(selected.Cutaway);
         Assert.Equal(1.1f, selected.MaxRise);
         Assert.Equal(-0.55f, selected.CloseTarget.X, tolerance: 1e-5f);
 
         rig.Scalars[0] = 0f;
-        Assert.Null(rig.ResolvePose(anchor: anchor, clock: default).Clearance);
+        Assert.Null(rig.ResolvePose(anchor: anchor).Clearance);
     }
 
     // The framing the island's seatRig authors (puck.world.json), transcribed op for op.
@@ -244,16 +244,11 @@ public sealed class SdfCameraProgramLawTests {
             Position: Vector3.Zero,
             Orientation: Quaternion.Identity
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
 
         rig.Scalars[0] = 0.5f;
 
         var blended = rig.ResolvePose(
-            anchor: in anchor,
-            clock: in clock
+            anchor: in anchor
         );
 
         Assert.Equal(
@@ -295,8 +290,7 @@ public sealed class SdfCameraProgramLawTests {
                 z: 10f
             ),
             actual: rig.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).Eye
         );
 
@@ -305,8 +299,7 @@ public sealed class SdfCameraProgramLawTests {
         Assert.Equal(
             expected: 3f,
             actual: rig.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).FovRadians
         );
     }
@@ -334,12 +327,7 @@ public sealed class SdfCameraProgramLawTests {
             anchor: new SdfAnchor(
                 Position: Vector3.Zero,
                 Orientation: Quaternion.Identity
-            ),
-            clock: new SdfCameraClock(
-                AuthoritativeTick: 0UL,
-                PresentationSeconds: 0f
-            )
-        );
+            )        );
     }
     // A blend naming an index the set does not carry resolves the degenerate reference framing rather than throwing:
     // a compiler that cannot resolve a name must never hand this evaluator a crash.
@@ -370,12 +358,7 @@ public sealed class SdfCameraProgramLawTests {
             Orientation: Quaternion.Identity
         );
         var pose = rig.ResolvePose(
-            anchor: in anchor,
-            clock: new SdfCameraClock(
-                AuthoritativeTick: 0UL,
-                PresentationSeconds: 0f
-            )
-        );
+            anchor: in anchor        );
 
         Assert.Equal(
             expected: anchor.Position,
@@ -496,15 +479,10 @@ public sealed class SdfCameraProgramLawTests {
             Position: Vector3.Zero,
             Orientation: Quaternion.Identity
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
 
         Assert.Equal(
             actual: clamped.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).Eye,
             expected: (ChasePivotOffset + OrbitRig.Offset(
                 distance: ChaseDistance,
@@ -527,8 +505,7 @@ public sealed class SdfCameraProgramLawTests {
 
         Assert.Equal(
             actual: unclamped.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).Eye,
             expected: (ChasePivotOffset + OrbitRig.Offset(
                 distance: ChaseDistance,
@@ -555,13 +532,8 @@ public sealed class SdfCameraProgramLawTests {
             Position: Vector3.Zero,
             Orientation: Quaternion.Identity
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
         var still = rig.ResolvePose(
-            anchor: in anchor,
-            clock: in clock
+            anchor: in anchor
         );
 
         rig.Look = new SdfCameraLook(
@@ -572,8 +544,7 @@ public sealed class SdfCameraProgramLawTests {
         Assert.Equal(
             expected: still.Eye,
             actual: rig.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).Eye
         );
 
@@ -592,8 +563,7 @@ public sealed class SdfCameraProgramLawTests {
         Assert.NotEqual(
             expected: still.Eye,
             actual: interactive.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).Eye
         );
     }
@@ -615,12 +585,7 @@ public sealed class SdfCameraProgramLawTests {
             Orientation: Quaternion.Identity
         );
         var pose = rig.ResolvePose(
-            anchor: in anchor,
-            clock: new SdfCameraClock(
-                AuthoritativeTick: 0UL,
-                PresentationSeconds: 0f
-            )
-        );
+            anchor: in anchor        );
 
         Assert.Equal(
             expected: (-Vector3.UnitZ * SdfCameraProgramEvaluator.DefaultFocusDistance),
@@ -648,18 +613,13 @@ public sealed class SdfCameraProgramLawTests {
             Position: Vector3.Zero,
             Orientation: Quaternion.Identity
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
 
         rig.Scalars[0] = 1.25f;
 
         Assert.Equal(
             expected: 1.25f,
             actual: rig.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).FovRadians
         );
 
@@ -668,8 +628,7 @@ public sealed class SdfCameraProgramLawTests {
         Assert.Equal(
             expected: 0.75f,
             actual: rig.ResolvePose(
-                anchor: in anchor,
-                clock: in clock
+                anchor: in anchor
             ).FovRadians
         );
     }
@@ -714,12 +673,7 @@ public sealed class SdfCameraProgramLawTests {
             anchor: new SdfAnchor(
                 Position: new Vector3(value: 999f),
                 Orientation: Quaternion.Identity
-            ),
-            clock: new SdfCameraClock(
-                AuthoritativeTick: 0UL,
-                PresentationSeconds: 0f
-            )
-        );
+            )        );
 
         Assert.Equal(
             expected: new Vector3(
@@ -745,11 +699,6 @@ public sealed class SdfCameraProgramLawTests {
             scalarCount: 0,
             subjectCount: 0
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 17UL,
-            PresentationSeconds: 0.5f
-        );
-
         foreach (var anchor in Anchors()) {
             foreach (var liveYaw in new[] { 0f, 0.25f, -1.75f, 3.0f }) {
                 foreach (var livePitch in new[] { 0f, -0.35f, 0.4f, 0.7854f }) {
@@ -764,8 +713,7 @@ public sealed class SdfCameraProgramLawTests {
                         liveYaw: liveYaw
                     );
                     var actual = rig.ResolvePose(
-                        anchor: in anchor,
-                        clock: in clock
+                        anchor: in anchor
                     );
 
                     Assert.Equal(

@@ -123,21 +123,16 @@
       "title": "WorldFarShadows"
     },
     "SdfViewsRate": {
-      "description": "The maximum square shading footprint and the tile classified together, in render pixels.",
+      "description": "The largest spacing a view\u0027s shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter\u0027s phase rotating it through the cell.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "maxRate": {
-          "description": "Shading samples are at most this many pixels apart along each axis.",
+          "description": "Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.",
           "type": "integer",
           "default": 1
-        },
-        "tileSize": {
-          "description": "Edge length of the region that must qualify together.",
-          "type": "integer",
-          "default": 8
         }
       },
       "additionalProperties": false,
@@ -460,7 +455,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
           "default": null
         },
         "nested": {
@@ -3960,6 +3955,14 @@
           "description": "The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer\u0027s exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.",
           "type": "number",
           "default": 0
+        },
+        "farProductBelow": {
+          "description": "The display pixels, finite and positive, under which the glass draws its destination\u0027s far product (the destination\u0027s render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer\u0027s eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -5042,6 +5045,18 @@
       "x-enumDescriptions": {
         "Wrap": "The surface\u0027s own program runs under the laid program (Over): each output the laid program writes replaces the same output of the surface\u0027s, and its surface phase reads what the surface\u0027s wrote as its material, so a surface keeps its pattern and takes the laid light, composition or ink.",
         "Replace": "The laid program alone shades every surface, over each material\u0027s own values, whatever program the material names."
+      }
+    },
+    "WorldCameraClock": {
+      "enum": [
+        "World",
+        "Wall",
+        null
+      ],
+      "title": "WorldCameraClock",
+      "x-enumDescriptions": {
+        "World": "The presentation time of the world the program frames (WorldSessionMirror.PresentationSecondsAt): the camera stops when its world pauses, and a local view and a portal or session view of the same world move together.",
+        "Wall": "The process\u0027s wall clock: the camera keeps moving while its world is paused, for presentation outside the world such as a menu or an editor camera. Not reproducible run to run."
       }
     },
     "WorldAnchorNonNullable": {
@@ -13973,28 +13988,58 @@
         "CubicSmoothUnion",
         "CubicSmoothIntersection",
         "CubicSmoothSubtraction",
+        "CircularSmoothUnion",
+        "CircularSmoothIntersection",
+        "CircularSmoothSubtraction",
+        "RoundUnion",
+        "RoundIntersection",
+        "RoundSubtraction",
+        "StairsIntersection",
+        "GrooveIntersection",
+        "PipeIntersection",
+        "SquareUnion",
+        "SquareSubtraction",
+        "VeeUnion",
+        "VeeSubtraction",
+        "Tube",
         null
       ],
       "title": "SdfBlendOp",
       "x-enumDescriptions": {
-        "Subtraction": "Carves the shape out of everything accumulated so far: max(a, \u2212b). The result is an exact distance only where the subject is the nearest surface. Inside the carved void max(a, \u2212b) returns the subject\u0027s carved-away face or the carve\u0027s own boundary rather than the true clearance, so contact queries see phantom surfaces there: world.collision.probe reads a positive distance with an upward gradient in open air. Extend a carve past every point a body can reach, or build the void from union geometry.",
-        "Intersection": "Intersection with everything accumulated so far \u2014 not with the preceding shape alone. See the accumulator rule on SdfBlendOp.",
-        "Xor": "Symmetric difference: solid where exactly one of the fields is solid (hollow where they overlap).",
-        "SmoothIntersection": "Intersection with a smooth seam (blend radius = instruction Data1.x). Subject to the accumulator rule on SdfBlendOp.",
-        "SmoothSubtraction": "Subtraction with a smooth (filleted) carve seam (blend radius = instruction Data1.x).",
-        "ChamferUnion": "Union with a chamfered (45\u00B0 beveled) seam instead of a round fillet (bevel size = instruction Data1.x) \u2014 the mechanical/CAD look, distinct from SmoothUnion\u0027s organic blob. The chamfer family\u0027s Lipschitz bound can exceed BOTH of its operands: the bevel plane\u0027s gradient is (\u2207a \u00B1 \u2207b)/\u221A2, so composing fields bounded by La and Lb yields max(La, Lb, (La \u002B Lb)/\u221A2). AnalyzeLipschitz therefore folds it once per COMPOSITION, not once per program: the first chamfer against an empty accumulator is the identity, two reach \u221A2, and a longer chain approaches the recurrence\u0027s fixed point 1 \u002B \u221A2. Other composition families retain their own bounds.",
-        "ChamferIntersection": "Intersection with a chamfered (45\u00B0 beveled) seam (bevel size = instruction Data1.x). Composes through the same Lipschitz recurrence as ChamferUnion.",
-        "ChamferSubtraction": "Subtraction with a chamfered (45\u00B0 beveled) carve seam (bevel size = instruction Data1.x). Composes through the same Lipschitz recurrence as ChamferUnion.",
-        "GrooveUnion": "Carves a round seam from the union: max(min(a,b), r - sqrt(a\u00B2\u002Bb\u00B2)). Radius is Data1.x. The tube is measured in field coordinates; its spatial width depends on the surfaces\u0027 angle.",
-        "PipeUnion": "Adds a round seam to the union: min(a,b,sqrt(a\u00B2\u002Bb\u00B2)-r). Radius is Data1.x. Both round seam blends compose derivative bounds as sqrt(La\u00B2\u002BLb\u00B2).",
-        "Morph": "Continuous linear field interpolation between parent accumulator and field scope: (1 - t)\u00B7a \u002B t\u00B7b. t is derived from an instance render lane: t = saturate((lane[Data0.x] - Data0.y) / (Data0.z - Data0.y)). Strictly 1-Lipschitz. PopField compose only.",
-        "GrooveSubtraction": "Carves a round seam while subtracting: max(a, -b, r - sqrt(a\u00B2\u002Bb\u00B2)). Radius is Data1.x. Composes derivative bounds as sqrt(La\u00B2\u002BLb\u00B2).",
-        "PipeSubtraction": "Leaves a round bead while subtracting: min(max(a, -b), sqrt(a\u00B2\u002Bb\u00B2) - r). Radius is Data1.x. Composes derivative bounds as sqrt(La\u00B2\u002BLb\u00B2).",
-        "StairsUnion": "Adds continuous steps of radius r (Data1.x) and step count n (Data1.z) to the union. Strictly 1-Lipschitz. PopField compose only.",
-        "StairsSubtraction": "Carves continuous steps of radius r (Data1.x) and step count n (Data1.z) from the subtraction. Strictly 1-Lipschitz. PopField compose only.",
-        "CubicSmoothUnion": "Union with a smooth seam whose curvature stays continuous (blend radius = instruction Data1.x): the cubic smooth minimum, over the same band as SmoothUnion.",
-        "CubicSmoothIntersection": "Intersection with a smooth seam whose curvature stays continuous (blend radius = instruction Data1.x). Subject to the accumulator rule on SdfBlendOp.",
-        "CubicSmoothSubtraction": "Subtraction with a smooth carve seam whose curvature stays continuous (blend radius = instruction Data1.x)."
+        "Union": "The union with a hard seam.",
+        "SmoothUnion": "The union rounded by the quadratic smooth minimum over the blend radius, sagging a quarter of it.",
+        "Subtraction": "The subtraction with a hard seam. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "Intersection": "The intersection with a hard seam. It intersects everything accumulated so far, not the preceding shape alone.",
+        "Xor": "Keeps each solid where the other is not: the union less the overlap.",
+        "SmoothIntersection": "The intersection rounded by the quadratic smooth minimum over the blend radius, sagging a quarter of it. It intersects everything accumulated so far, not the preceding shape alone.",
+        "SmoothSubtraction": "The subtraction rounded by the quadratic smooth minimum over the blend radius, sagging a quarter of it. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "ChamferUnion": "The union bevelled by a 45\u00B0 plane the blend radius across the seam.",
+        "ChamferIntersection": "The intersection bevelled by a 45\u00B0 plane the blend radius across the seam. It intersects everything accumulated so far, not the preceding shape alone.",
+        "ChamferSubtraction": "The subtraction bevelled by a 45\u00B0 plane the blend radius across the seam. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "GrooveUnion": "The union with a round channel of the blend radius cut along the seam, measured in field units so its width follows the angle the surfaces meet at.",
+        "PipeUnion": "The union with a round bead of the blend radius laid along the seam, measured in field units so its width follows the angle the surfaces meet at.",
+        "Morph": "A scope pop\u0027s morph: the saved field at weight zero and the scope\u0027s field at weight one, each to the raw, the weight its lane\u0027s place between two bounds.",
+        "GrooveSubtraction": "The subtraction with a round channel of the blend radius cut along the seam, measured in field units so its width follows the angle the surfaces meet at. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "PipeSubtraction": "The subtraction with a round bead of the blend radius laid along the seam, measured in field units so its width follows the angle the surfaces meet at. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "StairsUnion": "The union stepped across the blend radius in a scope\u0027s step count of continuous stairs.",
+        "StairsSubtraction": "The subtraction stepped across the blend radius in a scope\u0027s step count of continuous stairs. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "CubicSmoothUnion": "The union rounded by the cubic smooth minimum over the blend radius, continuous in curvature and sagging a sixth of it.",
+        "CubicSmoothIntersection": "The intersection rounded by the cubic smooth minimum over the blend radius, continuous in curvature and sagging a sixth of it. It intersects everything accumulated so far, not the preceding shape alone.",
+        "CubicSmoothSubtraction": "The subtraction rounded by the cubic smooth minimum over the blend radius, continuous in curvature and sagging a sixth of it. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "CircularSmoothUnion": "The union rounded by the circular smooth minimum over the blend radius, an arc across the band sagging 1 \u2212 \u221A\u00BD of it.",
+        "CircularSmoothIntersection": "The intersection rounded by the circular smooth minimum over the blend radius, an arc across the band sagging 1 \u2212 \u221A\u00BD of it. It intersects everything accumulated so far, not the preceding shape alone.",
+        "CircularSmoothSubtraction": "The subtraction rounded by the circular smooth minimum over the blend radius, an arc across the band sagging 1 \u2212 \u221A\u00BD of it. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "RoundUnion": "The union filleted by a quarter circle of the blend radius, exact where the surfaces meet square.",
+        "RoundIntersection": "The intersection filleted by a quarter circle of the blend radius, exact where the surfaces meet square. It intersects everything accumulated so far, not the preceding shape alone.",
+        "RoundSubtraction": "The subtraction filleted by a quarter circle of the blend radius, exact where the surfaces meet square. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "StairsIntersection": "The intersection stepped across the blend radius in a scope\u0027s step count of continuous stairs. It intersects everything accumulated so far, not the preceding shape alone.",
+        "GrooveIntersection": "The intersection with a round channel of the blend radius cut along the seam, measured in field units so its width follows the angle the surfaces meet at. It intersects everything accumulated so far, not the preceding shape alone.",
+        "PipeIntersection": "The intersection with a round bead of the blend radius laid along the seam, measured in field units so its width follows the angle the surfaces meet at. It intersects everything accumulated so far, not the preceding shape alone.",
+        "SquareUnion": "The union raising a square rib the blend radius tall and twice it wide on the running field\u0027s solid, along the candidate\u0027s surface.",
+        "SquareSubtraction": "The subtraction cutting a square channel the blend radius deep and twice it wide into the running field\u0027s solid, along the candidate\u0027s surface. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "VeeUnion": "The union raising a 45\u00B0 ridge the blend radius tall on the running field\u0027s solid, along the candidate\u0027s surface.",
+        "VeeSubtraction": "The subtraction engraving a 45\u00B0 V groove the blend radius deep into the running field\u0027s solid, along the candidate\u0027s surface. Its distance is exact only where the subject is the nearest surface: inside the carved void a contact query reads the carved-away face, so a carve reaches past every point a body can.",
+        "Tube": "The seam alone: a round tube of the blend radius where the two surfaces meet, in the candidate\u0027s material, keeping neither solid."
       }
     },
     "ShapeDomainOpSymmetry": {
@@ -15078,7 +15123,7 @@
           "default": null
         },
         "steps": {
-          "description": "Only with a stairs Blend (StairsUnion, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).",
+          "description": "Only with a stairs Blend (StairsUnion, StairsIntersection, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).",
           "type": [
             "integer",
             "null"
@@ -15315,6 +15360,11 @@
         "shadeMode": {
           "$ref": "#/$defs/SdfShadeOverride",
           "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
+          "default": null
+        },
+        "clock": {
+          "$ref": "#/$defs/WorldCameraClock",
+          "description": "The clock the program moves on over time; absent, the world\u0027s (World).",
           "default": null
         }
       },

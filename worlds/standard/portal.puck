@@ -166,8 +166,8 @@ let portalMirror = {
 }
 
 // A portal row, with the defaults an unconnected, unlettered portal in the world's own frame takes. `to` wires it to one
-// entry for good, with no panel.
-function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = null, library = [], route = null, to = null, panel = true, plaque = null, title = null) = {
+// entry for good, with no panel. `farBelow` is the glass's far threshold (`portalFace`), null for none.
+function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = null, library = [], route = null, to = null, panel = true, plaque = null, title = null, farBelow = null) = {
   id: id
   title: ((title != null) ? title : (((to != null) and (plaque == null)) ? to.title : null))
   x: x
@@ -181,6 +181,7 @@ function portalOf(id, x, z, yaw, look, y = 0, site = frameIdentity, parent = nul
   route: ((to != null) ? 0 : route)
   panel: ((to == null) and panel and (length(library) > 0))
   plaque: plaque
+  farBelow: farBelow
 }
 // The cell value a portal boots on: its route, or, for the mirror, the place after its library's last entry, which its
 // routes take as their fallback.
@@ -385,8 +386,10 @@ function portalDoor(destination, counterpart, open = null, gate = null, otherwis
 // body that touches or passes through; the way back's window is the mirror. `routes`, when not null, points the door and
 // the window at one of a list of destinations by a state cell (`portalRoutes`); `destination`, `counterpart` and
 // `fallback` are then the route it shows before the authority first reads the cell. `otherwise` is where the way back
-// sends a traveller with none (`portalOrigin`).
-template portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null) {
+// sends a traveller with none (`portalOrigin`). `farBelow`, when not null, is the display pixels under which the window
+// draws its destination's far product instead of the destination itself, so a door seen small from afar holds none of
+// the world it shows; null always draws the destination.
+template portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null, farBelow = null) {
   faceSources [
     ({
       face: "glass"
@@ -406,6 +409,7 @@ template portalFace(destination, counterpart, fallback, routes = null, open = nu
         attention: portalAttention
         ripple: portalRipple
         windowAdaptation: portalWindowAdaptation
+        farProductBelow: farBelow
       }
     } with ((routes == null) ? {} : { routes: routes }))
   ]
@@ -469,7 +473,13 @@ function portalReferences(library) = map(
 )
 function portalDestinations(library) = map(
   distinct(flatMap(library, portalTargets)),
-  entry => { durability: persisted, name: $"{entry.destination}", reference: $"{entry.destination}", scope: global, starts: (entry.starts == true) }
+  entry => {
+    durability: persisted
+    name: $"{entry.destination}"
+    reference: $"{entry.destination}"
+    scope: global
+    starts: (entry.starts == true)
+  }
 )
 
 // Where a routed portal's panel stands, facing +Z from the portal's foot: right of the frame, a step before its glass.
@@ -520,7 +530,8 @@ template portalPlacements(portals) {
         counterpart: portalRouteOf(portal).counterpart,
         fallback: portalRouteOf(portal).fallback,
         routes: portalRoutes(portal),
-        otherwise: portalOtherwiseOf(portal)
+        otherwise: portalOtherwiseOf(portal),
+        farBelow: portal.farBelow
       )
     }
   }

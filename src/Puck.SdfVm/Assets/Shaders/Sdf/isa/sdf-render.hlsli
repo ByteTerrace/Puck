@@ -150,9 +150,12 @@
 #define SDF_VISIBILITY_SOURCE_MASK          0x3FFFFFFFu
 #define SDF_VISIBILITY_GROUP_EDGE           8u
 #define SDF_SURFACE_TILE_EDGE               16u
-#define SDF_SHADE_BINS                      2u
-#define SDF_SHADE_TILE_HEADER_WORDS         7u
-#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    6u
+#define SDF_SHADE_BINS                      4u
+#define SDF_SHADE_BIN_QUARTER               2u
+#define SDF_SHADE_QUARTER_TILES             4u
+#define SDF_SHADE_TILE_PLANES               3u
+#define SDF_SHADE_TILE_HEADER_WORDS         13u
+#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    12u
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u

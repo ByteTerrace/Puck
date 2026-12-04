@@ -104,15 +104,14 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
             );
         }
 
-        TestLiveness.Until(
+        first.Until(
             step: () => {
                 Produce();
 
                 return (first.IsReady && passes.HasRenderedResolvedView(instance: SdfTestView.Instance) &&
                     (owned.Node(instance: 0).Extent == (Extent, Extent)) && !owned.Node(instance: 0).IsBuildingCandidate);
             },
-            reason: () => first.NotReadyReason,
-            wait: first.WaitPipelineBuilds
+            reason: () => first.NotReadyReason
         );
 
         var counter = passes.CounterOf(instance: SdfTestView.Instance)!.Revision;
@@ -147,14 +146,13 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
         );
         Assert.Equal(actual: passes.HasRenderedResolvedView(instance: SdfTestView.Instance), expected: followsInPlace);
         // Either way the view goes on to render the other residency.
-        TestLiveness.Until(
+        other.Until(
             step: () => {
                 Produce();
 
                 return passes.HasRenderedResolvedView(instance: SdfTestView.Instance);
             },
-            reason: () => other.NotReadyReason,
-            wait: other.WaitPipelineBuilds
+            reason: () => other.NotReadyReason
         );
         Assert.Equal(
             actual: (passes.CounterOf(instance: SdfTestView.Instance)!.Revision == counter),

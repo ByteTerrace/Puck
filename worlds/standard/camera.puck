@@ -77,19 +77,22 @@ function overviewCamera(name = "overview", origin = [0, 0, 0], eyeOffset = [0, 1
 // subject the camera aims at and `aim` the aim's offset from it in world axes; with no `frames` the camera looks along
 // the ridden thing's facing, `focusDistance` metres out. `response` names a `dynamics` row the eye's boom from its aim
 // eases on, so the shot trails a quick move and settles as a hand-held camera does (`cameraOperatorResponse()` authors
-// one); with none the eye holds rigid on what it rides. `fov` is the vertical field of view in radians, and `width` by
-// `height` the pixels a screen or a HUD frame showing the camera renders.
+// one); with none the eye holds rigid on what it rides. `clock` is the clock that ease runs on: `World`, the world's
+// presentation time, stops with the world when it pauses and moves as every other view of the world does; `Wall` keeps
+// easing while the world is paused, for a camera that stands outside the world. `fov` is the vertical field of view in
+// radians, and `width` by `height` the pixels a screen or a HUD frame showing the camera renders.
 //
 // An operator in the world is a body that moves under its own program, ridden as `entity(index:)`: the standard's
 // companion (companion.puck) follows its owner everywhere, so `ridingCamera(rides: entity(index: <its slot>),
 // frames: seat(), aim: [0, 1.2, 0], response: "camera-operator")` films its owner from wherever it flies.
-function ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, width = 960, height = 540) = {
+function ridingCamera(name, rides, eyeOffset = [0, 0, 0], frames = null, aim = [0, 0, 0], fov = 1.0, focusDistance = 6, response = null, clock = "World", width = 960, height = 540) = {
   name: name
   renderHeight: height
   renderWidth: width
   rig {
     name: name
     version: "puck.camera.program.v1"
+    clock: clock
     operations: concat(
       [anchor(subject: rides), offset(value: eyeOffset)],
       ((frames == null) ? [lookAt(focusDistance: focusDistance)] : [

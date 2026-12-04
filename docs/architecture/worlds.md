@@ -906,7 +906,20 @@ An observation feed provides:
 - per-sink exception isolation with detach-on-fault;
 - bounded queues and backpressure;
 - redaction and fidelity enforcement at every projection/read door, including queries;
-- the destination presentation clock and step width.
+- the destination presentation clock, read from each image's engine tick and the interval since the image before
+  it, which a sampled stream delivers as the whole sampled interval rather than one tick's width
+  (`WorldSessionMirror.PresentationSeconds`); an image at the tick already held, such as a paused world's edit, starts
+  no interval and leaves the clock where it was. One rule decides that (`WorldSessionMirror.StartsInterval`), and every
+  per-image endpoint reads it: such an image replaces the current pose, sampled size, net node and bound state value
+  (the field cells and action state it carries included) in place and keeps the previous one, so a paused edit
+  mid-interpolation moves a body or an eased value by the edit alone. The state mirror reads each image once, in one
+  refresh under that decision (`WorldStateMirror.Advance`), so no bound value is shifted twice in one tick. The local view's
+  frame clock stands at the same time as the poses (`WorldSessionMirror.PresentationTicksAt`), so a local view and a
+  session view of one world read one clock. Everything of the world that moves over time in either view moves on it: the
+  frame's time, a named camera's boom, the creations' animation and a surface text's effects, so all of it stops while
+  the world is paused. What stands outside the world reads the host's own interval (the window layout's transitions, a
+  seat camera's response to its player's look, the HUD), and a camera program that stands outside it says so with
+  `clock: Wall`.
 
 The in-process output hub delivers synchronously on the tick thread. Its snapshots borrow reused storage,
 so each sink consumes or copies them before returning. The federation projection sink copies encoded records

@@ -3760,7 +3760,7 @@ export type SdfAmbientOcclusion = {
 
 export type SdfAxis = "X" | "Y" | "Z";
 
-export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction";
+export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction" | "CircularSmoothUnion" | "CircularSmoothIntersection" | "CircularSmoothSubtraction" | "RoundUnion" | "RoundIntersection" | "RoundSubtraction" | "StairsIntersection" | "GrooveIntersection" | "PipeIntersection" | "SquareUnion" | "SquareSubtraction" | "VeeUnion" | "VeeSubtraction" | "Tube";
 
 /**
  * The feature measure a cellular pattern reads.
@@ -4260,17 +4260,13 @@ export type SdfSweepParameters = {
 };
 
 /**
- * The maximum square shading footprint and the tile classified together, in render pixels.
+ * The largest spacing a view's shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter's phase rotating it through the cell.
  */
 export type SdfViewsRate = {
   /**
-   * Shading samples are at most this many pixels apart along each axis.
+   * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
    */
   maxRate?: number;
-  /**
-   * Edge length of the region that must qualify together.
-   */
-  tileSize?: number;
 };
 
 /**
@@ -4556,7 +4552,7 @@ export type ShapeDocument = {
    */
   elongate?: DocumentVector3;
   /**
-   * Only with a stairs Blend (StairsUnion, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
+   * Only with a stairs Blend (StairsUnion, StairsIntersection, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
    */
   steps?: number | null;
   /**
@@ -7197,6 +7193,8 @@ export type WorldCameraBoom = {
   step: number;
 };
 
+export type WorldCameraClock = "World" | "Wall";
+
 export type WorldCameraHistory = "Kept" | "None" | "Trail";
 
 /**
@@ -7235,6 +7233,10 @@ export type WorldCameraProgram = {
    * How Shade meets each material's own program: laid over it (the default, Wrap), or replacing it.
    */
   shadeMode?: SdfShadeOverride | null;
+  /**
+   * The clock the program moves on over time; absent, the world's (World).
+   */
+  clock?: WorldCameraClock | null;
 };
 
 /**
@@ -13394,7 +13396,7 @@ export type WorldQualityPreset = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -13759,7 +13761,7 @@ export type WorldRenderDefaults = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -16259,6 +16261,10 @@ export type WorldScreenSourceSession = {
    * The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.
    */
   windowAdaptation?: number;
+  /**
+   * The display pixels, finite and positive, under which the glass draws its destination's far product (the destination's render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer's eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.
+   */
+  farProductBelow?: number | null;
 };
 
 /**

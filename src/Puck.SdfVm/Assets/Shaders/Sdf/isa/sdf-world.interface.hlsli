@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/81fff887a9754605bbe55efa939c126b1a4ce92fc5887eb4f5708b27cd9ca847). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/b18afcfee2632a4146f383b93fd8cafa01246fb1d557eb4fc4f1100a009b2c43). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -276,8 +276,8 @@ struct SdfWorldPass {
     [[vk::offset(3468)]] uint _pad3468;
     [[vk::offset(3472)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaF639F2F7 : register(b0, space3);
-#define passGroup passGroupIsaF639F2F7
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa4B6D265B : register(b0, space3);
+#define passGroup passGroupIsa4B6D265B
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);
@@ -311,19 +311,21 @@ struct SdfWorldPass {
 [[vk::binding(158, 3)]] RWStructuredBuffer<uint> sdfShadeTilesRW : register(u158, space3);
 [[vk::binding(159, 3)]] RWStructuredBuffer<uint> sdfShadeArgumentsRW : register(u159, space3);
 [[vk::binding(160, 3)]] StructuredBuffer<uint> historySurface : register(t160, space3);
-[[vk::binding(161, 3)]] StructuredBuffer<uint> sdfViewsProbeHistory : register(t161, space3);
-[[vk::binding(162, 3)]] RWStructuredBuffer<uint> sdfViewsProbeHistoryRW : register(u162, space3);
-[[vk::binding(163, 3)]] StructuredBuffer<uint4> sdfViewsReflections : register(t163, space3);
-[[vk::binding(164, 3)]] RWStructuredBuffer<uint4> sdfViewsReflectionsRW : register(u164, space3);
-[[vk::binding(165, 3)]] Texture2D<float4> sdfReflectionHistory : register(t165, space3);
-[[vk::binding(166, 3)]] StructuredBuffer<uint> sdfReflectionDepth : register(t166, space3);
-[[vk::binding(167, 3)]] RWStructuredBuffer<uint> sdfReflectionDepthRW : register(u167, space3);
-[[vk::binding(168, 3)]] RWStructuredBuffer<uint> sdfReflectionColorRW : register(u168, space3);
-[[vk::binding(169, 3)]] RWStructuredBuffer<uint> sdfFieldColorsRW : register(u169, space3);
-[[vk::binding(170, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t170, space3);
-[[vk::binding(171, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t171, space3);
-[[vk::binding(172, 3)]] StructuredBuffer<uint2> sdfReflectionPixels : register(t172, space3);
-[[vk::binding(173, 3)]] RWStructuredBuffer<uint2> sdfReflectionPixelsRW : register(u173, space3);
+[[vk::binding(161, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t161, space3);
+[[vk::binding(162, 3)]] RWStructuredBuffer<uint> sdfViewsRateTilesRW : register(u162, space3);
+[[vk::binding(163, 3)]] StructuredBuffer<uint> sdfViewsProbeHistory : register(t163, space3);
+[[vk::binding(164, 3)]] RWStructuredBuffer<uint> sdfViewsProbeHistoryRW : register(u164, space3);
+[[vk::binding(165, 3)]] StructuredBuffer<uint4> sdfViewsReflections : register(t165, space3);
+[[vk::binding(166, 3)]] RWStructuredBuffer<uint4> sdfViewsReflectionsRW : register(u166, space3);
+[[vk::binding(167, 3)]] Texture2D<float4> sdfReflectionHistory : register(t167, space3);
+[[vk::binding(168, 3)]] StructuredBuffer<uint> sdfReflectionDepth : register(t168, space3);
+[[vk::binding(169, 3)]] RWStructuredBuffer<uint> sdfReflectionDepthRW : register(u169, space3);
+[[vk::binding(170, 3)]] RWStructuredBuffer<uint> sdfReflectionColorRW : register(u170, space3);
+[[vk::binding(171, 3)]] RWStructuredBuffer<uint> sdfFieldColorsRW : register(u171, space3);
+[[vk::binding(172, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t172, space3);
+[[vk::binding(173, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t173, space3);
+[[vk::binding(174, 3)]] StructuredBuffer<uint2> sdfReflectionPixels : register(t174, space3);
+[[vk::binding(175, 3)]] RWStructuredBuffer<uint2> sdfReflectionPixelsRW : register(u175, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfWorldPushedIndex {
@@ -459,29 +461,38 @@ void puckCountWork(uint steps, uint texels) {
 // Named rows are disjoint from the plain pass row; the ledger sums both once the submission completes.
 // The active lanes may name different rows (divergent layer evaluation): each distinct row among them in turn
 // sums its lanes' counts across the wave, and that row's first lane adds each sum, so a wave adds once a row
-// rather than once a lane.
+// rather than once a lane. Every active lane stays in the loop, whose exit is a wave-uniform value: the waterfall
+// form (loop until WaveReadLaneFirst(detail) == detail, then break) leaves the other lanes in a loop with no side
+// effect, which DXC's -O3 assumes terminates, so it deletes the test and every lane adds into the first lane's row.
 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
-    [loop] for (;;) {
-        if (WaveReadLaneFirst(detail) == detail) {
-            uint waveSteps = WaveActiveSum(steps);
-            uint waveTexels = WaveActiveSum(texels);
-            uint waveEvaluations = WaveActiveSum(evaluations);
-            uint waveHashes = WaveActiveSum(hashes);
-            uint waveLoads = WaveActiveSum(loads);
+    bool pending = true;
 
-            if (WaveIsFirstLane()) {
-                uint row = ((passGroup.workCounterRowDetail + detail) * PuckWorkRowWords);
-                puckAddWork((row + PuckWorkStepsWord), waveSteps);
-                puckAddWork((row + PuckWorkTexelsWord), waveTexels);
-                puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
-                puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
-                puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
-            }
+    [loop] for (;;) {
+        uint next = WaveActiveMin(pending ? detail : 0xFFFFFFFFu);
+
+        if (next == 0xFFFFFFFFu) {
             break;
         }
+
+        bool mine = (pending && (detail == next));
+        uint waveSteps = WaveActiveSum(mine ? steps : 0u);
+        uint waveTexels = WaveActiveSum(mine ? texels : 0u);
+        uint waveEvaluations = WaveActiveSum(mine ? evaluations : 0u);
+        uint waveHashes = WaveActiveSum(mine ? hashes : 0u);
+        uint waveLoads = WaveActiveSum(mine ? loads : 0u);
+
+        if (WaveIsFirstLane()) {
+            uint row = ((passGroup.workCounterRowDetail + next) * PuckWorkRowWords);
+            puckAddWork((row + PuckWorkStepsWord), waveSteps);
+            puckAddWork((row + PuckWorkTexelsWord), waveTexels);
+            puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
+            puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
+            puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
+        }
+        pending = (pending && !mine);
     }
 }
 void puckCountShapes(uint shapes, uint gradients) {

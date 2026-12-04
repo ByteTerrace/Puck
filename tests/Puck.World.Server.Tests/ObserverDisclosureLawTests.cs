@@ -95,7 +95,7 @@ public sealed class ObserverDisclosureLawTests {
         );
     }
     [Fact]
-    public void ProjectionSamplerRefusesInvalidCadenceAndNonIncreasingTicks() {
+    public void ProjectionSamplerRefusesInvalidCadenceAndEarlierTicks() {
         Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new WorldProjectionSampler(updateSeconds: -0.01f));
         Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new WorldProjectionSampler(updateSeconds: float.NaN));
         Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new WorldProjectionSampler(updateSeconds: (WorldObserverDisclosure.MaximumUpdateSeconds + 0.01f)));
@@ -113,10 +113,46 @@ public sealed class ObserverDisclosureLawTests {
             projected: out _,
             snapshot: in snapshot
         ));
+        var earlier = snapshot with { Tick = 6UL };
         Assert.Throws<ArgumentException>(testCode: () => sampler.TryProject(
             projected: out _,
-            snapshot: in snapshot
+            snapshot: in earlier
         ));
+    }
+    // A paused world's administrative edit is emitted at the tick the world stands at, carrying the last step's width.
+    // The sampler takes it in record order and delivers it at once, charging the cadence nothing for it, so the images
+    // after it are paced by the ticks that actually elapse.
+    [Fact]
+    public void AnEditAtTheObservedTickIsDueAndChargesTheCadenceNothing() {
+        var width = Fixtures.StepTicksAt(rateHz: Fixtures.RecordedTraceRateHz);
+        var sampler = new WorldProjectionSampler(updateSeconds: 0.03f);
+        WorldSnapshot At(ulong tick, long raw = 0L) => new(
+            Tick: tick, Revision: 0, StepTicks: width, Entries: Array.Empty<EntitySnapshot>(), Authority: "boot",
+            FieldCells: ((raw == 0L) ? [] : new[] { new FieldCellDelta(Cell: 2, Field: 0, Raw: raw) }));
+
+        var first = At(tick: 1UL);
+        Assert.True(condition: sampler.TryProject(projected: out _, snapshot: in first));
+        var stepped = At(tick: 2UL);
+        Assert.False(condition: sampler.TryProject(projected: out _, snapshot: in stepped));
+
+        var edit = At(tick: 2UL, raw: 5L);
+        Assert.True(condition: sampler.TryProject(projected: out var administrative, snapshot: in edit));
+        Assert.Equal(expected: 2UL, actual: administrative.Tick);
+        Assert.Equal(expected: width, actual: administrative.StepTicks);
+        Assert.Equal(expected: [5L], actual: administrative.FieldCells.Span.ToArray().Select(selector: static delta => delta.Raw));
+
+        var again = At(tick: 2UL, raw: 6L);
+        Assert.True(condition: sampler.TryProject(projected: out var repeated, snapshot: in again));
+        Assert.Equal(expected: 0UL, actual: repeated.StepTicks);
+
+        var steps = (Puck.Maths.FixedTickConversion.DurationEngineTicks(seconds: 0.03m) + width - 1UL) / width;
+        for (var tick = 3UL; tick < (2UL + steps); tick++) {
+            var skipped = At(tick: tick);
+            Assert.False(condition: sampler.TryProject(projected: out _, snapshot: in skipped), userMessage: $"tick {tick}");
+        }
+        var due = At(tick: (2UL + steps));
+        Assert.True(condition: sampler.TryProject(projected: out var resumed, snapshot: in due));
+        Assert.Equal(expected: (steps * width), actual: resumed.StepTicks);
     }
     [Fact]
     public void RadiusPolicy_FiltersOneSink_WhileTheControlSinkSeesAll() {

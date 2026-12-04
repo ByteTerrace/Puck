@@ -1,0 +1,237 @@
+// The blend lab (README.md): every seam profile in every role it takes, each a grey box joined to an orange sphere by one
+// blend, on plinths on a bare floor. A row is a profile and a column a role: union on the left, intersection in the
+// middle and subtraction on the right, as the seat looks down the rows; a guide (square, V) has no intersection, and the
+// last row holds the two blends with one role, xor and the tube. The colours show the material rule: where a sphere's
+// orange reaches the surface the candidate won the seam there. Each row's sign names its profile. Boot it with
+// `--world worlds/debug/labs/blends.puck`; `debug.go <row>` stands a body in the aisle beside a row.
+
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-blends"
+
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+import "../../standard/inter"
+
+metadata {
+  title: "Blend lab"
+  description: "Every seam profile in every role, each a box joined to a sphere: a row per profile and a column per role."
+}
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+// The rows, nearest first: a profile's name (its row's spawn point), its sign, the radius its seams take in metres, the
+// stairs' step count (null for every other profile) and its blends, each in its column (0 union, 1 intersection, 2
+// subtraction).
+let blendRows = [
+  {
+    name: "hard"
+    title: "HARD SEAMS"
+    note: "Union, intersection and subtraction with no radius: the sharp edges every other row rounds, bevels or decorates."
+    radius: 0
+    steps: null
+    cells [{ blend: "Union", column: 0 }, { blend: "Intersection", column: 1 }, { blend: "Subtraction", column: 2 }]
+  }
+  {
+    name: "smooth"
+    title: "QUADRATIC SMOOTH"
+    note: "The quadratic smooth minimum over 12 cm: continuous in slope, sinking the seam a quarter of the radius."
+    radius: 0.12
+    steps: null
+    cells [{ blend: "SmoothUnion", column: 0 }, { blend: "SmoothIntersection", column: 1 }, { blend: "SmoothSubtraction", column: 2 }]
+  }
+  {
+    name: "cubic"
+    title: "CUBIC SMOOTH"
+    note: "The cubic smooth minimum over 12 cm: continuous in curvature, so its highlight runs on without a kink."
+    radius: 0.12
+    steps: null
+    cells [{ blend: "CubicSmoothUnion", column: 0 }, { blend: "CubicSmoothIntersection", column: 1 }, { blend: "CubicSmoothSubtraction", column: 2 }]
+  }
+  {
+    name: "circular"
+    title: "CIRCULAR SMOOTH"
+    note: "The circular smooth minimum over 12 cm: an arc across the band, the deepest of the three smooth seams."
+    radius: 0.12
+    steps: null
+    cells [{ blend: "CircularSmoothUnion", column: 0 }, { blend: "CircularSmoothIntersection", column: 1 }, { blend: "CircularSmoothSubtraction", column: 2 }]
+  }
+  {
+    name: "round"
+    title: "ROUND FILLET"
+    note: "A quarter circle of 10 cm, exact where the faces meet square, and sharp again past the fillet."
+    radius: 0.1
+    steps: null
+    cells [{ blend: "RoundUnion", column: 0 }, { blend: "RoundIntersection", column: 1 }, { blend: "RoundSubtraction", column: 2 }]
+  }
+  {
+    name: "chamfer"
+    title: "CHAMFER"
+    note: "A 45 degree bevel 8 cm across the seam: the machined edge."
+    radius: 0.08
+    steps: null
+    cells [{ blend: "ChamferUnion", column: 0 }, { blend: "ChamferIntersection", column: 1 }, { blend: "ChamferSubtraction", column: 2 }]
+  }
+  {
+    name: "stairs"
+    title: "STAIRS"
+    note: "Four steps across 20 cm, climbing the seam in every role."
+    radius: 0.2
+    steps: 4
+    cells [{ blend: "StairsUnion", column: 0 }, { blend: "StairsIntersection", column: 1 }, { blend: "StairsSubtraction", column: 2 }]
+  }
+  {
+    name: "groove"
+    title: "GROOVE"
+    note: "The hard seam with a round channel 5 cm across cut along it, in every role."
+    radius: 0.05
+    steps: null
+    cells [{ blend: "GrooveUnion", column: 0 }, { blend: "GrooveIntersection", column: 1 }, { blend: "GrooveSubtraction", column: 2 }]
+  }
+  {
+    name: "pipe"
+    title: "PIPE"
+    note: "The hard seam with a round bead 5 cm across laid along it, in every role."
+    radius: 0.05
+    steps: null
+    cells [{ blend: "PipeUnion", column: 0 }, { blend: "PipeIntersection", column: 1 }, { blend: "PipeSubtraction", column: 2 }]
+  }
+  {
+    name: "square"
+    title: "SQUARE SECTION"
+    note: "The sphere only guides: a square rib 4 cm tall raised on the box along it, or a channel cut into the box."
+    radius: 0.04
+    steps: null
+    cells [{ blend: "SquareUnion", column: 0 }, { blend: "SquareSubtraction", column: 2 }]
+  }
+  {
+    name: "vee"
+    title: "V SECTION"
+    note: "The sphere only guides: a 45 degree ridge 5 cm tall raised on the box along it, or a V groove engraved into it."
+    radius: 0.05
+    steps: null
+    cells [{ blend: "VeeUnion", column: 0 }, { blend: "VeeSubtraction", column: 2 }]
+  }
+  {
+    name: "single"
+    title: "XOR AND TUBE"
+    note: "Left, the solids where they do not overlap. Middle, the seam alone: a 4 cm tube where the faces meet."
+    radius: 0.04
+    steps: null
+    cells [{ blend: "Xor", column: 0 }, { blend: "Tube", column: 1 }]
+  }
+]
+
+// Where each column's sphere stands against the box (a half size of 0.32 m, centred 1.2 m up): out across the box's
+// front, top and right corner for a union or a cut, and nearer the centre and larger for the middle column, so a
+// rounded overlap reads.
+let blendTools = [
+  { position [0.22, 1.42, 0.16], scale [0.28, 0.28, 0.28] }
+  { position [0.08, 1.28, 0.06], scale [0.42, 0.42, 0.42] }
+  { position [0.22, 1.42, 0.16], scale [0.28, 0.28, 0.28] }
+]
+let blendColumnStep = 1.8
+let blendRowStep = 3.2
+let blendFirstRow = -2
+function blendColumnX(column) = ((column - 1) * blendColumnStep)
+function blendRowZ(row) = (blendFirstRow - (row * blendRowStep))
+
+// Each row's spawn point stands in the aisle on its right, this far right of the row's middle exhibit and toward the
+// seat, facing that exhibit so a view from it frames the row's three: a yaw θ faces (−sin θ, −cos θ) in x and z, so the
+// yaw is atan2 of the offset, in degrees.
+let blendAisleX = 4
+let blendAisleZ = 1.4
+let blendAisleYaw = (atan2(blendAisleX, blendAisleZ) * 57.29577951308232)
+
+// The seat boots before the rows, looking down them.
+spawnPoints: concat(
+  [{ id: "hero", position [0, 0, 4], yawDegrees: 0 }],
+  map(range(0, length(blendRows)), r => { id: blendRows[r].name, position [blendAisleX, 0, (blendRowZ(r) + blendAisleZ)], yawDegrees: blendAisleYaw })
+)
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the blend lab's places (hero before the rows, or a row by its profile: hard, smooth, cubic, circular, round, chamfer, stairs, groove, pipe, square, vee, single) and returns the view to the play layout's chase camera."
+  )
+]
+
+labFloor(halfX: 10, halfZ: 46)
+interText()
+
+labSign(
+  id: "blend-sign",
+  title: "BLEND LAB",
+  note: "A row per seam profile, a column per role: union left, intersection middle, subtraction right. Orange shows where the sphere wins the seam's material.",
+  x: -5,
+  z: 1.5
+)
+
+for (row, r) in blendRows {
+  labSign(id: $"blend-sign-{row.name}", title: row.title, note: row.note, x: -5, z: blendRowZ(r))
+}
+
+prototypes {
+  // The plinth every exhibit stands on, its top at the box's underside.
+  prototype "blend-plinth" {
+    document {
+      name: "blend-plinth"
+      schema: "puck.creation.v2"
+      palette [{ color: "#4A4A4C", roughness: 0.6, specular: 0.04 }]
+      shape Box "plinth" {
+        material: 0
+        position [0, 0.44, 0]
+        scale [0.14, 0.44, 0.14]
+      }
+    }
+  }
+  for row in blendRows {
+    for cell in row.cells {
+      prototype $"blend-{cell.blend}" {
+        document {
+          name: $"blend-{cell.blend}"
+          schema: "puck.creation.v2"
+          palette [
+            { color: "#B8B4AC", roughness: 0.55, specular: 0.04 }
+            { color: "#E07A2E", roughness: 0.45, specular: 0.04 }
+          ]
+          shape Box "subject" {
+            material: 0
+            position [0, 1.2, 0]
+            scale [0.32, 0.32, 0.32]
+          }
+          shape Sphere "tool" {
+            blend: cell.blend
+            material: 1
+            position: blendTools[cell.column].position
+            scale: blendTools[cell.column].scale
+            smooth: row.radius
+            steps: row.steps
+          }
+        }
+      }
+    }
+  }
+}
+
+placements {
+  for (row, r) in blendRows {
+    for cell in row.cells {
+      placement $"blend-{cell.blend}" {
+        prototype: $"blend-{cell.blend}"
+        position [blendColumnX(cell.column), 0, blendRowZ(r)]
+        solid
+      }
+      placement $"blend-{cell.blend}-plinth" {
+        prototype: "blend-plinth"
+        position [blendColumnX(cell.column), 0, blendRowZ(r)]
+        solid
+      }
+    }
+  }
+}

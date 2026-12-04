@@ -318,9 +318,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private int m_solidHoldingRevision;
     private WorldDocumentVersion m_documentVersion;
 
-    // The field and document rows a snapshot's cell writes moved, handed to the state mirror.
-    private readonly int[] m_movedCells = new int[StateCapacity.MaxRows];
-    private readonly int[] m_movedBodyState = new int[WorldDocumentStateView.MaxMovedBodyState];
+    // The rows a snapshot moved, handed to the state mirror's one refresh: the field and document rows its cell writes
+    // moved, then the action-state rows its entries moved.
+    private readonly int[] m_movedRows = new int[StateCapacity.MaxRows + WorldDocumentStateView.MaxMovedBodyState];
 
     // The accepted-lever applier (see WorldSessionLeverSink). Optional so a client composed without the presentation
     // services — a headless or test host — simply drops accepted levers rather than failing to construct.
@@ -441,7 +441,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     private long m_arrivalTimestamp;
 
-    /// <summary>The last delivered snapshot's step width, in engine ticks.</summary>
+    /// <summary>Gets the engine ticks the authority's clock advanced between the latest image that advanced the tick and
+    /// the image before it: the interval the interpolation spans, a sampled stream's whole interval rather than one
+    /// tick's width. An image at the tick already held leaves it as it was.</summary>
     public ulong StepTicks { get; private set; }
     /// <summary>The presentation fraction since the last snapshot arrived, shared with session views.</summary>
     public float InterpolationAlpha => WorldSessionMirror.ResolveInterpolationAlpha(
@@ -1519,23 +1521,20 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
         m_solidScaleAlpha = 1f;
-        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span);
-        m_nets.Deliver(nodes: snapshot.Nets.Span);
-        m_poses.Begin();
+        // The one decision every per-image endpoint of this delivery reads: the poses, the sampled sizes, the nets, the
+        // easers' decay, the interval and its arrival.
+        var elapsed = WorldSessionMirror.StartsInterval(heldTick: m_tick, started: (StepTicks != 0UL), tick: snapshot.Tick);
+
+        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span, startsInterval: elapsed);
+        m_nets.Deliver(nodes: snapshot.Nets.Span, startsInterval: elapsed);
+        m_poses.Begin(startsInterval: elapsed);
 
         // Field and document row cells are state the snapshot carries beside the document; the mirror re-reads the
-        // rows they moved.
-        var movedCells = m_stateView.ApplyFieldCells(
+        // rows they moved in the image's one refresh, below.
+        var movedRows = m_stateView.ApplyFieldCells(
             deltas: snapshot.FieldCells.Span,
-            moved: m_movedCells
+            moved: m_movedRows
         );
-
-        if ((movedCells > 0) && !m_pendingStateInstall) {
-            m_stateMirror.RefreshRows(ordinals: m_movedCells.AsSpan(
-                length: movedCells,
-                start: 0
-            ));
-        }
 
         // Another authority's snapshot moves every entity's address.
         m_bodyChangesWhole |= (m_authority != snapshot.Authority);
@@ -1620,17 +1619,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
 
         // A body's action state is likewise carried beside the document, on its entry.
-        var movedBodyState = m_stateView.TakeMovedBodyState(moved: m_movedBodyState);
-
-        if ((movedBodyState > 0) && !m_pendingStateInstall) {
-            m_stateMirror.RefreshRows(ordinals: m_movedBodyState.AsSpan(
-                length: movedBodyState,
-                start: 0
-            ));
-        }
+        movedRows += m_stateView.TakeMovedBodyState(moved: m_movedRows.AsSpan(start: movedRows));
 
         var peers = 0;
-        var stepSeconds = ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks));
+        var stepSeconds = (elapsed ? ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)) : 0f);
 
         m_poses.Complete();
         m_posesDelivered = true;
@@ -1665,15 +1657,19 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         // After the span, so a reader that sees this snapshot's revision sees its span.
         _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
         m_engineTick = snapshot.EngineTick;
-        StepTicks = snapshot.StepTicks;
-        m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        if (elapsed) {
+            StepTicks = snapshot.StepTicks;
+            m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        }
         m_authority = snapshot.Authority;
         if (m_pendingStateInstall) {
+            // The install reads every slot, the moved rows among them.
             m_pendingStateInstall = false;
             m_stateMirror.Install(completingDelivery: true, engineTick: m_engineTick, tick: m_tick);
         } else {
-            // A tick no state delivery refreshed still moves every bound cell whose value-over-time trait has not rested.
-            m_stateMirror.Advance(engineTick: m_engineTick, tick: m_tick);
+            // The image's one mirror refresh: the rows its cells and action state moved, and every bound cell whose
+            // value-over-time trait has not rested, under one interval decision (WorldStateMirror.Advance).
+            m_stateMirror.Advance(engineTick: m_engineTick, moved: m_movedRows.AsSpan(length: movedRows, start: 0), tick: m_tick);
         }
         var cues = WorldPresentationCueFeed.Capture(snapshot);
         if (cues.Cues.Length != 0) { CueFrames.Publish(cues); }

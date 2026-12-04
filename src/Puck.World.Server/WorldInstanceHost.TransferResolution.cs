@@ -1350,7 +1350,9 @@ public sealed partial class WorldInstanceHost {
     /// generation it resolved for the next ask, and one it starts answers as a new generation. A standing read (a sky
     /// view) whose row does not start for reads (<see cref="WorldDestination.Starts"/>) only looks up a running instance:
     /// it mints no generation, adopts nothing and asks no admission, and answers <see langword="false"/> with
-    /// <paramref name="waiting"/> set until something else runs the destination here.</summary>
+    /// <paramref name="waiting"/> set until something else runs the destination here. A destination another host's
+    /// authority holds, or whose document names its authority on another host, is refused rather than started here: an
+    /// observation reads only a world this host runs.</summary>
     /// <param name="source">The observing instance.</param>
     /// <param name="destinationName">The observing document's destinations row.</param>
     /// <param name="standing">Whether the read is a standing one, which a world holds for as long as it runs, rather than
@@ -1397,6 +1399,13 @@ public sealed partial class WorldInstanceHost {
             reason = $"destination '{destinationName}' runs on another host, and a standing read of it here starts nothing";
             return false;
         }
+        // An observation reads only a world this host runs, and a world another host's authority holds is never started
+        // here for one: a copy would be a second authority for that world, showing it past its own admission. That host
+        // relays what a screen onto its world shows, which is not built for a session observed from here.
+        if (m_remoteAuthorities.ContainsKey(key: resolved.InstanceName)) {
+            reason = RemoteObservationRefusal(destinationName: destinationName, endpoint: null);
+            return false;
+        }
 
         if (!TryResolveDocument(
             path: referencedDocument,
@@ -1415,6 +1424,14 @@ public sealed partial class WorldInstanceHost {
                 return false;
             case WorldDocumentAdmissionState.Refused:
                 return false;
+        }
+        // A document that names its authority on another host is reached there, as a crossing and a seam reach it
+        // (TryOpenRemoteAuthority), never started here; one naming the address a world of this host advertises is this
+        // host's to start.
+        if ((admission!.Definition.Host.Authority is { Length: > 0 } elsewhere) && !AdvertisesHere(endpoint: elsewhere)) {
+            reason = RemoteObservationRefusal(destinationName: destinationName, endpoint: elsewhere);
+            if (resolved.IsNewGeneration) { m_resolver.AbortGeneration(instanceName: resolved.InstanceName); }
+            return false;
         }
 
         if (ResolveByStableName(
@@ -1437,6 +1454,15 @@ public sealed partial class WorldInstanceHost {
 
         return false;
     }
+    // Whether a world this host runs advertises an endpoint as its authority's.
+    private bool AdvertisesHere(string endpoint) {
+        foreach (var instance in m_instances.Values) {
+            if (string.Equals(a: instance.AdvertisedEndpoint, b: endpoint, comparisonType: StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+    }
+    private static string RemoteObservationRefusal(string destinationName, string? endpoint) =>
+        $"destination '{destinationName}' is held by the authority {((endpoint is null) ? "of another host" : $"at {endpoint}")}, and an observation here reads only a world this host runs";
     /// <summary>Remote-capable form of <see cref="TryResolveObservedDestination"/> for a standing read, an adjacency's
     /// neighbour or a followed row's leader. It resolves the same global session but returns its projection contract
     /// instead of requiring a local <see cref="WorldInstance"/>. A destination that is not running is started only when

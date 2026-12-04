@@ -324,8 +324,6 @@ public readonly record struct SdfCameraClearance(bool Cutaway, float EyeRadius, 
 /// <summary>The per-frame inputs a program evaluates against — everything that varies while the compiled ops do
 /// not.</summary>
 public readonly ref struct SdfCameraProgramFrame {
-    /// <summary>Gets the presentation clocks.</summary>
-    public SdfCameraClock Clock { get; init; }
     /// <summary>Gets the live look sample.</summary>
     public SdfCameraLook Look { get; init; }
     /// <summary>Gets the resolved scalars, indexed by <see cref="SdfCameraScalar.Slot"/>.</summary>
@@ -769,22 +767,17 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
     public Span<SdfAnchor> Subjects => m_subjects;
 
     /// <inheritdoc/>
-    public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock) {
-        var pose = ResolvePose(
-            anchor: in anchor,
-            clock: in clock
-        );
+    public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor) {
+        var pose = ResolvePose(anchor: in anchor);
 
         return (pose.Eye, pose.Target, pose.FovRadians);
     }
     /// <summary>Resolves this frame's full pose, including the reported dynamics response.</summary>
     /// <param name="anchor">The reference pose.</param>
-    /// <param name="clock">The presentation clocks.</param>
     /// <returns>The resolved pose.</returns>
-    public SdfCameraPose ResolvePose(in SdfAnchor anchor, in SdfCameraClock clock) {
+    public SdfCameraPose ResolvePose(in SdfAnchor anchor) {
         var pose = SdfCameraProgramEvaluator.Evaluate(
             frame: new SdfCameraProgramFrame {
-                Clock = clock,
                 Look = Look,
                 Scalars = m_scalars,
                 Subjects = m_subjects,
