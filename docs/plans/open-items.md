@@ -102,12 +102,19 @@ bake time and looks: each is fixed at its cause when work exposes it, never
 run as its own campaign. Before a finding or a partner's report becomes a lane, the
 lead checks it against this list. The newest report doesn't set the order.
 
-**To continue where the last lead stopped**, in order:
+**To continue where the last lead stopped**, in order. Every session,
+lead or partner, may be fresh and on a new account, with nothing carried
+over but this repository:
 
-1. Read AGENTS.md, then load the orchestration skill and read its
+1. Fetch, check that the main checkout holds no unpushed work, and detach
+   it at `origin/lead/winter`, so the session reads the current rules; work
+   from a worktree on `lead/winter` (a partner works on its own branch).
+   Then read AGENTS.md, load the orchestration skill and read its
    [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
-   the process this team runs by. Fast-forward the main checkout to
-   `origin/lead/winter` and work from a worktree on `lead/winter`.
+   the process this team runs by. Find your machine in
+   [the partners](#the-partners) table (the RTX 4070 machine is the lead),
+   find the other sessions with `ListAgents`, and start your machine's first
+   moves in [the wave](wave.md).
 2. Work from [the wave plan](wave.md), already written: its three goals and
    each machine's first moves, which every lead starts without waiting to be
    briefed. Name the landing times in your first message to the partners,
@@ -227,7 +234,11 @@ Older readings that still frame the bars:
 
 Two partner machines own full areas and validate and benchmark changes so the
 lead machine's GPU is not the bottleneck. Each is a remote Claude session the
-lead messages by name (`SendMessage`; `ListAgents` shows whether it is connected):
+lead messages by name (`SendMessage`). Sessions can start on new accounts
+with new names, so a lead finds them with `ListAgents` by the machine each
+names, and the session names below are the last ones seen. Nothing in the
+plan depends on an earlier session: every lead works from this file and
+[the wave](wave.md).
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
