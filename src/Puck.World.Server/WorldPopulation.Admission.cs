@@ -811,6 +811,16 @@ public sealed partial class WorldPopulation {
         IsAdmittedPeer(bodyIndex: principal.Index) &&
         (PeerPrincipal(index: principal.Index) == principal)
     );
+    /// <summary>Returns whether the occupant an admission event names still stands: its body index is active at the
+    /// generation the event admitted. Every live admission activates its body before its event is dispatched, so an
+    /// event that finds its generation gone was ended (a rollback, a departure, a retirement) before it applied.</summary>
+    /// <param name="peer">The admitted entry.</param>
+    /// <returns><see langword="true"/> when the entry's generation is the active occupant of its index.</returns>
+    public bool Stands(in WorldPeerEventEntry peer) => (
+        (((uint)(peer.BodyIndex - LocalSeatCount)) < PeerCapacity) &&
+        m_entries[peer.BodyIndex].Active &&
+        (m_entries[peer.BodyIndex].Admission.Generation == peer.Admission.Generation)
+    );
 
     // Mirrors what a full Capacity scan would find, as of the last m_revision it was rebuilt from. Every site that
     // touches Entry.Parked or Entry.ParkedUntilTick (including Rebuild, on a document reload) bumps m_revision, so

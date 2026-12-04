@@ -816,10 +816,7 @@ public sealed class SessionPrincipalLawTests {
             Session: first,
             Templates: []
         ));
-        fixture.Server.ApplyServerEvent(serverEvent: new WorldServerEvent.SessionEnded(
-            RevokedGrants: [],
-            Session: first
-        ));
+        fixture.Server.ApplyServerEvent(serverEvent: new WorldServerEvent.SessionEnded(Session: first));
 
         var third = AdmitSession(fixture: fixture);
 
