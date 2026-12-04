@@ -390,8 +390,8 @@ template chaseCamera(rig, pivotOffset = [0, 1, 0], fadeCloseTarget = [0, 1.74, 0
         selectProgram(
           key: "state.cameraClearance",
           cases: [
-            { value: 0, program: $"{rig}-fade" }
-            { value: 1, program: $"{rig}-cutaway" }
+            { value: CameraClearance.Fade, program: $"{rig}-fade" }
+            { value: CameraClearance.Cutaway, program: $"{rig}-cutaway" }
           ],
           default: $"{rig}-fade"
         )

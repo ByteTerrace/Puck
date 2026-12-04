@@ -21,6 +21,17 @@ public static partial class ExpressionSpelling {
     /// <summary>An explicit expression group.</summary>
     /// <param name="Value">The grouped expression.</param>
     public sealed record SourceGroup(SyntaxNode Value) : SourceNode;
+    /// <summary>Returns the expression inside every group that wraps <paramref name="node"/> whole.</summary>
+    /// <param name="node">The node to unwrap.</param>
+    /// <returns>The first node that is not a <see cref="SourceGroup"/>; <paramref name="node"/> itself when it is not
+    /// one.</returns>
+    public static SyntaxNode Ungrouped(SyntaxNode node) {
+        while (node is SourceGroup group) {
+            node = group.Value;
+        }
+
+        return node;
+    }
     /// <summary>An indexed reference whose target and index retain their syntax.</summary>
     /// <param name="Target">The indexed reference.</param>
     /// <param name="Index">The index or cell key.</param>
