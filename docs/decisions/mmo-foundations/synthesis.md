@@ -1498,28 +1498,11 @@ Engineering and security decisions the first revision also put here (the
 frozen-door start, the lease-missed recall, the seam clamp's shape) are made in
 the decisions and placed in the order of work.
 
-1. **The casino product** ([decision 6](#decision-6-the-tables)). Which product
-   is the casino fantasy: table-local score, earned chips, purchased chips,
-   tradeable stakes or real money, and for which territories and ages? It is a
-   business and legal call. *Deferred; it returns when the economy's design
-   exists.* Engineering consequence: table-local score removes the settlement
-   door from the tables' path; every other row needs it, and the last two need
-   counsel before the schema. The door and the tables are mechanisms that serve
-   every row, so no step waits.
-2. **The scope of hidden dealing** ([decision 6](#decision-6-the-tables)).
-   Should Puck build dealing that hides cards even from the dealer (the
-   encrypted-dealing prototype, 6c)? Which dealer a given table uses stays the
-   author's choice. *Deferred; it returns when per-seat table sessions
-   (step 12) and the settlement door (step 9) have landed.* Engineering
-   consequence: an independent dealer is 6b with per-seat sessions, built
-   either way; the other answer funds the 6c prototype and accepts its cost in
-   proof work and abort handling.
-3. **How the standard package's layer move feels** ([decision 5](#decision-5-seams)).
-   A transition area out of combat, or a countdown in place with a rising
-   cooldown. It is a feel call. *Deferred; it returns when the layer mechanism
-   (step 15) exists.* Engineering consequence: the first authors corridors and
-   the second authors the countdown; both are authored data on the same layer
-   mechanism, which the engine builds neutral.
+The three are the casino product ([decision 6](#decision-6-the-tables)), the
+scope of hidden dealing (decision 6's 6c prototype) and how the standard
+package's layer move feels ([decision 5](#decision-5-seams)); each, with the
+condition that returns it and its engineering consequence, is stated once in
+[the register's deferred calls](../worlds-and-federation.md#the-owners-deferred-calls).
 
 ## 8. What would change the answer
 

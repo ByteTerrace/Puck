@@ -34,26 +34,18 @@ authority's. Still to find out: the width classes, from the trace.
 
 ### Decision 3: the transport lane
 
-.NET's `System.Net.Quic` exposes no datagram member (msquic underneath does);
-RFC 9221 datagrams are unretransmitted, congestion-controlled, unfragmented
-and bypass flow control. Shooters send state unreliably; World of Warcraft and
-EVE Online ship on reliable ordered connections. Puck has one stream per
-connection today (`QuicPeerTransport.MaxInboundStreams`), shared by an
-observation's documents and samples.
-
-**Favoured: one reliable stream now, streams split by class when a measurement
-asks for it, and a record form that does not care.** No design here may depend
-on unreliable delivery; `IPeerConnection` keeps its datagram members as the
-seam. The record form is the same on either lane (decision 4); only the rule
-for when the sender may count a sample as held changes. The split by class,
-Puck's own msquic datagram binding, or .NET's datagrams wait for the stall
-instrument: how old a sample is when applied, under injected loss and delay,
-on the debug world's remote seat (step 11). Row deltas (decision 9) and
-predicted or extrapolated bodies (decisions 5 and 7) shrink the problem first.
-A player watching several worlds through portals must not have one slow view
-stall the seat, which is a budget question (decision 6) before a transport one.
-A second QUIC binding replaces a host primitive, so it has to earn its place
-by measurement ("Puck plays nice with its host").
+Decided, with its reasons, in
+[the register](../decisions/worlds-and-federation.md#the-wires-transport-lane):
+reliable ordered streams, no design that depends on unreliable delivery, a
+record form independent of the lane, and no second QUIC binding without a
+measurement. What remains open here: Puck has one stream per connection today
+(`QuicPeerTransport.MaxInboundStreams`), shared by an observation's documents
+and samples, so splitting streams by class, a datagram lane, or .NET's
+datagrams wait for the stall instrument, how old a sample is when applied under
+injected loss and delay on the debug world's remote seat (step 11). Row deltas
+(decision 9) and predicted or extrapolated bodies (decisions 5 and 7) shrink
+the problem first, and one slow view among several through portals is a budget
+question (decision 6) before a transport one.
 
 ### Decision 4: what a delta is a difference against
 

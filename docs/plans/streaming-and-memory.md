@@ -1668,7 +1668,8 @@ remains). It needs nothing below. The second is the floor
 (step 5), which needs only step 3, built.
 
 A step's number is its name, which other pages cite, and it stays when the
-order changes. The rows are in landing order. Each step lands on its own
+order changes. The rows of [the open build order](#open-build-order) are in
+landing order, and each links its design below. Each step lands on its own
 check, taken in one window under [the recipe](#how-the-bars-are-read) on both
 backends, at the hero spawn and the meadow, cold and warm, and the steps that
 claim a seam closed are read again by [the seam walk](#the-seam-walk). Cold
@@ -1676,21 +1677,6 @@ readings are the lead machine's; the RTX 2060 machine is read warm from the
 player channel's build. A windowed reading is a verification request to the
 lead; a lane's own finish line is the build and a headless run. Evidence goes
 in the landing commit.
-
-| Step | Delivers | Needs |
-|---|---|---|
-| [0. The walk's instrument](#open-build-order) | The seam walk as a run, and today's seams as the baseline. Built; the baseline legs are owed | Nothing |
-| [1. Device readings and pools](#open-build-order) | Budgets per segment, placement in the ledger, pools on the account as ledgers. Built; its windowed readings are owed | Nothing |
-| [2. Every gigabyte has an owner](#open-build-order) | The physical rows, their owners and their residuals. Built; its windowed readings are owed | Beside 1 |
-| [3. One reservation](#step-3-one-reservation) | Admission before allocation; growth that stops at the limit; background work serviced on completion. Built; its windowed readings are owed | 1, 2 |
-| [5. The floor and eviction](#step-5-the-floor-and-eviction) | Floors, the order of what gives way, relocation within the device. The selection counters and the coarsest-rung floor for a group arriving in view are built; the coverage check, floors out of view, eviction by priority, the rungs and relocation remain | 3; 7 before it claims relief |
-| [4. Staged by demand](#step-4-staged-by-demand) | Arrival without a render | 3, built |
-| [7. The backing](#step-7-the-backing) | Memory given back without a replacement. The mapped regions are built on both backends, Vulkan's unseen on hardware; page-only credit, placement policy and physical compaction remain | 3, built; qualification readings need a GPU grant |
-| [6. CPU copies](#step-6-cpu-copies) | The library, the documents and the widened restore; the static rows after 9 | 2; 5 and 9 for the static rows |
-| [8. Observed use](#step-8-observed-use) | Speculative detail apart from observed | 5 |
-| [9. Lighting on the same demand](#step-9-lighting-on-the-same-demand) | One demand, a lighting floor, placement on the GPU trace | 3; 5 for the floor it traces |
-| [10. Areas, tiles, then the moons](#step-10-areas-tiles-then-the-moons) | Authored areas, the velocity lead, source tiles | 5, 8 |
-| [11. Managed churn](#step-11-managed-churn) | Allocation removed at its sources, the bake's and an arrival's | Nothing; its trace is taken now |
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
@@ -1716,15 +1702,15 @@ executor it finds.
 
 | Step | Delivers | Depends on |
 |---|---|---|
-| 0–3 readings | Quiet-window baseline of `seams` route, per-segment API vs ledger readings on both backends (4070, 2060 player build, Deck), and `MemoryAccount` pressure/trim checks | Built; GPU legs owed |
-| 5. Floor and eviction | Complete coverage check (`SdfMeshTraceJudge` against field), out-of-view floors, priority-ordered eviction across residencies, rungs past the floor, and in-device relocation so no missing mesh ever leaves a hole | Step 3; step 7 for physical relief |
-| 4. Staged by demand | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.DemandViews`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
-| 7. Backing and compaction | Qualify sparse mapped regions on hardware (D3D12 and Vulkan), add page-only credit, placement policy and physical compaction so memory returns to the OS/driver without buffer replacement | Step 3; GPU leg |
-| 6. CPU copies | Evictable CPU mesh library/document copies widened through `SdfMesh.Hold`, and static draw rows freed once lighting stops tracing fine meshes | Steps 2, 5, 9 |
-| 8. Observed use | Feed `SdfMeshOcclusion` visibility back to `SdfMeshPathBake.Retier` so unseen groups release fine tiers before visible detail coarsens | Step 5 |
-| 9. Lighting on the same demand | Make lighting its own demand class sized by probe spacing ([illumination](illumination.md#after-the-gpu-trace)) so view tier swaps stop rebuilding the trace scene | Steps 3, 5 |
-| 10. Areas, tiles, then the moons | Authored residency areas, velocity-led lookahead demand and demand cancellation, complete terrain source tiles with seam checks, and routed moon residency | Steps 5, 8 |
-| 11. Managed churn | Cut remaining per-frame and bake/arrival managed allocations identified by `gc-verbose` and `puck host allocations` traces on both 4070 and 2060 | Independent |
+| 0–3 readings ([3](#step-3-one-reservation)) | Quiet-window baseline of `seams` route, per-segment API vs ledger readings on both backends (4070, 2060 player build, Deck), and `MemoryAccount` pressure/trim checks | Built; GPU legs owed |
+| [5. Floor and eviction](#step-5-the-floor-and-eviction) | Complete coverage check (`SdfMeshTraceJudge` against field), out-of-view floors, priority-ordered eviction across residencies, rungs past the floor, and in-device relocation so no missing mesh ever leaves a hole | Step 3; step 7 for physical relief |
+| [4. Staged by demand](#step-4-staged-by-demand) | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.DemandViews`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
+| [7. Backing and compaction](#step-7-the-backing) | Qualify sparse mapped regions on hardware (D3D12 and Vulkan), add page-only credit, placement policy and physical compaction so memory returns to the OS/driver without buffer replacement | Step 3; GPU leg |
+| [6. CPU copies](#step-6-cpu-copies) | Evictable CPU mesh library/document copies widened through `SdfMesh.Hold`, and static draw rows freed once lighting stops tracing fine meshes | Steps 2, 5, 9 |
+| [8. Observed use](#step-8-observed-use) | Feed `SdfMeshOcclusion` visibility back to `SdfMeshPathBake.Retier` so unseen groups release fine tiers before visible detail coarsens | Step 5 |
+| [9. Lighting on the same demand](#step-9-lighting-on-the-same-demand) | Make lighting its own demand class sized by probe spacing ([illumination](illumination.md#after-the-gpu-trace)) so view tier swaps stop rebuilding the trace scene | Steps 3, 5 |
+| [10. Areas, tiles, then the moons](#step-10-areas-tiles-then-the-moons) | Authored residency areas, velocity-led lookahead demand and demand cancellation, complete terrain source tiles with seam checks, and routed moon residency | Steps 5, 8 |
+| [11. Managed churn](#step-11-managed-churn) | Cut remaining per-frame and bake/arrival managed allocations identified by `gc-verbose` and `puck host allocations` traces on both 4070 and 2060 | Independent |
 
 ### Step 3: one reservation
 

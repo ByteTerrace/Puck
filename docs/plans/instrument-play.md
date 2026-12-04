@@ -59,9 +59,25 @@ The intent, in this plan's words:
 
 ## The play expressions
 
-The bard is the first of [the play expressions](../decisions/play.md#play-expressions):
-the owner's answers and the order the rest are built in live there. The
-pose-clip and delivered-cue designs above are written for the whole family.
+The bard is the first of [the play expressions](../decisions/play.md#play-expressions),
+whose register holds the owner's answers. The pose-clip and delivered-cue
+designs above are written for the whole family. The order is by what each
+concept forces the engine to become, weighed against what it waits on; by the
+owner's first answer, alchemy goes ahead of fitting.
+
+| Order | Concept | What it forces |
+|---|---|---|
+| 1 | The bard, with a dance step that truly strikes | Rig layers masked by body part, a hand that reaches a point on its own body, a press that moves a finger before the authority's answer is shown, a rule's sound that crosses the wire, a limb whose sweep the simulation knows |
+| 2 | Fitting, on a structure first and then on a body | Geometry that changes during a fight at a cost that follows the size of the change, contact that reads the change, a hand that reaches a body chosen a moment ago, a measure of fit between two fields. A structure first (a gate hinge, a breach in a wall) is one instance the existing cutter may draw, though contact would not yet feel the fit; forty bodies with forty different wounds need the new design |
+| 2, beside it | Action alchemy on the ground | Lattices under many moving bodies at fight pace, per-player state in pools, the hand-off. It shares no gap with fitting, is nearly all authored data, and is the first test of slots and calls on something other than the bard |
+| 3 | The dealer, table play leaving the table | Views that differ by recipient for forty moving players, a picture drawn for one viewer only, a hand-off of something hidden; it waits on [disclosure](disclosure.md)'s open work |
+| 4 | Calculating by the player | Little new: mostly authored rules and a test of feel, playable early to learn whether calculating in a fight feels like being perceptive |
+| Later | An echo, a body partly through a portal, worlds at two rates sharing music, geometry some viewers do not have | Each waits on a design that does not exist, and is that design's forcing function when the lead opens it |
+
+The first tools may meet at one place, a moving gate a newcomer watches,
+crosses and then helps the next person through. The design for geometry that
+changes on a body is the longest piece of work here; it opens as a design lane
+without waiting for the bard to finish.
 
 ---
 

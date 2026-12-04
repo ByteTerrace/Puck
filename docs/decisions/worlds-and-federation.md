@@ -1182,15 +1182,21 @@ funds a bounded prototype. [Owner decisions](../plans/open-items.md#owner-decisi
 lists them with the condition that brings each back.
 
 1. **The casino product**: table-local score, earned chips, purchased chips,
-   tradeable stakes or real money, for which territories and ages. Table-local
-   score takes the settlement door out of the tables' path; the last two rows
-   need counsel before any schema.
+   tradeable stakes or real money, for which territories and ages, a business
+   and legal call. It returns when the economy's design exists. Table-local
+   score takes the settlement door out of the tables' path; every other row
+   needs it, and the last two need counsel before any schema. The door and the
+   tables serve every row, so no step waits.
 2. **The scope of hidden dealing**: whether Puck builds dealing that hides
    cards even from the dealer (verifiable encrypted dealing). Which dealer a
-   table uses stays its author's choice.
+   table uses stays its author's choice. It returns when per-seat table
+   sessions and the settlement door have landed. An independent dealer is built
+   either way; the other answer funds the encrypted-dealing prototype and
+   accepts its cost in proof work and abort handling.
 3. **How the standard's layer move feels**: a transition area out of combat,
-   or a countdown in place with a rising cooldown. Both are authored data on
-   one neutral layer mechanism.
+   or a countdown in place with a rising cooldown, a feel call. It returns when
+   the layer mechanism exists. Both are authored data on one neutral layer
+   mechanism, which the engine builds neutral.
 
 What would reopen a decision here (a settlement latency the owner will not
 accept, a working encrypted-dealing prototype, a desktop that fails to recover
