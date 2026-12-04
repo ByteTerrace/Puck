@@ -892,7 +892,6 @@ puck shaders cache prune --unused-minutes <n> [--cache <directory>]
 puck shaders collect <directory>
 puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
-puck shaders function-memory [--tree <directory>] [--cache <directory>] [--world <world>]...
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
@@ -910,14 +909,6 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
-
-`function-memory` compiles every SDF kernel of a tree (`--tree`, the deployed
-tree by default) to SPIR-V through the shader cache, and with each `--world`
-that world's specialized kernels too, then prints each kernel's count of
-Function-storage variables. NVIDIA's Vulkan driver places such a variable in
-the group's shared memory, so it costs a kernel occupancy and memory traffic the
-DXIL build does not pay. It exits 1 when a kernel the verb does not allow holds
-any, naming each allowed kernel's reason. It needs no GPU.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
