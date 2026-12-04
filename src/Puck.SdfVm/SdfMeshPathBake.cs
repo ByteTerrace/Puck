@@ -3131,10 +3131,11 @@ public sealed partial class SdfMeshPathBake {
     }
     // Adds the fine samples a refinement's round named to the bake's accounts, by why their cells were measured: the
     // lattice's causes after the round less those before it (SdfSampledLattice.FineCauses counts every round's).
-    private void AccountFineCauses((long Thin, long Patches, long Region) before, (long Thin, long Patches, long Region) after) {
+    private void AccountFineCauses((long Thin, long Patches, long Region, long Gap) before, (long Thin, long Patches, long Region, long Gap) after) {
         _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: (after.Thin - before.Thin));
         _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: (after.Patches - before.Patches));
         _ = Interlocked.Add(location1: ref m_accounts.FineRegion, value: (after.Region - before.Region));
+        _ = Interlocked.Add(location1: ref m_accounts.FineGap, value: (after.Gap - before.Gap));
     }
     // Contours a group's final lattice, then queues the first round of points its materials are sampled at
     // (SdfMeshMaterialCut).

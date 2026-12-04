@@ -1289,14 +1289,15 @@ of these at placement scale; a scoped creation takes its tightest shape's
 spacing. These regions refine surface cells even when their corner signs need
 no topological repair, up to eight subdivisions per coarse axis. This gives thin
 strands smooth surfaces and warped corners enough samples to meet cleanly. A cell
-only a region refines, at an even split of four to eight and held by no gap or
-glyph region, is measured in two rounds (`SdfSampledLattice.RefineNear`): the
-first measures the corners of its sub-cells, each two of its fine cells a side,
-and the second measures only the sub-cells the surface can enter, judged from the
-first round's values and their second differences. Every other sub-cell
-interpolates its corners. [The sparse final
-lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds the test
-and the invariants it keeps.
+only a region refines, at an even split of four or more and held by no glyph
+region, is measured in two rounds (`SdfSampledLattice.RefineNear`). The first
+measures the corners of its sub-cells, each two of its fine cells a side. The
+second measures the sub-cells the surface can enter, judged from the first
+round's values and their second differences, and, in a cell a gap region holds
+(an air gap narrower than a cell between two flat faces), every sub-cell the
+gap's support meets. Every other sub-cell interpolates its corners. [The sparse
+final lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds
+the test and the invariants it keeps.
 
 A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
