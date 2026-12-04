@@ -4779,7 +4779,7 @@ findings are answered in decision 3a. Then the researcher brief's priorities
 - [medium] Bound aggregate retained bytes across worlds, guests and compiled
   modules, and give a single native WAT conversion or compilation a CPU
   deadline or a peak-workspace bound
-  ([priorities](../development/security-review-reference.md#independent-review-priorities)).
+  ([priorities](../development/security-review.md#independent-review-priorities)).
   `WasmModuleLoader` uses only the LRU's entry capacity, and `AddonInstance`
   retains its module after store disposal, so eviction cannot release a
   module's byte charge while a guest holds it.

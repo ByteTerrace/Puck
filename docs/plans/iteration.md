@@ -1,7 +1,7 @@
 # Iteration
 
 An author's edit shows in the running World in seconds
-([the owner's ruling](../../AGENTS.md#the-owners-velocity-rulings)). This plan
+([the owner's ruling](../../AGENTS.md#how-a-change-is-judged)). This plan
 holds the loops an author and a developer go round, how each is measured, what
 makes each slow today, and the order of the work that makes them fast.
 
