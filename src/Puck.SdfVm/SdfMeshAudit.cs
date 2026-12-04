@@ -912,7 +912,7 @@ public static class SdfMeshAudit {
         var high = (mesh.PositionHigh + new Vector3(value: (3f * cell)));
 
         var extent = (high - low);
-        var spacing = MathF.Max(x: (MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)) / (Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
+        var spacing = MathF.Max(x: (VectorFunctions.MaxComponent(value: extent) /(Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
         var dims = SdfMeshLattice.Dims(cell: spacing, extent: extent);
         var values = new float[((dims.X * dims.Y) * dims.Z)];
 

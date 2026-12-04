@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
@@ -787,8 +788,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         }
         if (Glyphs is { Detail: > 0f } glyphs) { declared = MathF.Min(x: declared, y: glyphs.Detail); }
 
-        var extent = (High - Low);
-        var longest = MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z));
+        var longest = VectorFunctions.MaxComponent(value: (High - Low));
 
         m_declaredFinest = declared;
         ScaleRungs = ((Dynamic && (Slot >= 0) && (Slot < transforms.Count)) ? SdfMeshTier.ScaleRungs(units: SdfMeshGeometryBuilder.UnitsOf(transform: transforms[Slot])) : 0);

@@ -135,8 +135,9 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Marks the residency as judged by the presentation's sight before anything has wanted it, so a residency
     /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), its arrival included, rather
-    /// than waiting on a first want that never comes. Called on the frame thread.</summary>
-    internal void JudgeBySight() => m_sighted = true;
+    /// than waiting on a first want that never comes, and a reader that binds its image no longer keeps it observed. A pass
+    /// package judges its host so from creation (<see cref="SdfWorldPasses"/>). Called on the frame thread.</summary>
+    public void JudgeBySight() => m_sighted = true;
     /// <summary>Records that a reader of the frame asked for the residency: a view the frame renders, or for a residency
     /// the sight does not judge (<see cref="Sighted"/>), a view the frame reads. A parked residency wakes at its next
     /// preparation.</summary>
