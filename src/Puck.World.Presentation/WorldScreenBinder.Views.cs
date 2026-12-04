@@ -25,6 +25,8 @@ public sealed partial class WorldScreenBinder {
     // The frame being prepared, through which a session view captures the world's frame before its own.
     private FrameContext m_frameContext;
     private bool m_hasFrameContext;
+    // Counts the frames Publish prepared, which a verdict taken once a frame is keyed by.
+    private long m_frameSerial;
 
     // The views as the render graph last received them, set again whenever a registration, a screen or a session moves.
     private readonly WorldViewSet m_views = new();
@@ -129,8 +131,9 @@ public sealed partial class WorldScreenBinder {
         )) {
             return view;
         }
-        // A known but unavailable observation is not an unnamed host view: it must never expose the whole root.
-        if (!Available(view: name)) { return null; }
+        // A known but unavailable observation is not an unnamed host view: it must never expose the whole root. Nor is a
+        // session view whose shared residency did not resolve this frame.
+        if (!Available(view: name) || (SessionFeedOf(name: name) is not null)) { return null; }
 
         return (TryResolveRoutedView(
             name: name,

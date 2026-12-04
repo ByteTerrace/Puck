@@ -67,9 +67,9 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
     // Queries are read doors into the same disclosed view as deliveries. Only state observations have their own
     // recipient-filtered projection; the remaining readbacks describe authoritative state that a Presentation or
     // redacted Replica mirror does not carry, so they require the whole replica.
-    // The stream's current generation (WorldDeliveryCursor.Generation), which a scene proof is issued under and stands
-    // only while it holds.
-    internal long Generation => m_cursor.Generation;
+    // The stream's identity and current generation (WorldDeliveryCursor), which a scene proof is issued under and stands
+    // only while they hold.
+    internal (ulong Stream, long Generation) Span => (m_cursor.Stream, m_cursor.Generation);
 
     internal bool AllowsQuery(WorldQuery query) => (
         CanObserve &&

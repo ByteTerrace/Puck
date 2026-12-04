@@ -7,7 +7,13 @@ namespace Puck.World.Protocol;
 /// <param name="Generation">The span the reader holds: the generation of the last record it took.</param>
 /// <param name="Ordinal">The ordinal of the last record the reader took.</param>
 /// <param name="Closed">Whether the span closed: the stream ended or can no longer tell the reader of a cut.</param>
-public readonly record struct WorldStreamSpan(ulong Stream, long Generation, long Ordinal, bool Closed);
+public readonly record struct WorldStreamSpan(ulong Stream, long Generation, long Ordinal, bool Closed) {
+    /// <summary>Returns whether the span is open and is the given generation of the given stream.</summary>
+    /// <param name="stream">The stream's identity.</param>
+    /// <param name="generation">The generation.</param>
+    /// <returns><see langword="true"/> when the reader holds that span, open.</returns>
+    public bool Holds(ulong stream, long generation) => (!Closed && (Stream == stream) && (Generation == generation));
+}
 
 /// <summary>A reader's ingress: the one writer of the span it holds, which decides whether a stamped record may move
 /// the reader. A reader takes records from the one spanned stream that bound it, at or past the generation it holds and

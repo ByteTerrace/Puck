@@ -189,6 +189,14 @@ public sealed partial class WorldServer {
         }
     }
 
+    // Ends every session's scene proof when the world's timeline is replaced, whose ticks their ranges were counted on;
+    // the restored delivery issues each stream's next one.
+    internal void ForgetSceneProofs() {
+        foreach (var (_, observation) in m_sessionSinks.Values) {
+            observation.ForgetSceneProof();
+        }
+    }
+
     /// <summary>Detaches every session's observation, each told why.</summary>
     /// <param name="reason">The cause each observation's first end names.</param>
     internal void DetachSessionSinks(string reason) {

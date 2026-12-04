@@ -86,6 +86,8 @@ public sealed class WorldDeliveryCursor {
     public long Sequence { get; private set; }
     /// <summary>Gets the stream's current span: zero at admission, one more at each cut.</summary>
     public long Generation => m_lineage.Generation;
+    /// <summary>Gets the stream's opaque identity (<see cref="WorldStreamLineage.Stream"/>).</summary>
+    public ulong Stream => m_lineage.Stream;
     /// <summary>Stamps the stream's next record: the stream's identity, its current generation and the next ordinal.
     /// Every record a stream sends takes exactly one stamp, so the ordinals a reader receives rise by one.</summary>
     /// <returns>The record's stamp.</returns>

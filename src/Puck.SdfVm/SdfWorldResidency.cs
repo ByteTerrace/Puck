@@ -307,6 +307,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/> before the first. The residency writes its frames again at later captures, so a reader keeps
     /// no reference past the frame it read it in.</summary>
     public SdfFrame? Frame => m_frame;
+    /// <summary>Gets the frame the tables last packed, which the views render in place of <see cref="Frame"/> while a
+    /// pipeline a newer frame records with still builds; <see langword="null"/> before the first pack. A reader that must
+    /// know every frame the views may draw this frame reads both. Read on the frame thread.</summary>
+    public SdfFrame? PackedFrame => m_packedFrame;
     /// <summary>Gets the screens the residency binds, or <see langword="null"/> for none.</summary>
     public ISdfScreenSources? ScreenSources => m_screenSources;
 

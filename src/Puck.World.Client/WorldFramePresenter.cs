@@ -55,6 +55,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private readonly IWorldScreenPresenter m_binder;
     private readonly WorldClient m_client;
     private readonly SdfCompositionFrameSource m_composed;
+    // Names the deliveries of the client each of the composition's frames was composed from: the authority's own
+    // fan-out, so the span is the unspanned one and only the ticks move.
+    private readonly WorldFrameStamper m_stamper;
     // The window composer (layout selection + eased transitions; a shared singleton the world.view.state read also
     // observes), the group-anchor resolver (smoothed centroids for establishing shots), and the shared live
     // composition-override store (view.override layout/view.override camera). All presentation-only.
@@ -2548,6 +2551,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 RateIntervals = m_settings.RateIntervals,
                 ViewsRate = m_settings.ViewsRate,
                 DiagnosticSource = m_diagnosticSource,
+                Delivery = m_stamper.Dress(),
             }
         );
 
@@ -2709,6 +2713,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 emitters: [m_emitter, m_sdfDocuments, m_adjacencies, m_fields],
                 storage: SdfCompositionFrameSource.ProcessStorage
             ) { BuildsInBackground = true };
+            m_stamper = new WorldFrameStamper(read: () => (default, client.Tick), source: m_composed);
         } catch (SdfProgramCapacityException capacity) {
             // The probe is the only place the WHOLE composed worst case exists, so it is the only place that can name
             // what did not fit. Re-raise it as this world's own refusal so the composition root reports it the way it

@@ -1294,7 +1294,7 @@ Searched and read before proposing a mechanism. Each is cited by symbol.
   `WorldServer.TryObserveAsSession`, `WorldGrants.TryAdmitSession`,
   `WorldSessionMirror`, `WorldTravelerProjection`, `WorldFederationProjectionSink`,
   `IWorldForwardedAuthority.StreamProjectionAsync`, `WorldSceneProof`,
-  `WorldScreenBinder.SharedSceneOf`, `WorldInstanceHost.TryWindowEndpoint`.
+  `WorldScreenBinder.SharedSceneOf`, `WorldInstanceHost.ShareOf`.
   The traveller's observation is the pattern the relay copies: a credential, a
   ceiling, a hop limit and a sink with a currency test.
 - **The document.** `WorldDefinitionMembers` and `WorldReloadDelta` (member

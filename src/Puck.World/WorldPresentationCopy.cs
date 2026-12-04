@@ -20,17 +20,23 @@ public static class WorldPresentationCopy {
     }
     /// <summary>The lists a copy of the observation table reuses from one collect to the next.</summary>
     public sealed class ObservationScratch {
-        internal List<(WorldAuthorityEndpoint Endpoint, IReadOnlyList<WorldRelayedSession> Sessions)> Relays { get; } = [];
+        internal List<(WorldAuthorityEndpoint Endpoint, WorldRelayedSessionTable Sessions)> Relays { get; } = [];
         internal List<KeyValuePair<(string Owner, int Screen), WorldObservedSession>> Relayed { get; } = [];
     }
 
-    // The identity of one screen session another authority relayed: the endpoint presenting its world and the relayed
-    // row, kept while both stand, so a feed keeps its session across deliveries; and the delivered world its source was
-    // last found in.
-    private sealed class RelayedSessionToken(WorldAuthorityEndpoint endpoint, WorldRelayedSession relayed) {
+    // The identity of one screen session another authority relayed: the endpoint presenting its world, the relayed row
+    // and the stamp of the table it came in, kept while all stand in one span of the stream, so a feed keeps its session
+    // across deliveries and a new span of the stream is a new session; and the delivered world its source was last found
+    // in.
+    private sealed class RelayedSessionToken(WorldAuthorityEndpoint endpoint, WorldRelayedSession relayed, WorldStreamStamp table) {
         public WorldAuthorityEndpoint Endpoint { get; } = endpoint;
         public WorldRelayedSession Relayed { get; } = relayed;
+        public WorldStreamStamp Table { get; } = table;
         public WorldDefinition? FoundIn { get; set; }
+
+        // Whether the token names a row of the table a span of the same stream relayed.
+        public bool Names(WorldAuthorityEndpoint endpoint, in WorldRelayedSession relayed, in WorldStreamStamp table) =>
+            ReferenceEquals(objA: Endpoint, objB: endpoint) && (Relayed == relayed) && (Table.Stream == table.Stream) && (Table.Generation == table.Generation);
     }
 
     /// <summary>Copies the sessions every running world's screens and infinity layers observe, and those another
@@ -51,9 +57,11 @@ public static class WorldPresentationCopy {
         scratch.Relays.Clear();
         scratch.Relayed.Clear();
         instances.RemoteSessions(into: scratch.Relays);
-        foreach (var (presented, sessions) in scratch.Relays) {
-            foreach (var session in sessions) {
-                if (Relayed(endpoint: presented, held: held, session: session) is { } relayed) {
+        foreach (var (presented, table) in scratch.Relays) {
+            // A table relayed in another span than the one the endpoint's mirror holds says nothing of what it shows.
+            if (!table.Holds(span: presented.Mirror.Span)) { continue; }
+            foreach (var session in table.Sessions) {
+                if (Relayed(endpoint: presented, held: held, session: session, table: table.Stamp) is { } relayed) {
                     scratch.Relayed.Add(item: new(key: (presented.Identity, session.Screen), value: relayed));
                 }
             }
@@ -133,10 +141,10 @@ public static class WorldPresentationCopy {
     // world names for it stand; none when the delivered world carries no session screen at its index. A screen whose
     // picture is the stream's own observes through an admission whose window is the endpoint the world is presented
     // through, so a presentation draws it from the scene it already renders that world with.
-    private static WorldObservedSession? Relayed(WorldAuthorityEndpoint endpoint, WorldRelayedSession session, WorldObservationTable held) {
+    private static WorldObservedSession? Relayed(WorldAuthorityEndpoint endpoint, WorldRelayedSession session, WorldStreamStamp table, WorldObservationTable held) {
         var definition = endpoint.Definition;
         var was = held.Screen(owner: endpoint.Identity, screen: session.Screen);
-        var token = (((was?.Token is RelayedSessionToken kept) && ReferenceEquals(objA: kept.Endpoint, objB: endpoint) && (kept.Relayed == session)) ? kept : null);
+        var token = (((was?.Token is RelayedSessionToken kept) && kept.Names(endpoint: endpoint, relayed: in session, table: in table)) ? kept : null);
 
         if ((token is not null) && ReferenceEquals(objA: token.FoundIn, objB: definition)) {
             return was;
@@ -148,7 +156,7 @@ public static class WorldPresentationCopy {
             token.FoundIn = definition;
             return was;
         }
-        token ??= new RelayedSessionToken(endpoint: endpoint, relayed: session);
+        token ??= new RelayedSessionToken(endpoint: endpoint, relayed: session, table: table);
         token.FoundIn = definition;
 
         return new WorldObservedSession(
@@ -162,9 +170,9 @@ public static class WorldPresentationCopy {
                     Disclose: static _ => null,
                     Ended: false,
                     // The authority proved the session is disclosed what the stream is, so the scene the stream feeds is
-                    // the session's for every delivery the endpoint takes.
-                    Proof: new WorldSceneShare(End: null, First: 0UL, Scene: default, SharesAuthority: true),
-                    ProofHolds: true,
+                    // the session's for every delivery of the span the table was relayed in, and no other.
+                    Proof: new WorldSceneShare(ContentFirst: 0UL, End: null, First: 0UL, Generation: table.Generation, Scene: default, SharesAuthority: true,
+                        SharesContent: true, Stream: table.Stream),
                     Session: default,
                     Tier: session.Tier,
                     Token: token,
@@ -211,14 +219,11 @@ public static class WorldPresentationCopy {
             held = null;
         }
 
-        var proof = observation.SceneProof;
-        var share = ((proof is null) ? (WorldSceneShare?)null : new WorldSceneShare(End: proof.End, First: proof.First, Scene: proof.Scene, SharesAuthority: proof.SharesAuthority, SharesContent: proof.SharesContent));
-        var holds = ((proof is not null) && (instanceName is not null) && instances.TryGet(instance: out var instance, name: instanceName) &&
-            (instance is not null) && observation.Observes(server: instance.Server) && proof.IssuedBy(server: instance.Server));
-        var window = (((instanceName is not null) && instances.TryWindowEndpoint(endpoint: out var endpoint, name: instanceName, observation: observation)) ? endpoint : null);
+        WorldAuthorityEndpoint? window = null;
+        var share = ((instanceName is not null) ? instances.ShareOf(name: instanceName, observation: observation, window: out window) : null);
 
         if ((held is not null) && (held.Ended == observation.Ended) && (held.CanObserve == observation.CanObserve) && (held.Tier == observation.Tier) &&
-            (held.Session == observation.Session) && (held.Proof == share) && (held.ProofHolds == holds) && ReferenceEquals(objA: held.Window, objB: window)) {
+            (held.Session == observation.Session) && (held.Proof == share) && ReferenceEquals(objA: held.Window, objB: window)) {
             return held;
         }
 
@@ -227,7 +232,6 @@ public static class WorldPresentationCopy {
             Disclose: (held?.Disclose ?? observation.Disclose),
             Ended: observation.Ended,
             Proof: share,
-            ProofHolds: holds,
             Session: observation.Session,
             Tier: observation.Tier,
             Token: observation,

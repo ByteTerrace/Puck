@@ -263,6 +263,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_history.Clear();
         m_ownBodies.Clear();
         m_opening = true;
+        // The peer drops the session table with the ended span, so the new generation relays it again even unchanged.
+        m_sessionsOwed = true;
 
         return true;
     }

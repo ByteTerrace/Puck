@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.SdfVm;
 using Puck.World.Client;
+using Puck.World.Protocol;
 
 namespace Puck.World;
 
@@ -196,7 +198,7 @@ public sealed partial class WorldScreenBinder {
     // span and the delivery span of every mirror it reads (an ended span while any may not observe). A view whose route
     // already ended is unavailable, so its node pauses rather than rendering pictures no reader may be given. A view gated
     // by neither is open.
-    private static WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
+    private WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
         var spans = route.Next;
         var available = true;
         var latch = DeliveryLatch.Capture();
@@ -205,18 +207,80 @@ public sealed partial class WorldScreenBinder {
         if (spans.Count == 0) {
             return WorldViewAccess.Open;
         }
+        available &= FramesShared(feed: feed);
 
         return new WorldViewAccess(
             Available: available,
             Route: (available ? route.Settle() : DeliveryLabel.Of(span: DeliverySpan.Ended))
         );
     }
-    private static bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
+    private bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
         var available = true;
         var latch = DeliveryLatch.Capture();
 
         WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: null);
-        return available;
+        return (available && FramesShared(feed: feed));
+    }
+    // The frame door: a view drawn from a residency another stream feeds (the World's own for a home view, a routed
+    // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
+    // proof each session it is seen through draws it under.
+    //
+    // Invariant: a scene is drawn for a viewer only while a proof issued in the stream generation of the frame being
+    // drawn covers it. Each frame names the deliveries its content was composed from (WorldFrameDelivery, stamped by
+    // WorldFrameStamper as it is dressed); this checks that stamp against the proof the collect copied
+    // (WorldSceneShare), for the frame the residency captured this frame and the one its tables hold, either of which
+    // its views may draw. It is the one place a shared picture is admitted: the graph host pauses a view it refuses, and
+    // every resolution of a session view reads availability first (TryResolveView, ResolveInstanceView,
+    // SessionResidencyOf). The verdict is taken once a frame, after capturing the residency's frame for it.
+    private bool FramesShared(SessionFeed? feed) {
+        for (var current = feed; current is not null; current = current.ParentFeed) {
+            if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
+        }
+        return true;
+    }
+    private bool m_bindingFrame;
+
+    private bool FrameShared(SessionFeed feed) {
+        // A capture the verdict forces may read availability again; it reads the verdict being taken's predecessor,
+        // which the verdict replaces before anything draws.
+        if (m_bindingFrame || (feed.FrameSharedAt == m_frameSerial)) { return feed.FrameShared; }
+        m_bindingFrame = true;
+        try {
+            feed.FrameShared = CoversDrawnFrames(feed: feed);
+        } finally {
+            m_bindingFrame = false;
+        }
+        feed.FrameSharedAt = m_frameSerial;
+        return feed.FrameShared;
+    }
+    // Whether the proofs a routed feed draws under cover every frame its residency may draw this frame: the feed's own,
+    // from its first delivery for a window joined to its world's endpoint or its own world's frame, from the start of
+    // the run of content-sharing proofs for a home view drawn for an audience; and, for a scene shared with other
+    // sessions, the feed's and its lead's, from the delivery each proved this scene identity.
+    private bool CoversDrawnFrames(SessionFeed feed) {
+        if (SharedProofOf(feed: feed) is not { } share) { return false; }
+        var lead = ((feed.SharedLead is { } led) ? SharedProofOf(feed: led) : null);
+        if ((feed.SharedLead is not null) && (lead is null)) { return false; }
+        if (DrawnResidencyOf(feed: feed) is not { } residency) { return false; }
+        if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
+        return (Covers(frame: residency.Frame) && Covers(frame: residency.PackedFrame));
+
+        bool Covers(SdfFrame? frame) {
+            if (frame is null) { return true; }
+            var delivery = (frame.Settings.Delivery as WorldFrameDelivery);
+            return ((lead is { } scene)
+                ? (share.Covers(frame: delivery) && scene.Covers(frame: delivery))
+                : share.CoversWhole(frame: delivery));
+        }
+    }
+    // The residency a routed feed's views draw from: the World's own for a home view, its window's scene's otherwise,
+    // made here when its views have not resolved it yet; null while there is none to draw.
+    private SdfWorldResidency? DrawnResidencyOf(SessionFeed feed) {
+        if ((ViewHost is not { IsReleased: false } host) || (m_viewPipelines is null)) { return null; }
+        if (feed.Home) { return host; }
+        if ((feed.Route.Window is not { } window) || (Presenter is not { } presenter) || !presenter.Presents(scene: window.Scene)) { return null; }
+        var residency = RoutedResidencyOf(host: host, scene: window.Scene);
+        return (residency.IsReleased ? null : residency);
     }
     // Visits every session and layer a view is seen through, from the leaf up.
     private static void WalkRoute(SessionFeed? feed, InfinityEntry? infinity, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available) {

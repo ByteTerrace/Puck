@@ -591,6 +591,8 @@ public sealed partial class WorldPersistence {
             completedTick: server.LastCompletedTick,
             lastStepTicks: server.LastStepTicks
         );
+        // The proofs' ranges were counted on the replaced timeline's ticks; the restored delivery issues new ones.
+        Host.ForgetSceneProofs();
         Host.Tick.Intents.Clear();
         foreach (var intent in server.Intents) {
             Host.Tick.Intents.Enqueue(item: intent);

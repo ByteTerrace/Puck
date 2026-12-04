@@ -184,6 +184,16 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     public long Frames { get; private set; }
     /// <summary>Gets the program the frames carry, or <see langword="null"/> before the first frame.</summary>
     public SdfProgram? Program => m_program;
+    /// <summary>Gets how many programs the composition has emitted from its emitters' content, which numbers each
+    /// emission from one. A capture that emits does so after its frame's film gate and before its dress, so a dresser
+    /// that reads this before and after a capture knows whether that capture read its content into a program.</summary>
+    public long Emissions { get; private set; }
+    /// <summary>Gets the number of the emission <see cref="Program"/> was built from (<see cref="Emissions"/>), or zero
+    /// before any program is held. A program built in the background stays the frames' program until it is adopted, so
+    /// this names the content the frames' program reads while a newer emission builds.</summary>
+    public long ProgramEmission { get; private set; }
+    // The emission the build in flight was emitted as.
+    private long m_buildingEmission;
     /// <summary>Gets the number of completed program builds that derived a field, separate from per-frame instance poses.
     /// A rebuild whose emission left the field as it stood derives none (<see cref="SdfProgram.SharesField"/>) and counts
     /// under <see cref="AppearanceBuilds"/> instead, or under neither when it emitted the held program exactly.</summary>
@@ -399,6 +409,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             var (built, delta) = building.GetAwaiter().GetResult();
 
             Adopt(built: built);
+            ProgramEmission = m_buildingEmission;
             m_programDelta = delta;
             CountBuild(built: built, held: held);
             m_programLayout = m_buildingLayout;
@@ -938,11 +949,13 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
             m_buildingLayout = m_layout;
             m_templateLayoutChanged = !TemplateLayoutFits();
+            m_buildingEmission = ++Emissions;
 
             if (!BuildsInBackground) {
                 var held = m_program;
 
                 Adopt(built: Build(builder: builder, replaces: held));
+                ProgramEmission = m_buildingEmission;
                 CountBuild(built: m_program!, held: held);
                 m_programDelta = null;
                 m_programLayout = m_buildingLayout;

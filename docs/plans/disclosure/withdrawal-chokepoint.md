@@ -54,7 +54,7 @@ Four stages carry a world to a viewer's picture, and each has an owner today.
 3. **The viewer's scene.** `WorldScreenBinder` makes a frame source, an emitter
    and an `SdfWorldResidency` over the mirror, or joins the destination's own
    scene when the session is judged to see everything
-   (`WorldInstanceHost.TryWindowEndpoint`).
+   (`WorldInstanceHost.ShareOf`).
 4. **The render graph.** `RenderGraphRuntime` renders the view as an instance,
    and other instances read its output: the world view that shows it on a
    screen, the display root, an environment producer, a capture, an export.
@@ -656,16 +656,21 @@ authority's own deliveries it covers. It is never sent to a recipient.
 
 A window may draw from its destination's own residency only on a frame whose
 latched scene was composed from deliveries inside a range its stream holds a
-proof for. The check is made for the frame actually bound and again when a job
-recorded under it installs, as
+proof for, in the generation the proof was issued in. Each frame names the
+deliveries it was composed from: the span of the stream that fed the mirror
+and the ticks from the one its program's content was read at to the one its
+dress read last. The check is made against that name for every frame the
+residency may draw (the one it captured this frame and the one its tables
+hold), as
 [the rendering plan asks](../rendering-research.md#14-treat-a-nested-view-as-the-same-view-at-another-size).
 Its pictures carry both routes. Without a proof (a stream that is filtered at
 all, a table change in flight, a destination in another process) the window
 keeps a residency of its own.
 
-A window that loses its proof keeps its last picture, which was drawn under
-one, until its own residency draws. That pause is a wall-clock effect of hidden
-content appearing, and [it is named as a limit](#where-the-guarantee-stops).
+A window whose proof no longer covers the frame its residency draws is paused
+and shows its fallback until a covered frame is drawn or its own residency
+draws. That pause is a wall-clock effect of hidden content appearing, and
+[it is named as a limit](#where-the-guarantee-stops).
 
 ### What a cut viewer is shown
 
@@ -733,7 +738,7 @@ same way.
 | A package's per-instance state ends with its generation | A type: the cell is issued per generation | Gets an empty cell |
 | A late completion cannot publish | One door: the runtime compares the completion's generation | Is dropped |
 | Shared lighting is read through its label | One door: the tables' accessor is the only binder of those buffers | Has no buffer to bind |
-| Sharing needs a proof | One producer each: `TryWindowEndpoint` for an endpoint and `SharedSceneOf` for a shared scene, each reading the current proof (the client cannot name the server's proof type, so no type carries it) | Has no other producer of what a route attaches to |
+| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
 | The display replaces a cut frame | One door: the presenter's owed replacement | Is not asked |
 
 ## What stays review-only
@@ -774,7 +779,7 @@ touches.
   the body rule above and a body-policy change cuts.
 - **The shared display.** The boot world's own stream is the operator's and is
   unfiltered by design. Its span does not end.
-- **Wall time.** A window that loses its proof holds its last picture while its
+- **Wall time.** A window that loses its proof shows its fallback while its
   own residency builds, and a cut view shows its fallback while its residency
   rebuilds. How long either takes is a timing channel of the kind the
   disclosure plan already places outside its guarantee. The first one is
@@ -1068,22 +1073,33 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    the whole-replica test with step 1's tightening of it.
    *Built, the checks below not yet run:* the session sink issues a
    `WorldSceneProof` at each `Replica` delivery from
-   `WorldRecipientView.SceneIdentity`, compared with an operator's
-   (`WorldSceneProof.SharesAuthority`), and `WorldInstanceHost.TryWindowEndpoint`
-   lets a window join its destination's scene only on a frame whose endpoint
-   mirror took a delivery the proof covers. Proof by content also lets two
-   sessions share with each other: sessions whose proofs carry one identity for
-   one world render one scene drawn from the first one's mirror, on a frame
-   whose latched delivery both proofs cover
+   `WorldRecipientView.SceneIdentity`, compared with an operator's, in the
+   stream's current span (its identity and generation); a cut, a close or a
+   restored checkpoint ends it, and the next delivery issues another. The
+   collect copies it as the value a viewer carries (`WorldSceneShare`, through
+   `WorldInstanceHost.ShareOf`), which names that span and the range of ticks
+   it covers. A proof relayed by another authority's stream
+   (`WorldRelayedSessionTable`) carries the stamp of the record it came in, the
+   remote reader drops it when the stream's span moves, the relay sends it
+   again at each new generation, and the copy uses it only while the
+   endpoint's mirror holds that span. Proof by content also lets two sessions
+   share with each other: sessions whose proofs carry one identity for one
+   world render one scene drawn from the first one's mirror
    (`WorldScreenBinder.SharedSceneOf`). That is the debug world's case: its
    boot sessions cannot share the boot residency, because the shedding table
    deals its faces from `sheddingCards`, which withholds from them, but they
-   are one audience and share one scene among themselves. An install needs no
-   separate check: what a job installs reaches a viewer only through the
-   window its route binds, which each frame settles from the current proofs.
-   The door is one producer, not a type: the client may not reference the
-   server, so the shared scene a route attaches to is made only by
-   `SharedSceneOf`, and an endpoint only by `TryWindowEndpoint`.
+   are one audience and share one scene among themselves. Every frame a
+   composition dresses carries a `WorldFrameDelivery` (`WorldFrameStamper`):
+   the span its mirror held and the ticks from the one its program's content
+   was emitted at, which a program built in the background keeps after newer
+   deliveries arrive, to the one its dress read; a frame whose span moved
+   between the two names none. The one door is the binder's availability
+   (`WorldScreenBinder.FramesShared`): a view drawn from a residency another
+   stream feeds is available only while the feed's proof, and the lead's for a
+   shared scene, cover the stamp of the frame the residency captured this
+   frame and of the frame its tables hold; the graph host pauses a view it
+   refuses. A frame stamped on a timeline the world counted again from an
+   earlier tick (a restored checkpoint) is covered by no proof.
    *Check, offscreen:* in the debug world the painting wing's windows still
    share (the residency count is what it was), with the positive control that
    each draws. A restricted placement added to the destination by
