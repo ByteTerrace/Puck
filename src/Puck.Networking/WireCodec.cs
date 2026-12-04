@@ -753,6 +753,19 @@ public sealed class WireWriter : LittleEndianWriter {
         WriteInt32(value: value.Length);
         WriteBytes(value: value);
     }
+    /// <summary>Opens a length-prefixed block whose bytes are written in place after it, the same bytes
+    /// <see cref="WriteBlock"/> writes for them: a leaf encodes once, into this writer, rather than into an array the
+    /// block then copies.</summary>
+    /// <returns>The block's start, which <see cref="EndBlock"/> takes.</returns>
+    public int BeginBlock() {
+        var start = Length;
+
+        WriteInt32(value: 0);
+        return start;
+    }
+    /// <summary>Closes a block <see cref="BeginBlock"/> opened, writing its length.</summary>
+    /// <param name="start">The block's start.</param>
+    public void EndBlock(int start) => PatchInt32(offset: start, value: (Length - start - sizeof(int)));
     /// <summary>Writes one fixed-point scalar.</summary>
     /// <param name="value">The value.</param>
     public void WriteFixed(FixedQ4816 value) => WriteInt64(value: value.Value);

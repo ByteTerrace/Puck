@@ -144,8 +144,8 @@ public sealed partial class OperatorGrantLawTests {
     }
     [Fact]
     public void OperateHasAnExplicitWorldWireTag() {
-        Assert.True(condition: WorldWireTags.TryToWire(value: WorldCapability.Operate, wire: out var wire));
-        Assert.True(condition: WorldWireTags.TryFromWire(value: out WorldCapability capability, wire: wire));
+        Assert.True(condition: WorldGrantWire.TryToWire(value: WorldCapability.Operate, wire: out var wire));
+        Assert.True(condition: WorldGrantWire.TryFromWire(value: out WorldCapability capability, wire: wire));
         Assert.Equal(actual: capability, expected: WorldCapability.Operate);
     }
 }

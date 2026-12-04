@@ -1,4 +1,6 @@
+using Puck.Assets;
 using Puck.Commands;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
@@ -250,7 +252,7 @@ public static partial class WorldSubmissionCodec {
                     Principal: principal
                 );
             case 7: {
-                    var target = WorldWireCodec.ReadSubject(reader: ref reader);
+                    var target = WorldGrantWire.ReadSubject(reader: ref reader);
                     var exclusive = reader.ReadBoolean();
                     var targetPrincipal = ReadPrincipal(reader: ref reader);
 
@@ -355,35 +357,6 @@ public static partial class WorldSubmissionCodec {
             Values: values
         );
     }
-    private static WorldGrant ReadGrant(ref WireReader reader) {
-        var grantee = ReadGrantee(reader: ref reader);
-        var capability = WorldWireCodec.ReadCapability(reader: ref reader);
-        var subject = WorldWireCodec.ReadSubject(reader: ref reader);
-        var exclusive = reader.ReadBoolean();
-        var budget = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadUInt16());
-        var reach = reader.ReadOptional(readValue: static (ref WireReader r) => WorldWireCodec.ReadChannelSelection(reader: ref r));
-        var consent = reader.ReadOptional(readValue: static (ref WireReader r) => WorldWireCodec.ReadChannelSelection(reader: ref r));
-        var ceiling = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadInt64());
-        var kindMask = reader.ReadOptional(readValue: static (ref WireReader r) => new MutationKindMask(Bits: r.ReadUInt128()));
-        var eventBudget = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadUInt16());
-        var holdCeiling = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadInt64());
-        var writeMask = reader.ReadOptional(readValue: static (ref WireReader r) => new DocumentWriteMask(Bits: r.ReadUInt64()));
-
-        return new WorldGrant(
-            Budget: budget,
-            Capability: capability,
-            Ceiling: ceiling,
-            Consent: consent,
-            EventBudget: eventBudget,
-            Exclusive: exclusive,
-            Grantee: grantee,
-            HoldCeiling: holdCeiling,
-            KindMask: kindMask,
-            Reach: reach,
-            Subject: subject,
-            WriteMask: writeMask
-        );
-    }
 
     /// <summary>The longest UTF-8 text a lever's name or view may carry: a validated name is at most
     /// <see cref="SafeName.MaxLength"/> characters and a UTF-16 character encodes to at most three UTF-8 bytes (a
@@ -408,7 +381,7 @@ public static partial class WorldSubmissionCodec {
     // registration (Client.WorldSessionLevers), so the wire carries the token and the applier owns which tokens
     // resolve. An empty name can address no registration, so it is refused here rather than travelling.
     private static WorldSessionLever ReadLever(ref WireReader reader) {
-        var section = WorldWireCodec.ReadSection(reader: ref reader);
+        var section = WorldGrantWire.ReadSection(reader: ref reader);
         var name = reader.ReadString(
             field: "SessionLever.Name",
             maxBytes: MaxLeverTextBytes
@@ -476,7 +449,7 @@ public static partial class WorldSubmissionCodec {
     // The acting principal's canonical shape is ruled on the read side exactly as the write side rules it, so a
     // shape the encoder would refuse never decodes.
     private static Principal ReadPrincipal(ref WireReader reader) {
-        var principal = WorldWireCodec.ReadPrincipal(reader: ref reader);
+        var principal = WorldGrantWire.ReadPrincipal(reader: ref reader);
 
         if (
             !reader.Failed &&
@@ -489,21 +462,6 @@ public static partial class WorldSubmissionCodec {
         }
 
         return principal;
-    }
-    private static Grantee ReadGrantee(ref WireReader reader) {
-        var grantee = WorldWireCodec.ReadGrantee(reader: ref reader);
-
-        if (
-            !reader.Failed &&
-            !TryValidateGrantee(
-                grantee,
-                out var failure
-            )
-        ) {
-            throw new LeafCodecException(failure: failure);
-        }
-
-        return grantee;
     }
     private static WorldRebuildRequest? ReadRebuild(ref WireReader reader) {
         var kind = WorldWireCodec.ReadRebuildKind(reader: ref reader);
@@ -717,95 +675,72 @@ public static partial class WorldSubmissionCodec {
         }
         return true;
     }
-    private static bool TryEncodeJsonUnion<T>(T value, Func<T, byte> kind, out byte[] bytes, out WorldCodecFailure failure) where T : class {
-        if (value is null) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMissing,
-                $"{typeof(T).Name} is null"
-            );
-            return false;
+    private static bool TryEncodeJsonUnion<T>(T value, Func<T, byte> kind, out byte[] bytes, out WorldCodecFailure failure) where T : class =>
+        TryWrite(writer => WriteJsonUnion(kind: kind, value: value, writer: writer), out bytes, out failure);
+    // A JSON union leaf: the kind byte, then the value's JSON written straight into the writer.
+    private static void WriteJsonUnion<T>(WireWriter writer, T value, Func<T, byte> kind) where T : class {
+        if (value is null) { throw new LeafCodecException(failure: Fail(WorldCodecRefusal.PayloadMissing, $"{typeof(T).Name} is null")); }
+        writer.WriteByte(value: kind(value));
+        WriteJson(sink: writer, value: value);
+    }
+    [ThreadStatic] private static Utf8JsonWriter? JsonScratch;
+    [ThreadStatic] private static CountingBufferWriter? CountScratch;
+    // Serializes a union value into a sink through one reused JSON writer per thread, in the bytes
+    // JsonSerializer.SerializeToUtf8Bytes gives under the same options. A nested call takes a fresh writer.
+    private static void WriteJson(IBufferWriter<byte> sink, object value) {
+        var json = JsonScratch;
+
+        JsonScratch = null;
+        if (json is null) {
+            json = new Utf8JsonWriter(bufferWriter: sink, options: new JsonWriterOptions { Encoder = Json.Encoder, Indented = false });
+        } else {
+            json.Reset(bufferWriter: sink);
         }
         try {
-            var json = JsonSerializer.SerializeToUtf8Bytes(
-                value: value,
-                inputType: value.GetType(),
-                options: Json
-            );
-
-            bytes = new byte[checked((json.Length + 1))];
-            bytes[0] = kind(value);
-            json.CopyTo(
-                array: bytes,
-                index: 1
-            );
-            failure = default;
-            return true;
-        } catch (LeafCodecException exception) {
-            bytes = [];
-            failure = exception.Failure;
-            return false;
-        } catch (WorldWireEncodeException exception) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.EnumValueUnknown,
-                exception.Message
-            );
-            return false;
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMalformed,
-                exception.Message
-            );
-            return false;
+            JsonSerializer.Serialize(inputType: value.GetType(), options: Json, value: value, writer: json);
+            json.Flush();
+        } finally {
+            json.Reset();
+            JsonScratch = json;
         }
     }
-    private static bool TryEncodeMutationCore(WorldMutation mutation, out byte[] bytes, out WorldCodecFailure failure, bool committed) {
-        if (mutation is null) {
-            bytes = [];
-            failure = Fail(
-                detail: "WorldMutation is null",
-                refusal: WorldCodecRefusal.PayloadMissing
-            );
+    // The exact bytes a JSON union leaf writes for a value: the kind byte and its JSON, counted rather than kept. A value
+    // that does not serialize counts its kind byte alone; its writer reports the refusal.
+    private static int JsonUnionSize(object value) {
+        var counter = (CountScratch ?? new CountingBufferWriter());
 
-            return false;
+        CountScratch = null;
+        try {
+            counter.Reset();
+            WriteJson(sink: counter, value: value);
+            return checked((1 + ((int)counter.Count)));
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException or LeafCodecException or WorldWireEncodeException)) {
+            return 1;
+        } finally {
+            CountScratch = counter;
         }
-        if (!TryValidateMutationPrincipals(
-            committed: committed,
-            failure: out failure,
-            mutation: mutation
-        )) {
-            bytes = [];
-            return false;
-        }
+    }
+    private static void WriteMutation(WireWriter writer, WorldMutation mutation, bool committed) {
+        if (mutation is null) { throw new LeafCodecException(failure: Fail(detail: "WorldMutation is null", refusal: WorldCodecRefusal.PayloadMissing)); }
+        if (!TryValidateMutationPrincipals(committed: committed, failure: out var failure, mutation: mutation)) { throw new LeafCodecException(failure: failure); }
+
+        byte kind;
 
         try {
             var entry = WorldMutationKindCatalog.All().FirstOrDefault(predicate: candidate => (candidate.Type == mutation.GetType()));
 
             if (entry.Type is null) {
-                bytes = [];
-                failure = Fail(
-                    WorldCodecRefusal.LeafKindUnknown,
-                    $"mutation kind '{mutation.GetType().Name}' is not cataloged"
-                );
-                return false;
+                throw new LeafCodecException(failure: Fail(WorldCodecRefusal.LeafKindUnknown, $"mutation kind '{mutation.GetType().Name}' is not cataloged"));
             }
-            return TryEncodeJsonUnion(
-                mutation,
-                _ => checked((byte)entry.Ordinal),
-                out bytes,
-                out failure
-            );
+            kind = checked((byte)entry.Ordinal);
         } catch (Exception exception) when ((exception is InvalidOperationException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.LeafKindUnknown,
-                exception.Message
-            );
-            return false;
+            throw new LeafCodecException(failure: Fail(WorldCodecRefusal.LeafKindUnknown, exception.Message));
         }
+        writer.WriteByte(value: kind);
+        WriteJson(sink: writer, value: mutation);
     }
+    private static bool TryEncodeMutationCore(WorldMutation mutation, out byte[] bytes, out WorldCodecFailure failure, bool committed) =>
+        TryWrite(writer => WriteMutation(committed: committed, mutation: mutation, writer: writer), out bytes, out failure);
     // Reads one binary leaf to its end. A reader refusal outranks a codec refusal raised after it: once the reader has
     // latched, every later read yields zeros, so a shape check that then fails is reporting the zeros, not the bytes.
     private static bool TryRead<T>(ReadOnlySpan<byte> bytes, WireReadItem<T> read, out T? value, out WorldCodecFailure failure) {
@@ -880,91 +815,43 @@ public static partial class WorldSubmissionCodec {
         )
         );
     }
+    // The live shapes are the grant vocabulary's own (WorldGrantWire); this wire names a refused one as a principal
+    // shape refusal.
     private static bool TryValidatePrincipal(Principal principal, out WorldCodecFailure failure) {
-        var valid = principal.Kind switch {
-            PrincipalKind.Seat => ((principal.Index >= 0) && (principal.Name is null) && (principal.Generation == 0)),
-            PrincipalKind.Console => ((principal.Index == 0) && (principal.Name is null) && (principal.Generation == 0)),
-            PrincipalKind.Addon => ((principal.Index == 0) && !string.IsNullOrEmpty(value: principal.Name) && (principal.Generation == 0)),
-            PrincipalKind.Peer => (WorldBodiesLimits.IsBodyIndex(index: principal.Index) && (principal.Name is null) && (principal.Generation > 0)),
-            PrincipalKind.Session => ((principal.Index >= 0) && (principal.Name is null) && (principal.Generation > 0)),
-            _ => false,
-        };
+        var valid = WorldGrantWire.TryValidateLivePrincipal(detail: out var detail, principal: principal);
 
-        failure = (valid
-            ? default
-            : Fail(
-                WorldCodecRefusal.PrincipalShapeInvalid,
-                principal.Kind switch {
-                    PrincipalKind.Peer when !WorldBodiesLimits.IsBodyIndex(index: principal.Index) => $"Peer principal index {principal.Index} is outside 0..{(WorldBodiesLimits.IndexLimit - 1)}",
-                    PrincipalKind.World => $"{principal.Describe()} cannot act from outside — the world's own authored program acts inside this process (a rule's effects, a kit's generate effect) and is stamped by the server itself; a submitter claiming it would be asserting the world's structural exemption from outside",
-                    _ => $"{principal.Kind} principal has index {principal.Index}, generation {principal.Generation}, name '{principal.Name}'",
-                }
-            )
-        );
+        failure = (valid ? default : Fail(WorldCodecRefusal.PrincipalShapeInvalid, detail));
         return valid;
     }
     private static bool TryValidateGrantee(Grantee grantee, out WorldCodecFailure failure, bool documentAllowed = false) {
-        switch (grantee.Kind) {
-            case GranteeKind.Principal when (grantee.Principal.Kind == PrincipalKind.World):
-                failure = Fail(
-                    WorldCodecRefusal.PrincipalShapeInvalid,
-                    $"{grantee.Describe()} holds no grant row — the world's authority is structural (the admission door admits it before consulting the table at all), so a row naming it would be accepted and inert; there is nothing to author. To change what the world's own program does, change the program: authoring a rule takes mutate section:rules, authoring a kit takes mutate section:kits"
-                );
+        var valid = WorldGrantWire.TryValidateLiveGrantee(detail: out var detail, documentAllowed: documentAllowed, grantee: grantee);
 
-                return false;
-            case GranteeKind.Principal when (grantee.Name is null):
-                return TryValidatePrincipal(
-                    grantee.Principal,
-                    out failure
-                );
-            case GranteeKind.Group when ((grantee.Principal == default) && !string.IsNullOrEmpty(value: grantee.Name)):
-            case GranteeKind.Document when (documentAllowed && (grantee.Principal == default) && !string.IsNullOrEmpty(value: grantee.Name)):
-                failure = default;
-
-                return true;
-            case GranteeKind.Document when !documentAllowed:
-                failure = Fail(
-                    WorldCodecRefusal.PrincipalShapeInvalid,
-                    $"{grantee.Describe()} has no live grant row — a document's capability is authored as a grant row with world.grant.set, which the cross-document write-back channel reads off the owner's document"
-                );
-
-                return false;
-            default:
-                failure = Fail(
-                    WorldCodecRefusal.PrincipalShapeInvalid,
-                    $"{grantee.Kind} grantee has principal '{grantee.Principal.Describe()}', name '{grantee.Name}'"
-                );
-
-                return false;
-        }
+        failure = (valid ? default : Fail(WorldCodecRefusal.PrincipalShapeInvalid, detail));
+        return valid;
     }
     private static bool TryWrite(Action<WireWriter> write, out byte[] bytes, out WorldCodecFailure failure) {
-        try {
-            var writer = new WireWriter();
+        var writer = new WireWriter();
 
+        var written = TryWriteInto(failure: out failure, write: write, writer: writer);
+
+        bytes = (written ? writer.ToArray() : []);
+        return written;
+    }
+    // Writes one leaf into a writer, turning every refusal its writers raise into the codec failure that names it. On
+    // refusal the writer holds a partial leaf, which the caller discards.
+    private static bool TryWriteInto(WireWriter writer, Action<WireWriter> write, out WorldCodecFailure failure) {
+        try {
             write(obj: writer);
-            bytes = writer.ToArray();
             failure = default;
             return true;
         } catch (LeafCodecException exception) {
-            bytes = [];
             failure = exception.Failure;
-            return false;
         } catch (WorldWireEncodeException exception) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.EnumValueUnknown,
-                exception.Message
-            );
-            return false;
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or OverflowException)) {
-            bytes = [];
-            failure = Fail(
-                WorldCodecRefusal.PayloadMalformed,
-                exception.Message
-            );
-            return false;
+            failure = Fail(WorldCodecRefusal.EnumValueUnknown, exception.Message);
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)) {
+            failure = Fail(WorldCodecRefusal.PayloadMalformed, exception.Message);
         }
+        return false;
     }
     private static LeafCodecException UnknownEnum<T>(T value) where T : struct, Enum => new(failure: Fail(
         WorldCodecRefusal.EnumValueUnknown,
@@ -1040,7 +927,7 @@ public static partial class WorldSubmissionCodec {
                 break;
             case WorldCommand.ComposeControl value:
                 writer.WriteByte(value: 7);
-                WorldWireCodec.WriteSubject(
+                WorldGrantWire.WriteSubject(
                     writer,
                     value.Target
                 );
@@ -1149,52 +1036,12 @@ public static partial class WorldSubmissionCodec {
 
         writer.WriteVector(value: value);
     }
+    // The grant's own codec checks the grantee's live shape too; this wire refuses it first so the refusal names why. A
+    // document grantee has no wire value here: its row is authored with world.grant.set, a JSON-encoded document edit
+    // the cross-document write-back channel reads off the owner's document, never off the runtime table.
     private static void WriteGrant(WireWriter writer, WorldGrant grant) {
-        WriteGrantee(
-            grantee: grant.Grantee,
-            writer: writer
-        );
-        WorldWireCodec.WriteCapability(
-            capability: grant.Capability,
-            writer: writer
-        );
-        WorldWireCodec.WriteSubject(
-            writer,
-            grant.Subject
-        );
-        writer.WriteBoolean(value: grant.Exclusive);
-        writer.WriteOptional(
-            value: grant.Budget,
-            writeValue: static (w, value) => w.WriteUInt16(value: value)
-        );
-        writer.WriteOptional(
-            value: grant.Reach,
-            writeValue: static (w, value) => WorldWireCodec.WriteChannelSelection(selection: value, writer: w)
-        );
-        writer.WriteOptional(
-            value: grant.Consent,
-            writeValue: static (w, value) => WorldWireCodec.WriteChannelSelection(selection: value, writer: w)
-        );
-        writer.WriteOptional(
-            value: grant.Ceiling,
-            writeValue: static (w, value) => w.WriteInt64(value: value)
-        );
-        writer.WriteOptional(
-            value: grant.KindMask,
-            writeValue: static (w, value) => w.WriteUInt128(value: value.Bits)
-        );
-        writer.WriteOptional(
-            value: grant.EventBudget,
-            writeValue: static (w, value) => w.WriteUInt16(value: value)
-        );
-        writer.WriteOptional(
-            value: grant.HoldCeiling,
-            writeValue: static (w, value) => w.WriteInt64(value: value)
-        );
-        writer.WriteOptional(
-            value: grant.WriteMask,
-            writeValue: static (w, value) => w.WriteUInt64(value: value.Bits)
-        );
+        if (!TryValidateGrantee(failure: out var failure, grantee: grant.Grantee)) { throw new LeafCodecException(failure: failure); }
+        WorldGrant.Write(value: grant, writer: writer);
     }
     private static void WriteIntentSource(WireWriter writer, IntentSource value) {
         if (!WorldWireCodec.TryWriteIntentSource(
@@ -1252,25 +1099,7 @@ public static partial class WorldSubmissionCodec {
         )) {
             throw new LeafCodecException(failure: failure);
         }
-        WorldWireCodec.WritePrincipal(
-            principal: principal,
-            writer: writer
-        );
-    }
-    // A document grantee has no wire value here: this writer serves the live runtime grant leaves, and the
-    // cross-document write-back channel reads a document's grants off the owner's document (Server.WorldOwnedWorlds),
-    // never off the runtime table. Its row is authored with world.grant.set, a JSON-encoded document edit.
-    private static void WriteGrantee(Grantee grantee, WireWriter writer) {
-        if (!TryValidateGrantee(
-            grantee,
-            out var failure
-        )) {
-            throw new LeafCodecException(failure: failure);
-        }
-        WorldWireCodec.WriteGrantee(
-            grantee: grantee,
-            writer: writer
-        );
+        WorldGrantWire.WritePrincipal(principal: principal, writer: writer);
     }
     // The rebuild leaf's own tagged union: kind, force, origin, source hash, then a Load document or Reload delta.
     // The delta uses the document composer's keyed vocabulary, with authority version and base/result fingerprints.
@@ -1394,7 +1223,7 @@ public static partial class WorldSubmissionCodec {
         }
     }
     private static void WriteSection(WireWriter writer, WorldSection value) {
-        if (!WorldWireTags.TryToWire(
+        if (!WorldGrantWire.TryToWire(
             value: value,
             wire: out var wire
         )) {
@@ -1605,7 +1434,7 @@ public static partial class WorldSubmissionCodec {
             read: static (ref WireReader reader) => {
                 var entityIndex = reader.ReadInt32();
                 var register = reader.ReadString(field: "Designation.Register");
-                var subject = WorldWireCodec.ReadSubject(reader: ref reader);
+                var subject = WorldGrantWire.ReadSubject(reader: ref reader);
                 var point = reader.ReadOptional(readValue: static (ref WireReader r) => r.ReadFixedVector());
 
                 return new WorldDesignation(
@@ -1622,7 +1451,7 @@ public static partial class WorldSubmissionCodec {
         TryRead(
             bytes: bytes,
             failure: out failure,
-            read: ReadGrant,
+            read: WorldGrant.Read,
             value: out grant
         );
     /// <summary>Decodes the lever leaf.</summary>
@@ -1670,7 +1499,7 @@ public static partial class WorldSubmissionCodec {
         TryRead(
             bytes: bytes,
             failure: out failure,
-            read: ReadGrant,
+            read: WorldGrant.Read,
             value: out revoke
         );
     /// <summary>Decodes the screen-op leaf.</summary>
@@ -1851,6 +1680,51 @@ public static partial class WorldSubmissionCodec {
             out bytes,
             out failure
         );
+    /// <summary>Writes the command leaf in place: the bytes <see cref="TryEncodeCommand"/> returns, encoded once into a
+    /// record's own writer.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="command">The command.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the command was written.</returns>
+    public static bool TryWriteCommand(WireWriter writer, WorldCommand command, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteCommand(command: command, writer: w), writer: writer);
+    /// <summary>Returns the bytes <see cref="TryWriteCommand"/> writes for a command, measured by a write into a reused
+    /// scratch writer: the command union's eighteen cases have no closed form short of restating each one.</summary>
+    /// <param name="command">The command.</param>
+    /// <returns>The byte count; a refused command counts what was written before the refusal.</returns>
+    public static int CommandSize(WorldCommand command) => WireRecordSupport.MeasuredSize(value: command, write: static (w, value) => TryWriteCommand(command: value, failure: out _, writer: w));
+    /// <summary>Writes a live submitted mutation's leaf in place: the bytes <see cref="TryEncodeMutation"/> returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="mutation">The mutation.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the mutation was written.</returns>
+    public static bool TryWriteMutation(WireWriter writer, WorldMutation mutation, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteMutation(committed: false, mutation: mutation, writer: w), writer: writer);
+    /// <summary>Writes a committed mutation's leaf in place: the bytes <see cref="TryEncodeCommittedMutation"/>
+    /// returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="mutation">The committed mutation.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the mutation was written.</returns>
+    public static bool TryWriteCommittedMutation(WireWriter writer, WorldMutation mutation, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteMutation(committed: true, mutation: mutation, writer: w), writer: writer);
+    /// <summary>Returns the exact bytes a mutation leaf takes, live or committed: its kind byte and its JSON, counted
+    /// without being kept.</summary>
+    /// <param name="mutation">The mutation.</param>
+    /// <returns>The byte count; a mutation that does not serialize counts its kind byte alone.</returns>
+    public static int MutationSize(WorldMutation mutation) => ((mutation is null) ? 0 : JsonUnionSize(value: mutation));
+    /// <summary>Writes the rebuild leaf in place: the bytes <see cref="TryEncodeRebuild"/> returns.</summary>
+    /// <param name="writer">The writer; on refusal it holds a partial leaf the caller discards.</param>
+    /// <param name="request">The rebuild request.</param>
+    /// <param name="failure">The refusal, or default on success.</param>
+    /// <returns>Whether the request was written.</returns>
+    public static bool TryWriteRebuild(WireWriter writer, WorldRebuildRequest request, out WorldCodecFailure failure) =>
+        TryWriteInto(failure: out failure, write: w => WriteRebuild(request: request, writer: w), writer: writer);
+    /// <summary>Returns the bytes <see cref="TryWriteRebuild"/> writes for a request, measured by a write into a reused
+    /// scratch writer, as <see cref="CommandSize"/> is.</summary>
+    /// <param name="request">The rebuild request.</param>
+    /// <returns>The byte count; a refused request counts what was written before the refusal.</returns>
+    public static int RebuildSize(WorldRebuildRequest request) => WireRecordSupport.MeasuredSize(value: request, write: static (w, value) => TryWriteRebuild(failure: out _, request: value, writer: w));
     /// <summary>Encodes a mutation already committed by a trusted authority. Unlike live ingress, this permits
     /// the canonical world-authored actor; it does not grant authority or admit a new submission.</summary>
     /// <param name="mutation">The committed journal entry.</param>
@@ -1878,7 +1752,7 @@ public static partial class WorldSubmissionCodec {
             writer => {
                 writer.WriteInt32(value: designation.EntityIndex);
                 writer.WriteString(value: designation.Register);
-                WorldWireCodec.WriteSubject(
+                WorldGrantWire.WriteSubject(
                     writer: writer,
                     subject: designation.Subject
                 );
@@ -1890,46 +1764,6 @@ public static partial class WorldSubmissionCodec {
             out bytes,
             out failure
         );
-    /// <summary>Writes a grant in the grant leaf's layout, as one member of a larger record: the wire form every wire
-    /// record holding a <see cref="WorldGrant"/> declares (<c>WireLeaf</c>).</summary>
-    /// <param name="writer">The writer.</param>
-    /// <param name="grant">The grant.</param>
-    /// <exception cref="InvalidOperationException"><paramref name="grant"/>'s grantee, capability or subject has no
-    /// live wire value.</exception>
-    public static void WriteGrantLeaf(WireWriter writer, WorldGrant grant) {
-        try {
-            WriteGrant(grant: grant, writer: writer);
-        } catch (LeafCodecException exception) {
-            throw new InvalidOperationException(message: $"grant failed to encode — {exception.Failure.Detail}", innerException: exception);
-        }
-    }
-    /// <summary>Reads what <see cref="WriteGrantLeaf"/> writes. A grant the leaf refuses latches the reader's refusal.</summary>
-    /// <param name="reader">The reader.</param>
-    /// <returns>The grant, or <see langword="default"/> once a refusal has latched.</returns>
-    public static WorldGrant ReadGrantLeaf(ref WireReader reader) {
-        try {
-            return ReadGrant(reader: ref reader);
-        } catch (LeafCodecException exception) {
-            if (!reader.Failed) { reader.Fail(detail: $"grant: {exception.Failure.Detail}", refusal: WireRefusal.PayloadMalformed); }
-            return default;
-        }
-    }
-    /// <summary>Returns the bytes <see cref="WriteGrantLeaf"/> writes for a grant.</summary>
-    /// <param name="grant">The grant.</param>
-    /// <returns>The byte count.</returns>
-    public static int GrantLeafSize(WorldGrant grant) {
-        static int Optional(bool present, int bytes) => (1 + (present ? bytes : 0));
-        static int Selection(WorldChannelSelection? selection) => (1 + ((selection is { } present) ? WorldWireCodec.ChannelSelectionSize(selection: present) : 0));
-
-        return (WorldWireCodec.GranteeSize(grantee: grant.Grantee) + WorldWireCodec.CapabilitySize(capability: grant.Capability) + WorldWireCodec.SubjectSize(subject: grant.Subject) + 1 +
-            Optional(present: grant.Budget.HasValue, bytes: sizeof(ushort)) + Selection(selection: grant.Reach) + Selection(selection: grant.Consent) +
-            Optional(present: grant.Ceiling.HasValue, bytes: sizeof(long)) + Optional(present: grant.KindMask.HasValue, bytes: (2 * sizeof(ulong))) +
-            Optional(present: grant.EventBudget.HasValue, bytes: sizeof(ushort)) + Optional(present: grant.HoldCeiling.HasValue, bytes: sizeof(long)) +
-            Optional(present: grant.WriteMask.HasValue, bytes: sizeof(ulong)));
-    }
-    /// <summary>The fewest bytes <see cref="WriteGrantLeaf"/> writes: a group grantee with an empty name, the
-    /// capability, the smallest subject, the exclusive flag and the seven absent optionals.</summary>
-    public const int GrantLeafMinimumBytes = ((1 + sizeof(ushort)) + 1 + (1 + 1 + 1) + 1 + 7);
     /// <summary>Encodes the grant leaf.</summary>
     public static bool TryEncodeGrant(WorldGrant grant, out byte[] bytes, out WorldCodecFailure failure) =>
         TryWrite(
