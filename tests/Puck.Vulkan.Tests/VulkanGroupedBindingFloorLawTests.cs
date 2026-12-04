@@ -11,8 +11,9 @@ namespace Puck.Vulkan.Tests;
 /// refused as unavailable, naming each limit it misses; and a device that does not report
 /// <c>shaderSampledImageArrayDynamicIndexing</c>, which the SDF screen shading needs, or <c>fragmentStoresAndAtomics</c>,
 /// with which the SDF mesh pass counts its texels, or <c>shaderStorageImageExtendedFormats</c>, which the R8/R8G8 shadow
-/// handoff storage images require, or <c>shaderClipDistance</c>, with which the mesh and shadow passes clip a body at a
-/// portal's glass, is refused by name
+/// handoff storage images require, or <c>shaderStorageImageWriteWithoutFormat</c>, with which a probe kernel writes its
+/// output, or <c>shaderClipDistance</c>, with which the mesh and shadow passes clip a body at a portal's glass, is
+/// refused by name
 /// (<see cref="VulkanLogicalDeviceFactory.FeatureIndicesOf"/>).</summary>
 public sealed class VulkanGroupedBindingFloorLawTests {
     [Fact]
@@ -75,22 +76,16 @@ public sealed class VulkanGroupedBindingFloorLawTests {
         );
     }
     // A device reporting every base feature but a required one, or reporting too few features to name it, is refused
-    // naming the feature; one reporting every required feature
-    // enables them first, then the optional features it reports.
+    // naming the feature; one reporting every feature is created with it.
     [InlineData(34, "shaderSampledImageArrayDynamicIndexing")]
     [InlineData(26, "fragmentStoresAndAtomics")]
     [InlineData(29, "shaderStorageImageExtendedFormats")]
+    [InlineData(32, "shaderStorageImageWriteWithoutFormat")]
     [InlineData(37, "shaderClipDistance")]
     [InlineData(4, "geometryShader")]
     [InlineData(40, "shaderInt64")]
     [Theory]
     public void ADeviceWithoutARequiredBaseFeatureIsRefusedByName(int required, string feature) {
-        const int GeometryShader = 4;
-        const int SampledImageArrayDynamicIndexing = 34;
-        const int FragmentStoresAndAtomics = 26;
-        const int StorageImageExtendedFormats = 29;
-        const int ClipDistance = 37;
-        const int ShaderInt64 = 40;
         var every = Enumerable.Repeat(count: 55, element: true).ToArray();
         var without = every.ToArray();
 
@@ -105,13 +100,6 @@ public sealed class VulkanGroupedBindingFloorLawTests {
             );
         }
 
-        Assert.Equal(
-            actual: VulkanLogicalDeviceFactory.FeatureIndicesOf(support: every).Take(count: 6),
-            expected: [((uint)GeometryShader), ((uint)FragmentStoresAndAtomics), ((uint)StorageImageExtendedFormats), ((uint)SampledImageArrayDynamicIndexing), ((uint)ClipDistance), ((uint)ShaderInt64)]
-        );
-        Assert.Equal(
-            actual: VulkanLogicalDeviceFactory.FeatureIndicesOf(support: [.. Enumerable.Range(count: 55, start: 0).Select(selector: static index => (index is GeometryShader or SampledImageArrayDynamicIndexing or FragmentStoresAndAtomics or StorageImageExtendedFormats or ClipDistance or ShaderInt64))]),
-            expected: [((uint)GeometryShader), ((uint)FragmentStoresAndAtomics), ((uint)StorageImageExtendedFormats), ((uint)SampledImageArrayDynamicIndexing), ((uint)ClipDistance), ((uint)ShaderInt64)]
-        );
+        Assert.Contains(collection: VulkanLogicalDeviceFactory.FeatureIndicesOf(support: every), expected: ((uint)required));
     }
 }

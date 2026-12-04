@@ -941,7 +941,8 @@ internal sealed partial class WorldProbes {
             RateHz: instance.RowInfo.Row.RateHz,
             Inputs: attachedInputs,
             Trigger: manifest.TriggerSocket,
-            Output: output
+            Output: output,
+            SourceStem: Path.GetFileNameWithoutExtension(path: kernel.Source)
         );
 
         if (kernels.TryAttachKernel(

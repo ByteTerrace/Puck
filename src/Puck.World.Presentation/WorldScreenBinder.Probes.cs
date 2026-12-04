@@ -542,7 +542,9 @@ public sealed partial class WorldScreenBinder {
     }
     // Provisions every requested ring whose extent the current one does not match, then reads each feed's liveness
     // from its ring, and wakes the render adapter's kernel host so every kernel whose trigger published runs. Runs once
-    // per publish, after the camera device is serviced, on the render thread.
+    // per publish, after the camera device is serviced, on the host loop's thread: the loop produces the frame
+    // (HostLoop.Run's produce) on the thread that services the probe hosts (ISnapshotInputCapture.CaptureFrame), one
+    // after the other, so the feeds are never read and changed at once.
     private void ServiceProbeFeeds(IGpuDeviceContext deviceContext) {
         m_probeDevice = deviceContext;
 

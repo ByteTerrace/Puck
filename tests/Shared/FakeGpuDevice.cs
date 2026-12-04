@@ -638,7 +638,7 @@ internal sealed class FakeGpuDevice :
             width: (image?.Width ?? extent?.Width ?? 1U)
         );
     }
-    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {
+    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name) {
         Hit(key: "IGpuShaderModuleFactory.Create");
 
         return new Resource(

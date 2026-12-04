@@ -1761,8 +1761,9 @@ that bytecode, so nothing compiles there:
   (`GpuDeviceProbeKernelHost`). It compiles under `ProbeKernelBindings`, which
   places the kernel's `bN`, `tN` and `uN` registers at bindings `N`, `16 + N` and
   `32 + N` of descriptor set 0 and leaves its storage image's format unknown, so
-  the R8G8B8A8 output ring is written without a format qualifier (the device's
-  `shaderStorageImageWriteWithoutFormat` feature).
+  the R8G8B8A8 output ring is written without a format qualifier (the
+  `shaderStorageImageWriteWithoutFormat` feature, which every Vulkan device Puck
+  creates is required to report).
 
 The host is the camera graph a camera trigger names, or,
 for a kernel whose trigger socket reads a view or another probe and that binds

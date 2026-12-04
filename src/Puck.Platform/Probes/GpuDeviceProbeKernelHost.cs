@@ -69,7 +69,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             return false;
         }
 
-        var attached = new Run(device: m_device, readings: ring, request: request);
+        var attached = new Run(bytecodeExtension: BytecodeExtension, device: m_device, readings: ring, request: request);
 
         m_pending.Enqueue(item: attached);
         run = attached;
@@ -151,7 +151,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
     // detach and constants handoff runs on the submission thread. At most one cycle is on the queue at a time: the
     // run collects it before recording the next, so every host-visible buffer and the descriptor set are rewritten only
     // while the GPU reads none of them.
-    private sealed class Run(IGpuDeviceContext device, ProbeKernelRequest request, PublishBuffer<ProbeReading> readings) : IProbeKernelRun {
+    private sealed class Run(IGpuDeviceContext device, ProbeKernelRequest request, PublishBuffer<ProbeReading> readings, string bytecodeExtension) : IProbeKernelRun {
         private const uint GroupSide = 8;
 
         private readonly long m_periodTicks = Math.Max(val1: 1L, val2: (Stopwatch.Frequency / Math.Max(val1: request.RateHz, val2: 1U)));
@@ -266,7 +266,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             }
 
             try {
-                var objects = (m_objects ??= new Objects(device: device, request: in request));
+                var objects = (m_objects ??= new Objects(bytecodeExtension: bytecodeExtension, device: device, request: in request));
                 Span<(nint Image, nint View, GpuImageLayout Layout)> registers = stackalloc (nint, nint, GpuImageLayout)[ProbeKernelInputLimits.MaxRegisters];
                 var boundMask = Acquire(filler: objects.Filler, registers: registers);
                 var slot = -1;
@@ -449,7 +449,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
         private readonly nint m_pool;
         private bool m_prepared;
 
-        public Objects(IGpuDeviceContext device, in ProbeKernelRequest request) {
+        public Objects(IGpuDeviceContext device, in ProbeKernelRequest request, string bytecodeExtension) {
             if (
                 request.AccumulateBytecode.IsEmpty || request.FinalizeBytecode.IsEmpty ||
                 (request.ChannelCount is <= 0 or > ProbeReadingLimits.MaxChannels) ||
@@ -484,8 +484,8 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             var layout = new GpuPipelineLayoutDescription(groups: [group], pushesIndex: false, stages: GpuShaderStage.Compute);
 
             try {
-                AccumulatePipeline = Pipeline(bytecode: request.AccumulateBytecode, entry: request.AccumulateEntry, layout: layout);
-                FinalizePipeline = Pipeline(bytecode: request.FinalizeBytecode, entry: request.FinalizeEntry, layout: layout);
+                AccumulatePipeline = Pipeline(bytecode: request.AccumulateBytecode, entry: request.AccumulateEntry, layout: layout, module: ModuleName(entry: request.AccumulateEntry, extension: bytecodeExtension, request: in request));
+                FinalizePipeline = Pipeline(bytecode: request.FinalizeBytecode, entry: request.FinalizeEntry, layout: layout, module: ModuleName(entry: request.FinalizeEntry, extension: bytecodeExtension, request: in request));
                 Constants = Own(item: services.BufferFactory.CreateHostVisible(name: Name(part: "config"), sizeBytes: (ulong)IGpuBindings.ConstantBufferBytes(blockBytes: (uint)request.Constants.Length), usage: GpuBufferUsage.Uniform));
                 Frame = Own(item: services.BufferFactory.CreateHostVisible(name: Name(part: "frame"), sizeBytes: (ulong)IGpuBindings.ConstantBufferBytes(blockBytes: 16), usage: GpuBufferUsage.Uniform));
                 Accumulate = Own(item: services.BufferFactory.CreateDeviceLocal(name: Name(part: "accumulate"), sizeBytes: AccumulateBytes, usage: GpuBufferUsage.Storage));
@@ -591,12 +591,16 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
 
             return item;
         }
-        private IGpuComputePipeline Pipeline(ReadOnlyMemory<byte> bytecode, string entry, GpuPipelineLayoutDescription layout) {
+        // The entry point's bytecode file (<stem>.<entry><extension>), or the entry alone for a request that names no
+        // source.
+        private static string ModuleName(in ProbeKernelRequest request, string entry, string extension) =>
+            ((request.SourceStem.Length == 0) ? entry : $"{request.SourceStem}.{entry}{extension}");
+        private IGpuComputePipeline Pipeline(ReadOnlyMemory<byte> bytecode, string entry, GpuPipelineLayoutDescription layout, string module) {
             var services = m_device.Services;
-            var module = Own(item: services.ShaderModuleFactory.Create(bytecode: bytecode, stage: GpuShaderStage.Compute));
+            var shader = Own(item: services.ShaderModuleFactory.Create(bytecode: bytecode, name: module, stage: GpuShaderStage.Compute));
 
             return Own(item: services.PipelineFactory.Create(
-                computeShaderModule: module,
+                computeShaderModule: shader,
                 description: new GpuComputePipelineDescription(Bindings: [], Layout: layout, Name: entry, PushConstantBinding: null),
                 name: Name(part: entry)
             ));

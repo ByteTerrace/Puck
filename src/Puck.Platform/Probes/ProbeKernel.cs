@@ -97,6 +97,9 @@ public readonly record struct ProbeKernelOutput(int Width, int Height, GpuPixelF
 /// sensor's frame, which a camera graph hosts, or a ring's publication, which the render adapter's own host
 /// (<see cref="IRenderedProbeKernelHost"/>) hosts.</param>
 /// <param name="Output">The texture output, or <see langword="null"/> for a readings-only kernel.</param>
+/// <param name="SourceStem">The file stem of the kernel source the bytecode was compiled from (<c>average</c> for
+/// <c>average.hlsl</c>), by which a host names each entry point's module, and so a fault names its bytecode file; empty
+/// for none.</param>
 public readonly record struct ProbeKernelRequest(
     string AccumulateEntry,
     ReadOnlyMemory<byte> AccumulateBytecode,
@@ -107,7 +110,8 @@ public readonly record struct ProbeKernelRequest(
     uint RateHz,
     IReadOnlyList<ProbeKernelInput> Inputs,
     int Trigger,
-    ProbeKernelOutput? Output = null
+    ProbeKernelOutput? Output = null,
+    string SourceStem = ""
 ) {
     /// <summary>Gets the camera sensor whose frame the trigger socket reads, or <see langword="null"/> when the trigger
     /// socket reads a ring, is unbound, or names no socket.</summary>
