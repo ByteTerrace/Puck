@@ -48,7 +48,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
     // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the three after it); `rate-tiles`
-    // counts the tiles that decided their rate as steps and those whose anchor held the decision open as texels.
+    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels.
     private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles"];
     // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
     private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
@@ -75,6 +75,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.ShadeTilesWritten,
         SdfWorldPackage.ShadeArgumentsWritten,
         SdfWorldPackage.HistorySurface,
+        SdfWorldPackage.ViewsRateTiles,
+        SdfWorldPackage.ViewsRateTilesWritten,
         SdfWorldPackage.ViewsProbeHistory,
         SdfWorldPackage.ViewsProbeHistoryWritten,
         SdfWorldPackage.ViewsReflections,
@@ -121,8 +123,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly string[] m_inputs;
     private readonly string[] m_outputs;
-    // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.WithRate's views filter, the
-    // reflection pass), whose planes follow the output extent, which its pass block then carries in viewsRate.zw.
+    // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.WithRate's surface pass, the
+    // reflection pass), whose planes follow the output extent, or the rate tiles a surface pass surveyed from it (the
+    // views filter); its pass block then carries the output extent in viewsRate.zw, which sdfViewsRateDecides reads in both
+    // the surface pass and the filter, so the two agree.
     private readonly bool m_readsRateHistory;
     // The cell edge of the reflection records the part reads or writes (SdfWorldPackage.WithReflections's views and
     // reflection passes), read from the records the graph allocated, which its pass block then carries
@@ -239,7 +243,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         // request another fade capacity when this recorder installs or follows a view.
         m_inputs = LocalNames(pass: context.Pass, part: m_part, ports: context.Inputs);
         m_outputs = LocalNames(pass: context.Pass, part: m_part, ports: context.Outputs);
-        m_readsRateHistory = m_inputs.Contains(value: SdfWorldPackage.Parts.HistorySurface);
+        m_readsRateHistory = (m_inputs.Contains(value: SdfWorldPackage.Parts.HistorySurface) || m_inputs.Contains(value: SdfWorldPackage.Parts.RateTiles));
         m_reflectionCell = ReflectionCellOf(names: m_inputs, ports: context.Inputs) ?? ReflectionCellOf(names: m_outputs, ports: context.Outputs) ?? 0u;
         m_writesReflectionDepth = m_outputs.Contains(value: SdfWorldPackage.Parts.ReflectionDepth);
         m_history = new SdfHistoryPorts(inputs: m_inputs, outputs: m_outputs, slots: context.InFlightFrames);
@@ -1200,6 +1204,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramid,
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecords,
+        SdfWorldPackage.Parts.RateTiles => SdfWorldPackage.ViewsRateTiles,
         SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecords,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflections,
         SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixels,
@@ -1226,6 +1231,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.SampleAir => SdfWorldPackage.SampleAirWritten,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramidWritten,
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecordsWritten,
+        SdfWorldPackage.Parts.RateTiles => SdfWorldPackage.ViewsRateTilesWritten,
         SdfWorldPackage.Parts.Probes or SdfWorldPackage.Parts.GlassProbes => SdfWorldPackage.ViewsProbeRecordsWritten,
         SdfWorldPackage.Parts.Reflections => SdfWorldPackage.ViewsReflectionsWritten,
         SdfWorldPackage.Parts.ReflectionPixels => SdfWorldPackage.ReflectionPixelsWritten,

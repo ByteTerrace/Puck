@@ -6,7 +6,7 @@
 // - the edge search (sdfViewsSearchEdges): the tile of the group's pixels with the search's reach of apron on every side,
 //   four words an entry, then the line masks the seeding writes and the word saying whether any pair seeded;
 // - the filter (sdfViewsFilter): the window its 4x4 taps read, the group's pixels with two before and one after,
-//   as positions with occlusion and material, normals with identities, and K and tint words;
+//   as positions with occlusion, normals, and K and tint words;
 // - the light lists (sdfViewsTileLights): the near and far cluster lists, which an unsplit kernel's light walk reads to
 //   the end.
 //
@@ -33,13 +33,13 @@
 #error The edge search's seeding gives each lane a whole run of one column's entries.
 #endif
 
-// The filter's window: a position and occlusion word (four words) and a normal and identity (four words) an entry, then
-// its K and tint words side by side (sdfViewsFilterLoad).
+// The filter's window: a position and occlusion word (four words) and a normal (three words) an entry, then its K and
+// tint words side by side (sdfViewsFilterLoad).
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
 #define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
 #define SDF_VIEWS_FILTER_NORMAL_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
-#define SDF_VIEWS_FILTER_SHADOW_BASE (8u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
-#define SDF_VIEWS_FILTER_PHASE_WORDS (10u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_SHADOW_BASE (7u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_PHASE_WORDS (9u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
 
 // The light lists: the near list, then the far list.
 #define SDF_VIEWS_LIGHT_PHASE_WORDS (2u * SDF_MAX_CLUSTER_LIGHTS)

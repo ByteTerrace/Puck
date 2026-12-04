@@ -463,37 +463,13 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 // so the filtered visibility times it is the window's mean of each channel's light; white where the window keeps none.
 // A lane that is no hit returns no occlusion, full visibility and white. Every lane of the group calls it, a lane past
 // the render extent included, since it holds the group's barriers, and its last barrier frees the tile memory for the
-// next phase. A kernel that reads the window for more than the taps loads it (sdfViewsFilterLoad), runs the taps
-// (sdfViewsFilterTaps) and its own reads, and frees it with a barrier of its own.
+// next phase. The views filter pass, which filters only some of its lanes' pixels, loads the window
+// (sdfViewsFilterLoad), runs the taps where it filters (sdfViewsFilterTaps), and frees it with a barrier of its own.
 //
-// A window entry is ten words: its surface point and its occlusion word (a half, -1 for none, with the entry's material
-// saturated at SDF_SCREEN_MATERIAL in the high half), its unit normal and its visibility identity, then its K and tint
-// words. Only a load that asks for `surfaces` (the views filter pass's rate decision, sdf-views-rate.hlsli) fills the
-// material and the identity, and the normal without `shadows`; every other load leaves them zero. An identity of zero is
-// the background's (SDF_VISIBILITY_KIND_BACKGROUND), which no hit shows, and an entry past the image or a miss holds it.
-uint sdfViewsFilterEntry(uint2 at) {
-    return ((at.y * SDF_VIEWS_FILTER_WINDOW_EDGE) + at.x);
-}
-float3 sdfViewsFilterPoint(uint entry) {
-    uint position = (4u * entry);
-
-    return asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u]));
-}
-float3 sdfViewsFilterFace(uint entry) {
-    uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * entry));
-
-    return asfloat(uint3(sdfViewsTile[facing], sdfViewsTile[facing + 1u], sdfViewsTile[facing + 2u]));
-}
-// An entry's visibility identity and its material saturated at SDF_SCREEN_MATERIAL: two entries agree on both exactly
-// when they show one draw's one material below the screen material.
-uint2 sdfViewsFilterKeys(uint entry) {
-    return uint2(sdfViewsTile[(SDF_VIEWS_FILTER_NORMAL_BASE + (4u * entry)) + 3u], (sdfViewsTile[(4u * entry) + 3u] >> 16u));
-}
-#if SDF_SCREEN_MATERIAL != 0xFFFF
-#error A filter window entry saturates its material at the screen material in sixteen bits.
-#endif
-
-void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
+// A window entry is nine words: its surface point and its occlusion word (a half, -1 for none), its unit normal, then its
+// K and tint words. Only a load that asks for `shadows` fills the normal and the K and tint words; every other load
+// leaves them zero.
+void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
     int2 origin = (int2(p.pixel - lane) - 2);
@@ -509,7 +485,6 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
             float3 entry = float3(0.0, 0.0, 0.0);
             uint occlusion = (f32tof16(-1.0) & 0xFFFFu);
             float3 face = float3(0.0, 0.0, 0.0);
-            uint identity = 0u;
             uint word = 0u;
             uint tintWord = 0u;
 
@@ -517,9 +492,7 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
                 uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
                 float entryT = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
                 uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
-                uint packedNormal = ((shadows || surfaces) ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
-                uint material = (surfaces ? min((sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask), 0xFFFFu) : 0u);
-                uint entryIdentity = (surfaces ? sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord] : 0u);
+                uint packedNormal = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
                 uint shadowWord = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] : 0u);
                 uint transmitted = (shadows ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
 
@@ -528,16 +501,15 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
                     float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) / float2(dims)));
 
                     entry = (p.rayOrigin + (direction * entryT));
-                    occlusion = ((shading >> 16u) | (material << 16u));
+                    occlusion = (shading >> 16u);
                     face = sdfVisibilityUnpackNormal(packedNormal);
-                    identity = entryIdentity;
                     word = shadowWord;
                     tintWord = transmitted;
                 }
             }
 
             uint position = (4u * index);
-            uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * index));
+            uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (3u * index));
             uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
 
             sdfViewsTile[position] = asuint(entry.x);
@@ -547,7 +519,6 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows, bool surfaces) {
             sdfViewsTile[facing] = asuint(face.x);
             sdfViewsTile[facing + 1u] = asuint(face.y);
             sdfViewsTile[facing + 2u] = asuint(face.z);
-            sdfViewsTile[facing + 3u] = identity;
             sdfViewsTile[shadowPair] = word;
             sdfViewsTile[shadowPair + 1u] = tintWord;
         }
@@ -572,7 +543,7 @@ void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal
             for (uint x = 0u; (x < 4u); x++) {
                 uint index = ((((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x) + x);
                 uint position = (4u * index);
-                uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (4u * index));
+                uint facing = (SDF_VIEWS_FILTER_NORMAL_BASE + (3u * index));
                 uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
                 float4 entry = float4(asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u])),
                     f16tof32(sdfViewsTile[position + 3u] & 0xFFFFu));
@@ -602,7 +573,7 @@ void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal
 }
 
 void sdfViewsFilter(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
-    sdfViewsFilterLoad(p, shadows, false);
+    sdfViewsFilterLoad(p, shadows);
     sdfViewsFilterTaps(p, hit, surfacePoint, normal, t, ambient, shadowsOut, tint);
     GroupMemoryBarrierWithGroupSync();
 }
@@ -713,6 +684,14 @@ uint sdfShadeBinWidth(uint bin) {
 // The tiles one group of a bin shades: one at full rate, SDF_SHADE_QUARTER_TILES in a quarter bin (SdfShadeDispatch.Bin).
 uint sdfShadeBinTilesPerGroup(uint bin) {
     return (((bin & SDF_SHADE_BIN_QUARTER) != 0u) ? SDF_SHADE_QUARTER_TILES : 1u);
+}
+// The pixel a quarter bin's group shades for 2x2 cell `cell` (in row order, four a row) of the tile whose first pixel is
+// `tileOrigin`: the jitter's phase rotates it through the cell. The filter pass filters a quarter tile at these pixels
+// alone, so both passes name them here.
+uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
+    uint phase = (passGroup.historyFrames % 4u);
+
+    return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
 }
 // The first word of a bin's job's indirect arguments (SdfWorldPackage.ShadeArgumentsWritten): three group counts, a
 // record for every tile of the view a bin, since a bin's jobs are at least one tile wide.

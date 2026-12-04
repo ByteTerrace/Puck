@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/52aa3fc861d498f1508fc8de584a09d48807602fe91230d35cc1ebf8311831b4). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/77c87027035b0c79fbe90aa5129bff7d954ee244c5e95b597933a771d89bcfc7). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -311,19 +311,21 @@ struct SdfWorldPass {
 [[vk::binding(158, 3)]] RWStructuredBuffer<uint> sdfShadeTilesRW : register(u158, space3);
 [[vk::binding(159, 3)]] RWStructuredBuffer<uint> sdfShadeArgumentsRW : register(u159, space3);
 [[vk::binding(160, 3)]] StructuredBuffer<uint> historySurface : register(t160, space3);
-[[vk::binding(161, 3)]] StructuredBuffer<uint> sdfViewsProbeHistory : register(t161, space3);
-[[vk::binding(162, 3)]] RWStructuredBuffer<uint> sdfViewsProbeHistoryRW : register(u162, space3);
-[[vk::binding(163, 3)]] StructuredBuffer<uint4> sdfViewsReflections : register(t163, space3);
-[[vk::binding(164, 3)]] RWStructuredBuffer<uint4> sdfViewsReflectionsRW : register(u164, space3);
-[[vk::binding(165, 3)]] Texture2D<float4> sdfReflectionHistory : register(t165, space3);
-[[vk::binding(166, 3)]] StructuredBuffer<uint> sdfReflectionDepth : register(t166, space3);
-[[vk::binding(167, 3)]] RWStructuredBuffer<uint> sdfReflectionDepthRW : register(u167, space3);
-[[vk::binding(168, 3)]] RWStructuredBuffer<uint> sdfReflectionColorRW : register(u168, space3);
-[[vk::binding(169, 3)]] RWStructuredBuffer<uint> sdfFieldColorsRW : register(u169, space3);
-[[vk::binding(170, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t170, space3);
-[[vk::binding(171, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t171, space3);
-[[vk::binding(172, 3)]] StructuredBuffer<uint2> sdfReflectionPixels : register(t172, space3);
-[[vk::binding(173, 3)]] RWStructuredBuffer<uint2> sdfReflectionPixelsRW : register(u173, space3);
+[[vk::binding(161, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t161, space3);
+[[vk::binding(162, 3)]] RWStructuredBuffer<uint> sdfViewsRateTilesRW : register(u162, space3);
+[[vk::binding(163, 3)]] StructuredBuffer<uint> sdfViewsProbeHistory : register(t163, space3);
+[[vk::binding(164, 3)]] RWStructuredBuffer<uint> sdfViewsProbeHistoryRW : register(u164, space3);
+[[vk::binding(165, 3)]] StructuredBuffer<uint4> sdfViewsReflections : register(t165, space3);
+[[vk::binding(166, 3)]] RWStructuredBuffer<uint4> sdfViewsReflectionsRW : register(u166, space3);
+[[vk::binding(167, 3)]] Texture2D<float4> sdfReflectionHistory : register(t167, space3);
+[[vk::binding(168, 3)]] StructuredBuffer<uint> sdfReflectionDepth : register(t168, space3);
+[[vk::binding(169, 3)]] RWStructuredBuffer<uint> sdfReflectionDepthRW : register(u169, space3);
+[[vk::binding(170, 3)]] RWStructuredBuffer<uint> sdfReflectionColorRW : register(u170, space3);
+[[vk::binding(171, 3)]] RWStructuredBuffer<uint> sdfFieldColorsRW : register(u171, space3);
+[[vk::binding(172, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t172, space3);
+[[vk::binding(173, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t173, space3);
+[[vk::binding(174, 3)]] StructuredBuffer<uint2> sdfReflectionPixels : register(t174, space3);
+[[vk::binding(175, 3)]] RWStructuredBuffer<uint2> sdfReflectionPixelsRW : register(u175, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfWorldPushedIndex {

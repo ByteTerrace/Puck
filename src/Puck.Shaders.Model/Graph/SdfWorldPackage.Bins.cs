@@ -10,6 +10,13 @@ public static partial class SdfWorldPackage {
     public const string ViewsFilterRecords = "sdfViewsFilterRecords";
     /// <summary>The views filter's record as the filter pass writes it.</summary>
     public const string ViewsFilterRecordsWritten = "sdfViewsFilterRecordsRW";
+    /// <summary>The rate tiles as the views filter reads them: one survey word a tile of the render extent, a view after
+    /// another, which says whether the tile shows one surface and whether it holds still on a smooth history
+    /// (<c>passes/sdf-views-rate.hlsli</c> owns the bits). The surface pass writes every tile's word in a frame whose view
+    /// decides its rate, and the filter reads them only in such a frame.</summary>
+    public const string ViewsRateTiles = "sdfViewsRateTiles";
+    /// <summary>The rate tiles as the surface pass writes them.</summary>
+    public const string ViewsRateTilesWritten = "sdfViewsRateTilesRW";
     /// <summary>The shade bins as the binned views pass reads them: per view a header of <see cref="ShadeTileHeaderWords"/>
     /// words (each bin's tile count, its first entry in the tile list, the scatter's cursor, and the view's light-pool
     /// cursor), each tile's program mask, each tile's bin (<see cref="ShadeTilePlanes"/>), the tile list sorted by bin,
@@ -162,6 +169,9 @@ public static partial class SdfWorldPackage {
         public const string ViewsBins = "views-bins";
         /// <summary>The views filter record the filter pass writes.</summary>
         public const string Filter = "viewsFilter";
+        /// <summary>The rate tiles of a fragment that decides its shading rate (<see cref="WithRate"/>), which the surface
+        /// pass writes and the views filter reads.</summary>
+        public const string RateTiles = "rateTiles";
         /// <summary>The shade bins as the filter pass leaves them: each tile's bin and light masks and each bin's
         /// count.</summary>
         public const string ShadeTiles = "shadeTiles";

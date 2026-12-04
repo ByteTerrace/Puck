@@ -1,8 +1,10 @@
-// The views filter pass of a binned view (SdfWorldPackage.Parts.ViewsFilter): each 8x8 group searches its tile for edges
-// and filters its window, one phase after the other in the same group memory (sdf-views-tile.hlsli), writes every hit's
-// edges and filtered occlusion, shadows and key light colour into the filter record, as its view's mode searches and
-// filters, decides the tile's shading rate (sdf-views-rate.hlsli), and writes the tile's bin and light lists into the
-// shade bins and counts the bin there (sdf-views-filter.hlsli, sdf-views-lights.hlsli).
+// The views filter pass of a binned view (SdfWorldPackage.Parts.ViewsFilter): each 8x8 group decides its tile's shading
+// rate from the surface pass's surveys (sdf-views-rate.hlsli), then searches its tile for edges and filters its window,
+// one phase after the other in the same group memory (sdf-views-tile.hlsli), writes every filtered hit's edges and
+// filtered occlusion, shadows and key light colour into the filter record, as its view's mode searches and filters, and
+// writes the tile's bin and light lists into the shade bins and counts the bin there (sdf-views-filter.hlsli,
+// sdf-views-lights.hlsli). A tile whose rate qualifies filters only the pixels its quarter bin shades
+// (sdfShadeQuarterSample), searches no edges, since no edge reaches it, and lists the lights of those pixels alone.
 // A tile no pixel of which has a program is a plain bin's; every other tile is a shading selection's bin; a tile whose
 // rate qualifies takes the quarter twin of its bin. It dispatches over the extent as views does, jobs of whole groups in
 // raster order, and binds the shading selection's binding rules (sdfShadeBinding) without running a program.
@@ -17,14 +19,15 @@
 groupshared uint sdfViewsTilePrograms;
 
 void sdfViewsFilterStage(SdfPixel p) {
-    // The levers, the view's mode and the tile's rate decision are uniform across the group, so every lane reaches every
-    // barrier or none does.
+    // The levers, the view's mode and the tile's rate are uniform across the group, so every lane reaches every barrier
+    // or none does.
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
     bool rate = sdfViewsRateOpens(p);
-    bool windowed = (ambientFilter || shadowFilter || rate);
-    bool first = all((p.pixel % SDF_VISIBILITY_GROUP_EDGE) == 0u);
+    bool windowed = (ambientFilter || shadowFilter);
+    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+    bool first = all(lane == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
     // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live.
     bool hit = (p.active && sdfVisibilityHit(sdfLoadVisibility(visibilityRecord)));
@@ -33,20 +36,25 @@ void sdfViewsFilterStage(SdfPixel p) {
     if (first) {
         sdfViewsTilePrograms = 0u;
     }
-    bool anchored = sdfViewsRateOpen(p, rate);
-    // A phase's barriers, or this one, order the initializations before any lane's bin or narrowing.
-    if (!(windowed || edgeSearch)) {
+    sdfViewsRateDecide(p, rate);
+    // This barrier publishes the tile's rate, or a phase's barriers order the initializations before any lane's bin.
+    if (rate || !(windowed || edgeSearch)) {
         GroupMemoryBarrierWithGroupSync();
     }
+
+    bool quarter = (rate && ((sdfViewsRateVerdict & SdfViewsRateQuarter) != 0u));
+    // Whether the pass filters this lane's pixel: every pixel of a full-rate tile, and of a quarter tile the one of each
+    // 2x2 cell its quarter bin shades.
+    bool filters = (!quarter || all(p.pixel == sdfShadeQuarterSample((p.pixel - lane), (((lane.y / 2u) * 4u) + (lane.x / 2u)))));
+    bool stores = (hit && filters);
     uint edges = SdfViewsEdgesNone;
 
-    if (edgeSearch) {
+    if (edgeSearch && !quarter) {
         edges = sdfViewsSearchEdges(p, hit);
-
-        if (hit) {
-            sdfViewsFilterRecordsRW[record + 2u] = edges;
-            sdfWorkTexels = 1u;
-        }
+    }
+    if (edgeSearch && stores) {
+        sdfViewsFilterRecordsRW[record + 2u] = edges;
+        sdfWorkTexels = 1u;
     }
 
     SdfSurfaceSample s = (SdfSurfaceSample)0;
@@ -57,27 +65,24 @@ void sdfViewsFilterStage(SdfPixel p) {
 
     float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
 
-    // The filter's window serves the taps and the rate decision; the barrier after the program bits frees it.
+    // The filter's window serves the taps; the barrier after the program bits frees it.
     if (windowed) {
-        sdfViewsFilterLoad(p, shadowFilter, rate);
-        if (ambientFilter || shadowFilter) {
+        sdfViewsFilterLoad(p, shadowFilter);
+        if (stores) {
             float ambient;
             float4 shadows;
             float3 tint;
+            uint2 words;
 
-            sdfViewsFilterTaps(p, hit, surfacePoint, s.normal, s.t, ambient, shadows, tint);
-            if (hit) {
-                uint2 words = sdfViewsFilterPack(ambient, shadows);
-
-                sdfViewsFilterRecordsRW[record] = words.x;
-                sdfViewsFilterRecordsRW[record + 1u] = words.y;
-                if (shadowFilter) {
-                    sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
-                }
-                sdfWorkTexels = 1u;
+            sdfViewsFilterTaps(p, true, surfacePoint, s.normal, s.t, ambient, shadows, tint);
+            words = sdfViewsFilterPack(ambient, shadows);
+            sdfViewsFilterRecordsRW[record] = words.x;
+            sdfViewsFilterRecordsRW[record + 1u] = words.y;
+            if (shadowFilter) {
+                sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
             }
+            sdfWorkTexels = 1u;
         }
-        sdfViewsRateNarrow(p, rate, edges, surfacePoint);
     }
     if (hit) {
         SdfShadeBinding binding = sdfShadeBinding(s.material);
@@ -90,12 +95,12 @@ void sdfViewsFilterStage(SdfPixel p) {
 
     // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
     // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
-    // shades its pixel by. The view's mode is uniform across the group, so every lane reaches the tile's barriers.
-    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+    // shades its pixel by, a quarter tile's with its shaded pixels' alone. The view's mode is uniform across the group, so
+    // every lane reaches the tile's barriers.
+    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL) && filters), surfacePoint, s.t);
 
     if (first) {
-        uint tileBin = ((sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded)
-            | ((sdfViewsRateQualifies != 0u) ? SDF_SHADE_BIN_QUARTER : 0u));
+        uint tileBin = ((sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
         uint tile = sdfShadeTileOf(p.pixel);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
@@ -103,12 +108,12 @@ void sdfViewsFilterStage(SdfPixel p) {
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
     }
 
-    // The tiles that decided, as steps, and those the anchor held open, as texels; the bins pass counts those that
-    // qualified.
+    // The tiles that decided, as steps, and those whose own survey qualified, as texels; the bins pass counts those that
+    // qualified with their neighbours too.
     uint opened = ((first && rate) ? 1u : 0u);
 
     if (WaveActiveAnyTrue(opened != 0u)) {
-        puckCountDetail(SdfViewsFilterRateDetail, opened, (anchored ? 1u : 0u), 0u, 0u, 0u);
+        puckCountDetail(SdfViewsFilterRateDetail, opened, (((opened != 0u) && ((sdfViewsRateVerdict & SdfViewsRateOwn) != 0u)) ? 1u : 0u), 0u, 0u, 0u);
     }
 }
 

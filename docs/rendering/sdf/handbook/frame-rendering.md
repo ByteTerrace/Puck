@@ -1030,20 +1030,26 @@ table says at its presented share of the display.
 A device or quality table can set `viewsRate { maxRate: 2 }`, the largest
 spacing between shading samples along either axis (1 or 2); full rate is the
 default, and the standard's `high` tier sets 2. At spacing 2, a temporal view
-that shades in bins decides each 8×8 tile in its views filter pass
-(`passes/sdf-views-rate.hlsli`), every lane testing its own pixel and a share
-of the ring about the tile: a tile qualifies when it and its ring show one
-surface (identity, material, facing and tangent plane), its draw has not moved,
-its material is no screen and has no narrow specular lobe, no ink edge lies
-within the edge search's reach, and every pixel reprojects onto the receiver
-the preceding resolve marked smooth along both axes. A qualified tile goes to
-its bin's quarter twin (`SdfWorldPackage.ShadeBinQuarter`), whose groups shade
-one sample a 2×2 cell for four tiles at once, so the lanes a cell's other
-pixels would have idled shade other tiles. The sample rotates with the jitter,
-and every tile shades at full rate once a jitter period. A view that shades
-unbinned shades every pixel. For the tile counts at each rate, read
-`world.counters gpu pass sdf.world$views-bins`: `no-program` and `program` at
-full rate, `no-program-quarter` and `program-quarter` at the coarser one. The
+that shades in bins decides each 8×8 tile before its views filter's phases
+(`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
+into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
+surface with its first pixel (identity, material, facing and tangent plane),
+and whether that pixel's draw has not moved, its material is no screen and has
+no narrow specular lobe, and every pixel reprojects onto the receiver the
+preceding resolve marked smooth along both axes. The filter's first lane
+qualifies a tile whose own survey holds both and whose eight neighbours each
+show one surface continuing it, which keeps every edge out of the edge search's
+reach. A qualified tile goes to its bin's quarter twin
+(`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
+for four tiles at once, so the lanes a cell's other pixels would have idled
+shade other tiles; its filter group searches no edges and filters only those
+samples. The sample rotates with the jitter, and every tile shades at full
+rate once a jitter period. A view that shades unbinned shades every pixel. For
+the tile counts at each rate, read `world.counters gpu pass
+sdf.world$views-bins`: `no-program` and `program` at full rate,
+`no-program-quarter` and `program-quarter` at the coarser one; the filter's
+`rate-tiles` row counts the tiles that decided as steps and those whose own
+survey qualified as texels. The
 probe lookup's detail rows count what its slots gave up: `lights-rounded` is
 the traced lights a slot's list of eight had no room for and rounded to seen
 or unseen, and `groups-without-extras` the groups of cells whose extra gathers

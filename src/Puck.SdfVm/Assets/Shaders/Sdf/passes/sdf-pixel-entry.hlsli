@@ -34,10 +34,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     if (perGroup == 1u) {
         id.xy = (tileOrigin + uint2((id.x % 8u), id.y));
     } else {
-        uint cell = (lane % 16u);
-        uint phase = (passGroup.historyFrames % 4u);
-
-        id.xy = ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
+        id.xy = sdfShadeQuarterSample(tileOrigin, (lane % 16u));
         rate = 3u;
     }
 #elif !defined(SDF_SURFACE_PASS)
