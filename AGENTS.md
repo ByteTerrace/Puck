@@ -119,6 +119,7 @@ Choose what is best for Puck in the long term and keep the build pleasant; where
 - Change tracked files with the edit tool, never shell writes (`sed -i`, redirects): auto mode holds those for approval.
 - Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified, and [orchestration](.claude/skills/orchestration/SKILL.md) for branches, delegation and long runs.
 - Preserve unrelated work; stage explicit paths and inspect the index. No `Co-Authored-By` trailer. Merge, never rebase.
+- Every worktree, a lead's, a partner's or a Codex or Antigravity lane's, lives under the checkout's git-ignored `.claude/worktrees/<name>`, never beside the checkout or at a drive root (owner).
 - The lead deletes remote branches whose work has landed (owner).
 - The Azure subscription ID may appear in committed configuration; credentials, keys and tokens never do (owner).
 - Maintained repository automation is a `puck` verb, never a script ([CI](docs/development/ci.md#repository-automation)); harness hooks are the exception.
