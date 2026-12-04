@@ -21,12 +21,11 @@
 #define SDF_VIEWS_PROBES_POOLED
 // The pass's glass-bounds detail row, after its others (SdfWorldPassRecorder.GlassProbeDetails;
 // frame/sdf-glass-bounds.hlsli).
-#define SDF_GLASS_BOUNDS_DETAIL 18u
+#define SDF_GLASS_BOUNDS_DETAIL 14u
 #endif
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
-#include "sdf-views-rate.hlsli"
 #include "Shared/ordered-float.hlsli"
 #if defined(SDF_GLASS_PROBES_PASS)
 #include "../frame/sdf-glass-front.hlsli"
@@ -82,8 +81,8 @@ groupshared uint sdfProbeMissCount;
 // in eight words, then its share and measured flags (sdfViewsProbesFlags).
 static const uint SdfProbeGatherWords = 11u;
 groupshared uint sdfProbeGathers[(SdfProbeGroupCells * SdfProbeCellJobs) * SdfProbeGatherWords];
-// Each cell's state for its representative's record: the representative's place in bits 0 to 7, the extras' count in bits
-// 8 to 15 and the coarse-shading rate above them.
+// Each cell's state for its representative's record: the representative's place in bits 0 to 7 and the extras' count in
+// bits 8 to 15.
 groupshared uint sdfProbeCellState[SdfProbeGroupCells];
 // The group's extras: how many its cells hold, each cell's first among them, and the pool slot of the group's first, or
 // SdfProbeNoExtras for a group the pool has no room for, whose cells then keep none.
@@ -333,7 +332,7 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
 
     sdfProbeJobBox(job, view, viewIndex, low, high);
     if (job.extra == 0u) {
-        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), (state >> 16u), ((base == SdfProbeNoExtras) ? 0u : extras), first, low, high);
+        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), ((base == SdfProbeNoExtras) ? 0u : extras), first, low, high);
     } else if (base != SdfProbeNoExtras) {
         sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, low, high);
     }
@@ -406,12 +405,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     [loop] for (uint lightWord = groupLane; (lightWord < SdfProbeGroupLightWords); lightWord += SdfProbeGroupCells) {
         sdfProbeGroupLights[lightWord] = 0u;
     }
-
-#if defined(SDF_GLASS_PROBES_PASS)
-    uint rate = 0u;
-#else
-    uint rate = sdfRateTile(view, viewIndex, cell, origin);
-#endif
 
     // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each.
     sdfProbeRepresentative(view, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
@@ -497,7 +490,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         }
 
         if (!present) {
-            sdfViewsProbesStoreEmpty(ownRecord, rate);
+            sdfViewsProbesStoreEmpty(ownRecord);
             if (keeps) {
                 uint entry;
 
@@ -508,7 +501,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
             uint first;
 
             InterlockedAdd(sdfProbeJobCount, (1u + extras), first);
-            sdfProbeCellState[groupLane] = (lane | (extras << 8u) | (rate << 16u));
+            sdfProbeCellState[groupLane] = (lane | (extras << 8u));
             sdfProbeCellExtras[groupLane] = 0u;
             if (extras != 0u) {
                 uint firstExtra;

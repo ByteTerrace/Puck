@@ -4260,17 +4260,13 @@ export type SdfSweepParameters = {
 };
 
 /**
- * The maximum square shading footprint and the tile classified together, in render pixels.
+ * The largest spacing a view's shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter's phase rotating it through the cell.
  */
 export type SdfViewsRate = {
   /**
-   * Shading samples are at most this many pixels apart along each axis.
+   * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
    */
   maxRate?: number;
-  /**
-   * Edge length of the region that must qualify together.
-   */
-  tileSize?: number;
 };
 
 /**
@@ -13394,7 +13390,7 @@ export type WorldQualityPreset = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -13759,7 +13755,7 @@ export type WorldRenderDefaults = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**

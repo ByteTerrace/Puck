@@ -23,8 +23,7 @@
 // 0: the gather's chosen stage's share as UNORM16 in bits 0 to 15, its measured flag in bit 16 and the remainder's in bit
 //     17 (sdfViewsProbesFlags). A cell's representative's slot also holds, in bits 18 to 25, the representative's pixel
 //     within the cell (x + SDF_VIEWS_PROBE_RATE * y); in bit 26 whether a representative was gathered at all (a cell with
-//     no pixel that wants the lookup holds none); in bits 27 and 28 the axes shared shading is selected along; and in bits
-//     29 to 30 how many extras the cell holds.
+//     no pixel that wants the lookup holds none); and in bits 29 to 30 how many extras the cell holds.
 // 1 to 14: the gather's six-axis cubes blended by its weights (sdfMeshProbeCube), packed for what a shading sample reads
 //     of them, a word a face (+X, -X, +Y, -Y, +Z, -Z): in 1 to 6 the light a surface receives, the sky light and the
 //     surfaces' radiance summed, and in 7 to 12 the radiance alone, which a reflection adds to its share of the sky, each
@@ -75,7 +74,6 @@ static const uint SdfViewsProbeListedWord = 16u;
 static const uint SdfViewsProbeListedLights = 12u;
 static const uint SdfViewsProbeMaxLightIndex = 65535u;
 static const uint SdfViewsProbeLaneShift = 18u;
-static const uint SdfViewsRateShift = 27u;
 static const uint SdfViewsProbePresent = (1u << 26u);
 static const uint SdfViewsProbeExtraShift = 29u;
 // The most extras a cell holds, and a mix's flags.
@@ -87,11 +85,11 @@ static const uint SdfViewsSlotNone = 0u;
 static const uint SdfViewsSlotPoolBit = 0x40000000u;
 static const uint SdfViewsSlotUnmeasured = 0xFFFFFFFEu;
 static const uint SdfViewsSlotUnoccluded = 0xFFFFFFFFu;
-// The lookup's detail rows past its rate tiles' four (SdfWorldPassRecorder.ProbeDetails), which count what the slots
-// gave up: the reaching occluded lights a slot's list had no room for and left unoccluded, and the groups of cells the
-// pool had no room for, with the extra gathers they asked for.
-static const uint SdfViewsProbeRoundedDetail = 4u;
-static const uint SdfViewsProbeNoExtrasDetail = 5u;
+// The lookup's detail rows (SdfWorldPassRecorder.ProbeDetails), which count what the slots gave up: the reaching occluded
+// lights a slot's list had no room for and left unoccluded, and the groups of cells the pool had no room for, with the
+// extra gathers they asked for.
+static const uint SdfViewsProbeRoundedDetail = 0u;
+static const uint SdfViewsProbeNoExtrasDetail = 1u;
 #if SDF_VIEWS_PROBE_SLOT_WORDS != 28
 #error A slot's layout holds twenty-eight words.
 #endif
@@ -414,15 +412,15 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
 }
 // Writes the state of a cell with no representative: no pixel of it wants the lookup, and its slot's other words stay
 // as they were.
-void sdfViewsProbesStoreEmpty(uint record, uint rateMask) {
-    SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordWrite) = (rateMask << SdfViewsRateShift);
+void sdfViewsProbesStoreEmpty(uint record) {
+    SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordWrite) = 0u;
 }
 // Writes a cell's record: its representative's slot, the representative's pixel within the cell, how many extras the cell
 // holds and the pool slot of the first of them; `low` and `high` bound the points of the pixels that read it
 // (sdfViewsProbesStoreSlot).
-void sdfViewsProbesStore(uint record, SdfMeshProbes probes, uint lane, uint rateMask, uint extras, uint firstExtra, float3 low, float3 high) {
+void sdfViewsProbesStore(uint record, SdfMeshProbes probes, uint lane, uint extras, uint firstExtra, float3 low, float3 high) {
     sdfViewsProbesStoreSlot(sdfViewsProbeRecordSlot(record), probes,
-        ((lane << SdfViewsProbeLaneShift) | SdfViewsProbePresent | (rateMask << SdfViewsRateShift) | (extras << SdfViewsProbeExtraShift)), low, high);
+        ((lane << SdfViewsProbeLaneShift) | SdfViewsProbePresent | (extras << SdfViewsProbeExtraShift)), low, high);
     SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordWrite) = firstExtra;
 }
 #else

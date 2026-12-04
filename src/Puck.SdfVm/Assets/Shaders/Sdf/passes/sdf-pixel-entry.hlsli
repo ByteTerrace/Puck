@@ -8,16 +8,35 @@
 void CSMain(uint3 id : SV_DispatchThreadID) {
 #if defined(SDF_VIEWS_BINNED)
     // A binned job (SdfShadeDispatch): the pushed index names its bin in its low four bits and its first entry in the
-    // bin's tile list above them, and each group shades the tile its entry names (sdf-views-filter.hlsli).
+    // bin's tile list above them. A full-rate group shades the tile its entry names; a quarter group shades
+    // SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile, each lane one 2x2 cell's sample, which the jitter's phase
+    // rotates through the cell and the store below writes to the whole cell (sdf-views-filter.hlsli).
     uint bin = (pushedIndex.index & 0xFu);
-    uint entry = ((sdfShadeTiles[(sdfShadeBinsBase(worldViewOf(id.z)) + SdfShadeOffsetWord) + bin] + (pushedIndex.index >> 4u)) + (id.x / 8u));
-    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), entry)];
+    uint binsBase = sdfShadeBinsBase(worldViewOf(id.z));
+    uint perGroup = sdfShadeBinTilesPerGroup(bin);
+    uint lane = ((id.y * 8u) + (id.x % 8u));
+    uint entry = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
+
+    // Only a quarter bin's last group holds slots past the bin's tiles.
+    if (entry >= sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin]) {
+        return;
+    }
+
+    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + entry))];
 #ifdef SDF_SHADE_TILE_MASK
-    // Uniform for the group. Skip its visibility, rate and lighting reads if none of these programs can own a pixel.
+    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs can own a pixel.
     if ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) == 0u) { return; }
 #endif
     uint across = sdfShadeTilesAcross();
-    id.xy = uint2(tile % across, tile / across) * 8u + uint2(id.x % 8u, id.y);
+    uint2 tileOrigin = (uint2((tile % across), (tile / across)) * 8u);
+    uint rate = 0u;
+
+    if (perGroup == 1u) {
+        id.xy = (tileOrigin + uint2((id.x % 8u), id.y));
+    } else {
+        id.xy = sdfShadeQuarterSample(tileOrigin, (lane % 16u));
+        rate = 3u;
+    }
 #elif !defined(SDF_SURFACE_PASS)
     // An unsplit job (SdfShadeDispatch): the pushed index is its first group in raster order.
     uint across = (passGroup.extent.x + 7u) / 8u;
@@ -31,24 +50,10 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     }
 
 #if !defined(SDF_SURFACE_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
+#if !defined(SDF_VIEWS_BINNED)
     uint rate = 0u;
+#endif
     bool shadesPixel = true;
-    if (passGroup.temporal != 0u && passGroup.viewsRate.x == 2u && passGroup.debugMode == 0u) {
-        // Keep each cell's representative in the first quarter of the group. A coarse 8x8 group
-        // runs its light stage in 16 adjacent invocations. The other lanes still gather the group tiles.
-        uint2 local = id.xy % SDF_VISIBILITY_GROUP_EDGE;
-        uint lane = local.y * SDF_VISIBILITY_GROUP_EDGE + local.x;
-        uint cellsAcross = SDF_VISIBILITY_GROUP_EDGE / 2u;
-        uint2 cell = uint2(lane % cellsAcross, (lane / cellsAcross) % cellsAcross);
-        uint subpixel = lane / (cellsAcross * cellsAcross);
-        uint phase = subpixel ^ (passGroup.historyFrames % 4u);
-        id.xy = id.xy - local + 2u * cell + uint2(phase % 2u, phase / 2u);
-        if (all(id.xy < passGroup.imageExtent)) {
-            uint word = sdfViewsProbeWord(sdfViewsProbeRecord(id.xy / SDF_VIEWS_PROBE_RATE, viewIndex), SdfViewsProbeStateWord);
-            rate = (sdfViewsProbeRecords[word] >> SdfViewsRateShift) & 3u;
-            shadesPixel = (subpixel & rate) == 0u;
-        }
-    }
 #endif
 
     SdfPixel p = sdfPixelAt(worldView(), id.xy, viewIndex);

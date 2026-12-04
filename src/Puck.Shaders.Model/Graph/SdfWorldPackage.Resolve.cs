@@ -141,7 +141,7 @@ public static partial class SdfWorldPackage {
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
     /// <summary>Returns whether a fragment reconstructs over time: it is <see cref="TemporalFragment"/> or one derived
-    /// from it (<see cref="RateFragment"/>, or either with glass, bins or a display stage added), the fragments that
+    /// from it (with glass, bins, a rate (<see cref="WithRate"/>) or a display stage added), the fragments that
     /// keep the resolve's history color. Every view keeps the probe lookup's history (<see cref="ViewsProbeHistory"/>),
     /// so a history resource alone does not make a fragment temporal.</summary>
     /// <param name="fragment">The fragment.</param>
@@ -153,15 +153,47 @@ public static partial class SdfWorldPackage {
         return fragment.Resources.Any(predicate: static resource => (resource.History && (resource.Name == Parts.HistoryColor)));
     }
 
-    /// <summary>The temporal graph whose probe cells classify shading from the preceding resolve.</summary>
-    public static RenderGraphPackageFragment RateFragment => RateDeclaration.Value;
+    /// <summary>Returns a binned temporal fragment that decides each tile's shading rate before its views filter runs
+    /// (<c>passes/sdf-views-rate.hlsli</c>), so the binned views pass shades a qualified tile one sample a 2 by 2 cell
+    /// (<see cref="ShadeBinQuarter"/>): the surface pass reads the preceding resolve's history surface and writes each
+    /// tile's survey into <see cref="Parts.RateTiles"/>, one word a tile, and the views filter decides from the tile's and
+    /// its neighbours' surveys.</summary>
+    /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
+    /// <returns>The fragment with the rate tiles, the surface pass reading the preceding frame's history surface and
+    /// writing them, and the views filter reading them.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no surface pass or views
+    /// filter, or already decides a rate.</exception>
+    public static RenderGraphPackageFragment WithRate(RenderGraphPackageFragment fragment) {
+        ArgumentNullException.ThrowIfNull(argument: fragment);
 
-    private static class RateDeclaration {
-        internal static readonly RenderGraphPackageFragment Value = TemporalFragment with {
-            Passes = [.. TemporalFragment.Passes.Select(static pass => pass.Name == Parts.ViewsProbes ? pass with {
+        if (!IsTemporal(fragment: fragment)) {
+            throw new ArgumentException(message: "Only a temporal fragment keeps the history surface a rate is decided from.", paramName: nameof(fragment));
+        }
+        if ((fragment.Passes.SingleOrDefault(predicate: static pass => (pass.Name == Parts.ViewsFilter)) is not { } filter) ||
+            (fragment.Passes.SingleOrDefault(predicate: static pass => (pass.Name == Parts.Surface)) is not { } surface)) {
+            throw new ArgumentException(message: "The fragment has no surface pass and views filter to decide a rate in.", paramName: nameof(fragment));
+        }
+        if (fragment.Resources.Any(predicate: static resource => (resource.Name == Parts.RateTiles))) {
+            throw new ArgumentException(message: "The fragment already decides a rate.", paramName: nameof(fragment));
+        }
+
+        var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
+
+        return fragment with {
+            Passes = [.. fragment.Passes.Select(selector: pass => ReferenceEquals(objA: pass, objB: surface) ? pass with {
                 Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true)],
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
+                Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.RateTiles)],
+                OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
+            } : ReferenceEquals(objA: pass, objB: filter) ? pass with {
+                Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.RateTiles)],
+                InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
             } : pass)],
+            Resources = [
+                .. fragment.Resources,
+                visibility with { Name = Parts.RateTiles, StrideBytes = sizeof(uint), Count = PerTile(pixels: visibility.Count!, elements: 1) },
+            ],
         };
     }
 

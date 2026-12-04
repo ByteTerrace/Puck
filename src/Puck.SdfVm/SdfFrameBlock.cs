@@ -279,8 +279,7 @@ public static partial class SdfFrameBlock {
         var rate = frame.Settings.ViewsRate ?? SdfViewsRate.Full;
 
         WriteUInt32(block, ViewsRate, (uint)rate.MaxRate);
-        WriteUInt32(block, ViewsRate + sizeof(uint), (uint)rate.TileSize);
-        block.Slice(ViewsRate + 2 * sizeof(uint), 2 * sizeof(uint)).Clear();
+        block.Slice(ViewsRate + sizeof(uint), 3 * sizeof(uint)).Clear();
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);

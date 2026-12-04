@@ -36,6 +36,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
     private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
+    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[1|2]");
     private static readonly CommandForms WorldCadenceForms = CommandForms.Of(verb: "world.cadence", "[on|off|status]");
     private static readonly CommandForms WorldCullForms = CommandForms.Of(verb: "world.cull", "[occlusion|camera|frustum|off|status]");
     private static readonly CommandForms WorldDetailForms = CommandForms.Of(verb: "world.detail", "[auto|<level>|status]");
@@ -61,7 +62,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             ? "on"
             : "off")} dynamic-resolution={(settings.DynamicResolution
             ? "on"
-            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} tile-size={(settings.ViewsRate ?? SdfViewsRate.Full).TileSize} reflections={ReflectionsName(reflections: settings.Reflections)}]";
+            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} reflections={ReflectionsName(reflections: settings.Reflections)}]";
     }
     // The screen-space reflections' spelling in an echo: off, or the cell's name and the step budget.
     private static string ReflectionsName(SdfScreenReflections? reflections) => ((reflections is { } value)
@@ -386,7 +387,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             a: ((double)preset.Sky)
         );
         var rate = preset.ViewsRate ?? SdfViewsRate.Full;
-        SubmitLever(link, principal, WorldSessionLevers.ViewsRate, rate.MaxRate, b: rate.TileSize);
+        SubmitLever(link, principal, WorldSessionLevers.ViewsRate, rate.MaxRate);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
@@ -543,6 +544,21 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     return WorldReflectionsForms.Refuse(args: in args, got: args[(args.Count - 1)].ToString());
                 }
                 return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.Reflections, a: cell, b: steps, formatEcho: Echo);
+            }
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: "world.views-rate",
+            forms: WorldViewsRateForms,
+            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the views filter rates each 8 by 8 tile whose picture holds still, and the views pass shades such a tile one sample a 2 by 2 cell; at 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
+            handler: (context, args) => {
+                CommandResult Echo() => new(Output: $"[world.views-rate: {(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate}]");
+                if (args.Count == 0) { return Echo(); }
+                if ((args.Count != 1) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || (new SdfViewsRate(MaxRate: rate).Refusal(path: WorldSessionLevers.ViewsRate) is not null)) {
+                    return WorldViewsRateForms.Refuse(args: in args, got: args[0].ToString());
+                }
+                return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.ViewsRate, a: rate, formatEcho: Echo);
             }
         );
         yield return CommandDefinition.WithWireArgs(

@@ -398,6 +398,7 @@
     { "name": "world.view.touch", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.view.trace", "bindable": false, "audience": "host", "valueKind": "digital", "wireArgs": true },
     { "name": "world.view.wheel", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
+    { "name": "world.views-rate", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.volume", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.wait", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.watch", "bindable": false, "audience": "local", "valueKind": "digital", "wireArgs": true },

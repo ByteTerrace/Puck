@@ -21,6 +21,7 @@ that drops the workaround deletes the page.
 | Page | Component | Report |
 |---|---|---|
 | [ACO's scheduler miscompiles a spilling compute kernel](mesa-aco-gradient-spill.md) | Mesa RADV/ACO | Not filed yet |
+| [DXC's optimizer deletes a waterfall loop's lane test](dxc-waterfall-loop.md) | DirectX Shader Compiler | Not filed yet |
 | [Claude Code's git calls carry an incomplete GIT_CONFIG pair](claude-code-worktree-git-config.md) | Claude Code | Not filed yet |
 | [The .NET 11 JIT reports a GC pointer live in a callee-saved register across an inline P/Invoke](dotnet-jit-inline-pinvoke-gc-info.md) | .NET 11 JIT | Not filed yet |
 | [NVIDIA's Vulkan driver mishandles signed remainder, `[noinline]` calls and indexed local arrays](nvidia-vulkan-spirv-defects.md) | NVIDIA Vulkan driver | Not filed yet |
