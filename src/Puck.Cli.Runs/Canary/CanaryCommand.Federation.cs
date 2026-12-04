@@ -10,10 +10,6 @@ namespace Puck.Cli.Canary;
 public static partial class CanaryCommand {
     private static readonly IReadOnlyDictionary<string, CanaryTranscript> ImmutableEmptyAuthorityTranscripts = new Dictionary<string, CanaryTranscript>(comparer: StringComparer.Ordinal);
 
-    /// <summary>One authority's throwaway federation-identity keypair — a fresh ECDSA P-256 key, its self-certifying
-    /// domain fingerprint, and its SPKI bytes ready to pin into a peer's admission row.</summary>
-    public readonly record struct FederationIdentity(string Domain, string PublicKeyBase64, byte[] Pkcs8);
-
     /// <summary>The subject the canary's connecting-out process signs its claims as. It authors no host.authority
     /// of its own (it never listens for federation in this fixture), so Puck.World's own boot-instance fallback
     /// names it — see Program.cs's own remarks on why that fallback exists.</summary>
@@ -24,25 +20,9 @@ public static partial class CanaryCommand {
     // failing to compose.
     private const string WorldBodiesSectionName = "bodies";
 
-    public static FederationIdentity GenerateFederationIdentity() {
-        using var ecdsa = System.Security.Cryptography.ECDsa.Create(curve: System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        var spki = ecdsa.ExportSubjectPublicKeyInfo();
-
-        return new FederationIdentity(
-            Domain: Puck.Abstractions.ContentDigest.HexOf(content: spki),
-            PublicKeyBase64: Convert.ToBase64String(inArray: spki),
-            Pkcs8: ecdsa.ExportPkcs8PrivateKey()
-        );
-    }
-
-    private static JsonObject AdmissionRow(FederationIdentity peer, string peerSubject) => new() {
-        ["domain"] = peer.Domain,
-        ["subject"] = peerSubject,
-        ["mode"] = "SignsDirectly",
-        ["algorithm"] = "ecdsa-p256-sha256",
-        ["publicKey"] = peer.PublicKeyBase64,
-        ["grants"] = new JsonArray(),
-    };
+    // The admission row for a peer, as a document row: the one shape every staged run pins a key under.
+    private static JsonNode AdmissionRow(FederationIdentity peer, string peerSubject) =>
+        FederationStaging.AdmissionNode(entries: [peer.Pin(subject: peerSubject)])[0]!.DeepClone();
     // Stages every world a federated leg boots into the run's own tree, mirrored whole from the nearest directory
     // holding all of them, and answers the staged path for each source path. A leg's worlds are patched copies —
     // each carries its own endpoint and admission rows — so every reference they resolve must land on a copy rather
@@ -347,7 +327,7 @@ public static partial class CanaryCommand {
         var keyPaths = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         foreach (var role in leg.Authorities) {
-            identities[role.Id] = GenerateFederationIdentity();
+            identities[role.Id] = FederationIdentity.Generate();
             endpoints[role.Id] = $"127.0.0.1:{GetFreeLoopbackPort()}";
         }
 

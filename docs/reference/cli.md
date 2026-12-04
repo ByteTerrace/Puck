@@ -316,6 +316,7 @@ puck docs build [--output <directory>] [--site <path>]
 puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
+puck world federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
 puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
@@ -359,6 +360,29 @@ batteries, which the suites run to reach the cores they check) and the prefixes
 deployment manifest containing the source commit and every file's SHA-256.
 `bundle verify` checks provenance, containment, hashes, and the complete inventory,
 including hidden files.
+
+`world federate` stages two or more named worlds as authorities that trust each
+other, on one machine or several, so a crossing between them runs between
+processes. Each argument is a world (a package folder, `.puck` source or
+`.world.json` document) and the endpoint it listens at. Per world it writes, under
+`--output/<document name>/`, a fresh federation key (`federation.key`), the delta
+that stands over the world's entry (`delta.json`: `host.listen`, `host.authority`,
+`host.authorityNamespace`, and the world's own admission rows plus one
+`SignsDirectly` row for every other world, pinning that world's key under the
+subject it signs as) and the staged documents (`tree/`, laid out as the sources
+are, so each document's references land inside that world's directory). A
+document that references another listed world reaches the staged copy of it, which
+carries that world's endpoint and namespace, so a destination onto that world
+crosses to its process. The subject a world signs as is its
+`host.authorityNamespace`, else the boot instance's name, the same fallback
+`Puck.World` applies to `--federation-key-file`; the verb refuses two worlds that
+share a subject, an endpoint or a document name. It prints one `Puck.World` command
+line per world, headless with `--devices none`, `--listen` and
+`--federation-key-file`; boot each, on the machine whose address its endpoint names
+(copy that world's directory there). The keys are private: write `--output` to a
+scratch directory outside the repository and delete it afterward. The same key,
+pinned-row and delta staging serves `benchmark --remote` and the canary's
+federated legs (`FederationStaging`).
 
 `world prepare` uses the engine's composer and validator to package a primary
 world (its `.puck` source or `.world.json` document) and the neighbours it

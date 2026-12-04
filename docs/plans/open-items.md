@@ -3070,14 +3070,6 @@ frames. Nothing of the plan is built.
   gallery routes its portals to the labs. Check: a crossing from the world-link
   lab to the moon and back lands before the lab's door, with the two on one
   host and on two; one from the debug world's lawn lands on the lawn.
-- [medium] No verb stages two federated authorities of named worlds for a
-  run: `puck benchmark --remote` stages an authority and its client, and the
-  canary's mesh leg pins each peer under its endpoint, which a world that
-  declares `host.authorityNamespace` (the moon, the world-link lab) does not
-  sign as. Proving the cross-host way back therefore needs hand-written
-  deltas pinning each side's key. Check: one verb boots the world-link lab and
-  the moon as two listening authorities that trust each other, on one machine
-  or two.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.
