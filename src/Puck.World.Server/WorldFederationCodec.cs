@@ -850,6 +850,9 @@ public static partial class WorldFederationCodec {
 
         writer.WriteBoolean(value: request.PartyAllOrNothing);
         writer.WriteUInt64(value: request.SourceFloor);
+        writer.WriteNullableString(value: request.Counterpart);
+        writer.WriteNullableString(value: request.SourceEndpoint);
+        writer.WriteBoolean(value: request.ReturnsToOrigin);
         writer.WriteInt32(value: request.Members.Count);
 
         foreach (var member in request.Members) {
@@ -882,8 +885,8 @@ public static partial class WorldFederationCodec {
 
         return writer.ToArray();
     }
-    /// <summary>Encodes a reservation verdict. It carries no document: the source resolves a traveller's arrival
-    /// against the copy of the destination's document it holds, and the destination's own document reaches a
+    /// <summary>Encodes a reservation verdict. It carries no document: a mapped arrival's door is answered as its frame
+    /// (<see cref="WorldTransferReservationReply.CounterpartFrame"/>), and the destination's own document reaches a
     /// recipient only through its observation stream, where disclosure is applied.</summary>
     /// <param name="reply">The verdict.</param>
     /// <returns>The encoded leaf.</returns>
@@ -916,6 +919,10 @@ public static partial class WorldFederationCodec {
                 w.WriteByte(value: ((byte)refusal.Reason));
                 w.WriteString(value: refusal.Detail);
             }
+        );
+        writer.WriteOptional(
+            value: reply.CounterpartFrame,
+            writeValue: static (w, frame) => WorldFaceFrame.Write(writer: w, value: frame)
         );
 
         return writer.ToArray();
@@ -1527,6 +1534,9 @@ public static partial class WorldFederationCodec {
         );
         var party = reader.ReadBoolean();
         var floor = reader.ReadUInt64();
+        var counterpart = reader.ReadNullableString(field: "reservation counterpart");
+        var sourceEndpoint = reader.ReadNullableString(field: "reservation source endpoint");
+        var returnsToOrigin = reader.ReadBoolean();
         var count = reader.ReadCount(
             field: "reservation traveler count",
             maximum: WorldBodiesLimits.IndexLimit,
@@ -1556,11 +1566,14 @@ public static partial class WorldFederationCodec {
         request = new WorldTransferReservationRequest(
             Border: border,
             BorderCapacity: capacity,
+            Counterpart: counterpart,
             DeadlineSourceTick: deadline,
             Members: members,
             PartyAllOrNothing: party,
             PeerAdmission: true,
+            ReturnsToOrigin: returnsToOrigin,
             SourceAuthority: sourceAuthority,
+            SourceEndpoint: sourceEndpoint,
             SourceFloor: floor,
             SourceRateHz: sourceRate,
             SourceTick: sourceTick,
@@ -1632,6 +1645,7 @@ public static partial class WorldFederationCodec {
             },
             maximum: WorldBodiesLimits.IndexLimit
         );
+        var counterpartFrame = reader.ReadOptional(readValue: static (ref WireReader r) => WorldFaceFrame.Read(reader: ref r));
 
         if (!reader.Failed && (acceptedMembers is { } leased) && (leased.Length != count)) {
             reader.Fail(
@@ -1651,6 +1665,7 @@ public static partial class WorldFederationCodec {
             Accepted: accepted,
             AcceptedMembers: acceptedMembers,
             BodyIndices: slots,
+            CounterpartFrame: counterpartFrame,
             DeadlineDestinationTick: deadline,
             DestinationDefinition: null,
             Reason: reason,

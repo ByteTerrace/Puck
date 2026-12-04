@@ -400,7 +400,7 @@ from the transfer escrow's one landing): a crossing through a door adds that
 door, and landing in a world the way already names ends the way there, so a
 return by any route (the origin door, a fixed door, a seam) pops it and the
 way is never a loop. A door or route whose destination is `$origin` sets a
-traveller back out of its last door, in the instance it left, as a transfer to
+traveller back out of its last door, in the world it left, as a transfer to
 that running instance; when that world no longer runs, out of its first door,
 home. A traveller with no way back takes the door's authored `fallback` (a
 destinations row and a face), or is refused by name and does what the door's
@@ -409,14 +409,40 @@ since its image would be viewer-dependent and a window shows one image to every
 viewer until per-viewer windows exist. The standard spells it `portalOrigin`
 (`worlds/standard/portal.puck`), and the moon's frame is one.
 
+**Built: the remote way back.** Each door in the record also carries the
+endpoint its authority said it is reached at when it sent the traveller
+(`WorldTravelOrigin.Endpoint`, from the reservation's `SourceEndpoint`), so
+the address is the one every remote destination already uses: an endpoint and
+the namespace whoever answers there must prove at the handshake. An origin
+door whose world runs on no instance of this host returns the traveller
+through the same remote reservation and commit a fixed cross-host door takes,
+with no second transfer path. The destination answers the door it sets the
+traveller down out of as that face's frame
+(`WorldTransferReservationReply.CounterpartFrame`), so the returning host
+needs no copy of its document. An origin that refuses the return for good, or
+cannot be reached, sends the traveller through the door's `fallback`, so a
+gone origin never strands it.
+
+The invariant, and its one door: **a world lands a traveller as a return to
+its origin only if it held that traveller.** The record is only as honest as
+the last authority that sent the traveller, so a forged one could name a world
+that never sent it and have an honest host deliver it there. A return
+reservation says it is one (`WorldTransferReservationRequest.ReturnsToOrigin`),
+and the destination's escrow refuses it by name unless it minted the
+traveller or keeps a credential a landing there wrote for it
+(`WorldTransferEscrow.TravelerRefusal`, `HeldBefore`). Both are recorded
+state, so a replay on either side decides the same without the other host. A
+forged endpoint reaches no other world: the dial is held to the recorded
+authority.
+
 Designed, not built (the engine lacks each piece named here):
 
-- **A remote way back.** The origin door returns a traveller to a world running
-  in the same host. A way back to another machine's authority needs the
-  reference that reaches it, which the record does not carry.
 - **The return verb.** `portal.return [all]`, the menu's or a companion's
   "return to where I came from", reading the same record (one hop back, or the
-  bottom for all the way home).
+  bottom for all the way home). It needs an arrival the commit does not yet
+  express: a traveller that stands at no door crosses no source face, so it
+  would be set down standing out of the origin face the destination answers
+  (its `CounterpartFrame`) rather than mapped through a pair.
 - **The federated portal group.** A hub world owns a membership row (one row a
   member: its world identity, its arrival face, its title and note); each
   member joins by the standard agreement with the hub (`agreement.puck`: the

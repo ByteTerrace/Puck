@@ -1,6 +1,6 @@
 # The water feature
 
-Builds the water feature lab (`worlds/debug/labs/`, standard imports only, carrying forward the hydrology arc from prior-art `experimental/debug-world/water*.puck`: glacial melt, waterfall, river, pool, reservoir/aquifer, evaporation and weather). Built: glass medium scatter/contact and two-interface glass shading (`SdfGlass`, `sdfGlassLitAt`, W1), advected flow layers (`SdfFlow`, `sdfApplyFlow`, W2), and hydrology lattices in `worlds/standard/`.
+Builds the water feature lab (`worlds/debug/labs/`, standard imports only, carrying forward the hydrology arc from prior-art `experimental/debug-world/water*.puck`: glacial melt, waterfall, river, pool, reservoir/aquifer, evaporation and weather) over `SdfGlass` (`sdfGlassLitAt`), `SdfFlow` (`sdfApplyFlow`) and hydrology lattices in `worlds/standard/`.
 
 ## What the owner asked for
 

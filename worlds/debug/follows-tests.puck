@@ -9,8 +9,9 @@ references [
   { document: "follows-leader", name: "leader" }
 ]
 
+// Nothing else here runs the leader, so its row starts it for the follows (`starts`): a follow alone starts nothing.
 destinations [
-  { durability: persisted, name: "leader", reference: "leader", scope: global }
+  { durability: persisted, name: "leader", reference: "leader", scope: global, starts: true }
 ]
 
 // This world's `day` authors a 60-second day, twenty-four times as fast as its leader's 1440-second one: an adoption

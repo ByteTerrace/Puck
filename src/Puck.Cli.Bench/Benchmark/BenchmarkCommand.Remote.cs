@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
 using Puck.Abstractions.Documents;
@@ -86,8 +85,8 @@ public static partial class BenchmarkCommand {
                 throw new InvalidOperationException(message: $"the remote pair stages over the world's entry, and {PuckPaths.Normalize(path: world)} did not load: {reason}");
             }
 
-            var identity = CanaryCommand.GenerateFederationIdentity();
-            var clientIdentity = CanaryCommand.GenerateFederationIdentity();
+            var identity = FederationIdentity.Generate();
+            var clientIdentity = FederationIdentity.Generate();
             var endpoint = (listen ?? string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{CanaryCommand.GetFreeLoopbackPort()}"));
             var key = Path.Combine(path1: directory, path2: "federation.key");
             var clientKey = Path.Combine(path1: directory, path2: "client.key");
@@ -167,19 +166,11 @@ public static partial class BenchmarkCommand {
                     // pinned under its namespace (the client verifies the authority) and the client's own key under the
                     // client's subject (the authority verifies the client).
                     foreach (var (signer, pinned) in new[] { (identity, proved), (clientIdentity, clientSubject) }) {
-                        entries.Add(item: new WorldAdmissionEntry(
-                            Domain: signer.Domain,
-                            Mode: WorldAdmissionTrustMode.SignsDirectly,
-                            Grants: [],
-                            Subject: pinned,
-                            Algorithm: "ecdsa-p256-sha256",
-                            PublicKey: signer.PublicKeyBase64));
+                        entries.Add(item: signer.Pin(subject: pinned));
                     }
                     File.WriteAllBytes(path: clientKey, bytes: clientIdentity.Pkcs8);
                 }
-                delta["admission"] = JsonSerializer.SerializeToNode(
-                    value: (IReadOnlyList<WorldAdmissionEntry>)entries,
-                    jsonTypeInfo: WorldJsonContext.Default.For<IReadOnlyList<WorldAdmissionEntry>>());
+                delta["admission"] = FederationStaging.AdmissionNode(entries: entries);
                 File.WriteAllBytes(path: key, bytes: identity.Pkcs8);
             } else if (bodies.Count > 0) {
                 delta["bodies"] = bodies;
@@ -231,29 +222,14 @@ public static partial class BenchmarkCommand {
         // Composes a delta over the entry it names as its basis and stages the result, with every document its references
         // reach, under the directory's own subdirectory. The delta resolves its basis from the entry's directory, so the
         // staged world needs nothing beside the entry and nothing is written there.
-        private static string StageDelta(JsonObject delta, string directory, string entry) {
-            var name = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: entry));
-
-            if (!WorldStaging.TryStageReaching(
-                catalog: CliWorldVocabulary.EnsureInstalled(),
-                directory: Path.Combine(path1: directory, path2: StagedWorlds),
-                name: name,
-                path: out var staged,
-                reason: out var reason,
-                sourceDirectory: Path.GetDirectoryName(path: entry)!,
-                world: delta
-            )) {
-                throw new InvalidOperationException(message: $"the pair's delta does not compose over {PuckPaths.Normalize(path: entry)}: {reason}");
-            }
-
-            return staged;
-        }
+        private static string StageDelta(JsonObject delta, string directory, string entry) =>
+            FederationStaging.StageDelta(delta: delta, directory: Path.Combine(path1: directory, path2: StagedWorlds), entry: entry);
 
         // Writes the issuing pair's two configurations: the authority's issuer (a fresh root and one account the engine's
         // account sign-in lists) and the client's sign-in as that account, pinned to the authority's transport key.
         private static (string IssuerFile, string AuthenticationFile) StageIssuer(string directory, string transportKey) {
-            var root = CanaryCommand.GenerateFederationIdentity();
-            var account = CanaryCommand.GenerateFederationIdentity();
+            var root = FederationIdentity.Generate();
+            var account = FederationIdentity.Generate();
             var rootFile = Path.Combine(path1: directory, path2: "issuer-root.key");
             var accountFile = Path.Combine(path1: directory, path2: "account.key");
             var issuerFile = Path.Combine(path1: directory, path2: "issuer.json");

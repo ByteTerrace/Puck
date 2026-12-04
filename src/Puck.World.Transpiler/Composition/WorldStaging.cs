@@ -168,15 +168,17 @@ public static class WorldStaging {
             }
             roots.Add(item: (Read(file: siblingPath), Beside(document: siblingName)));
         }
-        foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(known: [ownId, .. siblings.Select(selector: static sibling => sibling.Name)], roots: roots)) {
+        foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(roots: roots)) {
             if (reached?.Invoke(document, resolved, found) is { } refusal) {
                 reason = refusal;
 
                 return false;
             }
-            // The name leads from the referring document's directory, so a nested document (`labs/climbing`) composes
-            // at its own path and its relative basis and imports resolve as authored.
-            if (!Stage(document: document, tree: found, from: namedFrom, staged: out _, reason: out reason)) {
+            // The name leads from the referring document's directory, so the document is staged where that directory
+            // stands in the tree (the staged tree mirrors the authored one from the entry's directory), and a name that
+            // nests (`labs/climbing`) or climbs (`../debug/debug`) composes at its own path with its relative basis and
+            // imports as authored.
+            if (!Stage(document: document, tree: found, from: namedFrom, into: Path.GetFullPath(path: Path.Combine(path1: directory, path2: Path.GetRelativePath(relativeTo: sourceDirectory, path: namedFrom))), staged: out _, reason: out reason)) {
                 return false;
             }
         }
@@ -185,8 +187,8 @@ public static class WorldStaging {
 
         return true;
 
-        bool Stage(string document, JsonObject tree, string from, out string staged, out string reason) {
-            if (TryWrite(catalog: catalog, directory: directory, name: document, path: out staged, reason: out var stageReason, sourceDirectory: from, world: tree)) {
+        bool Stage(string document, JsonObject tree, string from, out string staged, out string reason, string? into = null) {
+            if (TryWrite(catalog: catalog, directory: (into ?? directory), name: document, path: out staged, reason: out var stageReason, sourceDirectory: from, world: tree)) {
                 reason = string.Empty;
 
                 return true;

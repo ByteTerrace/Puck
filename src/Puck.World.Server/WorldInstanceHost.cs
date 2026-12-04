@@ -268,8 +268,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             : documentPath
         );
     // Resolves a document path a crossing names as WorldFileOrigin.TryResolveCanonicalPath does, probing the file system
-    // once per path until an instance starts or stops (ForgetResolvedDocuments), so the transfers of one crossing and
-    // the next read no file for a document already resolved. A path that resolves to no document is probed again.
+    // once per path until an instance starts or stops (InstancesChanged), so the transfers of one crossing and the next
+    // read no file for a document already resolved. A path that resolves to no document is probed again.
     private bool TryResolveDocument(string path, out string resolved) {
         if (m_resolvedDocuments.TryGetValue(
             key: path,
@@ -288,11 +288,16 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         return resolves;
     }
-    // Forgets every resolved document path, as the documents the host's instances answer for change.
-    private void ForgetResolvedDocuments() {
+    // Notes that an instance started or stopped: forgets every resolved document path and the sorted names, as the
+    // documents the host's instances answer for change, and moves the revision a standing read waiting for a
+    // destination nothing ran asks again at (m_runningRevision).
+    private void InstancesChanged() {
         m_resolvedDocuments.Clear();
         m_names = null;
+        m_runningRevision++;
     }
+    // Moves whenever an instance starts or stops (InstancesChanged).
+    private long m_runningRevision;
 
     // A references row's locator is relative to the document that AUTHORS it, never to the process's output
     // directory. This is the one host-side fold shared by observed previews and traveler entry; both must name the
@@ -1394,7 +1399,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         _ = m_deferredReaps.Remove(item: name);
         _ = m_stopping.Remove(item: name);
         _ = m_stopNarrated.Remove(key: name);
-        ForgetResolvedDocuments();
+        InstancesChanged();
         _ = m_documentShared.Remove(key: name);
         // A stopped row answers for no transfer. An in-doubt transfer addressed to it waits, by authority, for the
         // row that next claims it: a destination recovered from its crossing log answers what that log holds.
@@ -1596,7 +1601,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
                 val2: lifetime
             );
         }
-        ForgetResolvedDocuments();
+        InstancesChanged();
         _ = EndpointFor(instance: row);
         ResolveForwardedRecoveries();
         SettleScreenSessions(

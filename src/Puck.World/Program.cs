@@ -600,9 +600,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         // never has to also change what every LOCAL entity in this world is addressed under.
         var federationSubject = ((parseResult.GetValue(option: federationSubjectOption) is { Length: > 0 } named)
             ? named
-            : ((worldSource.Definition.Host.AuthorityNamespace is { Length: > 0 } authored)
-                ? authored
-                : Puck.World.WorldDefinitionLoader.BootInstanceName)
+            : Puck.World.WorldDefinitionLoader.FederationSubject(definition: worldSource.Definition)
         );
         var clientSession = (((connectTarget is not null) && ((parseResult.GetValue(option: listenOption) ?? worldSource.Definition.Host.Listen) is null))
             ? Guid.NewGuid()

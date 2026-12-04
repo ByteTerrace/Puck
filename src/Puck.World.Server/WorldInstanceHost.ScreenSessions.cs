@@ -81,14 +81,17 @@ public sealed class WorldObservationSession {
 
     // A refusal remains settled until the destination definition changes.
     internal WorldDefinition? RefusedDefinition { get; set; }
+    // Whether the refusal is a standing read's wait for a destination nothing runs, which is asked again whenever an
+    // instance of the host starts or stops.
+    internal bool Waiting { get; set; }
     // Whether the last settle forwarded input through this screen, so a stop sends one cancellation boundary.
     internal bool WasForwarding { get; set; }
     internal WorldPortalInputProducer? Input { get; set; }
 }
 public sealed partial class WorldInstanceHost {
-    // Each owning instance's observations, and the definition, door closures and document admissions they were reconciled
-    // against.
-    private readonly Dictionary<string, (WorldDefinition? Reconciled, long Closures, int Admissions, SortedList<WorldObservationSite, WorldObservationSession> Rows)> m_screenSessions = new(comparer: StringComparer.Ordinal);
+    // Each owning instance's observations, and the definition, door closures, document admissions and set of running
+    // instances they were reconciled against.
+    private readonly Dictionary<string, (WorldDefinition? Reconciled, long Closures, int Admissions, long Running, SortedList<WorldObservationSite, WorldObservationSession> Rows)> m_screenSessions = new(comparer: StringComparer.Ordinal);
 
     // Both indexes publish together. Presentation's per-frame lookups use value keys, so reading an existing session
     // does not construct another observation identity.
@@ -336,20 +339,25 @@ public sealed partial class WorldInstanceHost {
             return session;
         }
 
+        // A named infinity layer (a sky view) is a standing read, which starts no destination its row does not start
+        // for reads; a screen or a door's face is a window, which starts what it opens onto.
         if (!TryResolveObservedDestination(
             destinationName: source.Destination,
             pending: out var pending,
             reason: out var reason,
             resolved: out var resolved,
             source: owner,
-            target: out var target
+            standing: (site is WorldObservationSite.InfinityLayer),
+            target: out var target,
+            waiting: out var waiting
         )) {
             // A destination still being admitted off the pump opens at a later settle.
             if (pending) {
                 return null;
             }
             session.Refusal = reason;
-            NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} refused ({reason})]");
+            session.Waiting = waiting;
+            NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} {(waiting ? "waits" : "refused")} ({reason})]");
 
             return session;
         }
@@ -619,7 +627,7 @@ public sealed partial class WorldInstanceHost {
             key: instance.Name,
             value: out var owned
         )) {
-            owned = (null, -1L, m_admissions.Revision, new SortedList<WorldObservationSite, WorldObservationSession>());
+            owned = (null, -1L, m_admissions.Revision, m_runningRevision, new SortedList<WorldObservationSite, WorldObservationSession>());
         }
 
         var definition = instance.Server.Configuration;
@@ -628,9 +636,11 @@ public sealed partial class WorldInstanceHost {
         var closed = (closures?.Revision ?? owned.Closures);
         // A destination whose admission refused is asked again once something that refusal rests on has moved.
         var admissions = m_admissions.Revision;
+        // A standing read waiting for a destination nothing ran is asked again once an instance starts or stops.
+        var running = m_runningRevision;
         var changed = false;
 
-        if ((!ReferenceEquals(definition, owned.Reconciled)) || (closed != owned.Closures) || (admissions != owned.Admissions)) {
+        if ((!ReferenceEquals(definition, owned.Reconciled)) || (closed != owned.Closures) || (admissions != owned.Admissions) || (running != owned.Running)) {
             var selves = new Dictionary<WorldObservationSite, WorldScreenSource.Session>();
             var declared = DeclaredSessions(closures: closures, definition: definition, selves: selves);
 
@@ -650,7 +660,7 @@ public sealed partial class WorldInstanceHost {
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
                 } else if (owned.Rows[screen].Refusal is not null &&
-                    (!ReferenceEquals(definition, owned.Reconciled) || (admissions != owned.Admissions) || source != owned.Rows[screen].Source)) {
+                    (!ReferenceEquals(definition, owned.Reconciled) || (admissions != owned.Admissions) || (owned.Rows[screen].Waiting && (running != owned.Running)) || source != owned.Rows[screen].Source)) {
                     CloseScreenSession(session: owned.Rows[screen]);
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
@@ -679,7 +689,7 @@ public sealed partial class WorldInstanceHost {
             }
 
             // A deferred open leaves the reconciliation owed, so the next settle opens it.
-            owned = (deferred ? null : definition, closed, admissions, owned.Rows);
+            owned = (deferred ? null : definition, closed, admissions, running, owned.Rows);
             m_screenSessions[instance.Name] = owned;
         }
 

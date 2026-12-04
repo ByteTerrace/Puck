@@ -19,6 +19,10 @@
 //
 // Each lease runs on its own world's clock, so a half whose partner falls silent frees itself: a grant lapses though
 // the offer never withdraws, and an offer lapses though the grant never answers.
+//
+// A half reads the other only while something runs it: a follow starts no world. A door shut until the agreement opens
+// holds no session onto its partner, so an offering world whose partner nothing else runs gives the partner's
+// destinations row `starts: true`, and its follow of the grant starts the partner.
 
 // The other half's row, 1 while it stands, which this world follows from `partner`: written out, since a declaration
 // carries no `follows`.

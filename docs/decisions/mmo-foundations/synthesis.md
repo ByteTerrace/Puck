@@ -94,7 +94,7 @@ the memo:
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
    (puck-today, section 2).
-   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1776-1777`):
+   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1798-1799`):
 
    ```csharp
    private WorldIdentity? HomeIdentity(WorldCrossingArrival arrival, int index, string id) => ((
@@ -706,7 +706,7 @@ with a retry ceiling of eight ticks **[opened]**
     public const string GlobalScopeKey = "global";
 ```
 
-and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:730-731`):
+and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:740-741`):
 
 ```csharp
             if (!standing.Allowed) {
@@ -815,7 +815,7 @@ nothing in `src/` binds an authority to an account or marks one neutral
 **The seat's view.** The first revision moved the host's view of a table from
 the dealer to the room without noticing. A screen in a player's room observes
 a nested destination as the room's authority, into the room's mirror
-**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:357-360`):
+**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:373-376`):
 
 ```csharp
         if (target!.Server.TryObserveAsSession(

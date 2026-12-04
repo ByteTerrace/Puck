@@ -5,38 +5,26 @@ using Puck.World.Server;
 namespace Puck.World;
 
 public sealed partial class WorldInstanceHost {
-    // Resolves a mapped portal arrival's counterpart face against the destination's own definition, and refuses a pair
-    // that does not map world up onto itself: a traveler's heading and fall cross only a pair that does. The counterpart
-    // resolve proves the authored anchor exists; the arrival frame is that face's own derived frame (WorldFaceCatalog),
-    // exactly like the source frame captured at scan, so scan, arrival and the drawn door agree on where a face sits.
-    private static bool TryResolvePortalCounterpartFrame(in PendingTransfer transfer, in WorldFaceFrame sourceFrame, WorldDefinition destinationDefinition, string targetName, out WorldFaceFrame frame, out string reason) {
-        frame = default;
-
-        var counterpartRow = default(WorldFaceRow);
-
-        // A validated destination declares every face a placement row overrides, so a counterpart that resolves to a
-        // placement face also derives a catalog row; the catalog is read for the frame.
-        if (
-            !WorldPortalCounterpart.TryResolve(
-            definition: destinationDefinition,
+    // Resolves a mapped portal arrival's counterpart face and refuses a pair that does not map world up onto itself: a
+    // traveler's heading and fall cross only a pair that does. The frame is the one the destination answered with when
+    // its reservation names one (`answered`: the destination resolved the face against its own live document), else the
+    // face resolved here against `destinationDefinition` (WorldPortalCounterpart.TryResolveFrame).
+    private static bool TryResolvePortalCounterpartFrame(in PendingTransfer transfer, in WorldFaceFrame sourceFrame, WorldDefinition destinationDefinition, string targetName, out WorldFaceFrame frame, out string reason, WorldFaceFrame? answered = null) {
+        if (answered is { } given) {
+            frame = given;
+        } else if (!WorldPortalCounterpart.TryResolveFrame(
             counterpart: transfer.Counterpart,
-            placement: out var counterpartPlacement,
-            face: out var counterpartFace,
+            definition: destinationDefinition,
+            frame: out frame,
             reason: out var counterpartReason
-        ) ||
-            !WorldFaceCatalog.For(definition: destinationDefinition).TryFind(
-            placementId: counterpartPlacement!.Id,
-            faceName: counterpartFace!.Face,
-            out counterpartRow
-        )
-        ) {
-            reason = $"mapped arrival's {((counterpartReason.Length > 0) ? counterpartReason : $"counterpart '{transfer.Counterpart}' names no declared creation face")} in '{targetName}'";
+        )) {
+            reason = $"mapped arrival's {counterpartReason} in '{targetName}'";
 
             return false;
         }
 
         if (!WorldFrameIsometry.PreservesWorldUp(
-            destination: counterpartRow.Frame,
+            destination: frame,
             source: in sourceFrame
         )) {
             reason = $"mapped arrival's counterpart '{transfer.Counterpart}' in '{targetName}' and its source face do not map world up onto itself, so a traveler's heading and fall cannot cross the pair; face the two doors along one axis (two walls, or a floor and a ceiling)";
@@ -44,7 +32,6 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
 
-        frame = counterpartRow.Frame;
         reason = string.Empty;
 
         return true;

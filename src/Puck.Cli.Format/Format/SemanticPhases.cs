@@ -10,12 +10,14 @@ internal sealed class SemanticOutcome {
     public List<string> Corrupted { get; } = [];
     public List<string> Drifted { get; } = [];
     public List<string> NonConvergent { get; } = [];
-    // Project directory name to the reason its closure was refused, reported in ordinal order.
-    public SortedDictionary<string, string> RefusedProjects { get; } = new(comparer: StringComparer.Ordinal);
-    public List<string> RefusedFiles { get; } = [];
-
-    public int Ungrouped { get; set; }
     public int Unresolved { get; set; }
+}
+// Projects and ungrouped files the semantic passes could not check, reported once for the run.
+internal sealed class SemanticUnchecked {
+    public bool HasAny => ((Projects.Count > 0) || (UngroupedFiles > 0));
+    public SortedDictionary<string, (string Reason, int FileCount)> Projects { get; } = new(comparer: StringComparer.Ordinal);
+    public int SkippedFiles => (UngroupedFiles + Projects.Values.Sum(selector: static entry => entry.FileCount));
+    public int UngroupedFiles { get; set; }
 }
 
 // The disk phase behind the semantic passes, `null-pattern` then `named-args`. Symbols resolve against each target
@@ -171,7 +173,39 @@ public static class SemanticPhases {
         return hosts;
     }
 
-    public static int Run(CompileClosures closures, string rootArgument, string configuration, bool nullPattern, bool namedArgs, bool check, string[]? targets = null) {
+    public static int Run(
+        CompileClosures closures,
+        string rootArgument,
+        string configuration,
+        bool nullPattern,
+        bool namedArgs,
+        bool check,
+        string[]? targets = null,
+        bool allowUnchecked = false
+    ) =>
+        Run(
+            allowUnchecked: allowUnchecked,
+            check: check,
+            closures: closures,
+            configuration: configuration,
+            namedArgs: namedArgs,
+            nullPattern: nullPattern,
+            rootArgument: rootArgument,
+            targets: targets,
+            uncheckedSummary: null
+        );
+
+    internal static int Run(
+        CompileClosures closures,
+        string rootArgument,
+        string configuration,
+        bool nullPattern,
+        bool namedArgs,
+        bool check,
+        string[]? targets,
+        bool allowUnchecked,
+        SemanticUnchecked? uncheckedSummary
+    ) {
         if (
             !nullPattern &&
             !namedArgs
@@ -208,6 +242,7 @@ public static class SemanticPhases {
         );
         var nulls = new SemanticOutcome();
         var names = new SemanticOutcome();
+        var skipped = (uncheckedSummary ?? new SemanticUnchecked());
 
         // A source outside every project directory joins the project that compiles it; one no project compiles is
         // reported rather than bound against nothing.
@@ -216,8 +251,7 @@ public static class SemanticPhases {
                 key: Path.GetFullPath(path: orphan),
                 value: out var host
             )) {
-                nulls.Ungrouped++;
-                names.Ungrouped++;
+                skipped.UngroupedFiles++;
 
                 continue;
             }
@@ -243,8 +277,7 @@ public static class SemanticPhases {
                 scanRoot: out _,
                 verb: "format"
             )) {
-                nulls.Ungrouped += projectFiles.Count;
-                names.Ungrouped += projectFiles.Count;
+                skipped.UngroupedFiles += projectFiles.Count;
 
                 continue;
             }
@@ -277,11 +310,13 @@ public static class SemanticPhases {
             if (compilation is null) {
                 var project = Path.GetFileName(path: projectRoot);
 
-                nulls.RefusedProjects[project] = refusal!;
-                names.RefusedProjects[project] = refusal!;
-
-                foreach (var file in projectFiles) {
-                    names.RefusedFiles.Add(item: CliPaths.ToDisplay(fullPath: file));
+                if (skipped.Projects.TryGetValue(
+                    key: project,
+                    value: out var existing
+                )) {
+                    skipped.Projects[project] = (existing.Reason, (existing.FileCount + projectFiles.Count));
+                } else {
+                    skipped.Projects[project] = (refusal!, projectFiles.Count);
                 }
 
                 continue;
@@ -330,16 +365,33 @@ public static class SemanticPhases {
             }
         }
 
-        var result = 0;
+        var phaseLabel = ((nullPattern && namedArgs)
+            ? "semantic"
+            : (nullPattern
+                ? "null-pattern"
+                : "named-args"));
+
+        if (skipped.UngroupedFiles > 0) {
+            Console.Error.WriteLine(value: $"{phaseLabel}: {skipped.UngroupedFiles} file(s) are compiled by no project the run found — not checked.");
+        }
+
+        foreach (var (project, (reason, fileCount)) in skipped.Projects) {
+            Console.Error.WriteLine(value: $"{phaseLabel}: {project} ({fileCount} file(s)): not checked ({reason}). Build it in {configuration} before formatting.");
+        }
+
+        var skippedFiles = skipped.SkippedFiles;
+        var result = ((skipped.HasAny && !allowUnchecked)
+            ? CliExit.Failed
+            : CliExit.Success);
 
         if (nullPattern) {
             result = Math.Max(
                 val1: result,
                 val2: NullPatternPhase.Report(
-                    configuration: configuration,
+                    check: check,
                     fileCount: targetFiles.Length,
                     outcome: nulls,
-                    check: check
+                    skippedCount: skippedFiles
                 )
             );
         }
@@ -348,10 +400,10 @@ public static class SemanticPhases {
             result = Math.Max(
                 val1: result,
                 val2: NamedArgsPhase.Report(
-                    configuration: configuration,
+                    check: check,
                     fileCount: targetFiles.Length,
                     outcome: names,
-                    check: check
+                    skippedCount: skippedFiles
                 )
             );
         }

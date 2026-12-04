@@ -1,6 +1,6 @@
 # Instrument and dance play
 
-An active bard play style in `worlds/standard/` and `worlds/debug`: playing a worn wind instrument (analog breath trigger + four vent buttons) and dance-fighting in time to the world's shared `MusicClock`, with phrases mixing notes and moves. Built: `MusicClock`, sub-tick `$clock:<music>:phaseErrorAt` (`WorldInputMusicClock`), `player.calibrate`, `inputPatterns`, `CreationRig` / `CreationClip` pose clips and own-body effector targets (`WorldRigReads`), owning-seat pose guess (`WorldSeatInput.TryLead`), and `WorldHapticRow` / `WorldHapticDirector` (`instrument-beat-{seat}`).
+An active bard play style in `worlds/standard/` and `worlds/debug`: playing a worn wind instrument (analog breath trigger + four vent buttons) and dance-fighting in time to the world's shared `MusicClock` (`WorldInputMusicClock`, `CreationRig`, `CreationClip`, `WorldHapticDirector`), with phrases mixing notes and moves.
 
 ## What the owner asked for
 

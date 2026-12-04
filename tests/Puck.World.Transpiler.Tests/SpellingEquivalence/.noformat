@@ -1,0 +1,2 @@
+Spelling-equivalence fixtures spell each claim two ways on purpose (SpellingEquivalenceCorpusTests).
+Formatting would canonicalize alternate spellings and collapse the pairs, so this subtree opts out of `puck format`.

@@ -24,7 +24,7 @@ public sealed partial class SdfProgram {
         paramName: nameof(instruction)
     );
 
-    // The lane contract (docs/plans/terrain-pass.md): one row per operation and per shape
+    // The lane contract (docs/rendering/sdf/reference/lipschitz-and-field-correctness.md): one row per operation and per shape
     // type, written as switches with no default row that admits, so an operation or shape added later is refused until
     // it has one. Every lane the builder computes from others is recomputed here by the function the builder calls
     // (SdfDerivedLanes, SdfNoiseDisplacement) and compared bit for bit, so the kernels and the step analysis, which trust

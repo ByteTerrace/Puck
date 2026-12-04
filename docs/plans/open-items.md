@@ -3389,10 +3389,10 @@ decision 3a. Then the researcher brief's priorities
   restricted row from the authority's whole replica) and designs one door: the
   authority decides a cut from what a stream was delivered and can no longer
   read, the cut reaches the viewer in order with the content, and content
-  travels with the right to show it as one value. Steps 1, 2 and 6 are built
-  (all but the lease after a lost connection, which the lane that next works
-  remote observation builds; `WorldSceneProof`'s offscreen checks not yet run).
-  Next: step 3.
+  travels with the right to show it as one value. Steps 1, 2, 3 and 6 are
+  built (all but the lease after a lost connection, which the lane that next
+  works remote observation builds); step 3's and step 6's offscreen checks
+  are not yet run, and the session cut lab stages them. Next: step 4.
 - [medium] The authority's population revision crosses to recipients whose
   view hides bodies (`WorldSessionSink`, `WorldPeerHost` stamp
   `Population.Revision`), leaking a bit per hidden change; a recipient is shown
