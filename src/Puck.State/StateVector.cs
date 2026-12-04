@@ -61,18 +61,47 @@ public sealed class StateVector : IEquatable<StateVector> {
 
         return true;
     }
+    /// <summary>Tries to create a validated vector admitted by a space of <paramref name="metric"/>: a unit vector for
+    /// <see cref="VectorMetric.Cosine"/> (<see cref="TryCreate(ReadOnlySpan{sbyte}, out StateVector?, out string?)"/>),
+    /// or any in-range position, the origin included, for <see cref="VectorMetric.Euclidean"/>.</summary>
+    /// <param name="components">The candidate components.</param>
+    /// <param name="metric">The metric of the space the vector belongs to.</param>
+    /// <param name="vector">The created vector on success; otherwise <see langword="null"/>.</param>
+    /// <param name="error">The refusal reason on failure; otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if creation succeeded; otherwise <see langword="false"/>.</returns>
+    public static bool TryCreate(ReadOnlySpan<sbyte> components, VectorMetric metric, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
+        if (metric == VectorMetric.Cosine) {
+            return TryCreate(components: components, error: out error, vector: out vector);
+        }
+        if ((components.Length < StateCapacity.MinVectorDimensions) || (components.Length > StateCapacity.MaxVectorDimensions)) {
+            vector = null;
+            error = $"Vector dimensions {components.Length} outside admitted bounds [{StateCapacity.MinVectorDimensions}, {StateCapacity.MaxVectorDimensions}].";
+            return false;
+        }
+        if (components.Contains(value: (sbyte)-128)) {
+            vector = null;
+            error = "Vector component -128 is not permitted.";
+            return false;
+        }
+
+        vector = new StateVector(components: components.ToArray());
+        error = null;
+        return true;
+    }
     /// <summary>Encodes the vector components as an unpadded base64url string.</summary>
     public string ToBase64Url() {
         var byteSpan = MemoryMarshal.Cast<sbyte, byte>(span: m_components);
 
         return Base64Url.EncodeToString(source: byteSpan);
     }
-    /// <summary>Tries to parse a base64url string into an admitted vector of the expected dimension count.</summary>
+    /// <summary>Tries to parse a base64url string into a vector of the expected dimension count, admitted by a space of
+    /// <paramref name="metric"/>.</summary>
     /// <param name="text">The base64url text.</param>
     /// <param name="dimensions">The expected dimension count.</param>
+    /// <param name="metric">The metric of the space the vector belongs to.</param>
     /// <param name="vector">The parsed vector on success; otherwise <see langword="null"/>.</param>
     /// <param name="error">The error reason on failure; otherwise <see langword="null"/>.</param>
-    public static bool TryParseBase64Url(string text, int dimensions, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
+    public static bool TryParseBase64Url(string text, int dimensions, VectorMetric metric, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
         if (string.IsNullOrEmpty(value: text)) {
             vector = null;
             error = "Base64url vector string cannot be empty.";
@@ -98,13 +127,17 @@ public sealed class StateVector : IEquatable<StateVector> {
 
         var sbyteBuffer = MemoryMarshal.Cast<byte, sbyte>(span: byteBuffer);
 
-        return TryCreate(components: sbyteBuffer, error: out error, vector: out vector);
+        return TryCreate(components: sbyteBuffer, error: out error, metric: metric, vector: out vector);
     }
-    /// <summary>Tries to parse an unpadded base64url string into an admitted vector.</summary>
+    /// <summary>Tries to parse an unpadded base64url string into a vector admitted by a space of
+    /// <paramref name="metric"/>.</summary>
     /// <param name="text">The base64url text.</param>
+    /// <param name="metric">The metric of the space the vector belongs to. A reader that does not know the space yet
+    /// passes <see cref="VectorMetric.Euclidean"/>, whose admission is the structural check every vector meets, and
+    /// leaves the space's own admission to whoever resolves the space.</param>
     /// <param name="vector">The parsed vector on success; otherwise <see langword="null"/>.</param>
     /// <param name="error">The error reason on failure; otherwise <see langword="null"/>.</param>
-    public static bool TryParseBase64Url(string text, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
+    public static bool TryParseBase64Url(string text, VectorMetric metric, [NotNullWhen(true)] out StateVector? vector, [NotNullWhen(false)] out string? error) {
         if (string.IsNullOrEmpty(value: text)) {
             vector = null;
             error = "Base64url vector string cannot be empty.";
@@ -131,7 +164,7 @@ public sealed class StateVector : IEquatable<StateVector> {
 
         var sbyteSpan = MemoryMarshal.Cast<byte, sbyte>(span: byteBuffer[..written]);
 
-        return TryCreate(components: sbyteSpan, error: out error, vector: out vector);
+        return TryCreate(components: sbyteSpan, error: out error, metric: metric, vector: out vector);
     }
     /// <summary>Calculates a 32-bit digest over the vector components for compact human display.</summary>
     public uint ComputeDigest() => ComputeDigest(components: m_components);
@@ -190,7 +223,8 @@ public sealed class StateVectorJsonConverter : JsonConverter<StateVector> {
             return null;
         }
 
-        if (!StateVector.TryParseBase64Url(error: out var error, text: text, vector: out var vector)) {
+        // A bare StateVector carries no space, so it meets only the structural check every metric shares.
+        if (!StateVector.TryParseBase64Url(error: out var error, metric: VectorMetric.Euclidean, text: text, vector: out var vector)) {
             throw new JsonException(message: $"Invalid StateVector base64url: {error}");
         }
 

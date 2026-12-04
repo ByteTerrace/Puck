@@ -67,6 +67,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.Mean), "mean")]
 [JsonDerivedType(typeof(StateTransform.Nearest), "nearest")]
 [JsonDerivedType(typeof(StateTransform.Remember), "remember")]
+[JsonDerivedType(typeof(StateTransform.VectorPoint), "point")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public abstract record StateTransform {
     /// <summary>Lists every state row or pool this operation addresses as its subject, by name, with how it touches
@@ -449,6 +450,17 @@ public abstract record StateTransform {
             reads: VectorSubject(spelling: From),
             writes: [Into.Spelling]
         );
+    }
+    /// <summary>Writes a position into a vector cell of a euclidean space: one expression per dimension, each
+    /// evaluated in the space's units and quantized by its scale.</summary>
+    /// <param name="Into">The target vector cell or slot, in a euclidean space.</param>
+    /// <param name="From">One expression per dimension of the target's space, in order.</param>
+    public sealed record VectorPoint(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)] string Into,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)] IReadOnlyList<ExpressionProgram> From
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(writes: VectorSubject(spelling: Into));
     }
 }
 /// <summary>How a <see cref="StateTransform"/> touches one of its subjects.</summary>

@@ -74,11 +74,14 @@ public static class EmbedCommand {
             Description = "The target embedding space name (optional if only one space is declared).",
         };
         var topOption = CliOptions.Count(defaultValue: 5, description: "Maximum number of similarity matches to display (default 5).", minimum: 1, name: "--top");
+        var tableOption = new Option<string?>(name: "--table") {
+            Description = "A Vector table of the world section to rank by its own cell keys, exactly as nearest ranks it; omitted, every locked entry is ranked.",
+        };
         var providers = ProviderOptions.Create();
         var probeCommand = new Command(
             description: "Rank similarity of a query text against locked vectors.",
             name: "probe"
-        ) { pathArgument, textArgument, spaceOption, topOption };
+        ) { pathArgument, textArgument, spaceOption, topOption, tableOption };
 
         foreach (var option in providers.All) {
             probeCommand.Options.Add(item: option);
@@ -90,6 +93,7 @@ public static class EmbedCommand {
             path: parseResult.GetRequiredValue(argument: pathArgument),
             provider: parseResult.GetValue(option: providers.Provider),
             space: parseResult.GetValue(option: spaceOption),
+            table: parseResult.GetValue(option: tableOption),
             text: parseResult.GetRequiredValue(argument: textArgument),
             top: parseResult.GetValue(option: topOption)
         ).ConfigureAwait(continueOnCapturedContext: false));
@@ -294,6 +298,7 @@ public static class EmbedCommand {
         string text,
         string? space,
         int top,
+        string? table,
         string? provider,
         string? settingsPath,
         CancellationToken cancellationToken
@@ -327,7 +332,7 @@ public static class EmbedCommand {
         StateVector queryVector;
 
         if (lockFile.TryGet(spaceName: resolvedSpaceName, text: text, vectorBase64Url: out var existingVector)) {
-            if (!StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out var err, text: existingVector, vector: out var vec)) {
+            if (!StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out var err, metric: VectorMetric.Cosine, text: existingVector, vector: out var vec)) {
                 return CliExit.Refuse(verb: ProbeVerb, what: $"space '{resolvedSpaceName}'", why: $"its locked vector is corrupt: {err}");
             }
             queryVector = vec;
@@ -361,33 +366,81 @@ public static class EmbedCommand {
             }
         }
 
-        var results = new List<(string Label, long Similarity, long Dot)>();
-        var querySpan = queryVector.Components;
+        // The candidates a rule would rank: a table's own cells under their keys when --table names one, else every
+        // locked entry under its text digest. Either way they go through the runtime's one selector, so scores and the
+        // order of equal scores (by key, ordinal) are the ones `nearest` produces for the same cells.
+        var candidates = new List<(CellName Key, StateVector Vector, string Label)>();
 
-        foreach (var entry in lockSpace.Entries.Values) {
-            if (StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out _, text: entry.Vector, vector: out var targetVec)) {
-                var targetSpan = targetVec.Components;
-                var sim = SignedByteVectorFunctions.CosineQ16(left: querySpan, right: targetSpan);
-                var dot = SignedByteVectorFunctions.Dot(left: querySpan, right: targetSpan);
-
-                results.Add(item: (Label: entry.Text, Similarity: sim, Dot: dot));
+        if (table is not null) {
+            if (!TryReadTableCandidates(failure: out var tableFailure, into: candidates, path: fullPath, space: resolvedSpaceName, table: table, texts: lockSpace)) {
+                return CliExit.Refuse(verb: ProbeVerb, what: $"--table {table}", why: tableFailure);
+            }
+        } else {
+            foreach (var (hash, entry) in lockSpace.Entries) {
+                if (CellName.TryParse(hash, out var key, out _) &&
+                    StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out _, metric: VectorMetric.Cosine, text: entry.Vector, vector: out var targetVec)) {
+                    candidates.Add(item: (Key: key, Vector: targetVec, Label: entry.Text));
+                }
             }
         }
 
-        results.Sort(comparison: static (a, b) => b.Similarity.CompareTo(value: a.Similarity));
+        var labels = candidates.ToDictionary(keySelector: static c => c.Key, elementSelector: static c => (c.Label, c.Vector));
+        var matches = new VectorTransforms.NearestMatch[Math.Min(val1: top, val2: Math.Max(val1: candidates.Count, val2: 1))];
+        var selection = new VectorTransforms.NearestSelection(query: queryVector.Components, results: matches, isFixedScore: true, farthest: false, threshold: null);
 
-        var displayCount = Math.Min(val1: top, val2: results.Count);
+        foreach (var candidate in candidates) {
+            selection.Consider(key: candidate.Key, vector: candidate.Vector.Components);
+        }
 
-        Console.WriteLine(value: $"Ranked similarity in space '{resolvedSpaceName}' (top {displayCount}):");
+        var matched = selection.Finish();
 
-        for (var i = 0; (i < displayCount); i++) {
-            var (label, similarity, dot) = results[i];
-            var simFloat = (similarity / 65536.0);
+        Console.WriteLine(value: (table is null)
+            ? $"Ranked similarity in space '{resolvedSpaceName}' (top {matched}; equal scores in text-digest order, since no table names keys):"
+            : $"Ranked similarity of table '{table}' (top {matched}, as nearest ranks it; equal scores in key order):");
 
-            Console.WriteLine(value: $"  {(i + 1),2}. similarity: {simFloat:F4}  dot: {dot,6}  \"{label}\"");
+        for (var i = 0; (i < matched); i++) {
+            var (label, vector) = labels[matches[i].Key];
+            var dot = SignedByteVectorFunctions.Dot(left: queryVector.Components, right: vector.Components);
+            var keyText = ((table is null) ? "" : $"{matches[i].Key.Value}  ");
+
+            Console.WriteLine(value: $"  {(i + 1),2}. similarity: {(matches[i].Score / 65536.0):F4}  dot: {dot,6}  {keyText}\"{label}\"");
         }
 
         return 0;
+    }
+    // Reads a vector table's cells from the composed document: each cell's key and vector, labelled with the locked text
+    // that produced it when the lock holds one.
+    private static bool TryReadTableCandidates(string path, string space, string table, EmbeddingLockSpace texts, List<(CellName Key, StateVector Vector, string Label)> into, [NotNullWhen(false)] out string? failure) {
+        var diagnostics = new DiagnosticBag();
+        var compiled = WorldCompileSession.Shared.CompileFile(diagnostics: diagnostics, path: path);
+
+        if ((compiled.Json is not JsonObject root) || diagnostics.Any(predicate: static d => (d.Severity == DiagnosticSeverity.Error))) {
+            failure = "the document does not compile; run puck compile --validate on it.";
+            return false;
+        }
+
+        var row = (root["state"]?["world"] as JsonArray)?.OfType<JsonObject>()
+            .FirstOrDefault(predicate: r => string.Equals(a: r["name"]?.ToString(), b: table, comparisonType: StringComparison.Ordinal));
+
+        if ((row is null) || !string.Equals(a: row["kind"]?.ToString(), b: "Vector", comparisonType: StringComparison.Ordinal) ||
+            !string.Equals(a: row["space"]?.ToString(), b: space, comparisonType: StringComparison.Ordinal)) {
+            failure = $"names no Vector table in space '{space}' of the world section.";
+            return false;
+        }
+
+        var textOf = texts.Entries.Values.ToDictionary(keySelector: static e => e.Vector, elementSelector: static e => e.Text, comparer: StringComparer.Ordinal);
+
+        foreach (var cell in (row["cells"] as JsonArray)?.OfType<JsonObject>() ?? []) {
+            var encoded = cell["value"]?.ToString() ?? "";
+
+            if (CellName.TryParse(cell["key"]?.ToString() ?? "", out var key, out _) &&
+                StateVector.TryParseBase64Url(dimensions: texts.Identity.Dimensions, error: out _, metric: VectorMetric.Cosine, text: encoded, vector: out var vector)) {
+                into.Add(item: (Key: key, Vector: vector, Label: textOf.GetValueOrDefault(key: encoded, defaultValue: "")));
+            }
+        }
+
+        failure = null;
+        return true;
     }
     private static IWorldEmbeddingSource ResolveGenerator(EmbeddingIdentity identity, string? provider, string? settingsPath) {
         var type = CliExtensions.Installed.Select<WorldExtensionEmbeddingProviderType>(key: provider, purpose: "embedding provider");
@@ -461,7 +514,9 @@ public static class EmbedCommand {
             (root["state"] is JsonObject stateObj) &&
             (stateObj["spaces"] is JsonArray spacesArr)) {
             foreach (var spNode in spacesArr) {
-                if (spNode is JsonObject spObj) {
+                // A euclidean space holds authored positions, never model embeddings, so the lock has nothing to hold
+                // for it.
+                if ((spNode is JsonObject spObj) && (WorldDocumentEmitter.ReadSpaceMetric(space: spObj).Metric != VectorMetric.Euclidean)) {
                     discoveredSpaces.Add(item: new DiscoveredSpace(
                         Identity: WorldDocumentEmitter.ReadSpaceIdentity(space: spObj),
                         Name: (spObj["name"]?.ToString() ?? "")

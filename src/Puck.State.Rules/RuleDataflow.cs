@@ -34,6 +34,15 @@ public static class RuleDataflow {
                     );
                 }
             }
+            if (effect is VectorPointEffect point) {
+                foreach (var component in point.Components) {
+                    if (includeSources) {
+                        CollectExpressionSchedulingFacts(component, into);
+                    } else {
+                        CollectExpressionFacts(component, into);
+                    }
+                }
+            }
             if (includeSources) {
                 foreach (var source in effect.Sources) {
                     CollectOperandFacts(operand: source.Operand, into: into, includeKeyDependencies: true);

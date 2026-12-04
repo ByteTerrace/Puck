@@ -37,6 +37,9 @@ public readonly struct VectorColumn : IEquatable<VectorColumn> {
     public bool IsOpen => (m_arena is not null);
     /// <summary>Gets the viewed row's catalog ordinal.</summary>
     public int RowOrdinal => m_rowOrdinal;
+    /// <summary>Gets the metric of the space the row's cells belong to: how they are admitted, compared and combined;
+    /// <see cref="VectorMetric.Cosine"/> for a row the layout holds no space for.</summary>
+    public VectorMetric Metric => (m_arena?.Layout.SpaceOf(ordinal: m_rowOrdinal)?.Metric ?? VectorMetric.Cosine);
     /// <summary>Gets the viewed row's storage shape.</summary>
     public RowShape Shape => m_shape;
 

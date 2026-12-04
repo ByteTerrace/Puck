@@ -1,0 +1,61 @@
+// Euclidean vector spaces on the rules lab: `puck test worlds/debug/labs/vectors-tests.puck --reproduce`. A euclidean
+// space holds positions in the author's units, quantized by its scale (one component step is 0.05 here, so an axis
+// spans ±6.35). The centroids are authored as numeric lists; `point` turns live slots into a position, and `nearest`
+// ranks the centroids by exact squared distance and writes the winner's key and its distance in the space's units.
+
+schema: "puck.world.definition.v1"
+basis: "rules"
+documentId: "rules"
+
+state {
+  spaces {
+    space features {
+      metric: euclidean
+      dimensions: 8
+      scale: 0.05
+    }
+  }
+  world {
+    table centroids space("features") capacity(4) {
+      calm = [0, 0, 0, 0, 0, 0, 0, 0]
+      brisk = [1.5, -2, 0.25, 0, 0, 0, 0, 6.35]
+    }
+    slot sensed space("features")
+    slot request = 0
+    slot speed = 1.4
+    slot heading = -1.9
+    slot pace = 6.3
+    slot group = ""
+  }
+}
+
+rule "vectors-classify" {
+  when request == 1
+  mode: Edge
+  transform point(into: sensed, from: [speed, heading, 0.25, 0, 0, 0, 0, pace])
+  transform nearest(from: centroids, query: sensed, into: group, k: 1)
+}
+
+test "a sensed position joins its nearest centroid" {
+  when {
+    seat1: world.state.cell.set request $value 1
+    ticks 3
+  }
+  expect {
+    group == "brisk"
+  }
+}
+
+test "a still observation joins the centroid at the origin" {
+  when {
+    seat1: world.state.cell.set speed $value 0
+    seat1: world.state.cell.set heading $value 0
+    seat1: world.state.cell.set pace $value 0
+    ticks 1
+    seat1: world.state.cell.set request $value 1
+    ticks 3
+  }
+  expect {
+    group == "calm"
+  }
+}

@@ -11,7 +11,7 @@ namespace Puck.State;
 /// <para>A transform opens one journal scope before its first write and rewinds it on any later refusal, so a
 /// refused transform leaves the arena exactly as it found it; the scope nests inside whatever scope the caller
 /// already opened.</para>
-/// <para>Every vector a transform writes is admitted through <see cref="StateVector.TryCreate"/> first, so
+/// <para>Every vector a transform writes is admitted through <see cref="StateVector.TryCreate(ReadOnlySpan{sbyte}, VectorMetric, out StateVector?, out string?)"/> under its space's metric first, so
 /// nothing reaches a column that the document boundary would have refused. The arithmetic is
 /// <see cref="VectorTransforms"/> over <c>Puck.Maths.SignedByteVectorFunctions</c>; this class addresses rows,
 /// walks members, and journals writes.</para>
@@ -43,6 +43,7 @@ public static partial class ArenaVectorTransforms {
         if (!StateVector.TryCreate(
             components: components,
             error: out var error,
+            metric: into.Metric,
             vector: out _
         )) {
             refusal = Refused(
