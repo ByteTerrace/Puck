@@ -25,8 +25,7 @@ public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var frame = SdfTestFrames.Context(device: gpu, extent: Extent);
 
-        TestLiveness.Until(step: () => view.Produce(context: in frame), reason: () => view.NotReadyReason,
-            wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in frame), reason: () => view.NotReadyReason);
         var fragment = view.Passes.FragmentOf(instance: SdfTestView.Instance)!;
 
         var pass = fragment.Passes.Single(predicate: pass => (pass.Name == Part));

@@ -34,8 +34,7 @@ public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason,
-            wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var node = view.Runtime.Node(instance: 0);
 
         Settle(capacity: 0);

@@ -23,8 +23,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason),
-            wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason));
         var node = view.Runtime.Node(instance: 0);
 
         Assert.Equal(expected: (Extent, Extent), actual: node.Extent);
@@ -85,7 +84,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
             (0.5f, 0.25f, true, 8u), (1f, 0f, false, 32u), (0.75f, 0.5f, true, 16u),
         }) {
             current = current with { Views = [current.Views[0] with { RenderScale = ceiling, ResolvedRenderScale = active }], Time = (current.Time + 1f) };
-            TestLiveness.Until(step: () => {
+            view.Residency.Until(step: () => {
                 if (!view.Produce(context: in context) || (Reconstructs(plan: node.Plan!) != reconstructs)) {
                     return false;
                 }
@@ -95,7 +94,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
                 var layout = SdfWorldInterfaces.SkyParameters;
 
                 return (BitConverter.ToUInt32(value: passBlock, startIndex: ((int)layout.BlockOffsetOf(member: SdfWorldPackage.ImageExtent))) == renderPixels);
-            }, reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
+            }, reason: () => node.LastSwapError?.ToString());
             Assert.Equal(expected: (Extent, Extent), actual: node.Extent);
             Assert.Equal(expected: reconstructs, actual: node.Plan!.Storages.Any(predicate: static item => item.Versions.Any(predicate: static version => version.EndsWith(comparisonType: StringComparison.Ordinal, value: $"${SdfWorldPackage.CurrentColor}"))));
         }
