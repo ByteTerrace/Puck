@@ -1443,7 +1443,7 @@ plate rims into pale and dark fringes. Pieces of the surface apart from the rest
 under two lattice cells across and a hundredth of the largest piece's quads, are
 dropped: the specks a shell leaves where it thins to a knife edge (the top of the
 Moth's shins). The inner band of the Moth's face opening still shows jagged
-slivers at the fine spacing ([open item](../../../plans/rendering.md#bake-quality)).
+slivers at the fine spacing ([bake detail](../../../plans/open-items.md#bake-detail)).
 
 The material is then sampled where a field hit would read it, at points lifted
 half a millimetre off the surface, in rounds a job writes into its slot's
@@ -2030,7 +2030,7 @@ before a change to those from after it, pass by pass.
 ## Related resources
 
 - The pass order and what each pass must respect when edited:
-  [the rendering skill's kernel reference](../../../../.claude/skills/rendering/references/kernels.md)
+  [the rendering skill's kernel edit procedure](../../../../.claude/skills/rendering/SKILL.md#editing-kernels)
   and the fragment in
   [`src/Puck.Shaders.Model/Graph/SdfWorldPackage.cs`](../../../../src/Puck.Shaders.Model/Graph/SdfWorldPackage.cs).
 - Measurement method and the register-pressure lesson:
@@ -2043,7 +2043,7 @@ before a change to those from after it, pass by pass.
   [`src/Puck.SdfVm/SdfWorldPasses.cs`](../../../../src/Puck.SdfVm/SdfWorldPasses.cs)
   and [`src/Puck.SdfVm/SdfWorldPassRecorder.cs`](../../../../src/Puck.SdfVm/SdfWorldPassRecorder.cs),
   [`src/Puck.SdfVm/SdfFrameBlock.cs`](../../../../src/Puck.SdfVm/SdfFrameBlock.cs), which writes each
-  pass's block, and the pass block in the [rendering skill's sync pairs](../../../../.claude/skills/rendering/references/sync-pairs.md).
+  pass's block, and [the kernel interface declarations](../../../../src/Puck.SdfVm.Model/).
 
 ## Presentation picking
 

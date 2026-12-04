@@ -69,6 +69,7 @@ internal static class ConstructCorpus {
         ["transform/mean"] = Transform(call: "mean(from: bag, into: deck)"),
         ["transform/nearest"] = Transform(call: "nearest(from: bag, query: deck, into: hp, k: 3)"),
         ["transform/remember"] = Transform(call: "remember(into: deck, key: a, from: bag, unlessWithin: \"hp\")"),
+        ["transform/point"] = Document(body: "state { spaces { space coords { metric: euclidean dimensions: 8 scale: 1 } } world { slot position: Vector space(coords) } }\nrule r { transform point(into: position, from: [1, 0, 0, 0, 0, 0, 0, 0]) }"),
 
         // A slot row infers its domain, so the only document that carries the discriminator is one that authors it.
         ["domain/slot"] = Document(body: "state {\n    world {\n        row {\n            name: \"hp\"\n            kind: Int\n            domain: slot()\n        }\n    }\n}"),

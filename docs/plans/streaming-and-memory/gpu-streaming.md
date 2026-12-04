@@ -4,7 +4,7 @@ Research lane (Codex) on the integration branch of the time. Research only: no s
 
 ## Scope and initial ruling
 
-Read `AGENTS.md`, `docs/decisions/residency.md`, `docs/plans/bake-demand-tiers.md`, `docs/plans/streaming-and-memory.md`, and `.claude/skills/rendering/references/mesh-bake.md`; applied rendering and delegate skills. The brief overrides the delegate skill's usual build, link-check and commit workflow.
+Read `AGENTS.md`, `docs/decisions/residency.md`, the bake demand tiers plan (since folded into streaming), `docs/plans/streaming-and-memory.md`, and the rendering skill's mesh-bake reference (since folded into the handbook); applied rendering and delegate skills. The brief overrides the delegate skill's usual build, link-check and commit workflow.
 
 The useful immediate adaptation is GPU feedback into the existing selector, rather than a second streaming scheduler. Keep predictive view/portal demand for arrivals, add observed usage for retention and eviction, and distinguish desired missing detail from resident detail actually used. GPU observation stays presentation-only. It must never gate authoritative doors, simulation or contact.
 
@@ -235,7 +235,7 @@ For useful page reads, the mesh-store codec needs independently decodable blocks
 
 Retain a complete coarse representation until its replacement's pages and all dependencies stand. Existing chunks' fixed seam edges can support mixed collapse levels within a tier; arbitrary mixtures of bake tiers require a new seam proof. Once pages are real residency units, picking maps, material lookups, skin attributes, GI trace structures and shadow draws must resolve the same published generation. A page is reusable only after every submitted reader, including support passes and readbacks, completes. Frame-age heuristics alone do not prove that on an asynchronously progressing GPU.
 
-**Current boundary to fix:** the [mesh-bake reference](../../../.claude/skills/rendering/references/mesh-bake.md) documents a replacement the region refuses room for (`SdfMeshRegionArena.AheadRefused`) giving up the old payload before the new one lands, arena refusals (`SdfMeshRegionArena.Refused`) leaving draws out of staging, and device-refused region growth (`GpuRegion.Grow`) stopping the host. Those are gaps against `residency.md`'s promised coarse/haze miss behavior. Step 5 should close them through protected fallbacks, reserved overlap and recoverable allocation failure; feedback alone cannot repair them. This finding is from the requested documentation, not a newly reproduced run.
+**Current boundary to fix:** the mesh-bake reference of the time documented a replacement the region refuses room for (`SdfMeshRegionArena.AheadRefused`) giving up the old payload before the new one lands, arena refusals (`SdfMeshRegionArena.Refused`) leaving draws out of staging, and device-refused region growth (`GpuRegion.Grow`) stopping the host. Those are gaps against `residency.md`'s promised coarse/haze miss behavior. Step 5 should close them through protected fallbacks, reserved overlap and recoverable allocation failure; feedback alone cannot repair them. This finding is from the requested documentation, not a newly reproduced run.
 
 ### What re-derivability changes at world/MMO scale
 

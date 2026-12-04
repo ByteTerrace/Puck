@@ -25,9 +25,7 @@ same snapshotted palette the packed shader reads, including immutable nested lis
 `Shading/` holds the presentation-only `SdfShadeProgram` admission compiler,
 typed op table, runtime parameter block, static work and shadow demand.
 `SdfAppearance` packs admitted programs beside their materials; their code and
-values never enter the field's identity. The
-[authored shading contract](../../.claude/skills/rendering/references/authored-shading.md)
-names the generated semantics and the GPU wiring still to come.
+values never enter the field's identity. `SdfShadeProgram` (admission) and `SdfShadeHlsl` (the generated shader side, in `Puck.SdfVm.Model`) carry the generated semantics and the GPU wiring.
 
 `SdfProgram.InspectInstance` reads exclusive packed ownership and culling facts for a
 live instance. Its count includes instructions and their data/bounds, owned segment and

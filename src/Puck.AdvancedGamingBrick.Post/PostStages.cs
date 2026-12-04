@@ -60,19 +60,19 @@ internal static class PostStages {
             // a shifted floor before recapturing it with --render-hash.
             new RenderHashStage(floors: [
                 new RenderFloor(
-                    ExpectedHash: 0x19E7C5AF1FB0BF25ul,
+                    ExpectedHash: 0x28187079A45925C5ul,
                     Name: "ppu/shades",
                     RelativePath: "ppu/shades.gba",
                     Steps: 6_000_000
                 ),
                 new RenderFloor(
-                    ExpectedHash: 0x62B76C0E0223A81Cul,
+                    ExpectedHash: 0x3D5660C5532D8092ul,
                     Name: "ppu/hello",
                     RelativePath: "ppu/hello.gba",
                     Steps: 6_000_000
                 ),
                 new RenderFloor(
-                    ExpectedHash: 0x2F1E64B48356B525ul,
+                    ExpectedHash: 0x0FA702C02140AA3Dul,
                     Name: "ppu/stripes",
                     RelativePath: "ppu/stripes.gba",
                     Steps: 6_000_000

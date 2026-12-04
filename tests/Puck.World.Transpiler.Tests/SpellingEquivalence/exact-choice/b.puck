@@ -1,0 +1,8 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot widths: Fixed = 2
+  }
+}

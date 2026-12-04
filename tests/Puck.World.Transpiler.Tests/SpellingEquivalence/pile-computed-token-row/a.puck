@@ -1,0 +1,18 @@
+// A pile names its token row by an interpolation, so a template declares a deck over its own token row.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+template deck(prefix) {
+  table $"{prefix}Tokens" capacity(4) {
+    for i in range(0, 4) {
+      $"c{i}" = i
+    }
+  }
+  pile $"{prefix}Deck" of $"{prefix}Tokens" capacity(4) = map(range(0, 4), i => $"c{i}")
+}
+
+state {
+  world {
+    deck(prefix: "red")
+  }
+}

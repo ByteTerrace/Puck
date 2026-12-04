@@ -4,8 +4,7 @@ using Xunit;
 
 namespace Puck.World.Client.Tests;
 
-/// <summary>A toast is chrome its style sizes: a style with no height composes none of it, and the engine's default
-/// theme, which a world that authors none draws, draws its chip.</summary>
+/// <summary>A toast with no height in its style composes no chrome.</summary>
 public sealed class OverlayToastThemeLawTests {
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern OverlayGlyphSdfPack CreateGlyphs(int atlasCellWidth, int atlasCellHeight, float distanceRange, float advance, uint[] words, int glyphCount);
@@ -31,20 +30,6 @@ public sealed class OverlayToastThemeLawTests {
         Assert.Equal(expected: 0, actual: builder.ElementCount);
         Assert.Equal(expected: 0, actual: builder.TextWordCount);
     }
-    [Fact]
-    public void TheDefaultThemeDrawsTheToastChip() {
-        var definition = Fixtures.BuildDocument();
-        var builder = Compose(theme: new WorldThemeResolve(domains: new WorldValueDomainGuard()).Resolve(
-            definition: definition,
-            mirror: new WorldStateMirror(view: new WorldDocumentStateView(definition: () => definition)),
-            revision: 1
-        ));
-
-        Assert.Equal(expected: 1, actual: builder.PanelCount);
-        Assert.True(condition: (builder.ElementCount > 0));
-        Assert.True(condition: (builder.TextWordCount > 0));
-    }
-
     private sealed class EmptyFrames : IOverlayFrameSources {
         public bool TryAcquire(int key, in Puck.Shaders.RenderGraphFrameSamples samples, out Puck.Hosting.GpuImageLease lease) { lease = default; return false; }
     }

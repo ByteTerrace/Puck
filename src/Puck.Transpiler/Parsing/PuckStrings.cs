@@ -58,9 +58,14 @@ public static class PuckStrings {
                     index += 2;
                     continue;
                 }
+                // A one-line string's hole closes on its line: a '}' found past a line break belongs to whatever
+                // follows the string (the block it stands in), and reading it as the hole's would report that brace again.
                 var close = SourceLexemes.HoleEnd(source, index + 1);
-                if (close < 0) {
-                    error = "Unterminated '{' in an interpolated string";
+                if ((close < 0) || (source.AsSpan(start: index, length: (close - index)).IndexOfAny(value0: '\n', value1: '\r') >= 0)) {
+                    error = Puck.Assets.Documents.DiagnosticText.Compose(
+                        fix: "Close it with '}' on the same line, or write '{{' for a literal brace",
+                        problem: "an interpolated string opens an expression with '{' that no '}' closes"
+                    );
                     return false;
                 }
                 builder.Append(source, index, close - index + 1);

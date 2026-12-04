@@ -1,30 +1,8 @@
 # Disclosure
 
-A world hides state from some of its readers: a dealt hand only its seat reads,
-a sealed bid only the authority reads, a token whose zone decides who sees it
-(`StateVisibility`, [traits](../reference/state/traits.md#control-what-observers-learn)).
-The contract is that a reader the policy excludes cannot tell a hidden cell from
-an absent one: not whether it exists, not how many there are, not where they
-sit, not when they change. Two lanes closed doors one at a time
-(`state-correctness`, then `disclosure-2`), and each cross-family review found
-more: the latest found eight highs after the second lane landed. Door-by-door
-enforcement does not converge, because every verb, sink, codec and admission
-path that reaches `WorldServer.Definition` or `WorldServer.Arena` is a door, and
-a new one leaks by forgetting a check it never knew it owed.
+Information-flow noninterference across state reads, writes, declarations, presentation and derived products: a recipient's delivered bytes, outcomes and pixels depend only on what its grants entitle it to observe.
 
-This plan is the structural fix. It states what is guaranteed and to whom, names
-the one chokepoint, decides the semantics the chokepoint enforces (writes by
-readers who cannot read, physical layout, change timing and delivery metadata),
-says how the compiler holds the line, and orders the build as landable steps,
-each checked by a noninterference harness over four authored games and none
-opening a door before its protection lands; the design is done when that
-harness and its fuzzer are green, which is a mechanical verdict rather than a
-review running out of findings. The criterion that decided every verdict: a reader learns
-exactly what the author's policy says it may, and nothing about the mechanism
-that keeps the rest (the owner's ruling that seed data is often a public game
-feature, so disclosure is the author's policy,
-[documents-state](../../.claude/skills/puck-world/references/documents-state.md)).
-An adversarial review of the first draft shaped the decisions below.
+Built: the noninterference harness and fuzzer (`puck disclosure`, `WorldDisclosureFixture`, six fixtures green across read/write/layout pairs), `WorldRecipientView`, `WorldDeliveryCursor`, `WorldDisclosureImages`, recipient-scoped sequences (step 1), view-gated reads (step 2), policy-uniform write refusals and `sealedInbox` (step 3), re-dealt disclosed placements and `$back$<slot>` (step 4), live `Operate` grant and escalation closures (D1), derived structural write footprint (`WorldMutationNames`, `WorldRecipientMutations`, `WorldRowDeclarationNames`), bound-write unit validation (`WorldServer.ValidateStateTransaction`, `WorldDefinitionValidator.TryValidateBoundUnits`), partitioned document validation (`WorldDefinitionValidator.Partitions`, `TryValidateChange`), and D0b1's first checkpoint (`StateRowDeclaration`, `StateReadAccess`, `WorldOperatorAuthority`, replica draw-secret stripping, `WorldDocument.TryPrepareMutation`).
 
 ## What is guaranteed, and to whom
 
@@ -64,157 +42,6 @@ such code has nowhere ordinary to stand ([decision 6](#6-the-compiler-holds-the-
 Rules are the authority's program: a rule that copies a hidden value into a
 public cell is an authored disclosure, like a binding on the shared screen.
 Search cannot widen its inputs' audiences; a reveal is an explicit rule write.
-
-## Where the boundary stands
-
-The plan rests on these facts, read from the code; recheck them before
-scheduling a step:
-
-- The policy question is already one question. `WorldStateDisclosure.Observer.ReadsWhole`
-  (`src/Puck.World.Schema/WorldStateDisclosure.cs:758-768`) decides from
-  declarations alone whether a row can withhold anything from a recipient: its
-  own policy, a cell policy its storage admits (`StateArena.DeclaresCellVisibility`,
-  `src/Puck.State/Arena/StateArena.Runtime.cs:98`), or a containing ordered zone.
-  `Discloses(row, key)` (`:771-778`) answers a withheld and an absent cell alike.
-- The chokepoint exists for console verbs and is partial. `WorldStateReadView`
-  (`src/Puck.World.Server/WorldStateReadView.cs`) is minted per acting principal
-  by `IWorldConsoleAuthority.ReadView` (`src/Puck.World.Console/IWorldConsoleAuthority.cs:24`),
-  but the same interface's `TryResolve`, `TryResolveInstance` and
-  `TryResolveServer` (`:18,39,59`) hand any handler a `WorldInstance` with its
-  `WorldServer`, and the server's public surface carries the authority:
-  `Definition`, `Configuration`, `ExportDefinition`, `MaterializeArena`
-  (`src/Puck.World.Server/WorldServer.cs:275-282`), `Arena`
-  (`WorldServer.Arena.cs:144`), `ArenaHost` and `RuleHost`
-  (`WorldServer.RuleHostSeam.cs:8,23`), each of the last two an `IStateReader`
-  with a public `Arena` (`src/Puck.State/IStateReader.cs:16`,
-  `src/Puck.State.Rules/Evaluation/ArenaEffectHost.cs:76`). Command modules in
-  `Puck.World` take the server as a constructor parameter (47 files outside the
-  server name a `WorldServer` parameter or field). `puck references Definition
-  --containing WorldServer.Definition --no-doc` lists 638 references: 122 in
-  `Puck.World.Server`, 98 in `Puck.World`, 28 in `Puck.World.Console`, 11 in
-  `Puck.World.Silo`, 1 in `Puck.World.Addons`, 14 in `Puck.Cli.Bench` and the
-  rest in tests; the same query for `WorldServer.Arena` lists 271, of which 130
-  are the server's own and 9 are in `Puck.World`, `Puck.World.Console` and
-  `Puck.World.Addons`. Among them, verbs any seat may run: `world.budget`
-  (`src/Puck.World/WorldPopulationCommandModule.cs:208-234`, registered at
-  `:460` without an audience), `world.placements` and its siblings
-  (`src/Puck.World/WorldPlacementCommandModule.cs:60,203,262,345,405`),
-  `world.reflow.preview` (`src/Puck.World/WorldPlacementCommandModule.Reflow.cs:24`,
-  served from `m_document.Definition` after admission,
-  `src/Puck.World.Server/WorldServer.Reflow.cs:98-131`, naming a raw spatial
-  participant in a refusal at `:358`), `world.topologies`
-  (`src/Puck.World.Console/WorldStateCommandModule.Discrete.cs:78-80`),
-  `world.timeline` with a predicate of its own (`src/Puck.World.Console/WorldTimelineCommandModule.cs:137-140`),
-  `world.projection`, which composes for the public observer whoever asks
-  (`src/Puck.World.Console/WorldNetworkCommandModule.cs:213-231`), and
-  `world.identify`, which hashes the authority document for a seat holding
-  Control over a screen (`src/Puck.World/WorldIdentifyCommandModule.cs:41-46,72`).
-- A session's read has restrictions beyond visibility. A session reads through
-  `ReadSessionDefinition`, which returns the sink's own disclosure at the
-  session's admission tier and nothing without a live Observe grant
-  (`WorldStateReadView.cs:52-69`, `WorldSessionSink.cs:38-58`); a Presentation
-  session is handed a hydrated projection, never the definition, so that
-  unobserved rows and authoritative sections never reach it at that fidelity.
-- Step 3 unified the former write predicates under `WorldRecipientView.Admits`.
-  Complete admission checks it before grants; detached composition and live state members
-  recheck it against earlier batch members. `WorldRecipientMutations.CheckGuards` is the one
-  guard implementation, over the view's fingerprints. Addon reads use `Discloses`, while binds
-  and writes require whole-row admission. A spatial guard's admission takes no region: it checks
-  every placement that can enter a census (`WorldDefinitionFingerprint.EntersSpatialCensus`,
-  spatial deal templates included), since which placements a region holds can depend on bound
-  state. A row admits only with its declared write footprint: its token domain, every row keyed
-  over it (`StateCatalog.DependentRows`, the relation the arena's commit check and the touched-row
-  validator read), and for an incoming declaration every row the declaration names
-  (`WorldMutationNames`, read through the name registry); a transform only while every row it resolves to
-  does (`RuleCompiler.TryCollectTransformRows`); a placement only with its parent chain's inputs
-  and the template every id on that chain spells as a dealt child, present or absent, for the
-  incoming placement and the installed one it replaces or removes; a machine or kit with the rows
-  its bindings or redraws name, incoming and installed. A recipient's mutation of rules or
-  interactions is refused by kind (`WorldSectionFacts.IsProgram`). A live
-  audience (`readersFrom`) admits only while every recipient reads it whole. Reflow and
-  fingerprints share the placement state-dependency collector. Whole-document validation and
-  rule compilation judge declarations alone (`RuleCompiler.RequireEnclosedAudience` reads row
-  policies, never seeded cells); the arena judges current cell policies at the firing.
-  The names and relations the footprint covers are now read through the name registry
-  ([the write-door footprint checkpoint](#write-door-footprint-checkpoint)); checks that
-  read past the declared relation are decision 3a's restricted transaction.
-- A write's outcome reaches its submitter typed, not only as an echo:
-  `WorldTick.CompletePendingOp` builds a `WorldMutationOutcome` from the real
-  verdict with its decision, detail and the live document version
-  (`src/Puck.World.Server/WorldTick.Step.cs:187-211`,
-  `src/Puck.World.Protocol/Protocol/WorldMutationOutcome.cs:75-110`), and the
-  same site fires the replay tape's `OutcomeObserved(ok)`.
-- Every delivery sink discloses by hand. `WorldSessionSink` discloses a
-  replica's definition at `:218-225` and forgets its delta cache, but `Resume`
-  delivers `server.Definition` raw (`WorldSessionSink.cs:188-193`);
-  `WorldFederationProjectionSink` forgets the same cache at `:156`;
-  `WorldFederationCodec.Observation` composes from `server.Definition` for a
-  recipient (`src/Puck.World.Server/WorldFederationCodec.Observation.cs:104-105`);
-  `WorldRuleHost.AnswerStateObservations` composes from the host's arena and
-  `Host.Definition` (`src/Puck.World.Server/WorldRuleHost.Queries.cs:114-119`).
-  Every composer takes `(definition, arena, recipient)` as three separate
-  arguments, so nothing stops a caller passing the authority with a recipient
-  it never checked.
-- Step 1 replaced authority-derived delivery metadata and the comparator-only
-  delta cache with `WorldDeliveryCursor`, `WorldRecipientView` and
-  `WorldDisclosureImages`. Definitions seed delivery history; reads do not.
-  `WorldTravelerProjection` compares the projection the stream last delivered.
-  The shared image table copies vector bytes and caches by audience; the
-  presentation feed retains shared observation rows rather than a state JSON
-  tree per recipient. [Decision 5](#5-a-delta-is-a-difference-of-views-owned-by-the-stream)
-  records the carrier, dependency and sequence choices.
-- The deal's slots are authority history: a child takes the lowest free slot
-  (`WorldTick.FirstFreeSlot`), is stamped by `WorldPlacementDeal.Child` on that
-  slot, and stores only its displacement from it, which `preserve.transform`
-  keeps across reconciliation; by design a departing cell moves no sibling. Step 4 keeps that
-  on the authority and re-deals in the view: `WorldStateDisclosure.DisclosedPlacements`
-  is the one placement reading every recipient door shares (the replica
-  document, the presentation projection, `world.placements`, fingerprints), and
-  `world.placements` prints the view's slot.
-- An eviction removes position zero (`src/Puck.State/Arena/StateArena.Members.cs:148-163`),
-  so a write into a full row with hidden members has a public effect that
-  depends on them.
-- Local presentation is unfiltered by design: the boot client reads the
-  definition directly (`src/Puck.World.Schema/WorldProjection.cs:171`) and the
-  colocated snapshot sink takes every body (`src/Puck.World.Server/WorldOutputHub.cs:11-20`);
-  a binding to a restricted row on the shared screen shows it to the room
-  ([console](../../.claude/skills/puck-world/references/console.md), "Local
-  presentation is not filtered"). This plan keeps that: the shared screen is the
-  author's, and the operator's.
-- The enforcement tools in the repository are an analyzer family with named
-  allowlists (`src/Puck.Analyzers/`: ENV001, NET001, GPU001, INTEROP001, IVT001),
-  an assembly-level denied-API gate (`build/PuckBuildTasks.cs:678-724`,
-  `PuckArchitectureDeniedApi` in `build/Architecture.props`) that sees assembly
-  references, not members, and `internal`, which IVT001 makes a real wall by
-  forbidding every grant of it to another assembly.
-
-## The findings this plan answers
-
-Every finding of the two code reviews with a disclosure cause, where it is
-today, and the step that closes it. The rule-evaluation findings the same
-reviews made (a faulting remove key committing a partial firing, read operands
-that erase key faults) are not disclosure and stay in the
-[security review packet](open-items.md#security-review).
-
-| Finding | Cause today | Step |
-|---|---|---|
-| [high, RD-03] A missing dealt child reappears only after a hidden-only dealt or variant-row edit | `WorldStateDisclosure.Redeal` (`src/Puck.World.Schema/WorldStateDisclosure.cs:682`) emits existing children; the skip in `WorldTick.SweepPlacementDeals` (`src/Puck.World.Server/WorldTick.Deals.cs:236`) omitted child-only placement edits. Closed by retaining the installed placement projection as a sweep input | 4, landed: the probe removes children from restricted-membership and restricted-variant templates, then changes hidden state in only its late variant; the same fixture leaks before the fix and compares equal after it |
-| [high] Batch guards read undisclosed cells or spatial dependencies | Closed by `WorldRecipientMutations.CheckGuards` over the view, after whole-row policy admission | 3, landed |
-| [high] Transform and Generate admission tests current hidden membership | Closed by declaration-only `WorldRecipientView.Admits` | 3, landed |
-| [high] Per-cell upsert and remove receipts distinguish hidden from absent for peers, addons and sessions | Closed by the same policy refusal on every key; typed and addon completions carry that actual verdict | 3, landed |
-| [medium] A seat writes under its grants alone and learns which hidden keys exist | Seats use the same recipient admission as peers, sessions and addons | 3, landed |
-| [high] Removing a public domain key is refused only when a hidden row keyed over the domain holds it (`StateArena.TryValidateRelations` at commit) | Closed: the domain's dependents are in its write footprint (`StateCatalog.DependentRows`) | 3, landed |
-| [high] A new row keyed over a hidden domain is accepted or refused by the domain's membership (`WorldDefinitionValidator.Discrete.cs`) | Closed: every row an incoming declaration names is admitted (`WorldMutationNames`) | 3, landed |
-| [high] A placement under a dealt child id answers "not disclosed" when the child exists and "not a declared placement" when it does not | Closed: the parent-chain walk admits the template every id spells, present or absent | 3, landed |
-| [high] An unrelated edit recompiles every rule and `RequireEnclosedAudience` refuses by a hidden cell's current policy | Closed: compile-time audience enclosure reads declared row policies; cells are the arena's at the firing | 3, landed |
-| [high] A seat's rule or interaction with a literal read of a hidden key compiles or refuses `StateCellUndeclared` by the hidden row's membership | Closed: a recipient's mutation of a program section is refused by kind (`WorldSectionFacts.IsProgram`) | 3, landed |
-| [high] A seat's rule edit that eats work allowance makes search re-pricing print a minimum counting a hidden score row's cells (`WorldSearchCompilation.TryPrice`) | Closed: rule edits by the same refusal, and pricing reads declarations only (`RuleCompileContext.RowCapacity`; `RecipientOracleLawTests`); growth and memory admission still read reservations (open items) | 3, landed |
-| [high] Replacing a dealt template without its deal keeps its children, so the distributed-parent refusal answers whether the hidden deal has any | Closed: an upsert or removal admits the installed placement's footprint too (`WorldRecipientView.AdmitsPlacement`) | 3, landed |
-| [high] Dealt children keep hidden-dependent slots and positions (Argon's `deal` finding) | Closed: a template over a row that can withhold is re-dealt in the recipient's row order, each child at the deal's own offset for its re-dealt slot (`WorldStateDisclosure.DisclosedPlacements`) | 4, landed |
-| [high] A deal install's delivery waited for the next unrelated delivery, a hidden-only edit included: the sweep ran after the tick's last `DeliverPending` (the card game's tick-40 presentation and replica deliveries) | Closed: the tick delivers right after the response and deal sweeps (`WorldTick` step) | 4, landed |
-| [high] A replica or federation peer was handed its document on a value-only tick only when the authority installed placements, so a dealt cell turning readable by a zone move reached it at the next install, hidden or not | Closed: a value-only delivery owes the document when the recipient's frame moved (`WorldDeliveryCursor.FrameMoved`); the authority's install flag is gone from the stamp | 4, landed |
-| [high] `replay.inspect`, `replay.stop` and `replay.verify` answer any principal with the authoritative tail hash, unprojected authority entries and every body pose | Closed: every `replay.*` verb is `CommandAudience.Operator` | console audit, landed |
-| [medium] `world.history` keyframe ticks, window start and a seek's restored keyframe and re-simulated count follow checkpoint byte counts, which fold withheld rows | Closed: the window's shape is a function of ticks alone (`WorldHistory.Interval`, `WorldHistory.WindowTicks`) | console audit, landed |
 
 ## The console surface
 
@@ -490,52 +317,6 @@ forwarded submission door, replacing `ReadsThroughDisclosure`,
 `TryAdmitGuardObservation`'s Observe-only arm and `WriteStateCell`'s
 `CanReadCell`.
 
-**The first write footprint did not close the class.** Two rounds of point fixes each
-added a row to a forward list the admission checked, and each review found
-more of one shape: after admission the mutation flows through composition,
-whole-document validation, rule recompilation and the arena's commit checks,
-which read whatever they need, and their refusals reach the recipient through
-the ordinary completion. The reverse domain (removing a public key is refused
-only while a hidden row keyed over the domain holds it), the incoming
-declaration (a new row keyed over a hidden domain is judged by the domain's
-members), the absent parent (a placement under `tmpl/x` answers "not
-disclosed" when the dealt child exists and "not a declared placement" when it
-does not) and whole-document recompilation (an unrelated placement edit runs
-`RuleCompiler.RequireEnclosedAudience` over a hidden cell's current policy)
-were the fourth round's instances. The invariant, restated so a check can hold
-it: **a recipient's verdict, text, tick and byte count are a function of the
-mutation and the rows the recipient reads whole.** A post-admission check
-keeps that invariant in one of two ways, and every check is one or the other:
-
-- *It reads current members only inside the footprint.* The footprint of a
-  row is declared, never current: the row, its token domain, every row keyed
-  over it (`StateCatalog.DependentRows`), the ordered zones over its domain
-  and its live audience row (already inside `ReadsWhole`); for an incoming
-  declaration, every row it names (`WorldMutationNames`); for a
-  transform, every row it resolves to; for a placement, its own inputs, its
-  parent chain's and the template every id on the chain spells as a dealt
-  child whether or not that placement exists. The arena's relation check at
-  commit and the touched-row validator read that same `DependentRows` table, so
-  the admission and the checks it covers share one relation rather than a list
-  one side maintains for the other. Admission requires the whole footprint to
-  read whole, so the members those checks read are members the recipient may
-  read.
-- *It reads declarations only.* Whole-document validation and rule
-  compilation run over the authority's document on every full install, and
-  they may read any row's declaration (declarations are delivered at the
-  replica tier) but no row's current members. The one compile-time check that
-  read members, `RequireEnclosedAudience` over seeded cell policies, now
-  judges row policies alone; the arena judges cell and containing-zone
-  policies at the firing (`StateArena.ReadAudienceEncloses`, through
-  `TryEncloseAudience` for transforms and `ArenaSearch` before landing). The
-  work sheet and every search price read a row's declared room
-  (`RuleCompileContext.RowCapacity`), never its cells or reservation. The
-  property that makes this sufficient is that the installed document
-  validates: every write that changes members is checked at its own door (the
-  relation check at commit, binding revalidation when a bound row is written),
-  so an edit that changes no member revalidates a document whose validity no
-  hidden member decides.
-
 One store is neither a row's members nor a declaration: the arena's key table
 (`StateArena.Keys`), which every row shares and which grows whenever any row,
 hidden ones included, mints a name. A door that answers one way for a name the
@@ -546,18 +327,6 @@ the arena's text (`StateArena.MissingCellReason`). The rule for a door: a name
 the table does not resolve is answered exactly as a resolved key the row does
 not hold, so a read answers absent, a write refuses as absent, and nothing
 mints a key on a recipient's behalf.
-
-The current predicate, `WorldRecipientView.Admits(mutation)`, does not enforce
-that invariant structurally. The later review found existing reads outside its
-list, not merely a risk from future validators. The declared-footprint account
-above describes the attempted fix, superseded by
-[the structural write footprint](#the-structural-write-footprint) below. The
-current checks cover their examples, not completeness: `puck disclosure`
-marks a run INVALID when a variant's steps leave the authority's live document
-failing `WorldDefinitionValidator.TryValidateLocally` (the precondition for the
-fourth instance, which no probe write needs to hit), and `RecipientOracleLawTests`
-holds each sequence this class has produced, each run over both hidden
-variants and compared by code and text.
 
 **A replacement admits what it replaces.** An upsert of an existing row and a
 removal both carry the installed row's footprint beside the incoming one's,
@@ -598,32 +367,6 @@ so no door that moves a hidden row's members moves the work sheet or a search's
 allowance ([the costing decision](../decisions/state-and-language.md#costing)).
 An arena growth's work and memory admission still read reservations
 ([open items](#open-items)).
-
-**The options weighed.** (a) Admission computes the full read closure of every
-later stage: this is the footprint above, and it holds only because the closure
-is declared (the catalog's relations, a declaration's names, a placement's ids)
-and shared with the checks; a closure enumerated by hand per stage is the
-forward list that did not converge. (b) Post-admission stages run over the
-recipient's projection: a verdict computed over the projection is the same in
-both hidden variants by construction, but it is not the authority's verdict.
-In the reverse-domain instance the projection accepts the removal in both
-variants while the authority must refuse the one that would leave a hidden hand
-holding a key outside its domain, so either the authority installs an invalid
-state or the recipient is told "accepted" for a write that did not land, which
-its next public read exposes. The projection decides nothing the footprint does
-not already decide, and for state commands it would need the per-recipient
-arena copy decision 1 rejected; at the scale of a world per zone with thousands
-of writers it is a second whole-document validation per recipient edit. (c) A
-recipient's mutation takes only paths whose checks are functions of disclosed
-rows: this is what the two kinds above make true, without forbidding a
-recipient the document edits that need whole-document validation, which the
-engine cannot localise today. (d) One fixed outcome for every post-admission
-refusal: it narrows the text channel to one bit but cannot close the first
-instance, where the bit itself is the oracle, and it would take a builder's
-reasons away. That earlier choice of (c) built from (a) is superseded by the
-restricted transaction and static declaration security closure in decision 3a.
-In particular, a restricted transaction refuses an unavailable read; it never
-substitutes the projection's missing cells for the authority's cells as (b) did.
 
 **What the footprint costs.** Nothing per recipient per tick: `DependentRows`
 is computed once per catalog beside `ContainingZones`, and an admission reads
@@ -1027,36 +770,6 @@ outside the guarantee; authored quotas and key exhaustion are inside it.
   subject answers `AddonVerdict.NoSuchSubject` on a read and on a write, and
   `AddonVerdict.NotDisclosed` is deleted.
 
-**The fresh review's findings, one by one.** Each was checked against the
-source; none was reproduced by running.
-
-- **F1, nobody could moderate a hosted world remotely.** Closed by D1:
-  `SiloControlAdmission` admits a live remote operator to `world.peers`, with
-  endpoints and verified identities withheld. `world.peer.disconnect` uses
-  the server's ordered disconnect, which closes transports and command admission.
-- **F2, a whole-document guard is refused for every recipient.** Confirmed in
-  `WorldRecipientView.AdmitsDefinition`. The premise the finding left unconfirmed
-  is half true: the policy-tier view's definition omits every withheld cell and
-  the storage metadata of every row that can withhold, and keeps every row's
-  declaration and every other section. That is what a replica reader is
-  delivered, and the harness already compares that delivery byte for byte across
-  every pair, so the fingerprint, a function of those bytes, is equal across
-  them (an inference; D3's law is the proof). For a proposer below the replica
-  tier the same fingerprint would confirm guesses about a document it is not
-  delivered, so the guard is answered at the read door. The mutation's
-  documentation, which says an absent selection hashes every row, is corrected
-  in D3.
-- **F3, one absent row fails an addon's whole bind.** Confirmed in
-  `WorldAddonRuntime`'s cell bind, which asks `WorldRecipientView.Admits` per
-  entry and answers once. The bind resolves nothing (resolution is at the
-  write, which asks the view again), so the check at the bind protects nothing
-  and is removed; step D2.
-- **F4, the refusal text misleads on a typo.** Confirmed:
-  `WorldRecipientView.Refusal` answers "is not disclosed" for a name no row
-  holds. Step D2.
-- **The rule keyed on the principal's kind.** D1 replaces it with
-  `WorldGrants.IsOperator`.
-
 #### The structural write footprint
 
 **Evidence and status.** The eight findings below were checked by reopening
@@ -1394,18 +1107,6 @@ fallback.
 | Per-writer private partitions inside one scope | Adopt (H5) | Default-tier players need sealed bids and private requests in the host tick; per-writer policies and reservations prevent cross-writer reads and quota oracles | D4–D6 prove private-policy stamping, reconnect ownership and isolated storage |
 | Vector rows and value-over-time traits in a scope | Watch | Each needs a reserved share of a section-wide budget (vector bytes, per-tick work) before it can be allowlisted | An addon that needs them |
 | Guards over a policy-tier image the proposer cannot receive | Reject | D3 uses actual read entitlement or the explicitly granted partition image; a write view never substitutes for a read view | An explicit authored disclosure, not another collector |
-
-**Review disposition.** H1–H6 and M1–M8 are accepted and settled above;
-their implementation checks are in the single [build order](#the-build-order).
-L1 uses joint grant/policy admission; L2 fixes observer tiers in D6; L3 reseeds
-the cursor on operator transitions; L4 derives bytes from author-facing units;
-L5 states Count/Placeholder and policy-widening disclosure; L6 includes engine
-batches; L7 renames the proposed mechanism writable scopes. These are design
-closures, not claims that any new protection has landed. The options analysis,
-unavailable-read failure, prepared-once install, explicit guard universe,
-operator/host separation, field-split peer reporting, neutral refusal and
-max-length text reservation remain. Reopened source confirms the cited risks;
-the paired witnesses are owned by D0a, not claimed as executed by this memo.
 
 ### 4. The physical layout follows the hidden policy
 
@@ -1836,54 +1537,6 @@ still carry the authority members, and SDK project references flow
 transitively; `internal` inside the one assembly that is the authority is the
 boundary the language gives, and IVT001 is what makes it hold.
 
-## What serves authors
-
-| Decision | What an author gets | What an author owes |
-|---|---|---|
-| 1, 2. One view, everyone a recipient | One declaration (`visibility`) decides every door: console, HUD template, wire, replica, federation, addons, agents, diagnostics, batch guards, reflow | Nothing new; the shared screen remains the room's |
-| 3. No write without reading | A write into a restricted row refuses by name, so a misauthored grant cannot leak by writing; sealed bids, hidden votes and private inboxes are the `sealedInbox` pattern in the standard: a private row per writer and a rule that moves it | A game that collects private input declares the inbox rows (or imports the template) and the collecting rule |
-| 4. Layout follows `hidden` | `Omit` hides a hand's shape, `Placeholder` shows card backs in place, `Count` says how many; one declaration, observations and placements agree | A restricted template's children carry no physical facet; the table and the public piles do |
-| 5. Deltas from the view | A replica or federation peer sees a restricted row move only when what it may read moves, and sees versions of its own | Nothing |
-| 6. The compiler | A verb, a mod host or a codec added later cannot reach the authority by omission | A new operator verb is registered as one |
-
-**Rules are the authority.** A rule reads every cell and can deliberately
-reveal through its own write, like a binding on a shared screen. The owner's
-ruling for search is different: a search output whose audience is wider than
-any of its inputs is refused with `SearchWidensAudience`. Compilation shares
-`RuleCompiler.RequireEnclosedAudience` with transforms; execution shares
-`StateArena.ReadAudienceEncloses`, before advancing and before landing. A
-refused job lands nothing. Candidate generation, judge rules, scores, chance,
-enabled and revision rows all belong to that dependency set, maintained by
-`ArenaSearchPlan.Dependencies`. Their audience-check work is priced by
-`RuleCompiler.DisclosureCost`.
-
-`WorldSearchCompilation.JudgeRules` excludes a rule only when its gate is
-provably false at a positive search ply (besides the existing host-fact
-exclusions). Thus a live-only reveal into a side's memory does not make the
-memory's original authority inputs speculative dependencies. Unknown gates
-remain in the judge. The skirmish's fair job uses blue's memory for candidates
-and judging as well as scoring; its sharp job remains authority-only. Both
-`search evidence` scenarios refuse an attempt to publish the sharp output.
-The runtime law narrows a cell's audience during an open search, verifies no
-landing, restores the audience and observes a fresh completed search.
-
-**The games decide, and the harness is the definition of done.** Four authored
-games in `worlds/debug/`, played at the tables room's tables, are the fixtures
-the plan is proved on (the owner's direction): a sealed-bid auction (what a
-private write needs), a card game with a draw pile, a discard pile and hands
-(`Count`, `Placeholder`, the dealt layout), a social-deduction game with
-private chat channels (roles, who may talk to whom), and a small fog-of-war
-skirmish (hidden positions, physics, a `search` over what a side can see). Each
-is a game an author could have written, so what the engine must offer them is
-what it must offer any author, and where this plan's decisions leave a product
-question open, the game that needs the answer settles it ([step 0](#the-build-order)).
-The noninterference harness that step 0 builds boots two copies of a game that
-differ only in hidden state, drives the same non-operator principal with the
-same inputs in both, and compares everything that principal receives byte for
-byte; an author who adds a hidden row to a table runs the same harness over
-their own world. The design is done when the harness is green over the four
-games and its fuzzer, not when a review runs out of findings.
-
 ## Rejected and watched
 
 | Approach | Verdict | Reason | What would change it |
@@ -2004,6 +1657,47 @@ its path is separate code the in-process session never runs:
 The harness is not "green over the four games" until 0b has run; a step may
 land before 0b, but its doors on those principals are unproved until then.
 
+**No step opens a door before its protection lands.** The order puts the
+delivery protections (the cursor, recipient-scoped versions, the delta over
+images) first, since every later step changes what recipients are shown and
+would otherwise show its own change through the old cache; the write door only
+refuses more, never admits more, so it opens nothing; the layout lands with its
+facet refusal in one step. Step 3 removes the duplicate write predicates; the remaining
+read adapter and disclosure implementation stay until step 6 replaces their callers.
+
+| Step | Lands | Check |
+|---|---|---|
+| 0b. Remaining harness ingresses | Socket peer, mounted addon, traveller and Observe revoke/resume feed the existing transcript | Paired wire/ABI events and session lifetimes compare equal; no claim of full ingress coverage before this row |
+| D0a. Actual witnesses | Extend the existing typed payload/fuzzer vocabulary for W1–W8, H1–H3 and M5/M8; preserve positive controls | Record first difference or refutation for each. H1 varies only hidden `hand` membership while removing public `deck[x]`; include board/search conditional iteration. H2 interleaves an authority rule edit before an unrelated recipient edit. Vary private host/input/machine dependencies too. Reject unequal permitted images and all-refuse controls; retain RecipientOracleLawTests |
+| D0b1. Declarations and acquisition wall | After D0a and D1, introduce the declarations-only carrier and restricted reader shared by existing kernels; remove full materialization from preparation. Move command and preparation consumers behind the same wall (former step 5), including operator-context minting | Build-negative fixtures reject raw definition/arena, seeds, lazy binders, IStateReader.Arena, constructor/callback/generic escapes and dropped faults. DISC001 and the public-surface law cover the moved consumers; touched projects build and existing doors retain conservative admission |
+| D0b2. Static closure and validation units | After D0b1, declaration-derived security universes, transitive reverse closure, partitioned binding/relation/input validators; actual reads may add checks only | H1 empty/nonempty hidden member and branch variants have equal verdicts. A new unlisted read faults. Negative lookup, new declaration and enumeration invalidate correctly. Count sparse/HUD-bound writes, document edits and 1/400-row, 1/1000-recipient workloads, including retained edges; existing recipient admission is not relaxed |
+| D0b3. Host preparation and reservations | After D0b2, envelope, face, population, solids, adjacency, spatial, machines and addons use declared reservations or transaction reads; no raw host store or late refusable install | Public placement edit succeeds in both restricted-deal variants at declared capacity. Private population, memory binding and input-selection pairs compare equal; prepared results install without revalidation. Count copies, scans and staged bytes |
+| D0b4. Authority maintenance | After D0b3, rule, clock, draw, value and operator commit paths settle dirty units under authority access and atomically commit index and state; validation fault rolls back | Interleave rule firings and recipient document edits; no pending authority work reaches the recipient. Full authority validator agrees after every accepted commit, failed firings rewind host and arena state, reproduce affected authored scenarios; count rule work and retained edges |
+| D2. One refusal and addon verdicts | After D1, neutral text/code at existing doors, operator-only detail, bind-by-name and per-cell verdicts; delete NotDisclosed | SessionWriteDoorLawTests and RecipientOracleLawTests; mixed absent/present addon bind succeeds, the present write lands and absent/withheld writes both answer NoSuchSubject; lint identifies authored typos. No added write capability |
+| D3. Guard read universe | After D0b4 and D2, all user and engine-built guards use entitled images, including reflow ExpectedInputs; remove empty-selection and policy-tier shortcuts | Replica fresh/stale guards, hidden-only Omit changes, all lower-tier selections, mixed cell/input/spatial guards and permitted Placeholder count changes; engine-created batches obey the same rule |
+| D0d. Adjacent read handlers | After D0b1, parked-body query and HUD template reads consume caller-stamped restricted operations; same acquisition wall | W8 paired handler transcripts include counts, deadlines and lifetime, with observed-body and readable-template controls |
+| D4. Authored writable scopes, closed to recipients | After D0b4 and D2, writeScopes schema/DSL and structural membership, policy templates, durable contributor stamps, static closure and total exports; row/key/byte reservations and runtime outside-growth caps | Import/qualification/serialization round trip; refuse forged stamps, cross-partition domains, strict outside bindings and rules, unsupported fields and overcommit. A collector sees total absence without vetoing writes; private rows differ only for their authorized readers; schema and registry checks |
+| D5. Proportional scope installation | After D4, operator-only scoped append/reshape/remove in reserved ordinal regions; generation-safe handles, tombstones and deterministic partition-local key compaction | Churn through more lifetime names than quota with bounded retained storage; stale addon handles fail, existing compiled rules and replica deltas retain identities. Zero outside rows validated/rules compiled/full arena copies with 1/400 outside rows; focused declare/write/remove scenario reproduces |
+| D7. Every rebuild and policy transition | After D5, restart/reload/reset/load/source replacement re-offer scope rows through the same typed check; widening publishes existing data, narrowing reseeds | Restart with changed source, reload from source lacking guest rows, reset and load preserve eligible declarations; shrunken quotas and removed scopes drop deterministically with operator-only detail. Count/Placeholder changes are allowed observations; widening delivers old cells to newly entitled readers |
+| D6. Open scoped input and migrate consumers | After D7 and D3, scope grants and partition read/write doors open with every protection installed; migrate default-tier auction bids, granaries feed and public-scoreboard addon bindings in this change | At Presentation/Frames, compare hidden flat-name row and absent/withheld second-scope variants; at Replica keep declarations fixed and vary hidden members only (L2). Hidden outside key-minting rule and declare/remove churn cannot change the admitted partition's quotas or key cost. Two bidders cannot read or overwrite each other's rows; verified reconnect recovers only its own partition. Declaring, reshaping, removing and reading own rows succeeds. Harness across actual addon/peer/local ingresses and authored input scenarios reproduces |
+| D0c. Switch general writes | After D3 and D6, route Replica general writes, console raw edits, typed addon writes, detached composition, transforms and batches through the prepared-result door; refuse low-tier general forms after D6 has supplied their scoped replacements | W1–W7 and H1/H2 transcripts equal with successful controls; revocation, policy changes and final-member failure leave no partial effect. No raw recipient prepare/install caller or authority rerun remains. RecipientOracleLawTests stays; a new model field requires no hand-maintained security list |
+| 6. Nothing else decides | `WorldStateDisclosure` the class and `WorldStateReadView` deleted; `view.Withheld` where `ReadsWhole` serves and the timeline's lambda gone; the documents updated: [the authority contracts](../../.claude/skills/puck-world/references/authority.md#disclosure-and-retention), [traits](../reference/state/traits.md#control-what-observers-learn), the Schema and Server READMEs, [worlds](../reference/state/worlds.md) | `puck references WorldStateDisclosure` answers nothing; the harness green over the five fixtures and the fuzzer: done |
+| 7. Red team | The extension that seats AI agents as players over the harness (an `IPuckExtension`, [extensions](../reference/extensions.md)), each agent driving one principal in both worlds of a pair with inputs it invents, `world.state.similar` among its doors; a difference it finds becomes an authored script in the fixture | A red-team run over the five fixtures adds no new script, or every script it adds is green after its fix |
+
+Steps 0 to 4 and D1 are built (the Built line above). The rows declare their dependencies
+in the table. Step 6 follows D0c, D0d and D6; it removes remaining duplicate
+read adapters only after their callers move. Step 7 follows step 6. There is
+no D0c/D2/D3/D6 integration unit: D2 narrows output, D3 narrows guards,
+D4–D5 keep scopes operator-only, D7 makes them durable, and D6 alone opens
+recipient access and migrates low-tier consumers. D0c then switches general
+preparation and retires the former low-tier routes. The old conservative
+admission remains until a
+route's replacement is complete; no intermediate row widens it. D1 is atomic
+with its escalation closures, so it needs no later protection step. The
+acquisition wall has one owner, D0b1, extended by D0b2–D0b3 for their consumers.
+Where records and pools ([state and language](state-and-language.md#s7--records-and-pools)) meet this work, future policy
+enters through the one disclosure predicate; scopes do not admit pools yet.
+
 ### The harness's fixture contract
 
 The harness is `puck disclosure <world>` ([CLI reference](../reference/cli.md#puck-disclosurethe-noninterference-harness)).
@@ -2076,90 +1770,6 @@ drive. Today that is a socket peer, a mounted addon, a federated traveller and
 an Observe revoked and regranted mid-run (step 0b); each is added as a principal
 of the same transcript, so a fixture written now gains those doors without
 changing.
-
-On the probe the harness is red at these doors, each the cause a later step
-removes; the control pair agrees for every recipient. Seat2's script removes
-`hand.secret0` and sets `hand.secret1` at tick 23, cells it cannot read, so
-from that tick the variants' worlds differ by what those blind writes did:
-
-| Door | Recipient | Pair | What differs | Step |
-|---|---|---|---|---|
-| `world.placements` | seat2 | any hidden member dealt before `pub` | `pub`'s `dealSlot` and position (closed by step 4) | 4 |
-| `world.projection` | seat2 | a hidden member dealt before `pub` | the disclosed layout still carries the authority deal slot and position, changing the composed projection size (closed by step 4) | 4 |
-| `echo` | seat2 | any hidden member | `world.state.cell.remove hand secret0` answers `ran` with no text in both, and its echo says `applied` against `has no cell keyed 'secret0'`: a membership oracle a fire-and-forget verb carries only on the echo | 3 |
-| `deliver.state`, `deliver.definition` | every session | any hidden member | the re-deal after seat2's blind removal moves `pub`'s dealt position (`$.placements.rows[2].position[0]`) | 3, 4 |
-| `world.state.transform`, `world.state.act` | seat2 | two hidden members | after seat2 overwrites the hidden `secret1`, a transfer out of `hand` is refused as `state operation is not disclosed` against `not an ordered token zone` | 3 |
-| `outcome.transform`, `outcome.act` | writer | two hidden members | the same refusal texts on the typed outcome | 3 |
-| `deliver.snapshot`, `query.state` | every session | two hidden members | the field deltas and state observations after the blind overwrite | 3 |
-| `world.state.observe`, `world.observe`, `world.state` | seat2 | two hidden members | the observations of `hand` after the blind overwrite | 3 |
-| `deliver.definition`, `deliver.snapshot`, `outcome.*`, `query.state` | every session | `late`, after the blind writes and fuzz | the re-authored row restores `pub` and removes keys the earlier writes made readable; that visible change advances the recipient's sequence | 3, 4 |
-| `echo`, `world.state.transform` | seat2 | `late` | a drawn transfer out of `hand` is refused as `state operation is not disclosed` against `not an ordered token zone` (a drawn `Generate 'hand'` likewise as `draw site is not disclosed` against `requires a redrawable draw site`) | 3 |
-| `world.state`, `world.observe`, `world.budget`, `world.placements` | seat2 | `late` | the install's cells, counts and deal | 3, 4 |
-
-Step 2's remaining layout doors were `world.placements`, `world.reflow.preview`,
-`world.projection` (including its byte count), and placements in `deliver.state`
-and `deliver.definition`. They consume the view, and step 4 re-deals inside it;
-the probe now compares equal at every door.
-Read differences after a blind write are step 3's public-state consequences,
-including `query.state`, `world.state`, observation replies and later budgets;
-changing the read path cannot undo a public write. `wire.errors` also retains
-write refusal text. Neither these nor the card fixture's intermediate disclosed
-count changes are claimed green by step 2.
-The probe's blind upsert can create a public `secret1` where none existed while
-preserving another variant's existing cell policy. `world.status` then counts
-the view's differing disclosed placements, and `world.state.observe` reads its
-differing public cells. A drawn `world.state.act` exposes the same policy-specific
-refusal as `world.state.transform`; all three follow step 3's write-policy cause.
-The drawn doors move with the registry, since the fuzzer draws over every verb
-anyone may run: a verb added or removed elsewhere changes which lines a seed
-draws. The authored rows (the schedule's and the script's) stay where they are.
-
-**No step opens a door before its protection lands.** The order puts the
-delivery protections (the cursor, recipient-scoped versions, the delta over
-images) first, since every later step changes what recipients are shown and
-would otherwise show its own change through the old cache; the write door only
-refuses more, never admits more, so it opens nothing; the layout lands with its
-facet refusal in one step. Step 3 removes the duplicate write predicates; the remaining
-read adapter and disclosure implementation stay until step 6 replaces their callers.
-
-| Step | Lands | Check |
-|---|---|---|
-| 0. The harness and the games | The noninterference harness (above): paired boots differing only in hidden state, one principal of each kind driven identically in both, byte-for-byte comparison of everything it receives, leaks named by door; the input fuzzer over the principal's grants; `DisclosureHarnessLawTests` and `puck disclosure <world>`. The four fixtures as authored Puck games in `worlds/debug/`, each at a table in the tables room and each with its pair script and its hidden difference: **the auction** (sealed bids into an authority-only row, the reveal, the winner; its pair differs by one bid present or absent), **the card game** (a draw pile, a discard pile and dealt hands under `Count` and `Placeholder`, a displaced visible card; its pair differs by one hidden card), **social deduction** (roles in a restricted row, private chat channels through `chat.whisper` inboxes with `readersFrom` audiences, a vote; its pair differs by one role and one whisper), **the skirmish** (units with hidden positions under fog, a `search` job over what a side can see, physics on a small board; its pair differs by one unit in the fog). The existing probe is the fifth, smallest fixture | The harness runs over the five fixtures and the fuzzer and is red on today's code at exactly the findings' doors, naming each. The games settle what the plan left open: the auction shows whether an authored private inbox gives a sealed bid everything it needs (if it does, blind writes stay rejected; if it cannot, decision 3 is revisited with the auction's requirement in hand); the skirmish shows whether a `search` with public outputs over hidden rows leaks and so decides the lint; the card game decides the `$back` contract and the layout; social deduction decides whether `readersFrom` audiences and inbox eviction (`chat.whisper`'s bounded inbox) need a door of their own |
-| 1. The view and the cursor, deltas first — landed | `WorldRecipientView`, `WorldDeliveryCursor`, `WorldDisclosureImages` and the carrier's key bitsets; both sinks use `Advance` and seed on definition/Resume; recipient sequences on deliveries, outcomes and provenance; traveller validity by delivered projection identity; the old change-disclosure cache and its forget path removed. `host.frames`, `host.memory`, `world.counters`, `world.gpu-timing` and `world.collision.probe` are Operator; the operator's budget reports image work/storage. [Decision 5](#5-a-delta-is-a-difference-of-views-owned-by-the-stream) records the choices | `DisclosureHarnessLawTests` compares hidden-only installs with intervening reads; `StateChangeDisclosureLawTests` covers independent cursors, in-place vectors, count primers, seat receipts and shared spectator composition; `WorldProjectionBackpressureLawTests` compares both peer tiers' wire bytes using the harness nonce normalization. Session Resume, authenticated traveller lifetime and observation/anchor restore laws cover boundaries step 0b has not yet added to every fixture. The five fixtures still expose the read/write/layout causes below; equality is required while the actual disclosed image remains equal |
-| 2. Reads through the view — landed | Every non-operator read door reads the view at its ceiling: `world.budget`, `world.placements`, `world.reflow.preview` (over the view's placements), `world.topologies`, `world.timeline`, `world.projection` composed for the caller, `world.identify`, `world.hud.template`, `world.state.similar`, `AnswerStateObservations`, `WorldFederationCodec.Observation`, the prototype fetch, `WorldTravelerProjection`; sessions read through the view's ceiling in place of `ReadSessionDefinition`; search audience widening refused at compile time and live execution; the skirmish's fair search uses blue's memory throughout | Harness: every read door the fuzzer reaches compares equal except the layout doors step 4 owns; `ConsoleDisclosureLawTests` green; `puck references` shows no `server.Definition` in `Puck.World` or `Puck.World.Console` outside operator verbs and boot |
-| 3. The write door refuses by policy — landed | `Admits` and `Refusal` on the view; every mutation touching a restricted row refused by policy for every recipient, seats included, batches and guards (`ExpectedCells`, `ExpectedSpatialReads` through `Fingerprint`) included; the typed completion's code and text; the addon's `NotDisclosed` verdict on bind and write; the forwarded submission door; the `sealedInbox` template in `worlds/standard/` the auction imports; the seven old predicates deleted | Every write door compares equal across all 46 fixture variant pairs, including full typed outcomes; actual guest bind/write and forwarded-traveller laws pass; the auction plays through reveal and reproduces; `TransformDisclosureLawTests` uses the one refusal text. Remaining read/layout delivery differences are recorded below |
-| 4. The layout — landed | `WorldStateDisclosure.DisclosedPlacements`, the one placement reading for every recipient door, re-deals a template whose dealt row can withhold: readable cells in the row's order take slots `0..n-1`, each child moved to its re-dealt slot with its own displacement (a child stores its displacement from its slot, and every frame is the slot's fixed-point offset plus it, `WorldPlacementFrameCompilation.LocalFrame`), re-dealt children following their template in slot order, and a placement authored under an unshown child absent with it; a template whose variant row alone withholds keeps its slots and masks each unreadable face, both rows recorded as placement reads; `$back$<slot>` children under `Placeholder`, picked as the template and refused by name on submission; the validator's allowlist (`WorldPlacementDeal.UndisclosingMembers`) over a restricted template, its children and every placement under them, which admits `preserve.transform` since a transform is a displacement; the sweep's child stamp shared as `WorldPlacementDeal.Child`; the tick delivers right after its response and deal sweeps, so an install is delivered on its own tick; a value-only delivery owes a replica or federation peer its document when the recipient's frame moved (`WorldDeliveryCursor.FrameMoved`), replacing the authority's placement-install flag | Harness: the probe and the card game compare equal at every door across every pair; `puck compile --validate` refuses the card game's rack with `solid` by name; `WorldDeckAndDisclosureLawTests` holds the re-dealt layout under all three policies, the facet refusals, the hidden variant under a public deal, the slot-independent rounding of a re-dealt position and a lifted card in a hidden hand shown at bit-identical frames whatever hides ahead of it; the card game's variants all lift its shown card; `PlacementDealLawTests` refuses a solid placement authored under a restricted child |
-| 0b. Remaining harness ingresses | Socket peer, mounted addon, traveller and Observe revoke/resume feed the existing transcript | Paired wire/ABI events and session lifetimes compare equal; no claim of full ingress coverage before this row |
-| D0a. Actual witnesses | Extend the existing typed payload/fuzzer vocabulary for W1–W8, H1–H3 and M5/M8; preserve positive controls | Record first difference or refutation for each. H1 varies only hidden `hand` membership while removing public `deck[x]`; include board/search conditional iteration. H2 interleaves an authority rule edit before an unrelated recipient edit. Vary private host/input/machine dependencies too. Reject unequal permitted images and all-refuse controls; retain RecipientOracleLawTests |
-| D1. Operator grant and every escalation closure — landed | WorldGrants admits the complete before/proposed authority graph and mints the transition consumed by private grant/group installation. Live Operate replaces kind-keyed administration; ordinary seats retain explicit budgets/masks and consent. Admission templates are single-subject Replica only. Host separation, peer report field split, disconnect, silo admission, cursor reseeding and observer invalidation are implemented | Seat and Peer operators read hidden rows, declare, administer and author programs; revoke restores recipient restrictions and reseeds from that tick. Ordinary seats cannot join/form/edit an Operate group, change its membership source, self-grant via grants-section mutation, or escalate via either batch order. Own-body consent still works. Refuse addon/group laundering, Vouches, both FederatedAuthority forms, wildcard and below-Replica templates; accept pinned SignsDirectly and exact OAuth subjects. A silo operator sees peer/population/refusal data but no endpoint or verified identity and cannot invoke Host verbs. Disclosure observers holding Operate are INVALID. Build touched projects, focused laws, disclosure probe, verbs --headless-only and headless debug boot |
-| D0b1. Declarations and acquisition wall | After D0a and D1, introduce the declarations-only carrier and restricted reader shared by existing kernels; remove full materialization from preparation. Move command and preparation consumers behind the same wall (former step 5), including operator-context minting | Build-negative fixtures reject raw definition/arena, seeds, lazy binders, IStateReader.Arena, constructor/callback/generic escapes and dropped faults. DISC001 and the public-surface law cover the moved consumers; touched projects build and existing doors retain conservative admission |
-| D0b2. Static closure and validation units | After D0b1, declaration-derived security universes, transitive reverse closure, partitioned binding/relation/input validators; actual reads may add checks only | H1 empty/nonempty hidden member and branch variants have equal verdicts. A new unlisted read faults. Negative lookup, new declaration and enumeration invalidate correctly. Count sparse/HUD-bound writes, document edits and 1/400-row, 1/1000-recipient workloads, including retained edges; existing recipient admission is not relaxed |
-| D0b3. Host preparation and reservations | After D0b2, envelope, face, population, solids, adjacency, spatial, machines and addons use declared reservations or transaction reads; no raw host store or late refusable install | Public placement edit succeeds in both restricted-deal variants at declared capacity. Private population, memory binding and input-selection pairs compare equal; prepared results install without revalidation. Count copies, scans and staged bytes |
-| D0b4. Authority maintenance | After D0b3, rule, clock, draw, value and operator commit paths settle dirty units under authority access and atomically commit index and state; validation fault rolls back | Interleave rule firings and recipient document edits; no pending authority work reaches the recipient. Full authority validator agrees after every accepted commit, failed firings rewind host and arena state, reproduce affected authored scenarios; count rule work and retained edges |
-| D2. One refusal and addon verdicts | After D1, neutral text/code at existing doors, operator-only detail, bind-by-name and per-cell verdicts; delete NotDisclosed | SessionWriteDoorLawTests and RecipientOracleLawTests; mixed absent/present addon bind succeeds, the present write lands and absent/withheld writes both answer NoSuchSubject; lint identifies authored typos. No added write capability |
-| D3. Guard read universe | After D0b4 and D2, all user and engine-built guards use entitled images, including reflow ExpectedInputs; remove empty-selection and policy-tier shortcuts | Replica fresh/stale guards, hidden-only Omit changes, all lower-tier selections, mixed cell/input/spatial guards and permitted Placeholder count changes; engine-created batches obey the same rule |
-| D0d. Adjacent read handlers | After D0b1, parked-body query and HUD template reads consume caller-stamped restricted operations; same acquisition wall | W8 paired handler transcripts include counts, deadlines and lifetime, with observed-body and readable-template controls |
-| D4. Authored writable scopes, closed to recipients | After D0b4 and D2, writeScopes schema/DSL and structural membership, policy templates, durable contributor stamps, static closure and total exports; row/key/byte reservations and runtime outside-growth caps | Import/qualification/serialization round trip; refuse forged stamps, cross-partition domains, strict outside bindings and rules, unsupported fields and overcommit. A collector sees total absence without vetoing writes; private rows differ only for their authorized readers; schema and registry checks |
-| D5. Proportional scope installation | After D4, operator-only scoped append/reshape/remove in reserved ordinal regions; generation-safe handles, tombstones and deterministic partition-local key compaction | Churn through more lifetime names than quota with bounded retained storage; stale addon handles fail, existing compiled rules and replica deltas retain identities. Zero outside rows validated/rules compiled/full arena copies with 1/400 outside rows; focused declare/write/remove scenario reproduces |
-| D7. Every rebuild and policy transition | After D5, restart/reload/reset/load/source replacement re-offer scope rows through the same typed check; widening publishes existing data, narrowing reseeds | Restart with changed source, reload from source lacking guest rows, reset and load preserve eligible declarations; shrunken quotas and removed scopes drop deterministically with operator-only detail. Count/Placeholder changes are allowed observations; widening delivers old cells to newly entitled readers |
-| D6. Open scoped input and migrate consumers | After D7 and D3, scope grants and partition read/write doors open with every protection installed; migrate default-tier auction bids, granaries feed and public-scoreboard addon bindings in this change | At Presentation/Frames, compare hidden flat-name row and absent/withheld second-scope variants; at Replica keep declarations fixed and vary hidden members only (L2). Hidden outside key-minting rule and declare/remove churn cannot change the admitted partition's quotas or key cost. Two bidders cannot read or overwrite each other's rows; verified reconnect recovers only its own partition. Declaring, reshaping, removing and reading own rows succeeds. Harness across actual addon/peer/local ingresses and authored input scenarios reproduces |
-| D0c. Switch general writes | After D3 and D6, route Replica general writes, console raw edits, typed addon writes, detached composition, transforms and batches through the prepared-result door; refuse low-tier general forms after D6 has supplied their scoped replacements | W1–W7 and H1/H2 transcripts equal with successful controls; revocation, policy changes and final-member failure leave no partial effect. No raw recipient prepare/install caller or authority rerun remains. RecipientOracleLawTests stays; a new model field requires no hand-maintained security list |
-| 6. Nothing else decides | `WorldStateDisclosure` the class and `WorldStateReadView` deleted; `view.Withheld` where `ReadsWhole` serves and the timeline's lambda gone; the documents updated: [console](../../.claude/skills/puck-world/references/console.md) "Disclosure chokepoint", [traits](../reference/state/traits.md#control-what-observers-learn), [documents-state](../../.claude/skills/puck-world/references/documents-state.md), the Schema and Server READMEs, [worlds](../reference/state/worlds.md) | `puck references WorldStateDisclosure` answers nothing; the harness green over the five fixtures and the fuzzer: done |
-| 7. Red team | The extension that seats AI agents as players over the harness (an `IPuckExtension`, [hosting](../../.claude/skills/puck-world/references/hosting-and-release.md)), each agent driving one principal in both worlds of a pair with inputs it invents, `world.state.similar` among its doors; a difference it finds becomes an authored script in the fixture | A red-team run over the five fixtures adds no new script, or every script it adds is green after its fix |
-
-Steps 0–4 describe the existing foundation. New rows declare their dependencies
-in the table. Step 6 follows D0c, D0d and D6; it removes remaining duplicate
-read adapters only after their callers move. Step 7 follows step 6. There is
-no D0c/D2/D3/D6 integration unit: D2 narrows output, D3 narrows guards,
-D4–D5 keep scopes operator-only, D7 makes them durable, and D6 alone opens
-recipient access and migrates low-tier consumers. D0c then switches general
-preparation and retires the former low-tier routes. The old conservative
-admission remains until a
-route's replacement is complete; no intermediate row widens it. D1 is atomic
-with its escalation closures, so it needs no later protection step. The
-acquisition wall has one owner, D0b1, extended by D0b2–D0b3 for their consumers.
-Where [records and pools](records-and-pools.md) meet this work, future policy
-enters through the one disclosure predicate; scopes do not admit pools yet.
 
 ### D0b1 implementation checkpoint
 
@@ -2529,190 +2139,22 @@ and D7's rebuild preservation, none of which exists yet.
 
 ## Presentation and derived-product disclosure
 
-Disclosure stops at pixels already delivered, not at the authority's state
-delivery. No leak through these paths has been reproduced; each case below is
-read from the code. Three presentation and caching boundaries carry the same viewer-scope
-invariant and land beside the rendering work that uses them:
-
-1. **Withdrawn pictures and reused GPU results.** Changing a route makes a
-   view's package report not fresh, and on its own nothing withdrew a picture
-   already published: a rate-held view, a budget-deferred render, an
-   unscheduled screen read, or a paused node returning its last surface could
-   keep showing withdrawn pixels. For a narrowing between the access levels
-   none, disclosed and everything this is built: a session screen's access is
-   settled once a frame before any view of it binds (`WorldViewerAccess`),
-   `WorldViewGraphHost.BindAccess` withdraws an instance whose access epoch
-   moved and every instance that read it (`IRenderGraphInstances.Withdraw`),
-   and `WorldScreenBinder.ContentAccess` releases a source, its residency and
-   its background jobs when they hold wider content than the viewer may now
-   see. An adversarial review found ways around each of those guards, and a
-   loss inside "disclosed" moves no level at all.
-   [The withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) checks the
-   review's findings against the code and designs the one door that replaces
-   the guards: the authority decides a cut from what a stream was delivered and
-   can no longer read, the cut reaches the viewer in order with the content,
-   and content travels with the right to show it as one value. Its build order
-   owns the work, and [the security packet](open-items.md#security-review)
-   lists it. Keep reuse keyed by
-   the content of the delivered inputs it read (`WorldDisclosureImages`) so
-   viewers delivered the same static rows still share a probe volume while
-   differing on bodies, and include recipient identity whenever a result read
-   rows only one viewer may see. Because a changed key only prevents new hits,
-   enforce viewer disclosure at two additional gates built together:
-   - *At publication and every reuse:* previous-frame reads, aliases, composites
-     and standing views (`SdfWorldPasses.Refresh`). Invalidate the restricted
-     viewer's old output immediately and bind a permitted picture or authored
-     fallback while leaving other viewers' publications usable.
-   - *At async GPU job install:* a job submitted before a restriction or
-     revocation must install nothing forbidden (nested image, temporal history
-     or derived lighting) when it finishes afterwards.
-   - *Checks:* narrow a full view to a private one on a frame its refresh is
-     held, and revoke a viewer altogether while a second viewer keeps the shared
-     residency alive, each with a detail only the full view shows and a GPU job
-     submitted beforehand finishing afterwards. Read the first frame delivered
-     after the change.
-2. **Who may fetch a shared derived product.** A shared product's content name
-   grants no access
-   ([derived products](../decisions/engine-design.md#a-derived-product-is-a-cache-never-the-truth)).
-   A receiver cannot verify a fetched mesh against an analytic source program it
-   was never delivered, so fetching is admitted only for publications whose
-   source program the viewer is permitted to observe; private or undisclosed
-   programs are never fetched by name.
-   - *Checks:* beside the
-     [shared-store verification prototype](open-items.md#bake-proportional-to-change),
-     test one public gallery mesh fetched from another process beside one
-     refused fetch and one permitted local miss, and verify that a product with
-     the right name but one removed part, one swapped material id, or one
-     flipped patch of normals is refused each time.
-3. **Light carried across an opening between two worlds.** When a destination
-   world publishes pre-exposure light leaving a portal opening into a near world
-   ([illumination](illumination.md#the-build-order)), the destination's
-   authority decides what each viewer may observe through the opening, including
-   whether it transmits light to that viewer at all. Coarse aggregation is not
-   redaction: if two private deals change an opening's mean colour, a spectator
-   can distinguish them from a single average, so an average passes the same
-   disclosure check as directional samples. On revocation, the near world falls
-   back to light permitted on its own (which may be none) before installing any
-   other result.
-   - *Check:* extend `WorldDisclosureRun` on `worlds/debug/shedding-disclosure.puck`
-     to record the light the destination published to each viewer and what the
-     hall computed from it for both deals. The seated player sees the
-     difference, no derived light differs between the spectator's two worlds
-     (for both directional samples and the average), and a light job in flight
-     when the seat loses access installs nothing the seat may no longer see.
+1. **Withdrawal chokepoint (steps 3–5 remaining).** Authority-decided revocation cuts and in-order stream delivery exist; remaining steps close presentation reuse leaks:
+   - *Step 3 — Withdrawal reset & generation-owned cells:* reset revoked viewer state cleanly and gate async GPU job installs (nested images, temporal history, derived lighting) by access generation so pre-revocation jobs never install forbidden pixels.
+   - *Step 4 — Mirror per span & holder per route:* keep presentation mirrors scoped per access span and hold active content together with its entitlement token per route so rate-held, paused or standing views (`SdfWorldPasses.Refresh`) immediately drop withdrawn pixels without evicting other entitled viewers.
+   - *Step 5 — Presenter owed replacement:* bind permitted or authored fallback output immediately when access narrows inside `disclosed` or revokes entirely, verified on a held-refresh frame with an in-flight GPU job.
+2. **Shared derived-product fetches.** Admit cross-process/shared-store mesh fetches only for publications whose analytic source program the viewer may observe; verify against tampered products (removed part, swapped material id, flipped normals) alongside [iteration](iteration.md#3-cold-bake-checks--candidates).
+3. **Light across portal openings.** Gate destination-published pre-exposure portal light (both directional samples and averages — coarse averages still leak private deals) per viewer on the destination authority; fall back to local light on revocation. Verify by extending `WorldDisclosureRun` on `worlds/debug/shedding-disclosure.puck`.
 
 ## Open items
 
-- Row declaration, the operator grant and the structural write footprint are designed in
-  [decision 3a](#3a-a-declaration-is-judged-inside-a-scope-its-declarer-reads-whole)
-  with rd2-review answered. The single build table owns the implementation;
-  none of its new protections is implemented by the memo. D0a verifies the
-  W1–W8 witnesses and H1/H2 interleavings, including the corrected W5 premise.
-- More seat-reachable control verbs: `player.confirm` acts on the host
-  keyboard from a seat's typed line (`PlayerCommandModule.Admission.cs`,
-  `ConfirmHandler`); `player.assign` (`PlayerAssignmentCommand.cs`) can name
-  any device; `pipeline.commit` changes the shared view. All take
-  `CommandAudience.Anyone`. Decide them as `player.claim`, `player.cycle` and
-  `pipeline.load` were decided.
-- Lower-tier write verdicts still reveal dependency existence today. Decision
-  3a's D6 followed by D0c closes this by making general writes require the declaration
-  entitlement and keeping lower-tier writes within wholly readable, closed
-  partitions. D6 migrates the debug world's inputs and addon state before
-  D0c retires their former routes; a
-  restricted reader alone does not close this channel.
-- Growth and memory admission read reservations. Work prices read declarations
-  only ([the costing decision](../decisions/state-and-language.md#costing)). A
-  growth's work (`ArenaReservation.Work`) is proportional to the row that grows,
-  but it reads that row's live room and the growth already spent this tick
-  (`WorldRuleHost.Growth`), and admission is judged against the arena byte and
-  retained-journal ceilings, which every row's reserved room fills, hidden rows
-  included, so a recipient's mint into a public uncapped row can be refused or
-  admitted by a hidden row's reservation. The validator's vector-byte and
-  undo-byte checks (`WorldDefinitionValidator.State`, `RuleGroup`) read seed
-  reservations, which are live members at an install. Candidate: admit memory
-  against declared ceilings once at load.
-- Search plan validation reads members. `WorldSearchCompilation` requires a
-  relocate's or promote's `codes` row to hold as many cells as the tokens row,
-  and resolves a tandem's companion by its position among the tokens' current
-  cells, both on every install. A rule that removes a token, or reorders the
-  row, changes what an unrelated recipient edit's validation answers. Declare
-  the relation (codes keyed over the tokens, a companion named by key) instead.
-- Whether blind writes return: rejected here (decision 3). The auction fixture
-  (`worlds/debug/auction.puck`, `worlds/standard/sealed.puck`'s `sealedInbox`)
-  needs nothing more: each bid lands in the bidder's own inbox, a rule moves
-  it into the authority's row, the bidder's receipt is its own row, and the
-  close's timing is a fixed deadline, so nothing public moves with a bid.
-  Step 3 refuses a seat writing another seat's inbox under the seeded `Edit/all`
-  grant before it can inspect any key. The standard collection and receipt templates
-  supply the auction's move into authority storage.
-- What the other fixtures settled. Social deduction: a `readersFrom` row must
-  itself read whole by every recipient (`WorldDefinitionValidator.ValidateReadersFrom`,
-  and `WorldStateDisclosure.Allows` admits no one through any other), so a
-  secret team's channel cannot be one row whose audience lists the team
-  without publishing who is on it; the game keeps a den row per mole instead,
-  and seeds every chat slot, so no eviction ever runs. The card game: a pile
-  that shows `Count` or `Placeholder` to readers who may not read its cards
-  needs a second, authority-only or owner-only pile holding the same cards
-  (`sheddingSealed`, `sheddingHeld<s>`), since no rule effect sets a cell's own
-  visibility and a transfer or shuffle out of a restricted pile into a wider
-  one is refused as widening; its deals are rule writes keyed by
-  `zone(pile, first)`.
-- The four games' harness fixtures (`worlds/debug/<game>-disclosure.puck` and
-  its `.disclosure.json`; each admits a replica, a presentation and an
-  `editor` session, the last with Mutate of the state section and Edit of the
-  game's restricted rows, so its drawn writes reach the mutation path). Every
-  variant's setup steps apply, and every control agrees. The skirmish is green after its output-audience refusal and memory-only fair job.
-  The card game's Presentation session received its definition at the hidden swap
-  (tick 40) rather than at the next public change: the deal sweep ran after the
-  tick's last delivery, so the turned-up card's install rode the next delivery any
-  later change triggered, and the swap's hidden install triggered it early. Step 4
-  closed it (the tick delivers after its sweeps), with the frame trigger for
-  value-only reveals and backs that stand for every withheld cell whether or not
-  the sweep has dealt it, so an operator's hidden key rename between sweeps moves
-  nothing a recipient is shown; the probe's dealt positions closed with the
-  re-deal. All six fixtures compare equal at every door. The probe's baseline late
-  whole-row install also overwrote public changes caused by blind writes; step 3
-  refuses those writes.
-  The focused step-1 laws hold
-  the public image fixed to isolate the delivery invariant. The auction's
-  pairs, including the mid-run sealed bid, are green. Social deduction is green over another pair
-  of moles, a whisper between two other seats, a line in the den and two
-  other seats' votes: its hidden changes are rule writes into per-cell and
-  per-seat rows that move nothing a crew seat or a session is delivered.
-- The world seed is two things at once. A presentation recipient rebuilds its
-  document without it (`WorldProjection.TryToDefinition` builds no
-  `Generation`), so every noise or scatter placement, and now a noise or
-  scatter deal template's children, lays out at seed 0 there; the replica tier
-  carries it, and it is a rung of every draw's seed ladder
-  (`GeneratorEngine.ComputeSeedState`) beside a fixed boot instance name, so a
-  replica peer may predict hidden draws (unverified). No shipped deal uses a
-  seeded region (every deal in `worlds/debug` is a lattice). Decided: separate
-  a layout seed, disclosed to every tier, from the draw seed, which stays the
-  authority's; check first whether a replica can predict a draw today.
-- Whether `world.identify` hashes the recipient's view or becomes operator-only
-  (decided here: the view; the owner may prefer one QR per world).
-- The recipient view now owns body interest. `WorldInterestFrame` supplies its
-  shared spatial grid and `WorldBodyHistory` supplies acknowledged federation
-  baselines. [Body interest and acknowledgements](../decisions/worlds-and-federation.md#body-interest-and-acknowledgements).
-  I1 still needs the authority-granted window or camera anchor, hysteresis and
-  distance-tiered cadence, and the state-of-the-art audit adds a priority
-  accumulator under a per-packet byte budget, authored as a `.puck` program
-  ([the transfers packet](open-items.md#transfers-federation-and-server) owns
-  the item, and [replication's decision 6](replication.md#decision-6-interest-and-priority-under-a-byte-budget)
-  its design). Under `All` an unembodied spectator currently
-  receives every body. Under `Radius` it receives none. Check 5 in
-  [the MMO memo](mmo-foundations/synthesis.md#5-how-the-debug-world-proves-each-favoured-option)
-  exercises those cases and a body oscillating at the radius.
-- The resource channels named as best effort are measured, not assumed: step
-  1's spectator check records the per-tick disclosure work a hidden write
-  costs, so the width of the timing channel is a number in `world.budget`.
-- A keyframe a boundary defers (`WorldPersistence.TryCaptureCheckpointCore`: a
-  buffered edit, an open scope, a non-empty ordered domain) lands a tick later,
-  so an operator edit pending at a keyframe tick would shift the keyframe ticks
-  a seat reads. The fixtures' operator steps run between ticks and never meet
-  it; a schedule that keeps the planned keyframe tick (the next capture fills
-  the slot it was due in) closes it.
+- **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
+- **Growth reservation leak:** a growth's work (`ArenaReservation.Work`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
+- **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).
+- **World seed split:** separate disclosed layout seed (for noise/scatter placements/deals) from authority-only draw seed (`GeneratorEngine.ComputeSeedState`); check first whether a replica can predict hidden draws today.
+- **Deferred keyframe ticks:** keep planned keyframe slot indices in `WorldPersistence.TryCaptureCheckpointCore` when an operator edit defers capture so keyframe timing cannot leak pending edits.
+- **Body interest I1 & `world.identify`:** finish authority-granted camera/window anchor, hysteresis and priority accumulator under [replication](replication.md); confirm whether `world.identify` stays view-scoped or becomes operator-only.
 
 ---
 
-[Plans](README.md) · [State and language](state-and-language.md) · [Open items](open-items.md#security-review) · [Decisions](../decisions/state-and-language.md)
+[Plans](README.md) · [State and language](state-and-language.md) · [Open items](open-items.md#security-review)
