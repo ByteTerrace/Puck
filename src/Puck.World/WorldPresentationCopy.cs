@@ -169,9 +169,9 @@ public static class WorldPresentationCopy {
                     // Nothing measures a remote world's envelope here: its authority sizes it.
                     Disclose: static _ => null,
                     Ended: false,
-                    // The frame is the endpoint mirror's, of the table's stream (WorldSceneShare.Names), covered only at a
-                    // revision past the run's opening table, so no frame of this process's own fan-out, of another
-                    // stream, or of an image delivered before the run is judged covered by it.
+                    // The frame is the endpoint mirror's, of the table's stream (WorldSceneShare.Names), covered only once
+                    // its mirror applied a record from the run's opening table on, so no frame of this process's own
+                    // fan-out, of another stream, or of an image delivered before the run is judged covered by it.
                     Proof: proof,
                     Session: default,
                     Tier: session.Tier,

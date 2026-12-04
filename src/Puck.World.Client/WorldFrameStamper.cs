@@ -39,7 +39,7 @@ namespace Puck.World.Client;
 /// </remarks>
 /// <param name="source">The composition whose frames are stamped.</param>
 /// <param name="read">Reads the span of the stream that feeds the world the composition draws, that world's latest
-/// delivered tick and its image revision (zero for a reader whose stream numbers no records), the span first.</param>
+/// delivered tick and its image revision, the span first.</param>
 public sealed class WorldFrameStamper(SdfCompositionFrameSource source, Func<(WorldStreamSpan Span, ulong Tick, long Revision)> read) {
     // The span, tick and image revision each emission not yet superseded by the frames' program read its content at, by
     // emission number.

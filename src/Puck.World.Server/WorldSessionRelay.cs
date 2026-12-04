@@ -22,15 +22,15 @@ namespace Puck.World.Server;
 /// session ends the run, as a cut does, and the next run opens at the table that shows it again.</param>
 public readonly record struct WorldRelayedSession(int Screen, bool Self, WorldDisclosureTier Tier, string? Withheld, long Since = 0L) {
     /// <summary>Returns the proof a shown row gives a reader of the stream it was relayed in: the stream's picture is the
-    /// session's for every image of that span read at a revision past the run's opening table
-    /// (<see cref="WorldSceneShare.After"/>), and no other, whatever its ticks. The run stays open while the tables go on
+    /// session's for every image of that span that applied the run's opening table or a later record
+    /// (<see cref="WorldProofStart.Record"/>), and no other, whatever its ticks. A table carries no image, so no image
+    /// stands at its own revision. The proof covers no frame of a fan-out. The run stays open while the tables go on
     /// showing the session; the table that withholds it takes the proof away as it arrives.</summary>
     /// <param name="table">The stamp the row's table came under.</param>
     /// <returns>The proof, or <see langword="null"/> for a row that withholds the session or names no run opened at or
     /// before its own table.</returns>
-    public WorldSceneShare? Proof(in WorldStreamStamp table) => ((Withheld is null) && (Since > 0L) && (Since <= table.Ordinal)
-        ? new WorldSceneShare(After: Since, ContentFirst: 0UL, End: null, First: 0UL, Generation: table.Generation, Scene: default,
-            SharesAuthority: true, SharesContent: true, Stream: table.Stream, Timeline: -1L)
+    public WorldSceneShare? Proof(in WorldStreamStamp table) => ((Withheld is null) && (Since > 0L) && (Since <= table.Ordinal) && table.IsSpanned
+        ? WorldSceneShare.Issue(from: (table with { Ordinal = Since }), own: null, run: null, scene: default, sharesAuthority: true, sharesContent: true, tick: 0UL)
         : null);
 }
 

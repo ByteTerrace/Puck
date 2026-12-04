@@ -299,19 +299,19 @@ public sealed partial class WorldScreenBinder {
             return ((delivery is null)
                 ? new FrameJudgement(Judged: true, Present: true, Covered: covered)
                 : new FrameJudgement(Judged: true, Present: true, Covered: covered, Stamped: true, Stream: delivery.Stream,
-                    Generation: delivery.Generation, First: delivery.First, Last: delivery.Last, Lags: delivery.Lags));
+                    Generation: delivery.Generation, First: delivery.First, Last: delivery.Last, Revision: delivery.Revision, Lags: delivery.Lags));
         }
     }
     // One drawable frame as the frame door judged it: whether it was judged (the door stops at the first frame it
     // refuses), whether the residency held one, its stamp's values as they stood (WorldFrameDelivery), and the verdict.
     private readonly record struct FrameJudgement(bool Judged, bool Present, bool Covered, bool Stamped = false, ulong Stream = 0UL,
-        long Generation = 0L, ulong First = 0UL, ulong Last = 0UL, bool Lags = false) {
+        long Generation = 0L, ulong First = 0UL, ulong Last = 0UL, long Revision = 0L, bool Lags = false) {
         public void Describe(StringBuilder builder, string name) {
             _ = builder.Append(value: ' ').Append(value: name).Append(value: '=');
             if (!Judged) { _ = builder.Append(value: "unjudged"); return; }
             if (!Present) { _ = builder.Append(value: "none"); return; }
             if (Stamped) {
-                _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"stream:{Stream},gen:{Generation},ticks:{First}..{Last}");
+                _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"stream:{Stream},gen:{Generation},ticks:{First}..{Last},rev:{Revision}");
                 if (Lags) { _ = builder.Append(value: ",lag"); }
             } else {
                 _ = builder.Append(value: "unstamped");
@@ -321,12 +321,13 @@ public sealed partial class WorldScreenBinder {
     }
     private static void DescribeShare(StringBuilder builder, string name, WorldSceneShare share) => _ = builder.Append(
         provider: CultureInfo.InvariantCulture,
-        handler: $" {name}=stream:{share.Stream},gen:{share.Generation},timeline:{share.Timeline},ticks:{share.First}..{((share.End is { } end) ? end.ToString(provider: CultureInfo.InvariantCulture) : "open")},content-from:{share.ContentFirst},shares:{(share.SharesAuthority ? "authority" : (share.SharesContent ? "content" : "none"))}"
+        handler: $" {name}=stream:{share.Stream},gen:{share.Generation},timeline:{((share.Timeline is { } timeline) ? timeline.ToString(provider: CultureInfo.InvariantCulture) : "none")},ticks:{share.Start.Tick}..{((share.End is { } end) ? end.ToString(provider: CultureInfo.InvariantCulture) : "open")},from:{share.Start.Record}/{share.Start.Own},content-from:{share.ContentStart.Tick}@{share.ContentStart.Record}/{share.ContentStart.Own},shares:{(share.SharesAuthority ? "authority" : (share.SharesContent ? "content" : "none"))}"
     );
     /// <summary>Reads back the frame door's last verdict on a session-sourced screen's shared residency: the frame it was
-    /// taken on, the proof and any shared scene's lead proof it judged against (stream, generation, timeline and range),
-    /// and each frame the residency may draw (<c>frame</c>, captured this frame, and <c>packed</c>, the one its tables
-    /// hold) with its stamp (stream, generation, first and last tick, and the lag mark) and whether the proofs covered
+    /// taken on, the proof and any shared scene's lead proof it judged against (stream, generation, timeline, range, and the
+    /// records of its stream and of the fan-out it holds from), and each frame the residency may draw (<c>frame</c>,
+    /// captured this frame, and <c>packed</c>, the one its tables hold) with its stamp (stream, generation, first and last
+    /// tick, image revision and the lag mark) and whether the proofs covered
     /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>.</summary>
     /// <param name="index">The engine screen-surface index.</param>
     /// <returns>The readout, or <see langword="null"/> when the index carries no session projection.</returns>

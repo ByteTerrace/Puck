@@ -529,7 +529,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         DeliverSnapshot(snapshot, WorldInterestFrame.ForPrimer(snapshot));
     }
-    void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) => DeliverSnapshot(snapshot, frame);
+    void IWorldInterestSink.DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame, in WorldStreamStamp stream) => DeliverSnapshot(snapshot, frame);
 
     private void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) {
         AdoptDocument();
