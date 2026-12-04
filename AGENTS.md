@@ -66,6 +66,7 @@ The owner's priorities, in order, are velocity, code quality and feature expansi
 
 ### How code is written
 
+- **Performance and code health are always the top focus, and creativity means abstraction.** The creative work in Puck is thinking outside the box as the core engine code is written: finding the general mechanism a problem is one instance of, abstracting it properly, and shaping it for how the machine runs it. It is not content. The practice that shows it runs every wave beside feature work, never as a gate: a deduplication and cleanup sweep of the areas the wave touched, and a check that the generated assembly of the hot methods it changed is what it should be ([how to read it](.claude/skills/dotnet-performance/SKILL.md#read-a-hot-methods-assembly)).
 - **One implementation of everything.** Watch for duplicates in what you read or touch and refactor them to one, fixing every caller. Search before writing a mechanism, by technique as well as name (its formula, constant, or BCL call), and look in the shared home first (`Puck.Maths` for numerics and hashing). A private helper implementing a general technique (a hash, a pool, a retry, a cache) goes in its shared home when first written.
 - **"Pre-existing" excuses nothing.** A defect you meet is fixed in your change when within reach, else handed back with its file, line and failing case, and the lead routes it the same session.
 - **Optimizations are fixed as found**, handed to a lane at once rather than filed.
