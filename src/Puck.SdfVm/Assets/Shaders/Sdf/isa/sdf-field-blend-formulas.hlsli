@@ -210,22 +210,22 @@ bool sdfWinsSquareSubtraction(float current, float candidate, float smoothRadius
 
 precise float sdfBlendVeeUnion(float current, float candidate, float smoothRadius) {
     precise float r = max(smoothRadius, 0.0);
-    return min(current, (((current - r) + abs(candidate)) * SDF_SQRT_HALF));
+    return min(current, max((((current - r) + abs(candidate)) * SDF_SQRT_HALF), (current - r)));
 }
 
 bool sdfWinsVeeUnion(float current, float candidate, float smoothRadius) {
     precise float r = max(smoothRadius, 0.0);
-    return ((((current - r) + abs(candidate)) * SDF_SQRT_HALF) < current);
+    return (max((((current - r) + abs(candidate)) * SDF_SQRT_HALF), (current - r)) < current);
 }
 
 precise float sdfBlendVeeSubtraction(float current, float candidate, float smoothRadius) {
     precise float r = max(smoothRadius, 0.0);
-    return (-min((-current), ((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF)));
+    return (-min((-current), max(((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF), ((-current) - r))));
 }
 
 bool sdfWinsVeeSubtraction(float current, float candidate, float smoothRadius) {
     precise float r = max(smoothRadius, 0.0);
-    return (((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF) < (-current));
+    return (max(((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF), ((-current) - r)) < (-current));
 }
 
 precise float sdfBlendTube(float current, float candidate, float smoothRadius) {

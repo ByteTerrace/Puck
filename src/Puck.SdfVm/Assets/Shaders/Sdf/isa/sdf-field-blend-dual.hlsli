@@ -180,12 +180,12 @@ SdfDual sdfBlendSquareSubtraction(SdfDual current, SdfDual candidate, float smoo
 
 SdfDual sdfBlendVeeUnion(SdfDual current, SdfDual candidate, float smoothRadius) {
     float r = max(smoothRadius, 0.0);
-    return sdfdMin(current, sdfdMultiply(sdfdAdd(sdfdSubtract(current, r), sdfdAbs(candidate)), SDF_SQRT_HALF));
+    return sdfdMin(current, sdfdMax(sdfdMultiply(sdfdAdd(sdfdSubtract(current, r), sdfdAbs(candidate)), SDF_SQRT_HALF), sdfdSubtract(current, r)));
 }
 
 SdfDual sdfBlendVeeSubtraction(SdfDual current, SdfDual candidate, float smoothRadius) {
     float r = max(smoothRadius, 0.0);
-    return sdfdNegate(sdfdMin(sdfdNegate(current), sdfdMultiply(sdfdAdd(sdfdSubtract(sdfdNegate(current), r), sdfdAbs(candidate)), SDF_SQRT_HALF)));
+    return sdfdNegate(sdfdMin(sdfdNegate(current), sdfdMax(sdfdMultiply(sdfdAdd(sdfdSubtract(sdfdNegate(current), r), sdfdAbs(candidate)), SDF_SQRT_HALF), sdfdSubtract(sdfdNegate(current), r))));
 }
 
 SdfDual sdfBlendTube(SdfDual current, SdfDual candidate, float smoothRadius) {

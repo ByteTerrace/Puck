@@ -632,7 +632,10 @@ internal static partial class SdfFieldFormulas {
             Summary = "raising a 45° ridge the blend radius tall on the running field's solid, along the candidate's surface",
             CutSummary = "engraving a 45° V groove the blend radius deep into the running field's solid, along the candidate's surface",
             Cells = [(SdfBlendRole.Union, 31), (SdfBlendRole.Subtraction, 32)],
-            Section = static (f, x, y) => ((x - Plain(f)) + Abs(y)) * SqrtHalf,
+            // The ridge's 45° faces, and at least the height above its apex: the ridge lies within r of the subject, so
+            // x − r bounds the distance to it, and far from the ridge the section reads that exact height rather than a
+            // multiple of √½ (which the carriers round differently), and at r = 0 the subject exactly.
+            Section = static (f, x, y) => Max(((x - Plain(f)) + Abs(y)) * SqrtHalf, x - Plain(f)),
             Radius = SdfSeamRadius.Plain, Feature = SdfSeamFeature.Face, Lipschitz = SdfBlendLipschitzAction.Chamfer, Winner = SdfSeamWinner.Section,
             Reach = new(Above: 1, Floor: 1), Lower = new(Depth: RootHalf, Run: SilverRatio), Upper = new(Rise: null),
             Depth = 0.5, Halo = ChamferHalo, Allowance = (1, 0),
