@@ -311,7 +311,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             var cameras = Cameras.GetValue(key: mirror, derive: static held => new SessionCameras(mirror: held));
             var clock = new SdfCameraClock(
                 AuthoritativeTick: mirror.Tick,
-                PresentationSeconds: (float)((mirror.Tick + (double)mirror.InterpolationAlpha) * mirror.StepSeconds)
+                PresentationSeconds: ((float)mirror.PresentationSeconds)
             );
             WorldNamedCameraPose pose;
 

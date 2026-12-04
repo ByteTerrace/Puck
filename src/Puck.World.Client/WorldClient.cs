@@ -441,7 +441,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     private long m_arrivalTimestamp;
 
-    /// <summary>The last delivered snapshot's step width, in engine ticks.</summary>
+    /// <summary>Gets the engine ticks the authority's clock advanced between the latest image that advanced the tick and
+    /// the image before it: the interval the interpolation spans, a sampled stream's whole interval rather than one
+    /// tick's width. An image at the tick already held leaves it as it was.</summary>
     public ulong StepTicks { get; private set; }
     /// <summary>The presentation fraction since the last snapshot arrived, shared with session views.</summary>
     public float InterpolationAlpha => WorldSessionMirror.ResolveInterpolationAlpha(
@@ -1630,7 +1632,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
 
         var peers = 0;
-        var stepSeconds = ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks));
+        var elapsed = WorldSessionMirror.StartsInterval(heldTick: m_tick, heldInterval: StepTicks, tick: snapshot.Tick);
+        var stepSeconds = (elapsed ? ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)) : 0f);
 
         m_poses.Complete();
         m_posesDelivered = true;
@@ -1665,8 +1668,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         // After the span, so a reader that sees this snapshot's revision sees its span.
         _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
         m_engineTick = snapshot.EngineTick;
-        StepTicks = snapshot.StepTicks;
-        m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        if (elapsed) {
+            StepTicks = snapshot.StepTicks;
+            m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        }
         m_authority = snapshot.Authority;
         if (m_pendingStateInstall) {
             m_pendingStateInstall = false;

@@ -134,7 +134,7 @@ public sealed partial class WorldAdjacencyFields {
             : (m_follows[name] = new FollowState(leader: answering));
         var delivered = mirror.Tick;
 
-        if ((mirror.SnapshotRevision < 1) || (mirror.StepTicks == 0UL) || (definition.SimulationRateHz <= 0)) { return; }
+        if ((mirror.SnapshotRevision < 1) || (mirror.TickWidthTicks == 0UL) || (definition.SimulationRateHz <= 0)) { return; }
 
         var tick = server.NextInputTick;
 
@@ -275,9 +275,10 @@ public sealed partial class WorldAdjacencyFields {
     private static bool CarriesDeclaration(WorldStateRow row, FollowLine line) =>
         (Equals(objA: row.Advance, objB: line.Advance) && (row.Min == line.Min) && (row.Max == line.Max));
 
-    // The leader's engine tick at one of its simulation ticks, counted from its latest delivery.
+    // The leader's engine tick at one of its simulation ticks, counted from its latest delivery in its own tick's width:
+    // a sampled stream's interval between deliveries spans many ticks, and a paused edit's spans none.
     private static Int128 LeaderEngineTick(WorldSessionMirror mirror, long tick) =>
-        (((Int128)mirror.EngineTick) + ((((Int128)tick) - mirror.Tick) * mirror.StepTicks));
+        (((Int128)mirror.EngineTick) + ((((Int128)tick) - mirror.Tick) * mirror.TickWidthTicks));
 
     // Reads the leader's row at one of its ticks, by its own trait from its latest delivery.
     private static bool TryReadLeader(WorldSessionMirror mirror, string row, long tick, out CellValue value) {

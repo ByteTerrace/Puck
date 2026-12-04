@@ -904,7 +904,10 @@ An observation feed provides:
 - per-sink exception isolation with detach-on-fault;
 - bounded queues and backpressure;
 - redaction and fidelity enforcement at every projection/read door, including queries;
-- the destination presentation clock and step width.
+- the destination presentation clock, read from each image's engine tick and the interval since the image before
+  it, which a sampled stream delivers as the whole sampled interval rather than one tick's width
+  (`WorldSessionMirror.PresentationSeconds`); an image at the tick already held, such as a paused world's edit, starts
+  no interval and leaves the clock where it was.
 
 The in-process output hub delivers synchronously on the tick thread. Its snapshots borrow reused storage,
 so each sink consumes or copies them before returning. The federation projection sink copies encoded records
