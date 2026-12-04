@@ -4696,9 +4696,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   standard's `star` sky function).
 - [low] A grid past `TopologyCompilation.MaxCells` reaches the layout as "the
   section does not declare" the topology: name the cell ceiling.
-- [medium] The standard's deck departs from true size (`cards.puck` authors a
-  card 1.76 wide, scaled by `cardScale`): author it in real millimetres;
-  `puck mesh audit --prototype card-h-k --cpu` shows the triangles fall.
+- [medium] A card bakes defective, and `mesh audit` cannot show it at the size
+  it is drawn. `puck mesh audit --world worlds/debug/debug.puck --prototype
+  card-h-k --cpu` gives 497 folds and 1829 flips. The audit's rest scene
+  stands the card at slot scale 1, not at `patienceCardScale`: the card's
+  geometry key is the same whether or not the bake reads the slot's scale
+  steps (`SdfMeshTier.ScaleSteps`). Fix the folds, and stand a body at its
+  look's scale so the audit bakes what a World bakes.
 - Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read

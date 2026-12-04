@@ -1,3 +1,4 @@
+using Puck.Maths;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -138,10 +139,8 @@ public static class SdfMeshTier {
     /// <returns>The length.</returns>
     public static float Metre(int scaleSteps) {
         var steps = Math.Clamp(value: scaleSteps, min: -(Last * StepsPerRung), max: (Last * StepsPerRung));
-        var (rungs, step) = Math.DivRem(left: steps, right: StepsPerRung);
-
-        // A negative remainder borrows a rung, so the step indexes the table from 0 to 15.
-        if (step < 0) { (rungs, step) = ((rungs - 1), (step + StepsPerRung)); }
+        // Floored, so the step indexes the table from 0 to 15 for a scale below one too.
+        var (rungs, step) = steps.FloorDivRem(divisor: StepsPerRung);
 
         return MathF.ScaleB(x: StepFractions[step], n: -rungs);
     }
