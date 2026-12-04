@@ -162,18 +162,15 @@ public sealed class ParkedGrantReleaseLawTests {
 
         _ = tape.StopRecording();
 
-        using (var stream = File.OpenRead(path: tape.PathFor(name: name))) {
-            var snapshot = WorldReplaySnapshot.Read(stream: stream);
-            var kinds = snapshot.Ticks
-                .SelectMany(selector: static tick => tick.Authority)
-                .Select(selector: static entry => entry.GetType().Name)
-                .ToHashSet(comparer: StringComparer.Ordinal);
+        var kinds = tape.Read(name: name).Ticks
+            .SelectMany(selector: static tick => tick.Authority)
+            .Select(selector: static entry => entry.GetType().Name)
+            .ToHashSet(comparer: StringComparer.Ordinal);
 
-            Assert.Contains(
-                collection: kinds,
-                expected: "PeerDisconnected"
-            );
-        }
+        Assert.Contains(
+            collection: kinds,
+            expected: "PeerDisconnected"
+        );
 
         Assert.Equal(
             actual: tape.Verify(name: name).Primary.DivergedAt,

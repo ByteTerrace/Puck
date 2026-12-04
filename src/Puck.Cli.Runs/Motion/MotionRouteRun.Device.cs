@@ -195,12 +195,10 @@ public static class MotionRouteRun {
                 }
                 var generated = Path.Combine(path1: state, path2: "Replays", path3: TapeFile);
 
-                using (var stream = File.OpenRead(path: generated)) {
-                    var snapshot = WorldReplaySnapshot.Read(stream: stream);
+                var snapshot = WorldReplaySnapshot.ReadFile(path: generated);
 
-                    if ((snapshot.TickCount != stop) || (snapshot.RecordedAuthoritativeHashes.Length != stop)) {
-                        problems.Add(item: $"The tape recorded {snapshot.TickCount} ticks instead of {stop}.");
-                    }
+                if ((snapshot.TickCount != stop) || (snapshot.RecordedAuthoritativeHashes.Length != stop)) {
+                    problems.Add(item: $"The tape recorded {snapshot.TickCount} ticks instead of {stop}.");
                 }
                 File.Copy(generated, Path.Combine(path1: directory, path2: TapeFile), overwrite: true);
             } else {

@@ -531,6 +531,20 @@ public sealed partial class WorldReplaySnapshot {
         Puck.Confinement.AtomicFile.WriteAllBytesDurably(path, Encode(recording), UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
+    /// <summary>Opens a <c>.puckreplay</c> file and decodes the whole recording (see <see cref="Read"/>).</summary>
+    /// <param name="path">The source file path.</param>
+    /// <returns>The recording.</returns>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="FileNotFoundException">No file exists at <paramref name="path"/>.</exception>
+    /// <exception cref="InvalidDataException">The file is not a readable recording (see <see cref="Read"/>).</exception>
+    public static WorldReplaySnapshot ReadFile(string path) {
+        ArgumentException.ThrowIfNullOrEmpty(argument: path);
+
+        using var stream = File.OpenRead(path: path);
+
+        return Read(stream: stream);
+    }
+
     private static InvalidDataException Corrupt(WireFailure failure) => new(message: $"Corrupt .puckreplay recording: {failure}.");
 
     // The one shape every fixed leaf codec's TryDecodeX follows: a span of bytes decodes to a T or names a

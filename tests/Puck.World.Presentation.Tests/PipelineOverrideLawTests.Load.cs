@@ -214,11 +214,7 @@ public sealed partial class PipelineOverrideLawTests {
             expected: -1
         );
 
-        WorldReplaySnapshot recording;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: name))) {
-            recording = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var recording = tape.Read(name: name);
 
         Assert.Equal(
             actual: recording.PipelineSourceDirectory,

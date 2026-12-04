@@ -290,8 +290,7 @@ public sealed class VectorStateLawTests {
         _ = tape.StopRecording();
 
         try {
-            using var stream = File.OpenRead(path: tape.PathFor(name: tapeName));
-            var snapshot = WorldReplaySnapshot.Read(stream: stream);
+            var snapshot = tape.Read(name: tapeName);
 
             using var serverB = Fixtures.FreshServer(definition: definition);
             var tapeB = new WorldReplayTape(

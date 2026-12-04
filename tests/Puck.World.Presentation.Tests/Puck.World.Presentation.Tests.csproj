@@ -61,6 +61,7 @@
         <Compile Include="../Shared/World/Fixtures.cs" Link="World/Fixtures.cs" />
         <Compile Include="../Shared/World/NoNeighbours.cs" Link="World/NoNeighbours.cs" />
         <Compile Include="../Shared/World/PerUserRootScan.cs" Link="World/PerUserRootScan.cs" />
+        <Compile Include="../Shared/World/ReplayRoundTrip.cs" Link="World/ReplayRoundTrip.cs" />
         <Compile Include="../Shared/World/HostRowFixture.cs" Link="World/HostRowFixture.cs" />
         <Compile Include="../Shared/World/Laws.cs" Link="World/Laws.cs" />
         <Compile Include="../Shared/World/NarrationPaths.cs" Link="World/NarrationPaths.cs" />

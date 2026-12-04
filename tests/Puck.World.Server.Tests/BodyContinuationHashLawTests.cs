@@ -71,8 +71,7 @@ public sealed class BodyContinuationHashLawTests {
         Assert.Null(@object: stopped.VerifyFault);
         Assert.NotNull(@object: stopped.Verdict);
         Assert.True(condition: stopped.Verdict.Match);
-        using var stream = File.OpenRead(path: stopped.Path);
-        var recorded = WorldReplaySnapshot.Read(stream: stream);
+        var recorded = WorldReplaySnapshot.ReadFile(path: stopped.Path);
         var replayed = recorded.DriveTraces(
             profiles: fixture.Server.Profiles, engines: [], machineHostFactory: Fixtures.MachineHostFactory,
             addonHostFactory: static (_, _) => new NullAddonHost());
