@@ -8,9 +8,8 @@ property as one invariant, and designs the structural door that holds it, in
 place of the per-path guards the review kept finding ways around. A design
 review of the first draft found sixteen flaws in that door; this revision
 closes each at its cause and [answers them one by one](#the-design-reviews-findings-answered).
-Steps 1, 2, 3 and 6 of [the build order](#the-build-order) are built, with
-step 3's and step 6's offscreen checks not yet run; steps 4, 5, 7 and 8 are a
-design.
+Steps 4, 5, 7 and 8 of [the build order](#the-build-order) are a design, and
+step 3's and step 6's offscreen checks are not yet run.
 
 ## Summary
 
@@ -861,8 +860,8 @@ offscreen-renderer checks for anything about a residency or a bind, each with a
 positive control that the same route draws before the cut, and windowed checks
 for the display. The second and third kinds are GPU legs the lead schedules.
 
-Steps 1 and 2, step 3's mechanism and step 6's mechanism are built, and each is
-described where it lives:
+Steps 1 and 2, step 3's mechanism and step 6's mechanism are described where
+they live:
 
 - The stream identity, the generation, the cut and ordered ingress (step 1):
   [`Puck.World.Protocol`](../../../src/Puck.World.Protocol/README.md) and the
@@ -883,8 +882,8 @@ described where it lives:
   `ResetIfCheckpointStale` and `RenderGraphSlotResults`.
 - Sharing by proof (step 6): [observation and display](../../architecture/worlds.md#observation-and-display).
 
-What is left is below. Step 3's offscreen checks and step 6's checks are open
-though their code is built.
+What is left is below: step 3's offscreen checks, step 6's checks and steps 4,
+5, 7 and 8.
 
 3. **The withdrawal reset's offscreen checks.**
    *Check, offscreen:* a residency that outlives a child
@@ -956,7 +955,7 @@ though their code is built.
    opportunity from the cut, since a capture of graph output cannot say what
    the swapchain held.
 
-Step 7 needs step 4; the other open steps depend only on built ones. Each
+Step 7 needs step 4; the other open steps depend on no other open step. Each
 guard is deleted in the step named for it above, never before.
 
 ## Systems considered
@@ -983,9 +982,9 @@ What the open steps build on or replace:
   unions every label a node stored since its generation began). Measure how often that restart
   happens on the benchmark route before adding it.
 - The lease an admission grants a stream after a lost connection. The default
-  of none is built: a remote observer's span closes as its session ends, which
-  blanks a neighbour's view on a network hiccup. The authored surface is not:
-  a `lease` member on an admission row, carried to the observer when the
+  of none holds today: a remote observer's span closes as its session ends,
+  which blanks a neighbour's view on a network hiccup. The authored surface is
+  open: a `lease` member on an admission row, carried to the observer when the
   stream is admitted, holding the closed span showable that long, and closed
   at once when the next session's first record arrives.
   [The hosted world on a client](../remote-content.md#the-design)
