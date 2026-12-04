@@ -81,11 +81,12 @@ public sealed partial record StateCellEntryNode(
     Line,
     Column
 );
-/// <summary>A <c>table</c> declaration: <c>table name [: Enum] [modifier]* { cellEntry* }</c> — the keyed-row
+/// <summary>A <c>table</c> declaration: <c>table name [: Kind | : Enum] [modifier]* { cellEntry* }</c> — the keyed-row
 /// sugar. Legal only where the owning vocabulary admits a state-row declaration (<c>state.world</c> alone, for the
 /// world vocabulary).</summary>
 /// <param name="Name">The declared row's name.</param>
-/// <param name="Kind">The inferred cell kind, or an empty string before the owning vocabulary lowers the declaration.</param>
+/// <param name="Kind">The cell kind written after the name (<c>: Fixed</c>), or an empty string for a kind the owning
+/// vocabulary infers from the row's values and modifiers.</param>
 /// <param name="Modifiers">The row-level modifier calls, in written order.</param>
 /// <param name="Cells">The body as written: cell entries (<see cref="StateCellEntryNode"/>), and the compile-time
 /// <c>let</c>, <c>for</c> and <c>if</c> statements that produce more of them, in written order.</param>
@@ -129,10 +130,11 @@ public sealed partial record StateTableDeclarationNode(
     /// than at the whole declaration. Empty when no enum is named.</summary>
     public SourceSpan EnumSpan { get; init; }
 }
-/// <summary>A <c>slot</c> declaration: <c>slot name [: Enum] [= value] [modifier]*</c> — the scalar-row sugar. Legal
+/// <summary>A <c>slot</c> declaration: <c>slot name [: Kind | : Enum] [= value] [modifier]*</c> — the scalar-row sugar. Legal
 /// only where the owning vocabulary admits a state-row declaration.</summary>
 /// <param name="Name">The declared row's name.</param>
-/// <param name="Kind">The inferred cell kind, or an empty string before the owning vocabulary lowers the declaration.</param>
+/// <param name="Kind">The cell kind written after the name (<c>: Fixed</c>), or an empty string for a kind the owning
+/// vocabulary infers from the row's value and modifiers.</param>
 /// <param name="Value">The optional default value expression, or <see langword="null"/> for an uninitialized
 /// slot (a row that gains its cell only once something writes it).</param>
 /// <param name="Modifiers">The row-level modifier calls, in written order.</param>
@@ -216,6 +218,9 @@ public sealed partial record StatePileTokenNode(
 /// then.</param>
 /// <param name="MemberIndex">The name a family declaration binds to each member's family index, written
 /// <c>[count] as i</c>, or <see langword="null"/>; the member's modifiers, cells and value read it.</param>
+/// <param name="TokenRowExpression">An interpolated token row name, written <c>of $"…"</c>, or <see langword="null"/>
+/// for a name written out; the owning vocabulary resolves it in the member's scope, so the member index a family binds
+/// reads in it, and <see cref="TokenRow"/> is empty until then.</param>
 public sealed partial record StatePileDeclarationNode(
     string Name,
     string TokenRow,
@@ -229,20 +234,21 @@ public sealed partial record StatePileDeclarationNode(
     int Line = 1,
     int Column = 1,
     ExpressionNode? NameExpression = null,
-    string? MemberIndex = null
+    string? MemberIndex = null,
+    ExpressionNode? TokenRowExpression = null
 ) : StatementNode(
     Offset,
     Length,
     Line,
     Column
 );
-/// <summary>A <c>grid</c> declaration: <c>grid name [: Enum] [modifier]* [{ cellEntry* }]</c> — the physical-lattice
+/// <summary>A <c>grid</c> declaration: <c>grid name [: Kind | : Enum] [modifier]* [{ cellEntry* }]</c> — the physical-lattice
 /// occupancy sugar. It mints both a <c>state.lattices</c> Grid topology (named identically to the declared row) and
 /// the row itself, over a <c>cellsOf</c> domain lying on that topology. Legal only where the owning vocabulary
 /// admits a state-row declaration.</summary>
 /// <param name="Name">The declared row's name, reused as the topology's own name.</param>
-/// <param name="Kind">The inferred cell kind, or an empty string before the owning vocabulary lowers the declaration
-/// (a board admits only <c>Int</c>/<c>Bool</c> — the owning vocabulary's own refusal, not a parse error).</param>
+/// <param name="Kind">The cell kind written after the name (<c>: Bool</c>), or an empty string for a kind the owning
+/// vocabulary infers (a board admits only <c>Int</c>/<c>Bool</c> — the owning vocabulary's own refusal, not a parse error).</param>
 /// <param name="Modifiers">The row- and topology-level modifier calls, in written order.</param>
 /// <param name="Cells">The declared initial cell entries and the compile-time statements that produce them, in written
 /// order — empty for a derived (<c>inverse</c>) board, which authors no cells of its own.</param>

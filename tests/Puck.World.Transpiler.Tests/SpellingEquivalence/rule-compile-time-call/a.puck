@@ -1,0 +1,16 @@
+// A builtin only the document language has, called in a rule over values the compiler knows, is the value it evaluates to.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let seats = ["north", "east", "south"]
+
+state {
+  world {
+    slot a = 0
+  }
+}
+
+rule "count" {
+  when a < 200
+  a = scalars("t")[0] + length(seats) + sum(map(range(0, 3), i => i * 2))
+}

@@ -5037,7 +5037,9 @@ editor's `tabSize` and `insertSpaces`. Every comment, blank-line run, numeric
 base, raw fence, and bare-or-quoted name survives; see
 [the printer's description](../../src/Puck.World.Transpiler/README.md#editor-tooling) for what it keeps. A source that
 does not parse is refused by name, left alone, and fails the run with exit 2 in
-every mode. `FormatProjectionLawTests` holds every tracked `.puck` source to
+every mode. So is a source whose print would not parse back to the same document (PUCK141, a printer defect): the
+printer reparses every print that differs from its source and compares the two trees, comments and layout aside, so
+`--check` never reports, and a write never makes, a rewrite that changes what the source means. `FormatProjectionLawTests` holds every tracked `.puck` source to
 what this pass prints and proves formatting never moves the document a source
 compiles to.
 

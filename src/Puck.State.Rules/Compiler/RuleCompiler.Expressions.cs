@@ -154,6 +154,23 @@ public static partial class RuleCompiler {
             }
 
             depth -= arity;
+            // An operation by its identity (`x + 0`, `x * 1`, `x / 1`, `x << 0`, `0 | x`) is its live operand: the
+            // operation never faults or rounds, so dropping it changes no value and keeps every fault the operand has.
+            if (!constant && (arity == 2) && (IdentityOperand(
+                first: (constants[depth] ? output[start].Constant : null),
+                kind: kind,
+                second: (constants[(depth + 1)] ? output[(count - 1)].Constant : null),
+                token: in token
+            ) is { } keepsFirst)) {
+                if (!keepsFirst) {
+                    output.AsSpan(start: (start + 1), length: (count - start - 1)).CopyTo(destination: output.AsSpan(start: start));
+                }
+                count--;
+                constants[depth] = false;
+                starts[depth++] = start;
+
+                continue;
+            }
             output[count++] = token;
             // Folding evaluates the subtree here and now, before anything has priced it. A subtree too long to fold
             // stays in the program, where the work sheet prices it like any other.
@@ -196,6 +213,21 @@ public static partial class RuleCompiler {
             ? tokens
             : output[..count]
         );
+    }
+    // Which operand an operation by its identity element leaves: true for the first (`x + 0`), false for the second
+    // (`0 + x`), null when neither constant operand is the identity in the operation's carrier, where one is the raw
+    // the carrier encodes 1 as. Only an operation that is exact on every finite value is listed.
+    private static bool? IdentityOperand(in CompiledExpressionToken token, CellKind kind, long? first, long? second) {
+        var one = (((token.CarrierKind ?? kind) == CellKind.Fixed) ? (1L << Puck.Maths.FixedQ4816.FractionBitCount) : 1L);
+
+        return token.Operation switch {
+            ExpressionOp.Add or ExpressionOp.BitOr or ExpressionOp.BitXor => ((second == 0L) ? true : ((first == 0L) ? false : null)),
+            ExpressionOp.Multiply => ((second == one) ? true : ((first == one) ? false : null)),
+            ExpressionOp.Divide => ((second == one) ? true : null),
+            ExpressionOp.Subtract or ExpressionOp.ShiftLeft or ExpressionOp.ShiftRight or ExpressionOp.ShiftRightLogical or
+                ExpressionOp.RotateLeft or ExpressionOp.RotateRight => ((second == 0L) ? true : null),
+            _ => null,
+        };
     }
     // The one walk every program, subprogram and fold body enters through. `memberKind` is the kind a bound family
     // member reads as inside a fold body; `argumentKinds` are the kinds a subprogram's own operands carry;

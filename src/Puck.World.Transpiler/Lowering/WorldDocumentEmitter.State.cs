@@ -11,9 +11,14 @@ namespace Puck.World.Transpiler.Lowering;
 // `state { world { table/slot/row declarations } }` (the concise-authoring surface over StateRow) — see
 // src/Puck.World.Transpiler/README.md's syntax-contract section for the exact grammar, lowering, and refusals.
 public static partial class WorldDocumentEmitter {
-    // A row's kind is inferred rather than authored, so this reads straight off Puck.State.CellKind rather than a
-    // construct member's admitted-word list.
+    // The cell kinds, read straight off Puck.State.CellKind rather than a construct member's admitted-word list.
     private static readonly HashSet<string> AdmittedRowKinds = [.. Enum.GetNames<CellKind>()];
+
+    // The type a record field's `: Type` names: a cell kind (`Fixed`), or else an enum, whose cells are Int ordinals.
+    private static (string Kind, string? Enum) AnnotatedKind(string annotation) =>
+        (AdmittedRowKinds.Contains(item: annotation) ? (annotation, null) : ("Int", annotation));
+    // A row declaration's kind: the one written after its name (`table x: Fixed`), which a computed whole value cannot
+    // show; Int for an enum's ordinals; else the kind its values and modifiers infer.
     private static readonly HashSet<string> TableCellModifiers = WorldConstructs.CellModifiersOf(enclosing: "world", keyword: "table");
 
     private static bool LowerStateSectionBlock(BlockNode block, JsonObject parent, DocumentScope scope) {
@@ -179,6 +184,14 @@ public static partial class WorldDocumentEmitter {
             block.Statements,
             scope
         )) {
+            // A template that declares rows over an enum carries the enum beside them, so a call of it here declares
+            // the enum as one written in the state block does.
+            if (stmt is EnumDeclarationNode enumNode) {
+                EnsureEnumRegistered(enumNode: enumNode, scope: rowScope);
+
+                continue;
+            }
+
             JsonObject? companionRow = null;
             var latticesBefore = ((stateObj["lattices"] as JsonArray)?.Count ?? 0);
             var rowObj = (stmt switch {
@@ -290,12 +303,15 @@ public static partial class WorldDocumentEmitter {
     ) {
         companionRow = null;
 
+        table = (StateTableDeclarationNode)StateRowKinds.Canonical(table);
         var written = DocumentLowering.ExpandCellBody(body: table.Cells, scope: scope).ToList();
         var initial = ((table.Initializer is { } initializer)
             ? InitializerCells(initializer: initializer, rowName: table.Name, scope: scope)
             : []);
 
-        table = table with { Kind = ((table.Enum is null) ? InferTableKind(initial: initial, scope: scope, table: table, written: written) : "Int") };
+        if (table.Kind.Length == 0) {
+            table = table with { Kind = (table.Enum is null ? InferTableKind(initial: initial, scope: scope, table: table, written: written) : "Int") };
+        }
         ValidateStateRowName(
             kind: "table",
             name: table.Name,
@@ -450,7 +466,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         scope = outer;
-        foreach (var (key, value) in initial) {
+        foreach (var (key, value, source) in initial) {
             if (key.StartsWith(value: '$')) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.StateDeclarationReservedKey,
@@ -460,7 +476,13 @@ public static partial class WorldDocumentEmitter {
             }
             cellsArr.AppendNode(item: new JsonObject {
                 ["key"] = key,
-                ["value"] = value?.DeepClone(),
+                ["value"] = (table.Kind == "Vector" ? value?.DeepClone() : LowerResolvedStateScalar(
+                    context: $"table '{table.Name}' cell '{key}'",
+                    expr: source,
+                    kind: table.Kind,
+                    scope: scope,
+                    value: value
+                )),
             });
         }
 
@@ -518,19 +540,21 @@ public static partial class WorldDocumentEmitter {
     // A table's `= value`: an array keys its elements 0, 1, ... in order, and an object keys each member by its name, so
     // a computed object (a `let`, a `with`, a builtin's result) writes its keys as they stand. Any other value is
     // refused where it is written, never dropped.
-    private static List<(string Key, JsonNode? Value)> InitializerCells(ExpressionNode initializer, string rowName, DocumentScope scope) {
-        var cells = new List<(string Key, JsonNode? Value)>();
+    private static List<(string Key, JsonNode? Value, ExpressionNode Source)> InitializerCells(ExpressionNode initializer, string rowName, DocumentScope scope) {
+        var cells = new List<(string Key, JsonNode? Value, ExpressionNode Source)>();
 
         switch (DocumentLowering.LowerValue(expr: initializer, scope: scope)) {
             case JsonArray elements:
                 for (var index = 0; (index < elements.Count); index++) {
-                    cells.Add(item: (index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), elements[index]));
+                    var source = (initializer is ArrayExpressionNode array && index < array.Elements.Count ? array.Elements[index] : initializer);
+
+                    cells.Add(item: (index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), elements[index], source));
                 }
 
                 break;
             case JsonObject members:
                 foreach (var (key, value) in members) {
-                    cells.Add(item: (key, value));
+                    cells.Add(item: (key, value, initializer));
                 }
 
                 break;
@@ -555,7 +579,10 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
-        slot = slot with { Kind = ((slot.Enum is null) ? InferSlotKind(scope: scope, slot: slot) : "Int") };
+        slot = (StateSlotDeclarationNode)StateRowKinds.Canonical(slot);
+        if (slot.Kind.Length == 0) {
+            slot = slot with { Kind = (slot.Enum is null ? InferSlotKind(scope: scope, slot: slot) : "Int") };
+        }
         ValidateStateRowName(
             kind: "slot",
             name: slot.Name,
@@ -638,6 +665,7 @@ public static partial class WorldDocumentEmitter {
     private sealed record PendingStateReference(PendingStateReferenceKind Kind, SourceSpan Span, string OwnRowName, string RowName, string? SecondaryRowName = null, int? Capacity = null);
 
     private static JsonObject LowerStatePileDeclaration(StatePileDeclarationNode pile, DocumentScope scope, List<PendingStateReference> pending) {
+        pile = pile with { TokenRow = DocumentLowering.ResolveRowReference(expression: pile.TokenRowExpression, scope: scope, written: pile.TokenRow), TokenRowExpression = null };
         ValidateStateRowName(
             kind: "pile",
             name: pile.Name,
@@ -778,7 +806,9 @@ public static partial class WorldDocumentEmitter {
     private static JsonObject LowerStateGridDeclaration(StateGridDeclarationNode grid, DocumentScope scope, JsonObject stateObj, List<PendingStateReference> pending) {
         var written = DocumentLowering.ExpandCellBody(body: grid.Cells, scope: scope).ToList();
 
-        grid = grid with { Kind = ((grid.Enum is null) ? InferGridKind(grid: grid, scope: scope, written: written) : "Int") };
+        if (grid.Kind.Length == 0) {
+            grid = grid with { Kind = (grid.Enum is null ? InferGridKind(grid: grid, scope: scope, written: written) : "Int") };
+        }
         ValidateStateRowName(
             kind: "grid",
             name: grid.Name,

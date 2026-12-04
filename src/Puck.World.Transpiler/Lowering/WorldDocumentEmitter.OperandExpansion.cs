@@ -23,8 +23,49 @@ public static partial class WorldDocumentEmitter {
         internal Syntax.SyntaxNode Expand(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
             Syntax.SourceLet let => ExpandLet(let: let, operand: operand),
             Syntax.SourceCall call when (TryExpandFold(call: call, operand: operand) is { } unrolled) => unrolled,
+            Syntax.SourceCall call when (TryExpandReduce(call: call, operand: operand) is { } reduced) => reduced,
             _ => Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: node),
         };
+
+        // `reduce(list, initial, (accumulator, item) => value)` over a list the compiler knows: the value with each element
+        // in turn in place of its item and the value so far in place of its accumulator, as a chain of `let … in` is
+        // written out (ExpandLet). An accumulator the compiler knows binds as a fold's element does; one that reads state
+        // is written in place only where the value reads it once or it is a plain read, so the program never evaluates
+        // a step more often than the author wrote it. Null for any other call, the rule's own `reduce(sum, row)`
+        // aggregate included.
+        private Syntax.SyntaxNode? TryExpandReduce(Syntax.SourceCall call, OperandExpressionNode operand) {
+            if ((call.Name != "reduce") ||
+                (call.Arguments is not [{ Name: null } list, { Name: null } initial, { Name: null, Value: Syntax.SourceLambda { AdditionalParameters: [var item] } step }])) {
+                return null;
+            }
+            if (CompileTimeList(node: list.Value, operand: operand) is not { } items) {
+                Refuse(message: DiagnosticText.Compose(
+                    fix: "Write the list as a literal, a 'let', a template parameter or a builtin such as range(1, 5), or aggregate a row with reduce(sum, row)",
+                    problem: "reduce(list, initial, (accumulator, item) => value) reads a list the compiler knows, and this one is not known at compile time"
+                ), span: operand.Span);
+                return new Syntax.Literal(Value: 0m);
+            }
+            scope.Budget.Collection(count: items.Count, span: operand.Span);
+            var accumulated = Fold(node: Expand(node: initial.Value, operand: operand), operand: operand);
+
+            foreach (var element in items) {
+                var body = Expand(node: BindName(name: item, node: step.Body, operand: operand, value: element), operand: operand);
+
+                if (IsCompileTime(node: accumulated)) {
+                    accumulated = Expand(node: BindName(name: step.Binder, node: body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: accumulated, operand: operand), scope)), operand: operand);
+                } else if ((Reads(name: step.Binder, node: body) > 1) && !IsPlainRead(node: accumulated)) {
+                    Refuse(message: DiagnosticText.Compose(
+                        fix: $"Read '{step.Binder}' once in the step, or fold part of the list into a rule local ('local part = reduce(…)') and reduce from it",
+                        problem: $"reduce's step reads its accumulator '{step.Binder}' more than once, and the accumulator reads state, so writing each step in place would evaluate the steps before it again"
+                    ), span: operand.Span);
+                    return new Syntax.Literal(Value: 0m);
+                } else {
+                    accumulated = Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [step.Binder] = accumulated }, node: body);
+                }
+                accumulated = Fold(node: accumulated, operand: operand);
+            }
+            return accumulated;
+        }
 
         private static bool FoldShaped(Syntax.SourceCall call) => ListFolds.Shaped(
             arguments: call.Arguments.Count,
@@ -123,18 +164,20 @@ public static partial class WorldDocumentEmitter {
         // a list, a collection builtin's result (range, map, concat and the rest), or a read of a list through a
         // compile-time record. Anything else (a row, a runtime name) is null.
         private JsonArray? CompileTimeList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            while (node is Syntax.SourceGroup group) { node = group.Value; }
-            var known = node switch {
-                Syntax.SourceList => true,
-                Syntax.SourceName { Quoted: false } name => (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
-                    scope.TryReadBinding(name.Name, out var bound) && (bound is JsonArray)),
-                Syntax.SourceCall call => DocumentBuiltins.Collections.ContainsKey(key: call.Name),
-                Syntax.SourceAccess or Syntax.SourceIndex => HasBoundRoot(node: node),
-                _ => false,
-            };
+            node = Syntax.Ungrouped(node: node);
 
-            return (known ? (DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope) as JsonArray) : null);
+            return (IsListShaped(node: node) ? (DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope) as JsonArray) : null);
         }
+        // Whether a node, ungrouped, can only be a list the compiler knows: a literal list, a binding holding one, a
+        // builtin's result, or a read through a compile-time value. A row name or a computed row name never is.
+        private bool IsListShaped(Syntax.SyntaxNode node) => node switch {
+            Syntax.SourceList => true,
+            Syntax.SourceName { Quoted: false } name => (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
+                scope.TryReadBinding(name.Name, out var bound) && (bound is JsonArray)),
+            Syntax.SourceCall call => DocumentBuiltins.Collections.ContainsKey(key: call.Name),
+            Syntax.SourceAccess or Syntax.SourceIndex => HasBoundRoot(node: node),
+            _ => false,
+        };
         // `let name = value in body`. A value the compiler knows binds as a fold's element does; any other value is
         // written in place of the name, which it may be only where the hand-written expression would hold it once,
         // or where it is a plain read, so the program never evaluates the value more often than the author did.
@@ -178,8 +221,8 @@ public static partial class WorldDocumentEmitter {
             Syntax.Literal or Syntax.SourceString or Syntax.SourceAtom => true,
             Syntax.SourceName { Quoted: true } => true,
             Syntax.SourceName { Name: "true" or "false" } => true,
-            Syntax.SourceName name => (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
-                !GetOrCreateDerivedState(scope: scope).ContainsKey(key: name.Name) && scope.TryReadBinding(name.Name, out _)),
+            Syntax.SourceName name => ((m_lambdaBinders?.Contains(item: name.Name) == true) || (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
+                !GetOrCreateDerivedState(scope: scope).ContainsKey(key: name.Name) && scope.TryReadBinding(name.Name, out _))),
             Syntax.SourceAccess access => ((Constant(access: access) is not null) || HasBoundRoot(node: access)),
             Syntax.SourceIndex index => (HasBoundRoot(node: index) && IsCompileTime(node: index.Index)),
             Syntax.SourceGroup group => IsCompileTime(node: group.Value),
@@ -187,9 +230,28 @@ public static partial class WorldDocumentEmitter {
             Syntax.Unary unary => IsCompileTime(node: unary.Operand),
             Syntax.Binary binary => (IsCompileTime(node: binary.Left) && IsCompileTime(node: binary.Right)),
             Syntax.Ternary ternary => (IsCompileTime(node: ternary.Condition) && IsCompileTime(node: ternary.WhenTrue) && IsCompileTime(node: ternary.WhenFalse)),
-            Syntax.SourceCall call => (DocumentBuiltins.Names.Contains(item: call.Name) && call.Arguments.All(predicate: argument => IsCompileTime(node: argument.Value))),
+            Syntax.SourceCall call => (DocumentBuiltins.Names.Contains(item: call.Name) && call.Arguments.All(predicate: IsCompileTimeArgument)),
             _ => false,
         };
+        // A builtin's argument the compiler knows: a value it knows, or a lambda the builtin applies to such values.
+        private bool IsCompileTimeArgument(Syntax.SourceArgument argument) =>
+            ((argument.Value is Syntax.SourceLambda lambda) ? IsCompileTimeLambda(lambda: lambda) : IsCompileTime(node: argument.Value));
+
+        // The parameters of the lambdas a compile-time check is inside, which the lambda's builtin binds as it evaluates.
+        private HashSet<string>? m_lambdaBinders;
+
+        // Whether a lambda a builtin applies is compile-time: its body reads only its own parameters and what the
+        // compiler knows.
+        private bool IsCompileTimeLambda(Syntax.SourceLambda lambda) {
+            var outer = m_lambdaBinders;
+
+            m_lambdaBinders = new HashSet<string>(collection: [.. (outer ?? []), lambda.Binder, .. lambda.AdditionalParameters], comparer: StringComparer.Ordinal);
+            try {
+                return IsCompileTime(node: lambda.Body);
+            } finally {
+                m_lambdaBinders = outer;
+            }
+        }
         // The body with the compile-time value in place of the name: a bare reading becomes ElementSyntax, a read
         // through a record or list the value holds reads at compile time as far as its keys are known, and an
         // interpolated string reading the name is lowered with the name bound. A lambda or let binding the same name

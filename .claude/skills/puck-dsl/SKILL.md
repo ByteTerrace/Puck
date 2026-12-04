@@ -16,6 +16,7 @@ description: "Maps the .puck parser, lowering, modules, let, template, for, map 
 ## Grammar that bites
 
 - Scalar members use a colon. A named block or bracketed collection uses its block or array directly. A `let` reference in a value position uses the name itself. Prefer a compile-time `map(range(...), ...)` or `for` for repeated authored data.
+- A row kind can be written in its header or on a cell value. `StateRowKinds` owns the canonical spelling. See [row declarations](../../../docs/reference/dsl.md#row-declarations-tableslotpilegrid).
 - A compile-time `for` expands before rules run. Generate locals and effects inside it. Place runtime conditions in the containing rule or in an admitted conditional effect. Nested rule forms in the generator can raise PUCK114.
 - PUCK037 means the vocabulary cannot lower a parsed form there. World rules use the admitted rule and effect forms for iteration and expiry. Cartridge control flow has its own lowering.
 - A kept evaluation must record all input dependencies. Read bindings through the scope so edits invalidate the result, or taint the evaluation for an external dependency. Pass values through `DocumentEvaluationBudget.Take` to preserve ownership and charging.
