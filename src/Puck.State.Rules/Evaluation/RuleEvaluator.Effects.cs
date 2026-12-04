@@ -580,7 +580,7 @@ public sealed partial class RuleEvaluator {
                     firing: in firing,
                     moved: out moved
                 );
-            case VectorCopyEffect or VectorMixEffect or VectorMeanEffect or VectorNearestEffect or VectorRememberEffect:
+            case VectorCopyEffect or VectorMixEffect or VectorMeanEffect or VectorNearestEffect or VectorRememberEffect or VectorPointEffect:
                 return FireVector(
                     effect: ((VectorEffect)effect),
                     firing: in firing,

@@ -94,19 +94,20 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <returns><see langword="true"/> when the mutation encoded.</returns>
     public static bool TryEncodeJournalMutation(WorldJournalEntry entry, out WorldAuthorityJournalEntry encoded, out string reason) {
         encoded = default;
-        if (!WorldSubmissionCodec.TryEncodeCommittedMutation(entry.Mutation, out var bytes, out var failure)) {
+        // A private mutation is its mutation as a block, then its draw history; the mutation is encoded once, in place.
+        var history = ((entry.DrawHistory is { Words.Count: > 0 } words) ? words : null);
+        var writer = new WireWriter();
+        var start = ((history is null) ? -1 : writer.BeginBlock());
+
+        if (!WorldSubmissionCodec.TryWriteCommittedMutation(failure: out var failure, mutation: entry.Mutation, writer: writer)) {
             reason = failure.ToString();
             return false;
         }
-        var kind = WorldAuthorityJournalEntryKind.Mutation;
-        if (entry.DrawHistory is { Words.Count: > 0 } history) {
-            var writer = new WireWriter();
-            writer.WriteBlock(bytes);
+        if (history is not null) {
+            writer.EndBlock(start: start);
             WriteDrawHistory(writer, history);
-            bytes = writer.ToArray();
-            kind = WorldAuthorityJournalEntryKind.PrivateMutation;
         }
-        encoded = new(entry.Tick, entry.EngineTick, bytes, kind);
+        encoded = new(entry.Tick, entry.EngineTick, writer.ToArray(), ((history is null) ? WorldAuthorityJournalEntryKind.Mutation : WorldAuthorityJournalEntryKind.PrivateMutation));
         reason = string.Empty;
         return true;
     }
@@ -144,10 +145,11 @@ public static partial class WorldAuthorityCheckpointCodec {
     // ---- server section ----
 
     // The server record, then its base document: a base byte-identical to the live document (every activation with no
-    // journaled edit) is a flag alone.
+    // journaled edit) is a flag alone. The writer starts at the documents' size and grows rather than being presized by
+    // the record's sizer, which would serialize every journaled mutation's JSON a second time.
     private static byte[] EncodeServer(WorldServerCheckpoint section) {
         var baseIsDefinition = section.BaseDefinitionJson.AsSpan().SequenceEqual(other: section.DefinitionJson);
-        var writer = new WireWriter(capacity: (WorldServerCheckpoint.Size(value: section) + 1 + (baseIsDefinition ? 0 : (sizeof(int) + section.BaseDefinitionJson.Length))));
+        var writer = new WireWriter(capacity: (section.DefinitionJson.Length + (baseIsDefinition ? 0 : section.BaseDefinitionJson.Length) + 4096));
 
         WorldServerCheckpoint.Write(writer: writer, value: section);
         writer.WriteBoolean(value: baseIsDefinition);

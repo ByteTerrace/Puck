@@ -1,3 +1,5 @@
+using Puck.Maths;
+
 namespace Puck.State;
 
 /// <summary>A <c>nearest</c>: the top-<c>k</c> keys of a vector table ranked against a query vector.</summary>
@@ -84,24 +86,36 @@ public static partial class ArenaVectorTransforms {
         using var matchesLease = arena.Scratch.Rent<VectorTransforms.NearestMatch>(length: request.K);
 
         var isFixedScore = into.Kind is (CellKind.Fixed or CellKind.Text);
+        var space = arena.Layout.SpaceOf(ordinal: from.RowOrdinal);
+        var euclidean = (space?.Metric == VectorMetric.Euclidean);
+        var withNorm = (isFixedScore || euclidean);
         var matches = matchesLease.Span;
         var selection = new VectorTransforms.NearestSelection(
             query: query.Span,
             results: matches,
             farthest: request.Farthest,
             isFixedScore: isFixedScore,
-            threshold: request.Threshold
+            metric: (space?.Metric ?? VectorMetric.Cosine),
+            threshold: (euclidean
+                ? EuclideanThreshold(threshold: request.Threshold, fixedScore: (into.Kind == CellKind.Fixed), space: space!)
+                : request.Threshold
+            )
         );
         var cursor = 0;
 
         while (arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: from.RowOrdinal)) {
             if (key != request.Exclude &&
                 Admits(arena: arena, key: key, whereRowOrdinal: request.WhereRowOrdinal) &&
-                arena.TryReadVectorMemory(rowOrdinal: from.RowOrdinal, key: key, withNorm: isFixedScore, components: out var components, norm: out var norm)) {
-                selection.Consider(key: arena.Keys[key: key], vector: components.Span, squaredNorm: isFixedScore ? norm : null);
+                arena.TryReadVectorMemory(rowOrdinal: from.RowOrdinal, key: key, withNorm: withNorm, components: out var components, norm: out var norm)) {
+                selection.Consider(key: arena.Keys[key: key], vector: components.Span, squaredNorm: withNorm ? norm : null);
             }
         }
         var matched = selection.Finish();
+
+        if (euclidean) {
+            WriteEuclideanScores(matches: matches[..matched], fixedScore: (into.Kind == CellKind.Fixed), space: space!);
+        }
+
         var mark = arena.BeginScope();
 
         if (!TryWriteRanking(
@@ -121,6 +135,32 @@ public static partial class ArenaVectorTransforms {
         return true;
     }
 
+    // A Euclidean threshold is a largest distance kept: squared component steps for an Int destination, a distance in
+    // the author's units for a Fixed one. The selector scores the negated squared distance, so the threshold enters the
+    // same negated domain; an author-unit distance becomes whole squared steps, floored, since squared distances are
+    // integers. A negative distance keeps nothing nearer than zero, so it reads as zero.
+    private static long? EuclideanThreshold(long? threshold, bool fixedScore, StateSpace space) {
+        if (threshold is not { } limit) {
+            return null;
+        }
+
+        return -(fixedScore
+            ? space.SquaredStepsWithin(distance: FixedQ4816.FromRawBits(value: Math.Max(val1: limit, val2: 0L)))
+            : limit
+        );
+    }
+    // Reads each retained Euclidean score back as the distance its destination holds: squared component steps for an
+    // Int row, or the distance in the author's units for a Fixed row. Ranking is already settled, so this changes no
+    // order.
+    private static void WriteEuclideanScores(Span<VectorTransforms.NearestMatch> matches, bool fixedScore, StateSpace space) {
+        for (var rank = 0; (rank < matches.Length); rank++) {
+            var squared = VectorTransforms.NearestSelection.EuclideanDistance(score: matches[rank].Score);
+
+            matches[rank] = (matches[rank] with {
+                Score = (fixedScore ? space.Distance(squaredSteps: squared).Value : squared),
+            });
+        }
+    }
     private static bool TryOpenRanking(StateArena arena, int rowOrdinal, int k, out ArenaRowLayout layout, out VectorTransformRefusal refusal) {
         layout = default;
 

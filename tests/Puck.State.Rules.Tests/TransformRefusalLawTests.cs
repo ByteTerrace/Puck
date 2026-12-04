@@ -11,7 +11,7 @@ namespace Puck.State.Rules.Tests;
 /// <see cref="ArenaVectorTransforms"/> unchanged. A kernel the authored <c>solveFinite</c> transform lowers to (the
 /// assignment and knapsack models) shares <c>solveFinite</c>'s verdict codes, since one refusal slot records them all.</summary>
 public sealed class TransformRefusalLawTests {
-    private static readonly string[] Vectors = ["Copy", "Mean", "Mix", "Nearest", "Remember"];
+    private static readonly string[] Vectors = ["Copy", "Mean", "Mix", "Nearest", "Point", "Remember"];
     // Each case that lowers from another transform, by the transform whose codes it reports.
     private static readonly Dictionary<string, string> LoweredFrom = new(comparer: StringComparer.Ordinal) {
         ["SolveAssignment"] = nameof(ArenaTransform.SolveFinite),

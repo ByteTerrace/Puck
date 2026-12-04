@@ -10,5 +10,5 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <param name="principal">The principal to carry.</param>
     /// <returns><see langword="true"/> when the principal can be written.</returns>
     public static bool CarriesPrincipal(Principal principal) =>
-        ((principal == Principal.World) || WorldWireTags.TryToWire(value: principal.Kind, wire: out _));
+        ((principal == Principal.World) || WorldGrantWire.TryToWire(value: principal.Kind, wire: out _));
 }

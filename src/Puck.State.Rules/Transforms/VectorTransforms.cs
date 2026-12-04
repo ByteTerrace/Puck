@@ -73,6 +73,11 @@ public static partial class ArenaTransforms {
             reader: reader,
             remember: remember
         ),
+            VectorPointEffect point => PointOf(
+            faulted: ref faulted,
+            point: point,
+            reader: reader
+        ),
             _ => null,
         });
 
@@ -85,10 +90,11 @@ public static partial class ArenaTransforms {
         if (transform is null) {
             // A remember is the one arm whose key must name a cell before the transform exists, so its own key is
             // what failed rather than the arm's shape.
-            reason = ((effect is VectorRememberEffect)
-                ? "a remember's destination key names no cell the catalog interns"
-                : $"'{(effect?.Describe ?? "an unbound arm")}' is not a vector transform this arena applies"
-            );
+            reason = (effect switch {
+                VectorRememberEffect => "a remember's destination key names no cell the catalog interns",
+                VectorPointEffect => "a point component answered no number (absent or faulted), so there is no position to write",
+                _ => $"'{(effect?.Describe ?? "an unbound arm")}' is not a vector transform this arena applies",
+            });
 
             return false;
         }
@@ -100,6 +106,33 @@ public static partial class ArenaTransforms {
         return true;
     }
 
+    // Evaluates each component in the firing's state; a component that answers no number, or a caller with no state to
+    // read, leaves no position, and the caller refuses the arm by name.
+    private static ArenaTransform? PointOf(VectorPointEffect point, IStateReader? reader, ref bool faulted) {
+        if (reader is null) {
+            return null;
+        }
+
+        var raw = new long[point.Components.Count];
+        var frame = new EvaluationFrame(reader: reader);
+
+        for (var index = 0; (index < raw.Length); index++) {
+            if (!RuleExpressions.Evaluate(frame: ref frame, kind: CellKind.Fixed, program: point.Components[index]).TryFinite(raw: out raw[index])) {
+                return null;
+            }
+        }
+
+        return new ArenaTransform.Point(
+            IntoKey: KeyOf(
+                faulted: ref faulted,
+                key: point.Key,
+                keyFrom: point.KeyFrom,
+                reader: reader
+            ),
+            IntoRowOrdinal: point.RowOrdinal,
+            RawComponents: raw
+        );
+    }
     private static ArenaTransform? MixOf(VectorMixEffect mix, IStateReader? reader, ref bool faulted) {
         var terms = new ArenaMixTerm[mix.Terms.Count];
 

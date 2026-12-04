@@ -25,7 +25,11 @@ public sealed partial record WorldScopedReplayCheckpoint([WireSent(Cap = WireLim
     /// <returns>The copy.</returns>
     /// <exception cref="InvalidOperationException">The continuation does not read back as it was written.</exception>
     public static WorldScopedReplayCheckpoint Copy(WorldScopedReplayCheckpoint scope) {
-        var reader = new WireReader(bytes: WireRecordSupport.Encode(value: scope));
+        // Written once into a growing writer and read from its own buffer: no sizing pass and no array copy.
+        var writer = new WireWriter();
+
+        Write(value: scope, writer: writer);
+        var reader = new WireReader(bytes: writer.WrittenSpan);
         var copy = Read(reader: ref reader);
 
         if (!reader.TryFinish(failure: out var failure)) { throw new InvalidOperationException(message: failure.ToString()); }

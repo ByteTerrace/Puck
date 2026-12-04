@@ -64,7 +64,7 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <summary>The one envelope version this codec writes and reads. An envelope of any other version is refused
     /// before its payload is read; there is no compatibility reader. Raise it whenever the envelope or body layout
     /// changes, and never reuse an earlier value.</summary>
-    public const ushort SupportedVersion = 51;
+    public const ushort SupportedVersion = 52;
 
     /// <summary>Encodes a full checkpoint.</summary>
     /// <param name="checkpoint">The checkpoint to encode.</param>
@@ -114,23 +114,13 @@ public static partial class WorldAuthorityCheckpointCodec {
         writer.WriteBlock(value: bytes);
     }
 
-    // The one end-of-section discipline: reads a section's record, then asks the reader for its single TryFinish, so
-    // a truncated or trailing-byte section refuses by the section's name.
+    // Decodes a section's record exactly (WireRecordSupport.TryDecode), so a truncated or trailing-byte section refuses
+    // by the section's name.
     internal static bool TryDecodeSection<TSection>(byte[] bytes, string name, out string reason, out TSection section) where TSection : IWireRecord<TSection> {
-        var reader = new WireReader(bytes: bytes);
-        var decoded = TSection.Read(reader: ref reader);
+        var decoded = WireRecordSupport.TryDecode(bytes: bytes, value: out section, failure: out var failure);
 
-        if (!reader.TryFinish(failure: out var failure)) {
-            section = default!;
-            reason = $"{name} section: {failure}";
-
-            return false;
-        }
-
-        section = decoded;
-        reason = string.Empty;
-
-        return true;
+        reason = (decoded ? string.Empty : $"{name} section: {failure}");
+        return decoded;
     }
 
     /// <summary>Decodes a full checkpoint.</summary>

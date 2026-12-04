@@ -279,11 +279,11 @@ public static class WorldAdmissionDoor {
                 comparisonType: StringComparison.Ordinal
             )) {
                 verdict = new WorldAdmissionVerdict(
-                    trustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: entry),
-                    identityDomain: sourceAuthority,
-                    identitySubject: string.Empty,
-                    templates: entry.Grants,
-                    tier: entry.Tier
+                    TrustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: entry),
+                    IdentityDomain: sourceAuthority,
+                    IdentitySubject: string.Empty,
+                    Templates: entry.Grants,
+                    Tier: entry.Tier
                 );
 
                 return null;
@@ -311,11 +311,11 @@ public static class WorldAdmissionDoor {
 
         if ((sessionNamed ?? wildcard) is { } matched) {
             verdict = new WorldAdmissionVerdict(
-                trustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: matched),
-                identityDomain: sourceAuthority,
-                identitySubject: string.Empty,
-                templates: matched.Grants,
-                tier: matched.Tier
+                TrustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: matched),
+                IdentityDomain: sourceAuthority,
+                IdentitySubject: string.Empty,
+                Templates: matched.Grants,
+                Tier: matched.Tier
             );
 
             return null;
@@ -438,11 +438,11 @@ public static class WorldAdmissionDoor {
                     matchesVouching
                 ) {
                     verdict = new WorldAdmissionVerdict(
-                        trustIdentity: trustIdentity,
-                        identityDomain: (domain ?? string.Empty),
-                        identitySubject: (subject ?? string.Empty),
-                        templates: entry.Grants,
-                        tier: entry.Tier
+                        TrustIdentity: trustIdentity,
+                        IdentityDomain: (domain ?? string.Empty),
+                        IdentitySubject: (subject ?? string.Empty),
+                        Templates: entry.Grants,
+                        Tier: entry.Tier
                     );
 
                     return true;
@@ -469,11 +469,11 @@ public static class WorldAdmissionDoor {
                 (row.Subject == subject)
             ) {
                 verdict = new(
-                    trustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: row),
-                    identityDomain: issuer,
-                    identitySubject: subject,
-                    templates: row.Grants,
-                    tier: row.Tier
+                    TrustIdentity: WorldAdmissionTrustIdentity.FromEntry(entry: row),
+                    IdentityDomain: issuer,
+                    IdentitySubject: subject,
+                    Templates: row.Grants,
+                    Tier: row.Tier
                 );
                 return true;
             }

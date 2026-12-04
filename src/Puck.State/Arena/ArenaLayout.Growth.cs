@@ -44,7 +44,7 @@ public sealed partial class ArenaLayout {
         return new ArenaLayout(rows: rows, rowColumns: m_rowColumns, columns: columns, columnRows: m_columnRows, rowOfCellSlot: owners,
             rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase, dependents: m_dependents, codeDependents: m_codeDependents,
             cellSlotCount: cells, vectorByteCount: vectors, laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount,
-            poolCount: m_poolCount, poolWordCount: m_poolWordCount, options: Options);
+            poolCount: m_poolCount, poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
     }
 
     internal ArenaJournalEntry Remap(ArenaJournalEntry entry, ArenaLayout next) {

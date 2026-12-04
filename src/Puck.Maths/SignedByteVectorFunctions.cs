@@ -46,6 +46,54 @@ public static class SignedByteVectorFunctions {
     /// <param name="components">The vector components.</param>
     /// <returns>The exact sum of squares.</returns>
     public static long SumOfSquares(ReadOnlySpan<sbyte> components) => Dot(left: components, right: components);
+    /// <summary>Returns the exact squared Euclidean distance between two signed 8-bit vectors from their dot product and
+    /// squared norms, by |a − b|² = |a|² + |b|² − 2a·b: every term is an exact integer, so the result is exact and a
+    /// caller that already holds the norms (a cache, a query computed once) pays one dot product per pair.</summary>
+    /// <param name="dot">The exact dot product of the two vectors.</param>
+    /// <param name="sumA">The exact squared norm of the first vector.</param>
+    /// <param name="sumB">The exact squared norm of the second vector.</param>
+    /// <returns>The exact squared distance, in component steps squared.</returns>
+    public static long SquaredDistanceFromProducts(long dot, long sumA, long sumB) => ((sumA + sumB) - (2L * dot));
+    /// <summary>Divides each component sum by a common divisor, rounding half to even, into signed 8-bit components: the
+    /// exact weighted mean of positions, with no renormalization.</summary>
+    /// <param name="components">The component sums.</param>
+    /// <param name="divisor">The divisor, non-zero: a weight total or a count.</param>
+    /// <param name="destination">The destination components; must be as long as <paramref name="components"/>.</param>
+    /// <returns><see langword="true"/> when every quotient lies in [-127, 127]; otherwise <see langword="false"/>, with
+    /// <paramref name="destination"/> partly written.</returns>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> differs in length from
+    /// <paramref name="components"/>, or <paramref name="divisor"/> is zero.</exception>
+    public static bool TryDivideRounded(ReadOnlySpan<long> components, long divisor, Span<sbyte> destination) {
+        if (destination.Length != components.Length) {
+            throw new ArgumentException(message: "Vector lengths must match.", paramName: nameof(destination));
+        }
+        if (divisor == 0L) {
+            throw new ArgumentException(message: "The divisor must be non-zero.", paramName: nameof(divisor));
+        }
+
+        var magnitude = (ulong)Math.Abs(value: divisor);
+
+        for (var index = 0; (index < components.Length); index++) {
+            var value = components[index];
+            var (quotient, remainder) = Math.DivRem(left: (ulong)Math.Abs(value: value), right: magnitude);
+            var rounded = FixedPointRounding.RoundToNearestTiesToEven(distanceToNext: (magnitude - remainder), distanceToTruncated: remainder, truncated: quotient);
+
+            if (rounded > 127UL) {
+                return false;
+            }
+
+            destination[index] = (sbyte)(((value < 0L) != (divisor < 0L)) ? -(long)rounded : (long)rounded);
+        }
+
+        return true;
+    }
+    /// <summary>Computes the exact squared Euclidean distance between two signed 8-bit vectors.</summary>
+    /// <param name="left">The first vector.</param>
+    /// <param name="right">The second vector.</param>
+    /// <returns>The exact squared distance, in component steps squared.</returns>
+    /// <exception cref="ArgumentException">Thrown when vector lengths differ.</exception>
+    public static long SquaredDistance(ReadOnlySpan<sbyte> left, ReadOnlySpan<sbyte> right) =>
+        SquaredDistanceFromProducts(dot: Dot(left: left, right: right), sumA: SumOfSquares(components: left), sumB: SumOfSquares(components: right));
     /// <summary>Computes the exact cosine similarity between two signed 8-bit vectors in Q48.16 fixed-point format.</summary>
     /// <param name="left">The first vector.</param>
     /// <param name="right">The second vector.</param>

@@ -156,9 +156,9 @@ treated as leads and reopened. These checks changed the plan:
 | Interest | All bodies, only the recipient's own, or a radius. The radius uses a shared sweep grid, cached per origin and radius, then a float distance test. A recipient with no body receives nothing under a radius. | `src/Puck.World.Server/WorldInterestFrame.cs:83`; `src/Puck.World.Protocol/Protocol/WorldSnapshot.cs:215`, `:220` |
 | Shared encoding | Encoded body bytes are reused between streams that have the same image and the same baseline. | `src/Puck.World.Server/WorldInterestFrame.cs:147` |
 | The snapshot's tail | Each field cell repeats its region and field names as strings and embeds a JSON observation. The header repeats the authority's name. | `src/Puck.World.Server/WorldFederationCodec.cs:973`, `:1008`, `:1020` |
-| Input upstream | An intent writes all 32 numeric lanes as 64 bits each, moved or not. | `src/Puck.World.Protocol/Protocol/WorldWireCodec.cs:561`; `src/Puck.World.Schema/PlayerIntent.cs:16` |
+| Input upstream | An intent writes all 32 numeric lanes as 64 bits each, moved or not. | `src/Puck.World.Protocol/Protocol/WorldWireCodec.cs:301`; `src/Puck.World.Schema/PlayerIntent.cs:16` |
 | Input answers | `WorldInputAnswer` carries the owner, epoch, sequence and tick, and nothing of the body. | `src/Puck.World.Protocol/Protocol/WorldInputPublication.cs:42` |
-| Documents | A definition is sent whole as compact JSON; four submission unions are JSON through a reflection resolver. | `src/Puck.World.Server/WorldFederationProjectionSink.cs:178`, `:254`; `src/Puck.World.Protocol/Protocol/WorldSubmissionCodec.cs:98`, `:644`, `:707` |
+| Documents | A definition is sent whole as compact JSON; four submission unions are JSON through a reflection resolver. | `src/Puck.World.Server/WorldFederationProjectionSink.cs:178`, `:254`; `src/Puck.World.Protocol/Protocol/WorldSubmissionCodec.cs:100`, `:615`, `:681` |
 | Checkpoints | One full, uncompressed image per capture, encoded under the row's gate on the step thread. The envelope's version is bumped by hand. | `src/Puck.World.Server/WorldAuthorityCheckpointCodec.cs:48`, `:54`; `src/Puck.World.Silo/WorldSiloHost.Checkpoints.cs:85`, `:219` |
 | Exact state, where it already travels | A transfer commit carries exact fixed-point position and velocities. The checkpoint carries every body section exactly. | `src/Puck.World.Server/WorldTransferEscrow.cs:296`; `src/Puck.World.Server/WorldBodySections.cs:19`, `:95` |
 
@@ -776,6 +776,12 @@ re-records what it invalidates in the same change.
    recipient is sent the continuation.
 7. **The links (`wire-links`).** Convert the submission, federation control, replay and peer
    forms, the unions that are JSON today, and the masked intent. It is code size's step 4.
+   *Built so far:* the grant vocabulary's codecs live beside their types (`WorldGrantWire`), so
+   `WorldGrant`, `WorldAdmissionGrant` and `WorldAdmissionVerdict` are generated records; the
+   mutation, command and rebuild leaves are written once, in place, behind a patched length
+   (`WireWriter.BeginBlock`), and the mutation's sizer counts its JSON without keeping it. Still
+   hand-written: the command union and the rebuild leaf (sized by a scratch write), the JSON
+   unions, and the tape's own leaves, which encode once and then copy into their block.
    *Check:* no hand-written `Write` or `Read` over the wire types remains outside the declared
    escapes; an intent with one moved lane is counted at its new size.
 8. **Bodies as anchors (`body-anchors`).** Only if step 3's trace shows second-order residuals

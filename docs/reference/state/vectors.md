@@ -68,6 +68,52 @@ names don't take part. A document spells a space flat, with `model`,
 `StateSpace.ExtendJson`. The lock files each embedded text under
 `EmbeddingText.Hash`: the content pin of the text's UTF-8 bytes.
 
+## Positions in a euclidean space
+
+A space's `metric` decides what its vectors mean. The default, `cosine`, holds
+directions that a model produced, as above. A `euclidean` space holds positions:
+observations measured in your own units, such as a creature's speed, heading and
+hunger, compared by distance rather than by angle.
+
+```puck
+state {
+  spaces {
+    space features { metric: euclidean dimensions: 8 scale: 0.05 }
+  }
+  world {
+    table centroids space(features) capacity(4) {
+      calm = [0, 0, 0, 0, 0, 0, 0, 0]
+      brisk = [1.5, -2, 0.25, 0, 0, 0, 0, 6.35]
+    }
+    slot sensed space(features)
+    slot group = ""
+  }
+}
+
+rule "classify" {
+  when request == 1
+  mode: Edge
+  transform point(into: sensed, from: [speed, heading, 0.25, 0, 0, 0, 0, pace])
+  transform nearest(from: centroids, query: sensed, into: group, k: 1)
+}
+```
+
+A euclidean space names no model or revision. Its `scale` is the size of one
+component step in your units: each component holds -127 to 127 steps, so an axis
+here spans ±6.35. Choose the scale so your largest value fits and your finest
+difference is still a step apart. `StateSpace.TryQuantize` turns a position into
+components by dividing each value by the scale and rounding half to even, exactly
+on the fixed-point bits, and refuses a position more than 127 steps out on any
+axis rather than clamping it into a different place.
+
+A euclidean row's cells are written as numeric lists in your units, one value
+per dimension, and the compiler quantizes them. Any in-range position is
+admitted, the origin included; there is no length rule. `embed(...)` and
+embedded strings are refused in a euclidean space, and `puck embed lock`
+ignores it. `point(into, from: [...])` evaluates one expression per dimension
+when its rule fires and writes the quantized position into one vector cell; it
+refuses a cosine destination with `VectorMetricMismatch`.
+
 ## Bake groups from a fixed dataset
 
 Use `puck embed cluster` when you have a fixed set of numeric exemplars and
@@ -97,6 +143,18 @@ changes what `nearest`, `mean`, `mix`, or `remember` already mean in a world.
 In particular you must not normalize the centroids and expect cosine
 `nearest` to reproduce Euclidean assignments.
 
+To classify live observations by those groups, print the centroids themselves
+as a table of positions for a euclidean space:
+
+```sh
+puck embed cluster route-observations.json --clusters 4 --seed 42 --centroids routeCentroids --scale 0.05 --centroid-space features
+```
+
+Each coordinate is rounded half to even to a multiple of `--scale`, the space's
+scale, so the numeric lists quantize with no further rounding; a centroid more
+than 127 steps out is refused with a request for a coarser scale. At runtime,
+`point` places the observation and `nearest` names its group.
+
 For an NPC that adapts to play, the group can be one part of its context key.
 Keep route eligibility and per-route outcome estimates in state. Update an
 estimate on a completed trip, once per attempt ID, and choose among routes
@@ -105,13 +163,16 @@ that are currently legal. Repeated trips still carry evidence, even if
 
 ## How vectors are stored
 
-A vector is a `StateVector`: an immutable array of signed 8-bit components,
-normalized so its length is 127. A model's floating-point output is quantized
+A vector is a `StateVector`: an immutable array of signed 8-bit components. In a
+cosine space it is normalized so its length is 127; a euclidean space's
+positions keep the length their values give. A model's floating-point output is quantized
 once, when it's embedded, and from then on every operation is exact integer
 arithmetic. That's what makes vector state reproducible on every machine and
 backend.
 
-`StateVector.TryCreate` admits a vector only when:
+`StateVector.TryCreate` admits a vector by its space's metric. A euclidean
+position needs only 8 to 1,024 components with none equal to -128. A cosine
+vector is admitted only when:
 
 - It has 8 to 1,024 components.
 - No component is -128, so every component lies in -127 to 127.
@@ -205,7 +266,14 @@ with a capacity of 3.
 | `mix` | `into`, `terms: [{ from, weight }, …]` | Writes the weighted sum of vectors, renormalized. |
 | `remember` | `into`, `key`, `from`, `unlessWithin` | Stores a vector unless the table already holds a near duplicate. |
 | `mean` | `from`, `into`, and optionally `where` | Writes the renormalized average of a table's vectors. |
+| `point` | `into`, `from: [expr, …]` | Writes a position from one expression per dimension (euclidean spaces only). |
 | copy | `into = from` | Copies one vector into a vector cell unchanged. |
+
+In a euclidean space each transform works on positions: `nearest` ranks by
+distance, `mix` and `mean` take means rather than renormalized sums, and
+`remember`'s threshold is a distance. Each section below gives both. The
+similarity functions (`similarity`, `dot`) compare directions, so the compiler
+refuses `similarity` in a euclidean space with `VectorMetricMismatch`.
 
 ### nearest
 
@@ -233,6 +301,13 @@ parameters narrow the ranking:
 
 Equal scores are ordered by key, in ordinal order.
 
+In a euclidean space, `nearest` ranks by the exact squared distance between
+positions, nearest first (farthest first with `farthest`). An `Int` destination
+holds each match's squared distance in component steps; a `Fixed` or `Text`
+destination holds, or ranks by, the distance in the space's units. A
+`threshold` is the largest distance kept, in the same units as the destination
+(with `farthest`, the smallest).
+
 ### mix
 
 `mix` multiplies each term by its integer weight, adds them component by
@@ -241,6 +316,9 @@ each weight is a nonzero integer from -1,000 to 1,000. A negative weight pushes
 the result away from that term. If the terms cancel to zero, the transform is
 refused with `VectorMixZero`. Renormalization uses exact integer arithmetic, so
 repeated mixes over a long run neither drift in length nor collapse toward zero.
+In a euclidean space `mix` writes the weighted mean of its terms, each component
+rounded half to even; only weights that sum to zero are refused, and the origin
+is a valid result.
 
 ### remember
 
@@ -249,14 +327,17 @@ capacity, unless some *other* cell of the table already has a cosine similarity
 of at least `unlessWithin` with it. The threshold is a decimal from 0 to 1. A
 skipped near duplicate is a success that writes nothing: the table already
 remembers that direction. A new key is subject to the table's capacity, and with
-`evicts` it drops the oldest memory. An existing key is rewritten in place.
+`evicts` it drops the oldest memory. An existing key is rewritten in place. In a
+euclidean space `unlessWithin` is a distance in the space's units, at least 0:
+a stored position at most that far away counts as a near duplicate.
 
 ### mean
 
 `mean` averages the vectors of a keyed table, optionally only those whose key is
 true in a `where` row, and writes the renormalized result into one vector cell. A
 mean with no admitted candidates, or whose sum is zero, is refused with
-`VectorMeanEmpty`.
+`VectorMeanEmpty`. In a euclidean space it writes the arithmetic mean, rounded
+half to even, which may be the origin.
 
 ### Guarantees
 
