@@ -175,9 +175,9 @@ RTX 4070, 2560×1440, D3D12, warm:
   Probe hit cache 143 MB, program 138 MB, mesh region 216 MB.
 
 RTX 2060, 1920×1080, developer build:
-- **Gallery GPU time:** about 63 ms on current runs (far over the 16.7 ms bar),
-  with 95 missed refreshes in 600 settled frames from probe and bake jobs
-  overrunning their service deadline (29–36 ms fences).
+- **Gallery spawn (settled, quiet, D3D12):** frames 20.3 ms average, 23.0 ms
+  p99, GPU-bound at 19.4–20.4 ms on a 75 % grid: views 7.20 (its filter 2.93),
+  resolve 3.02, surface 1.65, composite 1.14.
 - **At the glass:** half rate, GPU-bound, 1.77M glass triangles all at
   collapse level 0.
 - **`views` at night:** about 2 ms by day and about 12 ms at night at the
@@ -223,7 +223,7 @@ plan depends on an earlier session: every lead works from this file and
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-desktop-rtx2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install once it has one (restart step 4); windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
 | `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | the networking and wire areas end to end, client/server play included; each pushed tip checked on Linux, AMD and RADV and joined to the lead's authority as a remote client; bringing Puck's GPU path up on it; runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
@@ -276,14 +276,10 @@ the full text):
 **Where each partner stands:**
 - **RTX 2060:** the M1 consumer leg. Its player build takes the official
   world package (`worlds/official`, below), joins a hosted authority and
-  reports every red step on the join path. Its `puck` MCP server runs an old build that
-  speaks lease protocol 7, so `puck_world_start` is refused there. Keeping
-  each machine's CLI and MCP installs current as the code changes is the
-  agents' job, never the owner's (the owner's ruling). The front is meant to
-  follow each new Release build of `src/Puck.Cli` by itself (the puck-world
-  skill, "Changing the adapter"), so a front still answering protocol 7
-  after a fresh build is a tooling defect to fix at its cause, not an
-  approval to ask for. Its
+  reports every red step on the join path. Keeping each machine's CLI and MCP installs current as the code changes is
+  the agents' job, never the owner's (the owner's ruling). Its 16 GB is tight
+  for a benchmark beside an agent session: Claude Code's memory reaper killed
+  a `gallery` leg mid-route, so its benchmark runs with nothing else open. Its
   openings change (level-3 painting openings feed the irradiance volume)
   took its before and after timings outside a quiet window; they wait for a
   quiet re-reading.
