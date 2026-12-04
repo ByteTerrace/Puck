@@ -88,14 +88,14 @@ if (!fs.existsSync(mainMjs)) {
       const analysis = await engine.analyzeCosts(draft);
       assert.equal(analysis.ok, true, JSON.stringify(analysis.errors));
       assert.equal(analysis.validated, false);
-      assert.ok(analysis.validationErrors.some((error) => error.message.includes('the maximum of')));
+      assert.ok(analysis.validationErrors.some((error) => error.message.includes('Hz tick')));
       assert.equal(analysis.report.modelId, 'puck.cost.portable-model.v1');
       assert.equal(typeof analysis.report.resources.journalAllowanceBytes, 'bigint');
       assert.ok(BigInt(analysis.report.heuristicWorkUnitsPerTick) > 4000000n);
 
       const compiled = await engine.compile(draft);
       assert.equal(compiled.ok, false);
-      assert.ok(compiled.errors.some((error) => error.message.includes('the maximum of')));
+      assert.ok(compiled.errors.some((error) => error.message.includes('Hz tick')));
     } finally {
       await engine.dispose();
     }

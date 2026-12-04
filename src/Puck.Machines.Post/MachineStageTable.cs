@@ -50,7 +50,9 @@ public static class MachineStageTable {
 
                 return Outcome(result: QueuedHostContractProbe.VerifyCheckpoint(withContent: factory.WithContent));
             }),
-            new("queued-host-backpressure", isConcurrent, context => {
+            // Alone: its producer waits a synchronous deadline for a full queue's oldest segment, which the host's
+            // below-normal machine worker cannot meet while the concurrent stages hold every core at normal priority.
+            new("queued-host-backpressure", false, context => {
                 var factory = hosts(context);
 
                 return Outcome(result: QueuedHostContractProbe.VerifyBackpressure(withContent: factory.WithContent));
