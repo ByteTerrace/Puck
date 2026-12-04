@@ -131,6 +131,78 @@ regress even for a wave, the order changes: the relay of a session's stream
 (remote-content step 7) and decision 10's lighting overlay are built first,
 and steps 1 to 3 below land after them. The design does not change.
 
+## The presentation guarantee
+
+[The disclosure guarantee](../disclosure.md#what-is-guaranteed-and-to-whom)
+states what a recipient learns from the state it is delivered. This is its
+statement for what a recipient is shown:
+
+> Every pixel, sound and kept product presented for a session is a function
+> of content delivered to that session's stream inside the span it is drawn
+> under, and of authored presentation that reads no world state. A product
+> made for anyone else is reused for it only when that product is the same
+> function of the same delivered inputs.
+
+"Kept product" covers everything a frame reads that outlives the frame:
+temporal history, irradiance and its feedback, shadow maps, reflections,
+glass and caustic layers, light arriving through a portal, baked meshes and
+their tiers, exports and captures. The guarantee is met when each of those is
+either built from the session's own delivered content or bound by a key
+computed from those inputs. A shadow cast by a body the session was not
+delivered therefore cannot reach its frame: the shadow's inputs include the
+body, and the session's key does not.
+
+Wall time, GPU and memory channels stay outside it, as they are outside the
+state guarantee: that a shared product was already resident is a timing
+signal, not content.
+
+Frame sharing by coverage tried to meet this by stating, per frame, which
+records were read. Content keys meet it by construction: a key names its
+inputs, and a session can only compute the key of inputs it was delivered.
+
+## How sharing returns: the next leap
+
+Deferring is accepted only with its return built straight after, as the
+lead machine's next leap, not as backlog. The return has two parts, and both
+must work before the lapse is closed.
+
+1. **Content-keyed scene products** (the overlay in
+   [decision 10](../streaming-and-memory.md#decision-10-a-world-is-resident-once-and-an-instance-is-an-overlay-on-it)).
+   Today meshes, regions, the tier board and trace geometry are keyed by
+   content. The leap extends the key to every per-residency product the cost
+   table above lists: draw tables, irradiance and its feedback, shadow
+   cascades. Each product's key is computed from the inputs its build reads,
+   as the session's stream delivered them: the static field, the placements
+   and bodies the stream discloses, the lights, and the authored settings. Two
+   residencies whose keys are equal bind one product; any difference in a
+   disclosed input separates them. A residency keeps per instance only what
+   its own state moves, which is decision 10's ruling unchanged.
+   `SdfMeshAudience` and the audience door of `SdfMeshOcclusion.Stage` are the
+   per-view filter this needs over a shared draw list (open question 3), so
+   they stay.
+2. **The session's own stream relayed to a remote viewer**
+   ([remote-content step 7](../remote-content.md#the-build-order-remaining-work)).
+   Step 7 as written multiplexes onto `WorldSessionRelay`, which step 3 here
+   deletes. Its replacement opens a stream of the session itself from the
+   authority to the client that presents the screen, ordered and cut like any
+   other stream, so the client draws the screen from content delivered to that
+   session. A second client watching the same screen opens its own stream
+   unless the two sessions share one disclosure class, which
+   `WorldImageClasses` already decides on the authority.
+
+**The lapse closes** when both of these hold, on the RTX 4070 and the 2060:
+
+- the residency census (verification request 1) shows no draw table,
+  irradiance volume or shadow cascade held twice for residencies whose keys
+  match;
+- a remote viewer's self-view screen draws its session again.
+
+**How it is proven.** Each content key is a silent invariant: a missing
+input in a key shares a product across a disclosure difference. Each key
+gets an adversarial review by a family other than its author's, and a law
+that changes one disclosed input and finds the key changed. Running cannot
+show this, so the law outlives the rewrite.
+
 ## Summary
 
 - **The invariant shrinks** to the chokepoint's own: content travels with the
@@ -450,7 +522,15 @@ For the lead. None was run by this lane.
    since the overlay is the planned return of
    sharing and its invariant (no view's draw list holds a draw disclosed to
    another audience) is the one the overlay needs.
-4. **The order, if the owner will not let the two capabilities lapse.** See
+4. **How much lighting a key can share.** A key that includes every
+   disclosed body separates two residencies whenever their disclosures differ
+   by one moving body, which in a busy zone is most of the time. The overlay
+   only pays if lighting splits into a static part keyed by the static field,
+   static lights and placements, and a per-instance part for the bodies.
+   Whether the irradiance and shadow builds split that way today, and what
+   the per-instance part costs, decides the leap's shape. Owner: the lane
+   that designs the overlay, before it builds.
+5. **The order, if the owner will not let the two capabilities lapse.** See
    [what the owner is asked](#what-the-owner-is-asked). Owner: the owner,
    through the lead.
 
