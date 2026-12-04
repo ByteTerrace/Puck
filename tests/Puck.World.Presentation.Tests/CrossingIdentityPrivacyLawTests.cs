@@ -1115,11 +1115,14 @@ public sealed class CrossingIdentityPrivacyLawTests {
     );
 
     // THE LAW: when a live drive ends, a seat this authority's catalog owns is bound to the live catalog identity again,
-    // and the drive's detached copy is discarded. The drive's own write (a fact written while the seat drove the taped
-    // projection) is never saved, the owner's later edit is untouched, the two differences are narrated as drift on
+    // and the drive's detached copy is discarded. The owner's edit after recording is untouched and narrated as drift on
     // replay.profile, and a live write after the drive ends is saved to the catalog. A cancel and a drive that reaches its
-    // target end through the same door. The red leg leaves the seat on the detached copy: it is not the owned identity,
-    // and the live write after the drive stays on the copy and is never saved.
+    // target end through the same door. The cancel leg also writes a fact onto the copy while the drive holds it: that
+    // write is never saved and is narrated as drift. Only the cancel leg makes it, because the copy's projection is
+    // simulation state (the continuation hash folds each seat's profile), so a write the tape never carried, made before a
+    // driven tick, is a divergence at that tick by construction. The leg that steps its tick writes nothing beside the tape
+    // and must match the recording at every driven tick. The red leg leaves the seat on the detached copy: it is not the
+    // owned identity, and the live write after the drive stays on the copy and is never saved.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1127,12 +1130,14 @@ public sealed class CrossingIdentityPrivacyLawTests {
         using var directory = new TemporaryDirectory(prefix: "puck-privacy-rebind-");
         var hub = new WorldOutputHub();
         var sink = new RecordingNarrationSink();
+        var drive = new RecordingNarrationSink();
 
         using var attached = hub.AttachNarrationSink(sink: sink);
         using var fixture = Fixtures.FreshServer(catalogNarration: hub);
         var server = fixture.Server;
         var catalog = server.Profiles;
 
+        using var driveAttached = server.AttachNarrationSink(sink: drive);
         var (tape, owned) = RecordOwnedSeat(directory: directory.RootPath, fixture: fixture);
 
         Assert.True(condition: catalog.TrySetFact(changed: out _, identity: owned, key: Name(value: "laterFact"), reason: out var reason, value: 7), userMessage: reason);
@@ -1142,13 +1147,17 @@ public sealed class CrossingIdentityPrivacyLawTests {
         var driven = server.Population.EntryBody(index: 0)!.Profile!;
 
         Assert.NotSame(actual: driven, expected: owned);
-        Assert.True(condition: catalog.TrySetFact(changed: out _, identity: driven, key: Name(value: "drivenFact"), reason: out reason, value: 5), userMessage: reason);
+        if (cancel) {
+            Assert.True(condition: catalog.TrySetFact(changed: out _, identity: driven, key: Name(value: "drivenFact"), reason: out reason, value: 5), userMessage: reason);
+        }
         EndDrive(cancel: cancel, fixture: fixture, tape: tape);
 
+        Assert.Contains(collection: drive.Narrations, filter: static narration => ((narration.Channel == "replay.drive") && narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "every driven tick matched the recording")));
+        Assert.DoesNotContain(collection: drive.Narrations, filter: static narration => narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "divergence"));
         Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 0)!.Profile);
         Assert.Null(@object: Fact(identity: owned, key: "drivenFact"));
         AssertUnchanged(before: before, catalog: catalog, owned: owned);
-        Assert.Contains(collection: sink.Narrations, filter: static narration => ((narration.Channel == "replay.profile") && narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "fact 'drivenFact' drifted since record-start — taped 5, live none")));
+        Assert.Equal(expected: cancel, actual: sink.Narrations.Exists(match: static narration => ((narration.Channel == "replay.profile") && narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "fact 'drivenFact' drifted since record-start — taped 5, live none"))));
         Assert.Contains(collection: sink.Narrations, filter: static narration => ((narration.Channel == "replay.profile") && narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "fact 'laterFact' drifted since record-start — taped none, live 7")));
 
         Assert.True(condition: catalog.TrySetFact(changed: out var changed, identity: server.Population.EntryBody(index: 0)!.Profile!, key: Name(value: "liveFact"), reason: out reason, value: 9), userMessage: reason);

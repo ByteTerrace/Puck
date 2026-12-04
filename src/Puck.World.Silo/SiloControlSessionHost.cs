@@ -74,10 +74,7 @@ public sealed class SiloControlSessionHost(WorldSiloHost silo, SiloConsoleRoutin
                 try {
                     session = routing.CreateControlSession(
                         target,
-                        Principal.Peer(
-                            peer.BodyIndex,
-                            peer.Admission.Generation
-                        ),
+                        peer.Identity,
                         command => SiloControlAdmission.Allows(
                             command: command,
                             identity: identity,

@@ -32,6 +32,10 @@ public static class VulkanShaderCapabilities {
     /// <summary>The SPIR-V storage-image formats beyond the core set, including R8 and R8G8 handoff visibility.
     /// Requires the device's <c>shaderStorageImageExtendedFormats</c> feature.</summary>
     public const uint StorageImageExtendedFormats = 49u;
+    /// <summary>The SPIR-V <c>StorageImageWriteWithoutFormat</c> capability, with which a probe kernel writes its output
+    /// storage image with no format qualifier (<c>-fspv-use-unknown-image-format</c>). Requires the device's
+    /// <c>shaderStorageImageWriteWithoutFormat</c> feature.</summary>
+    public const uint StorageImageWriteWithoutFormat = 56u;
     /// <summary>The SPIR-V <c>StorageBufferArrayDynamicIndexing</c> capability, with which the mesh words' slab read
     /// indexes an array of storage buffers. Requires the device's <c>shaderStorageBufferArrayDynamicIndexing</c>
     /// feature.</summary>
@@ -79,6 +83,7 @@ public static class VulkanShaderCapabilities {
         (Int64Atomics, "Int64Atomics", "the shaderBufferInt64Atomics feature every device is created with"),
         (ClipDistance, "ClipDistance", "the shaderClipDistance feature every device is created with"),
         (StorageImageExtendedFormats, "StorageImageExtendedFormats", "the shaderStorageImageExtendedFormats feature every device is created with"),
+        (StorageImageWriteWithoutFormat, "StorageImageWriteWithoutFormat", "the shaderStorageImageWriteWithoutFormat feature every device is created with"),
         (StorageBufferArrayDynamicIndexing, "StorageBufferArrayDynamicIndexing", "the shaderStorageBufferArrayDynamicIndexing feature every device is created with"),
         (ImageQuery, "ImageQuery", "Vulkan core"),
         (GroupNonUniform, "GroupNonUniform", "Vulkan 1.1 core"),

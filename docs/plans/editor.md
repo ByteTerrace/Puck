@@ -2,8 +2,6 @@
 
 In-world editing tools inside `Puck.World`: edits are grant-checked, journaled document mutations; selection, gizmos, camera, grid and measurements are per-seat presentation state; feel and bindings live in `worlds/standard/editor.puck`.
 
-Built: E1 build mode, E5 inspector (`world.inspect`, 32×96 per-seat text budget), E9 cost/timing (`world.cost`, on-demand `world.gpu-timing` readout), E11 source-preserving `world.save` for authored rows, E14 time travel (`world.history`), per-principal `world.undo`/`world.redo`, P13 GPU hover picking (`SdfWorldPicker`, `WorldPickMapBuilder`), tabletop pointer plane dragging (`WorldTabletopFrame.TryPointerCell`), and `view.isolate` for prototype shapes.
-
 ## Open packages
 
 - **E1 follow-ups (from [modeling authoring](modeling-authoring.md)):** accept `.puck` expressions with units in `world.row.set`/`world.row.step` instead of raw JSON, and add `world.flip` over `CreationMirror`.

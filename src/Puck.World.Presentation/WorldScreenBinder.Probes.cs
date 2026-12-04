@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.Versioning;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Platform;
@@ -89,9 +88,12 @@ public sealed partial class WorldScreenBinder {
         }
     }
 
-    // The render adapter's own kernel host, opened the first time a probe whose trigger reads a rendered source starts,
-    // on the adapter the render device reported; woken once per publish.
+    // The kernel host for probes whose trigger reads a rendered source, opened the first time one starts: a device of its
+    // own on the adapter the render device reported where the host shares surfaces with it, else the render device
+    // itself (GpuDeviceProbeKernelHost). Signalled once per publish.
     private IRenderedProbeKernelHost? m_renderedKernels;
+    // The render device the latest publish ran on, which a kernel host on the render device records on.
+    private IGpuDeviceContext? m_probeDevice;
 
     /// <summary>Declares that a probe writes a texture, so a screen may show it, and whether that output is external content
     /// (<see cref="WorldCaptureFills.IsExternalProbe"/>), which a capture shows the placeholder in place of. Idempotent.</summary>
@@ -176,6 +178,9 @@ public sealed partial class WorldScreenBinder {
 
             return false;
         }
+        if (!m_exportsSurfaces) {
+            return TryOpenDeviceKernels(fault: out fault, host: out host);
+        }
         if (m_renderAdapterLuid is not { } adapterLuid) {
             fault = "the render adapter reports no LUID yet";
 
@@ -233,11 +238,14 @@ public sealed partial class WorldScreenBinder {
         return (Ok: true, Message: $"screen {index} showing probe '{id}'");
     }
     /// <summary>Reads a named camera's offscreen view as a kernel input ring, registering the view for export on first
-    /// request; the ring arrives at a later publish. The exported image is a Direct3D 12 simultaneous-access texture a
-    /// probe kernel host's Direct3D 11 <c>OpenSharedResource1</c> opens, and each frame is published with the value its
-    /// write signals on a shared fence the kernel waits for: on the Direct3D 12 host the render device's own texture and
-    /// fence, and on the Vulkan host a texture and fence made on the binder's headless Direct3D 12 device, which the
-    /// render device imports to write and signal (<see cref="IGpuSurfaceTransferFactory.TryImportWritable"/>). A camera of
+    /// request; the ring arrives at a later publish. On a host that shares surfaces (Windows), the exported image is a
+    /// Direct3D 12 simultaneous-access texture a probe kernel host's Direct3D 11 <c>OpenSharedResource1</c> opens, and each
+    /// frame is published with the value its write signals on a shared fence the kernel waits for: on the Direct3D 12 host
+    /// the render device's own texture and fence, and on the Vulkan host a texture and fence made on the binder's headless
+    /// Direct3D 12 device, which the render device imports to write and signal
+    /// (<see cref="IGpuSurfaceTransferFactory.TryImportWritable"/>). On any other host it is an image of the render device
+    /// alone, which the ring carries (<see cref="ProbeKernelInput.Ring.Images"/>) and a kernel on the render device reads
+    /// after the copy its queue already holds (<see cref="GpuDeviceProbeKernelHost"/>). A camera of
     /// the boot world exports its camera registration's view; a camera of a world shown through a screen exports the view
     /// a level presenting that world films it through for its probes (<see cref="WorldNestedScreens{TChild}.TryProbeCamera"/>),
     /// moving to another level's when that one closes, which is a new generation.</summary>
@@ -294,34 +302,28 @@ public sealed partial class WorldScreenBinder {
             return false;
         }
 
-        var feed = (OperatingSystem.IsWindowsVersionAtLeast(major: 10, minor: 0, build: 10240)
-            ? (boot
-                ? GetOrAddViewExport(camera: camera!)
-                : GetOrAddPresentedViewExport(
-                    camera: presented,
-                    key: ProbeKey(id: cameraName, world: world)
-                ))
-            : null);
-        var image = ((feed is null)
-            ? null
-            : Runtime?.NodeOf(instance: feed.Name)?.ExportedImage);
+        var feed = (boot
+            ? GetOrAddViewExport(camera: camera!)
+            : GetOrAddPresentedViewExport(
+                camera: presented,
+                key: ProbeKey(id: cameraName, world: world)
+            ));
+        var image = Runtime?.NodeOf(instance: feed.Name)?.ExportedImage;
 
         generation = image;
         ring = ((image is null)
             ? null
             : ReadyRing(
-                feed: feed!,
+                feed: feed,
                 image: image,
                 latch: DeliveryLatch.Capture()
             ));
         fault = ((ring is not null)
             ? ""
-            : ((feed is null)
-                ? "view export needs Windows 10"
-                : (feed.Withheld
-                    ? "view export withheld: its latest frame was rendered under a delivery span that has ended"
-                    : "view export awaiting a first rendered frame")));
-        if ((ring is not null) && (reader is not null)) { GetOrAddProbeFeed(id: reader).Sample(view: feed!); }
+            : (feed.Withheld
+                ? "view export withheld: its latest frame was rendered under a delivery span that has ended"
+                : "view export awaiting a first rendered frame"));
+        if ((ring is not null) && (reader is not null)) { GetOrAddProbeFeed(id: reader).Sample(view: feed); }
 
         return (ring is not null);
     }
@@ -404,7 +406,6 @@ public sealed partial class WorldScreenBinder {
     // frame into the export (SetNestedCameraViews sets it on the node), and the view is shown outside the world while it
     // exports, so it renders at its refresh whether or not a screen shows it. An export of a level that no longer films
     // the camera moves to the one that does.
-    [SupportedOSPlatform("windows10.0.10240")]
     private ViewExportFeed GetOrAddPresentedViewExport(string key, WorldNestedCamera camera) {
         if (m_viewExports.TryGetValue(
             key: key,
@@ -484,9 +485,7 @@ public sealed partial class WorldScreenBinder {
     // Registers (idempotent) the camera's view for export — the same registration a screen would show
     // (RegisterCameraView), so a camera already filmed by a screen gains export with no second render. An export-only
     // camera (no screen names it) is a view the display shows directly, so it renders at its refresh like a shown one, at
-    // its declared extent, the extent of the image it exports. Every caller already guards TryGetViewExport's own
-    // OS-version check before reaching here.
-    [SupportedOSPlatform("windows10.0.10240")]
+    // its declared extent, the extent of the image it exports.
     private ViewExportFeed GetOrAddViewExport(WorldCamera camera) {
         var name = m_registrationNames.Of(
             camera: camera,
@@ -543,8 +542,12 @@ public sealed partial class WorldScreenBinder {
     }
     // Provisions every requested ring whose extent the current one does not match, then reads each feed's liveness
     // from its ring, and wakes the render adapter's kernel host so every kernel whose trigger published runs. Runs once
-    // per publish, after the camera device is serviced, on the render thread.
+    // per publish, after the camera device is serviced, on the host loop's thread: the loop produces the frame
+    // (HostLoop.Run's produce) on the thread that services the probe hosts (ISnapshotInputCapture.CaptureFrame), one
+    // after the other, so the feeds are never read and changed at once.
     private void ServiceProbeFeeds(IGpuDeviceContext deviceContext) {
+        m_probeDevice = deviceContext;
+
         foreach (var feed in m_probeFeeds.Values) {
             if (feed.Request is { Width: > 0, Height: > 0 } request) {
                 if (
@@ -572,15 +575,12 @@ public sealed partial class WorldScreenBinder {
     }
     private void ProvisionProbeOutput(IGpuDeviceContext deviceContext, ProbeFeed feed, int width, int height) {
         feed.Release();
-        feed.Fault = ((m_renderAdapterLuid is { } adapterLuid)
-            ? ProvisionProbeRing(
-                adapterLuid: adapterLuid,
-                deviceContext: deviceContext,
-                feed: feed,
-                height: height,
-                width: width
-            )
-            : "the render adapter reports no LUID");
+        feed.Fault = ProvisionProbeRing(
+            deviceContext: deviceContext,
+            feed: feed,
+            height: height,
+            width: width
+        );
         feed.Refusal = feed.Fault;
         m_extentRevision++;
     }
@@ -590,6 +590,7 @@ public sealed partial class WorldScreenBinder {
     private void ReleaseProbeFeeds() {
         m_renderedKernels?.Dispose();
         m_renderedKernels = null;
+        m_probeDevice = null;
 
         foreach (var feed in m_probeFeeds.Values) {
             feed.Release();

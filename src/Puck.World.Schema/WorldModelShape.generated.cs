@@ -3783,6 +3783,7 @@ public static partial class WorldModelShape {
                 M("durability", typeof(global::Puck.World.WorldDestinationDurability), typeof(global::Puck.World.WorldDestination), "Durability", Read | Write | Required, static value => ((global::Puck.World.WorldDestination)value).Durability),
                 M("scope", typeof(global::Puck.World.WorldDestinationScope), typeof(global::Puck.World.WorldDestination), "Scope", Read | Write, static value => ((global::Puck.World.WorldDestination)value).Scope),
                 M("selector", typeof(global::Puck.World.WorldGroupSelector), typeof(global::Puck.World.WorldDestination), "Selector", Read | Write, static value => ((global::Puck.World.WorldDestination)value).Selector),
+                M("starts", typeof(global::System.Boolean), typeof(global::Puck.World.WorldDestination), "Starts", Read | Write, static value => ((global::Puck.World.WorldDestination)value).Starts),
             ],
             []),
         T(typeof(global::Puck.World.WorldDeviceProfile), true, JsonTypeInfoKind.Object, null,

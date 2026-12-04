@@ -856,6 +856,8 @@ internal sealed class Win32SourceReaderSharedGraph : Win32SourceReaderCameraGrap
     protected override void OnStopping() => m_stream?.CancelStart();
 
     /// <inheritdoc/>
+    public string BytecodeExtension => Win32ProbeKernelBench.BytecodeExtension;
+    /// <inheritdoc/>
     public bool TryAttachKernel(in ProbeKernelRequest request, PublishBuffer<ProbeReading> ring, [NotNullWhen(true)] out IProbeKernelRun? run, out string fault) => m_bench.TryAttach(
         fault: out fault,
         refusal: Refuse(request: in request),

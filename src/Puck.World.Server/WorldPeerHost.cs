@@ -209,6 +209,10 @@ public sealed class WorldPeerHost : IDisposable {
     public bool IsListening => (ListenEndpoint is not null);
     /// <summary>Gets the bound endpoint, or <see langword="null"/> while not listening.</summary>
     public string? ListenEndpoint { get; private set; }
+    /// <summary>Gets the endpoint this authority tells peers it is reached at: the live document's
+    /// <c>host.authority</c> when it declares one, else the bound endpoint, or <see langword="null"/> while it declares
+    /// none and does not listen.</summary>
+    public string? ReachedAt => (m_server.DeclaredEndpoint ?? ListenEndpoint);
 
     // A peer of another build is refused by the peer handshake before this host ever sees a link, so the refusal is
     // narrated here, once per connection, naming both wire identities.
@@ -1400,7 +1404,7 @@ public sealed class WorldPeerHost : IDisposable {
                     var refusal = await WorldTravelerProjection.StreamAsync(
                         m_server,
                         observation,
-                        (m_server.DeclaredEndpoint ?? ListenEndpoint ?? m_server.AuthorityIdentity),
+                        (ReachedAt ?? m_server.AuthorityIdentity),
                         stream,
                         ct,
                         credential.IsValid
@@ -1543,7 +1547,7 @@ public sealed class WorldPeerHost : IDisposable {
             return true;
         }
 
-        var declaredEndpoint = (m_server.DeclaredEndpoint ?? ListenEndpoint);
+        var declaredEndpoint = ReachedAt;
         // Read the body and its address inside the same gated operation that decided it is live.
         var local = ((declaredEndpoint is { } localEndpoint)
             ? await ExecuteAuthenticatedAsync(credential, () => (WorldLocalForwardedAuthority.IsLiveTransferredPrincipal(

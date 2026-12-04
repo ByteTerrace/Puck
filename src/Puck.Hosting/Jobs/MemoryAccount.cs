@@ -198,6 +198,20 @@ public sealed class MemoryAccount {
     private int m_pressure;
     private long m_pressureAt;
     private long m_pressureTrims;
+    // How many times each cause marked pressure (Press), by its place in PressureCauses: which signal drives the trims.
+    private readonly long[] m_pressureMarks = new long[PressureCauses.Length];
+    private static readonly string[] PressureCauses = ["play-refused", "past-limit", "over-limit", "low-memory", "device-refused"];
+    private const int PlayRefused = 0;
+    private const int PastLimit = 1;
+    private const int OverLimit = 2;
+    private const int LowMemory = 3;
+    private const int DeviceRefused = 4;
+
+    // Under m_gate: marks pressure for the next frame's trim (ServicePressure), counting its cause.
+    private void Press(int cause) {
+        m_pressure = 1;
+        m_pressureMarks[cause]++;
+    }
 
     /// <summary>Initializes a new instance of the <see cref="MemoryAccount"/> class.</summary>
     /// <param name="availablePhysicalBytes">Reads the machine's free memory, in bytes, or <see langword="null"/> where the
@@ -301,8 +315,8 @@ public sealed class MemoryAccount {
 
     /// <summary>Gets how many times authoring work that found the machine without room made the process give back what
     /// it holds and no longer uses: the collector's dead and uncommitted heap and the native allocator's unused pages
-    /// (<see cref="ReclaimRequested"/>), with the caches' idle claims asked for at the frame's next pressure service
-    /// (<see cref="ServicePressure"/>).</summary>
+    /// (<see cref="ReclaimRequested"/>). Play's caches are not asked: what they hold during a bake is the bake's own
+    /// output, which the next read would restore.</summary>
     public long Reclaims => Interlocked.Read(location: ref m_reclaims);
 
     // Makes the process give back what it holds and no longer uses, for authoring work the machine's measured room
@@ -310,9 +324,9 @@ public sealed class MemoryAccount {
     // garbage is not free until the collector has collected and decommitted it. A refused bake allocates little, so
     // nothing else brings that collection on, and the garbage would otherwise count as memory the machine lacks for as
     // long as the bake stands refused. Outside the account's lock, on the refused owner's thread, which holds whatever
-    // its caller holds: so it calls the collector and the allocator, which take no lock of ours, and leaves the caches
-    // to the frame thread. False when the last reclaim is too recent or the process has allocated too little since for
-    // another to free anything.
+    // its caller holds: so it calls the collector and the allocator, which take no lock of ours. It marks no pressure,
+    // so play's caches keep what they hold (Refused). False when the last reclaim is too recent or the process has
+    // allocated too little since for another to free anything.
     private bool ReclaimForAuthoring() {
         var now = m_clock();
         var allocated = GC.GetTotalAllocatedBytes(precise: false);
@@ -322,7 +336,6 @@ public sealed class MemoryAccount {
             if ((m_reclaimAt != 0L) && (((now - m_reclaimAt) < ReclaimInterval) || ((allocated - m_reclaimAllocated) < ReclaimAllocatedBytes))) { return false; }
             m_reclaimAt = Math.Max(val1: 1L, val2: now);
             m_reclaimAllocated = allocated;
-            m_pressure = 1;
         }
         _ = Interlocked.Increment(location: ref m_reclaims);
         Volatile.Write(location: ref m_reclaimIndex, value: GC.GetGCMemoryInfo(kind: GCKind.Any).Index);
@@ -828,7 +841,7 @@ public sealed class MemoryAccount {
             var low = m_readLowMemory();
             lock (m_gate) {
                 // The machine turning short asks the caches to give back once, as a limit falling under a pool does.
-                if (low && !m_lowMemory) { m_pressure = 1; }
+                if (low && !m_lowMemory) { Press(cause: LowMemory); }
                 // Do not credit an allocation that raced the sample as if it were already in that reading.
                 var held = Math.Min(heldBefore, HeldOf(PhysicalMemory.Host));
                 // A measured limit (MeasuredLimit) above the last one, or a low-memory signal that cleared, may be room a
@@ -1023,19 +1036,20 @@ public sealed class MemoryAccount {
     // against its taker, and marks pressure, so the caches trim and the elastic owners give back: no caller of such
     // storage handles a refusal, so refusing it ends the presentation. True when the bytes are admitted. A promise (a
     // reservation's floor) is admitted without a count: the ledger counts the grant when its bytes are allocated.
-    private bool AdmitPastLimit(PhysicalMemory pool, string taker, long bytes, bool givesWay, bool promise = false) {
+    // Authoring storage apart from play that is refused here asks play for nothing (Refused, `trimsPlay`).
+    private bool AdmitPastLimit(PhysicalMemory pool, string taker, long bytes, bool givesWay, bool promise = false, bool trimsPlay = true) {
         if (givesWay) {
-            Refused(owner: taker, pool: pool);
+            Refused(owner: taker, pool: pool, trimsPlay: trimsPlay);
 
             return false;
         }
         if (promise) {
-            if (bytes > 0L) { m_pressure = 1; }
+            if (bytes > 0L) { Press(cause: PastLimit); }
 
             return true;
         }
         m_pools[((int)pool)].GrantOverLimit(bytes: bytes, taker: taker);
-        m_pressure = 1;
+        Press(cause: PastLimit);
 
         return true;
     }
@@ -1204,6 +1218,7 @@ public sealed class MemoryAccount {
             AuthoringOnPlayBar = (host && m_authoringOnPlayBar),
             AuthoringPromised = (host ? AuthoringPromised : 0L),
             LastRefusedOwner = state.LastRefusedOwner,
+            PressureMarks = string.Join(separator: ',', values: PressureCauses.Select(selector: (cause, index) => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{cause}:{m_pressureMarks[index]}"))),
             Passed = (host ? (m_passedBytes + m_finishingBytes) : 0L),
             AuthoringRoom = (host ? (m_authoringOnPlayBar ? 0L : Math.Max(val1: 0L, val2: AuthoringRoomLocked())) : null),
             OverLimitTakers = [.. state.OverLimitBy
@@ -1222,13 +1237,17 @@ public sealed class MemoryAccount {
         };
     }
     // Under m_gate: counts a refused admission. A refusal is admission working, not pressure: pressure is a limit that
-    // fell under what its pool holds, a device that refused, or storage admitted past a limit.
-    private void Refused(PhysicalMemory pool, string owner, bool trim = true) {
+    // fell under what its pool holds, a device that refused, or storage admitted past a limit. The one exception is play
+    // refused under the authored bar while play's caches hold bytes, which asks them to give back (`trimsPlay`). Authoring
+    // refused for the machine's room never does: play's caches during a bake hold the bake's own output (the meshes it
+    // just published, the irradiance scene's retained geometry), whose release the next read restores at once, so a
+    // trim for authoring's sake undoes the bake's work in progress rather than giving it room.
+    private void Refused(PhysicalMemory pool, string owner, bool trimsPlay) {
         var state = m_pools[(int)pool];
         state.Refusals++;
         state.LastRefusedOwner = owner;
-        if (trim && pool == PhysicalMemory.Host && m_hostBar is not null && (m_ownerHeld[OwnerIndexOf(allowance: MemoryAllowance.Play, memoryClass: MemoryClass.Cached)] > 0L)) {
-            m_pressure = 1;
+        if (trimsPlay && pool == PhysicalMemory.Host && m_hostBar is not null && (m_ownerHeld[OwnerIndexOf(allowance: MemoryAllowance.Play, memoryClass: MemoryClass.Cached)] > 0L)) {
+            Press(cause: PlayRefused);
         }
     }
     // Under m_gate: marks pressure when what a pool holds and has promised past its limit, beyond the forced job and the
@@ -1249,7 +1268,7 @@ public sealed class MemoryAccount {
             if (m_hostBar is { } bar) { over = Math.Max(val1: over, val2: (BarHeld - Math.Min(val1: bar, val2: (m_budget ?? DefaultBudget)))); }
         }
 
-        if (over > state.PressureOver) { m_pressure = 1; }
+        if (over > state.PressureOver) { Press(cause: OverLimit); }
         state.PressureOver = over;
     }
     // Under m_gate: hands the forced allowance on for a holder that asked to (Owner.PassForced) once its reservation past
@@ -1369,7 +1388,7 @@ public sealed class MemoryAccount {
             segmentState.RefusedAt = m_clock();
             segmentState.RefusedWait = ((segmentState.RefusedWait == 0L) ? RefusalProbeInterval : Math.Min(val1: (2L * segmentState.RefusedWait), val2: MostRefusalProbeInterval));
             state.DeviceRefusals++;
-            m_pressure = 1;
+            Press(cause: DeviceRefused);
         }
     }
 
@@ -1609,7 +1628,7 @@ public sealed class MemoryAccount {
         // Under the account lock. Repeat requests for the same refused peak are a single wait.
         private bool RefusePeak(long peak) {
             if (m_refusedPeak != peak) {
-                m_account.Refused(pool: PhysicalMemory.Host, owner: Name);
+                m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: !m_account.Apart(allowance: m_allowance));
                 m_refusedPeak = peak;
             }
             return false;
@@ -1747,13 +1766,13 @@ public sealed class MemoryAccount {
                 var givesWay = MemoryClasses.GivesWay(memoryClass: EffectiveClass);
 
                 if ((EffectiveClass == MemoryClass.Cached) && !m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host)) {
-                    m_account.Refused(PhysicalMemory.Host, Name, trim: false);
+                    m_account.Refused(owner: Name, pool: PhysicalMemory.Host, trimsPlay: false);
                     return false;
                 }
                 // Past the bar a charge that gives way is refused, as authoring storage apart from play is past the
                 // machine's budget; play storage that cannot give way is admitted and counted (AdmitPastLimit).
                 if (!m_account.FitsHostBar(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host) &&
-                    !m_account.AdmitPastLimit(bytes: extra, givesWay: (givesWay || m_account.Apart(allowance: m_allowance)), pool: PhysicalMemory.Host, taker: Name)) {
+                    !m_account.AdmitPastLimit(bytes: extra, givesWay: (givesWay || m_account.Apart(allowance: m_allowance)), pool: PhysicalMemory.Host, taker: Name, trimsPlay: !m_account.Apart(allowance: m_allowance))) {
                     return false;
                 }
                 RecordChange(bytes, backing);

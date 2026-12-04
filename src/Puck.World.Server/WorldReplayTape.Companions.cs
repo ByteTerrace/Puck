@@ -54,6 +54,16 @@ public sealed partial class WorldReplayTape {
         return true;
     }
 
+    // A row's own tape, made the first time a companion recording, a reproduction or a history needs one, and kept on
+    // the row while any of them still rides it.
+    internal WorldReplayTape RowTape(WorldInstance row, LoopbackTransport transport) => (row.Tape ??= CompanionTape(row: row, transport: transport));
+    // Whether a companion this tape made may leave its row: nothing else rides it.
+    private static bool Released(WorldInstance row, WorldReplayTape companion, bool owned) => (
+        owned &&
+        (companion.m_probes.Count == 0) &&
+        (companion.m_history is null) &&
+        ReferenceEquals(objA: row.Tape, objB: companion)
+    );
     private WorldReplayTape CompanionTape(WorldInstance row, LoopbackTransport transport) => (row.Tape ?? new WorldReplayTape(
         addonHostFactory: m_addonHostFactory,
         engines: m_engines,
@@ -68,10 +78,7 @@ public sealed partial class WorldReplayTape {
             if (companion.Mode == WorldReplayMode.Recording) {
                 _ = companion.CancelRecording();
             }
-            if (owned && (companion.m_probes.Count == 0) && ReferenceEquals(
-                objA: row.Tape,
-                objB: companion
-            )) {
+            if (Released(companion: companion, owned: owned, row: row)) {
                 row.Tape = null;
             }
         }
@@ -87,10 +94,7 @@ public sealed partial class WorldReplayTape {
                 tapes.Add(item: companion.SnapshotRecording());
                 companion.ResetRecordingState();
             }
-            if (owned && (companion.m_probes.Count == 0) && ReferenceEquals(
-                objA: row.Tape,
-                objB: companion
-            )) {
+            if (Released(companion: companion, owned: owned, row: row)) {
                 row.Tape = null;
             }
         }

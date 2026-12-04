@@ -253,8 +253,8 @@ internal sealed class UploadModelGpu :
 
         return pipeline;
     }
-    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {
-        var module = m_inner.Services.ShaderModuleFactory.Create(bytecode: bytecode, stage: stage);
+    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name) {
+        var module = m_inner.Services.ShaderModuleFactory.Create(bytecode: bytecode, name: name, stage: stage);
 
         if (
             !bytecode.IsEmpty &&

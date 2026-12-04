@@ -108,6 +108,13 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, long Held, long Peak, long Promised, long Retired, long Forced, long ForcedJobs, long OverLimitBytes, long OverLimitGrants, long Refusals, long DeviceRefusals, long PressureTrims, long Floor, IReadOnlyList<long> ClassHeld, IReadOnlyList<long> ClassPromised) {
     /// <summary>Gets the owner of the most recent refusal in this pool.</summary>
     public string? LastRefusedOwner { get; init; }
+    /// <summary>Gets how many times each cause marked pressure over the account's life, for every pool together, as
+    /// <c>cause:count</c> pairs joined by commas: play refused under the host bar while play's caches held bytes
+    /// (<c>play-refused</c>), storage admitted past a limit (<c>past-limit</c>), a pool's excess over its limit growing
+    /// (<c>over-limit</c>), the system's low-memory signal rising (<c>low-memory</c>), and the device refusing an
+    /// allocation (<c>device-refused</c>). Several marks before one frame's service make one trim
+    /// (<see cref="PressureTrims"/>).</summary>
+    public string PressureMarks { get; init; } = "";
     /// <summary>Gets the bytes past the room that owners which handed the forced allowance on still reserve
     /// (<see cref="MemoryAccount.Owner.PassForced()"/>), never more than the largest forced grant among them and the
     /// holder's, with what finishing reservations passed on (<see cref="MemoryAccount.Owner.PassForced(bool)"/>), which no

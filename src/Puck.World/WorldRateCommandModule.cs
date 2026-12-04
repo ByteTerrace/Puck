@@ -1,13 +1,14 @@
 using System.Globalization;
 using Puck.Commands;
+using Puck.World.Server;
 
 namespace Puck.World;
 
 /// <summary>
 /// The console surface for per-instance scheduling: <c>world.rate</c> reads
 /// back one instance's own declared rate and live schedule state (the boot instance by default, or a named one via
-/// the trailing <c>instance:&lt;name&gt;</c> token every drive-a-player verb already carries — see
-/// <see cref="PlayerCommandModule"/>'s own <c>TryStripInstanceToken</c>), and <c>world.rate pause</c>/<c>resume</c>
+/// the trailing <c>instance:&lt;name&gt;</c> token every instance-addressed verb resolves through
+/// <see cref="WorldConsoleAuthorityExtensions.TryResolveInstanceToken"/>), and <c>world.rate pause</c>/<c>resume</c>
 /// drives the live lever (<see cref="WorldInstance.IsPaused"/>) that stops/resumes stepping without touching the
 /// document's own authored <c>simulation.rateHz</c> — the durable stop is 0, this lever is the live one, and the two
 /// never confuse each other in <see cref="WorldInstanceHost.TryPause"/>'s own refusal.
@@ -24,7 +25,7 @@ namespace Puck.World;
 /// lever never reaches it. No derived-band API exists in the tree yet; the
 /// read-back reports only what this module can honestly derive: the declared rate, the live state, the step width,
 /// and completed ticks.</para></remarks>
-internal sealed class WorldRateCommandModule(WorldInstanceHost instances, WorldReplayTape replayTape, Puck.Launcher.HostFrameTimeline timeline) : ICommandModule {
+internal sealed class WorldRateCommandModule(WorldInstanceHost instances, WorldReplayTape replayTape, Puck.Launcher.HostFrameTimeline timeline, IWorldConsoleAuthority authority) : ICommandModule {
     private readonly WorldInstanceHost m_instances = instances;
     private readonly WorldReplayTape m_replayTape = replayTape;
     private static readonly CommandForms WorldRateForms = CommandForms.Of(verb: "world.rate", "[instance:<name>]", "shed", "pause [instance:<name>]", "resume [instance:<name>]");
@@ -46,24 +47,6 @@ internal sealed class WorldRateCommandModule(WorldInstanceHost instances, WorldR
             handler: $"[world.rate {name}: rateHz {status.RateHz} state {state} step {stepWidth} completed-ticks {status.CompletedTicks} attention {status.Attention} steps-at {status.StepsAt} lapsed-ticks {status.LapsedTicks} body-advances {status.BodyAdvances} body-steers {status.BodySteers} shed {timeline.ShedSteps}]"
         );
     }
-    // args[0] is the operation token ("pause"/"resume") when present and NOT itself the trailing instance: token —
-    // a bare read carries either nothing or just the instance: token at index 0.
-    private static int DetermineTokenIndex(in WireArgs args) {
-        if (args.Count == 0) {
-            return 0;
-        }
-
-        if (IsInstanceToken(
-            args: in args,
-            index: 0
-        )) {
-            return 0;
-        }
-
-        return 1;
-    }
-    private static bool IsInstanceToken(in WireArgs args, int index) =>
-        ((((uint)index) < ((uint)args.Count)) && WorldArgs.IsInstanceToken(token: args[index]));
     // Tapes a pause/resume that targets the BOOT instance specifically — the tape's own scope (see
     // WorldReplayTape.NoteRateLever's remarks). A named instance's own lever never reaches the tape.
     private void NoteBootLever(string name, bool paused) {
@@ -125,38 +108,6 @@ internal sealed class WorldRateCommandModule(WorldInstanceHost instances, WorldR
             : new CommandResult(Output: $"{readBack.Output} (no-op — was not paused)")
         );
     }
-    // The trailing instance:<name> token — absent addresses the boot instance; 'instance:boot' is refused as
-    // redundant, the SAME convention PlayerCommandModule.TryStripInstanceToken already establishes (never a second
-    // spelling of "the world this process booted with").
-    private bool TryResolveTarget(in WireArgs args, int tokenIndex, string verb, out string instanceName, out CommandResult? error) {
-        if (((uint)tokenIndex) >= ((uint)args.Count)) {
-            instanceName = WorldInstanceHost.BootInstanceName;
-            error = null;
-
-            return true;
-        }
-
-        if (args.Count > (tokenIndex + 1)) {
-            instanceName = string.Empty;
-            error = CommandResult.Error(output: $"[{verb}: too many arguments]");
-
-            return false;
-        }
-
-        if (!WorldArgs.IsInstanceToken(token: args[tokenIndex])) {
-            instanceName = string.Empty;
-            error = WorldRateForms.Refuse(args: in args, got: args[tokenIndex].ToString());
-
-            return false;
-        }
-
-        return WorldArgs.TryParseInstanceName(
-            token: args[tokenIndex],
-            verb: verb,
-            name: out instanceName,
-            error: out error
-        );
-    }
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
@@ -165,28 +116,29 @@ internal sealed class WorldRateCommandModule(WorldInstanceHost instances, WorldR
             name: "world.rate",
             forms: WorldRateForms,
             description: $"Reads back or drives one instance's own schedule — the boot instance by default, or a named one by the trailing instance token. {WorldRateForms.Spelling}. With no operation it reports declared rateHz (verbatim — never validated against a 'known rates' notion), effective state (running|paused|stopped — stopped is the document's own durable rateHz 0, paused is the live lever below, running is neither), step width in engine ticks (or 'stopped' when rateHz is 0), completed ticks, the attention the host last read for the instance (Unobserved|Glimpsed|Watched|Occupied) beside the least attention its document steps at (simulation.stepsAt), how many of the completed ticks were lapsed (passed over without a step while the instance stood below that attention), the body advances and producer runs its population has run (the instance's own counted step cost), and the host-lifetime shed-step count. shed reports the same steps.shed counter without an instance lookup; a shed step is an owed catch-up step dropped after a burst spent its wall-time budget, not a paused tick or a capture hold. pause arms the live pause lever, which stops stepping WITHOUT touching the authored rateHz; refuses an unknown instance and a rate-0 instance BY NAME (already stopped by the document itself — the lever would only duplicate that under a misleading name), naming which; pausing an already-paused instance is accepted and re-echoes the held state. resume releases the lever, resuming on the EXACT schedule its accumulator already held (no skew); refuses only an unknown instance — resuming an instance that was never paused (or already resumed) is a NO-OP ECHO, never a refusal. A pause/resume that changes the BOOT instance's own lever state is recorded into an in-progress replay recording as an ordered rate-lever event. Simulation-routed, like the neighboring state-changing instance verbs (world.instance.start/stop) — a following read observes a preceding pause/resume through the ordinary console drain barrier.",
-            handler: (_, args) => {
+            handler: (context, args) => {
                 if ((args.Count == 1) && args.Is(index: 0, value: "shed")) {
                     return new CommandResult(Output: $"[world.rate: steps.shed={timeline.ShedSteps}]");
                 }
-                if (!TryResolveTarget(
+                if (!authority.TryResolveInstance(
                     args: in args,
-                    tokenIndex: DetermineTokenIndex(args: in args),
-                    verb: "world.rate",
-                    instanceName: out var name,
-                    error: out var tokenError
+                    context: context,
+                    count: out var count,
+                    error: out var tokenError,
+                    instance: out var instance,
+                    verb: "world.rate"
                 )) {
-                    return tokenError!.Value;
+                    return tokenError;
                 }
 
-                if (
-                    (args.Count == 0) ||
-                    IsInstanceToken(
-                    args: in args,
-                    index: 0
-                )
-                ) {
+                var name = instance.Name;
+
+                if (count == 0) {
                     return ReadBack(name: name);
+                }
+
+                if (count > 1) {
+                    return WorldRateForms.Refuse(args: in args, got: args[1].ToString());
                 }
 
                 var operation = args[0].ToString();

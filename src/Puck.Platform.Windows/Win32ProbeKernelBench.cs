@@ -37,6 +37,10 @@ internal interface IProbeInputResolver {
 /// yet runs unbound that cycle — and detached kernels release their native objects on this thread.</summary>
 [SupportedOSPlatform("windows10.0.10240")]
 internal sealed unsafe class Win32ProbeKernelBench {
+    /// <summary>The extension of the bytecode every bench's kernels are created from: Direct3D 11 <c>cs_5_0</c>
+    /// (<see cref="IProbeKernelHost.BytecodeExtension"/>).</summary>
+    public const string BytecodeExtension = ".dxbc";
+
     private readonly List<Attachment> m_attached = [];
     private readonly ConcurrentQueue<Attachment> m_pending = new();
 

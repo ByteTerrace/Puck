@@ -1,6 +1,6 @@
 # Arrival work proportional to change
 
-Row-stable draw staging (`SdfMeshRows`, `StageMeshDraw`, `GpuRowCursor`), derived clip rows, hit resolution (`sdfMeshResolveHit`), pooled scene arrays and direct store decode are built. Only the clustered top-level trace scene and windowed verification of the row table remain.
+Arrival work proportional to change on top of `SdfMeshRows` and `StageMeshDraw`: only the clustered top-level trace scene and windowed verification of the row table remain.
 
 ## Open steps
 

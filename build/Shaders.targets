@@ -114,6 +114,17 @@
             <Backend>Dxil</Backend>
             <SourcePath>$([System.IO.Path]::ChangeExtension('%(FullPath)', '.hlsl'))</SourcePath>
         </PuckShaderOutput>
+        <!-- A kernel-class probe's source, one @(ProbeKernelSource) item per entry point (its Entry metadata): SPIR-V as
+             <stem>.<entry>.spv beside the source, under the probe kernel bindings (ProbeKernelBindings), for a host on a
+             Vulkan device, and on Windows cs_5_0 DXBC as <stem>.<entry>.dxbc for a host on a Direct3D 11 device
+             (CompileDirect3D11Kernels below). Both are named by ProbeKindManifest.KernelBytecodePath. -->
+        <PuckShaderOutput Include="@(ProbeKernelSource -> '%(RootDir)%(Directory)%(Filename).%(Entry).spv')" Condition="'$(PuckShaderSpirvEnabled)' == 'true'">
+            <Stage>Compute</Stage>
+            <Backend>Spirv</Backend>
+            <SourcePath>%(RootDir)%(Directory)$([System.IO.Path]::GetFileNameWithoutExtension('%(Filename)')).hlsl</SourcePath>
+            <KernelEntry>%(Entry)</KernelEntry>
+        </PuckShaderOutput>
+        <Direct3D11KernelSource Include="@(ProbeKernelSource)" Entries="%(Entry)" />
     </ItemGroup>
 
     <Target Name="ResolveShaderBuildTool" Condition="'$(DesignTimeBuild)' != 'true' and ('@(PuckShaderOutput)' != '' or '@(_PuckExistingShaderBytecode)' != '') and '$(PuckShaderBuildTool)' == ''">

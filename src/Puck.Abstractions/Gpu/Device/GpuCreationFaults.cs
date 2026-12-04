@@ -626,11 +626,12 @@ file sealed class FaultingRenderPassFactory(IGpuRenderPassFactory inner, GpuCrea
     }
 }
 file sealed class FaultingShaderModuleFactory(IGpuShaderModuleFactory inner, GpuCreationFaults faults) : FaultingWrapper(faults: faults), IGpuShaderModuleFactory {
-    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {
+    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name = "") {
         Enter(kind: GpuCreationKind.ShaderModule);
 
         return inner.Create(
             bytecode: bytecode,
+            name: name,
             stage: stage
         );
     }

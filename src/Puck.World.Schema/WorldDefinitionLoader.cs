@@ -44,6 +44,14 @@ public static partial class WorldDefinitionLoader {
     /// cannot see that composition-root type.</summary>
     public const string BootInstanceName = "boot";
 
+    /// <summary>Returns the subject a world's process signs its federation claims as when none is named for the run: its
+    /// <c>host.authorityNamespace</c>, else the boot instance's name (an absent namespace means the world is colocated
+    /// with its resolver).</summary>
+    /// <param name="definition">The world.</param>
+    /// <returns>The subject.</returns>
+    public static string FederationSubject(WorldDefinition definition) =>
+        ((definition.Host.AuthorityNamespace is { Length: > 0 } authored) ? authored : BootInstanceName);
+
     /// <summary>Returns whether a world instance name is the boot world's (<see cref="BootInstanceName"/>), ordinally.</summary>
     /// <param name="name">The world instance name, or <see langword="null"/>.</param>
     /// <returns><see langword="true"/> when <paramref name="name"/> is the boot world's name.</returns>

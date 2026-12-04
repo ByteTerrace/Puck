@@ -249,12 +249,33 @@ of summing it across every stamped copy.
 
 The program door decodes each relief's numbers once and refuses a lane the
 builder would not write. Every operation and shape type has a row in the lane
-contract (`SdfProgram.LaneContractOf`, `SdfLaneContract`): a lane is authored
-(checked against the builder's domain), derived (recomputed by the function the
-builder calls, `SdfDerivedLanes` or `SdfNoiseDisplacement`, and compared bit for
-bit: a scale's distance correction, a noise relief's normalization, a repeat's
-reciprocal spacing), unit (a rotation's quaternion or a normal) or zero. So the
-step analysis, which trusts those lanes, never reads a forged one.
+contract (`SdfProgram.LaneContractOf`, `SdfLaneContract`), written as switches
+with no row that admits by default, so an operation or shape added later is
+refused until it has one. A row classes each lane as one of five:
+
+- **Authored:** the caller's value, checked against the builder's domain.
+- **Derived:** recomputed by the function the builder calls (`SdfDerivedLanes`
+  or `SdfNoiseDisplacement`) and compared bit for bit: a scale's distance
+  correction, a noise relief's normalization, a repeat's reciprocal spacing.
+- **Unit:** a rotation's quaternion or a plane's normal, whose squared length
+  must lie within `SdfProgram.UnitLengthTolerance` of one. The tolerance admits
+  the 2⁻¹⁶ grid the fixed-point encoding boundary normalizes on, and stretches
+  a field the step analysis counts as isometric by at most one part in sixteen
+  thousand.
+- **Zero:** a lane the operation leaves unused.
+- **Written:** a lane the program itself writes while it builds (a side table's
+  packed place, a field scope's baked scale, a relief mask's band words),
+  whatever the caller supplied. `AnalyzeLipschitz` writes a scope's baked scale
+  this way.
+
+A noise relief is decoded at the door into `SdfNoiseDisplacement`, which derives
+its normalization and validates its domains; the step analysis reads the
+relief's slope from that value. So the step analysis, which trusts the lanes,
+never reads a forged one.
+
+What the contract cannot derive is a glyph's sampling correction: it comes from
+the atlas's pixels, which a program names only by hash, so the door checks its
+range alone (above zero and at most one).
 
 Two further consequences of scoping the analysis:
 

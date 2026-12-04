@@ -809,7 +809,9 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) {
                 try {
                     SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.Trims);
-                    SdfMesh.ReleaseIdle(all: true);
+                    // A trim lets no published mesh's planes go before their idle window (SdfMesh.IdleSeconds): the reads
+                    // that follow a landing (the irradiance scene's build, the trace judge, a coarser product's bake)
+                    // would restore them at once, so an early release frees nothing and costs a store read and decode.
                     m_refusedGrowthBytes = -1L;
                     _ = ForgetUnused();
                     // A mapped region gives the forgotten meshes' chunks back now, under the pressure that asked.

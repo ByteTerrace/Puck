@@ -28,7 +28,7 @@ public sealed class ProbeKernelCompilationTests {
         }
 
         foreach (var entry in ((string[])[kernel.Accumulate, kernel.Finalize])) {
-            var bytecode = File.ReadAllBytes(path: manifest.KernelBytecodePath(entry: entry));
+            var bytecode = File.ReadAllBytes(path: manifest.KernelBytecodePath(entry: entry, extension: ".dxbc"));
 
             // A DXBC container opens with its four-character code.
             Assert.Equal(

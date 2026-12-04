@@ -388,6 +388,11 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
 
     // Judges a reported closure: the project's output, the references the compiler would receive, and the compile items.
     private static CompileClosure From(string configuration, string? targetPath, IEnumerable<string> references, IEnumerable<string> sources) {
+        // Retain the project's evaluated compile items even when the closure is refused so linked sources outside the
+        // project directory still resolve to their owning project (and are reported as not checked under it) instead of
+        // falling through to a standalone disposable build.
+        var compileSources = sources.Select(selector: static path => Path.GetFullPath(path: path)).ToArray();
+
         // The project's own output assembly is the one artifact only a real compile writes, so it is the
         // evidence that this configuration was built. A design-time evaluation resolves the path either
         // way, and a restore or evaluation leaves `obj` populated, so neither of those is evidence.
@@ -395,7 +400,10 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
             (targetPath is not { Length: > 0 } output) ||
             !File.Exists(path: output)
         ) {
-            return Refuse(reason: $"not built for {configuration}");
+            return Refuse(
+                reason: $"not built for {configuration}",
+                sources: compileSources
+            );
         }
 
         var resolved = references.Select(selector: static path => Path.GetFullPath(path: path)).ToList();
@@ -403,7 +411,10 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
         // An outer multi-targeting build resolves no references of its own, and neither does a project the
         // evaluation could not carry to the compile. Either way there is nothing to bind against.
         if (resolved.Count == 0) {
-            return Refuse(reason: $"MSBuild reported no {configuration} compile references");
+            return Refuse(
+                reason: $"MSBuild reported no {configuration} compile references",
+                sources: compileSources
+            );
         }
 
         var missing = resolved.Where(predicate: static path => !File.Exists(path: path)).ToList();
@@ -416,19 +427,22 @@ public sealed record CompileClosure(string? AssemblyName, IReadOnlyList<string> 
                 AssemblyName: Path.GetFileNameWithoutExtension(path: output),
                 References: resolved,
                 Refusal: null,
-                Sources: [.. sources.Select(selector: static path => Path.GetFullPath(path: path))]
+                Sources: compileSources
             )
-            : Refuse(reason: $"{missing.Count} {configuration} reference(s) are missing, starting at {CliPaths.ToDisplay(fullPath: missing[0])}")
+            : Refuse(
+                reason: $"{missing.Count} {configuration} reference(s) are missing, starting at {CliPaths.ToDisplay(fullPath: missing[0])}",
+                sources: compileSources
+            )
         );
     }
     private static string FirstLine(string text) =>
         (text.Split('\n').Select(selector: static line => line.Trim()).FirstOrDefault(predicate: static line => (line.Length > 0)) ?? "no diagnostics");
 
-    internal static CompileClosure Refuse(string reason) =>
+    internal static CompileClosure Refuse(string reason, IReadOnlyList<string>? sources = null) =>
         new(
             AssemblyName: null,
             References: [],
             Refusal: reason,
-            Sources: []
+            Sources: (sources ?? [])
         );
 }

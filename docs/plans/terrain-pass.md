@@ -1,6 +1,6 @@
 # The terrain pass
 
-Generic terrain mechanisms for the valley and alpine/painterly material sets in `worlds/standard/`. Built: scoped per-part refinement, row-form relief masks (`SdfReliefMask`, `SdfProgram.ReliefRows`; `ReliefWeight` deleted), terrain shading programs (`terrainBand` and `terrainMaterial` in `worlds/standard/terrain.puck`), distant shadow map (`SdfMeshShadowCascades.DistantEntry`), and source-tile core (`WorldPlacementStamper.SourceTilesOf`).
+Generic terrain mechanisms (`SdfReliefMask`, `SdfProgram.ReliefRows`, `SdfMeshShadowCascades.DistantEntry`, `WorldPlacementStamper.SourceTilesOf`) for the valley and alpine/painterly material sets in `worlds/standard/terrain.puck`.
 
 The owner found the valley's walls soft white masses with metre-scale grain, no
 material, clipped exposure and no sense of distance, and ruled a real terrain
@@ -12,39 +12,49 @@ natural alpine and stylized painterly
 
 ### One relief, three consumers
 
-Terrain relief is one generic field op, `TerrainRelief`, whose parameters are
-authored data on the creation:
+Terrain relief runs through the creation `noise` facet (`CreationNoiseDocument`),
+which `CreationStampEmitter.EmitNoise` lowers to `SdfOp.NoiseDisplace`
+(`SdfNoiseDisplacement`) with optional row-form region masks
+(`CreationNoiseDocument.Masks`, `SdfReliefMask`, `SdfProgram.ReliefRows`). The
+CPU evaluator calls `Pcg3dLatticeNoise.Fbm3` in `Puck.Maths`
+(`SdfFieldEvaluator.PointWalk.cs`, `SdfFieldFormulas.ReliefField`), and the HLSL
+twin (`sdf-noise.hlsli`) keeps the same PCG3D corner hash so CPU and GPU agree
+to the float blend's LSB. Closed-form quintic derivatives live in
+`Pcg3dLatticeNoise.ValueNoise3` (`FixedGradient3`), and periodic shading noise
+lives in `sdfPeriodicNoise3`.
+
+Today the facet carries fBm value noise up to `SdfProgramBuilder.MaxNoiseOctaves`
+(8) octaves with fixed caps (`CreationNoiseDocument.MaxAmplitude`,
+`ShapeDocument.MaxSmooth`). The lead's decision is that terrain relief extends
+this path (the creation `noise` facet and `SdfOp.NoiseDisplace`) and adds no
+separate terrain relief op, because a second op beside it would be a second
+implementation of the same lattice relief (AGENTS.md, "One implementation of
+everything"). The planned extensions:
 
 - **Kind per band:** fBm, ridged (Musgrave's multifractal: `1 - |n|`, squared,
   weighted by the previous octave) or billow.
 - **Domain warp:** a low-frequency vector noise offsets the point first.
 - **Erosion mask:** each octave's amplitude is divided by `1 + k·|∇|²` of the
   sum so far, smoothing slopes and keeping detail in gullies and on ridges; the
-  quintic interpolant's derivative is closed-form.
-- **Region masks:** the relief's strength is scaled down, or switched off,
-  inside regions the author draws with shapes, so a basin, a pad or a path
-  stands where its shapes put it.
+  quintic interpolant's derivative is closed-form, and the step factor keeps the
+  undamped bound, which the erosion divisor can only lower.
+- **Region masks:** scale the relief's strength down or off inside authored
+  shape regions (`CreationNoiseDocument.Masks`, `SdfReliefMask`), so a basin,
+  pad or path stands where its shapes put it.
 - **Octaves from kilometres to centimetres**, one series each consumer cuts at
-  its own spacing. Octaves whose quarter-wavelength is at least the finest
-  declared terrain spacing are geometry: the bake draws them and contact reads
-  them. Finer octaves are shading: the terrain's shading programs read them to
-  perturb the normal and their masks, fading where a wavelength falls under two
-  pixel footprints.
+  its own spacing (raising the octave limit to 12, about 2 km down to the bake's
+  cell). Octaves whose quarter-wavelength is at least the finest declared
+  terrain spacing are geometry: the bake draws them and contact reads them.
+  Finer octaves are shading: terrain shading programs read them on the periodic
+  lattice (`sdfPeriodicNoise3`, since a centimetre octave 1 km from the origin
+  leaves a float about 2^-7 of a cell) to perturb the normal and masks, fading
+  where a wavelength falls under two pixel footprints.
+- **Relative caps (item 2 of the [open order](#open-order-of-work)):** amplitude at most half the creation's smallest
+  shape radius (past that, 3D relief detaches blobs), smooth radius at most half
+  the smaller blended shape's least half-extent.
 
 The cut derives from the document alone, so the geometric field is the same on
 every machine and nothing feeds back from presentation.
-
-The evaluator calls `Pcg3dLatticeNoise.Fbm3` in `Puck.Maths`
-(`SdfFieldEvaluator.PointWalk.cs`); that shared implementation carries the
-closed-form derivative, band kinds and warp. The HLSL twin keeps the PCG3D
-corner hash, so CPU and GPU agree to the float blend's LSB. The step factor
-keeps the undamped bound, which the erosion divisor can only lower. Caps are
-relative: amplitude at most half the creation's smallest shape radius (past
-that, 3D relief detaches blobs), smooth radius at most half the smaller
-blended shape's least half-extent. The octave limit is 12, about 2 km down to
-the bake's cell. Shading octaves hash on the periodic lattice
-(`sdfPeriodicNoise3`): a centimetre octave 1 km from the origin leaves a float
-about 2^-7 of a cell.
 
 ### Contact on the drawn relief
 
@@ -107,13 +117,13 @@ plan's spherical shell replaces this flat model later.
 
 ### What the bake needs
 
-1. **Each part of a scoped creation refines its own box.** A creation emitted
-   as one instance declares a part a shape and one for its relief
-   (`WorldShapeDetail.PartsOf`), so its group bakes on a union's final lattice
-   and no shape's detail spreads over the creation's bound. What still holds a
-   sector coarser than its relief declares is one lattice's fine-sample budget
-   ([what set the cell](#what-set-a-sectors-cell)); the tiles below lift it.
-2. **Terrain tiles as residency units.** A static relieved creation larger
+Each part of a scoped creation already refines its own box
+(`WorldShapeDetail.PartsOf` declares a part per shape and one for the relief).
+What still holds a sector coarser than its relief declares is one lattice's
+fine-sample budget ([what set the cell](#what-set-a-sectors-cell)); the tiles
+lift it:
+
+1. **Terrain tiles as residency units.** A static relieved creation larger
    than one tile emits one static instance per cell of a world-axis grid
    (`WorldPlacementStamper.SourceTilesOf`), each the creation's field cut by
    the cell's box grown into its neighbours
@@ -124,14 +134,14 @@ plan's spherical shell replaces this flat model later.
    closing face takes the palette slot of the first shape that adds solid to
    it. The tile's edge follows the relief's spacing
    (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. What remains, step 2: the overlap is a share of the tile
+   it. What remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the
    dual-contouring seam rule versus overlap, tile scaling and the cost of a
    height-field hybrid (Lengyel's transition cells join 2:1 grids and were not
    verified for Puck's dual contouring).
-3. **The finest tile spacing is the relief's geometric cut**, so contact and
+2. **The finest tile spacing is the relief's geometric cut**, so contact and
    the nearest drawn mesh agree within the bake's error.
 
 #### What set a sector's cell

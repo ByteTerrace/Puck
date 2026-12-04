@@ -9,10 +9,10 @@ namespace Puck.Vulkan.Factories;
 /// <summary>
 /// The default <see cref="IVulkanLogicalDeviceFactory"/>: it creates a logical device, enabling the
 /// swapchain extension, <c>shaderSampledImageArrayDynamicIndexing</c>, <c>fragmentStoresAndAtomics</c> and
-/// <c>shaderStorageImageExtendedFormats</c>, <c>shaderDemoteToHelperInvocation</c> and <c>timelineSemaphore</c>
-/// always, refusing a device without any of them,
+/// <c>shaderStorageImageExtendedFormats</c>, <c>shaderStorageImageWriteWithoutFormat</c>,
+/// <c>shaderDemoteToHelperInvocation</c> and <c>timelineSemaphore</c> always, refusing a device without any of them,
 /// and the optional pipeline-executable-properties,
-/// storage-image-without-format, external memory and semaphore,
+/// storage-image-read-without-format, external memory and semaphore,
 /// and GPU capability-floor (fp16, 16-bit storage, subgroup-size-control) features only when the
 /// physical device supports them.
 /// </summary>
@@ -83,6 +83,10 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     private const uint FragmentStoresAndAtomicsFeatureIndex = 26u;
     // R8 and R8G8 storage images hold the policy-sized incoming shadow visibilities.
     private const uint StorageImageExtendedFormatsFeatureIndex = 29u;
+    // The 0-based VkPhysicalDeviceFeatures flag index of shaderStorageImageWriteWithoutFormat, which a storage image
+    // written with no format qualifier needs (the SPIR-V StorageImageWriteWithoutFormat capability): a probe kernel
+    // writes its output that way, so one kernel serves every output format.
+    private const uint StorageImageWriteWithoutFormatFeatureIndex = 32u;
     // The 0-based VkPhysicalDeviceFeatures flag index of shaderClipDistance: the SDF mesh and shadow passes' vertex stages
     // write a clip distance, which clips a body straddling a portal at the portal's glass.
     private const uint ClipDistanceFeatureIndex = 37u;
@@ -143,21 +147,21 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         (GeometryShaderFeatureIndex, "geometryShader", "the SDF mesh and glass passes' fragments read the triangle they cover as their primitive id"),
         (FragmentStoresAndAtomicsFeatureIndex, "fragmentStoresAndAtomics", "the SDF mesh pass's fragments need to count the texels they write"),
         (StorageImageExtendedFormatsFeatureIndex, "shaderStorageImageExtendedFormats", "the shadow handoff texture needs R8 and R8G8 storage images"),
+        (StorageImageWriteWithoutFormatFeatureIndex, "shaderStorageImageWriteWithoutFormat", "a probe kernel writes its output storage image without a format qualifier"),
         (SampledImageArrayDynamicIndexingFeatureIndex, "shaderSampledImageArrayDynamicIndexing", "the SDF screen shading needs to index its screen sources and samplers"),
         (ClipDistanceFeatureIndex, "shaderClipDistance", "the SDF mesh and shadow passes clip a body straddling a portal at its glass"),
         (ShaderInt64FeatureIndex, "shaderInt64", "the SDF glass raster keys its layer list in 64-bit words"),
     ];
 
-    // 0-based VkPhysicalDeviceFeatures flag indices enabled only when the device reports them: storage-image
-    // read/write without a shader format qualifier (shaderStorageImage*WithoutFormat), needed to write
-    // image views whose format (commonly BGRA8) has no GLSL format qualifier, and dynamic indexing of storage-image
-    // arrays; callers that need those probe separately and fall back otherwise.
+    // 0-based VkPhysicalDeviceFeatures flag indices enabled only when the device reports them: storage-image reads
+    // without a shader format qualifier (shaderStorageImageReadWithoutFormat), and dynamic indexing of storage-image
+    // arrays; no shader declares the capabilities they enable (VulkanShaderCapabilities.Enabled lists none of them).
     // Multi-draw permits native counted drawing and the batched fixed-count fallback. First-instance support is
     // optional too; GPU mesh identities use DrawIndex instead and keep firstInstance zero.
     private const uint MultiDrawIndirectFeatureIndex = 9u;
     private const uint DrawIndirectFirstInstanceFeatureIndex = 10u;
 
-    private static readonly uint[] OptionalBaseFeatureIndices = [MultiDrawIndirectFeatureIndex, DrawIndirectFirstInstanceFeatureIndex, 31u, 32u, 36u];
+    private static readonly uint[] OptionalBaseFeatureIndices = [MultiDrawIndirectFeatureIndex, DrawIndirectFirstInstanceFeatureIndex, 31u, 36u];
 
     // Whether the device permits several indirect records in one call.
     private static bool SupportsIndirectDrawFeatures(IReadOnlyList<bool> support) =>
