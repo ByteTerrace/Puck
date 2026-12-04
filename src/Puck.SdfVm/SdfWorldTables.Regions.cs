@@ -142,11 +142,12 @@ public sealed partial class SdfWorldTables {
 
     /// <summary>Gets the bytes of the buffers the tables' regions hold, by the memory they live in
     /// (<see cref="GpuRegion.OwnedBytes"/>): every per-frame table, the previous transform tables and the mesh region,
-    /// the posed vertices, and the world's shadow layers (<see cref="SdfWorldShadows.Bytes"/>). Read at the time asked, since a region
+    /// the posed vertices, the world's shadow layers (<see cref="SdfWorldShadows.Bytes"/>) and the neutral lighting a view
+    /// binds while a shared lighting publication does not stand. Read at the time asked, since a region
     /// grows by replacing its buffers. View-local readbacks remain charged to their recorders.</summary>
     public GpuMemoryBytes TableBytes {
         get {
-            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: 0));
+            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: m_neutralLighting.SizeBytes));
 
             bytes += m_meshHistoryCopies.OwnedBytes;
 

@@ -52,6 +52,7 @@ public sealed partial class ShaderPipelineRenderNode {
     private void BeginCadenceFrame(int slot) {
         UpdateExternalBufferCadence();
         foreach (var pass in m_passes) { pass.Recorded = false; pass.Drew = false; }
+        NoteCheckpointGeneration();
         if (m_cadenceResources.Length == 0) { return; }
         m_cadenceRecording = true;
         m_cadenceSlot = slot;
@@ -126,6 +127,8 @@ public sealed partial class ShaderPipelineRenderNode {
         // A failed copy recording may still hold an unfinished command and barrier list. The next attempt starts fresh.
         m_copyRecording = null;
         m_work.Invalidate();
+        // A checkpoint from before a withdrawal reset put back states and identities the reset cleared.
+        ResetIfCheckpointStale();
 
         void Rearm(GpuRegion? region) {
             if (region?.Policy == GpuResidencyPolicy.Staged) { region.OweAll(slot: m_cadenceSlot); }

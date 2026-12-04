@@ -90,9 +90,11 @@ public sealed class CaptureRequestSlot {
     /// (<see cref="FrameCaptureRequest.Write"/>); <see langword="null"/> when the serving node names none.</param>
     /// <param name="frame">The serving node's ordinal of the frame that rendered that image; <see langword="null"/> when
     /// the serving node counts none.</param>
+    /// <param name="label">The label of the frame that rendered that image (<see cref="FrameCaptureResult.Label"/>);
+    /// unclassified when the serving node names none.</param>
     /// <exception cref="Gpu.DeviceLostException">The readback lost the graphics device; the request already carries
     /// the same failure.</exception>
-    public void Serve(string failureLabel, Action<string> writer, ulong? tick = null, ulong? frame = null) {
+    public void Serve(string failureLabel, Action<string> writer, ulong? tick = null, ulong? frame = null, DeliveryLabel label = default) {
         ArgumentException.ThrowIfNullOrEmpty(argument: failureLabel);
         ArgumentNullException.ThrowIfNull(argument: writer);
 
@@ -107,6 +109,7 @@ public sealed class CaptureRequestSlot {
         try {
             if (request.Write(
                 frame: frame,
+                label: label,
                 tick: tick,
                 writer: writer
             ).Error is { } error) {

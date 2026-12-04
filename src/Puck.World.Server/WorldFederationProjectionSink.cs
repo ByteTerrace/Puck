@@ -263,6 +263,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_history.Clear();
         m_ownBodies.Clear();
         m_opening = true;
+        // The peer drops the session table with the ended span, so the new generation relays it again even unchanged.
+        m_sessionsOwed = true;
 
         return true;
     }
@@ -404,7 +406,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public void DeliverAnswer(in QueryAnswer answer) { }
     public void DeliverComposition(WorldComposition composition) { }
     public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
-        // The hub's fan-out has one span that never ends; this stream decides its own cuts.
+        // No cut ends the hub's fan-out; this stream decides its own cuts.
     }
     public void CloseSpan(ulong stream) { }
     public void DeliverDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream) => DeliverDocument(replaced: true);

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.Versioning;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Sources;
 using Puck.Platform;
 using Puck.Platform.Probes;
@@ -275,14 +276,20 @@ public sealed partial class WorldScreenBinder {
         public ProbeKernelInput.Ring? Input { get; set; }
         public object? InputGeneration { get; set; }
 
+        // The label of the frame the ring's one slot holds: the frame its latest completed write copied.
+        public DeliveryLabel Label { get; private set; }
+        // Whether the latest read found the slot's frame refused by the latch (ReadyRing).
+        public bool Withheld { get; set; }
+
         public IGpuExportableImage Create(IGpuDeviceContext device) => Factory(arg: device);
         public bool TryBeginWrite() => Slots.TryBeginWrite();
         // Publishes the image a completed frame rendered into before the ring's ready state. A failed first submission
         // after device loss may preserve an older readable image, but it must never bless the replacement image as
         // completed.
-        public void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue) {
+        public void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue, DeliveryLabel label) {
             if (written) {
                 CompletedGeneration = image;
+                Label = label;
             }
 
             Slots.EndWrite(
@@ -291,8 +298,12 @@ public sealed partial class WorldScreenBinder {
             );
         }
     }
-    // The ring a view export's latest rendered frame reads through, or null until a frame has rendered into this image.
-    private static ProbeKernelInput.Ring? ReadyRing(ViewExportFeed feed, IGpuExportableImage image) {
+    // The ring a view export's latest rendered frame reads through, or null until a frame has rendered into this image
+    // under spans the latch still allows. A slot whose frame's label the latch refuses is withheld (ViewExportFeed.Withheld):
+    // no ring is handed out, so the probe reading it ends its run and drops its output ring (WorldProbes), sampling nothing
+    // of the slot, and starts again on a new ring once a frame of the current spans completes into the image.
+    private static ProbeKernelInput.Ring? ReadyRing(ViewExportFeed feed, IGpuExportableImage image, in DeliveryLatch latch) {
+        feed.Withheld = false;
         if (
             (0 == image.SharedHandle) ||
             !feed.Slots.HasCompletedFrame ||
@@ -301,6 +312,12 @@ public sealed partial class WorldScreenBinder {
                 objB: image
             )
         ) {
+            return null;
+        }
+        if (!feed.Label.Allows(latch: in latch)) {
+            feed.Withheld = true;
+            feed.Input = null;
+            feed.InputGeneration = null;
             return null;
         }
 

@@ -1,4 +1,5 @@
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Sources;
 using Puck.Assets;
 using Puck.Hosting;
@@ -23,10 +24,12 @@ public sealed class WorldCompareSnapshot {
     /// <param name="image">The owned display pixels.</param>
     /// <param name="tick">The state tick shown by the image.</param>
     /// <param name="sequence">The hold's session ordinal.</param>
-    public WorldCompareSnapshot(PngImage image, ulong tick, ulong sequence) {
+    /// <param name="label">The label of the frame the image was cropped from.</param>
+    public WorldCompareSnapshot(PngImage image, ulong tick, ulong sequence, DeliveryLabel label) {
         Image = image;
         Tick = tick;
         Sequence = sequence;
+        Label = label;
     }
 
     /// <summary>Gets the seat's tightly packed, display-referred RGBA8 pixels.</summary>
@@ -35,6 +38,9 @@ public sealed class WorldCompareSnapshot {
     public ulong Tick { get; }
     /// <summary>Gets the hold's session ordinal.</summary>
     public ulong Sequence { get; }
+    /// <summary>Gets the label of the frame the hold was cropped from, which every read of the hold checks
+    /// (<see cref="WorldFrameComparison.Seat"/>).</summary>
+    public DeliveryLabel Label { get; }
     /// <summary>Gets the current presentation mode.</summary>
     public WorldCompareMode Mode { get; internal set; }
     /// <summary>Gets the wipe's position across the seat's view, from zero to one.</summary>
@@ -57,21 +63,40 @@ public sealed class WorldFrameComparison {
     /// <summary>Gets the revision of the set of active uploads and comparison passes.</summary>
     public ulong Revision { get; private set; }
     /// <summary>Gets whether any seat currently displays a comparison.</summary>
-    public bool Active => m_seats.Any(predicate: static seat => (seat is { Mode: not WorldCompareMode.Off }));
+    public bool Active {
+        get {
+            for (var slot = 0; (slot < m_seats.Length); slot++) {
+                if (Seat(slot: slot) is { Mode: not WorldCompareMode.Off }) { return true; }
+            }
+            return false;
+        }
+    }
 
-    /// <summary>Gets one seat's hold, or null before it holds a frame.</summary>
+    /// <summary>Gets one seat's hold, or null before it holds a frame. The one read of a hold: the root's draw of it, the
+    /// measure against it and the echo of its counts all read through it, and a hold whose frame's label the current
+    /// latch refuses (a delivery span it showed has ended) is dropped here, so nothing of it is read again.</summary>
     /// <param name="slot">The zero-based seat.</param>
-    public WorldCompareSnapshot? Seat(int slot) => m_seats[slot];
+    public WorldCompareSnapshot? Seat(int slot) {
+        if (m_seats[slot] is not { } held) { return null; }
+        if (held.Label.Allows(latch: DeliveryLatch.Capture())) { return held; }
+        m_seats[slot] = null;
+        Revision++;
+        return null;
+    }
     /// <summary>Holds the captured seat viewport, replacing its previous hold only after all bounds are checked.</summary>
     /// <param name="slot">The zero-based seat.</param>
     /// <param name="frame">The ordinary capture's full display image.</param>
     /// <param name="view">The viewport published for exactly that captured frame.</param>
     /// <param name="tick">The capture's state tick.</param>
-    public void Hold(int slot, PngImage frame, WorldSeatView view, ulong tick) {
+    /// <param name="label">The label of the captured frame (<see cref="FrameCaptureResult.Label"/>).</param>
+    /// <exception cref="InvalidOperationException">The capture or seat viewport is absent or empty, or the latch refuses
+    /// <paramref name="label"/>.</exception>
+    public void Hold(int slot, PngImage frame, WorldSeatView view, ulong tick, DeliveryLabel label) {
+        Refuse(label: label);
         var image = Crop(frame: frame, view: view);
         var previous = m_seats[slot];
 
-        m_seats[slot] = new WorldCompareSnapshot(image: image, tick: tick, sequence: ++m_sequence) {
+        m_seats[slot] = new WorldCompareSnapshot(image: image, label: label, tick: tick, sequence: ++m_sequence) {
             Mode = (previous?.Mode ?? WorldCompareMode.Off),
             Wipe = (previous?.Wipe ?? 0.5f),
             Difference = new RgbaFrameDifference(ChangedPixels: 0, MaxDelta: 0),
@@ -89,7 +114,7 @@ public sealed class WorldFrameComparison {
         if ((wipe is { } position) && (!float.IsFinite(f: position) || (position < 0f) || (position > 1f))) {
             throw new ArgumentOutOfRangeException(paramName: nameof(wipe));
         }
-        var held = m_seats[slot];
+        var held = Seat(slot: slot);
 
         if (held is null) {
             if (mode == WorldCompareMode.Off) { return; }
@@ -103,10 +128,13 @@ public sealed class WorldFrameComparison {
     /// <param name="slot">The zero-based seat.</param>
     /// <param name="frame">The current root capture.</param>
     /// <param name="view">The viewport published for that captured frame.</param>
+    /// <param name="label">The label of the current capture (<see cref="FrameCaptureResult.Label"/>).</param>
     /// <returns>The shared RGB difference metric.</returns>
-    /// <exception cref="InvalidOperationException">The seat has no hold, no visible viewport or a different crop extent.</exception>
-    public RgbaFrameDifference Measure(int slot, PngImage frame, WorldSeatView view) {
-        var held = (m_seats[slot] ?? throw new InvalidOperationException(message: "hold a frame before comparing"));
+    /// <exception cref="InvalidOperationException">The seat has no hold, no visible viewport or a different crop extent,
+    /// or the latch refuses <paramref name="label"/>.</exception>
+    public RgbaFrameDifference Measure(int slot, PngImage frame, WorldSeatView view, DeliveryLabel label) {
+        Refuse(label: label);
+        var held = (Seat(slot: slot) ?? throw new InvalidOperationException(message: "hold a frame before comparing"));
         var current = Crop(frame: frame, view: view);
 
         if ((current.Width != held.Image.Width) || (current.Height != held.Image.Height)) {
@@ -116,6 +144,12 @@ public sealed class WorldFrameComparison {
 
         held.Difference = difference;
         return difference;
+    }
+    // Refuses a capture whose frame the current latch does not allow: one that completed after a cut on a span it showed.
+    private static void Refuse(in DeliveryLabel label) {
+        if (!label.Allows(latch: DeliveryLatch.Capture())) {
+            throw new InvalidOperationException(message: "the captured frame was rendered under a delivery span that has ended; capture again");
+        }
     }
     /// <summary>Crops a seat using place's pixel-edge rounding. Its normalized viewport is applied to the captured
     /// root's extent, which may differ from the display extent. An absent or empty viewport is refused.</summary>

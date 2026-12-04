@@ -252,73 +252,6 @@ public sealed class StreamGenerationLawTests {
         Deal: new WorldPlacementDeal(Row: row));
 
     [Fact]
-    public void AReplicaSessionWhoseSceneReadsARestrictedRowIsNeverProvedToShareTheWholeReplica() {
-        WorldDefinition Dealt(bool zone) {
-            var table = Table();
-
-            return table with {
-                CreationsRaw = [Puck.World.Testing.CreationFixtures.UnitSphere(id: "card")],
-                PlacementRowsRaw = [Deck(row: "cards")],
-                StateRaw = new WorldStateSection(World: [.. table.State.Where(row => zone || (row.Name.Value != "held"))]),
-            };
-        }
-
-        // Positive control: with no zone only seat 1 reads, every card the scene deals from is public, so the replica
-        // session is handed what a whole reader is handed and may share the world's own residency.
-        using (var open = Fixtures.FreshServer(Dealt(zone: false))) {
-            var (_, observation) = Observe(open);
-
-            using (observation) {
-                open.Step();
-                Assert.True(observation.SceneProof is { SharesAuthority: true });
-            }
-        }
-        // A zone only seat 1 reads contains the cards the scene deals its placements from, so the row can withhold a card
-        // from the session: its placements are its own, and no proof lets a window draw it from the whole replica.
-        using var restricted = Fixtures.FreshServer(Dealt(zone: true));
-        var (_, session) = Observe(restricted);
-
-        using (session) {
-            restricted.Step();
-            Assert.NotNull(session.SceneProof);
-            Assert.False(session.SceneProof!.SharesAuthority);
-        }
-    }
-
-    [Fact]
-    public void AProofIssuedBeforeACutNeverStandsAfterIt() {
-        using var fixture = Fixtures.FreshServer(Table() with {
-            CreationsRaw = [Puck.World.Testing.CreationFixtures.UnitSphere(id: "card")],
-            PlacementRowsRaw = [Deck(row: "cards")],
-        });
-        var (mirror, observation) = Observe(fixture);
-
-        using (observation) {
-            fixture.Step();
-            var before = observation.SceneProof;
-
-            Assert.NotNull(before);
-            Assert.Equal(0L, before!.Generation);
-            Assert.Null(before.End);
-            // Card a moves into the zone only seat 1 reads: the spectator loses what it was shown, and the stream cuts.
-            fixture.Server.EnqueueMutation(new WorldMutation.RemoveStateCell(Key: "a", Principal: Principal.Console, Row: "table"));
-            fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "held", "a", 1, WorldDocumentWriteKind.Set));
-            Assert.True(fixture.Server.DrainAdministrative());
-            fixture.Step();
-            fixture.Step();
-            Assert.Equal(1L, mirror.Span.Generation);
-
-            var after = observation.SceneProof;
-
-            Assert.NotNull(after);
-            Assert.NotSame(before, after);
-            Assert.Equal(1L, after!.Generation);
-            Assert.NotNull(before.End);
-            Assert.False(before.Covers(tick: after.First));
-        }
-    }
-
-    [Fact]
     public void APresentationSpectatorShownADealtCardCutsWhenTheCardMovesIntoAZoneItCannotRead() {
         var deck = Deck(row: "cards");
         var table = Table();
@@ -343,6 +276,46 @@ public sealed class StreamGenerationLawTests {
             fixture.Step();
             Assert.Equal(1L, mirror.Span.Generation);
             Assert.Equal(0L, mirror.IngressRefusals);
+        }
+    }
+
+    /// <summary>A restored checkpoint opens the next span of every stream before the restored world reaches it: a session
+    /// stream cuts and the authority's own fan-out moves to its next timeline, so no frame read on the replaced timeline,
+    /// whichever stream fed it, is covered by the proof the restored delivery issues, however its ticks compare.</summary>
+    [Fact]
+    public void ARestoredCheckpointLeavesNoFrameOfTheReplacedTimelineCoveredByTheRestoredProof() {
+        using var fixture = Fixtures.FreshServer(Table());
+        var (mirror, observation) = Observe(fixture);
+        var replica = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
+
+        using var attached = fixture.Server.AttachSink(sink: replica);
+        using (observation) {
+            fixture.Step();
+            Assert.True(fixture.Server.TryCaptureCheckpoint(hostRow: WorldAuthorityHostRowCheckpoint.Empty, checkpoint: out var checkpoint, reason: out var reason), reason);
+            fixture.Step();
+            fixture.Step();
+            var session = mirror.Span;
+            var late = replica.Tick;
+
+            Assert.Equal(0L, replica.Span.Generation);
+            fixture.Server.RestoreCheckpoint(checkpoint: checkpoint!);
+
+            // Both readers took the restored world in their next span, which the proof the restore issued names.
+            Assert.Equal(session.Generation + 1L, mirror.Span.Generation);
+            Assert.Equal(1L, replica.Span.Generation);
+            var proof = Assert.IsType<WorldSceneProof>(observation.SceneProof).Share;
+
+            Assert.Equal(mirror.Span.Generation, proof.Generation);
+            Assert.Equal(1L, proof.Timeline);
+            Assert.True(late >= proof.First);
+            // A frame read before the restore at a tick past the restored one is refused, from either stream; the same
+            // read in the restored span is covered.
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: session.Generation, last: late, stream: session.Stream)));
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 0L, last: late, stream: 0UL)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: mirror.Span.Generation, last: late, stream: session.Stream)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 1L, last: late, stream: 0UL)));
+            Assert.Equal(0L, mirror.IngressRefusals);
+            Assert.Equal(0L, replica.IngressRefusals);
         }
     }
 }

@@ -34,7 +34,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
         }
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: built.Tables.Pipeline(kernel: Kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
-        m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, abandon: Withdraw, complete: sequence => {
+        m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, generation: context.Generation, abandon: Withdraw, complete: sequence => {
             if (Screens) { m_built.Tables.CompleteScreenEmission(sequence: sequence); } else { m_built.Tables.CompleteSkyEnvironment(sequence: sequence); }
         });
     }

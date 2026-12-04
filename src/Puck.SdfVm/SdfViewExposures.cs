@@ -184,6 +184,31 @@ public sealed class SdfViewExposures {
         m_frameSerial++;
         SkyPeakLuminance = irradiance.SkyPeakLuminance;
     }
+    /// <summary>Forgets what a view's exposure kept from the images it metered: its metered and held <c>EV100</c>, its
+    /// adaptation and any reading not yet staged, and moves the slot's generation (<see cref="GenerationOf"/>), so a
+    /// meter recorded before is never read. The view starts again from its authored exposure and meters afresh. Its camera
+    /// sample, which the residency's own irradiance volume answers, stays. Called when the instance that renders the view
+    /// resets its retained state (<c>SdfWorldPasses</c>); does nothing for a view the frame does not hold.</summary>
+    /// <param name="view">The view's index in the frame's views.</param>
+    public void Forget(int view) {
+        if ((view < 0) || (view >= m_count)) { return; }
+        ref var state = ref m_views[view];
+
+        state.Ev100 = float.NaN;
+        state.HeldEv = float.NaN;
+        state.MeterEv = float.NaN;
+        state.Adapting = false;
+        state.Metered = 0f;
+        state.MeterSource = null;
+        state.Generation++;
+        state.MeterOwed = true;
+        // Staged again on its next read, so no read this frame takes the multiplier the forgotten meter set.
+        state.StagedFrame = -1L;
+        state.Multiplier = m_exposure.GainAt(ev100: m_exposure.Clamp(ev100: m_exposure.Ev100));
+        lock (m_readingGate) {
+            if ((view < m_readings.Length) && (m_readings[view] is { } reading)) { reading.Fresh = false; }
+        }
+    }
     /// <summary>Holds every view's exposure through this frame: a locked tick whose geometry is still landing adapts
     /// nothing, and its reads take the exposures last staged.</summary>
     public void Hold() => m_open = false;

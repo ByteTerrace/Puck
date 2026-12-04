@@ -75,14 +75,15 @@ public sealed partial class RenderGraphRuntime {
             m_released.Add(item: index);
         }
     }
-    // Releases an unnamed instance's graph and tells every package its instance gave its graph back.
+    // Releases an unnamed instance's graph and tells every package to drop what it keeps for the instance's current
+    // generation: the graph that state was recorded for is gone, and the instance starts its next render with nothing.
     private void ReleaseGraph(int index, ShaderPipelineRenderNode node) {
         node.ReleaseUnnamed();
 
         var factories = m_packages.Factories;
 
         for (var factory = 0; (factory < factories.Count); factory++) {
-            factories[factory].OnOutputsForgotten(instance: m_set.Instances[index].Name);
+            factories[factory].DropGeneration(instance: m_set.Instances[index].Name, generation: node.Generation.Current);
         }
     }
     // Forgets the waiting release of every node the frame names again or the runtime no longer runs: a named node keeps

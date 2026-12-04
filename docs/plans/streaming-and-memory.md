@@ -621,7 +621,7 @@ staging and capture to demand in this order:
    immediately to a permitted picture or authored fallback. The binding and
    install checks are built for a narrowing between the access levels none,
    disclosed and everything (`WorldViewGraphHost.BindAccess`,
-   `IRenderGraphInstances.Withdraw`, `WorldScreenBinder.ContentAccess`); what
+   the withdrawal reset, `WorldScreenBinder.ContentAccess`); what
    remains, a narrowing inside "disclosed" and results keyed by what each
    viewer was delivered, is in
    [the disclosure plan](disclosure.md#presentation-and-derived-product-disclosure).
@@ -1427,15 +1427,15 @@ Built with it:
   from the one residency that holds it.
 
   **Where it stands.** The authority proves a second thing of each stream
-  (`WorldSceneProof.SharesContent`): it reads whole every row a scene reads
+  (`WorldSceneShare.SharesContent`): it reads whole every row a scene reads
   by name (`WorldRecipientView.ReadsSceneInputsWhole`) and its bodies are not
   redacted, so its scene differs from a whole reader's only in the placements
   the disclosure can vary (`WorldPlacementAudiences.Varies`: rows under a
   deal template whose dealt or variant row can withhold, a card back dealt in
   a withheld cell's place, a responding row whose condition reads such a
   row). The run of such proofs continues across the identity changes every
-  deal makes (`WorldSceneProof.ContentFirst`), and the endpoint door admits
-  it (`WorldInstanceHost.TryWindowEndpoint`). The screen binder then films
+  deal makes (`WorldSceneShare.ContentFirst`), and the endpoint door admits
+  it (`WorldInstanceHost.ShareOf`). The screen binder then films
   the session as a view of the World's own residency with an audience of its
   own (`SdfViewSnapshot.Audience`, allocated per session mirror in
   `WorldScreenBinder.SettleSessionRoutes`), and hands the World's scene an

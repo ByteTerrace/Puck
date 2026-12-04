@@ -56,10 +56,13 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
 
     /// <summary>Initializes a new instance of the <see cref="SdfShadeSlots"/> class.</summary>
     /// <param name="slots">The frames the recorder's graph keeps in flight; positive.</param>
+    /// <param name="generation">The generation of the instance the recorder records for; a submission recorded under an
+    /// earlier one leaves the in-flight set as an abandoned one does.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="slots"/> is not positive.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="generation"/> is <see langword="null"/>.</exception>
     // An abandoned submission ran nothing, so it can have executed no identity: it leaves the in-flight set as a
     // completed one does.
-    public SdfShadeSlots(int slots) => m_slots = new RenderGraphSlotResults<SdfShadeSubmission>(slots: slots,
+    public SdfShadeSlots(int slots, RenderGraphGeneration generation) => m_slots = new RenderGraphSlotResults<SdfShadeSubmission>(slots: slots, generation: generation,
         complete: static submission => submission.Complete(), discard: static submission => submission.Discard(),
         submit: static submission => submission.Residency.SubmittedShade(submission: submission),
         abandon: static submission => submission.Complete());

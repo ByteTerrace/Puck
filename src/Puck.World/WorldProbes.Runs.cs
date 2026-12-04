@@ -518,6 +518,7 @@ internal sealed partial class WorldProbes {
             var generations = instance.ResolvedGenerations;
             string? fault = null;
             var standing = false;
+            var withheld = false;
 
             for (var socketIndex = 0; (socketIndex < sockets.Count); socketIndex++) {
                 var socket = sockets[socketIndex];
@@ -537,6 +538,10 @@ internal sealed partial class WorldProbes {
 
                 inputs[socketIndex] = input;
                 generations[socketIndex] = generation;
+                // A view export withheld for a cut on its route: the output ring holds frames sampled from before the
+                // cut, so it goes with the run and is provisioned anew when the export is readable again.
+                withheld |= ((socketFault is not null) && (source is WorldScreenSource.View withheldView) &&
+                    m_screens.ViewExportWithheld(cameraName: withheldView.CameraName, world: m_world));
 
                 // A socket that only a change to what it reads lifts outranks one that is coming.
                 if ((socketFault is not null) && ((fault is null) || (socketStanding && !standing))) {
@@ -584,6 +589,11 @@ internal sealed partial class WorldProbes {
                 );
                 instance.SocketGenerations = null;
                 instance.OutputSet = null;
+                if (withheld && (manifest.Output is not null)) {
+                    m_screens.ReleaseProbeOutput(id: instance.OutputRingKey);
+                    instance.ReportedRefusal = null;
+                    instance.ReportedWaiting = null;
+                }
                 ReportRun(
                     instance: instance,
                     refusal: (standing ? fault : null),

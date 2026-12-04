@@ -49,7 +49,7 @@ public sealed partial class SdfWorldTables {
     internal ulong? SkyEnvironmentSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
         var known = m_skyEnvironment.ObserveSources(latch: in latch, reads: reads, residency: residency, view: view);
 
-        return (known ? unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0))) : null);
+        return (known ? BindingSignature(bound: m_skyEnvironmentBound, signature: unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)))) : null);
     }
     internal long SubmitSkyEnvironment() => m_skyEnvironment.Publish();
     // Records the projection this frame's recording draws, which a view recorded after it reads (EnvironmentPublication).
@@ -72,6 +72,45 @@ public sealed partial class SdfWorldTables {
         return (sky || screens);
     }
     internal void WithdrawSkyEnvironment(long sequence) => m_skyEnvironment.Withdraw(sequence: sequence);
+
+    // Whether each shared lighting publication binds its own buffer (a submission stood that the latest settle's latch
+    // allowed) or the neutral one, as the World set was last written.
+    private bool m_screenEmissionBound;
+    private bool m_skyEnvironmentBound;
+
+    // Settles the shared lighting publications against the frame's latch, once a frame on the frame thread before any view
+    // records (SdfWorldResidency.BeginPack). A submission whose sources' label the latch refuses (a screen it reduced was
+    // withdrawn from the viewer) is forgotten, with the screen means read back from it, so the next recording reduces
+    // again from the sources as they are now; until a submission stands, every view binds the neutral buffer.
+    //
+    // Invariant: no view binds a screen emission, sky environment map or coefficient table reduced from a source whose span
+    // has ended. LightingBuffer is the one binder of those buffers into the World set, and it binds a publication's buffer
+    // only while this settle found a submission the latch allows.
+    internal void SettleLightingPublications(in DeliveryLatch latch) {
+        if ((m_screenEmission.Publication.Submitted is not null) && !m_screenEmission.Publication.Allows(latch: in latch)) {
+            m_screenEmission.Forget();
+            Array.Clear(array: m_screenMeans);
+        }
+        if ((m_skyEnvironment.Publication.Submitted is not null) && !m_skyEnvironment.Publication.Allows(latch: in latch)) {
+            m_skyEnvironment.Forget();
+        }
+
+        var screen = (m_screenEmission.Publication.Submitted is not null);
+        var sky = (m_skyEnvironment.Publication.Submitted is not null);
+
+        if ((screen != m_screenEmissionBound) || (sky != m_skyEnvironmentBound)) {
+            m_screenEmissionBound = screen;
+            m_skyEnvironmentBound = sky;
+            m_bindingRevision++;
+        }
+    }
+    // The one binder of a shared lighting publication's buffer into a view's World set: the buffer while its publication
+    // stands, else the neutral buffer, zeros sized for the largest of them, which shading reads as no light.
+    private IGpuBuffer LightingBuffer(IGpuBuffer published, bool bound) => (bound ? published : m_neutralLighting);
+    // A lighting pass's signature with whether its buffer is bound folded in. A submission is first bound by the settle of
+    // the frame after it (the World set changes only as a frame packs, never under a submitted upload), so the pass records
+    // once more that frame and the views that read it record again against the bound buffer rather than stand on neutral.
+    private static ulong BindingSignature(ulong signature, bool bound) => (bound ? signature : (signature ^ (1UL << 63)));
 
     private void RecordSkyEnvironmentDecision() {
         if (m_skyEnvironment.Projected) {
@@ -181,10 +220,10 @@ public sealed partial class SdfWorldTables {
                     var input = reads[read];
 
                     if (input.TryRead(latch: in latch, read: out var resolved) && (resolved.ImageViewHandle != 0)) {
-                        m_watch.Observe(publication: resolved.Publication, screen: slot, tainted: input.Label.External);
+                        m_watch.Observe(label: input.Label, publication: resolved.Publication, screen: slot, tainted: input.Label.External);
                         if (!resolved.Publication.IsPublished()) { known = false; }
                     } else {
-                        m_watch.Observe(publication: default, screen: slot, tainted: false);
+                        m_watch.Observe(label: DeliveryLabel.ForSource(source: DeliveryPublicSource.Host), publication: default, screen: slot, tainted: false);
                     }
                 }
             }
@@ -197,7 +236,7 @@ public sealed partial class SdfWorldTables {
             m_watch.Commit();
             Owes = false;
             Forced = false;
-            return Publication.Publish(tainted: m_watch.Tainted);
+            return Publication.Publish(label: m_watch.Label, tainted: m_watch.Tainted);
         }
         // An unproven submission must be projected again by the next recorder.
         public void Withdraw(long sequence) {
@@ -219,11 +258,19 @@ public sealed partial class SdfWorldTables {
     // recorder and every view of its residency share one recording domain, which the runtime records on one thread in
     // schedule order, the source first, and a view the source's frame does not commit with is abandoned with it
     // (RenderGraphRuntime.Reservations.cs). A recorded classification belongs to its package frame only.
+    //
+    // A submission carries the union of the labels of the sources it was reduced from (Label). Every view of the
+    // residency binds the buffer through the tables' one binder (LightingBuffer), which binds the neutral buffer whenever
+    // no submission stands; SettleLightingPublications forgets a submission whose label the frame's latch refuses, so a
+    // reduction of a withdrawn screen lights nothing from the next frame on, until one reduced from current sources has
+    // been submitted.
     private sealed class EnvironmentPublication(object owner) {
         private SdfEnvironmentSubmission? m_recorded;
         private long m_recordedFrame = -1;
 
         public SdfEnvironmentSubmission? Submitted { get; private set; }
+        // The label of the latest submission's sources; unclassified while none stands.
+        public DeliveryLabel Label { get; private set; }
         public ReferenceRevision Completed { get; private set; }
         public long Renders { get; private set; }
 
@@ -233,8 +280,9 @@ public sealed partial class SdfWorldTables {
             m_recorded = new SdfEnvironmentSubmission(Owner: owner, Sequence: (Renders + 1), Tainted: tainted);
             m_recordedFrame = frame;
         }
-        public long Publish(bool tainted) {
+        public long Publish(bool tainted, DeliveryLabel label) {
             Submitted = new SdfEnvironmentSubmission(Owner: owner, Sequence: ++Renders, Tainted: tainted);
+            Label = label;
             m_recorded = null;
             m_recordedFrame = -1;
             return Renders;
@@ -245,8 +293,11 @@ public sealed partial class SdfWorldTables {
         // Whether the sequence is the latest submission and no proof completed it: a recorder released after a device loss
         // leaves it so. A latched complete source remains valid.
         public bool Unproven(long sequence) => ((Submitted is { } submitted) && (submitted.Sequence == sequence) && (submitted.Publication != Completed));
+        // Whether a submission stands that the latch allows: one whose sources were all still deliverable to the viewer.
+        public bool Allows(in DeliveryLatch latch) => ((Submitted is not null) && Label.Allows(latch: in latch));
         public void Forget() {
             Submitted = null;
+            Label = default;
             Completed = default;
             m_recorded = null;
             m_recordedFrame = -1;

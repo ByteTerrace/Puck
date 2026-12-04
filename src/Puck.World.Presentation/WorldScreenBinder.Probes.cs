@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Presentation;
 using Puck.Platform;
 using Puck.Platform.Probes;
 using Puck.Shaders;
@@ -290,16 +291,28 @@ public sealed partial class WorldScreenBinder {
             ? null
             : ReadyRing(
                 feed: feed!,
-                image: image
+                image: image,
+                latch: DeliveryLatch.Capture()
             ));
         fault = ((ring is not null)
             ? ""
             : ((feed is null)
                 ? "view export needs Windows 10"
-                : "view export awaiting a first rendered frame"));
+                : (feed.Withheld
+                    ? "view export withheld: its latest frame was rendered under a delivery span that has ended"
+                    : "view export awaiting a first rendered frame")));
 
         return (ring is not null);
     }
+    /// <summary>Returns whether the latest <see cref="TryGetViewExport"/> of a view export refused it because the frame its
+    /// one slot holds was rendered under a delivery span that has since ended. A probe that read it drops what it sampled
+    /// (<see cref="ReleaseProbeOutput"/>) rather than keep showing it.</summary>
+    /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
+    /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
+    /// <returns><see langword="true"/> when the export is withheld.</returns>
+    public bool ViewExportWithheld(string cameraName, string world = WorldDefinitionLoader.BootInstanceName) =>
+        (m_viewExports.TryGetValue(key: (WorldDefinitionLoader.IsBootInstance(name: world) ? cameraName : ProbeKey(id: cameraName, world: world)), value: out var feed) &&
+            feed.Withheld);
     /// <summary>Retains one live probe instance's use of a named view export.</summary>
     /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
     /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
