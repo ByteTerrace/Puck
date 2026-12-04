@@ -1097,7 +1097,9 @@ the federation and network side ahead in structure and a generation behind in sc
   allowance steps slower in wall time while its history stays the same, as EVE
   slows a congested system, with no runtime split of the place. It is recorded in
   [the synthesis](mmo-foundations/synthesis.md#4-puck-native-combinations)
-  and is open work, not a decision.
+  and is open work, not a decision
+  ([the transfers packet](../plans/open-items.md#transfers-federation-and-server)
+  holds it with its check).
 - *Behind in scale, and filed as open work:* interest priority
   under a byte budget, the wire's encoding, and incremental checkpoints
   ([replication and the wire](../plans/replication.md) holds their design and

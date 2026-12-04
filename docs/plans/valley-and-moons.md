@@ -1,6 +1,6 @@
 # The valley, the moons and the flight between
 
-A deep valley around the gallery under a sky with federated moons reached seamlessly either by portal or by flying a ship through the atmosphere into space and landing. Old valley/moon documents under `experimental/debug-world/` are prior art; every place and crossing is rebuilt in `worlds/debug` and `worlds/standard/`.
+A deep valley around the gallery under a sky with federated moons reached seamlessly either by portal or by flying a ship through the atmosphere into space and landing. Old valley/moon documents under `experimental/debug-world/` are prior art. The moon is rebuilt as a package of its own, owned by neither the gallery nor the debug world, which a world other than the gallery links and shows ([the wave](wave.md)'s goal 3); the valley's places and crossings are rebuilt in `worlds/debug` and `worlds/standard/`.
 
 ## Remaining phases
 

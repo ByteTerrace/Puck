@@ -10,6 +10,8 @@ in [the decision registers](../decisions/README.md).
   [work packets](open-items.md#work-packets).
 - **[The current wave](wave.md)** holds the active wave's goals and machine
   assignments.
+- **[For the owner](owner.md)** holds only what waits on the owner's
+  decision or review.
 - **Topic plans** hold one programme's remaining steps and checks. Finished
   plans are deleted once their durable facts move to `docs/decisions/` or
   `docs/architecture/`.
@@ -23,12 +25,16 @@ validated or booted ([port packet](open-items.md#port-the-experimental-worlds-mi
 
 Decisions: [state and language](../decisions/state-and-language.md).
 
-- [State and language](state-and-language.md): state ceilings and row-growth
-  costing, language ergonomics, authoring units, rule faults and board kernels.
+- [State and language](state-and-language.md): ceilings as prices, modules
+  and the forcing world, records and pools, tests as worlds, the authoring
+  consensus and the state review.
 - [A body's state behind one write door](body-state-door.md): versioned body
   continuation sections and followers (step D5).
-- [Disclosure](disclosure.md): per-recipient view, withdrawal reset
-  (`lane/withdrawal-door`) and noninterference harness.
+- [Disclosure](disclosure.md): what a recipient may learn, the write
+  transaction and its declarations-only door (D0–D3), writable scopes
+  (D4–D7), the noninterference harness and the presentation side; its
+  [withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) closes what
+  a revoked viewer was already shown.
 
 ## Worlds, federation and play
 
@@ -44,20 +50,23 @@ Architecture: [worlds](../architecture/worlds.md).
   deltas, authored interest under byte budgets and checkpoint chunks.
 - [The hub, player saves and the player menu](hub-and-saves.md): account saves,
   hub destination, menu, durable images and machine save RAM.
-- [Companion custody protocol](companion-redesign.md): recall, release and
-  settlement-domain custody.
-- [Cross-world interaction](cross-world.md): followed rows, stars, moon
-  clocks/beacons and cross-world seams.
-- [The valley, the moons and the flight between](valley-and-moons.md): moon
-  package, orbital seam and continuous round-trip flight.
+- [Companion custody protocol](companion-redesign.md): separation and shed,
+  recall and release, lifetime, role drivers and the debug-world trip
+  (steps 6 to 10), and the model that checks them.
+- [Cross-world interaction](cross-world.md): articulated bodies across a
+  seam, crossing pre-start, addressed actions, orbits and celestial worlds,
+  stars and simulation that follows attention.
+- [The valley, the moons and the flight between](valley-and-moons.md): one
+  real moon as its own package, exact frames, merged adjacency, atmosphere and
+  flight, and the round trip at the frame bar.
 - [Portals in play](portals-in-play.md): player-placed, moving, ray-followed
   and cross-world lease-backed portals.
 - [The city](city.md): bustling MMO-scale city world (~2,000 citizens, 100
   vehicles, 500 lights) behind a gallery painting.
 - [Play](play.md): remaining reference-game engineering, cross-authority party
   finder and MCP adapter.
-- [The toybox](toybox.md): Wonderland floor stations, rentals, climbing tree
-  and remaining polish.
+- [The toybox](toybox.md): stairs, rental stalls, the cartridge library, the
+  flaw puzzle, the central tree and climbing.
 - [Instrument and dance play](instrument-play.md): beat-judged bard play and
   dance combat.
 - [The benchmark](benchmark.md): live routes, `--remote` and four-seat routes,
@@ -68,12 +77,15 @@ Architecture: [worlds](../architecture/worlds.md).
 Decisions: [rendering](../decisions/rendering.md),
 [residency](../decisions/residency.md).
 
-- [Rendering](rendering.md): remaining frame-graph packages (P14 bake/scaled
-  distance, P15 temporal reconstruction, sky vocabulary, wallpaper bounds).
+- [Rendering](rendering.md): the RTX 2060's frame, bake quality (the contour
+  rule and true distance under a non-uniform scale), the colour conversion's
+  remainder, temporal reconstruction, sky bodies, wallpaper-fold bounds and
+  visibility observations.
 - [The GPU frame's budget](frame-budget.md): per-pixel pipeline redesign on
   the RTX 4070 (views chain, reconstruction, tile lights, nested views).
-- [Streaming and memory](streaming-and-memory.md): residency, area streaming
-  and holding the 8 GiB host / 6 GiB Deck-tier bars.
+- [Streaming and memory](streaming-and-memory.md): one memory account,
+  residency staged by demand, floors and eviction, sparse backing, lighting on
+  the same demand, areas and tiles, and each device's memory bar.
 - [Visibility and submission](visibility.md): retained instances, incremental
   updates and shared multi-view work.
 - [Virtual geometry](virtual-geometry.md): LOD selection (including glass),
@@ -91,16 +103,18 @@ Decisions: [rendering](../decisions/rendering.md),
 - [Ink](ink.md): per-view edge signals, authored ink phase and temporal lock.
 - [The terrain pass](terrain-pass.md): terrain relief, certified contact on
   drawn relief, terrain materials, haze and far shadows.
-- [The water feature](water.md): water lab visuals (snow, rain, water, ice)
-  and hydrological cycle.
+- [The water feature](water.md): engine gaps (depth over the bed, a moving
+  cutter, the particle pool), the hydrology lab, its definition of done and
+  its lanes.
 
 ## Runtime, delivery and machines
 
 Decisions: [runtime and delivery](../decisions/runtime-and-delivery.md),
 [machines and cartridges](../decisions/machines-and-cartridges.md).
 
-- [The engine job system](engine-job-system.md): one prioritized scheduler,
-  deterministic parallel tick, parallel view recording and memory ownership.
+- [The engine job system](engine-job-system.md): frame-thread readings, the
+  pool and its channels, bounded waits, tick partitions, GI as jobs and
+  per-job scratch.
 - [Iteration](iteration.md): edit-to-frame loops, incremental reload/bake and
   warm pipeline caching.
 - [Code size](code-size.md): generator replacements for duplicated families

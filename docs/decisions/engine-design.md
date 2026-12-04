@@ -142,9 +142,8 @@ replace the primary SDF traversal merely because a device supports it.
 The earlier SDF-only scope is a description of the established world-rendering
 path, not a restriction on the programmable pipeline foundation. General mesh
 import, shared mesh/SDF visibility, and broader material authoring remain
-explicitly sequenced proposals in the
-[rendering programme](../plans/rendering.md). That plan
-must update affected contracts when those features become implemented.
+proposals that no plan schedules yet ([the plans](../plans/README.md)); the
+plan that takes one up updates the affected contracts when it lands.
 
 The initial repeated-placement audio design also excluded a separate emitter
 for every visual copy. A change to that choice needs a defined spatial-audio
