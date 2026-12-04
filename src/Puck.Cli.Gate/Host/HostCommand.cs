@@ -29,7 +29,7 @@ public static class HostCommand {
             var sample = probe.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1));
             var lines = monitor.Observe(sample: sample);
             // What other processes used over the reading's own second, so a reading taken beside other work says so.
-            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable);
+            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false);
             var demands = Profiles.Concat(HostStartTracker.Session.MeasuredProfiles()).Distinct().Select(profile => HostStartTracker.Session.Judge(
                 sample, profile, thresholds, TimeProvider.System, reserve: false)).ToArray();
 

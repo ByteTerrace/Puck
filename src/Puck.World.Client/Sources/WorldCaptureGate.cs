@@ -7,8 +7,7 @@ namespace Puck.World.Client;
 /// Decides when an external image resolves to its declared capture fill (<see cref="ImageSourceDescriptor.CaptureFill"/>)
 /// in place of its pixels. While the gate fills, every source whose content class is
 /// <see cref="ImageContentClass.External"/> — a desktop capture, a camera, a probe of either — resolves to its fill, so no
-/// captured frame, <c>puck parity</c> station or screenshot can hold its pixels. An offscreen host, which serves captures
-/// and parity, fills always; a windowed host fills while a capture is armed on the render graph's runtime. Whether or not
+/// captured frame or screenshot can hold its pixels. An offscreen host, which serves captures, fills always; a windowed host fills while a capture is armed on the render graph's runtime. Whether or not
 /// the gate fills, an external feed with no image of its own (a first frame not yet delivered, a window minimized since
 /// its capture opened, a target that is gone) resolves to its fill too, so a live source that has nothing to show stands
 /// its fill in rather than holding every frame that shows it. An image it resolves outside a fill carries external taint

@@ -141,6 +141,8 @@ public static partial class TestCommand {
         for (var legIndex = 0; (legIndex < legs.Count); legIndex++) {
             var leg = legs[legIndex];
             var offset = (legIndex * batches.Length);
+            // The leg's printed duration carries the quiet stamp of its window, read from this process's load history.
+            _ = Puck.Hosting.ReadingHistory.Start();
             var started = Stopwatch.GetTimestamp();
 
             Parallel.For(fromInclusive: 0, toExclusive: batches.Length,
@@ -150,7 +152,7 @@ public static partial class TestCommand {
                     verifyHash: ((legIndex == 0) && (leg.Workers is not null)), heavy: heavy));
             if (leg.Workers is { }) {
                 Console.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-                    handler: $"test: {leg.Label} ran {worlds.Count} world(s) in {Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s"));
+                    handler: $"test: {leg.Label} ran {worlds.Count} world(s) in {Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s ({Puck.Hosting.QuietWindow.Since(from: started).Stamp})"));
             }
         }
         var boots = 0;

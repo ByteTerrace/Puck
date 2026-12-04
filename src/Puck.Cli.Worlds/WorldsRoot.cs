@@ -12,8 +12,8 @@ using Puck.Cli.Vocabulary;
 namespace Puck.Cli;
 
 /// <summary>
-/// The world-authoring verbs this assembly holds, and the startup every process that runs them shares. The <c>puck</c>
-/// root composes <see cref="Verbs"/> beside every other verb, and the assembly also runs on its own.
+/// The world-authoring verbs this assembly holds, and the startup the process that runs them needs. The <c>puck</c>
+/// root composes <see cref="Verbs"/> beside every other verb.
 /// </summary>
 public static class WorldsRoot {
     /// <summary>Creates this assembly's verbs.</summary>

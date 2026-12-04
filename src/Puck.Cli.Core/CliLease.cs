@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using Puck.Abstractions;
 using Puck.Confinement;
+using Puck.Hosting;
 using Puck.Maths;
+using static Puck.Hosting.LeaseFiles;
 
 namespace Puck.Cli;
 
@@ -41,7 +43,7 @@ public sealed class CliLease : IDisposable {
     /// <param name="lane">The lane the holder works for, which admission rotates between; null takes the holder's first word.</param>
     /// <param name="admission">Optional host judgement: unreserved while queued without a hold, then a nonwaiting
     /// reservation under the guard. A failed reservation parks the same ticket without serving its lane. The heavy and gpu
-    /// leases share their slots (<see cref="SharedSlots"/>) only between holders this judgement admits: without one, a hold
+    /// leases share their slots (<see cref="LeaseFiles.SharedSlots"/>) only between holders this judgement admits: without one, a hold
     /// is exclusive, since nothing measures whether a second would fit.</param>
     /// <param name="profile">The profile of the work the hold covers (its kind, and for a windowed World its backend and mesh
     /// store), recorded beside its holder so every other process's host admission counts the growth the hold still has
@@ -68,22 +70,34 @@ public sealed class CliLease : IDisposable {
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <param name="ancestor">Recognizes nested measurement processes.</param>
     /// <param name="lane">The lane, or null for the holder's first word.</param>
+    /// <param name="progress">Receives each wait line (which lease it waits for, and on whom); null writes them to standard
+    /// error.</param>
     /// <returns>The priority reservation holding heavy, build and gpu.</returns>
-    public static async Task<CliLease> AcquireQuietAsync(string root, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken = default, Func<int, long, bool>? ancestor = null, string? lane = null) {
+    public static async Task<CliLease> AcquireQuietAsync(string root, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken = default, Func<int, long, bool>? ancestor = null, string? lane = null, Action<string>? progress = null) {
         var started = clock.GetTimestamp();
-        var quiet = await AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: "quiet", quiet: null, root: root, wait: wait).ConfigureAwait(continueOnCapturedContext: false);
+        var quiet = await AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: QuietReservation.Lease, quiet: null, root: root, wait: wait, progress: progress).ConfigureAwait(continueOnCapturedContext: false);
 
         try {
-            foreach (var name in LeaseCommand.QuietOrder) {
+            foreach (var name in QuietReservation.Drained) {
                 var remaining = (wait - clock.GetElapsedTime(startingTimestamp: started));
 
-                quiet.m_children.Add(item: await AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: name, quiet: quiet, root: root, wait: ((remaining > TimeSpan.Zero) ? remaining : TimeSpan.Zero)).ConfigureAwait(continueOnCapturedContext: false));
+                quiet.m_children.Add(item: await AcquireCoreAsync(ancestor: ancestor, cancellationToken: cancellationToken, checkout: checkout, clock: clock, holder: holder, lane: lane, name: name, quiet: quiet, root: root, wait: ((remaining > TimeSpan.Zero) ? remaining : TimeSpan.Zero), progress: progress).ConfigureAwait(continueOnCapturedContext: false));
             }
             return quiet;
         } catch { quiet.Dispose(); throw; }
     }
-
-    private static async Task<CliLease> AcquireCoreAsync(string root, string name, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken, Func<int, long, bool>? ancestor, string? lane, CliLease? quiet, Func<bool, TimeSpan, CancellationToken, Task<bool>>? admission = null, Hold? hold = null) {
+    /// <summary>Records the foreign load the machine's background kept up while this quiet reservation settled, beside its
+    /// holder file, so every reading taken beneath it judges its load above that baseline
+    /// (<see cref="QuietReservation.Baseline"/>).</summary>
+    /// <param name="baseline">The foreign load over the settle; an unknown load records nothing.</param>
+    /// <exception cref="InvalidOperationException">This lease is not a quiet reservation, or it was released.</exception>
+    public void RecordBaseline(ForeignLoad baseline) {
+        if (m_disposed || !string.Equals(a: Path.GetFileName(path: m_directory), b: QuietReservation.Lease, comparisonType: StringComparison.Ordinal) || (ReadHolder(directory: m_directory) is not { } holder)) {
+            throw new InvalidOperationException(message: "Only a held quiet reservation records a settle baseline.");
+        }
+        if (QuietReservation.BaselineSidecar(baseline: baseline, holder: holder) is { } contents) { WriteMetadata(contents: contents, path: Path.Combine(path1: m_directory, path2: QuietReservation.BaselineFile)); }
+    }
+    private static async Task<CliLease> AcquireCoreAsync(string root, string name, string holder, TimeSpan wait, TimeProvider clock, string checkout, CancellationToken cancellationToken, Func<int, long, bool>? ancestor, string? lane, CliLease? quiet, Func<bool, TimeSpan, CancellationToken, Task<bool>>? admission = null, Hold? hold = null, Action<string>? progress = null) {
         if ((name is not ("build" or "gpu" or "heavy" or "quiet")) || string.IsNullOrWhiteSpace(value: holder) || holder.Contains(value: '\n') || holder.Contains(value: '\r') || (wait < TimeSpan.Zero)
             || ((lane is not null) && (string.IsNullOrWhiteSpace(value: lane) || lane.Contains(value: '\n') || lane.Contains(value: '\r')))
             || string.IsNullOrWhiteSpace(value: checkout) || checkout.Contains(value: '\n') || checkout.Contains(value: '\r')) {
@@ -126,7 +140,9 @@ public sealed class CliLease : IDisposable {
                 if ((reported != report) || (clock.GetElapsedTime(startingTimestamp: reportedAt) >= Heartbeat)) {
                     var waited = clock.GetElapsedTime(startingTimestamp: started);
 
-                    Console.Error.WriteLine(value: ((waited < Heartbeat) ? report : $"{report[..^1]} (waited {waited.TotalMinutes.ToString(format: "0", provider: CultureInfo.InvariantCulture)} min)."));
+                    var line = ((waited < Heartbeat) ? report : $"{report[..^1]} (waited {waited.TotalMinutes.ToString(format: "0", provider: CultureInfo.InvariantCulture)} min).");
+
+                    if (progress is null) { Console.Error.WriteLine(value: line); } else { progress(obj: line); }
                     reported = report;
                     reportedAt = clock.GetTimestamp();
                 }
@@ -171,24 +187,9 @@ public sealed class CliLease : IDisposable {
         return ((((request.Quiet is not null) || (request.Name == "quiet")) ? Route.Quiet : Route.Root), directory);
     }
 
-    /// <summary>The most holders the heavy and gpu leases take at once each. It bounds the slot directories a reader lists,
-    /// never how many run: host admission decides that, by the memory, commit, CPU and device headroom each new hold
-    /// leaves.</summary>
-    public const int SharedSlots = 8;
-    /// <summary>The slot directories of a root lease, in the order a grant tries them: the lease's own directory, then, for
-    /// the heavy and gpu leases, <c>heavy.2</c> up to <see cref="SharedSlots"/>. Queue and rotation stay the lease's, shared
-    /// by every slot, so lanes rotate through one queue however many holders run.</summary>
-    private static IEnumerable<string> SlotsOf(string root, string name) {
-        var first = Path.Combine(path1: root, path2: name);
+    // A lease's slots are LeaseFiles.SlotsOf: queue and rotation stay the lease's, shared by every slot, so lanes rotate
+    // through one queue however many holders run. Host admission, never the slot count, decides how many run.
 
-        yield return first;
-        if (name is not ("heavy" or "gpu")) { yield break; }
-        for (var slot = 2; (slot <= SharedSlots); slot++) { yield return (first + "." + slot.ToString(provider: CultureInfo.InvariantCulture)); }
-    }
-
-    /// <summary>A child lease's directory sits beside its parent's, never inside it, so a parent's release cannot delete a
-    /// descendant's ticket, rotation or holder.</summary>
-    private const string ChildSuffix = ".child";
     /// <summary>The lock every ticket registration, protocol stamp and grant is made under. It is held for one pass and never
     /// across a wait.</summary>
     private const string AdmissionGuard = "admission.guard";
@@ -210,9 +211,6 @@ public sealed class CliLease : IDisposable {
             return verdict;
         };
     }
-    /// <summary>The process a holder file or ticket names, by id and start ticks; null when its metadata is unrecognized.</summary>
-    private static (int Pid, long Ticks)? Identity(string[] lines) =>
-        (((lines.Length is (4 or 5)) && int.TryParse(s: lines[2], provider: CultureInfo.InvariantCulture, result: out var pid) && (pid > 0) && long.TryParse(s: lines[3], provider: CultureInfo.InvariantCulture, result: out var ticks)) ? (pid, ticks) : null);
     /// <summary>Takes the admission lock, bounded, and passes through the grant door once.</summary>
     private static async Task<Pass> PassAsync(Request request, Ticket? ticket, CancellationToken cancellationToken, bool ready = true, Func<bool, TimeSpan, CancellationToken, Task<bool>>? judge = null) {
         var asked = Stopwatch.GetTimestamp();
@@ -403,27 +401,8 @@ public sealed class CliLease : IDisposable {
     // for the owner they name, so a file a crashed holder or waiter left is never read for the next one.
     private const string CheckoutFile = "checkout";
 
-    /// <summary>The contents of an owner-keyed sidecar: the owner's process id and start ticks, then its values, a line each.</summary>
-    private static string Sidecar(string[] metadata, params string[] values) => string.Concat(values: new[] { metadata[2], metadata[3] }.Concat(second: values).Select(selector: static line => (line + "\n")));
-    /// <summary>The values an owner-keyed sidecar records, when it names the process the holder or ticket metadata names.</summary>
-    private static string[]? Owned(string sidecar, string[] owner) =>
-        (((owner.Length >= 4) && (ReadLines(path: sidecar) is [var pid, var ticks, .. var values]) && (pid == owner[2]) && (ticks == owner[3])) ? values : null);
     /// <summary>The checkout a sidecar records, when the sidecar names the process the holder or ticket metadata names.</summary>
     private static string? CheckoutOf(string sidecar, string[] owner) => ((Owned(owner: owner, sidecar: sidecar) is [var checkout]) ? checkout : null);
-    /// <summary>Whether a process holds a lease's guard: a momentary shared hold succeeds only when no exclusive holder has
-    /// it. A guard that cannot be probed for another reason falls back to the holder file's process identity.</summary>
-    private static bool GuardHeld(string directory, string[] holder, DateTimeOffset now) {
-        var guard = (directory + ".guard");
-
-        if (!File.Exists(path: guard)) { return false; }
-        try {
-            using var probe = FileLock.TryAcquireShared(path: guard);
-
-            return (probe is null);
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            return (ProcessGone(lines: holder, now: now) == false);
-        }
-    }
     // The same exclusive guard used by acquisition proves there is no holder and prevents a replacement racing
     // cleanup. Never unlink the guard itself, nor infer death from metadata age or a process inventory.
     private static void PruneReleased(string directory) {
@@ -455,18 +434,6 @@ public sealed class CliLease : IDisposable {
             }
         } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
-    /// <summary>Reads a small metadata file's non-empty trimmed lines without stopping its writer from replacing or deleting
-    /// it; null when it is absent or unreadable.</summary>
-    private static string[]? ReadLines(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream);
-
-            return reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: '\n');
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { return null; }
-    }
-    /// <summary>The acquisition or ticket time a holder file or ticket records on its second line.</summary>
-    private static DateTimeOffset? Stamped(string[] lines) => (((lines.Length > 1) && DateTimeOffset.TryParse(input: lines[1], formatProvider: CultureInfo.InvariantCulture, styles: DateTimeStyles.RoundtripKind, result: out var at)) ? at : null);
     /// <summary>The lane a holder works for when none is named: the first word of its name.</summary>
     private static string DefaultLane(string holder) => holder.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ((char[]?)null))[0];
     /// <summary>The metadata a holder file and a ticket share: holder, UTC time, process id and process start ticks, then the lane
@@ -622,10 +589,6 @@ public sealed class CliLease : IDisposable {
         Directory.CreateDirectory(path: Path.GetDirectoryName(BlockedPath(ticket))!);
         File.WriteAllText(path: BlockedPath(ticket), contents: string.Empty);
     }
-    // A diagnostic reader must not prevent the holder from releasing its directory on Windows, which ReadLines's sharing
-    // allows.
-    private static string[]? ReadHolder(string directory) => ReadLines(path: Path.Combine(path1: directory, path2: "holder"));
-
     /// <summary>Names the lane a checkout's own runs take the lease for: its directory name, one lane per worktree.</summary>
     /// <param name="checkout">The working checkout.</param>
     /// <returns>The checkout directory's name, or <c>checkout</c> for a root directory.</returns>
@@ -641,7 +604,7 @@ public sealed class CliLease : IDisposable {
     public static Task<string> RootAsync(string checkout, CancellationToken cancellationToken = default) {
         cancellationToken.ThrowIfCancellationRequested();
         if (!CliGit.TryResolveMainCheckout(mainCheckout: out var mainCheckout, repository: checkout)) { throw new InvalidOperationException(message: $"git names no common directory for {checkout}."); }
-        return Task.FromResult(result: Path.Combine(path1: mainCheckout, path2: ".claude/leases"));
+        return Task.FromResult(result: Path.Combine(path1: mainCheckout, path2: DirectoryUnderCheckout));
     }
 
     /// <summary>
@@ -698,7 +661,7 @@ public sealed class CliLease : IDisposable {
                     // The sidecars land first, so a reader that sees the new holder sees its checkout and hold.
                     WriteMetadata(path: Path.Combine(path1: slot, path2: CheckoutFile), contents: Sidecar(metadata: metadata, values: request.Checkout));
                     WriteMetadata(path: Path.Combine(path1: slot, path2: HoldFile), contents: HoldSidecar(hold: (request.Hold with { Exclusive = exclusive }), metadata: metadata));
-                    WriteMetadata(path: Path.Combine(path1: slot, path2: "holder"), contents: string.Concat(values: metadata.Select(selector: static line => (line + "\n"))));
+                    WriteMetadata(path: Path.Combine(path1: slot, path2: HolderFile), contents: string.Concat(values: metadata.Select(selector: static line => (line + "\n"))));
                     return (waiting with { Lease = new CliLease(directory: slot, gate: gate) });
                 } catch {
                     try { ConfinedDirectory.RemoveTree(path: slot); } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) { }
@@ -721,17 +684,6 @@ public sealed class CliLease : IDisposable {
             File.WriteAllText(contents: contents, path: path);
         }
     }
-    /// <summary>Decides from a queued ticket's metadata whether its process is gone; null when the metadata is unrecognized.</summary>
-    private static bool? ProcessGone(string[] lines, DateTimeOffset now) {
-        if (Identity(lines: lines) is not { } identity) { return null; }
-        try {
-            return (ProcessInspection.StartTicks(processId: identity.Pid) != identity.Ticks);
-        } catch (ArgumentException) { return true; } catch (InvalidOperationException) { return true; } catch (System.ComponentModel.Win32Exception) {
-            // If the OS cannot inspect this queued process, fall back to the ticket's age.
-            return (DateTimeOffset.TryParse(input: lines[1], formatProvider: CultureInfo.InvariantCulture, styles: DateTimeStyles.RoundtripKind, result: out var acquired) && ((now - acquired) > TimeSpan.FromHours(hours: 1)));
-        }
-    }
-
     /// <summary>Releases the exclusive guard, attempting to remove metadata whose deletion a reader may delay.</summary>
     public void Dispose() {
         if (m_disposed) { return; }

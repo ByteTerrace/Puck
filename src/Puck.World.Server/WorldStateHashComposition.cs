@@ -73,8 +73,8 @@ public enum WorldStateHashComponent : byte {
 /// <remarks>
 /// Each component names an owner that folds it; this type owns only which components a scope covers and in what
 /// order. <see cref="WorldStateHashScope.Capture"/> is outside that vocabulary: it is the historical
-/// capture-manifest fold, a flat walk of the authored cells' live values and clocks, and <c>puck parity</c> compares
-/// it per capture.
+/// capture-manifest fold, a flat walk of the authored cells' live values and clocks, which each capture's manifest
+/// records.
 /// </remarks>
 public static partial class WorldStateHashComposition {
     private const ulong AuthoritativeDomain = 0x4155544853543031UL; // "AUTHST01"

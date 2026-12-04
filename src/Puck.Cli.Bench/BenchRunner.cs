@@ -12,7 +12,7 @@ using BenchmarkDotNet.Toolchains.InProcess.Emit;
 namespace Puck.Cli.Bench;
 
 // The `puck bench` verb: `kernels`, the BenchmarkDotNet microscope over the Maths, SDF and state kernels, beside the
-// `world`, `startup`, `frames` and `state-evidence` lanes, which run outside BenchmarkDotNet entirely.
+// `world`, `rules`, `startup`, `frames` and `loops` lanes, which run outside BenchmarkDotNet entirely.
 //
 // BenchmarkDotNet owns the whole option grammar of `kernels`, so it arrives as one unparsed string[] the switcher reads
 // itself: puck rewrites no token of it, and reads BenchmarkDotNet's own parse only to judge the run's outcome.

@@ -125,8 +125,8 @@ over but this repository:
      only in the generation it was issued under) has landed; the withdrawal
      reset in its second is started but unbuilt, and the hosted world admits
      no one until it is done.
-   - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
-     reads, tied to `puck measure`, so the verb review (step 5) decides it.
+   - `lane/quiet-readings`: its work is ported, finished, onto the `puck`
+     verb review's branch; delete the branch once that lands.
    - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
      fix. It conflicts with the tip on a row's kind annotation, which the
      owner settled: both `table x: Fixed` and `toFixed(...)` are accepted and
@@ -150,13 +150,7 @@ over but this repository:
      `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
      destination. The gallery's own moon view was removed (the owner agreed),
      since the gallery links no other world until world linking.
-5. An agent goes through the `puck` verbs: keep what the team uses (`test
-   --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
-   what does not pull its weight with its docs and tests, fixing AGENTS.md
-   and orchestration wherever they rely on a deleted verb. `puck measure`'s
-   queue held only failed, withdrawn or old answers, and `puck landing
-   handback` went unused.
-6. Read the Azure release run started on the final tip, fix what is red, and
+5. Read the Azure release run started on the final tip, fix what is red, and
    push to `main` when it is green. The host release ships only the official
    package ([the release](#the-release)). Then work [Next](#next) inside the
    focus, judging changes in motion with the
@@ -5652,11 +5646,10 @@ CLI maturity remainders, each a [low]:
   helpers; `official verify`'s nested records read strictly; `setup-puck`
   repeating the `nuget smoke` logic in bash;
   `bench world`'s unpaced idle-tick row and `bench startup`'s pooled summary.
-- Generate `docs/reference/cli.md`'s verbs index and a synopsis per verb from
-  `PuckRootCommand`'s command tree, written and `--check`ed by a docs verb as
-  `puck vocabulary` is. It replaces hand-typed option fences and defaults
-  that have drifted; then shrink the content-search and symbol-analysis
-  references' flag lists.
+- Cut the hand-typed option fences and defaults in `docs/reference/cli.md`'s
+  verb sections to what `--help` cannot say (how a verb judges, what it
+  writes), since `puck <verb> --help` is the one source of its options; then
+  shrink the content-search and symbol-analysis references' flag lists.
 
 ### MCP and the operator attachment
 

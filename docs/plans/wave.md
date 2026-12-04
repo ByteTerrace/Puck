@@ -71,6 +71,5 @@ the owner column names the branch where work has begun.
 | health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window |
 | health | End-of-wave backstop sweep: deduplication and cleanup over the areas the wave touched. For each duplicate found, the lead fixes why its lane missed it (brief, skill or `puck scan`), so the sweeps can stop | a Codex or Claude lane on the lead machine | the wave's last landing |
 | health | `puck docs links` catches the causes of document bloat from current state, with nothing recorded: done work left in a plan, a status column, a sentence duplicated across files, a branch that landed and was deleted. Then the corpus is cleaned of what it finds | Antigravity, `lane/docs-rot` | nothing |
-| health | `puck` verb review: keep what the team uses, delete the rest with its docs and tests; it decides `lane/quiet-readings` too | an agent the lead briefs | nothing |
 | later | Expand the Sudoku lab (`worlds/debug/labs/sudoku.puck`, a rules-only probe whose 7 verdicts pass) into a played table | lead | the owner says how |
 | later | Portals from the gallery to the labs (the owner's ruling) | the owner, pairing with agents | world linking |

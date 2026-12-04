@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Puck.Confinement;
 using Puck.Abstractions;
+using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
