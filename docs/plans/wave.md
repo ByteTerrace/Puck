@@ -66,6 +66,7 @@ and writes them here.
 | 4 | The row-kind rule and `lane/dsl-defects`' fixes landed on it ([hand-off](open-items.md#start-here), step 3) | lead | nothing | not started |
 | health | Menu rules refused every tick in the gallery: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4); the fix is an incremental relayout, not a cheaper price on the full one | RTX 2060 (state and arena owner) | nothing | briefed, starts at go |
 | health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window | owed |
+| health | `puck docs links` catches the causes of document bloat from current state, with nothing recorded: a plan item or status line marked done that still exists, a paragraph duplicated across files, and other rot `documentation.md`'s "Keep documents from rotting" names | Antigravity lane on the lead machine | nothing | starts at launch |
 | health | `puck` verb review: keep what the team uses, delete the rest with its docs and tests; it decides `lane/quiet-readings` too | an agent the lead briefs | nothing | not started |
 | health | `lane/idle-work` (a bench round handed back before this wave): land it or delete it with the owner's word | lead | nothing | not started |
 | later | Expand the Sudoku lab (`worlds/debug/labs/sudoku.puck`, rules only so far, its 7 verdicts passing) into a played table | lead | the owner says how | committed as a probe |
