@@ -48,8 +48,8 @@ public sealed partial class SdfWorldResidency {
     private string? m_observedBy;
     private bool m_parked;
     private long m_parks;
-    // The tables given back because their background service failed (RenewFaultedTables), and the failure the latest
-    // renewal named, whose whole text has been written.
+    // The tables given back because their background service failed (RenewFaultedTables), and the failure last written
+    // whole (EngineDiagnostics.Destination.WriteFailure).
     private long m_renewals;
     private string? m_renewedFor;
     private long m_wakes;
@@ -210,23 +210,19 @@ public sealed partial class SdfWorldResidency {
     }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
-    // preparation builds new ones with a fresh service. Every renewal names the failure (SdfGpuWork.Failure), and a new
-    // failure is written whole once, its stack and inner exceptions included, since one a step inside the host's wait
-    // kept was thrown by no pump and reaches the log nowhere else. Called on the frame thread between frames, before any
-    // residency prepares (Upkeep).
+    // preparation builds new ones with a fresh service. Every renewal names the failure (SdfGpuWork.Failure), written whole
+    // the first time, since one a step inside the host's wait kept was thrown by no pump and reaches the log nowhere else.
+    // Called on the frame thread between frames, before any residency prepares (Upkeep).
     private void RenewFaultedTables(SdfWorldTables tables) {
         if (m_deviceContext is not { } device) { return; }
-        var failure = tables.GpuWork.Failure;
-        var reason = ((failure is null) ? "unknown" : $"{failure.GetType().Name}: {failure.Message}");
         var diagnostics = Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm");
 
         m_renewals++;
-        diagnostics?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals} failure={reason}"));
-        if ((failure is not null) && !string.Equals(a: reason, b: m_renewedFor, comparisonType: StringComparison.Ordinal)) {
-            diagnostics?.WriteLine(value: failure.ToString());
+        if (diagnostics is { } output) {
+            var line = string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}");
+
+            if (tables.GpuWork.Failure is { } failure) { output.WriteFailure(failure: failure, line: line, written: ref m_renewedFor); } else { output.WriteLine(value: line); }
         }
-        m_renewedFor = reason;
         GiveBack(tables: tables, device: device);
     }
     // Hands the tables, their regions, their shadows and their background work to the device's retirement, which disposes

@@ -68,7 +68,7 @@ public sealed partial class SdfMeshRegionStore {
     private bool m_landingAheadStale = true;
     // The landing jobs submitted and the bytes they carried, the largest one, and those that landed nothing because a
     // plan dropped their progress while they were in flight; the meshes set aside because their words could not be
-    // written (SetAside), and the failure whose whole text was written last.
+    // written (SetAside), and the failure last written whole (EngineDiagnostics.Destination.WriteFailure).
     private long m_landingJobs;
     private long m_landingBytes;
     private long m_landingMostBytes;
@@ -558,13 +558,10 @@ public sealed partial class SdfMeshRegionStore {
             if (m_owed.IsSetAside(mesh: mesh)) { continue; }
 
             var setAside = m_owed.SetAside(mesh: mesh);
-            var reason = $"{failure.GetType().Name}: {failure.Message}";
 
             if (setAside) { m_landingSetAside++; }
-            diagnostics?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-                handler: $"[sdf.mesh-region] unwritable mesh=[{mesh}] failure={reason}{(setAside ? ": set aside, its draws stay absent" : string.Empty)}"));
-            if (!string.Equals(a: reason, b: m_setAsideFor, comparisonType: StringComparison.Ordinal)) { diagnostics?.WriteLine(value: failure.ToString()); }
-            m_setAsideFor = reason;
+            diagnostics?.WriteFailure(failure: failure, line: string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"[sdf.mesh-region] unwritable mesh=[{mesh}] {(setAside ? "set-aside: its draws stay absent" : "no longer owed")}"), written: ref m_setAsideFor);
         }
     }
     /// <summary>Returns the store a landing job belongs to, which records, completes or abandons it.</summary>
