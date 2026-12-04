@@ -224,7 +224,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public SdfMeshDemand MeshDemand { get; } = new();
 
     /// <summary>Describes the residency's mesh residency for <c>world.residency</c>: the latest bake's landing from its
-    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), its floors
+    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), where the
+    /// bake's work and waits go (<see cref="SdfMeshPathBake.DescribeWork"/>), its floors
     /// (<see cref="SdfMeshPathBake.DescribeFloors"/>), the store's reads, the mesh region's landing
     /// (<see cref="SdfWorldTables.DescribeLanding"/>), what the latest upload flushed of each table
     /// (<see cref="SdfWorldTables.DescribeRegionFlushes"/>), what the raster passes selected of it
@@ -244,6 +245,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         return [
             MeshPathBake.DescribeResidency(radius: radius),
+            MeshPathBake.DescribeWork(),
             MeshPathBake.DescribeFloors(),
             $"{(MeshPathBake.Library.Disk?.DescribeReads() ?? "store=none")} {SdfMesh.DescribeRestores()}",
             (m_tables?.DescribeLanding() ?? "region=none"),
@@ -846,10 +848,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         JoinPack();
         if (m_pack != PackStage.Ran) { return; }
         m_pack = PackStage.Ended;
-        // The background work draws on the presentation's budget by the share of the display the frame is shown over.
-        if ((m_tables is { } weighed) && (m_frame is { } shown)) {
-            weighed.GpuWork.Weigh(share: shown.DisplayShare);
-            weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+        // The background work draws on the presentation's budget by the share of the display the frame is shown over, and
+        // the bake's work is ordered against other residencies' by it on the workers and the memory room they share.
+        if (m_frame is { } shown) {
+            MeshPathBake.Weight = shown.DisplayShare;
+            if (m_tables is { } weighed) {
+                weighed.GpuWork.Weigh(share: shown.DisplayShare);
+                weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+            }
         }
         // Tables whose frame waits on a pipeline still serve their background work: the upload is what lets the bake
         // bind the program the construction uploaded, so it samples while the driver compiles the rest.

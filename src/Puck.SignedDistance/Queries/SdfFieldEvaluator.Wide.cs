@@ -29,8 +29,8 @@ public sealed partial class SdfFieldEvaluator {
     /// <summary>Gets the kind counting the normals the wide reader could not answer, which the fixed-point gradient did.</summary>
     public static WorkKind WideRefusals { get; } = new(name: "sdf.wide.refusals", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the process-wide work of every evaluator's wide reader. A monotonic total; a reader takes a window
-    /// by reading twice.</summary>
-    public static WorkCounterSet WideWork { get; } = new(name: "sdf.wide", kinds: [WideWalks, WideInstructions, WideRefusals]);
+    /// by reading twice. Every thread that reads normals counts here, so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet WideWork { get; } = new(name: "sdf.wide", kinds: [WideWalks, WideInstructions, WideRefusals]);
 
     // The lanes of the walk in progress that hold a point; a lane past them holds zeros, and a reader that works a
     // lane at a time skips it.

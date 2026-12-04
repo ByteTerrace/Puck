@@ -154,6 +154,8 @@ internal static class SdfMeshBakeReport {
         public long BoundRefused;
         public long BoundPricedOut;
         public long BoundWalks;
+        // The instructions those walks visited, the affine walks' included: what the bounds cost in counted work.
+        public long BoundInstructions;
         // The box walks that asked the affine reading after the interval's left the box unsettled, and the boxes it settled.
         public long BoundAffineWalks;
         public long BoundAffineSettled;
@@ -230,6 +232,12 @@ internal static class SdfMeshBakeReport {
         public long StopReadback;
         public long ReadbackWaits;
         public long RefinementWaits;
+        // The groups whose admission the account deferred for room, the groups admitted past the room as forced jobs, and
+        // the Stopwatch ticks the deferred groups waited from their first deferral to their admission, summed: how long
+        // the bake's starts stood behind memory.
+        public long Deferrals;
+        public long ForcedAdmissions;
+        public long AdmissionWaitTicks;
         public long CopyWaits;
         public long Readmissions;
         public long Takes;
@@ -261,12 +269,12 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: KernelWork);
             SurfaceSearched = SurfaceWalks = SurfaceLongest = SurfacePulledWalks = SurfaceUnpulledWalks = 0;
             Takes = IdleTakes = Batches = StopTaps = StopSamples = StopBatch = StopDrained = StopReadback = 0;
-            ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = 0;
+            ReadbackWaits = RefinementWaits = CopyWaits = Readmissions = Deferrals = ForcedAdmissions = AdmissionWaitTicks = 0;
             WaitingGroups = FlyingGroups = WorkingGroups = 0;
             FrameGateWaitMax = FrameGateWaitTotal = FrameGateWaitsSlow = 0;
             Dispatches = Windows = WindowSamples = MasksReused = GpuMicroseconds = LoadsDeclined = Samples = Taps = Discarded = Returned = RefinedCells = CutEdges = Softened = Merged = Loaded = 0;
             Joined = JoinedLanded = JoinedAbandoned = JoinedStalled = SamplesSaved = 0;
-            BoundLattices = BoundRefused = BoundPricedOut = BoundWalks = BoundAffineWalks = BoundAffineSettled = BoundSkipped = MaterialsDecided = MaterialWalks = 0;
+            BoundLattices = BoundRefused = BoundPricedOut = BoundWalks = BoundInstructions = BoundAffineWalks = BoundAffineSettled = BoundSkipped = MaterialsDecided = MaterialWalks = 0;
             Array.Clear(array: GateEntries);
             Array.Clear(array: GateWaitTicks);
             Array.Clear(array: GateHoldTicks);
@@ -351,7 +359,7 @@ internal static class SdfMeshBakeReport {
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions}] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" joined=[groups:{Joined},landed:{JoinedLanded},abandoned:{JoinedAbandoned},stalled:{JoinedStalled},samples-saved:{SamplesSaved}] {DescribeCheckpoints()} kinds=[{kinds}] kernels=[{DescribeKernels()}] bound=[lattices:{BoundLattices},refused:{BoundRefused},priced-out:{BoundPricedOut},walks:{BoundWalks},instructions:{BoundInstructions},affine-walks:{BoundAffineWalks},affine-settled:{BoundAffineSettled},skipped:{BoundSkipped}] materials=[decided:{MaterialsDecided},walks:{MaterialWalks}] stages=[{stages}] batches={Batches} takes={Takes} idle={IdleTakes} stop=[taps:{StopTaps},samples:{StopSamples},batch:{StopBatch},readback:{StopReadback},drained:{StopDrained}] host-refusals=[readback-waits:{ReadbackWaits},refine-waits:{Interlocked.Read(location: ref RefinementWaits)},copy-waits:{CopyWaits},readmitted:{Readmissions},deferred:{Deferrals},forced:{ForcedAdmissions},admission-wait:{(AdmissionWaitTicks / (double)Stopwatch.Frequency):0.0}s] per-take=[waiting:{(WaitingGroups / ((double)takes)):0.0},flying:{(FlyingGroups / ((double)takes)):0.0},working:{(WorkingGroups / ((double)takes)):0.0}]{dispatches?.Invoke()} frame-gate=[max:{((FrameGateWaitMax * 1000d) / Stopwatch.Frequency):0.00}ms,total:{((FrameGateWaitTotal * 1000d) / Stopwatch.Frequency):0.0}ms,over-1ms:{FrameGateWaitsSlow}] gate=[{DescribeGate()}] managed=[{DescribeManaged()}] process-cpu={(Environment.CpuUsage.TotalTime - m_processorAtStart).TotalSeconds:0.0}s tail={PoolTailSeconds():0.0}s");
         }
         // Each part of the bake's measured jobs: its GPU milliseconds, rows and prior-priced work, the field work a row
         // took on the GPU for its milliseconds (nanoseconds a thousand units), and, for the surface kernel, its searches'

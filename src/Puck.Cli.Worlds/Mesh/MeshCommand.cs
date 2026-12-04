@@ -393,12 +393,19 @@ public static class MeshCommand {
             return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: ((held || (baked is not null)) ? $"field {why}{size}" : "no stored mesh"), Report: null, Stored: held, ToWorld: toWorld);
         }
 
-        // A shape whose own field no evaluator reads cannot be named nearest; the group's field still holds it.
-        var shapes = SdfMeshAudit.ShapeFields(group: group, program: scene.Program)
-            .Select(selector: shape => (Name: scene.ShapeName(group: group, instruction: shape.Instruction), Field: (SdfMeshAudit.TryEvaluator(field: out var own, program: shape.Field, refusal: out _) ? own : null)))
-            .Where(predicate: static shape => (shape.Field is not null))
-            .Select(selector: static shape => (shape.Name, shape.Field!))
-            .ToList();
+        // A shape whose own field no evaluator reads cannot be named nearest; the group's field still holds it. A large
+        // creation holds thousands of shapes, each evaluator built on its own (its cull tables and frame), so they are
+        // built in parallel, each into its own slot, and kept in the shapes' order.
+        var shapeFields = SdfMeshAudit.ShapeFields(group: group, program: scene.Program);
+        var built = new SdfFieldEvaluator?[shapeFields.Count];
+
+        _ = Parallel.For(fromInclusive: 0, toExclusive: shapeFields.Count, body: at => built[at] = (SdfMeshAudit.TryEvaluator(field: out var own, program: shapeFields[at].Field, refusal: out _) ? own : null));
+
+        var shapes = new List<(string, SdfFieldEvaluator)>(capacity: shapeFields.Count);
+
+        for (var at = 0; (at < shapeFields.Count); at++) {
+            if (built[at] is { } own) { shapes.Add(item: (scene.ShapeName(group: group, instruction: shapeFields[at].Instruction), own)); }
+        }
 
         if (baked is not null) {
             var own = baked.GetValueOrDefault(key: group.Selector);

@@ -640,10 +640,49 @@ public sealed partial class SdfMeshPathBake {
             }
         }
     }
-    // Takes the earliest queued answer, else the queued work whose group ranks highest (RankOf: in view first, then by
-    // priority), the largest (a mesh piece's triangles, LandPieces) and then the earliest queued among equals, or null when
-    // none is queued. A taken item counts as running (RunningItems) until its worker finishes it. A group's rank is read
-    // as the frame thread last left it.
+    // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
+    // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
+    // refinement door (Refinement.Enqueue) and the room past the account's (WantsRoom). A world shown through a window,
+    // a sky or a portal weighs its share of the display, so its bake fills the capacity the world the player stands in
+    // leaves and never stands on that world's critical path. One until a frame is prepared. Set on the frame thread,
+    // read anywhere; it orders work and never changes a mesh.
+    private double m_weight = 1.0;
+
+    /// <summary>Gets or sets the weight of the residency's views on the display, between
+    /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
+    /// on the workers, the refinement door and the room past the memory account's; set each prepared frame.</summary>
+    internal double Weight {
+        get => Volatile.Read(location: ref m_weight);
+        set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));
+    }
+
+    // The heaviest bake whose take last found no room for a group, and when: a lighter bake takes no admission past the
+    // room while it stands (WantsRoom), so the room past the account's goes to the world the player sees first. A want
+    // older than RoomWantTicks has lapsed: its bake has stopped asking (it was parked, retired or found room).
+    private static readonly Lock RoomWantGate = new();
+    private static double RoomWantWeight;
+    private static long RoomWantAt;
+    private static readonly long RoomWantTicks = (Stopwatch.Frequency / 2);
+
+    // Records that this bake's take found no room for a group, and answers whether it may take an admission past the
+    // room: no heavier bake has wanted room within RoomWantTicks.
+    private bool WantsRoom() {
+        var weight = Weight;
+        var now = Stopwatch.GetTimestamp();
+
+        lock (RoomWantGate) {
+            if (((now - RoomWantAt) > RoomWantTicks) || (weight >= RoomWantWeight)) {
+                (RoomWantWeight, RoomWantAt) = (weight, now);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // Takes the earliest queued answer, else the queued work of the heaviest residency (Weight) whose group ranks highest
+    // (RankOf: in view first, then by priority), the largest (a mesh piece's triangles, LandPieces) and then the earliest
+    // queued among equals, or null when none is queued. A taken item counts as running (RunningItems) until its worker
+    // finishes it. A group's rank is read as the frame thread last left it.
     private static Action? TakeWork() {
         lock (WorkGate) {
             if (AnswerQueue.TryDequeue(result: out var answer)) {
@@ -658,11 +697,15 @@ public sealed partial class SdfMeshPathBake {
             // before it runs.
             _ = WorkQueue.RemoveAll(match: static item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
             var bestRank = float.NegativeInfinity;
+            var bestWeight = double.NegativeInfinity;
 
             for (var index = 0; (index < WorkQueue.Count); index++) {
-                var rank = RankOf(group: WorkQueue[index].Group);
+                var group = WorkQueue[index].Group;
+                var weight = (group.Owner?.Weight ?? 1.0);
+                var rank = RankOf(group: group);
+                var better = ((best < 0) || (weight > bestWeight) || ((weight == bestWeight) && ((rank > bestRank) || ((rank == bestRank) && (WorkQueue[index].Size > WorkQueue[best].Size)))));
 
-                if ((best < 0) || (rank > bestRank) || ((rank == bestRank) && (WorkQueue[index].Size > WorkQueue[best].Size))) { (best, bestRank) = (index, rank); }
+                if (better) { (best, bestRank, bestWeight) = (index, rank, weight); }
             }
             if (best < 0) { return null; }
 

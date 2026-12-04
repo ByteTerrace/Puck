@@ -185,8 +185,9 @@ public sealed class MemoryAccount {
     private long m_forcedBytes;
     private long m_forcedJobs;
     // The bytes past the room that owners which handed the forced allowance on still reserve (Owner.PassForced), and the
-    // most it may reach: the largest forced grant among them and the holder's, so the forced allowance and its passed
-    // reservations stand past the room by no more than two forced jobs' worth. Zero cap while nothing is passed.
+    // most it may reach: the largest forced grant among them and the holder's, and for authoring apart from play at least
+    // ProgressAllowance, so the forced allowance and its passed reservations stand past the room by no more than that
+    // allowance or two forced jobs' worth, whichever is more. Zero cap while nothing is passed.
     private long m_passedBytes;
     private long m_passedCap;
     // The bytes past the room that owners which handed the allowance on uncapped still reserve (Owner.PassForced(bool)):
@@ -399,6 +400,13 @@ public sealed class MemoryAccount {
     /// leaves a bake's garbage standing, so the account collects it itself when the margin refuses authoring work
     /// (<see cref="Reclaims"/>).</summary>
     public long AuthoringMargin { get; }
+    /// <summary>Gets the bytes authoring work apart from play may stand past the authoring room in the reservations its
+    /// forced steps handed on (<see cref="Owner.PassForced()"/>): a quarter of <see cref="AuthoringMargin"/>, at least the
+    /// largest forced grant they hold. Each forced step is still held to the machine's floor when it is granted, so the
+    /// allowance spends part of the margin, never the floor: a bake on a machine whose free memory has fallen under the
+    /// margin keeps a few groups past their refinements in flight beside the one refining, rather than one at a time, and
+    /// leaves the rest of the margin to the collector and the free-memory reading's lag.</summary>
+    public long ProgressAllowance => (AuthoringMargin / 4);
     /// <summary>Gets the default cache allowance, governed by the same authority as job admission.</summary>
     public long CacheBudget => Math.Clamp((DefaultBudget / 12), (16L << 20), (512L << 20));
 
@@ -1288,7 +1296,9 @@ public sealed class MemoryAccount {
         if (holder.Finishes) {
             m_finishingBytes += past;
         } else {
-            var cap = Math.Max(val1: m_passedCap, val2: m_forcedBytes);
+            // Authoring apart from play may stand its progress allowance past its room in passed steps, so a bake under a
+            // machine short of its margin keeps several groups past their refinements rather than one.
+            var cap = Math.Max(val1: Math.Max(val1: m_passedCap, val2: m_forcedBytes), val2: (Apart(allowance: holder.Allowance) ? ProgressAllowance : 0L));
 
             if ((m_passedBytes + past) > cap) { return; }
             if (past > 0L) {
@@ -1669,7 +1679,8 @@ public sealed class MemoryAccount {
         /// account for no more, so the allowance paces the steps that need room past the pool's, one at a time, never
         /// the whole of the work behind them. The part of the reservation that stands past the room joins the account's
         /// passed total (<see cref="MemoryAdmissionReading.Passed"/>), which never passes the largest forced grant among
-        /// the passed owners and the holder's: while it would, the owner keeps the allowance and hands it on as soon as
+        /// the passed owners and the holder's, or for authoring apart from play its <see cref="ProgressAllowance"/> where
+        /// that is more: while it would, the owner keeps the allowance and hands it on as soon as
         /// passed reservations narrow or end enough to leave it room. Nothing when the owner does not hold the allowance,
         /// or is disposed.</summary>
         public void PassForced() => PassForced(finishes: false);
@@ -1677,8 +1688,8 @@ public sealed class MemoryAccount {
         /// does; a finishing reservation hands it on at once whatever the passed total holds.</summary>
         /// <param name="finishes">Whether the reservation's part past the room is counted apart from the passed total's
         /// cap, so the owner never keeps the allowance waiting on passed reservations whose work may need it: for a
-        /// reservation its caller holds one of at a time (a bake's readback window, which its admitted work's answers
-        /// need, and the one group a bake admits with nothing else of it admitted), which only the forced reservation's
+        /// reservation its caller holds a bounded few of at once (a bake's readback window, which its admitted work's answers
+        /// need, and the few groups a bake admits past the room, bounded by their count), which only the forced reservation's
         /// own bounds (the host bar, the machine's floor) hold. The owner's part leaves the total it joined as its
         /// reservation narrows or ends, or as it is forced again.</param>
         public void PassForced(bool finishes) {
