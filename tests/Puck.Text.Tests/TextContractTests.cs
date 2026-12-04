@@ -517,7 +517,7 @@ public sealed class TextContractTests {
     [Theory]
     public void LayoutKeepsWordsInsideTheAuthoredFace(string text, TextAlignment alignment) {
         var atlas = new ManagedFontAtlasGenerator().Generate(request: new FontAtlasGenerationRequest {
-            FontBytes = File.ReadAllBytes(path: RepositoryPaths.Resolve(relativePath: "src/Puck.Text/Assets/Fonts/source/Inter-Regular.ttf")),
+            FontBytes = File.ReadAllBytes(path: RepositoryPaths.Resolve(relativePath: "worlds/standard/fonts/inter-regular.ttf")),
             FontIdentifier = "test://word-wrap",
             Options = new FontAtlasGenerationOptions { AllowedCodePointRanges = ["U+0020-U+007E"] },
         });

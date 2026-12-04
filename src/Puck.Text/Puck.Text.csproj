@@ -14,9 +14,8 @@
         <ProjectReference Include="../Puck.Maths/Puck.Maths.csproj" />
     </ItemGroup>
     <ItemGroup>
-        <Content Include="Assets/Fonts/**/*.json" CopyToOutputDirectory="PreserveNewest" Pack="false" />
-        <Content Include="Assets/Fonts/**/*.png" CopyToOutputDirectory="PreserveNewest" Pack="false" />
-        <Content Include="Assets/Fonts/source/**/*.ttf" Pack="false" />
-        <Content Include="Assets/Fonts/source/**/*.txt" Pack="false" />
+        <!-- The overlay's mono font, the source its glyph pack is derived from at run time (Puck.Overlays). -->
+        <Content Include="Assets/Fonts/source/JetBrainsMono-Regular.ttf" CopyToOutputDirectory="PreserveNewest" Pack="false" />
+        <Content Include="Assets/Fonts/source/JetBrainsMono-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Pack="false" />
     </ItemGroup>
 </Project>

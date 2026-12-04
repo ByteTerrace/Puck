@@ -1,7 +1,7 @@
 namespace Puck.World;
 
 public static partial class WorldDefinitionValidator {
-    // One icon row: exactly one of Glyph/Label, structurally sound (a known committed font id, a glyph string that
+    // One icon row: exactly one of Glyph/Label, structurally sound (a known overlay font id, a glyph string that
     // parses to one Unicode scalar, a label within the character ceiling).
     private static void ValidateIconRow(WorldIconRow row, string path, List<string> errors) {
         var hasGlyph = (row.Glyph is not null);
@@ -14,15 +14,15 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (row.Glyph is { } glyph) {
-            // The icon bake draws every glyph cell from the ONE mono atlas (WorldIconTable discards the font id and
-            // OverlayGlyphSdfPack bakes from OverlayGlyphAtlasSet.MonoFont), so a non-mono face would validate yet
+            // The icon bake draws every glyph cell from the ONE mono font (WorldIconTable discards the font id and
+            // OverlayGlyphAtlasSet derives the pack from the mono font), so a non-mono face would validate yet
             // bake a blank cell — refuse it by name rather than admit a field the table ignores.
             if (!string.Equals(
                 a: glyph.Font,
                 b: WorldIconFontCatalog.JetBrainsMonoRegular,
                 comparisonType: StringComparison.Ordinal
             )) {
-                errors.Add(item: $"{path}.glyph.font '{(glyph.Font ?? "(absent)")}' must be '{WorldIconFontCatalog.JetBrainsMonoRegular}' — the only face the icon bake draws from; the other committed faces bake blank cells.");
+                errors.Add(item: $"{path}.glyph.font '{(glyph.Font ?? "(absent)")}' must be '{WorldIconFontCatalog.JetBrainsMonoRegular}' — the only face the icon bake draws from; the other faces bake blank cells.");
             }
 
             if (!WorldIconGlyphRef.TryResolveCodePoint(
