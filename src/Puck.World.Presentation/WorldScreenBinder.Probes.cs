@@ -634,8 +634,9 @@ public sealed partial class WorldScreenBinder {
 
         // What the ring may hold frames sampled from. The kernel reads its sources' latest completed frames on its own
         // thread, so the ring's frames are made from any frame a source completed since the ring was provisioned: the
-        // labels of the sources' frames seen while it stood (m_sampled), and the sources its run reads now, whose current
-        // labels the content label adds as it is read. A view export with no completed frame adds nothing.
+        // labels of the sources' frames seen while it stood (m_sampled), and the sources its run reads now, whose labels
+        // the content label folds in as it is read. A view export answers every frame written since this feed last read
+        // it (ViewExportFeed.ReadBy), so two writes between reads both count; one with no completed frame adds nothing.
         //
         // Invariant: no frame of the ring reaches a reader while it may hold a sample of content under an ended span.
         // Enforced at the one acquisition of a probe's image (WorldImageFeedProducer.TryAcquireOutput), whose label
@@ -643,6 +644,8 @@ public sealed partial class WorldScreenBinder {
         // (ContentWithheld), which forgets what it sampled.
         private readonly DeliveryLabelUnion m_sampled = new();
         private readonly List<ViewExportFeed> m_sampledViews = [];
+        // Every view export this ring has read since it was provisioned, which collects its writes until Release.
+        private readonly List<ViewExportFeed> m_readViews = [];
         private readonly List<ProbeFeed> m_sampledProbes = [];
         // Whether this feed's label is being built, so a chain of probes that reads itself is walked once.
         private bool m_labelling;
@@ -656,7 +659,8 @@ public sealed partial class WorldScreenBinder {
         }
         public void Sample(ViewExportFeed view) {
             if (!m_sampledViews.Contains(item: view)) { m_sampledViews.Add(item: view); }
-            if (view.Label.IsClassified) { m_sampled.Add(label: view.Label); }
+            if (!m_readViews.Contains(item: view)) { m_readViews.Add(item: view); }
+            m_sampled.Add(label: view.ReadBy(reader: this));
         }
         public void Sample(ProbeFeed probe) {
             if (ReferenceEquals(objA: probe, objB: this)) { return; }
@@ -664,14 +668,13 @@ public sealed partial class WorldScreenBinder {
             m_sampled.Add(label: probe.Label());
         }
         private DeliveryLabel Label() {
+            foreach (var view in m_sampledViews) { m_sampled.Add(label: view.ReadBy(reader: this)); }
+
             var label = m_sampled.Build();
 
             if (m_labelling) { return label; }
             m_labelling = true;
             try {
-                foreach (var view in m_sampledViews) {
-                    if (view.Label.IsClassified) { label = label.Union(other: view.Label); }
-                }
                 foreach (var probe in m_sampledProbes) { label = label.Union(other: probe.Label()); }
             } finally {
                 m_labelling = false;
@@ -686,6 +689,8 @@ public sealed partial class WorldScreenBinder {
             Output = null;
             Live = false;
             m_sampled.Clear();
+            foreach (var view in m_readViews) { view.Forget(reader: this); }
+            m_readViews.Clear();
             BeginSampling();
             RetireRing(ring: targets);
         }
