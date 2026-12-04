@@ -696,21 +696,29 @@ internal static partial class SdfFieldFormulas {
         f.Return(edit(f, f.Input("distance", Distance))));
     private static SdfFormula<SdfCondition> Winner(string name, Func<Scalar, Scalar, SdfFormula<SdfCondition>, Condition> wins) => Helper<SdfCondition>(name, f =>
         f.Return(wins(f.Input("current", Current), f.Input("candidate", Candidate), f)));
+    // The union is min(a, b, T(a, b)), T(a, b) = ½((b − r) + a + |((b − r − a + s) mod 2s) − s|) with s = r/n; a
+    // subtraction is the union taken through the subject's complement and complemented, −U(−a, b) = max(a, −b,
+    // −T(−a, b)). T stands at or past min(a, b) wherever |a − b| ≥ r, whatever its phase, so the phase's argument is held
+    // to [−2r, 2r], which holds every argument the band reaches, and its quotient by the period stays within the step
+    // count. A step under the carrier's grain (r/n rounding to zero) is the hard seam.
     private static SdfFormula<SdfScalar> Stairs(string name, bool subtracts) => Helper(name, f => {
-        var a = f.Input("current", Current);
+        var current = f.Input("current", Current);
         var b = f.Input("candidate", Candidate);
         var r = f.Input("smoothRadius", SmoothRadius);
         var n = f.Input("steps", PopOperand);
-        var hard = subtracts ? Max(a, -b) : Min(a, b);
-        f.ReturnIf(n < One, hard);
-        f.ReturnIf(r <= Zero, hard);
+        var a = subtracts ? -current : current;
+        var hard = Min(a, b);
+        f.ReturnIf(n < One, subtracts ? -hard : hard);
+        f.ReturnIf(r <= Zero, subtracts ? -hard : hard);
         var s = f.Bind("s", r / n);
+        f.ReturnIf(s <= Zero, subtracts ? -hard : hard);
         var period = f.Bind("period", s * Two);
-        var u = f.Bind("u", (subtracts ? -b : b) - r);
-        var arg = f.Bind("arg", (u - a) + s);
+        var span = f.Bind("span", r * Two);
+        var u = f.Bind("u", b - r);
+        var arg = f.Bind("arg", Clamp((u - a) + s, -span, span));
         var m = f.Bind("m", arg - (period * Floor(arg / period)));
         var stairs = f.Bind("stairs", Half * ((u + a) + Abs(m - s)));
-        f.Return(subtracts ? Max(hard, -stairs) : Min(hard, stairs));
+        f.Return(subtracts ? -Min(hard, stairs) : Min(hard, stairs));
     });
 
     // A 2D profile lifted to a solid, the family's one lift (data1.y > 0.5 extrudes along Z to ±liftAmount, else

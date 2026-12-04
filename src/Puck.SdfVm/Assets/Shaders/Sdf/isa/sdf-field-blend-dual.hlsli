@@ -80,24 +80,28 @@ SdfDual sdfBlendStairsUnion(SdfDual current, SdfDual candidate, float smoothRadi
     if ((steps < 1.0)) { return sdfdMin(current, candidate); }
     if ((smoothRadius <= 0.0)) { return sdfdMin(current, candidate); }
     float s = (smoothRadius / steps);
+    if ((s <= 0.0)) { return sdfdMin(current, candidate); }
     float period = (s * 2.0);
+    float span = (smoothRadius * 2.0);
     SdfDual u = sdfdSubtract(candidate, smoothRadius);
-    SdfDual arg = sdfdAdd(sdfdSubtract(u, current), s);
+    SdfDual arg = sdfdClamp(sdfdAdd(sdfdSubtract(u, current), s), (-span), span);
     SdfDual m = sdfdSubtract(arg, (period * floor(sdfdDivide(arg, period).v)));
     SdfDual stairs = sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, current), sdfdAbs(sdfdSubtract(m, s))));
     return sdfdMin(sdfdMin(current, candidate), stairs);
 }
 
 SdfDual sdfBlendStairsSubtraction(SdfDual current, SdfDual candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return sdfdMax(current, sdfdNegate(candidate)); }
-    if ((smoothRadius <= 0.0)) { return sdfdMax(current, sdfdNegate(candidate)); }
+    if ((steps < 1.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
+    if ((smoothRadius <= 0.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
     float s = (smoothRadius / steps);
+    if ((s <= 0.0)) { return sdfdNegate(sdfdMin(sdfdNegate(current), candidate)); }
     float period = (s * 2.0);
-    SdfDual u = sdfdSubtract(sdfdNegate(candidate), smoothRadius);
-    SdfDual arg = sdfdAdd(sdfdSubtract(u, current), s);
+    float span = (smoothRadius * 2.0);
+    SdfDual u = sdfdSubtract(candidate, smoothRadius);
+    SdfDual arg = sdfdClamp(sdfdAdd(sdfdSubtract(u, sdfdNegate(current)), s), (-span), span);
     SdfDual m = sdfdSubtract(arg, (period * floor(sdfdDivide(arg, period).v)));
-    SdfDual stairs = sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, current), sdfdAbs(sdfdSubtract(m, s))));
-    return sdfdMax(sdfdMax(current, sdfdNegate(candidate)), sdfdNegate(stairs));
+    SdfDual stairs = sdfdMultiply(0.5, sdfdAdd(sdfdAdd(u, sdfdNegate(current)), sdfdAbs(sdfdSubtract(m, s))));
+    return sdfdNegate(sdfdMin(sdfdMin(sdfdNegate(current), candidate), stairs));
 }
 
 SdfDual sdfBlendCubicSmoothMinimum(SdfDual a, SdfDual b, float k) {

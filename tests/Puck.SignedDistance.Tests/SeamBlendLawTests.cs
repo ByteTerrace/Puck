@@ -183,93 +183,71 @@ public sealed class SeamBlendLawTests {
             ((1f / MathF.Sqrt(x: 5f)) + 0.000001f)
         );
     }
+    /// <summary>Every stairs role reads as that role's polarity of the stairs union (Mercury's <c>fOpUnionStairs</c>, with
+    /// <c>fOpDifferenceStairs(a, b) = −fOpUnionStairs(−a, b)</c>) at every point, and the interval reader holds the point
+    /// reader over every box, in both readings. The operands are two planes, so the subject reads x and the cutter y. The
+    /// radii run from ordinary steps to steps under the carrier's grain (a radius that rounds to no raw, and one whose
+    /// step r/n does), where the point reader is the hard seam and the contact reading's radius encloses only zero.</summary>
+    /// <param name="subtraction">Whether the stairs subtract rather than unite.</param>
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
-    public void StairsFieldMatchesTriangleWaveAndPreservesUnitStepScale(bool subtraction) {
-        var builder = new SdfProgramBuilder();
-        var material = builder.AddMaterial(material: new(Vector3.One));
-        var radius = 0.5f;
-        var steps = 2;
+    public void EveryStairsRoleReadsItsPolarityAndItsBoundsHoldIt(bool subtraction) {
+        const double Raw = (1.0 / 65536.0);
 
-        builder.Plane(
-            Vector3.UnitX,
-            0f,
-            material
-        );
-        builder.PushFieldStairs(
-            radius: radius,
-            steps: steps,
-            subtraction: subtraction
-        );
-        builder.ResetPoint().Plane(
-            Vector3.UnitY,
-            0f,
-            material
-        );
-        builder.PopField();
+        foreach (var (radius, steps) in ((float Radius, int Steps)[])[(1f, 4), (0.4f, 3), (0.25f, 2), (0.0004f, 64), (0.000001f, 2)]) {
+            var builder = new SdfProgramBuilder();
+            var material = builder.AddMaterial(material: new(Vector3.One));
 
-        var program = builder.Build();
+            _ = builder.Plane(normal: Vector3.UnitX, offset: 0f, material: material)
+                .PushFieldStairs(radius: radius, steps: steps, subtraction: subtraction)
+                .ResetPoint().Plane(normal: Vector3.UnitY, offset: 0f, material: material)
+                .PopField();
 
-        Assert.Equal(
-            1f,
-            program.StepScale
-        );
+            var program = builder.Build();
 
-        var field = new SdfFieldEvaluator(program: program);
-        var s = (((double)radius) / steps);
-        var period = (2.0 * s);
+            Assert.Equal(expected: 1f, actual: program.StepScale);
 
-        foreach (var (x, y) in new (double, double)[] { (0, 0), (.25, 0), (-.1, -.1), (.1, .1), (-2, .01), (.01, -2), (3, 4), (-3, -4) }) {
-            var point = FixedPosition.FromLocal(local: new(
-                X: FixedQ4816.FromDouble(value: x),
-                Y: FixedQ4816.FromDouble(value: y),
-                Z: FixedQ4816.Zero
-            ));
+            // A step the carrier cannot hold reads as the hard seam, at most the radius off the exact stairs; otherwise
+            // the step's and the period's roundings drift the phase by about a raw a period.
+            var tolerance = ((((double)radius / steps) < Raw) ? (radius + (4.0 * Raw)) : ((2.0 * steps) + 8.0) * Raw);
 
-            Assert.True(condition: field.TryDistance(
-                distance: out var distance,
-                material: out _,
-                position: point
-            ));
+            foreach (var reading in Enum.GetValues<SdfFieldReading>()) {
+                var field = new SdfFieldEvaluator(program: program, reading: reading);
 
-            double expected;
+                foreach (var (x, y) in ((double X, double Y)[])[(-10, 10), (0, 0), (0.25, 0), (-0.1, -0.1), (0.1, 0.1), (-2, 0.01), (0.01, -2), (3, 4), (-3, -4), (1, -2), (-0.3, 0.45), (0.6, -0.2)]) {
+                    Assert.True(condition: field.TryDistance(distance: out var distance, material: out _, position: At(x: x, y: y)), userMessage: $"{reading} r={radius} n={steps} ({x}, {y})");
+                    var expected = (subtraction ? -StairsUnion(a: -x, b: y, radius: radius, steps: steps) : StairsUnion(a: x, b: y, radius: radius, steps: steps));
 
-            if (subtraction) {
-                var u = (-y - radius);
-                var arg = ((u - x) + s);
-                var m = (arg - (period * Math.Floor(d: (arg / period))));
-                var w = (m - s);
-                var dStairs = (0.5 * ((u + x) + Math.Abs(value: w)));
+                    Assert.True(
+                        condition: (Math.Abs(value: (((double)distance) - expected)) <= tolerance),
+                        userMessage: $"{reading} stairs {(subtraction ? "subtraction" : "union")} r={radius} n={steps} at ({x}, {y}) reads {distance}, where the role's polarity of the union is {expected}"
+                    );
 
-                expected = Math.Max(
-                    val1: Math.Max(
-                        val1: x,
-                        val2: -y
-                    ),
-                    val2: -dStairs
-                );
-            } else {
-                var u = (y - radius);
-                var arg = ((u - x) + s);
-                var m = (arg - (period * Math.Floor(d: (arg / period))));
-                var w = (m - s);
-                var dStairs = (0.5 * ((u + x) + Math.Abs(value: w)));
+                    foreach (var half in (ReadOnlySpan<double>)[0.0, (16.0 * Raw), 0.05, 0.5]) {
+                        Assert.True(condition: field.TryDistanceBounds(distance: out var bounds, lower: At(x: (x - half), y: (y - half)), upper: At(x: (x + half), y: (y + half))));
 
-                expected = Math.Min(
-                    val1: Math.Min(
-                        val1: x,
-                        val2: y
-                    ),
-                    val2: dStairs
-                );
+                        foreach (var (dx, dy) in ((double X, double Y)[])[(-1, -1), (1, -1), (-1, 1), (1, 1), (0, 0), (0.3, -0.7), (-0.55, 0.2)]) {
+                            Assert.True(condition: field.TryDistance(distance: out var inside, material: out _, position: At(x: (x + (dx * half)), y: (y + (dy * half)))));
+                            Assert.True(
+                                condition: bounds.Contains(value: inside),
+                                userMessage: $"{reading} stairs {(subtraction ? "subtraction" : "union")} r={radius} n={steps}: the point answer {inside} at ({x + (dx * half)}, {y + (dy * half)}) lies outside {bounds}, the bounds of the box of half size {half} about ({x}, {y})"
+                            );
+                        }
+                    }
+                }
             }
+        }
 
-            Assert.InRange(
-                actual: ((double)distance),
-                high: (expected + 0.0001),
-                low: (expected - 0.0001)
-            );
+        static FixedPosition At(double x, double y) => FixedPosition.FromLocal(local: new(X: FixedQ4816.FromDouble(value: x), Y: FixedQ4816.FromDouble(value: y), Z: FixedQ4816.Zero));
+        // min(a, b, ½((b − r) + a + |((b − r − a + s) mod 2s) − s|)), s = r/n, the remainder floored.
+        static double StairsUnion(double a, double b, double radius, int steps) {
+            var s = (radius / steps);
+            var u = (b - radius);
+            var argument = ((u - a) + s);
+            var phase = (argument - ((2.0 * s) * Math.Floor(d: (argument / (2.0 * s)))));
+
+            return Math.Min(val1: Math.Min(val1: a, val2: b), val2: (0.5 * ((u + a) + Math.Abs(value: (phase - s)))));
         }
     }
     [InlineData(0f)]

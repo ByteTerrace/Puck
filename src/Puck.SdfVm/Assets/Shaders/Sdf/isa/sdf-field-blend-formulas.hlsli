@@ -100,24 +100,28 @@ precise float sdfBlendStairsUnion(float current, float candidate, float smoothRa
     if ((steps < 1.0)) { return min(current, candidate); }
     if ((smoothRadius <= 0.0)) { return min(current, candidate); }
     precise float s = (smoothRadius / steps);
+    if ((s <= 0.0)) { return min(current, candidate); }
     precise float period = (s * 2.0);
+    precise float span = (smoothRadius * 2.0);
     precise float u = (candidate - smoothRadius);
-    precise float arg = ((u - current) + s);
+    precise float arg = clamp(((u - current) + s), (-span), span);
     precise float m = (arg - (period * floor((arg / period))));
     precise float stairs = (0.5 * ((u + current) + abs((m - s))));
     return min(min(current, candidate), stairs);
 }
 
 precise float sdfBlendStairsSubtraction(float current, float candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return max(current, (-candidate)); }
-    if ((smoothRadius <= 0.0)) { return max(current, (-candidate)); }
+    if ((steps < 1.0)) { return (-min((-current), candidate)); }
+    if ((smoothRadius <= 0.0)) { return (-min((-current), candidate)); }
     precise float s = (smoothRadius / steps);
+    if ((s <= 0.0)) { return (-min((-current), candidate)); }
     precise float period = (s * 2.0);
-    precise float u = ((-candidate) - smoothRadius);
-    precise float arg = ((u - current) + s);
+    precise float span = (smoothRadius * 2.0);
+    precise float u = (candidate - smoothRadius);
+    precise float arg = clamp(((u - (-current)) + s), (-span), span);
     precise float m = (arg - (period * floor((arg / period))));
-    precise float stairs = (0.5 * ((u + current) + abs((m - s))));
-    return max(max(current, (-candidate)), (-stairs));
+    precise float stairs = (0.5 * ((u + (-current)) + abs((m - s))));
+    return (-min(min((-current), candidate), stairs));
 }
 
 precise float sdfBlendCubicSmoothMinimum(float a, float b, float k) {

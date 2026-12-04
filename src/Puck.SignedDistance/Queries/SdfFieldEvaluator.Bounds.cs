@@ -1035,25 +1035,29 @@ public sealed partial class SdfFieldEvaluator {
         if (isStairs) {
             var r = instruction.Bounds1X;
             var n = instruction.Bounds1Z;
-            // The point walk steps only with at least one step of a positive radius; where the enclosures straddle that
-            // test, the field is either the stairs or the plain blend.
-            var always = (!r.IsUnbounded && !n.IsUnbounded && (n.Lower >= FixedQ4816.One) && (r.Lower > FixedQ4816.Zero));
-            var never = (!r.IsUnbounded && !n.IsUnbounded && ((n.Upper < FixedQ4816.One) || (r.Upper <= FixedQ4816.Zero)));
+            var s = (r / n);
+            // The point walk steps only with at least one step of a positive radius and a step the carrier holds, r/n
+            // rounding to a raw or more; where the enclosures straddle those tests, the field is either the stairs or
+            // the plain blend.
+            var always = (!s.IsUnbounded && (n.Lower >= FixedQ4816.One) && (r.Lower > FixedQ4816.Zero) && (s.Lower > FixedQ4816.Zero));
+            var never = (!r.IsUnbounded && !n.IsUnbounded && ((n.Upper < FixedQ4816.One) || (r.Upper <= FixedQ4816.Zero) || (s.Upper <= FixedQ4816.Zero)));
 
             if (!never) {
-                var s = (r / n);
-                var twoS = (s * Point(value: Two));
+                // The stairs formula over intervals, over the steps the carrier holds: a subtraction steps the union of
+                // the subject's complement and the cutter, then complements it (SdfFieldFormulas.Stairs).
                 var isSubtraction = (instruction.Blend == ((uint)SdfBlendOp.StairsSubtraction));
-                var u = (isSubtraction
-                    ? ((-candidate) - r)
-                    : (candidate - r));
-                var argument = ((u - saved) + s);
+                var a = (isSubtraction ? -saved : saved);
+
+                s = (s.IsUnbounded ? s : new FixedInterval(lower: FixedQ4816.Max(x: s.Lower, y: FixedQ4816.Epsilon), upper: s.Upper));
+                var twoS = (s * Point(value: Two));
+                var span = (r * Point(value: Two));
+                var u = (candidate - r);
+                var argument = FixedInterval.Clamp(value: ((u - a) + s), minimum: -span, maximum: span);
                 var m = (argument - (twoS * FixedInterval.Floor(value: (argument / twoS))));
                 var w = (m - s);
-                var stairs = (Point(value: Half) * ((u + saved) + FixedInterval.Abs(value: w)));
-                var stepped = (isSubtraction
-                    ? FixedInterval.Max(first: FixedInterval.Max(first: saved, second: -candidate), second: -stairs)
-                    : FixedInterval.Min(first: FixedInterval.Min(first: saved, second: candidate), second: stairs));
+                var stairs = (Point(value: Half) * ((u + a) + FixedInterval.Abs(value: w)));
+                var union = FixedInterval.Min(first: FixedInterval.Min(first: a, second: candidate), second: stairs);
+                var stepped = (isSubtraction ? -union : union);
 
                 return (always ? stepped : FixedInterval.Union(first: stepped, second: BlendBounds(blend: instruction.Blend, candidate: candidate, current: saved, smoothRadius: instruction.Bounds1X)));
             }

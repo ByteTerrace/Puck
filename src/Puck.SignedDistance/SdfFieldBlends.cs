@@ -509,7 +509,7 @@ public static partial class SdfFieldBlends {
         public override SdfPopAdmissionAction PopAdmission => SdfPopAdmissionAction.Stairs;
         public override SdfBlendDistanceGainAction BlendDistanceGain => SdfBlendDistanceGainAction.Uncertified;
         public override SdfFormula Winner => SdfFieldFormulas.CutWins;
-        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Union;
+        public override SdfIntervalBlendAction IntervalBlend => SdfIntervalBlendAction.Subtraction;
         public override SdfBlendGrowthAction BlendGrowth => SdfBlendGrowthAction.None;
         public override bool IsIntersection => false;
         public override bool IsSubtraction => true;
