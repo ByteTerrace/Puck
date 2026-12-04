@@ -204,6 +204,35 @@ public sealed partial class CompanionCrossingLawTests {
         )), expected: WorldCrossingDurability.Durable);
         Assert.Equal(actual: Assert.Single(collection: rows.B.Server.ReserveTransfer(request: ForgedRequest(rows: rows, key: other, ticketEpoch: 5UL)).Refusals).Reason, expected: WorldCompanionRefusal.Unverified);
     }
+    // A return lands only members the destination sent away, companions included: the control's hop, granted by home,
+    // carried in a reservation that says it comes back the way it came, is refused for the companion this destination
+    // never held, while the player it did send away lands.
+    [Fact]
+    public void AReturnLandsNoCompanionTheDestinationNeverHeld() {
+        using var rows = new Rows();
+        var key = new WorldTransferKey(SourceAuthority: rows.C.Server.AuthorityIdentity, TransferId: 83UL);
+        var b = rows.B.Server;
+
+        Assert.Equal(actual: rows.Home.Server.RecordCustody(reason: out _, record: new WorldCrossingRecord.Hop(
+            From: rows.C.Server.AuthorityIdentity,
+            Key: key,
+            Members: [new WorldCustodyHopMember(Epoch: 0UL, Incarnation: rows.Companions[0], Next: 1UL)],
+            To: b.AuthorityIdentity
+        )), expected: WorldCrossingDurability.Durable);
+        Assert.True(condition: b.ApplySession(request: new SessionRequest.Join(IdentityName: null, Principal: Principal.Seat(slot: 0), Slot: 0)).Accepted);
+
+        var departed = b.ExecuteAuthorityOperation(operation: () => b.DetachForTransfer(slot: 0, transferId: 40UL))!.Mobility;
+        var forged = ForgedRequest(rows: rows, key: key, ticketEpoch: 1UL);
+        var request = forged with {
+            Members = [forged.Members[0] with { Mobility = departed with { Epoch = (departed.Epoch + 1UL) } }, forged.Members[1]],
+            ReturnsToOrigin = true,
+        };
+        var reply = b.ReserveTransfer(request: request);
+
+        Assert.True(condition: reply.Accepted, userMessage: reply.Reason);
+        Assert.Equal(actual: reply.AcceptedMembers, expected: [0]);
+        Assert.Equal(actual: Assert.Single(collection: reply.Refusals).Reason, expected: WorldCompanionRefusal.Unverified);
+    }
     // Model traces ACommitLandsOnlyUnderTheGrantAsItStandsAtTheCommit, ADelayedVerificationAnswerCannotAuthorizeARevokedHop
     // and ADuplicatedReservationAnswerCannotSatisfyTheCommitRecheckAfterARelease: the destination asks home again for
     // the commit, and only that answer counts; a release recorded between the reservation and the commit leaves the

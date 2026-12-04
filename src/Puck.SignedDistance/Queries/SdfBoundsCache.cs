@@ -25,8 +25,9 @@ public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
     public static WorkKind ScratchArraysCreated { get; } = new(name: "sdf.bounds.reach-scratch-arrays-created", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets cumulative box reach-scratch element payload created; excludes headers and is not live or physical memory.</summary>
     public static WorkKind ScratchPayloadCreated { get; } = new(name: "sdf.bounds.reach-scratch-payload-created", unit: "bytes", workClass: WorkClass.Pacing);
-    /// <summary>Gets the process-wide immutable bounds work, including every authority's field.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.bounds", kinds: [Queries, Evaluations, Instructions, Rotations, PrepassBounds, ScratchArraysCreated, ScratchPayloadCreated]);
+    /// <summary>Gets the process-wide immutable bounds work, including every authority's field. Every thread that walks a
+    /// box counts here (a bake's bounds walk on many at once), so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet ProcessWork { get; } = new(name: "sdf.bounds", kinds: [Queries, Evaluations, Instructions, Rotations, PrepassBounds, ScratchArraysCreated, ScratchPayloadCreated]);
 
     private const int Sets = 64;
     private const int Ways = 4;

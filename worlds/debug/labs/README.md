@@ -614,12 +614,14 @@ built for the debug world, its home, and names no lab, yet its frame sends each
 traveller back out of the door it came through: a body that leaves through this
 lab's door comes back through it, and one that left the debug world's lawn goes
 back to the lawn. A traveller carries that way back from world to world, and
-`body.place` names it (`came=<authority>:<placement>/<face>`, first to last,
-each followed by `@<host:port>` when its world listens). The lab and the moon
-may run on two hosts: the lab declares its own namespace (`lab-world-link`) and
-admits visitors, so the moon's frame returns a body to the address the lab
-listens at, through the same reservation a door to another host takes, and a
-lab that does not answer sends it through the frame's fallback. One that came
+`body.place` names it (`came=<authority>:<placement>/<face>`, first to last).
+The lab and the moon may run on two hosts: the lab declares its own namespace
+(`lab-world-link`) and admits visitors, so the moon's frame returns a body to
+the address the moon's own admission rows vouch for the lab at (the `endpoint`
+of the pin naming `lab-world-link`, which `puck world federate` writes),
+through the same reservation a door to another host takes. A lab no row
+vouches for, or one that does not answer, sends it through the frame's
+fallback. One that came
 by no door (a seat booted on the moon, a body that climbed through
 the sky seam) takes the frame's fallback, the debug world. The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read

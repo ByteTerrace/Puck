@@ -71,8 +71,8 @@ lighting converged, `world.exposure` steady).
    `label=spans:<n> allowed=yes`. A presented burst
    (`world.screenshot <path.png> presented 8`) shows the stand-in and walls
    without the last picture's colour; judge it only beside the readout.
-3. **The probe.** `probe.status screen-meter` reads `state=running` with
-   `cycles=` climbing before the cut. At the cut its run ends (`cycles=`
+3. **The probe.** `probe.status` reads `state=running tier=gpu` on `screen-meter`
+   with `cycles=` climbing before the cut. At the cut its run ends (`cycles=`
    starts again from zero): the camera's frames that carried the session are
    withheld, so a frame from before the cut is never read. The next frames
    show the stand-in, carry no session and are readable, so a new run reads
@@ -82,10 +82,9 @@ lighting converged, `world.exposure` steady).
    probe always names why: `waiting=` for what is still coming, `fault=` for a
    refusal or a run that ended, and a run that ends or fails to attach also
    writes one `[probe: screen-meter in world '<name>': <fault>]` line to the
-   log. The check runs on every host: on Windows the
-   kernel runs on a Direct3D 11 device of its own, reading the camera's export
-   as a shared texture, and on Linux it runs on the Vulkan render device itself,
-   reading the export as one of that device's images.
+   log. The check runs on every host: on Direct3D 12 and Vulkan alike the kernel
+   runs on the render device itself (`GpuDeviceProbeKernelHost`), reading the
+   camera's export as one of that device's images on the render queue.
 4. **The comparison.** `world.compare hold` before the cut. After it,
    `world.compare diff` is refused, and a hold taken after the return is
    accepted.

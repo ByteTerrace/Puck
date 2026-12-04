@@ -16,9 +16,10 @@ public sealed partial class SdfMeshPathBake {
     // refused head stays queued and the caller carries on. Workers never wait on the account anywhere else either: the
     // pool's threads are marked so the account's one waiting door answers at once (MemoryAccount.NeverWaitOnThisThread).
     //
-    // The queue is one for every bake in the process, served in arrival order, and a refused head holds its place: the
-    // room the account gives back goes to it before any refinement queued behind it, so a large refinement never starves
-    // behind a stream of small ones, and the residencies' bakes draw on one room in one order. A refinement whose head
+    // The queue is one for every bake in the process, served by its bake's weight (SdfMeshPathBake.Weight) and then in
+    // arrival order, and a refused head holds its place: the room the account gives back goes to it before any
+    // refinement queued behind it, so a large refinement never starves behind a stream of small ones of its own weight,
+    // and the residencies' bakes draw on one room in one order, the world the player sees first. A refinement whose head
     // finds no room starts anyway as the process's one forced job (TryReserveForced) when no refinement holds its peak
     // anywhere, so the bake always progresses. The forced allowance covers the refinement's step alone: once Prepare has
     // narrowed the reservation to what it measured, Finish hands the allowance on (Owner.PassForced) and the group's GPU
@@ -30,7 +31,7 @@ public sealed partial class SdfMeshPathBake {
     // past the passed total's cap keeps it until passed reservations narrow or end, or room comes back (the account
     // runs the pass again on every room signal); such a group is past its refinement, and its rounds, contour and landing
     // ask the allowance for nothing, so it ends and lets the allowance go whatever else waits for it. Every other forced
-    // step a bake takes (its readback window, the one group it admits with nothing else of it admitted) hands the
+    // step a bake takes (its readback window, the few groups it admits past the room, ForcedAdmissions) hands the
     // allowance on at once, outside the cap (Owner.PassForced(bool)), so no queued refinement waits on a holder that waits
     // on that refinement.
     private sealed class Refinement {
@@ -59,18 +60,33 @@ public sealed partial class SdfMeshPathBake {
 
         // Gets the refinements waiting for room, every bake's.
         public static int Waiting => Volatile.Read(location: ref WaitingCount);
+        // Gets the refinements started and not yet narrowed to what they measured, every bake's.
+        public static int Refining {
+            get {
+                lock (Gate) { return RefiningCount; }
+            }
+        }
 
         // Queues a group's refinement, its final lattice sampled whole, and runs the door. The group's job count is taken
         // here and held while it waits, so its workspace stays until its refinement runs or the queue drops it. Off any
         // bake's gate.
         public static void Enqueue(SdfMeshPathBake bake, Group group, FinalLattice final) {
             if (!group.QueueWork()) { return; }
+            var weight = bake.Weight;
+
             lock (Gate) {
-                Queue.Add(item: new Refinement(bake: bake, final: final, group: group));
+                // Behind every refinement of a residency at least as heavy, ahead of every lighter one's: a world the
+                // player sees through a window waits at the door for the world they stand in.
+                var at = Queue.Count;
+
+                while ((at > 0) && (Queue[(at - 1)].Weight < weight)) { at--; }
+                Queue.Insert(index: at, item: new Refinement(bake: bake, final: final, group: group) { Weight = weight });
                 Volatile.Write(location: ref WaitingCount, value: Queue.Count);
             }
             Start();
         }
+        // The bake's weight when the refinement was queued, which places it at the door.
+        private double Weight { get; init; }
         // The door: starts the queue's head while the account has room for its peak, each on the bake's pool ahead of every
         // queued stage, and drops the refinements of groups their bakes no longer hold. Asks the account without waiting and
         // returns once the head is refused or the queue is empty. Off any bake's gate: a refusal can make the account

@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text;
 
+using Puck.Abstractions.Counting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
@@ -37,6 +40,41 @@ public static class MeshCpuBake {
     // The value a group not selected answers at every sample: far outside any surface.
     private const float Empty = 1_000f;
 
+    /// <summary>Gets the process-wide work counters a CPU bake and an audit of its meshes count into: the lattices the
+    /// bake answered (<see cref="SdfMeshCpuField.Work"/>), the field evaluator's point, gradient, region and box walks, and
+    /// the collapse's levels. A reader opens a <see cref="WorkCounterWindow"/> over them before the work and reads it after
+    /// (<see cref="AppendWork"/>).</summary>
+    public static IReadOnlyList<IWorkCounterSource> WorkSources { get; } = [
+        SdfMeshCpuField.Work,
+        SdfFieldEvaluator.PointWork,
+        SdfQueryWork.ProcessWork,
+        SdfFieldEvaluator.RegionWork,
+        SdfFieldEvaluator.WideWork,
+        SdfBoundsCache.ProcessWork,
+        SdfMeshCollapse.ProcessWork,
+    ];
+
+    /// <summary>Appends the work a window over <see cref="WorkSources"/> recorded since it opened: one line a source
+    /// that moved, each moved kind with its change, under a heading.</summary>
+    /// <param name="output">The text to append to.</param>
+    /// <param name="window">The window, opened over <see cref="WorkSources"/>.</param>
+    /// <param name="heading">What the work was, the lines' heading.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="output"/> or <paramref name="window"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="window"/> was never opened.</exception>
+    public static void AppendWork(StringBuilder output, WorkCounterWindow window, string heading) {
+        ArgumentNullException.ThrowIfNull(argument: output);
+        ArgumentNullException.ThrowIfNull(argument: window);
+
+        var moves = new List<WorkCounterMove>();
+
+        window.Moved(moves: moves, sources: WorkSources);
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {heading} work:{((moves.Count == 0) ? " none counted" : string.Empty)}\n");
+        foreach (var source in moves.GroupBy(keySelector: static move => move.Source.Name, elementSelector: static move => move)) {
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {source.Key}: {string.Join(separator: ", ", values: source.Select(selector: static move => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{move.Kind.Name} {move.Change}")))}\n");
+        }
+    }
+
     /// <summary>Bakes the groups of a rest scene whose field the evaluator reads; a group it refuses is left out.</summary>
     /// <param name="scene">The rest scene the groups were planned from.</param>
     /// <param name="farDistance">The far distance the world renders to.</param>
@@ -61,9 +99,10 @@ public static class MeshCpuBake {
             evaluations: evaluations,
             fields: groups
                 .Select(selector: group => (Group: group, Field: SdfMeshAudit.Field(group: group, program: scene.Program)))
-                .Where(predicate: static entry => SdfMeshAudit.TryEvaluator(field: out _, program: entry.Field, refusal: out _))
+                .Where(predicate: entry => SdfMeshAudit.TryEvaluator(field: out _, program: entry.Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: entry.Group.GlyphCell))
                 .ToDictionary(keySelector: static entry => entry.Group.Selector, elementSelector: static entry => entry.Field),
             frame: new SdfFrame(Program: scene.Program, ProgramChanged: true, Time: 0f, Views: []) { DynamicTransforms = scene.Transforms, FarDistance = farDistance },
+            glyphAtlas: scene.GlyphAtlas,
             refinements: refinements,
             surfaceOnly: surfaceOnly,
             taps: taps,
@@ -82,10 +121,11 @@ public static class MeshCpuBake {
     /// (<see cref="SdfRefinementMap"/>) by its selector, or <see langword="null"/> to keep none. A group taking another
     /// selected group's mesh (shared geometry) has none.</param>
     /// <param name="surfaceOnly">Whether the caller needs the merged surface without coarser levels.</param>
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the selected fields.</param>
     /// <returns>Each selected group's mesh by its selector; a group whose bake found no surface is absent.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="fields"/> is
     /// <see langword="null"/>.</exception>
-    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false) {
+    public static Dictionary<int, SdfMesh> Bake(SdfFrame frame, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, long>? evaluations = null, Dictionary<int, MeshCpuTaps>? taps = null, Func<SdfMeshBakeGroup, int>? tier = null, ConcurrentDictionary<int, SdfRefinementMap>? refinements = null, bool surfaceOnly = false, Puck.Text.FontAtlasImageData? glyphAtlas = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: fields);
 
@@ -110,7 +150,7 @@ public static class MeshCpuBake {
                 if (bake.TryTake(batch: out var batch, field: bake.Program)) {
                     // A batch no answer completed gives back what its take granted, whatever threw.
                     try {
-                        bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, readers: readers, taps: taps));
+                        bake.Complete(batch: batch, samples: Answer(batch: batch, evaluations: evaluations, fields: fields, readers: readers, taps: taps, glyphAtlas: glyphAtlas));
                     } catch {
                         bake.Abandon(batch: batch);
                         throw;
@@ -141,7 +181,7 @@ public static class MeshCpuBake {
     }
 
     // The bake kernel's answer to a batch: each lattice's samples, x fastest, grid or points.
-    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps) {
+    private static byte[] Answer(SdfMeshBakeBatch batch, IReadOnlyDictionary<int, SdfProgram> fields, Dictionary<int, SdfMeshCpuField> readers, Dictionary<int, long>? evaluations, Dictionary<int, MeshCpuTaps>? taps, Puck.Text.FontAtlasImageData? glyphAtlas) {
         var bytes = new byte[batch.OutputBytes];
         var first = 0;
 
@@ -165,7 +205,7 @@ public static class MeshCpuBake {
             if (evaluations is not null) { evaluations[lattice.Selector] = (evaluations.GetValueOrDefault(key: lattice.Selector) + lattice.Taps); }
 
             if (!readers.TryGetValue(key: lattice.Selector, value: out var reader)) {
-                reader = new SdfMeshCpuField(program: program);
+                reader = new SdfMeshCpuField(program: program, glyphAtlas: glyphAtlas, glyphCell: lattice.Glyphs.Cell);
                 readers.Add(key: lattice.Selector, value: reader);
             }
             var tapped = reader.Answer(lattice: lattice, output: bytes, offset: start);

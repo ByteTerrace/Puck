@@ -440,12 +440,12 @@ and one arc table, and `float` appears only at the returned position and yaw.
 A camera view a probe reads is exported by its instance's node, not by this
 project: the render graph's node renders its output into its own images, which
 the view's screens sample, and copies each frame into the image an
-`IShaderPipelineOutputExport` creates (`ShaderPipelineRenderNode.Export`), which
-a same-adapter, cross-API reader opens by its shared handles. The node copies
-only on a frame the reader has released the image, and publishes each copy with
-the value it signals on the image's shared fence behind the submission
-(`IGpuExportableImage.CompleteWrite`), which the reader waits for on its own
-device. Nothing drains the queue. See
+`IShaderPipelineOutputExport` creates (`ShaderPipelineRenderNode.Export`). In
+the normal case that image stays on the render device for
+`GpuDeviceProbeKernelHost`, ordered on the render queue; when a camera-triggered
+probe on a separate Direct3D 11 device retains the view, the image is shared and
+each copy signals its shared fence (`IGpuExportableImage.CompleteWrite`).
+Nothing drains the queue. See
 [shader manifests and pipelines](../../docs/reference/shaders.md) for the node.
 
 ## Shader build

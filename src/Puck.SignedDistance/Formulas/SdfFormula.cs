@@ -26,7 +26,7 @@ internal enum SdfFormulaOp {
     Vector2, Vector3, Abs, Min, Max, Clamp, Lerp, Length, Dot, SegmentParameter, MinLength,
     ScaledRatio, Power, FiniteOr, Ellipse2D, Equal, Less, LessEqual, Greater, GreaterEqual, And, Select, Call,
     Round, Floor, MultiplyComponents, DivideComponents, RotateInverse, Smoothstep, Fbm3, CellDistance, Sqrt, Detach,
-    SweepSearch, Sin, Cos, Exp2, Component, WithComponent,
+    SweepSearch, Sin, SinCos, Exp2, Component, WithComponent,
     // The machine reader's conditions (SdfFormulaMachine): either, not, and whether a float is finite.
     Or, Not, Finite,
 }
@@ -275,8 +275,8 @@ internal partial class SdfFormula {
     // it reads an active input, except where its derivative is zero everywhere it is defined (a rounding, a comparison),
     // and an active node lowers to the dual library's function of its operation while an inactive one keeps the plain
     // reader's text. A helper is emitted once for each pattern of active arguments its callers pass, as an overload. A node
-    // the fixed-point target has no dual of (a loop the kernels carry as a primitive: the cell noise, a power whose exponent
-    // varies) leaves the formula without a fixed-point dual, and its readers there take the stencil.
+    // the fixed-point target cannot differentiate, such as a power whose exponent varies, leaves the formula without a
+    // fixed-point dual. Its callers take the stencil.
     private static readonly string[] DualStates = ["p", "current", "candidate", "distance", "weight"];
 
     // A formula whose fixed-point dual would need a node that target has no dual of.
@@ -405,8 +405,6 @@ internal partial class SdfFormula {
             return string.Concat(Enumerable.Range(from, node.Inputs.Length - from).Select(index => ", " + Value(index)));
         }
         string Function(string name, params string[] operands) => DualFunction(name, shader) + "(" + string.Join(", ", operands) + ")";
-        // A primitive of each reader whose dual only the kernels carry.
-        string KernelOnly(string text) => shader ? text : throw new DualUncovered(node.Op);
         return node.Op switch {
             SdfFormulaOp.Name => node.Text,
             SdfFormulaOp.Add => Function("sdfdAdd", Operand(0), Operand(1)),
@@ -452,12 +450,12 @@ internal partial class SdfFormula {
             SdfFormulaOp.Fbm3 => shader
                 ? "sdfFbm3(" + Lifted(0) + Constants(1) + ")"
                 : (ActiveAt(1) || ActiveAt(2) || ActiveAt(3) || ActiveAt(4)) ? throw new DualUncovered(node.Op) : $"Pcg3dLatticeNoise.Fbm3(q: {Lifted(0)}, seed: {Value(1)}, octaves: ((int){Value(2)}), gain: {Value(3)}, lacunarity: {Value(4)})",
-            SdfFormulaOp.CellDistance => KernelOnly("sdfCellDistance(" + Lifted(0) + Constants(1) + ")"),
-            // The kernels take the search's gradient by its own taps (field/sdf-shapes.hlsli); the fixed-point gradient
-            // walk meets it as uncovered at run time and takes the stencil there alone.
-            SdfFormulaOp.SweepSearch => shader ? "sdfSweepSearch(" + Lifted(0) + Constants(1) + ")" : "DualUncovered()",
+            SdfFormulaOp.CellDistance => shader
+                ? "sdfCellDistance(" + Lifted(0) + Constants(1) + ")"
+                : (ActiveAt(1) || ActiveAt(2) || ActiveAt(3)) ? throw new DualUncovered(node.Op) : $"SampleCells({Lifted(0)}, {Value(1)}, ((SdfCellMode){Value(2)}), {Value(3)})",
+            SdfFormulaOp.SweepSearch => (shader ? "sdfSweepSearch(" : "SdfSweepSearch(") + Lifted(0) + Constants(1) + ")",
             SdfFormulaOp.Sin => Function("sdfdSin", Lifted(0)),
-            SdfFormulaOp.Cos => Function("sdfdCos", Lifted(0)),
+            SdfFormulaOp.SinCos => Function("sdfdSinCos", Lifted(0)),
             SdfFormulaOp.Exp2 => Function("sdfdExp2", Lifted(0)),
             SdfFormulaOp.Sqrt => Function("sdfdSqrt", Lifted(0)),
             // The index is a header lane, never a dual.
@@ -710,7 +708,7 @@ internal partial class SdfFormula {
             // The warps' trigonometry, exponential and axis selection have no enclosure in the affine library; their ops
             // keep the box walk's interval rules (SdfFieldEvaluator.WarpBounds, RenderWarpBounds).
             SdfFormulaOp.Ellipse2D or SdfFormulaOp.Fbm3 or SdfFormulaOp.CellDistance or SdfFormulaOp.SweepSearch
-                or SdfFormulaOp.Sin or SdfFormulaOp.Cos or SdfFormulaOp.Exp2 or SdfFormulaOp.Component or SdfFormulaOp.WithComponent => throw new AffineUncovered(node.Op),
+                or SdfFormulaOp.Sin or SdfFormulaOp.SinCos or SdfFormulaOp.Exp2 or SdfFormulaOp.Component or SdfFormulaOp.WithComponent => throw new AffineUncovered(node.Op),
             SdfFormulaOp.Call => AffineCall(node, names, written, output),
             _ => throw new InvalidOperationException($"Field formula operation {node.Op} has no affine lowering."),
         };
@@ -800,6 +798,8 @@ internal partial class SdfFormula {
             SdfFormulaOp.Clamp => $"FixedInterval.Clamp(value: {At(0)}, minimum: {At(1)}, maximum: {At(2)})",
             SdfFormulaOp.Floor => $"FixedInterval.Floor(value: {At(0)})",
             SdfFormulaOp.Sqrt => $"FixedInterval.Sqrt(value: {At(0)})",
+            // Detaching drops a value's derivative, never its enclosure.
+            SdfFormulaOp.Detach => At(0),
             // The carrier's length rounds the exact sum of squares once, which the interval's magnitude encloses.
             SdfFormulaOp.Length when node.Inputs[0].Op == SdfFormulaOp.Vector2 =>
                 $"FixedInterval.Magnitude(x: {Interval(node.Inputs[0].Inputs[0], written, output)}, y: {Interval(node.Inputs[0].Inputs[1], written, output)})",
@@ -973,7 +973,7 @@ internal partial class SdfFormula {
             // a primitive of each reader: SdfFieldEvaluator.SdfSweepSearch and sdfSweepSearch (field/sdf-shapes.hlsli).
             SdfFormulaOp.SweepSearch => shader ? $"sdfSweepSearch({Arguments()})" : $"SdfSweepSearch({Arguments()})",
             SdfFormulaOp.Sin => Math("Sin"),
-            SdfFormulaOp.Cos => Math("Cos"),
+            SdfFormulaOp.SinCos => shader ? $"sdfSinCos({At(0)})" : $"SdfSinCos({At(0)})",
             SdfFormulaOp.Exp2 => Math("Exp2"),
             // A vector's component at an index a header lane holds: the kernels select it by comparison
             // (Shared/component.hlsli), the carriers index it.

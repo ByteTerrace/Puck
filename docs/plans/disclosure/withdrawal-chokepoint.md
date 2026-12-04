@@ -648,6 +648,59 @@ and shows its fallback until a covered frame is drawn or its own residency
 draws. That pause is a wall-clock effect of hidden content appearing, and
 [it is named as a limit](#where-the-guarantee-stops).
 
+#### Every proof holds from a record
+
+This section describes the code. A review of it found that a proof is still
+taken at one moment and the state it vouches for read at another;
+[frame provenance](frame-provenance.md) designs the replacement, in which
+coverage is a record of the stream and a frame's inputs and provenance are
+captured as one value.
+
+Ticks cannot order a proof against an image: a paused world's edit delivers
+again at the tick it stands at, so an image read before the edit and one read
+after it carry the same tick. A proof that started at a tick let a frame read
+before the edit pass for a frame or two. This held for both kinds of proof: the
+relayed one, now ordered by the table's record, and the local one, whose
+replica frames came from the authority's own fan-out, which numbered no
+records.
+
+**The invariant.** A proof covers only images of a stream it names that applied
+the record from which it holds in that stream, or a later one, and that read
+no tick before its first. Each proof names the record it holds from in its own
+stream, and, when it judges frames of its authority's own fan-out, the record
+of that fan-out it holds from:
+
+- A local proof holds from the last record its session's stream was handed
+  when the authority settled it, and from the fan-out record it was settled
+  in, which every fan-out reader is handed. Nothing has to be forced: the
+  record it holds from is the one in hand, so a paused world covers the next
+  frame its readers capture.
+- A relayed proof holds from the table record that opened its run, and covers
+  no frame of any fan-out.
+- The own fan-out numbers its records. The hub mints one ordinal per record it
+  fans out, rising across timelines (`WorldOutputHub.OwnStamp`). The ingress
+  keeps the ordinal of an unspanned record as it keeps a spanned one, and a
+  reader's image revision moves with every record it applies, a document as
+  well as a snapshot (`WorldSessionMirror.Revision`, `WorldClient.Revision`).
+
+**What enforces it.** The proof value (`WorldSceneShare`) has one
+constructor, reached only through `WorldSceneShare.Issue`, which takes the
+records as stream stamps. A proof made from ticks alone cannot be built, and
+the default value covers nothing. Both kinds of proof are that one type, and
+the frame door judges every frame through one check
+(`WorldScreenBinder.FramesShared` through `WorldSceneShare.Within`).
+
+**Where it stops.**
+
+- An attach primer is handed the world as the fan-out's latest record left
+  it, so a proof settled on it holds from that record. This rests on every
+  change to the world reaching the fan-out before the next authority
+  operation, which an attach is. The tick bound still refuses a frame read
+  before a step whose delivery is pending.
+- A frame of a shared scene's lead is ordered by the lead's proof. The
+  sharing proof judges only its ticks: the lead's proof says the lead's image
+  has the identity the sharing proof names.
+
 ### What a cut viewer is shown
 
 The view renders again in the first frame latched after the cut. While its new
@@ -714,7 +767,7 @@ same way.
 | A package's per-instance state ends with its generation | A type: the cell is issued per generation | Gets an empty cell |
 | A late completion cannot publish | One door: the runtime compares the completion's generation | Is dropped |
 | Shared lighting is read through its label | One door: the tables' accessor is the only binder of those buffers | Has no buffer to bind |
-| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), span, timeline and ticks, and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
+| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), span, timeline, ticks and image revision against the record the proof holds from in each stream, which only `WorldSceneShare.Issue` sets, and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
 | The display replaces a cut frame | One door: the presenter's owed replacement | Is not asked |
 
 ## What stays review-only

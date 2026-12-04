@@ -603,6 +603,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// <summary>The destination's latest delivered engine-tick coordinate — what a <c>StateAdvance</c> row's live
     /// value is computed at; never derived from <see cref="Tick"/> at a simulation rate.</summary>
     public ulong EngineTick => unchecked((ulong)Interlocked.Read(location: ref m_engineTickBits));
+    /// <summary>Gets the mirror's image revision: the ordinal of the latest record of the span it holds whose content it
+    /// has applied, zero before any and for records of a stream that numbers none. It moves only after a record's content
+    /// is applied, and to zero when a span ends (before the next span's first record is applied), so a reader that reads
+    /// <see cref="Span"/>, then this, then the content reads content at least as new as the revision, in that span. A
+    /// frame carries it (<see cref="WorldFrameDelivery.Revision"/>) because ticks repeat and ordinals never do.</summary>
+    public long Revision => Interlocked.Read(location: ref m_revision);
+    private long m_revision;
+    // Publishes the revision a record's applied content stands at, after it is applied.
+    private void Applied(in WorldStreamStamp stream) => _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
 
     private static WorldBodyContactMode[] CompileBodyContacts(WorldDefinition definition) =>
         definition.Kits.Select(selector: static kit => kit.BodyContact).ToArray();
@@ -1106,6 +1115,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             AudioCueFrames.Clear();
         }
         ApplyDefinition(definition: definition, version: version);
+        Applied(stream: in stream);
     }
     /// <inheritdoc/>
     /// <remarks>The rows apply to the held definition without reshaping the state view, which the rows never move.
@@ -1125,6 +1135,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 if (!(holdings && rows.MovesHoldingsOnly)) { _ = Interlocked.Increment(location: ref m_composingRevision); }
             }
         }
+        Applied(stream: in stream);
         DocumentDelivered?.Invoke(Document);
         Counted(count: ref m_definitionsApplied);
     }
@@ -1181,6 +1192,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     // and before the next opens (WorldStreamIngress), and when the mirror stops presenting another's image (Unfollow).
     // A span move also ends a binding: what the mirror presents is its own from then on.
     private void Withdraw() {
+        _ = Interlocked.Exchange(location1: ref m_revision, value: 0L);
         if (m_followed is { } followed) {
             followed.Drop(follower: this);
             m_followed = null;
@@ -1228,6 +1240,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         if (!m_ingress.Admit(stream: in stream) || m_unread) { return; }
 
         ApplySnapshot(snapshot: in snapshot);
+        Applied(stream: in stream);
         var cues = WorldPresentationCueFeed.Capture(snapshot);
         if (cues.Cues.Length != 0) { CueFrames.Publish(cues); }
         AudioCueFrames.Publish(cues);
@@ -1458,6 +1471,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 }
             }
         }
+        Applied(stream: in stream);
 
         if (!stamp.ArenaValues) { DocumentDelivered?.Invoke(obj: Document); }
         Counted(count: ref m_statesApplied);

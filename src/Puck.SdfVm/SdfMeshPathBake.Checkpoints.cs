@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 using Puck.SignedDistance.Baking;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -167,7 +168,7 @@ public sealed partial class SdfMeshPathBake {
             if (glass && !preserveFeatures) {
                 // Glass shades and measures thickness from its base mesh. Fit near-coplanar faces within half the
                 // smallest contour cell and the silhouette budget before merging, so normal noise cannot keep their grid.
-                var halfCell = (0.5f * MathF.Min(x: mesh.BakeCell.X, y: MathF.Min(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z)));
+                var halfCell = (0.5f * VectorFunctions.MinComponent(value: mesh.BakeCell));
                 mesh = SdfMeshPlanarMerge.Flatten(mesh, MathF.Min(x: halfCell, y: SdfSampledLattice.SilhouetteError), SdfMeshCollapse.NormalDegrees[0]);
             }
             var merged = SdfMeshPlanarMerge.Merge(mesh, owner, allocator);

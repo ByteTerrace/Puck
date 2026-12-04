@@ -769,8 +769,7 @@ public sealed partial class SdfFieldEvaluator {
 
         var (u, v) = PlaneAxes(plane: instruction.Shape);
         var angle = (instruction.Bounds0X * (local[((int)instruction.Blend)] - instruction.Bounds0Y));
-        var sin = FixedInterval.Sin(angle: angle);
-        var cos = FixedInterval.Cos(angle: angle);
+        var (sin, cos) = FixedInterval.SinCos(angle: angle);
         var pu = local[u];
         var pv = local[v];
         var turnedU = ((cos * pu) + (sin * pv));
@@ -1248,10 +1247,22 @@ public sealed partial class SdfFieldEvaluator {
             SdfShapeIntervalAction.Superellipsoid => SuperellipsoidBounds(p: p, radii: instruction.BoundsVector, exponent: instruction.Bounds0W),
             SdfShapeIntervalAction.Sweep => SweepBounds(p: p, curve: (instruction.SweepCurve ?? throw new UnreachableException(message: "Compile always attaches a SweepCurve to a Sweep instruction.")), strandOffset: instruction.Bounds0W, inexact: instruction.TableInexact),
             SdfShapeIntervalAction.Path => PathBounds(instruction: in instruction, p: p),
+            SdfShapeIntervalAction.PolygonStar => EscapeMagnitude(p.Length +
+                FixedInterval.Abs(instruction.Bounds0X) + FixedInterval.Abs(instruction.Bounds0W) + FixedInterval.Abs(instruction.Bounds1W)),
+            SdfShapeIntervalAction.Glyph => EscapeMagnitude(p.Length + FixedInterval.Abs(instruction.Bounds0Z) +
+                FixedInterval.Abs(instruction.Bounds0W) + FixedInterval.Abs(instruction.Bounds1Y) + FixedInterval.Abs(instruction.Bounds1Z) +
+                Point(instruction.Glyph?.HalfDepth ?? FixedQ4816.Zero)),
+            SdfShapeIntervalAction.SampledRegion => instruction.SampledRegion?.Bounds(p, in instruction) ?? Point(FarDistance),
             // A shape with no rule proves nothing: the unbounded interval, which shrinks the frame and never grants it.
             SdfShapeIntervalAction.Entire => FixedInterval.Entire,
             _ => throw new InvalidOperationException(message: "Invalid ShapeInterval action."),
         };
+    }
+    // Both shapes measure a distance to their bounded profile. Double the triangle-inequality bound to cover
+    // carrier rounding in the sector fold or atlas lookup, including at the profile's origin.
+    private static FixedInterval EscapeMagnitude(FixedInterval magnitude) {
+        var bound = (magnitude + magnitude + Point(FixedQ4816.Epsilon));
+        return bound.IsUnbounded ? bound : new(lower: -bound.Upper, upper: bound.Upper);
     }
     private static FixedInterval BoxBounds(IntervalVector3 p, IntervalVector3 halfExtents, FixedInterval cornerRadius) {
         var absolute = p.Abs();

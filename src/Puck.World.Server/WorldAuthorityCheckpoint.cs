@@ -173,7 +173,9 @@ public sealed partial record WorldForwardedBodyCheckpoint(
 /// <summary>One row's slice of the host engine's cross-instance tables — everything <see cref="WorldInstanceHost"/>
 /// owns on this row's behalf that a later tick reads and nothing on the restore path re-derives. Every table is keyed
 /// by a body index, a transfer this row's bodies took part in or a portal seat, so none holds more rows than a world
-/// has body indices (<see cref="WorldBodiesLimits.IndexLimit"/>).</summary>
+/// has body indices (<see cref="WorldBodiesLimits.IndexLimit"/>). Beside them ride the session resolver's generation
+/// counter and the keys it gives this row (<see cref="WorldSessionResolver.DescribeRunning"/>), and where each of the
+/// row's followed rows stands against its leader (<see cref="WorldFollowCheckpoint"/>), one entry per authored row.</summary>
 [WireRecord]
 public sealed partial record WorldAuthorityHostRowCheckpoint(
     [WireSent] ulong ScheduleAccumulatorTicks,
@@ -189,7 +191,10 @@ public sealed partial record WorldAuthorityHostRowCheckpoint(
     [WireSent] bool Retained,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit)] IReadOnlyList<(int Seat, ulong TransferId)> AnnouncedCrossingHolds,
     [WireSent(Cap = WorldBodiesLimits.IndexLimit, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(int Seat, string Border)> SeededArrivals,
-    [WireSent] bool Stopping = false
+    [WireSent] bool Stopping = false,
+    [WireSent] ulong NextGenerationId = 1UL,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldSessionGeneration>? Generations = null,
+    [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxAuthoredRows)] IReadOnlyList<WorldFollowCheckpoint>? Follows = null
 ) {
     /// <summary>Gets a detached row with no scheduling residue, transfers, or portal history. Used by a replay
     /// shadow that owns no host-side activity.</summary>
@@ -209,6 +214,66 @@ public sealed partial record WorldAuthorityHostRowCheckpoint(
         SeededArrivals: []
     );
 }
+/// <summary>Where one followed row (<see cref="WorldStateFollow"/>) stands against its leader, as its row's checkpoint slice
+/// carries it, so a restored follower reads exactly what the run it was captured from reads, tick for tick: the
+/// leader it was measured against, the leader's ticks ahead of this authority's, the line last adopted at a tick's value,
+/// the line last observed, and a delayed follow's lines in flight, oldest first, each with the tick it arrives at. A
+/// restore that finds another leader answering drops it, as a live leader change does.</summary>
+/// <param name="Row">The followed row's name.</param>
+/// <param name="LeaderInstance">The instance or remote authority name the leader was read under.</param>
+/// <param name="LeaderGeneration">The generation the leader was read under.</param>
+/// <param name="Adopted">Whether the row has adopted or observed a line, which fixes <paramref name="LeaderAhead"/>.</param>
+/// <param name="LeaderAhead">The leader's simulation ticks ahead of this authority's.</param>
+/// <param name="Inexact">The line last adopted at a tick's value because this authority's clock could not carry it yet,
+/// or <see langword="null"/>.</param>
+/// <param name="Observed">The line a delayed follow last observed, or <see langword="null"/>.</param>
+/// <param name="InFlight">A delayed follow's lines in flight, oldest first, each with this authority's tick it arrives
+/// at.</param>
+[WireRecord]
+public sealed partial record WorldFollowCheckpoint(
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Row,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string LeaderInstance,
+    [WireSent] ulong LeaderGeneration,
+    [WireSent] bool Adopted,
+    [WireSent] long LeaderAhead,
+    [WireSent] WorldFollowLineCheckpoint? Inexact,
+    [WireSent] WorldFollowLineCheckpoint? Observed,
+    [WireSent(Cap = WorldAdjacencyFields.MaxFollowValuesInFlight)] IReadOnlyList<WorldFollowArrivalCheckpoint> InFlight
+);
+/// <summary>One line of a delayed follow in flight: the tick it arrives at and the line.</summary>
+/// <param name="DueTick">This authority's simulation tick the line arrives at.</param>
+/// <param name="Line">The line.</param>
+[WireRecord]
+public sealed partial record WorldFollowArrivalCheckpoint(
+    [WireSent] ulong DueTick,
+    [WireSent] WorldFollowLineCheckpoint Line
+);
+/// <summary>A leader's line as a followed row reads it: its base and epoch on the leader's engine ticks, the advance a
+/// row of this world carries it with, its envelope, the leader's value, and how far the leader's engine ticks stand ahead
+/// of this authority's.</summary>
+/// <param name="Base">The line's stored base, raw.</param>
+/// <param name="Epoch">The leader's engine tick the base stands at.</param>
+/// <param name="AdvanceNumerator">The carried advance's per-second numerator, or <see langword="null"/> for a line that
+/// holds still or that no row here can carry.</param>
+/// <param name="AdvanceDenominator">The carried advance's per-second denominator; zero without an advance.</param>
+/// <param name="Uncarried">Whether the leader's line moves by a trait no row here carries.</param>
+/// <param name="Min">The envelope's floor, raw, or <see langword="null"/>.</param>
+/// <param name="Max">The envelope's ceiling, raw, or <see langword="null"/>.</param>
+/// <param name="Value">The leader's value at the tick standing beside the one the line is adopted at, raw.</param>
+/// <param name="Shift">The leader's engine ticks ahead of this authority's, a signed 128-bit count in two's
+/// complement.</param>
+[WireRecord]
+public sealed partial record WorldFollowLineCheckpoint(
+    [WireSent] long Base,
+    [WireSent] long Epoch,
+    [WireSent] long? AdvanceNumerator,
+    [WireSent] long AdvanceDenominator,
+    [WireSent] bool Uncarried,
+    [WireSent] long? Min,
+    [WireSent] long? Max,
+    [WireSent] long Value,
+    [WireSent] UInt128 Shift
+);
 /// <summary>
 /// A full simulation-state image of one <see cref="WorldServer"/> and the subsystems it owns, plus this row's slice
 /// of the host engine — see <see cref="WorldServer.TryCaptureCheckpoint"/> for the capture point, the arm gate, and

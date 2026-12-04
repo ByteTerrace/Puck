@@ -61,38 +61,34 @@ public sealed class WorldSessionObservation : IDisposable {
 
     private WorldSceneProof? m_sceneProof;
 
-    // Issues the stream's proof for the delivery it has just been handed at an authority tick: the current proof stands
-    // while its identity, its standing beside a whole reader and the stream's span hold, and is closed for a new one
-    // otherwise. A row no scene reads never moves the identity, so it never refuses sharing.
-    internal void SettleSceneProof(ulong tick) {
+    // Issues the stream's proof for the delivery it has just been handed at an authority tick, in the record of the
+    // world's own fan-out that carried it (own): the current proof stands while its identity, its standing beside a whole
+    // reader and the stream's span hold, and is closed for a new one otherwise. A new proof holds from the last record
+    // the stream was handed and from the fan-out record in hand, both of which their readers apply, so a paused world
+    // covers the next frame they capture without another step. A row no scene reads never moves the identity, so it never
+    // refuses sharing.
+    internal void SettleSceneProof(ulong tick, in WorldStreamStamp own) {
         var scene = (CanObserve ? View.SceneIdentity : null);
         if ((scene is not { } identity) || (m_sink is not { } sink)) {
             CloseSceneProof(end: tick);
             return;
         }
-        var (stream, generation) = sink.Span;
-        var timeline = m_server.Output.Timeline;
+        var from = sink.Position;
         var whole = RedactsNoBody(server: m_server);
         var shares = (whole && (identity == m_server.WholeSceneIdentity()));
         var content = (shares || (whole && View.ReadsSceneInputsWhole));
         var previous = m_sceneProof?.Share;
-        var held = previous.GetValueOrDefault();
-        var sameSpan = ((previous is not null) && (held.Stream == stream) && (held.Generation == generation) && (held.Timeline == timeline));
-        if (sameSpan && (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
+        if ((previous is { } held) && (held.Stream == from.Stream) && (held.Generation == from.Generation) && (held.Timeline == own.Generation) &&
+            (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
         m_sceneProof?.Close(end: tick);
-        // A run of content-sharing proofs continues across the identity changes its varying placements make, within one
-        // span: a cut or a restored checkpoint starts the run again.
-        var contentFirst = ((content && sameSpan && held.SharesContent) ? held.ContentFirst : tick);
-        m_sceneProof = new WorldSceneProof(server: m_server, share: new WorldSceneShare(
-            ContentFirst: contentFirst,
-            End: null,
-            First: tick,
-            Generation: generation,
-            Scene: identity,
-            SharesAuthority: shares,
-            SharesContent: content,
-            Stream: stream,
-            Timeline: timeline
+        m_sceneProof = new WorldSceneProof(server: m_server, share: WorldSceneShare.Issue(
+            from: in from,
+            own: own,
+            run: previous,
+            scene: identity,
+            sharesAuthority: shares,
+            sharesContent: content,
+            tick: tick
         ));
         if (((previous?.SharesAuthority ?? !shares) != shares) || ((previous?.SharesContent ?? !content) != content)) {
             m_server.Output.Narrate(channel: "world.session", text: (shares

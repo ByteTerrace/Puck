@@ -10812,6 +10812,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `admission[].subject` | `WorldAdmissionEntry.Subject` | a principal identifier |
 | `admission[].algorithm` | `WorldAdmissionEntry.Algorithm` | a signature algorithm |
 | `admission[].publicKey` | `WorldAdmissionEntry.PublicKey` | a public key |
+| `admission[].endpoint` | `WorldAdmissionEntry.Endpoint` | a network endpoint |
 | `adjacencies[].destination` | `WorldAdjacency.Destination` | a destination name |
 | `adjacencies[].counterpart` | `WorldAdjacency.Counterpart` | a counterpart in the destination world |
 | `adjacencies[].onUnavailable` | `WorldAdjacency.OnUnavailable` | logical input channels |

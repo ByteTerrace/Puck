@@ -14,19 +14,22 @@ namespace Puck.World.Protocol;
 /// and is ordered by its single delivering thread.</param>
 /// <param name="Generation">The stream's span: zero at admission, one more at each cut. For the authority's own fan-out,
 /// its timeline: zero at boot, one more at each restored checkpoint (<see cref="Own"/>).</param>
-/// <param name="Ordinal">The record's place in the stream, rising by one with every record the stream sends; zero for
-/// the authority's own fan-out.</param>
+/// <param name="Ordinal">The record's place in the stream, rising by one with every record the stream sends. For the
+/// authority's own fan-out, its place among the records the fan-out sent, rising across timelines; zero before the
+/// fan-out sent any.</param>
 public readonly record struct WorldStreamStamp(ulong Stream, long Generation, long Ordinal) {
-    /// <summary>Gets the stamp of the authority's own unfiltered fan-out on its first timeline, which no ingress orders
-    /// and no cut ends.</summary>
+    /// <summary>Gets the stamp of the authority's own unfiltered fan-out on its first timeline, before it sent any
+    /// record.</summary>
     public static WorldStreamStamp Unspanned => default;
 
-    /// <summary>Returns the stamp of the authority's own unfiltered fan-out on a timeline: every record the fan-out
-    /// sends after a restored checkpoint carries the next one, so a reader that holds what the replaced timeline
-    /// delivered drops it before it takes the restored world (<c>WorldStreamIngress</c>).</summary>
+    /// <summary>Returns the stamp of one record of the authority's own unfiltered fan-out: every record the fan-out
+    /// sends after a restored checkpoint carries the next timeline, so a reader that holds what the replaced timeline
+    /// delivered drops it before it takes the restored world (<c>WorldStreamIngress</c>), and every record carries a
+    /// later ordinal than the ones before it, so a reader's image revision orders the images it applied at one tick.</summary>
     /// <param name="timeline">The timeline: zero at boot, one more at each restored checkpoint.</param>
+    /// <param name="ordinal">The record's place among the records the fan-out sent.</param>
     /// <returns>The stamp.</returns>
-    public static WorldStreamStamp Own(long timeline) => new(Generation: timeline, Ordinal: 0L, Stream: 0UL);
+    public static WorldStreamStamp Own(long timeline, long ordinal) => new(Generation: timeline, Ordinal: ordinal, Stream: 0UL);
 
     /// <summary>Gets whether the record belongs to a spanned stream, one whose ingress orders it and whose cuts end its
     /// spans.</summary>
@@ -75,6 +78,10 @@ public sealed class WorldStreamLineage {
     public ulong Stream { get; }
     /// <summary>Gets the stream's current span.</summary>
     public long Generation { get { lock (m_gate) { return m_generation; } } }
+    /// <summary>Gets where the stream stands: its identity, its current generation and the last ordinal it stamped,
+    /// zero before it stamped any.</summary>
+    public WorldStreamStamp Position { get { lock (m_gate) { return PositionLocked(); } } }
+    private WorldStreamStamp PositionLocked() => new(Generation: m_generation, Ordinal: m_ordinal, Stream: Stream);
     /// <summary>Makes <paramref name="owner"/> the one segment that stamps the stream. A stream that has stamped a
     /// record opens a new generation for the segment, which owes its reader the cut and the whole of what it discloses
     /// before anything else.</summary>
@@ -102,7 +109,7 @@ public sealed class WorldStreamLineage {
         lock (m_gate) {
             m_owner = owner;
 
-            return new WorldStreamStamp(Generation: m_generation, Ordinal: m_ordinal, Stream: Stream);
+            return PositionLocked();
         }
     }
     /// <summary>Stamps the stream's next record.</summary>

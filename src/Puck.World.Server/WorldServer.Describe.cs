@@ -172,6 +172,8 @@ public sealed partial class WorldServer {
         WorldMutation.SetLookAssignment m => $"SetLookAssignment '{m.Assignment.Sequence.Name}'",
         WorldMutation.UpsertGrant m => $"UpsertGrant {m.Row.Grantee.Describe()} {m.Row.Capability.ToString().ToLowerInvariant()} {m.Row.Subject.Describe()}",
         WorldMutation.RemoveGrant m => $"RemoveGrant {m.Target.Grantee.Describe()} {m.Target.Capability.ToString().ToLowerInvariant()} {m.Target.Subject.Describe()}",
+        WorldMutation.UpsertAdmission m => $"UpsertAdmission {m.Entry.Mode.ToString().ToLowerInvariant()} '{m.Entry.Domain}'{((m.Entry.Subject is { } subject) ? $" '{subject}'" : string.Empty)}",
+        WorldMutation.RemoveAdmission m => $"RemoveAdmission '{m.Domain}'{((m.Subject is { } subject) ? $" '{subject}'" : string.Empty)}",
         WorldMutation.UpsertHudPanel m => $"UpsertHudPanel '{m.Panel.Id}'",
         WorldMutation.RemoveHudPanel m => $"RemoveHudPanel '{m.Id}'",
         WorldMutation.UpsertHudElement m => $"UpsertHudElement '{m.PanelId}'.'{m.Element.Id}'",

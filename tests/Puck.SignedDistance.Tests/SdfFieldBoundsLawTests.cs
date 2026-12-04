@@ -167,11 +167,11 @@ public sealed class SdfFieldBoundsLawTests {
             var bounded = SdfFieldEvaluator.BoundedShapes.Contains(value: shape);
 
             Assert.True(
-                condition: (SdfFieldEvaluator.IsSupportedShape(shape: shape) == bounded),
-                userMessage: $"shape {shape}: the point interpreter {(SdfFieldEvaluator.IsSupportedShape(shape: shape) ? "accepts" : "refuses")} it, and the bounds interpreter {(bounded ? "has" : "has no")} inclusion rule for it"
+                condition: (SdfFieldEvaluator.IsSupportedShape(shape: shape, reading: SdfFieldReading.Render) == bounded),
+                userMessage: $"shape {shape}: the render point interpreter {(SdfFieldEvaluator.IsSupportedShape(shape: shape, reading: SdfFieldReading.Render) ? "accepts" : "refuses")} it, and the bounds interpreter {(bounded ? "has" : "has no")} inclusion rule for it"
             );
 
-            if (bounded) {
+            if (SdfFieldEvaluator.IsSupportedShape(shape: shape)) {
                 Assert.Contains(collection: exercised, expected: shape);
             }
         }

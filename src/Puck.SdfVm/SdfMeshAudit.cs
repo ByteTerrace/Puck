@@ -317,12 +317,12 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: group);
 
-        return FieldOf(group: group, indices: group.InstructionIndices(program: program), poses: poses, program: program);
+        return FieldOf(group: group, indices: group.InstructionIndices(program: program), poses: poses, program: program, sampled: group.Geometry.Sampled);
     }
     // The field of the group's instructions at `indices` of `program`: the planned program's own indices, or every
     // instruction of a skin source's copy of them (SdfMeshSkinSource).
-    internal static SdfProgram FieldOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, DynamicTransform>? poses) =>
-        program.Excerpt(indices: indices, rewrite: (_, instruction) => Posed(group: group, instruction: instruction, poses: poses));
+    internal static SdfProgram FieldOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, DynamicTransform>? poses, IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null) =>
+        program.Excerpt(indices: indices, rewrite: (_, instruction) => Posed(group: group, instruction: instruction, poses: poses), sampled: sampled);
     /// <summary>Returns each shape of a bake group alone: for every shape instruction, the point transforms of its chain
     /// since the chain's reset, posed as <see cref="Field"/> poses them, then the shape as a union and the field edits that
     /// follow it, so its field is that shape's own surface in the group's frame.</summary>
@@ -361,7 +361,7 @@ public static class SdfMeshAudit {
             }
             shapes.Add(item: (index, program.Excerpt(indices: own, rewrite: (source, instruction) => ((source == index)
                 ? [instruction with { Blend = ((uint)SdfBlendOp.Union), Detail = false }]
-                : Posed(group: group, instruction: instruction)))));
+                : Posed(group: group, instruction: instruction)), sampled: group.Geometry.Sampled)));
         }
 
         return shapes;
@@ -383,20 +383,20 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: group);
 
-        return MemberFieldsOf(group: group, indices: group.InstructionIndices(program: program), program: program);
+        return MemberFieldsOf(group: group, indices: group.InstructionIndices(program: program), program: program, sampled: group.Geometry.Sampled);
     }
-    internal static IReadOnlyList<(int Slot, SdfProgram Field)> MemberFieldsOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group) {
+    internal static IReadOnlyList<(int Slot, SdfProgram Field)> MemberFieldsOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null) {
         var instructions = program.Instructions;
         var slotOf = SlotWalk(group: group, indices: indices, instructions: instructions);
         // A slot whose shapes only carve has no surface of its own and is no part; its carves stay in every part.
         var slots = slotOf.Where(predicate: entry => !SdfBoundAlgebra.Carves(blend: ((SdfBlendOp)instructions[entry.Key].Blend))).Select(selector: static entry => entry.Value).Distinct().OrderBy(keySelector: other => ((other == group.Slot) ? int.MinValue : other)).ToArray();
 
-        if (slots.Length < 2) { return [(group.Slot, FieldOf(group: group, indices: indices, poses: null, program: program))]; }
+        if (slots.Length < 2) { return [(group.Slot, FieldOf(group: group, indices: indices, poses: null, program: program, sampled: sampled))]; }
 
         return [.. slots.Select(selector: member => {
             var (kept, first) = OwnPart(indices: indices, instructions: instructions, member: member, slotOf: slotOf);
 
-            return (member, program.Excerpt(indices: kept, rewrite: (source, instruction) => Posed(group: group, instruction: (first.Contains(item: source) ? (instruction with { Blend = ((uint)SdfBlendOp.Union) }) : instruction))));
+            return (member, program.Excerpt(indices: kept, rewrite: (source, instruction) => Posed(group: group, instruction: (first.Contains(item: source) ? (instruction with { Blend = ((uint)SdfBlendOp.Union) }) : instruction)), sampled: sampled));
         })];
     }
     // The slot each shape instruction at `indices` rides, by instruction index, in stream order: the slot its chain's
@@ -494,11 +494,14 @@ public static class SdfMeshAudit {
         var flagged = new List<Sample>();
         var defects = new List<(SdfMeshDefectClass Class, Vector3 Position)>();
 
-        // Vertices, centroids and edge midpoints, each a distance off the surface.
-        var vertexErrors = new float[positions.Length];
+        // Vertices, centroids and edge midpoints, each a distance off the surface. Every field read runs in parallel into
+        // its own slot, and the flags are taken after in the serial order, so the report is the same on any schedule.
+        var positionMemory = surfaceHeld.Positions;
+        var indexMemory = surfaceHeld.Indices;
+        var vertexErrors = Distances(count: positions.Length, field: field, point: vertex => positionMemory.Span[vertex]);
 
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
-            vertexErrors[vertex] = Off(field: field, flagged: flagged, cell: cell, point: positions[vertex], threshold: threshold);
+            FlagOff(cell: cell, error: vertexErrors[vertex], flagged: flagged, point: positions[vertex], threshold: threshold);
             if ((vertexErrors[vertex] > threshold) && (welded.Span[vertex] == vertex)) {
                 defects.Add(item: (SdfMeshDefectClass.OffSurfaceVertex, positions[vertex]));
             }
@@ -515,8 +518,6 @@ public static class SdfMeshAudit {
 
         var centroids = new Vector3[triangles];
         var sliver = new bool[triangles];
-        var positionMemory = surfaceHeld.Positions;
-        var indexMemory = surfaceHeld.Indices;
         _ = Parallel.For(fromInclusive: 0, toExclusive: triangles, body: triangle => {
             var (a, b, c) = SdfMeshTriangle.Corners(indices: indexMemory.Span, positions: positionMemory.Span, triangle: triangle);
             var cross = Vector3.Cross(vector1: (b - a), vector2: (c - a));
@@ -530,8 +531,8 @@ public static class SdfMeshAudit {
             faceNormals[triangle] = FaceNormal(a: a, b: b, c: c);
             centroids[triangle] = centroid;
             centroidErrors[triangle] = MathF.Abs(x: Distance(field: field, point: centroid));
-            var slope = field.TryExactGradient(position: Fixed(centroid), gradient: out var exact)
-                ? exact.ToVector3()
+            var slope = field.TryGradient(position: Fixed(centroid), gradient: out var walked, localSpacing: FixedQ4816.FromDouble(value: step))
+                ? walked.ToVector3()
                 : Slope(field: field, point: centroid, step: step);
             var steepness = slope.Length();
 
@@ -594,10 +595,11 @@ public static class SdfMeshAudit {
             }
         }
 
-        var roughErrors = Rough(cell: cell, field: field, flagged: flagged, normals: normals, options: options, positions: positions, welded: welded);
+        var roughErrors = Rough(cell: cell, field: field, flagged: flagged, normals: normals, options: options, positionMemory: positionMemory, welded: welded);
 
         // Edges: midpoints off the surface, folds, open and non-manifold edges.
-        var midpointErrors = new float[edges.Count];
+        var edgeKeys = edges.Keys.ToArray();
+        var midpointErrors = Distances(count: edgeKeys.Length, field: field, point: at => ((positionMemory.Span[edgeKeys[at].First] + positionMemory.Span[edgeKeys[at].Second]) * 0.5f));
         var folds = 0;
         var creaseFolds = 0;
         var open = 0;
@@ -607,7 +609,7 @@ public static class SdfMeshAudit {
         foreach (var ((first, second), held) in edges) {
             var midpoint = ((positions[first] + positions[second]) * 0.5f);
 
-            midpointErrors[edge++] = Off(cell: cell, field: field, flagged: flagged, point: midpoint, threshold: threshold);
+            FlagOff(cell: cell, error: midpointErrors[edge++], flagged: flagged, point: midpoint, threshold: threshold);
             if (held.Count == 1) {
                 open++;
                 defects.Add(item: (SdfMeshDefectClass.Other, midpoint));
@@ -687,13 +689,15 @@ public static class SdfMeshAudit {
     /// <param name="program">The field (<see cref="Field"/>, <see cref="ShapeFields"/>).</param>
     /// <param name="field">The evaluator, when this returns <see langword="true"/>.</param>
     /// <param name="refusal">Why no evaluator reads the field, when this returns <see langword="false"/>.</param>
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the program.</param>
+    /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
     /// <returns><see langword="true"/> when the evaluator reads the field.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
-    public static bool TryEvaluator(SdfProgram program, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfFieldEvaluator? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: false)] out string? refusal) {
+    public static bool TryEvaluator(SdfProgram program, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfFieldEvaluator? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: false)] out string? refusal, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
         ArgumentNullException.ThrowIfNull(argument: program);
 
         try {
-            field = RenderEvaluator(program);
+            field = RenderEvaluator(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
             refusal = null;
 
             return true;
@@ -719,8 +723,8 @@ public static class SdfMeshAudit {
     }
 
     // A short tape costs less to walk directly than to index and look up a region.
-    internal static SdfFieldEvaluator RenderEvaluator(SdfProgram program) =>
-        new(program: program, reading: SdfFieldReading.Render, regional: program.Instructions.Count > 32);
+    internal static SdfFieldEvaluator RenderEvaluator(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) =>
+        new(program: program, reading: SdfFieldReading.Render, regional: program.Instructions.Count > 32, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
 
     // A dynamic transform as the translation and rotation the group posed its slot at; a shape as itself, detail or not.
     private static IEnumerable<SdfInstruction> Posed(SdfMeshBakeGroup group, SdfInstruction instruction, IReadOnlyDictionary<int, DynamicTransform>? poses = null) {
@@ -742,12 +746,12 @@ public static class SdfMeshAudit {
     private static float Angle(Vector3 first, Vector3 second) =>
         float.RadiansToDegrees(radians: MathF.Acos(x: Math.Clamp(value: Vector3.Dot(vector1: first, vector2: second), min: -1f, max: 1f)));
     internal static FixedPosition Fixed(Vector3 point) => FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));
-    // The field's magnitude at a point, flagged past the threshold; NaN where the field answers nothing.
-    private static float Off(SdfFieldEvaluator field, List<Sample> flagged, float cell, Vector3 point, float threshold) {
-        var error = MathF.Abs(x: Distance(field: field, point: point));
+    // The field's magnitude at each of `count` points, read in parallel; NaN where the field answers nothing.
+    private static float[] Distances(int count, SdfFieldEvaluator field, Func<int, Vector3> point) {
+        var errors = new float[count];
 
-        FlagOff(cell: cell, error: error, flagged: flagged, point: point, threshold: threshold);
-        return error;
+        _ = Parallel.For(fromInclusive: 0, toExclusive: count, body: at => errors[at] = MathF.Abs(x: Distance(field: field, point: point(arg: at))));
+        return errors;
     }
 
     private static void FlagOff(List<Sample> flagged, float cell, Vector3 point, float threshold, float error) {
@@ -772,7 +776,8 @@ public static class SdfMeshAudit {
     // shading check compares a corner against the gradient at its triangle's centroid, which the surface's curvature over
     // half a cell turns as far as relief does; measured at the vertex, a smooth bake's normal is the field's gradient, so
     // what is left is relief under the cell, such as a field whose rounding the bake's gradient taps read.
-    private static float[] Rough(SdfFieldEvaluator field, ReadOnlySpan<Vector3> positions, ReadOnlySpan<Vector3> normals, ReadOnlyMemory<int> welded, float cell, SdfMeshAuditOptions options, List<Sample> flagged) {
+    private static float[] Rough(SdfFieldEvaluator field, ReadOnlyMemory<Vector3> positionMemory, ReadOnlySpan<Vector3> normals, ReadOnlyMemory<int> welded, float cell, SdfMeshAuditOptions options, List<Sample> flagged) {
+        var positions = positionMemory.Span;
         var errors = new float[(normals.IsEmpty ? 0 : positions.Length)];
 
         if (normals.IsEmpty) { return errors; }
@@ -789,13 +794,21 @@ public static class SdfMeshAudit {
         }
 
         var step = MathF.Max(x: RoughStepFloor, y: (options.RoughCells * cell));
+        // The stencils run in parallel, each into its vertex's slot; the flags are taken after in vertex order.
+        var smooth = new bool[positions.Length];
+        var slopes = new Vector3[positions.Length];
 
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
+            smooth[vertex] = ((welded.Span[vertex] == vertex) && !creased[vertex] && (Unit(normal: normals[vertex]) != Vector3.Zero));
+        }
+        _ = Parallel.For(fromInclusive: 0, toExclusive: positions.Length, body: vertex => {
+            if (smooth[vertex]) { slopes[vertex] = Slope(field: field, point: positionMemory.Span[vertex], step: step); }
+        });
+        for (var vertex = 0; (vertex < positions.Length); vertex++) {
+            if (!smooth[vertex]) { continue; }
+
             var normal = Unit(normal: normals[vertex]);
-
-            if ((welded.Span[vertex] != vertex) || creased[vertex] || (normal == Vector3.Zero)) { continue; }
-
-            var slope = Slope(field: field, point: positions[vertex], step: step);
+            var slope = slopes[vertex];
             var length = slope.Length();
 
             if (!(length > 0f)) { continue; }
@@ -910,20 +923,20 @@ public static class SdfMeshAudit {
         var high = (mesh.PositionHigh + new Vector3(value: (3f * cell)));
 
         var extent = (high - low);
-        var spacing = MathF.Max(x: (MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)) / (Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
+        var spacing = MathF.Max(x: (VectorFunctions.MaxComponent(value: extent) /(Math.Max(val1: options.MissingSamples, val2: 2) - 1)), y: (1.5f * cell));
         var dims = SdfMeshLattice.Dims(cell: spacing, extent: extent);
         var values = new float[((dims.X * dims.Y) * dims.Z)];
 
         Vector3 PointAt(int x, int y, int z) => (low + (new Vector3(x: x, y: y, z: z) * spacing));
         int At(int x, int y, int z) => ((((z * dims.Y) + y) * dims.X) + x);
 
-        for (var z = 0; (z < dims.Z); z++) {
+        _ = Parallel.For(fromInclusive: 0, toExclusive: dims.Z, body: z => {
             for (var y = 0; (y < dims.Y); y++) {
                 for (var x = 0; (x < dims.X); x++) {
                     values[At(x: x, y: y, z: z)] = Distance(field: field, point: PointAt(x: x, y: y, z: z));
                 }
             }
-        }
+        });
 
         using var triangles = new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: indices, positions: positions);
         using var excused = ((accounted is not { } surface) ? null : new SdfMeshTriangleGrid(cellSize: (2f * cell), indices: surface.Indices.Span, positions: surface.Positions.Span));
@@ -1077,26 +1090,44 @@ public static class SdfMeshAudit {
         if (shapes.Count == 0) { return []; }
 
         var tally = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
-        var buckets = new Dictionary<(int X, int Y, int Z), int[]>();
         var side = new Vector3(MathF.Max(8f * reach, SdfMeshCpuField.ResolutionSpacing));
+        var bucketOf = new int[points.Count];
+        var buckets = new Dictionary<(int X, int Y, int Z), int>();
+        var occupied = new List<(int X, int Y, int Z)>();
 
-        foreach (var point in points) {
-            var key = SdfMeshLattice.CellOf(point, side);
-            if (!buckets.TryGetValue(key, out var candidates)) {
-                var low = new Vector3(key.X, key.Y, key.Z) * side;
-                // One bounds walk per occupied bucket can rule out an operand for every point in the bucket.
-                // Pad the bucket for float indexing and the evaluator's point quantization.
-                var pad = Vector3.Abs(low + side) * (4f * 1.1920929e-7f) + new Vector3(SdfMeshCpuField.ResolutionSpacing);
-                var lower = Fixed(low - pad);
-                var upper = Fixed(low + side + pad);
-                candidates = [.. Enumerable.Range(0, shapes.Count).Where(index =>
-                    !shapes[index].Field.TryDistanceBounds(lower, upper, out var bound) ||
-                    ((float)(double)bound.Lower <= reach && (float)(double)bound.Upper >= -reach))];
-                buckets.Add(key, candidates);
+        for (var at = 0; (at < points.Count); at++) {
+            var key = SdfMeshLattice.CellOf(points[at], side);
+
+            if (!buckets.TryGetValue(key, out bucketOf[at])) {
+                bucketOf[at] = occupied.Count;
+                buckets.Add(key, occupied.Count);
+                occupied.Add(key);
             }
+        }
+
+        // One bounds walk per occupied bucket can rule out an operand for every point in the bucket. The buckets' walks
+        // and then the points' run in parallel, each into its own slot, and the tally is taken after in point order.
+        var candidatesOf = new int[occupied.Count][];
+
+        _ = Parallel.For(0, occupied.Count, at => {
+            var key = occupied[at];
+            var low = new Vector3(key.X, key.Y, key.Z) * side;
+            // Pad the bucket for float indexing and the evaluator's point quantization.
+            var pad = Vector3.Abs(low + side) * (4f * 1.1920929e-7f) + new Vector3(SdfMeshCpuField.ResolutionSpacing);
+            var lower = Fixed(low - pad);
+            var upper = Fixed(low + side + pad);
+            candidatesOf[at] = [.. Enumerable.Range(0, shapes.Count).Where(index =>
+                !shapes[index].Field.TryDistanceBounds(lower, upper, out var bound) ||
+                ((float)(double)bound.Lower <= reach && (float)(double)bound.Upper >= -reach))];
+        });
+
+        var loosest = new int[points.Count];
+
+        _ = Parallel.For(0, points.Count, at => {
+            var point = points[at];
             var best = -1;
             var slope = float.PositiveInfinity;
-            foreach (var index in candidates) {
+            foreach (var index in candidatesOf[bucketOf[at]]) {
                 var field = shapes[index].Field;
                 if (!(MathF.Abs(Distance(field, point)) <= reach)) { continue; }
                 Take(index, field);
@@ -1108,14 +1139,17 @@ public static class SdfMeshAudit {
                     if (float.IsFinite(Distance(field, point))) { Take(index, field); }
                 }
             }
-            if (best < 0) { continue; }
-            var named = shapes[best].Name;
-            tally[named] = (tally.GetValueOrDefault(key: named) + 1);
+            loosest[at] = best;
 
             void Take(int index, SdfFieldEvaluator field) {
                 var candidate = Slope(field, point, step).Length();
                 if ((best < 0) || (candidate < slope)) { (best, slope) = (index, candidate); }
             }
+        });
+        foreach (var best in loosest) {
+            if (best < 0) { continue; }
+            var named = shapes[best].Name;
+            tally[named] = (tally.GetValueOrDefault(key: named) + 1);
         }
 
         return [.. tally

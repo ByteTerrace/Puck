@@ -71,7 +71,7 @@ public sealed class PortalWalkThroughLawTests {
     });
 
     // Commits one traveller into a row the way an authenticated peer authority does, and answers its body.
-    private static int AdmitPeer(WorldServer server, int ordinal = 0) {
+    private static int AdmitPeer(WorldServer server, int ordinal = 0, WorldTravelOrigins? origins = null) {
         var origin = new WorldEntityAddress(
             Authority: SourceAuthority,
             Generation: 3,
@@ -87,7 +87,8 @@ public sealed class PortalWalkThroughLawTests {
                 Mobility: new WorldMobilityIdentity(
                     DepartedFrom: origin,
                     Epoch: 0,
-                    Incarnation: origin
+                    Incarnation: origin,
+                    Origins: origins
                 ),
                 PreferredSlot: origin.Index,
                 Principal: Principal.Console,
@@ -164,6 +165,82 @@ public sealed class PortalWalkThroughLawTests {
         }
 
         return found;
+    }
+
+    // THE LAW: a way back is dialled only at an endpoint the returning world's own admission rows vouch for. A traveller
+    // whose way back names an authority this host does not run, and that no row here names, never dials anywhere: it
+    // takes the origin door's fallback, crossing to the fallback's world as an ordinary mapped arrival.
+    [Fact]
+    public void AWayBackNothingVouchesForTakesTheFallback() {
+        using var files = new TemporaryDirectory(prefix: "puck-portal-origin-files-");
+        var rowAPath = Path.Combine(path1: files.RootPath, path2: "row-a.world.json");
+        var rowBPath = Path.Combine(path1: files.RootPath, path2: "row-b.world.json");
+        var rowADefinition = Row(
+            door: Door(
+                id: "door-a",
+                portal: new WorldPlacementPortal(
+                    Arrival: WorldPortalArrival.Mapped,
+                    Destination: WorldFaceRoutes.OriginDestination,
+                    Fallback: new WorldFaceRoute(Counterpart: $"door-b/{Face}", Destination: "neighbour")
+                ),
+                position: new Vector3(x: 0f, y: 0f, z: -10f),
+                yawDegrees: 180f
+            ),
+            neighbourPath: rowBPath
+        );
+        var rowBDefinition = Row(
+            door: Door(id: "door-b", portal: null, position: new Vector3(x: 30f, y: 0f, z: 30f), yawDegrees: 90f),
+            neighbourPath: rowAPath
+        );
+
+        FileBackedRows.Write((rowAPath, rowADefinition), (rowBPath, rowBDefinition));
+
+        using var hostStateRoot = new TemporaryDirectory(prefix: "puck-portal-origin-host-");
+        using var host = new WorldInstanceHost(
+            admitsSpawn: true,
+            applicationStopping: CancellationToken.None,
+            machineHostFactory: Fixtures.MachineHostFactory,
+            machineId: Guid.NewGuid(),
+            resolver: new WorldSessionResolver(),
+            seats: WorldEmbodiedSeats.None,
+            stateRoot: new WorldStateRoot(path: hostStateRoot.RootPath)
+        );
+        var (rowAInstance, rowAServer, rowAStateDirectory) = FileBackedRows.Build(definition: rowADefinition, name: "row-a", path: rowAPath);
+        var (rowBInstance, rowBServer, rowBStateDirectory) = FileBackedRows.Build(definition: rowBDefinition, name: "row-b", path: rowBPath);
+
+        try {
+            host.Admit(row: rowAInstance);
+            host.Admit(row: rowBInstance);
+
+            // The way back names a world on another host that nothing here vouches for.
+            var walker = AdmitPeer(
+                origins: new WorldTravelOrigins(Doors: [new WorldTravelOrigin(Authority: "unvouched/world", Door: "gate/glass")]),
+                server: rowAServer
+            );
+
+            rowAServer.Body(index: walker)!.Pose(pitchRadians: 0f, rollRadians: 0f, x: 0f, y: 4.5f, yawRadians: 0f, z: -8f);
+
+            var crossed = false;
+
+            for (var tick = 0; ((tick < WalkBound) && !crossed); tick++) {
+                host.DrainPendingTransfers();
+                crossed = !rowAServer.Population.IsActive(index: walker);
+                if (!crossed) {
+                    rowAServer.Body(index: walker)!.SubmitIntent(intent: default(PlayerIntent).WithChannel(ordinal: ForwardOrdinal, value: FixedQ4816.One));
+                    host.StepInstances(masterDeltaTicks: Fixtures.StepTicks);
+                }
+            }
+
+            // A way back resolved to a remote origin would have queued a transfer onto that authority, and the traveller,
+            // whose dial could reach nothing, would still stand in row A; landing in row B is the fallback's crossing.
+            Assert.True(condition: crossed, userMessage: "the traveller walked into the origin door and never crossed");
+            Assert.Equal(expected: 1, actual: Enumerable.Range(start: 0, count: rowBServer.Population.Capacity).Count(predicate: rowBServer.Population.IsActive));
+        } finally {
+            rowAInstance.Dispose();
+            rowAStateDirectory.Dispose();
+            rowBInstance.Dispose();
+            rowBStateDirectory.Dispose();
+        }
     }
 
     [InlineData(Traveller.Seat, 0f, WorldPortalTravel.Body, true)]

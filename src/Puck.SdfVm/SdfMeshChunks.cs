@@ -1,6 +1,7 @@
 using Puck.Abstractions.Jobs;
 using System.Numerics;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 
 namespace Puck.SdfVm;
 
@@ -57,7 +58,7 @@ public static class SdfMeshChunks {
         var low = mesh.PositionLow;
         var size = (mesh.PositionHigh - low);
 
-        if (MathF.Max(x: size.X, y: MathF.Max(x: size.Y, y: size.Z)) <= Side) { return new Pieces(whole: mesh); }
+        if (VectorFunctions.MaxComponent(value: size) <= Side) { return new Pieces(whole: mesh); }
 
         using var scope = new RentedScope(allocator: allocator, owner: owner);
         var triangleCount = mesh.TriangleCount;

@@ -45,12 +45,16 @@ both backends wherever no crease passes through the taps.
 Every CPU answer of a bake gradient (`puck mesh audit --cpu`'s offline bake,
 the field levels, a skin's split and a bake capture's oracle) takes the same
 rule through `SdfMeshCpuField`: the fixed-point evaluator walks the field once
-in forward mode (`SdfFieldEvaluator.TryExactGradient`), over the same formulas
+in forward mode (`SdfFieldEvaluator.TryGradient`), over the same formulas
 lowered to `FixedGradient` carriers (`SdfFormula.EmitAllFixedDual`), and answers
-the field's own slope, unnormalized. Its error is the carrier's rounding through
-the chain, with no spacing in it. Only a sample whose walk meets an op or
-formula with no fixed-point dual takes four tetrahedral taps, at no less than
-`SdfMeshCpuField.ResolutionSpacing`, and every answer marks which it took. A
+the field's unnormalized slope. Ellipses use their projection normal, cell
+noise uses the winning feature or bisector, and the sweep search uses the
+winning sphere's normal. Polygons, stars, paths, glyphs, and sampled regions
+take four local taps at the lattice's spacing, rounded to the fixed-point
+grid. The walk transforms those slopes with the point's Jacobian. An operation
+without a fixed-point dual falls back to four taps of the whole field, at no
+less than `SdfMeshCpuField.ResolutionSpacing`. The CPU bake counts those
+fallbacks. A
 four-tap gradient's direction is good to about
 `SdfMeshCpuField.GradientDirectionBound` (one 2⁻¹⁶ step across that spacing),
 more on a loose field. `puck mesh replay-bake` judges an exact CPU gradient
@@ -64,7 +68,6 @@ against the device's within its tolerance and a tapped one within that bound.
 - Repetition and fold boundaries are intentionally non-differentiable. Do not
   infer a smooth normal across them; the contour splits a cell there.
 - Smooth field blends and material blends are related but distinct operations.
-- Sampled regions need a gradient rule consistent with their trilinear field.
 
 Validate normal changes with `world.debug-view normals`, hard and smooth
 blends, transformed primitives, and captures on both backends.
