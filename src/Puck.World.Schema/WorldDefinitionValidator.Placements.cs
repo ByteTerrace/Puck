@@ -946,6 +946,15 @@ public static partial class WorldDefinitionValidator {
                         portal: portal
                     );
                 }
+                // A fallback is where an origin door sends a traveller with no way back, so it stands only on a face
+                // that leads to the origin itself or on one of its routes.
+                if (portal.Fallback is { } fallback) {
+                    ValidatePortalFallback(destinationNames: destinationNames, errors: errors, fallback: fallback, path: $"{facePath}.portal.fallback");
+
+                    if (!portal.ReturnsToOrigin && !(source.Routes?.Entries?.Any(predicate: static entry => entry?.Destination is WorldFaceRoutes.OriginDestination) ?? false)) {
+                        errors.Add(item: $"{facePath}.portal.fallback is authored but neither the door nor any of its routes leads to '{WorldFaceRoutes.OriginDestination}', so no traveller ever takes it.");
+                    }
+                }
                 if (portal.Open is WorldPlacementResponseCondition.StateCondition open) {
                     ValidateStateCondition(condition: open, definition: definition, entryPath: $"{facePath}.portal.open", errors: errors);
                 } else if (portal.Open is not null) {
@@ -1060,6 +1069,22 @@ public static partial class WorldDefinitionValidator {
 
             var routed = WorldFaceRouting.On(face: face, route: index);
 
+            if (destination is WorldFaceRoutes.OriginDestination) {
+                if (face.Portal is null) {
+                    errors.Add(item: $"{entryPath}.destination '{destination}' leads a traveller back the way it came, which needs the face to carry a portal.");
+                }
+                if (judged[index].Counterpart is not null) {
+                    errors.Add(item: $"{entryPath}.counterpart is authored on the origin route — each traveller's origin names the face it steps out of.");
+                }
+                if (judged[index].Fallback is not null) {
+                    errors.Add(item: $"{entryPath}.fallback is authored on the origin route, whose window is the mirror.");
+                }
+                if (index >= entries.Count) {
+                    errors.Add(item: $"{entryPath}.destination '{destination}' is the routes' fallback — a cell naming no route takes one fixed way, never each traveller's own.");
+                }
+
+                continue;
+            }
             if (routed.Portal is { } portal) {
                 ValidatePortal(destinationNames: destinationNames, errors: errors, path: entryPath, portal: portal);
             } else if (judged[index].Counterpart is not null) {
@@ -2329,6 +2354,18 @@ public static partial class WorldDefinitionValidator {
     // boot; Puck.World.WorldInstanceHost resolves it against the destination's delivered definition at transfer
     // time (see WorldPortalCounterpart).
     private static void ValidatePortal(WorldPlacementPortal portal, HashSet<string> destinationNames, string path, List<string> errors) {
+        // An origin door names no row: each traveller's origin is the destination and supplies the face it steps out of.
+        if (portal.ReturnsToOrigin) {
+            if (portal.Arrival != WorldPortalArrival.Mapped) {
+                errors.Add(item: $"{path}.destination '{WorldFaceRoutes.OriginDestination}' requires arrival 'mapped' — a traveller steps back out of the door it came through.");
+            }
+            if (portal.Counterpart is not null) {
+                errors.Add(item: $"{path}.counterpart '{portal.Counterpart}' is authored beside destination '{WorldFaceRoutes.OriginDestination}' — each traveller's origin names the face it steps out of; a fixed face belongs on {path}.fallback.");
+            }
+
+            return;
+        }
+
         RequireDeclaredListing(
             declaredSet: destinationNames,
             errors: errors,
@@ -2359,6 +2396,23 @@ public static partial class WorldDefinitionValidator {
                 name: new Subject(Member: ".capacity", Path: path),
                 value: capacity
             );
+        }
+    }
+    // An origin door's fallback is an ordinary mapped door's destination and counterpart: a declared row, never a reserved
+    // name, and the face a traveller steps out of there. Its window colour has nothing to colour.
+    private static void ValidatePortalFallback(WorldFaceRoute fallback, HashSet<string> destinationNames, string path, List<string> errors) {
+        if (fallback.Destination is WorldFaceRoutes.OriginDestination or WorldFaceRoutes.SelfDestination) {
+            errors.Add(item: $"{path}.destination '{fallback.Destination}' is reserved — a fallback names a destinations row; a door that mirrors a traveller with no way back says so with onRefused 'mirror'.");
+        } else {
+            RequireDeclaredListing(declaredSet: destinationNames, errors: errors, rowNoun: "destinations row", subject: $"{path}.destination '{fallback.Destination}'", value: fallback.Destination);
+        }
+        if (string.IsNullOrWhiteSpace(value: fallback.Counterpart)) {
+            errors.Add(item: $"{path}.counterpart is required — the destination document's face a traveller with no way back steps out of.");
+        } else if (!WorldPortalCounterpart.TryParse(counterpart: fallback.Counterpart, placementId: out _, face: out _)) {
+            errors.Add(item: $"{path}.counterpart '{fallback.Counterpart}' is malformed — expected '<placementId>/<face>'.");
+        }
+        if (fallback.Fallback is not null) {
+            errors.Add(item: $"{path}.fallback is a window colour, which a door's fallback never shows: the face's own window does.");
         }
     }
     // The shared sequence/row-view gate for kit and look assignment.

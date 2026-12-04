@@ -291,8 +291,11 @@ public sealed partial class WorldInstanceHost {
     private void ResolveAndEnqueueCoalescedTransfers(WorldInstance instance, List<PortalEdgeHit> hits) {
         var groups = new Dictionary<CoalescedPortalGroupKey, CoalescedPortalGroup>();
         var order = new List<CoalescedPortalGroupKey>();
+        Dictionary<OriginReturnKey, OriginReturn>? returns = null;
+        var returnOrder = new List<OriginReturnKey>();
 
-        foreach (var hit in hits) {
+        foreach (var scanned in hits) {
+            var hit = scanned;
             // A door on its self route steps the traveller back out of itself, and so does a door whose destination
             // refused this traveller under OnRefused Mirror, until it stands clear (ScanPortalFace's hold). A routed
             // door whose destination does not resolve does what its OnRefused says: mirrors, or lets the traveller pass.
@@ -302,6 +305,43 @@ public sealed partial class WorldInstanceHost {
                 ApplySelfCrossing(border: $"{hit.Placement.Id}/{hit.Face.Face}", frame: hit.Frame, seat: hit.Seat, source: instance);
 
                 continue;
+            }
+            // An origin door sets the traveller back out of the door it last came through, in the instance it left; one
+            // whose way back leads nowhere this host runs takes the door's fallback, or is refused by name.
+            if (hit.Portal.ReturnsToOrigin) {
+                if (TryResolveOrigin(instance: instance, seat: hit.Seat, origin: out var origin, reason: out var originReason, target: out var target)) {
+                    var party = (((hit.Portal.Travel ?? instance.Server.Definition.Portals?.PortalDefaults.Travel ?? WorldPortalTravel.Body) == WorldPortalTravel.Party) && (hit.Seat < instance.Server.Population.LocalSeatCount));
+                    var returnKey = new OriginReturnKey(Target: target!.Name, Door: origin.Door, PlacementId: hit.Placement.Id, Face: hit.Face.Face);
+
+                    returns ??= [];
+                    if (!returns.TryGetValue(key: returnKey, value: out var way)) {
+                        returns[returnKey] = way = new OriginReturn(hit: hit, target: target);
+                        returnOrder.Add(item: returnKey);
+                    }
+                    way.Party |= party;
+                    if (party) {
+                        way.Slots.UnionWith(other: ActiveLocalSeats(server: instance.Server));
+                    } else {
+                        _ = way.Slots.Add(item: hit.Seat);
+                    }
+
+                    continue;
+                }
+                if (hit.Portal.FallbackDoor() is { } fallbackDoor) {
+                    hit = hit with { Portal = fallbackDoor };
+                } else {
+                    if (instance.Server.Output.HasNarrationSink) {
+                        instance.Server.Output.Narrate(
+                            channel: "world.portal",
+                            text: $"[world.portal: '{instance.Name}'/{hit.Placement.Id}/{hit.Face.Face} refused {TravellerName(index: hit.Seat, localSeatCount: instance.Server.Population.LocalSeatCount)} ({originReason}, and the door names no fallback)]"
+                        );
+                    }
+                    if (hit.Portal.OnRefused == WorldPortalRefusal.Mirror) {
+                        ApplySelfCrossing(border: $"{hit.Placement.Id}/{hit.Face.Face}", frame: hit.Frame, seat: hit.Seat, source: instance);
+                    }
+
+                    continue;
+                }
             }
 
             if (WorldDefinitionRows.FindDestination(
@@ -433,6 +473,98 @@ public sealed partial class WorldInstanceHost {
                 group: groups[key]
             );
         }
+        foreach (var key in returnOrder) {
+            EnqueueOriginReturn(
+                instance: instance,
+                way: returns![key],
+                door: key.Door
+            );
+        }
+    }
+    // The instance a traveller's way back leads to and the door it steps out of there: the last door it came through, in
+    // the authority it left, while that authority runs in this host and admits arrivals. A traveller that came by no door,
+    // or whose origin this host does not run, has none, and the reason names which.
+    private bool TryResolveOrigin(WorldInstance instance, int seat, out WorldTravelOrigin origin, out WorldInstance? target, out string reason) {
+        origin = default;
+        target = null;
+
+        var way = instance.Server.ExecuteAuthorityOperation(operation: () => instance.Server.Population.CurrentMobility(index: seat)?.Origins?.Last);
+
+        if (way is not { } last) {
+            reason = "it came through no door";
+
+            return false;
+        }
+
+        origin = last;
+
+        foreach (var name in Names) {
+            var candidate = m_instances[name];
+
+            if (!string.Equals(a: candidate.Server.AuthorityIdentity, b: last.Authority, comparisonType: StringComparison.Ordinal)) {
+                continue;
+            }
+            if (ReferenceEquals(objA: candidate, objB: instance) || candidate.Server.IsRetiring) {
+                break;
+            }
+
+            target = candidate;
+            reason = string.Empty;
+
+            return true;
+        }
+
+        reason = $"the world it came from ('{last.Authority}', through '{last.Door}') does not run in this host";
+
+        return false;
+    }
+    // Queues one origin door's returns to one origin: every traveller whose way back leads through the same door of the
+    // same instance, as one transfer onto that running instance, mapped out of the door it came through.
+    private void EnqueueOriginReturn(WorldInstance instance, OriginReturn way, string door) {
+        var hit = way.Hit;
+        var slots = way.Slots.ToArray();
+
+        if (slots.Any(HeldCrossingSeats(instance).ContainsKey)) { return; }
+
+        var defaults = (instance.Server.Definition.Portals?.PortalDefaults ?? new WorldPortalDefaults(Travel: WorldPortalTravel.Body));
+        var transferId = EnqueueTransfer(
+            sourceInstance: instance.Name,
+            scope: (way.Party ? TransferScope.Party : TransferScope.Body),
+            sourceSlot: slots[0],
+            destination: TransferDestination.Existing(name: way.Target.Name),
+            actingPrincipal: TravelPrincipal(
+                server: instance.Server,
+                slot: slots[0]
+            ),
+            frozenCohortSlots: slots,
+            arrival: WorldPortalArrival.Mapped,
+            counterpart: door,
+            sourceFrame: hit.Frame,
+            holdSeconds: defaults.HoldSeconds,
+            fullPolicy: defaults.Full,
+            fullRetries: defaults.FullRetries,
+            onRefused: hit.Portal.OnRefused,
+            partyAllOrNothing: defaults.PartyAllOrNothing,
+            borderCapacity: hit.Portal.Capacity,
+            border: $"{hit.Placement.Id}/{hit.Face.Face}"
+        );
+
+        if (m_narration.HasNarrationSink) {
+            m_narration.Narrate(
+                stream: WorldNarrationStream.Output,
+                channel: "world.portal",
+                text: $"[world.portal: '{instance.Name}' {hit.Placement.Id}/{hit.Face.Face} entered -> queued transfer={transferId} back the way it came to '{way.Target.Name}' out of '{door}' (arrival={WorldDestinationTokens.ArrivalToken(arrival: WorldPortalArrival.Mapped)} cohort=[{string.Join(separator: ",", values: slots.Select(selector: static slot => (slot + 1)))}])]"
+            );
+        }
+    }
+    // One origin door's returns to one origin, keyed so travellers through the same door who came the same way go together.
+    private readonly record struct OriginReturnKey(string Target, string Door, string PlacementId, string Face);
+    // The travellers one origin return carries, and the first hit that found them, whose frame they cross by.
+    private sealed class OriginReturn(PortalEdgeHit hit, WorldInstance target) {
+        public PortalEdgeHit Hit { get; } = hit;
+        public WorldInstance Target { get; } = target;
+        public bool Party { get; set; }
+        public SortedSet<int> Slots { get; } = [];
     }
     // The shared "reuse-if-running, else start" resolution both TransferLifetime.Persistent and .Resolved use — the
     // ONLY difference between them is whether the retention rule is fixed (Persistent, always retained) or carried

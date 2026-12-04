@@ -139,8 +139,11 @@ public readonly partial record struct WorldTransferKey(
 /// the traveler onward itself. A generation-addressed slot names one occupant for all time, so an entity a
 /// neighbour's delivered image still shows at this address is this traveler seen before its handoff, not a second
 /// body.</param>
+/// <param name="Origins">The doors the traveller came through, which an origin door returns it by, or
+/// <see langword="null"/> for a traveller that came by none. Only a destination's landing changes it
+/// (<see cref="WorldTravelOrigins.Arrive"/>); a source sends it as the traveller holds it.</param>
 [WireRecord]
-public readonly partial record struct WorldMobilityIdentity([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch, [WireSent] WorldEntityAddress DepartedFrom) {
+public readonly partial record struct WorldMobilityIdentity([WireSent] WorldEntityAddress Incarnation, [WireSent] ulong Epoch, [WireSent] WorldEntityAddress DepartedFrom, [WireSent] WorldTravelOrigins? Origins = null) {
     /// <summary>Returns the next committed ownership epoch.</summary>
     public WorldMobilityIdentity Advance() => this with { Epoch = checked((Epoch + 1UL)) };
 }
@@ -291,7 +294,8 @@ public enum WorldTransferArrival : byte {
 /// at commit, which the destination lands in place of the reservation's. <c>MemberId</c> is the request-local id of the
 /// leased member it lands (negative stands for its ordinal); <c>Companion</c> is what a companion carries, its ticket the
 /// one home granted for this hop. <c>Drives</c> is the incarnation of the body the traveler rode across, which the
-/// destination hands it to drive again once both have landed.</summary>
+/// destination hands it to drive again once both have landed. <c>CrossedDoor</c> says the traveller came through a door,
+/// the reservation's border, which the destination adds to the way back it carries (<see cref="WorldTravelOrigins"/>).</summary>
 [WireRecord]
 public sealed partial record WorldTransferCommitMember(
     [WireSent] WorldIdentityProjection? Profile,
@@ -306,7 +310,8 @@ public sealed partial record WorldTransferCommitMember(
     [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn = default,
     [WireSent, WireCheck(typeof(WorldTransferReservationMember), nameof(WorldTransferReservationMember.IsMemberId))] int MemberId = -1,
     [WireSent] WorldTransferCompanion? Companion = null,
-    [WireSent] WorldEntityAddress? Drives = null
+    [WireSent] WorldEntityAddress? Drives = null,
+    [WireSent] bool CrossedDoor = false
 ) {
     /// <summary>Gets the action registers the traveller carries. Carrying none is the empty continuity: an
     /// absent one reads as <see cref="WorldTransferActionContinuity.Empty"/>, so a commit means the same whichever
@@ -1554,6 +1559,7 @@ public sealed partial class WorldTransferEscrow {
             Land(
                 bodyColor: reservationMember.BodyColor,
                 border: arrival.Request.Border,
+                from: arrival.Request.SourceAuthority,
                 member: member,
                 mobility: reservationMember.Mobility!.Value.Advance(),
                 profile: profile,
@@ -1827,8 +1833,10 @@ public sealed partial class WorldTransferEscrow {
     }
 
     // Writes an admitted occupant's carried state onto its slot: the profile, appearance and arrival turn, its committed
-    // mobility identity, and the commit's pose: with its carried motion for a mapped arrival, standing still for a posed one.
-    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, in WorldMobilityIdentity mobility, string border, WorldTransferCommitMember member) {
+    // mobility identity with the way back it holds here, and the commit's pose: with its carried motion for a mapped
+    // arrival, standing still for a posed one. The way back is folded here and nowhere else, from the authenticated source
+    // and the reservation's border, so a crossing log's re-landing and a replay's land the same way the live one did.
+    private void Land(int slot, WorldIdentity? profile, Vector3 bodyColor, in WorldMobilityIdentity mobility, string border, string from, WorldTransferCommitMember member) {
         if (profile is not null) {
             m_server.Population.SetSeatProfile(
                 profile: profile,
@@ -1847,7 +1855,14 @@ public sealed partial class WorldTransferEscrow {
         // contact that a neighbour's record of the slot it departed from shows this same occupant.
         m_server.Population.SetMobility(
             index: slot,
-            mobility: in mobility
+            mobility: mobility with {
+                Origins = WorldTravelOrigins.Arrive(
+                    door: ((member.CrossedDoor && !string.Equals(a: border, b: WorldTransferReservationRequest.Unbordered, comparisonType: StringComparison.Ordinal)) ? border : null),
+                    from: from,
+                    held: mobility.Origins,
+                    here: m_server.AuthorityIdentity
+                ),
+            }
         );
 
         if (member.Arrival == WorldTransferArrival.Posed) {
