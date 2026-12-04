@@ -2713,7 +2713,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 emitters: [m_emitter, m_sdfDocuments, m_adjacencies, m_fields],
                 storage: SdfCompositionFrameSource.ProcessStorage
             ) { BuildsInBackground = true };
-            m_stamper = new WorldFrameStamper(read: () => (default, client.Tick), source: m_composed);
+            m_stamper = new WorldFrameStamper(read: () => (client.Span, client.Tick), source: m_composed);
         } catch (SdfProgramCapacityException capacity) {
             // The probe is the only place the WHOLE composed worst case exists, so it is the only place that can name
             // what did not fit. Re-raise it as this world's own refusal so the composition root reports it the way it

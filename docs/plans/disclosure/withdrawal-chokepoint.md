@@ -152,7 +152,7 @@ keeps showing it.
 Confirmed in the code. The epoch moves when the observation object changes, but
 the residency's guard is not told about the observation at all:
 
-`src/Puck.World.Presentation/WorldScreenBinder.Availability.cs:289`
+`src/Puck.World.Presentation/WorldScreenBinder.Availability.cs:349`
 
 ```csharp
             return ((access != WorldSessionAccess.None) && (access < Source));
@@ -656,10 +656,10 @@ authority's own deliveries it covers. It is never sent to a recipient.
 
 A window may draw from its destination's own residency only on a frame whose
 latched scene was composed from deliveries inside a range its stream holds a
-proof for, in the generation the proof was issued in. Each frame names the
-deliveries it was composed from: the span of the stream that fed the mirror
-and the ticks from the one its program's content was read at to the one its
-dress read last. The check is made against that name for every frame the
+proof for, in the generation and timeline the proof was issued in. Each frame
+names the deliveries it was composed from: the span of the stream that fed the
+mirror (a restored checkpoint moves every span) and the ticks from the one its
+program's content was read at to the one its dress read last. The check is made against that name for every frame the
 residency may draw (the one it captured this frame and the one its tables
 hold).
 Its pictures carry both routes. Without a proof (a stream that is filtered at
@@ -737,7 +737,7 @@ same way.
 | A package's per-instance state ends with its generation | A type: the cell is issued per generation | Gets an empty cell |
 | A late completion cannot publish | One door: the runtime compares the completion's generation | Is dropped |
 | Shared lighting is read through its label | One door: the tables' accessor is the only binder of those buffers | Has no buffer to bind |
-| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
+| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), span, timeline and ticks, and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
 | The display replaces a cut frame | One door: the presenter's owed replacement | Is not asked |
 
 ## What stays review-only
@@ -1073,11 +1073,18 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    *Built, the checks below not yet run:* the session sink issues a
    `WorldSceneProof` at each `Replica` delivery from
    `WorldRecipientView.SceneIdentity`, compared with an operator's, in the
-   stream's current span (its identity and generation); a cut, a close or a
-   restored checkpoint ends it, and the next delivery issues another. The
-   collect copies it as the value a viewer carries (`WorldSceneShare`, through
-   `WorldInstanceHost.ShareOf`), which names that span and the range of ticks
-   it covers. A proof relayed by another authority's stream
+   stream's current span (its identity and generation) and on the timeline of
+   the authority's own fan-out; a cut, a close or a restored checkpoint ends
+   it, and the next delivery issues another. A restored checkpoint moves both
+   before the restored world is delivered (`WorldServer.RewindStreams`): every
+   attached stream cuts (`WorldDeliveryCursor.Rewind`), and the fan-out's
+   records carry its next timeline (`WorldStreamStamp.Own`), so a mirror the
+   fan-out feeds drops what the replaced timeline delivered before it takes
+   the restored world, and a frame of the replaced timeline names a span no
+   restored proof was issued in, however its ticks compare with the restored
+   ones. The collect copies it as the value a viewer carries
+   (`WorldSceneShare`, through `WorldInstanceHost.ShareOf`), which names that
+   span, that timeline and the range of ticks it covers. A proof relayed by another authority's stream
    (`WorldRelayedSessionTable`) carries the stamp of the record it came in, the
    remote reader drops it when the stream's span moves, the relay sends it
    again at each new generation, and the copy uses it only while the
@@ -1089,16 +1096,28 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    deals its faces from `sheddingCards`, which withholds from them, but they
    are one audience and share one scene among themselves. Every frame a
    composition dresses carries a `WorldFrameDelivery` (`WorldFrameStamper`):
-   the span its mirror held and the ticks from the one its program's content
-   was emitted at, which a program built in the background keeps after newer
-   deliveries arrive, to the one its dress read; a frame whose span moved
-   between the two names none. The one door is the binder's availability
+   the span its mirror held (for the authority's own fan-out, its timeline)
+   and the ticks from the one its program's content was read at to the one its
+   dress read. A program the composition holds while no build stands is the
+   one its content calls for, so it is stamped as read at the capture's start;
+   every move of a span composes again (a mirror's withdrawal, a client's
+   snapshot of a new timeline), so a program read before the move is never
+   stamped in the span after it. A program built in the background keeps the
+   tick its emission read after newer deliveries arrive; a frame whose span
+   moved since names none. The one door is the binder's availability
    (`WorldScreenBinder.FramesShared`): a view drawn from a residency another
    stream feeds is available only while the feed's proof, and the lead's for a
    shared scene, cover the stamp of the frame the residency captured this
    frame and of the frame its tables hold; the graph host pauses a view it
-   refuses. A frame stamped on a timeline the world counted again from an
-   earlier tick (a restored checkpoint) is covered by no proof.
+   refuses. A frame refused only because its content was read before the
+   proof's first tick (a mirror keeps its last tick across a cut until the new
+   span's first snapshot) marks its stamp lagging, and the stamper stamps the
+   unchanged program afresh at the next capture that reads a later tick. So a
+   view that is shared again after a cut and return with identical content
+   draws again once the new span's program is composed and the stream's first
+   snapshot at or past the proof's first tick has arrived: one snapshot of the
+   stream after the cut, plus at most two background program builds (one in
+   flight at the cut, one the cut composes), plus one frame for the lag mark.
    *Check, offscreen:* in the debug world the painting wing's windows still
    share (the residency count is what it was), with the positive control that
    each draws. A restricted placement added to the destination by

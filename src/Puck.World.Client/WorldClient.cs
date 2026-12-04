@@ -413,6 +413,13 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public WorldQueryField? StaticField => m_staticField;
     /// <summary>The latest snapshot's tick.</summary>
     public ulong Tick => m_tick;
+    /// <summary>Gets the span of the stream the latest snapshot came in: the authority's own fan-out (stream zero) on its
+    /// timeline, which moves at each restored checkpoint, or the spanned stream that feeds a remote client. Moves only
+    /// with a snapshot, so every frame read in it reads that snapshot's poses; read it before <see cref="Tick"/>.</summary>
+    public WorldStreamSpan Span => new(Closed: false, Generation: Volatile.Read(location: ref m_spanGeneration), Ordinal: 0L, Stream: m_spanStream);
+
+    private ulong m_spanStream;
+    private long m_spanGeneration;
     /// <summary>The latest snapshot's engine tick — what a <c>StateAdvance</c> row's live value is computed at;
     /// never derived from <see cref="Tick"/> at a simulation rate.</summary>
     public ulong EngineTick => m_engineTick;
@@ -1436,8 +1443,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
     }
     /// <inheritdoc/>
-    /// <remarks>A client is fed its own authority's fan-out (<see cref="WorldStreamStamp.Unspanned"/>), whose one span
-    /// never ends, and never a spanned stream, so it receives no cut.</remarks>
+    /// <remarks>A client is fed its own authority's fan-out (<see cref="WorldStreamStamp.Own"/>), which no cut ends, and
+    /// never a cut of a spanned stream; the span it reads moves with its snapshots (<see cref="Span"/>).</remarks>
     public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
     }
     /// <inheritdoc/>
@@ -1603,6 +1610,14 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         // well as up. That is why WriteRevision reports it as its own component instead of adding it to anything.
         m_serverRevision = snapshot.Revision;
         m_tick = snapshot.Tick;
+        if ((stream.Stream != m_spanStream) || (stream.Generation != Volatile.Read(location: ref m_spanGeneration))) {
+            // A new span (a restored checkpoint opens the fan-out's next timeline) composes the scene again, so no program
+            // read before it is the program a frame of the new span carries (WorldFrameStamper).
+            m_definitionRevision++;
+            m_spanStream = stream.Stream;
+            // Published after the tick, so a reader that sees the new span sees the span's own tick.
+            Volatile.Write(location: ref m_spanGeneration, value: stream.Generation);
+        }
         m_engineTick = snapshot.EngineTick;
         StepTicks = snapshot.StepTicks;
         m_arrivalTimestamp = WorldDeliveryClock.Arrival;

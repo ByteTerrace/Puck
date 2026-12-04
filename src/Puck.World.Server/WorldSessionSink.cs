@@ -332,7 +332,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
 
         m_withheld = false;
 
-        DeliverDefinition(definition: m_server.Definition, stream: WorldStreamStamp.Unspanned, version: m_server.DocumentVersion);
+        DeliverDefinition(definition: m_server.Definition, stream: m_server.Output.OwnStamp, version: m_server.DocumentVersion);
 
         FollowObserverDetach();
     }
@@ -390,7 +390,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
                 WorldBootWork.Count(WorldBootWork.SessionPrimers);
                 WorldBootWork.Count(WorldBootWork.SessionPrimerCells, primer.FieldCells.Length);
             }
-            DeliverSnapshot(snapshot: primer, stream: WorldStreamStamp.Unspanned);
+            DeliverSnapshot(snapshot: primer, stream: m_server.Output.OwnStamp);
         }
     }
 
@@ -442,7 +442,7 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
     public void DeliverComposition(WorldComposition composition) {
     }
     public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
-        // The hub's fan-out has one span that never ends; this stream decides its own cuts.
+        // No cut ends the hub's fan-out; this stream decides its own cuts.
     }
     public void CloseSpan(ulong stream) { }
     public void DeliverDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream) {

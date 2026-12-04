@@ -9,67 +9,43 @@ namespace Puck.World.Protocol;
 /// checks the frame it actually binds (<see cref="WorldSceneShare.Covers"/>).</summary>
 /// <remarks>A stamp is shared by every frame its stamper dresses over one program in one span: <see cref="Last"/> only
 /// moves later, which can only narrow what a proof covers, never widen it. Written and read on the frame thread.</remarks>
-public sealed class WorldFrameDelivery {
-    private readonly WorldFrameTimeline m_timeline;
-    private ulong m_last;
-
-    /// <summary>Initializes a new instance of the <see cref="WorldFrameDelivery"/> class.</summary>
-    /// <param name="timeline">The timeline the ticks are counted on, which ends when the world's ticks are counted
-    /// again from an earlier one.</param>
-    /// <param name="stream">The identity of the stream that fed the mirror; zero for an authority's own fan-out.</param>
-    /// <param name="generation">The generation the mirror held throughout.</param>
-    /// <param name="first">The earliest delivered tick the frame's content reads.</param>
-    /// <param name="last">The latest delivered tick the frame's content reads.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="timeline"/> is <see langword="null"/>.</exception>
-    public WorldFrameDelivery(WorldFrameTimeline timeline, ulong stream, long generation, ulong first, ulong last) {
-        ArgumentNullException.ThrowIfNull(argument: timeline);
-
-        m_timeline = timeline;
-        Stream = stream;
-        Generation = generation;
-        First = first;
-        m_last = Math.Max(val1: first, val2: last);
-    }
-
-    /// <summary>Gets whether the ticks the stamp names still count on the world's timeline: false once the world's
-    /// ticks were counted again from an earlier one (a checkpoint restored), after which no proof covers the stamp.</summary>
-    public bool Stands => !m_timeline.Ended;
+/// <param name="stream">The identity of the stream that fed the mirror; zero for an authority's own fan-out.</param>
+/// <param name="generation">The generation the mirror held throughout: of its stream, or the timeline of an authority's
+/// own fan-out (<see cref="WorldStreamStamp.Own"/>).</param>
+/// <param name="first">The earliest delivered tick the frame's content reads.</param>
+/// <param name="last">The latest delivered tick the frame's content reads.</param>
+public sealed class WorldFrameDelivery(ulong stream, long generation, ulong first, ulong last) {
+    private ulong m_last = Math.Max(val1: first, val2: last);
 
     /// <summary>Gets the identity of the stream that fed the mirror the frame was drawn from; zero for an authority's own
-    /// fan-out (<see cref="WorldStreamStamp.Unspanned"/>).</summary>
-    public ulong Stream { get; }
-    /// <summary>Gets the generation of that stream the mirror held while the frame's content was read.</summary>
-    public long Generation { get; }
+    /// fan-out.</summary>
+    public ulong Stream { get; } = stream;
+    /// <summary>Gets the generation the mirror held while the frame's content was read: of its stream, or, for an
+    /// authority's own fan-out, the authority's timeline, one more at each restored checkpoint.</summary>
+    public long Generation { get; } = generation;
     /// <summary>Gets the earliest delivered tick the frame's content reads.</summary>
-    public ulong First { get; }
+    public ulong First { get; } = first;
     /// <summary>Gets the latest delivered tick the frame's content reads.</summary>
     public ulong Last => m_last;
+    /// <summary>Gets whether a viewer refused the frame only because its content was read before the first delivery the
+    /// viewer's proof covers (<see cref="Lag"/>): its stamper then stamps the same content afresh at the next capture that
+    /// reads it at a later tick, while that content is still the program the capture calls for.</summary>
+    public bool Lags { get; private set; }
 
-    /// <summary>Returns whether the stamp names the span it was read in and the content its program was read from, so
-    /// a later frame of the same stamper may share it.</summary>
+    /// <summary>Returns whether the stamp names a span, so a later frame of the same stamper's program may share
+    /// it.</summary>
     /// <param name="stream">The stream's identity.</param>
     /// <param name="generation">The generation.</param>
-    /// <param name="first">The earliest delivered tick.</param>
-    /// <returns><see langword="true"/> when all three are this stamp's.</returns>
-    public bool Names(ulong stream, long generation, ulong first) => ((Stream == stream) && (Generation == generation) && (First == first));
+    /// <returns><see langword="true"/> when both are this stamp's.</returns>
+    public bool Names(ulong stream, long generation) => ((Stream == stream) && (Generation == generation));
     /// <summary>Moves <see cref="Last"/> to a later tick a dress or refit of the same content read.</summary>
     /// <param name="last">The tick; an earlier one changes nothing.</param>
     public void Extend(ulong last) {
         if (last > m_last) { m_last = last; }
     }
-}
-
-/// <summary>One run of a world's delivered ticks that only rises, which the stamps of the frames read on it share
-/// (<see cref="WorldFrameDelivery.Stands"/>). Its stamper ends it when the world's ticks are counted again from an
-/// earlier one, so a frame read on the replaced run is covered by no proof issued on the new one, whose ticks can
-/// repeat the replaced run's.</summary>
-public sealed class WorldFrameTimeline {
-    private volatile bool m_ended;
-
-    /// <summary>Gets whether the run ended.</summary>
-    public bool Ended => m_ended;
-    /// <summary>Ends the run.</summary>
-    public void End() => m_ended = true;
+    /// <summary>Records that a viewer refused the frame only for content read before its proof's range
+    /// (<see cref="Lags"/>). It widens nothing: a fresh stamp names a later read, which the viewer checks again.</summary>
+    public void Lag() => Lags = true;
 }
 
 /// <summary>The authority's proof about the scene inputs one session's stream is handed, as a value a viewer carries:
@@ -83,14 +59,18 @@ public sealed class WorldFrameTimeline {
 /// disclosure varies; implied by <paramref name="SharesAuthority"/>.</param>
 /// <param name="Stream">The identity of the stream the proof is about.</param>
 /// <param name="Generation">The generation of that stream the proof was issued in; it covers no delivery of
-/// another.</param>
+/// another. A restored checkpoint cuts every stream its authority serves, so a proof never outlives the timeline it was
+/// issued on.</param>
+/// <param name="Timeline">The timeline of the issuing authority's own fan-out the proof was issued on
+/// (<see cref="WorldStreamStamp.Own"/>): a frame drawn from that fan-out (the authority's own replica) is covered only
+/// when it was read on the same timeline.</param>
 /// <param name="First">The first delivered tick the proof covers.</param>
 /// <param name="ContentFirst">The first delivered tick of the unbroken run of content-sharing proofs, within the
 /// generation, this one ends.</param>
 /// <param name="End">The first delivered tick past the range, or <see langword="null"/> while the proof is the stream's
 /// current one.</param>
 public readonly record struct WorldSceneShare(ContentPin Scene, bool SharesAuthority, bool SharesContent, ulong Stream, long Generation,
-    ulong First, ulong ContentFirst, ulong? End) {
+    long Timeline, ulong First, ulong ContentFirst, ulong? End) {
     /// <summary>Returns whether a frame composed from <paramref name="frame"/>'s deliveries was handed alike to the stream
     /// the proof is about, as far as the proof's scene identity says: the proof covers every tick the frame reads, and a
     /// frame of the proof's own stream was read in the proof's generation.</summary>
@@ -108,12 +88,18 @@ public readonly record struct WorldSceneShare(ContentPin Scene, bool SharesAutho
     public bool CoversWhole(WorldFrameDelivery? frame) => (SharesAuthority
         ? Within(first: First, frame: frame)
         : (SharesContent && Within(first: ContentFirst, frame: frame)));
-    // Whether every tick the frame reads lies from a first delivery to the end of the range, in the proof's generation
-    // when the frame is of the proof's own stream.
-    private bool Within(ulong first, WorldFrameDelivery? frame) => (
-        (frame is { Stands: true }) &&
-        ((frame.Stream != Stream) || (frame.Generation == Generation)) &&
-        (frame.First >= first) &&
-        ((End is not { } end) || (frame.Last < end))
-    );
+    // Whether every tick the frame reads lies from a first delivery to the end of the range, read in the proof's
+    // generation when the frame is of the proof's own stream and on the proof's timeline when it is of the authority's
+    // own fan-out. A frame of another spanned stream is the proof of that stream's to judge (a shared scene's lead). A
+    // frame refused only for content read before the range asks its stamper for a later read (WorldFrameDelivery.Lag).
+    private bool Within(ulong first, WorldFrameDelivery? frame) {
+        if (frame is null) { return false; }
+        var span = ((frame.Stream == Stream)
+            ? (frame.Generation == Generation)
+            : ((frame.Stream != 0UL) || (frame.Generation == Timeline)));
+        var ends = ((End is not { } end) || (frame.Last < end));
+
+        if (span && ends && (frame.First < first)) { frame.Lag(); }
+        return (span && ends && (frame.First >= first));
+    }
 }

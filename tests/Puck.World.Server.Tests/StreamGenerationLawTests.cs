@@ -278,4 +278,44 @@ public sealed class StreamGenerationLawTests {
             Assert.Equal(0L, mirror.IngressRefusals);
         }
     }
+
+    /// <summary>A restored checkpoint opens the next span of every stream before the restored world reaches it: a session
+    /// stream cuts and the authority's own fan-out moves to its next timeline, so no frame read on the replaced timeline,
+    /// whichever stream fed it, is covered by the proof the restored delivery issues, however its ticks compare.</summary>
+    [Fact]
+    public void ARestoredCheckpointLeavesNoFrameOfTheReplacedTimelineCoveredByTheRestoredProof() {
+        using var fixture = Fixtures.FreshServer(Table());
+        var (mirror, observation) = Observe(fixture);
+        var replica = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
+
+        using var attached = fixture.Server.AttachSink(sink: replica);
+        using (observation) {
+            fixture.Step();
+            Assert.True(fixture.Server.TryCaptureCheckpoint(hostRow: WorldAuthorityHostRowCheckpoint.Empty, checkpoint: out var checkpoint, reason: out var reason), reason);
+            fixture.Step();
+            fixture.Step();
+            var session = mirror.Span;
+            var late = replica.Tick;
+
+            Assert.Equal(0L, replica.Span.Generation);
+            fixture.Server.RestoreCheckpoint(checkpoint: checkpoint!);
+
+            // Both readers took the restored world in their next span, which the proof the restore issued names.
+            Assert.Equal(session.Generation + 1L, mirror.Span.Generation);
+            Assert.Equal(1L, replica.Span.Generation);
+            var proof = Assert.IsType<WorldSceneProof>(observation.SceneProof).Share;
+
+            Assert.Equal(mirror.Span.Generation, proof.Generation);
+            Assert.Equal(1L, proof.Timeline);
+            Assert.True(late >= proof.First);
+            // A frame read before the restore at a tick past the restored one is refused, from either stream; the same
+            // read in the restored span is covered.
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: session.Generation, last: late, stream: session.Stream)));
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 0L, last: late, stream: 0UL)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: mirror.Span.Generation, last: late, stream: session.Stream)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 1L, last: late, stream: 0UL)));
+            Assert.Equal(0L, mirror.IngressRefusals);
+            Assert.Equal(0L, replica.IngressRefusals);
+        }
+    }
 }

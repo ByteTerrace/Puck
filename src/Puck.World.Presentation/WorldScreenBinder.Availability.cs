@@ -225,13 +225,15 @@ public sealed partial class WorldScreenBinder {
     // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
     // proof each session it is seen through draws it under.
     //
-    // Invariant: a scene is drawn for a viewer only while a proof issued in the stream generation of the frame being
-    // drawn covers it. Each frame names the deliveries its content was composed from (WorldFrameDelivery, stamped by
-    // WorldFrameStamper as it is dressed); this checks that stamp against the proof the collect copied
-    // (WorldSceneShare), for the frame the residency captured this frame and the one its tables hold, either of which
-    // its views may draw. It is the one place a shared picture is admitted: the graph host pauses a view it refuses, and
-    // every resolution of a session view reads availability first (TryResolveView, ResolveInstanceView,
-    // SessionResidencyOf). The verdict is taken once a frame, after capturing the residency's frame for it.
+    // Invariant: a scene is drawn for a viewer only while a proof issued in the stream generation and timeline of the
+    // frame being drawn covers it. Each frame names the deliveries its content was composed from (WorldFrameDelivery,
+    // stamped by WorldFrameStamper as it is dressed): the span of the stream that fed it, whose generation a restored
+    // checkpoint moves (a cut of every stream, the next timeline of the authority's own fan-out), and its ticks. This
+    // checks that stamp against the proof the collect copied (WorldSceneShare), for the frame the residency captured this
+    // frame and the one its tables hold, either of which its views may draw. It is the one place a shared picture is
+    // admitted: the graph host pauses a view it refuses, and every resolution of a session view reads availability first
+    // (TryResolveView, ResolveInstanceView, SessionResidencyOf). The verdict is taken once a frame, after capturing the
+    // residency's frame for it.
     private bool FramesShared(SessionFeed? feed) {
         for (var current = feed; current is not null; current = current.ParentFeed) {
             if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }

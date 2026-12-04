@@ -53,9 +53,11 @@ public sealed class WorldSessionObservation : IDisposable {
     /// was issued and no delivery of the new generation has issued another. Issued at each delivery
     /// (<see cref="WorldSceneProof"/>). Read on the thread that steps the observed world.</summary>
     /// <remarks>A proof stands only in the span of the stream it was issued in (<see cref="WorldSceneShare.Stream"/>,
-    /// <see cref="WorldSceneShare.Generation"/>): whatever the stream lost at a cut, a proof from before it says nothing
-    /// about what it is handed after.</remarks>
-    public WorldSceneProof? SceneProof => ((CanObserve && (m_sceneProof is { } proof) && (m_sink is { } sink) && (proof.Share.Stream, proof.Share.Generation) == sink.Span) ? proof : null);
+    /// <see cref="WorldSceneShare.Generation"/>) and on the timeline of the world's own fan-out it was issued on
+    /// (<see cref="WorldSceneShare.Timeline"/>): whatever the stream lost at a cut or a restored checkpoint, a proof from
+    /// before it says nothing about what it is handed after.</remarks>
+    public WorldSceneProof? SceneProof => ((CanObserve && (m_sceneProof is { } proof) && (m_sink is { } sink) && ((proof.Share.Stream, proof.Share.Generation) == sink.Span) &&
+        (proof.Share.Timeline == m_server.Output.Timeline)) ? proof : null);
 
     private WorldSceneProof? m_sceneProof;
 
@@ -69,15 +71,18 @@ public sealed class WorldSessionObservation : IDisposable {
             return;
         }
         var (stream, generation) = sink.Span;
+        var timeline = m_server.Output.Timeline;
         var whole = RedactsNoBody(server: m_server);
         var shares = (whole && (identity == m_server.WholeSceneIdentity()));
         var content = (shares || (whole && View.ReadsSceneInputsWhole));
         var previous = m_sceneProof?.Share;
-        if ((previous is { } held) && (held.Stream == stream) && (held.Generation == generation) && (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
+        var held = previous.GetValueOrDefault();
+        var sameSpan = ((previous is not null) && (held.Stream == stream) && (held.Generation == generation) && (held.Timeline == timeline));
+        if (sameSpan && (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
         m_sceneProof?.Close(end: tick);
         // A run of content-sharing proofs continues across the identity changes its varying placements make, within one
-        // span: a cut starts the run again.
-        var contentFirst = ((content && (previous is { SharesContent: true } run) && (run.Stream == stream) && (run.Generation == generation)) ? run.ContentFirst : tick);
+        // span: a cut or a restored checkpoint starts the run again.
+        var contentFirst = ((content && sameSpan && held.SharesContent) ? held.ContentFirst : tick);
         m_sceneProof = new WorldSceneProof(server: m_server, share: new WorldSceneShare(
             ContentFirst: contentFirst,
             End: null,
@@ -86,7 +91,8 @@ public sealed class WorldSessionObservation : IDisposable {
             Scene: identity,
             SharesAuthority: shares,
             SharesContent: content,
-            Stream: stream
+            Stream: stream,
+            Timeline: timeline
         ));
         if (((previous?.SharesAuthority ?? !shares) != shares) || ((previous?.SharesContent ?? !content) != content)) {
             m_server.Output.Narrate(channel: "world.session", text: (shares
@@ -100,12 +106,6 @@ public sealed class WorldSessionObservation : IDisposable {
     internal void CloseSceneProof(ulong end) {
         m_sceneProof?.Close(end: end);
         m_sceneProof = null;
-    }
-    // Ends the stream's proof when the world's timeline is replaced (a checkpoint restored), whose ticks the proof's range
-    // was counted on: its range ends where it began, so it covers nothing, and the restored delivery issues the next one
-    // from the restored tick.
-    internal void ForgetSceneProof() {
-        if (m_sceneProof is { } proof) { CloseSceneProof(end: proof.Share.First); }
     }
     // Why the stream's scene differs from a whole reader's, for the operator: a body redacted, a scene row withheld, or
     // the placements as it is dealt them.

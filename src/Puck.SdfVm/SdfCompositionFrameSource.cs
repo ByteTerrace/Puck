@@ -176,7 +176,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <summary>The <see cref="Waiting"/> reason of a tick-locked or converging frame that carries the held program
     /// while the program its content calls for builds.</summary>
     public const string LockedWaiting = "the composition's program is building, and a tick-locked or converging frame shows only the program its content calls for";
-    /// <summary>Gets whether a background build is in flight (<see cref="BuildsInBackground"/>).</summary>
+    /// <summary>Gets whether a background build is in flight (<see cref="BuildsInBackground"/>). False from a capture's
+    /// preparation to its dress means <see cref="Program"/> was emitted from the revision components that capture read:
+    /// none moved since its emission, or the capture emitted and built it itself. A dresser that stamps a frame's content
+    /// relies on it (<c>WorldFrameStamper</c>).</summary>
     public bool Building => (m_building is not null);
     /// <summary>Gets how many frames <see cref="CaptureFrame"/> has captured. A frame captured after a reading of it has
     /// read every emitter's content as it stood then, so once <see cref="Building"/> is false after such a frame,

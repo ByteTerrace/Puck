@@ -253,6 +253,11 @@ public sealed class WorldDeliveryCursor {
     /// them, so nothing the reader holds is known to be whole. The stream owes the cut, the whole disclosed document and
     /// a primer under the new generation, as after any cut and by the same path (<see cref="TakeCut"/>).</summary>
     public void Lapse() => Cut(cause: WorldProjectionWork.CutsLapsed);
+    /// <summary>Decides a cut because the stream's authority restored a checkpoint: everything the stream delivered was
+    /// counted on the replaced timeline, so the reader drops it before it takes the restored world, and no proof issued
+    /// on the replaced timeline stands in the new generation. The stream owes the cut, the whole disclosed document and a
+    /// primer, by the same path as any cut (<see cref="TakeCut"/>).</summary>
+    public void Rewind() => Cut(cause: WorldProjectionWork.CutsRewound);
     // A cursor whose stream another segment has opened decides nothing for it: the next segment's cut already ended
     // everything this one delivered.
     // Counts each cut it decides under its cause, since every cut owes the reader its whole disclosed document again.
