@@ -102,6 +102,24 @@ against the engine, and from the engine's own decisions.
   beats the stock path on matched runs (the same edits, camera, quality and
   starting state, run A/B/B/A) and moves the edit-to-presented time, not only
   the bake's own work.
+- **Whether ground that is a height function gets its own product.** Every
+  surface, open ground included, is contoured from a 3D lattice into a mesh
+  ([streaming and memory](streaming-and-memory.md) rejects anything that assumes
+  a height field). Ground that is a height function over a plane or a sphere
+  could instead publish a 2D displacement grid that the GPU expands into
+  vertices each frame: no contouring, a fraction of the memory, an edit that is
+  a write to the grid and shows in a frame, and level-of-detail morphing that
+  is exact. That is how open-world terrain has usually been drawn, with meshes
+  only for overhangs and caves. The engine already holds the pieces:
+  `SdfHeightField` (water's height reference) and the displaced-vertex path
+  nets use (`SdfSheetDisplacement`). The general form is a choice the field
+  makes for itself: an interval bound on the field's gradient proves where the
+  ground is a height function, and only there does it take the grid, with the
+  contoured mesh everywhere else, under one material, lighting and contact
+  contract. First measure what share of bake time, triangles and memory the
+  ground takes in the debug world, the valley and the moon; then the research
+  pass weighs it against Valheim-style height edits and Subnautica-style volume
+  edits.
 - **What an edit reaches beyond its pages.** The page bound covers geometry,
   not the fields derived from it. In the terrain-to-trail proof, 628 changed
   ground cells changed 551 drainage edges, and a replanned route can move
