@@ -26,7 +26,9 @@ namespace Puck.World;
 /// anchor stands before its first engine tick) is adopted at the tick's value and carried exactly at the first
 /// boundary that can.</para>
 /// <para>A followed destination this world also neighbours reads the adjacency's own observation; any other is
-/// observed once, as a session, for as long as a row follows it.</para>
+/// observed once, as a session, for as long as a row follows it and something runs it. A follow starts no leader
+/// unless the leader's destinations row starts for reads (<see cref="WorldDestination.Starts"/>); while none runs, the
+/// row holds the line it last adopted, or its authored one.</para>
 /// </remarks>
 public sealed partial class WorldAdjacencyFields {
     private readonly Dictionary<string, FollowLease> m_followLeases = new(comparer: StringComparer.Ordinal);
@@ -247,19 +249,21 @@ public sealed partial class WorldAdjacencyFields {
     }
 
     // The observation a followed destination is read through: an adjacency's own when this world neighbours it, else
-    // one held for the follows, attached at this boundary.
+    // one held for the follows, attached at this boundary. A leader nothing runs is not started for a follow unless its
+    // destinations row starts for reads (WorldDestination.Starts): the row holds the line it last adopted, or its
+    // authored one, and the observation of a leader that stopped is let go.
     private WorldSessionMirror? FollowMirror(WorldInstance source, string destination) {
         foreach (var handle in m_handles.Values) {
             if (string.Equals(a: handle.Identity.Destination, b: destination, comparisonType: StringComparison.Ordinal)) { return handle.Mirror; }
         }
         if (!m_instances.TryResolveObservedProjection(source, destination, out var instanceName, out var generation,
-            out var definition, out var attach, out _, out _) || (definition is null) || (attach is null)) {
+            out var definition, out var attach, out var pending, out _) || (definition is null) || (attach is null)) {
+            if (!pending) { ForgetLeader(source: source, destination: destination); }
             return null;
         }
         if (m_followLeases.TryGetValue(key: destination, value: out var held)) {
             if ((held.InstanceName == instanceName) && (held.GenerationId == generation)) { return held.Mirror; }
-            held.Dispose();
-            _ = m_followLeases.Remove(key: destination);
+            ForgetLeader(source: source, destination: destination);
         }
 
         var mirror = new WorldSessionMirror(placeholder: definition);
@@ -267,6 +271,17 @@ public sealed partial class WorldAdjacencyFields {
 
         m_followLeases.Add(key: destination, value: lease);
         return mirror;
+    }
+
+    // Lets go of the observation held onto a leader that stopped or was replaced, and of where each row following it
+    // stood against it: another leader's ticks stand elsewhere, so the next adoption measures them afresh, and a delayed
+    // follow's lines in flight from the leader that went are dropped, the row holding the line it last adopted.
+    private void ForgetLeader(WorldInstance source, string destination) {
+        if (!m_followLeases.Remove(key: destination, value: out var held)) { return; }
+        held.Dispose();
+        foreach (var row in source.Server.Configuration.State) {
+            if (string.Equals(a: row?.Follows?.Destination, b: destination, comparisonType: StringComparison.Ordinal)) { _ = m_follows.Remove(key: row!.Name.Value); }
+        }
     }
 
     private void NarrateFollow(FollowState state, string text) {

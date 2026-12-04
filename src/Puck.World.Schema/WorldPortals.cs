@@ -499,6 +499,43 @@ public static class WorldPortalCounterpart {
 
         return true;
     }
+    /// <summary>Resolves a counterpart string against a definition to the frame of the face it names: the face's own
+    /// derived frame (<see cref="WorldFaceCatalog"/>), the one rendering and every portal scan read, so a door's arrival
+    /// and its drawn glass agree on where the face sits.</summary>
+    /// <param name="definition">The definition the face stands in.</param>
+    /// <param name="counterpart">The authored counterpart string, <c>&lt;placementId&gt;/&lt;face&gt;</c>.</param>
+    /// <param name="frame">The face's frame, when resolution succeeds.</param>
+    /// <param name="reason">The named refusal reason, quoting exactly what was written, when resolution fails.</param>
+    /// <returns><see langword="true"/> when <paramref name="counterpart"/> names a declared creation face in
+    /// <paramref name="definition"/>.</returns>
+    public static bool TryResolveFrame(WorldDefinition definition, string? counterpart, out WorldFaceFrame frame, out string reason) {
+        frame = default;
+
+        // A validated definition declares every face a placement row overrides, so a counterpart that resolves to a
+        // placement face also derives a catalog row.
+        if (!TryResolve(
+            counterpart: counterpart,
+            definition: definition,
+            face: out var resolvedFace,
+            placement: out var resolvedPlacement,
+            reason: out reason
+        )) {
+            return false;
+        }
+        if (!WorldFaceCatalog.For(definition: definition).TryFind(
+            placementId: resolvedPlacement!.Id,
+            faceName: resolvedFace!.Face,
+            out var row
+        )) {
+            reason = $"counterpart '{counterpart}' names no declared creation face";
+
+            return false;
+        }
+
+        frame = row.Frame;
+
+        return true;
+    }
 }
 /// <summary>The world-scope transfer defaults a portal facet resolves against.</summary>
 /// <param name="Travel">The default travel scope (see <see cref="WorldPortalTravel"/>).</param>

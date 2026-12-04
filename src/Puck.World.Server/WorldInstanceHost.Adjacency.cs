@@ -27,8 +27,29 @@ public sealed partial class WorldInstanceHost {
     // self route: each member steps back out of the face it walked into, turned about, into the room it left, and is
     // held from the face (PortalOccupancy.Refuse) until it stands clear of it, the face a mirror for it meanwhile without
     // asking the destination again (ScanPortalFace). A portal transfer's border is "<placement>/<face>"; an adjacency's
-    // carries its counterpart, and a verb's transfer has no source frame.
+    // carries its counterpart, and a verb's transfer has no source frame. A return to the travellers' origin that origin
+    // refused for good, or that never reached it, takes the origin door's fallback first, as a traveller with no way back
+    // does, so a gone or unreachable origin never strands one; only a door with no fallback does what OnRefused says.
     private void ReturnRefusedPortalCrossing(in PendingTransfer transfer, IReadOnlyList<int> members) {
+        if (
+            (transfer.Origin is { } origin) &&
+            (origin.Portal.FallbackDoor() is { } fallback) &&
+            m_instances.TryGetValue(key: transfer.SourceInstance, value: out var source) &&
+            ReferenceEquals(objA: source, objB: (transfer.Source ?? source))
+        ) {
+            if (m_narration.HasNarrationSink) {
+                m_narration.Narrate(
+                    channel: "world.portal",
+                    text: $"[world.portal: '{source.Name}'/{origin.Placement.Id}/{origin.Face.Face} transfer={transfer.TransferId} could not go back the way it came; it takes the door's fallback '{fallback.Destination}']"
+                );
+            }
+            ResolveAndEnqueueCoalescedTransfers(
+                hits: [.. members.Select(selector: slot => origin with { Portal = fallback, Seat = slot })],
+                instance: source
+            );
+
+            return;
+        }
         if (
             (transfer.OnRefused != WorldPortalRefusal.Mirror) ||
             (transfer.AdjacencyCounterpart is not null) ||

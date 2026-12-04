@@ -3050,13 +3050,15 @@ frames. Nothing of the plan is built.
   lane first writes the failing scenario.
 - [medium] The rest of the way home
   ([decision](../decisions/play.md#portals-and-their-panels)): beside the
-  carried way back and the `$origin` door, which the moon's frame is one of,
-  it needs a `portal.return [all]` verb over the same record, a way back to an origin on
-  another machine (the record names the authority, not a reference that
-  reaches it), and the labs' way-back frames as origin routes once the gallery
-  routes its portals to the labs. Check: a crossing from the world-link lab to
-  the moon and back lands before the lab's door; one from the debug world's
-  lawn lands on the lawn.
+  carried way back and the `$origin` door, whose return reaches another host
+  and which the moon's frame uses, it needs a `portal.return [all]` verb over
+  the same record, which needs a standing arrival out of the answered origin
+  face for a traveller at no door, and the labs' way-back frames as origin
+  routes once the gallery routes its portals to the labs. The cross-host
+  return also owes the Codex review's custody and endpoint findings. Check: a
+  crossing from the world-link lab to the moon and back lands before the lab's
+  door, with the two on one host and on two; one from the debug world's lawn
+  lands on the lawn.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.

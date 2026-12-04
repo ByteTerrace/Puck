@@ -501,6 +501,83 @@ one boundary.
 `worlds/debug/follows-tests.puck`; the old debug world's moon doors,
 `experimental/debug-world/moon-door-tests.puck` (prior art).
 
+## Who a follower follows, and what a read starts
+
+**Decided.** A world reads another through three standing links, which it holds
+for as long as it runs and which no state of its own opens or closes: a followed
+row, a sky view and a seam (an adjacency's view of its neighbour). Each names
+one destination of the reading world's own document, and each answers who it
+reads by what it is:
+
+- **A value has one leader, named by the follower's author.** A followed row
+  holds one value for every reader of its world, so it follows the destination
+  its own row names, row by row. It never follows the world a traveller came
+  from, or whichever world links it.
+- **A sky view of the world under a seam shows what the seam joins.** What a
+  viewer sees could be the viewer's own, but a view of the planet below the
+  moon's seam that showed each traveller its own origin would show one world
+  and land the traveller in another. Such a view is the world's, like the seam
+  it looks across. A view of each viewer's own is for a window that joins
+  nothing, such as the way back's glass, which shows the mirror until a window
+  can show each viewer its own.
+- **A seam is a physical join**, an adjacency of the world to the one
+  neighbour its document names.
+
+**A standing read starts nothing.** It reads its destination while something
+else runs it: a traveller's arrival (through a door, a seam or the way back), a
+window a world places (a door's glass, a screen), or the host. Meanwhile a
+followed row holds the line it last adopted, or its authored one; a sky view
+draws its fallback; a seam sees nothing across it, and a body that crosses it
+starts the neighbour as any arrival does. Starting a destination for its
+standing reads is the reading world's authored option, the destinations row's
+`starts` (`WorldDestination.Starts`), which the standard's library entry carries
+(`portalEntry(starts:)`). It is off by default. A door or a screen starts what
+it opens onto whatever `starts` says, since a window is opened and closed by its
+own state and attention, and a traveller's crossing always starts where it
+goes.
+
+**Options weighed.**
+
+| Option | What it is | What it closes | What it leaves open |
+|---|---|---|---|
+| A. Follow the linking world | A followed row follows the world its visitor came from, or whichever world observes it | A visitor's own world agrees with the follower | Any world that links the follower moves a value every reader of it shares; a destination linked by thousands of worlds has no one value; two linking worlds at once have no answer |
+| B. A leader per row, authored | This decision | One writer per value, chosen by the follower's author; a linking world cannot move it | A world reached from somewhere other than its home keeps its own value |
+| C. A leader named by state | A row of the follower names the destination that leads each followed row | A world with several homes picks between them in play, by its own rules | A widening of B, not built: no world has several homes yet, and it still chooses only among the follower's own destinations |
+| D. Reads start their destinations | Every followed row, sky view and seam starts its destination | The read value is always there | Starting one world starts every world its links reach: the world-link lab started the moon, and the moon started the debug world; a zone would start its continent |
+| E. Reads never start, with no option | | The neutral default | A world whose leader nothing else runs (a test world, an agreement behind a shut door) could not read it at all |
+
+**Why.** At the scale Puck aims at, every zone, character and server is a
+world, and standing links between them form a graph. A read that starts its
+destination starts the whole part of that graph its links reach, and keeps it
+running for as long as any world in it runs: the cost grows with how linked a
+world is, not with what anyone visits. Arrivals and windows are bounded by
+travellers and by the doors' own state and attention, so they are what start
+worlds. A followed value with an authored leader keeps the invariant of
+[reading and acting across worlds](#reading-and-acting-across-worlds): one value
+has one writer, the authority its follower's author named.
+
+**Attacks it closes.** A world that links a shared destination can neither move
+its values nor make it run by reading it: a spam of links costs the destination
+nothing. A follower's value is written only by the leader its own document
+names. A world that wants its leader running says so in its own document, and
+pays for it.
+
+**Where it stops.** A standing read of a destination served by a remote
+authority reads it only once something here has connected to that authority
+(an arrival, a window, `starts`): learning whether a document's world runs
+elsewhere needs its admission, which a standing read does not make. A read
+waiting for a destination is asked again whenever an instance of the host
+starts or stops, never every tick (`WorldInstanceHost`'s standing-read wait).
+
+**Rulings it rests on.** Authors rule (a neutral default that starts nothing,
+and an authored option for the policy); cross-world interaction is a flagship
+feature (AGENTS.md, "Puck's purpose"); every design weighed at MMO scale.
+
+**Evidence.** The world-link lab (`worlds/debug/labs/world-link.puck`), whose
+boot starts the moon but not the debug world;
+`worlds/debug/follows-tests.puck`, whose leader starts only by its row's
+`starts`; [cross-world interaction](../plans/cross-world.md).
+
 ## Influence between worlds is a delayed value and a tide
 
 **Decided.** A world's own gravity field dominates inside it, and no world
