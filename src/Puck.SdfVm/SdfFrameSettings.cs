@@ -28,6 +28,13 @@ public readonly record struct SdfFrameSettings {
     /// upstream). Every pass block carries it as <c>farDistance</c> (<see cref="SdfFrameBlock"/>), which the cadence
     /// signature folds, so a change re-renders.</summary>
     public float FarDistance { get; init; } = SdfFrame.DefaultFarDistance;
+    /// <summary>The far distance, in world units, the world's bake is planned at (<see cref="SdfMeshBakeGroup.Plan{T}"/>,
+    /// which clamps an unbounded group's bound to it), or <see langword="null"/> for <see cref="FarDistance"/>. A view that
+    /// ends its march at a depth of its own (a sky layer showing another world) sets <see cref="FarDistance"/> alone and
+    /// keeps the world's plan distance, so every residency of a world plans the same groups whichever view draws it, and
+    /// a far product derived from one carries the groups its name plans (<see cref="SdfFarProductOptions.FarDistance"/>).
+    /// Read through <see cref="SdfFrame.PlanDistance"/>.</summary>
+    public float? PlanDistance { get; init; }
     /// <summary>How far the key light's shadow cascades reach (<c>render.shadowCoverage</c>), which
     /// <see cref="SdfMeshShadowCascades.Fit"/> reads; the default is <see cref="SdfShadowCoverage.Default"/>.</summary>
     public SdfShadowCoverage ShadowCoverage { get; init; } = SdfShadowCoverage.Default;

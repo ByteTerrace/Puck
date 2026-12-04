@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -266,13 +267,6 @@ public sealed partial class SdfProgram {
         x: SdfDerivedLanes.ScaleCorrection(scale: scale),
         y: float.Epsilon
     );
-    private static float MaxAxis(Vector3 scale) => MathF.Max(
-        x: scale.X,
-        y: MathF.Max(
-            x: scale.Y,
-            y: scale.Z
-        )
-    );
     // Pass 1 of the Lipschitz analysis (see AnalyzeLipschitz): the per-CHAIN candidate factor, one entry per chain in
     // stream order. A chain closes at each ResetPoint past instruction 0; the last (or only) chain closes at the end.
     //
@@ -482,18 +476,18 @@ public sealed partial class SdfProgram {
                         // Reach-DEPENDENT like Bend/Twist (its shear term scales with the chain's XZ reach), unlike
                         // LogSphere/Displace/NoiseDisplace's reach-independent products — so it is stashed here and
                         // folded at chain-close against the FINAL reach, exactly like CellJitter's boundary factor.
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         break;
                     }
                 case SdfChainLipschitzAction.Shear: {
                         // Reach-DEPENDENT like Bend/Twist/AxialProfile (the slope grows with the chain's Y reach) — stashed
                         // here and folded at chain-close against the FINAL reach (SdfProgram.ShearOperatorNorm).
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         break;
                     }
                 case SdfChainLipschitzAction.GaussianPush: {
                         // The derivative bound is global; its displacement also expands preceding warps' input domains.
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         chainDisplaceWarpProduct *= GaussianPushLipschitz(
                             push: new Vector3(
                                 x: instruction.Data0.W,

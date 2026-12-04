@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SdfVm;
 
@@ -44,7 +45,7 @@ public readonly record struct SdfMeshBand(SdfMeshBandRole Role, Vector3 Center, 
     public static SdfMeshBand Of(Vector3 low, Vector3 high, SdfMesh floor, int floorTier) {
         ArgumentNullException.ThrowIfNull(argument: floor);
 
-        var cell = MathF.Max(x: floor.BakeCell.X, y: MathF.Max(x: floor.BakeCell.Y, y: floor.BakeCell.Z));
+        var cell = VectorFunctions.MaxComponent(value: floor.BakeCell);
 
         return new(
             Center: ((low + high) * 0.5f),

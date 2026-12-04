@@ -1935,29 +1935,52 @@ worst-frame bar.
 **What a world shows of itself from far away is a product of its own, never a residency of the world.** At MMO scale
 every zone, moon and server is a world and a player sees many at once, so seeing a world cannot cost holding it. A
 sky `view` layer that asks for it (`farProduct: true`, `InfinityViewSpec.FarProduct`) draws the destination's far
-product (`SdfFarProduct`): the world's settled static scene (`SdfMeshDraw.InStaticScene`), each mesh at the coarsest
+product (`SdfFarProduct`): the world's static scene as its dresser draws it standing still, each mesh at the coarsest
 level it carries, placed in the world, its vertices gathered into cells (`SdfMeshCluster`, vertex clustering binned by
 facing so thin walls keep both faces), then chunked and levelled (`SdfMeshChunks.Bake`) so the view's draws pick a level
-by the pixels they cover. Its materials are the ones its source groups' triangles carry, in ascending order of the
-source program's ids. Dynamic content (bodies, skinned or displaced meshes, glass, screens) is absent: a far viewer
-sees ground and standing masses, never motion.
+by the pixels they cover. Its materials are the ones its placed groups' triangles carry, in ascending order of the
+source program's ids. Dynamic content (bodies, skinned or displaced meshes, glass, screens, a copy one audience alone
+is shown) is absent: a far viewer sees ground and standing masses, never motion. Scatter is absent too
+(`SdfMeshInstance.Streamed`): it is laid out only within its stream radius of the world's own views, so a viewer far
+enough to be shown the product sees none of it, as the world's own residency shows none of it from there, and a
+product holding it would be named by where the world's viewers stand.
 
-**It is a cache kept in the mesh store, derived from what a residency already drew.** A product is taken on the
-frame thread from a settled residency's frame (claims hold its meshes) and answered on a worker, once per document
-version of the world (`WorldDocumentVersion`): read from the mesh library's store when the store holds one under the
-product's name, and otherwise derived and written there (`SdfFarProduct.Build`). The name is a digest of each static
-draw's source, placement and material ids and of the options, under the bake's identity, whose closure the
-derivation's code is part of (`SdfMeshBakeClosure.BakeRoots`). A draw of a bake group is named by the group's shape
-(`SdfMeshBakeGroup.Shape`), which no tier changes, so a product derived while the residency stood at one set of
-tiers is the product at every other: the tiers differ by less than the product's cell, and a name that read the
-tiers would miss on every boot that settled differently. A product is therefore derived once per store, a shipped
-cache set carries it as it carries any mesh, and the log line of each product says `stored` or `derived`. The stored
-product is a library mesh: native storage under the account, whose planes are let go while no view draws it. The
-derivation's tables are native and charged to one workspace owner, and a refusal makes the product wait and ask
-again rather than fail. The boot world's product comes from the presentation's own residency; a view of a world no
-residency here holds draws that world whole once and builds the product from that residency, then swaps to it (the
-derive on a miss). The publishing world authors what it shows (`render.farProduct`: the cell, and the smallest part
-kept), since a far look is the author's choice.
+**It is a cache kept in the mesh store, named by the world's plan before anything is baked.** A product is answered
+once per document version of the world (`WorldDocumentVersion`). Its name is computed from a frame of the world alone
+(`SdfFarProduct.Take` without a bake, then `SdfFarProduct.Read`): the frame's program is planned into bake groups
+(`SdfMeshBakeGroup.Plan`) at the world's own far distance (`SdfFarProductOptions.FarDistance`, never a viewer's), and
+each opaque, undisplaced group is named by its shape and material ids (`SdfMeshBakeGroup.Shape`,
+`SdfMeshBakeGroup.MaterialOrder`, which no tier changes) at every placement the dresser draws it at standing still,
+with each static authored mesh by its positions, and the options, under the bake's identity, whose closure the
+derivation's code is part of (`SdfMeshBakeClosure.BakeRoots`). The frame comes from a residency the presentation holds
+of the world anyway, or for a world none holds, from a composition of that world on the CPU that makes no residency
+(`WorldScreenBinder.FarProbe`). A stored product is then a plain read on every boot after the first: no bake, no far
+tier, no residency of the world it shows. Only a miss derives it (`SdfFarProduct.Build`), and the derivation names
+and places from the same plan, so the name it is kept under is the one the next boot reads. One derivation of the
+name serves both, so no second path can drift from it.
+
+**A miss derives it from what a residency draws at the far tier.** The product reads every group at its far tier
+(`SdfMeshTier.Far`: the coarser of the group's floor and the rung under half the product's cell, its coarsest rung
+where its box stays under the product's least size). While a product is derived, its source's bake demands that tier
+of every static, opaque, undisplaced group beside what its views demand (`SdfMeshPathBake.FarDemand`), and the product
+is taken once that tier has landed or the detail has settled against it (`SdfMeshPathBake.FarTierLanded`): a world's
+residency demand is the union of its views' and its far viewers', and a far viewer's never asks more than the far
+tier, which costs about what the world's floors do. Every residency of a world plans its bake at the world's own far
+distance (`SdfFrame.PlanDistance`), whatever depth its views march to: a sky layer's frame ends its march at the
+layer's `farDistance` and keeps the world's plan, so the residency a miss derives from holds the groups the name
+plans, and `SdfFarProduct.Take` hands over no bake planned at another distance. The derivation places each group's drawn mesh by the group's
+selector (`SdfMeshPathBake.DescribeShown`) at the plan's placements. A product is therefore derived once per store,
+a shipped cache set carries it as it carries any mesh, and the log line of each product says `stored` or `derived`,
+with a `missed` line naming the key the store lacked. The stored product is a library mesh: native storage under the
+account, whose planes are let go while no view draws it. The derivation's tables are native and charged to one
+workspace owner, and a refusal makes the product wait and ask again rather than fail. A product is derived from a
+residency the presentation holds anyway, found at one door (`WorldScreenBinder.FarSourceOf`): the boot world's own, or
+the routed scene of the world's endpoint (a door's glass onto it, or a seat presented there) when the sky view's
+session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
+is built and makes no residency of its own. A view of a world no residency here holds draws its fallback while the
+store is read; only on a miss does it draw that world whole once, its residency demanding the far tier, build the
+product from it, then swap to it. The publishing world authors what it shows (`render.farProduct`: the cell, and the
+smallest part kept), since a far look is the author's choice.
 
 **Its residency composes the product alone.** The view's scene is one emitter that emits the product's materials and
 one static draw per piece (`WorldFarProductEmitter`), so the residency plans no bake group and bakes nothing; the
@@ -1973,11 +1996,14 @@ Options weighed: following the source world's tier board in a scoped residency (
 group per placement and bakes whatever the board does not lead; reusing the world's own residency for the far view
 keeps the whole world resident and unparked; per-group far tiers in the mesh store cost a draw and a bake per group
 for every far world. The merged product holds one mesh a world, bakes nothing, and its triangle count is bounded by
-the surface area over the cell squared. Invariant: a far entry draws only a product built from the document version
-its source residency's world holds now, enforced at `WorldScreenBinder.FarProductOf`. Where it stops: a product is
-found only after a residency of its world has settled, since its name is read from that residency's draws, so a far
-view of a world nothing here holds still draws it whole once before the store answers; and the boot world's product
-is answered at boot whether or not a view will ask for it.
+the surface area over the cell squared. Keying scatter by its seed and placement rule instead would put every scatter
+copy of the world in the product, which the world itself never draws from that far. Invariants: a far entry draws only
+a product built from the document version its source's world holds now, enforced at
+`WorldScreenBinder.FarProductOf`; and a product's name is a function of its world's document and options alone, never
+of a viewer, enforced at `SdfFarProduct.Take`, which plans at the options' far distance and keeps no copy a viewer
+decides. Where it stops: the boot world's product is answered at boot when its document offers one, whether or not a
+view will ask for it; and the boot world's frame holds the static geometry its adjacencies project across a seam
+(`WorldAdjacencySceneEmitter`), which its product takes as its own.
 
 ## The frame graph and nesting
 

@@ -1,3 +1,6 @@
+using System.Numerics;
+using Puck.Maths;
+
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
@@ -92,7 +95,7 @@ public sealed partial class SdfProgram {
                     // The candidate is min(s) f(S^-1 q), and S^-1 shortens no distance by more than 1/max(s), so the
                     // candidate is at least min(s)/max(s) times f's gain times the distance to the scaled solid.
                     var scale = instruction.Data0;
-                    var largest = MathF.Max(x: scale.X, y: MathF.Max(x: scale.Y, y: scale.Z));
+                    var largest = VectorFunctions.MaxComponent(value: new Vector3(x: scale.X, y: scale.Y, z: scale.Z));
 
                     if (!(scale.X > 0f) || !(scale.Y > 0f) || !(scale.Z > 0f) || !(scale.W > 0f) || !float.IsFinite(f: largest)) {
                         return default;
@@ -207,7 +210,7 @@ public sealed partial class SdfProgram {
     private static float SuperellipsoidDistanceGain(SdfInstruction instruction) {
         var radii = instruction.Data0;
         var exponent = radii.W;
-        var smallest = MathF.Min(x: radii.X, y: MathF.Min(x: radii.Y, y: radii.Z));
+        var smallest = VectorFunctions.MinComponent(value: new Vector3(x: radii.X, y: radii.Y, z: radii.Z));
         var inverse = MathF.Min(x: instruction.Data1.Y, y: MathF.Min(x: instruction.Data1.Z, y: instruction.Data1.W));
 
         if (!(exponent >= SdfProgramBuilder.MinSuperellipsoidExponent) || !(exponent <= SdfProgramBuilder.MaxSuperellipsoidExponent) ||

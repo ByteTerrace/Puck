@@ -76,6 +76,11 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <summary>Gets the draw tag every draw of the copy carries (<see cref="SdfMeshAudience"/>): which views of the
     /// residency may draw it. Neutral, the default, for every view.</summary>
     public byte Audience { get => m_audience; init => m_audience = value; }
+    /// <summary>Gets whether the copy is streamed around the views that stand in its world (a scatter cell's copy), so
+    /// which such copies a frame holds depends on where its viewers stand. A world's far product
+    /// (<see cref="SdfFarProduct"/>) leaves every streamed copy out: it is named by the world's document alone, and a far
+    /// viewer stands beyond the reach a copy is streamed within.</summary>
+    public bool Streamed { get; init; }
     /// <summary>Gets whether material layers use the copy root rather than the world frame. Geometry and static
     /// lighting membership are independent of this material-coordinate choice.</summary>
     public bool UsesRootMaterialFrame { get => m_usesRootMaterialFrame; init => m_usesRootMaterialFrame = value; }

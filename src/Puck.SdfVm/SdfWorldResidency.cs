@@ -193,12 +193,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
         MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
-        // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
-        // frames before it (or the source's own before the first frame), which a restart at another plans again.
+        // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
+        // frames before it (or the source's own far distance before the first frame), which a restart at another plans
+        // again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
-                farDistance: (Volatile.Read(location: ref m_frame)?.FarDistance ?? m_frameSource.FarDistance),
+                farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms
             );
@@ -294,13 +295,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
     /// (its minimum): its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
-    /// frame, or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
-    /// so a world becomes resident and lit before its glass shows. False once both are done, when only a reader prepares
+    /// frame, a far product is owed from it (<see cref="SdfMeshPathBake.FarDemand"/>), whose far tier lands the same way,
+    /// or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
+    /// so a world becomes resident and lit before its glass shows. False once all are done, when only a reader prepares
     /// it; while it is parked (<see cref="IsParked"/>), when only a reader wakes it; and while the presentation's sight
     /// has let it go (<see cref="SightLetGo"/>): no rendering view sees its glass or is led to it, so nothing shows it
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
-    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || MeshIrradiance.Settling));
+    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the

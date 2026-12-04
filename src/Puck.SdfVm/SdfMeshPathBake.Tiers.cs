@@ -100,10 +100,11 @@ public sealed partial class SdfMeshPathBake {
         if (PlannedTier is { } planned) { return planned; }
 
         // A plan made before any view has been observed knows no demand: it asks each group's floor, never the rung past
-        // it a missing demand point would read as, which the first observed frame would bake again finer.
+        // it a missing demand point would read as, which the first observed frame would bake again finer, unless a far
+        // product is owed, which asks the far tier and nothing finer (WithFarTier).
         Func<SdfMeshBakeGroup, int> demanded = (copies
-            ? (group => ((Demand.Count == 0) ? group.FloorTier : DemandedTierOf(group: group, pixel: PlannedPixel(group: group, transforms: transforms))))
-            : (group => ((Demand.Count == 0) ? group.FloorTier : DemandedTierOf(group: group, pixel: Demand.PixelAt(group: group, transforms: transforms)))));
+            ? (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(group: group, pixel: PlannedPixel(group: group, transforms: transforms))))
+            : (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(group: group, pixel: Demand.PixelAt(group: group, transforms: transforms)))));
         if (arrives is null) { return demanded; }
         // A group arriving with nothing of its own to draw plans its floor: its floor tier, or the tier its demand asks
         // where that is coarser still, which is then all it owes. It owes its demanded tier otherwise, which Retier
@@ -329,6 +330,7 @@ public sealed partial class SdfMeshPathBake {
     // demanded changes nothing: the finer mesh stays, so a viewer who comes back finds it. Under the gate, on the
     // frame's thread.
     private void Retier(SdfFrame frame) {
+        AttendFarDemand();
         if (++m_decideFrames < SdfMeshTier.MeasureFrames) {
             _ = StartFirsts(frame: frame, inFlight: out _);
             return;
@@ -912,7 +914,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = SdfMeshBakeGroup.Refresh(
             create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-            farDistance: frame.FarDistance,
+            farDistance: frame.PlanDistance,
             groups: plans,
             program: frame.Program,
             sampled: m_sampled,
@@ -970,7 +972,8 @@ public sealed partial class SdfMeshPathBake {
         var baked = floor;
         var resident = baked is not null || Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked) ||
             (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked));
-        var outside = float.IsPositiveInfinity(old.DemandPixel);
+        // An owed far product reads a group at its far tier whether or not a view does (FarDemand).
+        var outside = (float.IsPositiveInfinity(old.DemandPixel) && !FarReads(group: group));
         if (outside && !resident && !eviction && !fill) {
             // The queued tier may have lost its reader since it was chosen. Leave the old draws in
             // place. A later demand can request the tier again, including at the same resolution.
