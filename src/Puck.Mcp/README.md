@@ -499,9 +499,9 @@ Separate calls are round trips during which the World keeps stepping, so they
 never land a fixed number of ticks apart. A script whose commands and stills
 must land on exact ticks is armed in one call with `world.at`, which pins
 console lines to boot ticks however long the calls take, and is waited for with
-`world.wait until <tick>`; the procedure, with its measured repeatability, is
+`world.wait until <tick>`; the procedure is
 the `puck-world` skill's
-[tick-exact debug capture](../../.claude/skills/puck-world/references/schedules-and-tests.md#tick-exact-debug-capture).
+[tick-exact debug capture](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
 Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
 with a short status line in `content[0].text` (or the refusal message on error), so no payload
@@ -621,7 +621,7 @@ the adapter during the wait, reconnect with the same file, then capture again.
 Stopping control must remove discovery without stopping World; headless hosts
 must refuse capture. These checks run the ordinary engine, with no alternate
 simulation loop. See the
-[play programme](../../docs/plans/play.md#mcp--the-local-surface).
+[play programme](../../docs/plans/play.md).
 
 ## Documentation
 

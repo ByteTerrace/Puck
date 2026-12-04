@@ -9,8 +9,8 @@ namespace Puck.SignedDistance.Tests;
 /// <summary>
 /// The program door's lane contract (<see cref="SdfProgram.LaneContractOf"/>) and the relief step bound it supports:
 /// every lane the builder derives is recomputed and compared, every unused lane must be zero, every rotation or normal
-/// must be unit, and a relief is charged at its own instruction through its chain's point factor
-/// (docs/plans/terrain-pass/relief-mask-design.md, steps 1 and 2). The reviews' witnesses stand here as laws: a forged
+/// must be unit, and a relief is charged at its own instruction through its chain's point factor.
+/// The reviews' witnesses stand here as laws: a forged
 /// scale correction (R5) and noise normalization (F6) are refused by name, a later shape no longer takes a relief's
 /// charge (R2), a scaled relief is charged in field units (R8), and a relief after a seam-jumping fold is refused (F2).
 /// </summary>

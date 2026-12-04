@@ -297,7 +297,6 @@ bake interpreter fast.
   the `SdfOp.PushField`/`PopField` doc comments in
   [`src/Puck.SignedDistance/SdfFieldOps.cs`](../../../../src/Puck.SignedDistance/SdfFieldOps.cs).
 - The ISA admission rule and the partners a new instruction touches:
-  "Changing the instruction set" in [the rendering skill](../../../../.claude/skills/rendering/SKILL.md),
-  with every C#↔HLSL coupling in its [sync pairs](../../../../.claude/skills/rendering/references/sync-pairs.md).
-- Slot layout, revision counters and buffer growth: "Capacity and emission" in
-  the same skill.
+  [Changing the instruction set](../../../../.claude/skills/rendering/SKILL.md#changing-the-instruction-set).
+- Slot layout, revision counters and buffer growth: `SdfWorldTables` and the
+  [runtime contracts](../../../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency).

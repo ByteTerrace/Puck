@@ -205,14 +205,16 @@ public static partial class PuckParser {
 
         memberIndex = binder;
     }
-    // `: word` after the name names the enum the row's cells are drawn from, the way a record field names one
-    // (`field: Enum`). A cell kind is never written, so `: Int` and its siblings are refused and consumed, and the rest
-    // of the declaration still parses; which words are enums is the owning vocabulary's own answer. `span` is the enum
-    // name's own, so a fault in the name points at it; empty when no enum is named.
-    private static string? ReadEnumAnnotation(ParseContext context, DiagnosticBag? diagnostics, string keyword, string name, out SourceSpan span) {
+    // `: word` after the name types the row's cells, the way a record field's type does (`field: Fixed`, `field: Enum`):
+    // a cell kind's name is the row's kind (`kind`), which its values then need not show (a computed whole number
+    // starting a Fixed row), and any other word names the enum the cells are drawn from, the answer returned; which
+    // words are enums is the owning vocabulary's own answer. `span` is the enum name's own, so a fault in the name
+    // points at it; empty when no enum is named.
+    private static string? ReadEnumAnnotation(ParseContext context, out string kind, out SourceSpan span) {
         var cursor = context.Scanner.Cursor;
         var saved = cursor.Position;
 
+        kind = string.Empty;
         span = default;
         SkipWhiteSpace(context: context);
         if (!TryConsume(c: ':', context: context)) {
@@ -235,29 +237,19 @@ public static partial class PuckParser {
 
             return null;
         }
-        if (!Enum.GetNames<CellKind>().Contains(value: word)) {
-            span = new SourceSpan(
-                wordOffset,
-                word.Length,
-                kindLine,
-                kindCol
-            );
+        if (Enum.GetNames<CellKind>().Contains(value: word)) {
+            kind = word;
 
-            return word;
+            return null;
         }
-
-        diagnostics?.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationKindAnnotated,
-            message: $"'{keyword} {name}' spells its kind explicitly as ': {word}' — the kind is inferred from the row's cells, value, and modifiers; write '{keyword} {name}' and drop the annotation",
-            span: new SourceSpan(
-                wordOffset,
-                word.Length,
-                kindLine,
-                kindCol
-            )
+        span = new SourceSpan(
+            wordOffset,
+            word.Length,
+            kindLine,
+            kindCol
         );
 
-        return null;
+        return word;
     }
     private static StatementNode ParseStateTableDeclaration(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, IDocumentVocabulary? vocabulary) {
         var cursor = context.Scanner.Cursor;
@@ -265,7 +257,7 @@ public static partial class PuckParser {
 
         ParseFamily(context: context, keyword: "table", memberIndex: out var memberIndex, members: out var familyMembers, name: display, size: out var familySize);
 
-        var enumName = ReadEnumAnnotation(context: context, diagnostics: diagnostics, keyword: "table", name: display, span: out var enumSpan);
+        var enumName = ReadEnumAnnotation(context: context, kind: out var kind, span: out var enumSpan);
 
         var modifiers = ParseStateModifiers(context: context, keyword: "table", vocabulary: vocabulary);
         ExpressionNode? initializer = null;
@@ -280,7 +272,7 @@ public static partial class PuckParser {
 
         var len = (cursor.Offset - startOffset);
 
-        return new StateTableDeclarationNode(Cells: cells, Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Initializer: initializer, Kind: string.Empty, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset) { EnumSpan = enumSpan };
+        return new StateTableDeclarationNode(Cells: cells, Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Initializer: initializer, Kind: kind, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset) { EnumSpan = enumSpan };
     }
     // A table's or grid's cell body after its opening brace, through its closing one: cell entries, and the compile-time
     // `let`, `for` and `if` that produce more of them, each loop or branch body read by this same reader. A cell keyed by
@@ -436,7 +428,7 @@ public static partial class PuckParser {
 
         ParseFamily(context: context, keyword: "slot", memberIndex: out var memberIndex, members: out var familyMembers, name: display, size: out var familySize);
 
-        var enumName = ReadEnumAnnotation(context: context, diagnostics: diagnostics, keyword: "slot", name: display, span: out var enumSpan);
+        var enumName = ReadEnumAnnotation(context: context, kind: out var kind, span: out var enumSpan);
 
         var modifiers = ParseStateModifiers(context: context, keyword: "slot", vocabulary: vocabulary);
         ExpressionNode? value = null;
@@ -449,7 +441,7 @@ public static partial class PuckParser {
 
         var len = (cursor.Offset - startOffset);
 
-        return new StateSlotDeclarationNode(Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Kind: string.Empty, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, Value: value) { EnumSpan = enumSpan };
+        return new StateSlotDeclarationNode(Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Kind: kind, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, Value: value) { EnumSpan = enumSpan };
     }
     // `pile` opens a declaration only when a row name and the bare keyword 'of' follow on the same line, mirroring
     // `TryMatchKeywordFollowedByName`'s guard — an ordinary `pile: ...` property still parses as it always has.
@@ -497,8 +489,14 @@ public static partial class PuckParser {
         }
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var tokenRow)) {
+        if (!TryReadName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, spelling: out var tokenRowSpelling, text: out var tokenRow)) {
             throw CreateException(context: context, message: $"Expected a token-domain row name after 'pile {display} of'");
+        }
+
+        var tokenRowExpression = tokenRowSpelling.Expression;
+
+        if (tokenRowExpression is not null) {
+            tokenRow = string.Empty;
         }
 
         var modifiers = ParseStateModifiers(context: context, keyword: "pile", vocabulary: vocabulary);
@@ -532,7 +530,7 @@ public static partial class PuckParser {
 
         var len = (cursor.Offset - startOffset);
 
-        return new StatePileDeclarationNode(Column: col, FamilyMembers: familyMembers, FamilySize: familySize, Initializer: initializer, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, TokenRow: tokenRow, Tokens: tokens);
+        return new StatePileDeclarationNode(Column: col, FamilyMembers: familyMembers, FamilySize: familySize, Initializer: initializer, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, TokenRow: tokenRow, TokenRowExpression: tokenRowExpression, Tokens: tokens);
     }
     private static StatePileTokenNode ParseStatePileToken(ParseContext context) {
         var cursor = context.Scanner.Cursor;
@@ -557,7 +555,7 @@ public static partial class PuckParser {
 
         ParseFamily(context: context, keyword: "grid", memberIndex: out var memberIndex, members: out var familyMembers, name: display, size: out var familySize);
 
-        var enumName = ReadEnumAnnotation(context: context, diagnostics: diagnostics, keyword: "grid", name: display, span: out var enumSpan);
+        var enumName = ReadEnumAnnotation(context: context, kind: out var kind, span: out var enumSpan);
 
         var modifiers = ParseStateModifiers(context: context, keyword: "grid", vocabulary: vocabulary);
         IReadOnlyList<StatementNode> cells = [];
@@ -571,25 +569,34 @@ public static partial class PuckParser {
 
         var len = (cursor.Offset - startOffset);
 
-        return new StateGridDeclarationNode(Cells: cells, Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, HasBody: hasBody, Kind: string.Empty, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset) { EnumSpan = enumSpan };
+        return new StateGridDeclarationNode(Cells: cells, Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, HasBody: hasBody, Kind: kind, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset) { EnumSpan = enumSpan };
     }
-    // Zero or more `name(args)` calls, chained: `bounds(...) advance(...)`. Each candidate is read speculatively —
-    // an identifier not immediately followed by '(' belongs to whatever statement comes next (the next declaration,
-    // an unrelated block), so the cursor rewinds rather than consuming a token this declaration does not own,
-    // unless the vocabulary says a declaration of this keyword writes that name bare.
+    // Zero or more `name(args)` calls, chained on the declaration's line: `bounds(...) advance(...)`. Each candidate is
+    // read speculatively — an identifier not immediately followed by '(' belongs to whatever statement comes next (the
+    // next declaration, an unrelated block), so the cursor rewinds rather than consuming a token this declaration does
+    // not own, unless the vocabulary says a declaration of this keyword writes that name bare. A call on a later line
+    // is the next statement (a template call after a declaration in a `world { }` block), never a modifier.
     private static List<StateModifierNode> ParseStateModifiers(ParseContext context, string keyword, IDocumentVocabulary? vocabulary) {
         var modifiers = new List<StateModifierNode>();
         var cursor = context.Scanner.Cursor;
 
         while (true) {
             var saved = cursor.Position;
+            // The line the declaration so far ends on: a value's parse may already have stepped over the line break.
+            var written = cursor.Offset;
+
+            while ((written > 0) && char.IsWhiteSpace(c: context.Scanner.Buffer[(written - 1)])) {
+                written--;
+            }
+
+            var (endLine, _) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: Math.Max(val1: 0, val2: (written - 1)));
 
             SkipWhiteSpace(context: context);
             var startOffset = cursor.Offset;
 
             var (line, col) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: startOffset);
 
-            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var modifierName)) {
+            if ((line != endLine) || !TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var modifierName)) {
                 cursor.ResetPosition(position: saved);
                 break;
             }

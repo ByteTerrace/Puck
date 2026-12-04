@@ -187,7 +187,7 @@ public sealed class SessionShadowDeliveryLawTests {
         var original = replacement with {
             RenderRaw = replacement.Render with {
                 Lighting = new WorldRenderLighting(Lights: [
-                    new WorldRenderLight.Directional(Name: "retired", Shadow: WorldShadowMode.Always),
+                    new WorldRenderLight.Directional(Name: "retired", Shadow: WorldShadowMode.Always, Illuminance: new BindableScalar(literal: 1f)),
                 ]),
             },
         };

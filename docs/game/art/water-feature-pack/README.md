@@ -146,7 +146,7 @@ for the checks.
 - Can the same pool material keep the mint shallows clear over warm stones
   and the plunge pocket dark from both lift heights, with authored depth
   bands stable at grazing angles and when the eye crosses the waterline?
-  [Rendering gaps 5 and 9](../../../plans/rendering-research.md#engine-gaps-filled-first)
+  [Engine gaps 5 and 9](../../../plans/open-items.md#the-engine-gaps)
 - Can the fall’s authored flow carry a single foam pattern across the lip
   and stretch it as it accelerates, then break the foam into surface ripples
   where that same sheet lands? [Flow and depth work](../../../plans/water.md#w2s-field-source)
@@ -162,7 +162,7 @@ for the checks.
   night? [Glass rendering](../../../rendering/sdf/handbook/lighting-and-shading.md#glass)
 - Can an author set distinct cel bands and ink weights for ice cuts, matte
   snow, and wet wall contacts at several distances, with the strongest
-  contours staying stable in motion? [Authored shading](../../../../.claude/skills/rendering/references/authored-shading.md)
+  contours staying stable in motion? [Authored shading](../../../rendering/sdf/handbook/lighting-and-shading.md#shading-switches)
 
 ## Concept art review
 

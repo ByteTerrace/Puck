@@ -2,7 +2,7 @@
 
 A relief mask scales a creation's noise relief down inside regions the author
 draws with shapes, so a lake's bowl or a building pad stands where its shapes
-put it ([the terrain plan's gap 4](../terrain-pass.md#the-relief-mask)). It is
+put it ([the terrain plan's gap 4](../terrain-pass.md#open-order-of-work)). It is
 built as a short field scope in the instruction stream. Two adversarial
 reviews of that form found 21 defects between them, and the second review
 found ten after a round of fixes that was meant to close the first eleven.
@@ -119,7 +119,7 @@ changes its approach, so the form changes.
 
 The document is unchanged: `noise.masks` holds entries of `shapes`, `fade`,
 `start`, `inside` and `outside`
-(`CreationReliefMaskDocument`, [the plan's table](../terrain-pass.md#what-an-author-writes)).
+(`CreationReliefMaskDocument`, [the register's table](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface)).
 Everything is in the creation's units and frame. Three behaviours differ from
 the built form:
 
@@ -518,7 +518,7 @@ exactly these:
   The slope bound holds either way, because it needs only a 1-Lipschitz field.
 - **Wherever `inside` is zero** the relief's term is exactly zero on and
   inside the region, bit-exact in the fixed-point field and within float
-  rounding in the bake's samples, as [the plan states](../terrain-pass.md#what-stays-exact).
+  rounding in the bake's samples, as [the register states](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
 - **A shape a few raws thin reads differently in the two readers.** The
   design review's ellipsoid has a radius of 7.49 raws in float and 7 in fixed
   point, and its two fields differ by that ratio far from it. That is true of
@@ -687,8 +687,8 @@ table's, per field unit, until step 4. `SdfLaneContractLawTests` holds the
 three gradient witnesses and the fold refusals, and
 `ReliefStepBoundLawTests` holds the stamped scope's bound equal to
 `CreationNoiseDocument.StepFactor` at scales 1, 64 and 1/64, masked and not.
-A relief after a fold stays open work in
-[the terrain plan](../terrain-pass.md#a-relief-after-a-fold).
+A relief after a fold stays refused, and what would admit it is recorded in
+[the register](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
 
 ### 3. An instruction and its operand travel as one value
 
@@ -720,8 +720,8 @@ alongside):
   document's masks once and passing them, with no scale applied;
 - the canonicalizer validating through the door and storing snapped bands;
 - everything in [what it deletes](#what-it-deletes);
-- the plan's lowering and exactness sections, the
-  [sync pair](../../../.claude/skills/rendering/references/sync-pairs.md#instruction-semantics-shared-by-both-interpreters)
+- the plan's lowering and exactness sections, the sync pair (the rendering
+  skill's [instruction set](../../../.claude/skills/rendering/SKILL.md#changing-the-instruction-set))
   and the authoring skill rewritten to the new form in the same change.
 
 *Checks:*
@@ -1194,8 +1194,8 @@ One change, since no half of it stands alone:
 - the canonicalizer validating through the door, storing snapped bands and
   omitting a mask of equal weights;
 - everything in [what the row form deletes](#what-the-row-form-deletes);
-- the terrain plan's lowering and exactness sections, the
-  [sync pair](../../../.claude/skills/rendering/references/sync-pairs.md#instruction-semantics-shared-by-both-interpreters)
+- the terrain plan's lowering and exactness sections, the sync pair (the
+  rendering skill's [instruction set](../../../.claude/skills/rendering/SKILL.md#changing-the-instruction-set))
   and the authoring skill rewritten to the row form.
 
 *Checks:*

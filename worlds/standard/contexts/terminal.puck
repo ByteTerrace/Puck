@@ -251,9 +251,9 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
       }
       // Each terminal's `at`, keyed by its number, so the reach a body keeps reads the one terminal it is near.
       for (axis, a) in ["X", "Y", "Z"] {
-        table $"terminalSpot{axis}" capacity(count) {
+        table $"terminalSpot{axis}": Fixed capacity(count) {
           for (terminal, i) in terminals {
-            [i + 1] = toFixed(terminal.at[a])
+            [i + 1] = terminal.at[a]
           }
         }
       }

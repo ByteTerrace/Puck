@@ -97,10 +97,9 @@ public static class PuckDiagnosticCodes {
     public const string ArgumentWrittenQuoted = "PUCK111";
     /// <summary>Operand text that <c>ExpressionSpelling</c> refused.</summary>
     public const string OperandParse = "PUCK002";
-    /// <summary>PUCK107: a <c>table</c>/<c>slot</c>/<c>grid</c> declaration spells its cell kind explicitly
-    /// (<c>: Int</c>, <c>: Fixed</c>, ...); the kind is inferred from the row's cells, value, and modifiers, so the
-    /// annotation is dropped rather than written.</summary>
-    public const string StateDeclarationKindAnnotated = "PUCK107";
+    /// <summary>PUCK107: a <c>table</c>/<c>slot</c>/<c>grid</c> declaration's <c>: Type</c> names a record, whose
+    /// instances a <c>pool</c> holds; a row's cells take a cell kind or an enum.</summary>
+    public const string StateDeclarationNamesRecord = "PUCK107";
     /// <summary>PUCK108: a <c>local</c> spells its kind explicitly (<c>: Int</c>/<c>: Fixed</c> or <c>as Int</c>/
     /// <c>as Fixed</c>); the kind is inferred from its expression, so the annotation is dropped rather than
     /// written.</summary>
@@ -355,6 +354,9 @@ public static class PuckDiagnosticCodes {
     /// cannot compose: two arrays append and two objects merge member by member, so what is refused is a member both
     /// set, which would otherwise drop the earlier one silently.</summary>
     public const string RepeatedMember = "PUCK140";
+    /// <summary>PUCK141: the formatter's printed text, parsed again, is not the document the source holds, so the
+    /// format is refused and the source left as written.</summary>
+    public const string FormatRoundTrip = "PUCK141";
 
     private static readonly FrozenSet<string> DeclaredCodes = typeof(PuckDiagnosticCodes)
         .GetFields(bindingAttr: System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

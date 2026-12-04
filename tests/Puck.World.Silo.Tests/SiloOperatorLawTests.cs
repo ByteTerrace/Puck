@@ -174,9 +174,9 @@ public sealed class SiloOperatorLawTests {
         using var attached = await attachTask;
         Assert.True(condition: silo.Instances.TryGet(name: "row", instance: out var instance));
         var server = instance!.Server;
-        var peer = server.Population.PeerPrincipal(index: 5);
-
-        Assert.True(condition: server.IsLivePeer(principal: peer));
+        var population = server.Population;
+        var peerSlots = Enumerable.Range(start: population.LocalSeatCount, count: population.PeerCapacity);
+        var peer = Assert.Single(collection: peerSlots.Select(population.PeerPrincipal), predicate: server.IsLivePeer);
 
         var updatedAdmission = (removeEntry
             ? new[] { otherEntry }
@@ -239,7 +239,8 @@ public sealed class SiloOperatorLawTests {
             await Task.Yield();
         }
         using var replacement = await replacementTask;
-        Assert.True(condition: (server.IsLivePeer(principal: server.Population.PeerPrincipal(index: 4)) || server.IsLivePeer(principal: server.Population.PeerPrincipal(index: 5))));
+        var replacementPeer = Assert.Single(collection: peerSlots.Select(server.Population.PeerPrincipal), predicate: server.IsLivePeer);
+        Assert.NotEqual(expected: peer, actual: replacementPeer);
     }
     private sealed class ProbeModule : ICommandModule {
         public IEnumerable<CommandDefinition> GetCommands() {

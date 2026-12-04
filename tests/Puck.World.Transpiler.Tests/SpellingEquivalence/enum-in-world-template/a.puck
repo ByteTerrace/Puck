@@ -1,0 +1,17 @@
+// A template called inside a world block may declare the enum its rows are drawn from beside them.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+template moodRow(name) {
+  enum Mood {
+    Calm
+    Wild
+  }
+  slot name: Mood = Mood.Wild
+}
+
+state {
+  world {
+    moodRow(name: "mood")
+  }
+}

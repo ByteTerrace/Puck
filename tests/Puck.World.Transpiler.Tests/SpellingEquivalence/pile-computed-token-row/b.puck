@@ -1,0 +1,14 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table redTokens capacity(4) {
+      c0 = 0
+      c1 = 1
+      c2 = 2
+      c3 = 3
+    }
+    pile redDeck of redTokens capacity(4) = ["c0", "c1", "c2", "c3"]
+  }
+}

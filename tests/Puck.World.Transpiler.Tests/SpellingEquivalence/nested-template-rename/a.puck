@@ -1,0 +1,14 @@
+// A bare parameter naming a block nested in a template's body is renamed as one directly in the body is.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+template counter(row) {
+  state {
+    world {
+      slot row = 0
+    }
+  }
+}
+
+counter(row: "hits")
+counter(row: "misses")

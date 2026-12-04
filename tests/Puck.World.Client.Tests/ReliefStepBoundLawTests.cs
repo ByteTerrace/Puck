@@ -9,8 +9,8 @@ using Xunit;
 namespace Puck.World.Client.Tests;
 
 /// <summary>
-/// A creation's relief is charged in the frame it samples, through its stamp's scale (step 2 of
-/// docs/plans/terrain-pass/relief-mask-design.md): the relieved scope's recorded bound is the document's own step factor
+/// A creation's relief is charged in the frame it samples, through its stamp's scale:
+/// the relieved scope's recorded bound is the document's own step factor
 /// (<see cref="CreationNoiseDocument.StepFactor"/>) at every stamp scale, where it once held only at scale one. A
 /// <c>puck.sdf.v1</c> relief after a cell fold, which no step bound covers, is refused at decode naming its ops.
 /// </summary>
