@@ -240,7 +240,7 @@ proof of completion removes them, and never asks a fence: a reusable slot fence
 reads signaled after an abandoned submission and after a loss's teardown drain
 alike. `SdfShadeSlots` is the one door: a recording captures its residency and
 plan, only a pass that drew is armed (`ShaderPipelineRenderNode.SubmitPackageReadbacks`),
-and the node's wait of the slot (`IRenderGraphPackageReadback.Completed`) or a
+and the node's wait of the slot (`IRenderGraphSlotObserver.Completed`) or a
 released recorder's next package frame (`SdfShadeReleases`) completes it. A device
 loss before either proof marks the submission lost, and it stays reported for the
 quarantine. The quarantine and the calibration of `MaxWork` belong to the remaining
