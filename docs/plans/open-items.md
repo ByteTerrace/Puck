@@ -5001,8 +5001,8 @@ author's, and the engine supplies scheduling, wiring, dormancy and cost.
 ### Lock-on and marks
 
 Owner: play lane · ordinary · Next: the marker drawn in the world. Lock-on
-(`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`) are
-built.
+(`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`) run
+in the standard; what remains is drawing a mark where it stands.
 
 - [high] A mark is drawn in the world only by the companion flying to it: an
   authored marker at each mark and ping, a placement per seat whose `shift`
