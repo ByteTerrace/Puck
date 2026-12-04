@@ -1042,8 +1042,13 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    learns them, so two writes between two services never hide the first
    frame's label. A probe's output ring carries the union of the labels of every
    export frame and every other probe's output its run could have sampled since
-   the ring was provisioned, with its current sources' labels added when it is
-   read (`IWorldImportFeed.ContentLabel`), and the one acquisition of a probe's
+   the ring was provisioned: a source joins the ring's provenance when it is
+   first read and leaves it only when the ring is released, whatever the
+   sockets bind later and whether or not the run still stands, every read of
+   the ring's label drains each export's unread labels, and a ring released
+   before a ring that read it first carries its provenance into that reader
+   (`WorldScreenBinder.ProbeFeed.Release`). That label is read as
+   `IWorldImportFeed.ContentLabel`, and the one acquisition of a probe's
    image (`WorldImageFeedProducer.TryAcquireOutput`) carries that label. The
    frame thread services probes (`WorldProbes.CaptureFrame`) before it produces
    the frame and latches it, while spans close on the ingress thread, so a cut
@@ -1059,7 +1064,13 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    probe as unwritten (`sdfMeshIrradianceShown`), drops the camera samples, and
    forces a capture whose relight reaches the probes the views read first. The
    cut frame and every frame after carry none of the cut screen's light, at the
-   cost of one relight and no retrace. A capture carries
+   cost of one relight and no retrace. The key word holds the epoch wrapped to
+   20 bits, and the comparison never aliases: every 2^18 lighting jumps the
+   volume starts an epoch era (`SdfMeshIrradiance.StartEra`), withdrawing its
+   publication, laying itself out afresh and raising the floor to the era's
+   first epoch, and the device's first relight of the era clears its table, so
+   every probe a reader reaches and the floor lie within a quarter of the
+   range. A capture carries
    its frame's label (`FrameCaptureResult.Label`), the hold keeps it, and
    `WorldFrameComparison.Seat` is the one read of a hold, which the draw, the
    measure and the echo all go through and which drops a refused hold; a hold
@@ -1107,6 +1118,17 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    remade; two equal base scenes with different child routes each draw their
    own children.
 5. **The presenter's owed replacement.**
+   *Built, the check below not yet run.* The runtime keeps the union of the
+   labels of the root surfaces it handed out since it last asked for a
+   replacement, and the first frame whose latch refuses that union hands its
+   surface marked `Surface.ReplacesShown`, empty or not
+   (`RenderGraphRuntime.Handed`). The window host keeps the mark on every
+   surface it hands its presenter until a present succeeds, so a minimized
+   window, a device loss or a skipped present never drops it. Both presenters
+   present a marked surface, or a cleared back buffer when the surface is empty
+   or the display encode is still building, counted as `presentation.cleared`;
+   Vulkan waits up to a bounded time for a swapchain image rather than skip a
+   marked frame, and a frame still skipped stays owed.
    *Check, windowed, both backends:* with the encode forced to rebuild at the
    cut, every presentation opportunity from the cut until the replacement
    either presents the replacement or the clear; the skipped-present counter
