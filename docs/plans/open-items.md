@@ -138,8 +138,9 @@ over but this repository:
      rules and that a `row[$each]` text row holds one cell per body.
    - **The moon** is its own package (`worlds/moon`), linked by the fresh
      debug world and the world-link lab; its open work is in
-     [valley and moons](valley-and-moons.md). The gallery keeps its own
-     moon-frame until the owner says how the gallery moves onto the package.
+     [valley and moons](valley-and-moons.md). The gallery imports the
+     package's `frame.puck` library for its sun star and space (`day-system.puck`)
+     and links nothing.
 5. Read the Azure release run started on the final tip, fix what is red, and
    push to `main` when it is green. The host release ships only the official
    package ([the release](#the-release)). Then work [Next](#next) inside the

@@ -8,7 +8,11 @@ world ([../debug/moon-link.puck](../debug/moon-link.puck)). Any other world may
 link it with a door alone, as the world-link lab does
 ([../debug/labs/world-link.puck](../debug/labs/world-link.puck)): the moon's
 frame sends each traveller back out of the door it came through. The gallery
-links no other world, so it shows no moon.
+links no other world, so it shows no moon; it imports `frame.puck` as a
+library alone, for the sun's star and the space past the air, and keeps its own
+day, sun path and companion ([../gallery/day-system.puck](../gallery/day-system.puck)).
+A library import selects the names it takes (`import "../moon/frame" { sunStar }`),
+so the package's day (`systemDay*`) and `sunTurn` stay out of the importer's scope.
 
 | File | What it holds |
 |---|---|

@@ -1,4 +1,4 @@
-// The gallery's time of day: the standard's day cycle (skies.puck) under the system's sun (moon-frame.puck's
+// The gallery's time of day: the standard's day cycle (skies.puck) under the moon package's sun (day-system.puck's
 // `sunStar`), a 24-minute day that starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
 // This document owns the gallery's sun: the hall and every other place here are lit by it. A 24-minute day turns the sun a
 // quarter of a degree a second, slow enough to watch the shadows creep and fast enough that a session sees a sunset.
@@ -7,7 +7,8 @@
 // Write `day` to move the time, and its advance to hold the sun.
 
 import "../standard/skies"
-import "moon-frame"
+import "../standard/stars"
+import "day-system"
 import "air"
 // The hall keys its exposure floor on the day.
 exports {
@@ -67,10 +68,10 @@ let sunByHeight = {
 }
 
 dayCycle(
-  daySeconds: sharedDaySeconds,
-  start: sharedDayStart,
-  noonElevation: sharedNoonElevation,
-  heading: sharedSunHeading,
+  daySeconds: galleryDaySeconds,
+  start: galleryDayStart,
+  noonElevation: galleryNoonElevation,
+  heading: gallerySunHeading,
   daystar: sunStar,
   illuminance: sunByHeight,
   airOpacity: airFade,
@@ -93,8 +94,8 @@ dayCycle(
   // The gallery links no other world, so its sky shows no moon; a world that links the moon's own package adds the
   // moon's view here.
   bodies: [
-    // The sun's companion (moon-frame.puck's `companionStar`) on its turn about the sun (the `pair` clock, which
-    // sun-watch.puck adopts from the sun's world), drawn over the sun's disc where the two meet.
+    // The sun's companion (day-system.puck's `companionStar`) on its turn about the sun (the `pair` clock), drawn over
+    // the sun's disc where the two meet.
     starDisc(of: companionStar, name: "companion", color: companionStar.color)
   ],
   // The companion's light: a second, redder light and a second shadow, risen and set with the sun and dimmed by the
