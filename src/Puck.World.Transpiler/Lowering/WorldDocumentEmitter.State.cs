@@ -1458,6 +1458,10 @@ public static partial class WorldDocumentEmitter {
                 value = d;
 
                 return true;
+            case LiteralExpressionNode { Unit: null, Value: decimal exact }:
+                value = (double)exact;
+
+                return true;
             default:
                 value = 0.0;
 

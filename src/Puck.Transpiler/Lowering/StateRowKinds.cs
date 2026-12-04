@@ -42,7 +42,19 @@ public static class StateRowKinds {
         }
     }
 
-    private static ExpressionNode? FixedArgument(ExpressionNode value) =>
-        (value is CallExpressionNode { Name: "toFixed", Arguments: [{ Name: null } argument] } &&
-            value.Trivia.IsEmpty && argument.Trivia.IsEmpty ? argument.Value : null);
+    private static ExpressionNode? FixedArgument(ExpressionNode value) {
+        if ((value is not CallExpressionNode { Name: "toFixed", Arguments: [{ Name: null } argument] }) ||
+            HasComments(value.Trivia) || HasComments(argument.Trivia)) {
+            return null;
+        }
+
+        return (ExpressionNode)argument.Value.WithTrivia(argument.Value.Trivia with {
+            OnNewLine = value.Trivia.OnNewLine,
+            Separated = value.Trivia.Separated,
+        });
+    }
+
+    private static bool HasComments(SyntaxTrivia trivia) =>
+        (trivia.Leading.Count != 0 || trivia.Inner.Count != 0 || trivia.Alternate.Count != 0 || trivia.Header.Count != 0 ||
+            trivia.Trailing is not null || trivia.Opening is not null);
 }

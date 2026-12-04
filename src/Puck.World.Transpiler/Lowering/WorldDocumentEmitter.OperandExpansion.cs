@@ -49,20 +49,15 @@ public static partial class WorldDocumentEmitter {
             var accumulated = Fold(node: Expand(node: initial.Value, operand: operand), operand: operand);
 
             foreach (var element in items) {
-                var body = Expand(node: BindName(name: item, node: step.Body, operand: operand, value: element), operand: operand);
-
-                if (IsCompileTime(node: accumulated)) {
-                    accumulated = Expand(node: BindName(name: step.Binder, node: body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: accumulated, operand: operand), scope)), operand: operand);
-                } else if ((Reads(name: step.Binder, node: body) > 1) && !IsPlainRead(node: accumulated)) {
+                var body = BindName(name: item, node: step.Body, operand: operand, value: element);
+                if (InlineBinding(name: step.Binder, body: body, value: accumulated, operand: operand) is not { } next) {
                     Refuse(message: DiagnosticText.Compose(
                         fix: $"Read '{step.Binder}' once in the step, or fold part of the list into a rule local ('local part = reduce(…)') and reduce from it",
                         problem: $"reduce's step reads its accumulator '{step.Binder}' more than once, and the accumulator reads state, so writing each step in place would evaluate the steps before it again"
                     ), span: operand.Span);
                     return new Syntax.Literal(Value: 0m);
-                } else {
-                    accumulated = Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [step.Binder] = accumulated }, node: body);
                 }
-                accumulated = Fold(node: accumulated, operand: operand);
+                accumulated = Fold(node: next, operand: operand);
             }
             return accumulated;
         }
@@ -184,19 +179,26 @@ public static partial class WorldDocumentEmitter {
         private Syntax.SyntaxNode ExpandLet(Syntax.SourceLet let, OperandExpressionNode operand) {
             var value = Expand(node: let.Value, operand: operand);
 
-            if (IsCompileTime(node: value)) {
-                return Expand(node: BindName(name: let.Name, node: let.Body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: value, operand: operand), scope)), operand: operand);
+            if (InlineBinding(name: let.Name, body: let.Body, value: value, operand: operand) is { } expanded) {
+                return expanded;
             }
-            var body = Expand(node: let.Body, operand: operand);
 
-            if ((Reads(name: let.Name, node: body) > 1) && !IsPlainRead(node: value)) {
-                Refuse(message: DiagnosticText.Compose(
-                    fix: $"Declare it as a rule local ('local {let.Name} = …'), which is evaluated once, and read the local",
-                    problem: $"The let '{let.Name}' holds a value that reads state, and its body reads it more than once, so writing the value in place would evaluate it each time"
-                ), span: operand.Span);
-                return new Syntax.Literal(Value: 0m);
+            Refuse(message: DiagnosticText.Compose(
+                fix: $"Declare it as a rule local ('local {let.Name} = …'), which is evaluated once, and read the local",
+                problem: $"The let '{let.Name}' holds a value that reads state, and its body reads it more than once, so writing the value in place would evaluate it each time"
+            ), span: operand.Span);
+            return new Syntax.Literal(Value: 0m);
+        }
+
+        private Syntax.SyntaxNode? InlineBinding(string name, Syntax.SyntaxNode body, Syntax.SyntaxNode value, OperandExpressionNode operand) {
+            if (IsCompileTime(node: value)) {
+                return Expand(node: BindName(name: name, node: body, operand: operand, value: DocumentLowering.LowerValue(ToCompileTime(node: value, operand: operand), scope)), operand: operand);
             }
-            return Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [let.Name] = value }, node: body);
+
+            body = Expand(node: body, operand: operand);
+            return ((Reads(name: name, node: body) > 1) && !IsPlainRead(node: value))
+                ? null
+                : Substitute(arguments: new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [name] = value }, node: body);
         }
         // How many times the body reads the name where it is not shadowed.
         private static int Reads(string name, Syntax.SyntaxNode node) => node switch {
