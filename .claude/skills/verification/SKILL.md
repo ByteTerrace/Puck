@@ -31,7 +31,7 @@ Every reading names its window and whether the world was settled. This section o
 - its bakes are done (`[sdf.mesh-bake] done` has printed);
 - every residency has landed (`world.residency` reads `all-landed`);
 - the shade programs are specialized (`world.shaders.tier` shows nothing `compiling`);
-- the lighting has converged (`SdfMeshIrradiance.MeasurementPending`), or under fast-moving lighting its geometry is settled and its relight within its age bound ([lighting changes](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
+- the lighting has settled (`SdfMeshIrradiance.MeasurementPending`): under still lighting nothing is owed and the history fill is done; under moving lighting (a day clock, a moving star, a keyed sky, read from the lighting each frame) the geometry is settled and the relight keeps within its age bound, a steady state the recurring relight and history fill belong to ([lighting changes](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
 - the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
 
 `WorldMeasurementState` computes these and stamps readings `settled` or `partial(<what is still moving>)`. Timing, capture and memory readings are never compared across windows or settled states. A deterministic count may be compared across builds when both sides were taken at the same settled state with the same endpoints.

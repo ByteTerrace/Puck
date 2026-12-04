@@ -80,7 +80,7 @@ public readonly record struct SdfMeshIrradianceParameters(bool Enabled, SdfMeshI
 /// the camera first), then the probes whose lighting is oldest. A relight reflects the light the volume holds about each
 /// hit, so bounce accumulates over successive relights; a probe is relit until it has taken one relight a sweep under
 /// the current lighting, and a lighting that changes every frame (a day's sun) keeps the relight cycling over the
-/// window at the rate the budget grants each second of wall time (<see cref="SdfFrame.IndirectBudget"/>), whatever the frame rate. Overload lengthens the
+/// window at the count the budget grants each staged frame (<see cref="SdfFrame.IndirectBudget"/>). Overload lengthens the
 /// lighting's age, never the frame, and is reported as an <c>[sdf.mesh-gi] behind</c> line. A lighting-converged frame relights its
 /// window from no bounce through every sweep before it renders, so its light depends on its scene, lighting and window
 /// alone. The dynamic draws (moving bodies) receive the volume's light and do not cast into it; an anchored light, which
@@ -940,32 +940,36 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return ((SettlingTerms(names: names) != SdfMeshSettling.None) ? string.Join(separator: ',', values: names) : "none");
     }
     /// <summary>Names what keeps this irradiance volume from being at rest for measurement, or <see langword="null"/> when
-    /// at rest: converged as <see cref="Converged"/> answers it, the answer the edit loop's <c>lit</c> stage reads too, and
-    /// with no settling term holding, no background history fill running or owed. Under a lighting that moves faster than
-    /// the volume settles (a day clock) the relight never stops and the history fill, which runs only when nothing is owed, never runs,
-    /// so the volume is at rest once it converges under that lighting; until then the answer names the settling terms (the
-    /// worker's with the traces and relights its list still owes) and either what keeps its geometry changing
-    /// (<c>moving-geometry-settling:</c> its terms), under which no relight rate converges, or, with its geometry settled,
-    /// whether its relight has yet to close a cycle or fell behind its age bound. Safe to read from any thread.</summary>
+    /// at rest: converged as <see cref="Converged"/> answers it, the answer the edit loop's <c>lit</c> stage reads too.
+    /// Under a still lighting that is no settling term holding and no background history fill running or owed. Under a
+    /// moving lighting (a day clock, a moving star, a keyed sky: its directionals or sky map moved again with the presented
+    /// clock within the budget's age target) the relight recurs with every capture, and the history fill, which runs only
+    /// when nothing is owed, runs between them, so both belong to the steady state: the volume is at rest once its geometry
+    /// is settled, no contained fault holds its work back and its relight keeps every readable probe within its age bound.
+    /// Until then the answer names the settling terms (the worker's with the traces and relights its list still owes) and
+    /// either what keeps its geometry changing (<c>moving-geometry-settling:</c> its terms), under which no relight rate
+    /// converges, or, with its geometry settled and no fault, whether its relight has yet to close a cycle or fell behind
+    /// its age bound. Safe to read from any thread.</summary>
     /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
     public string? MeasurementPending() {
         lock (m_gate) {
             var names = new List<string>();
+            var moving = MovingLighting;
 
             if (SettlingTerms(names: names) != SdfMeshSettling.None) {
-                if (ConvergedTerms) { return null; }
-                if (MovingLighting) {
+                if (ConvergedUnder(moving: moving)) { return null; }
+                if (moving) {
                     var geometry = new List<string>();
 
                     if (GeometryTerms(names: geometry)) {
                         names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
-                    } else {
+                    } else if (!RecoveringFromFault) {
                         names.Add(item: ((m_cycleStart == 0L) ? "moving-no-relight-cycle" : "moving-relight-behind"));
                     }
                 }
-            } else if (m_filling && (m_worker is { IsCompleted: false })) {
+            } else if (!moving && m_filling && (m_worker is { IsCompleted: false })) {
                 names.Add(item: "history-fill");
-            } else if (m_historyOwed) {
+            } else if (!moving && m_historyOwed) {
                 names.Add(item: "history-fill-owed");
             }
 
@@ -987,12 +991,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     /// <summary>Gets whether the volume's light has converged for the lighting it is given: it is not settling at all
-    /// (<see cref="Settling"/>), or, under a lighting that moves faster than the volume settles (a moving sun or star, a
-    /// keyed sky: a run of captures with no frame finding the volume at rest between them), its geometry is
-    /// settled (no scene build, trace or window refill owed and every traced probe written) and the latest relight cycle
-    /// kept every level's oldest probe a reader can read within its age bound, so the light it shows trails the lighting
-    /// by no more than the budget allows. A probe no view or bounce can read is relit once a reader can, and is not
-    /// judged. <see langword="false"/> before a relight cycle has been measured under a changing lighting.</summary>
+    /// (<see cref="Settling"/>), or, under a moving lighting (a sun a day clock turns, a moving star, a keyed sky: one whose
+    /// directionals or sky map moved with the presented clock twice within the budget's age target, the later within it of
+    /// now), its geometry is settled (no scene build, trace or window refill owed and every traced probe written), no
+    /// contained fault holds its work back, and the latest relight cycle kept every level's oldest probe a reader can read
+    /// within its age bound, so the light it shows trails the lighting by no more than the budget allows. A probe no view
+    /// or bounce can read is relit once a reader can, and is not judged. <see langword="false"/> before a relight cycle has
+    /// been measured under a moving lighting.</summary>
     public bool Converged {
         get {
             lock (m_gate) {
@@ -1001,7 +1006,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // Converged's terms; under the gate.
-    private bool ConvergedTerms => ((SettlingTerms(names: null) == SdfMeshSettling.None) || (MovingLighting && !GeometrySettling && (m_cycleStart != 0L) && !m_behind));
+    private bool ConvergedTerms => ConvergedUnder(moving: MovingLighting);
+    // Converged's terms under a lighting that moves or holds still (MovingLighting), which a caller that also names what it
+    // found reads once, since its answer turns as time passes; under the gate.
+    private bool ConvergedUnder(bool moving) =>
+        ((SettlingTerms(names: null) == SdfMeshSettling.None) || (moving && !GeometrySettling && !RecoveringFromFault && (m_cycleStart != 0L) && !m_behind));
 
     // Whether the latest relight cycle (Measure) found a level whose oldest probe exceeds its age bound.
     private bool m_behind;
@@ -2047,7 +2056,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
 
     /// <summary>Describes the volume: its tier's layout, the static scene, the lights it traces, the probes cached, the
-    /// work done since it last settled, its budget and its lighting's age.</summary>
+    /// work done since it last settled, whether its lighting moves, its budget and its lighting's age.</summary>
     /// <returns>One line.</returns>
     public string Describe() {
         lock (m_gate) {
@@ -2057,7 +2066,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
             foreach (var level in m_levels) { cached += level.Cache.Count; }
 
-            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} floor={m_floor} withdrawals={m_withdrawals} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-gi] {DescribeLayout()} first-light-owed={(OwesFirstLight ? "yes" : "no")} settling={DescribeSettling()} {DescribeMotion()} history-fill={(m_filling && (m_worker is { IsCompleted: false }) ? "running" : (m_historyOwed ? "owed" : "none"))} rays={SdfMeshProbeDepth.HitCount} bounce={(m_layout.Bounce ? "on" : "off")} triangles={(m_scene?.TriangleCount ?? 0)} scene-omitted={m_sceneOmitted.Length} faults={Counters.Read(kind: Faults)} lights={(m_lighting?.Points.Length ?? 0)} emitters={(m_lighting?.Emitters.Length ?? 0)}/{(m_scene?.Emitters.Length ?? 0)} cached={cached} lighting-version={m_lightingVersion} local-version={m_localVersion} lighting-epoch={(m_lighting?.Epoch ?? 0)} floor={m_floor} withdrawals={m_withdrawals} seen-relights-owed={(OwesSeenRelight ? "yes" : "no")} traced={m_traced} relit={m_relit} traced-rays={m_rays} {DescribeAge()} record-bytes={(SdfMeshIrradianceProbe.ProbeWords * sizeof(uint))} volume-bytes={m_volume.Bytes} table-device-bytes={buffers.DeviceLocal}");
         }
     }
 
@@ -2601,30 +2610,31 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         local.Add(value: faces.Value);
         local.Add(value: OpeningEmitters(frame: frame, grid: grid));
         var localKey = local.Value;
+        // The directionals as the capture keys them, on the grid, and as the frame gives them, which tell whether the
+        // lighting moves (ObserveMotion).
+        var directionals = DirectionalsDigest(lights: captureLights);
+        var given = (ReferenceEquals(objA: captureLights, objB: lights) ? directionals : DirectionalsDigest(lights: lights));
         var whole = ProbeHash.Create();
 
         whole.Add(value: localKey);
-
         whole.AddBits(value: grid.DirectionDegrees); whole.AddBits(value: grid.Radiance);
         whole.Add(value: (frame.ConvergesLighting ? 1U : 0U));
-        for (var index = 0; (index < captureLights.Count); index++) {
-            var light = captureLights[index];
-
-            if (light.Kind == SdfLightKind.Directional) { AddLight(hash: ref whole, index: index, light: RelitDirectional(light: in light)); }
-        }
+        whole.Add(value: directionals);
 
         var key = whole.Value;
+        var skyLit = ((frame.IndirectSources & SdfIndirectSources.Sky) != 0);
 
-        if ((frame.IndirectSources & SdfIndirectSources.Sky) != 0) {
+        if (skyLit) {
             frame.Sky.Pack(captureLights, frame.FarDistance, m_skyDetails, out skyBlock, m_skyLayers);
             sameSky = SdfSkyEnvironment.SameMap(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
         }
+        // Every frame, whatever the capture below decides.
+        ObserveMotion(clock: frame.Clock, directionals: given, layers: m_skyLayers, sky: in skyBlock, skyLit: skyLit);
         // A withdrawal's capture is taken at once, whatever the keys and the interval say (Withdraw).
         if ((key == m_lightingKey) && sameSky && (m_lighting is not null) && !m_withdrawOwed) {
             m_captureWaiting = false;
             m_capturedGeometry = m_geometry;
             Interlocked.Increment(location: ref m_lightingMatches);
-            EndMovingRun();
             return;
         }
         // The interval paces captures under a light that keeps moving. A capture also holds the installed scene's materials
@@ -2657,11 +2667,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_lightingSky = skyBlock;
         m_skyLayers.CopyTo(array: m_lightingSkyLayers, index: 0);
         Interlocked.Increment(location: ref m_lightingMatches);
-        if (skyOnly && captured.SkyMatches(other: m_lighting!, exact: (frame.ConvergesLighting || grid.Enabled))) {
-            EndMovingRun();
-            return;
-        }
-        m_movingCaptures++;
+        if (skyOnly && captured.SkyMatches(other: m_lighting!, exact: (frame.ConvergesLighting || grid.Enabled))) { return; }
         Volatile.Write(location: ref m_lightingVersion, value: (m_lightingVersion + 1));
         m_lighting = captured;
         NoteCapture(captured: captured);
@@ -2673,20 +2679,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Owe();
     }
     private long m_lightingMatches;
-    // The lightings captured in a row with no frame finding the volume at rest between them: the lighting moves faster than
-    // the volume settles once MovingCaptures are, whether it moves every frame (an unsnapped day clock) or a grid step at a
-    // time (a star crossing lightingGrid's lines more often than a drain lands). A frame whose lighting matches the captured
-    // one ends the run only once nothing is left to settle; under the gate.
-    private int m_movingCaptures;
-    // The captures in a row (m_movingCaptures) that mark a moving lighting, under which the volume is converged once its
-    // relight keeps within its age bound rather than once nothing is left to relight (Converged).
-    private const int MovingCaptures = 8;
-    private bool MovingLighting => (m_movingCaptures >= MovingCaptures);
-    // Ends the run of moving captures at a frame whose lighting matches the captured one, if the volume is at rest; under
-    // the gate.
-    private void EndMovingRun() {
-        if (SettlingTerms(names: null) == SdfMeshSettling.None) { m_movingCaptures = 0; }
-    }
     /// <summary>Gets how many staged frames the volume's lighting answered: each frame whose lighting it had captured
     /// already, or captured then. A frame whose changed lighting waits for the capture interval is not counted, so a
     /// count past one read at a frame that carried an edit says the volume holds the lighting of that edit or a later one.
@@ -2751,6 +2743,18 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Shadows: light.CastsShadow,
         Weight: light.Weight
     ));
+    // The digest of the part of each directional a relight reads (RelitDirectional), by slot.
+    private static ulong DirectionalsDigest(SdfLights lights) {
+        var hash = ProbeHash.Create();
+
+        for (var index = 0; (index < lights.Count); index++) {
+            var light = lights[index];
+
+            if (light.Kind == SdfLightKind.Directional) { AddLight(hash: ref hash, index: index, light: RelitDirectional(light: in light)); }
+        }
+
+        return hash.Value;
+    }
     // Whether a cell lies in a window's middle: an eighth of the window, at least one cell, short of each face.
     private static bool InMiddle((int X, int Y, int Z) cell, (int X, int Y, int Z) dims, (int X, int Y, int Z) low) =>
         (Middle(cell: cell.X, dims: dims.X, low: low.X) && Middle(cell: cell.Y, dims: dims.Y, low: low.Y) && Middle(cell: cell.Z, dims: dims.Z, low: low.Z));
