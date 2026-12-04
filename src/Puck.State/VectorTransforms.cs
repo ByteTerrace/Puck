@@ -212,41 +212,9 @@ public static class VectorTransforms {
 
         return true;
     }
-    /// <summary>Selects the top-K nearest or farthest matches from candidate vectors using a bounded buffer.</summary>
-    public static int SelectNearest(
-        ReadOnlySpan<NearestCandidate> candidates,
-        ReadOnlySpan<sbyte> query,
-        bool isFixedScore,
-        int k,
-        long? threshold,
-        CellName? excludeKey,
-        bool farthest,
-        Span<NearestMatch> results
-    ) {
-        if ((k <= 0) || (results.Length < k)) {
-            return 0;
-        }
-
-        var selection = new NearestSelection(query: query, results: results[..k], isFixedScore: isFixedScore, farthest: farthest, threshold: threshold);
-
-        for (var candidateIndex = 0; (candidateIndex < candidates.Length); candidateIndex++) {
-            ref readonly var candidate = ref candidates[candidateIndex];
-
-            if (excludeKey.HasValue && (candidate.Key == excludeKey.Value)) {
-                continue;
-            }
-
-            if (!candidate.Admitted) {
-                continue;
-            }
-
-            selection.Consider(key: candidate.Key, vector: candidate.Components.Span, squaredNorm: candidate.SquaredNorm);
-        }
-
-        return selection.Finish();
-    }
-
-    /// <summary>A single-pass, scratch-bounded selector over a borrowed result buffer.</summary>
+    /// <summary>The one ranking policy for vectors: a single-pass, scratch-bounded selector over a borrowed result
+    /// buffer. Runtime <c>nearest</c> and <c>puck embed probe</c> both rank through it, so a score and the order of equal
+    /// scores (by key, ordinal) are the same wherever a ranking is shown.</summary>
     /// <remarks>Offer all candidates, then call <see cref="Finish"/> once before reading the ranked buffer.</remarks>
     public ref struct NearestSelection {
         private readonly ReadOnlySpan<sbyte> m_query;
@@ -329,13 +297,6 @@ public static class VectorTransforms {
             return m_count;
         }
     }
-
-    private static long CandidateCosine(in NearestCandidate candidate, ReadOnlySpan<sbyte> query, long queryNorm) =>
-        SignedByteVectorFunctions.CosineFromProductsQ16(
-            dot: SignedByteVectorFunctions.Dot(left: candidate.Components.Span, right: query),
-            sumA: candidate.SquaredNorm ?? SignedByteVectorFunctions.SumOfSquares(components: candidate.Components.Span),
-            sumB: queryNorm
-        );
 
     private static void KeepBest(Span<NearestMatch> results, ref int count, bool farthest, NearestMatch item) {
         if (count == results.Length) {
@@ -436,48 +397,4 @@ public static class VectorTransforms {
         // Secondary tie-break: Key in ordinal order (ascending)
         return string.CompareOrdinal(strA: a.Key.Value, strB: b.Key.Value);
     }
-
-    /// <summary>Checks whether a vector can be remembered into a table, ensuring no existing cell is within the cosine similarity threshold.</summary>
-    /// <param name="existingCells">The existing cells in the destination table.</param>
-    /// <param name="key">The key of the vector to remember.</param>
-    /// <param name="vector">The vector components to remember.</param>
-    /// <param name="unlessWithinQ16">The cosine similarity threshold in Q48.16.</param>
-    /// <param name="matchingKey">The key of the matching cell if one is within threshold; otherwise <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> if the vector can be stored; <see langword="false"/> if a near-duplicate was found.</returns>
-    public static bool TryRemember(
-        ReadOnlySpan<NearestCandidate> existingCells,
-        CellName key,
-        ReadOnlySpan<sbyte> vector,
-        long unlessWithinQ16,
-        out CellName? matchingKey
-    ) {
-        var queryNorm = SignedByteVectorFunctions.SumOfSquares(components: vector);
-        for (var index = 0; (index < existingCells.Length); index++) {
-            ref readonly var candidate = ref existingCells[index];
-
-            if (candidate.Key == key) {
-                continue;
-            }
-
-            var cosine = CandidateCosine(candidate: in candidate, query: vector, queryNorm: queryNorm);
-
-            if (cosine >= unlessWithinQ16) {
-                matchingKey = candidate.Key;
-
-                return false;
-            }
-        }
-
-        matchingKey = null;
-
-        return true;
-    }
-}
-/// <summary>A candidate vector cell passed to vector search or transform kernels.</summary>
-/// <param name="Key">The candidate cell key.</param>
-/// <param name="Components">The vector components.</param>
-/// <param name="Admitted">Whether this candidate passes the where filter.</param>
-public readonly record struct NearestCandidate(CellName Key, ReadOnlyMemory<sbyte> Components, bool Admitted = true) {
-    /// <summary>The exact squared norm of these bytes, or null to compute it when scored.</summary>
-    public int? SquaredNorm { get; init; }
 }
