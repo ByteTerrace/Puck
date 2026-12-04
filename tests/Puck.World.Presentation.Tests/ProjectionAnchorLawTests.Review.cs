@@ -539,8 +539,11 @@ public sealed partial class ProjectionAnchorLawTests {
         );
         using var lease = server.AttachSink(sink: sink);
 
+        Fixtures.DeliverComposedDocument(server: server, sink: sink);
         Assert.True(condition: (keyframe < harness.Tick), userMessage: $"the keyframe at {keyframe} does not precede the join at {harness.Tick}");
         _ = harness.SeekAndProve(target: keyframe);
+        // The seek opens a generation, whose document is composed off the tick and sent once composed.
+        Fixtures.DeliverComposedDocument(server: server, sink: sink);
         harness.StepWithoutInput();
         Assert.Null(@object: sink.DetachReason);
 
