@@ -4656,17 +4656,19 @@ the conventions `.editorconfig` cannot express, each file parsed and written
 once.
 
 ```text
-puck format [<root=.>] [--check] [--configuration <name=Release>]
+puck format [<root=.>] [--check] [--allow-unchecked] [--configuration <name=Release>]
             [--only attr-order,member-groups,member-spacing,member-order,null-pattern,
                     string-merge,paren-clarity,logical-lines,arg-lines,ternary-lines,
                     init-order,trailing-comma,decl-spacing,literal-var,named-args,puck]
-puck format --file-list <json-array-of-paths> [--check] [--configuration <name>] [--only <passes>]
+puck format --file-list <json-array-of-paths> [--check] [--allow-unchecked] [--configuration <name>] [--only <passes>]
 ```
 
 `<root>` is a directory or a single source, resolved against the working
 directory. The walk takes every `.cs` and `.puck` file under it that the shared
-`FileWalk` admits (git's view of the tree, so nothing ignored), and skips the
-quarantined `experimental` trees. Generated C# (`*.g.cs`, `*.generated.cs`) is
+`FileWalk` admits (git's view of the tree, so nothing ignored), skips the
+quarantined `experimental` trees, and skips any subtree carrying a `.noformat`
+marker file (such as spelling-equivalence fixtures that must keep alternate
+spellings intact). Generated C# (`*.g.cs`, `*.generated.cs`) is
 never formatted.
 
 `--file-list` takes the path of a JSON file holding an array of paths, and both
@@ -4686,7 +4688,14 @@ writes, so run `--check` first on a tree nobody has swept.
 
 `--configuration` names the build the two semantic C# passes resolve symbols
 against. Passing one that has not been built skips every project rather than
-binding against another configuration's output.
+binding against another configuration's output, reports each skipped project as
+not checked by name, marks the summary incomplete, and exits 1 unless
+`--allow-unchecked` is passed.
+
+`--allow-unchecked` allows skipped (not checked) projects or ungrouped files in
+semantic passes without failing the run; they are still named and the summary
+still marks the run incomplete. Drift under `--check`, syntax errors, and
+unparseable sources still fail.
 
 ### `.puck` sources
 
@@ -4788,8 +4797,9 @@ Required braces are `.editorconfig`'s job (`IDE0011`, `csharp_prefer_braces`),
 applied by `dotnet format style`.
 
 Exit code is the worst of the phases: **0** clean or written, **1** drift under
-`--check` or a skipped rewrite, **2** a usage error, a missing root, an
-unreadable or unparseable source, or a tool failure.
+`--check`, a skipped rewrite, or unchecked semantic inputs without
+`--allow-unchecked`, **2** a usage error, a missing root, an unreadable or
+unparseable source, or a tool failure.
 
 ### Safety
 
@@ -4857,11 +4867,13 @@ unreadable or unparseable source, or a tool failure.
   global-usings file and any emitted generator output from that configuration's
   `obj/`.
 
-  A project is SKIPPED entire, in every mode, and the run exits 1, when the
-  requested configuration has no output, when an assembly the closure names is
-  not on disk, or when MSBuild cannot evaluate the project. Build it in that
-  configuration and run again. A file whose directory chain holds no `.csproj`
-  is likewise reported as skipped rather than counted as clean.
+  A project is reported as **not checked**, by name, in every mode — marking
+  the summary incomplete and exiting 1 unless `--allow-unchecked` is passed —
+  when the requested configuration has no output, when an assembly the closure
+  names is not on disk, or when MSBuild cannot evaluate the project. Build it
+  in that configuration and run again. A file whose directory chain holds no
+  `.csproj` and that no project compiles is likewise reported as not checked
+  rather than counted as clean.
 
   One MSBuild evaluation per project per run supplies both passes, and it builds
   nothing (`BuildProjectReferences=false`). One gap stays open and is counted
