@@ -2,6 +2,41 @@
 
 An active bard play style in `worlds/standard/` and `worlds/debug`: playing a worn wind instrument (analog breath trigger + four vent buttons) and dance-fighting in time to the world's shared `MusicClock`, with phrases mixing notes and moves. Built: `MusicClock`, sub-tick `$clock:<music>:phaseErrorAt` (`WorldInputMusicClock`), `player.calibrate`, `inputPatterns`, `CreationRig` / `CreationClip` pose clips and own-body effector targets (`WorldRigReads`), owning-seat pose guess (`WorldSeatInput.TryLead`), and `WorldHapticRow` / `WorldHapticDirector` (`instrument-beat-{seat}`).
 
+## What the owner asked for
+
+The owner's words, verbatim, kept as evidence beside the intent:
+
+- "Our avatar should be able to play some sort of wind instrument, like an
+  Ocarina (mentioned here only so you understand what I mean, DO NOT copy the
+  design). This should push our rendering in the sense that our avatar will
+  have to properly articulate and have nice visual fidelity in the
+  finger/hand/arm/body motions required for interesting stylized animations.
+  The player will press buttons in time to some music and when they do the
+  avatar will move as one might expect. This is work that goes across several
+  systems in order to prove/stretch Puck's capabilities. Consider an active
+  bard play style, in an action MMO setting, modernized for the futuristic
+  sort of design that we're going for with moth (FireFall, MegaMan, and
+  Anthem) also come to mind which should be obvious from our current moveset
+  and action controls."
+- "Dance fighting is a hilarious concept that the bard should employ to act as
+  an additional expression which might interplay with the instrument. Also
+  stresses the kinematics nicely."
+
+The intent, in this plan's words:
+
+1. The avatar visibly plays. Each press moves the finger, hand, arm and body
+   that a player would expect it to move, and the motion holds up close.
+2. Playing is timed. The player presses in time to music the world is
+   playing, and the timing matters.
+3. It is a way to play an action game, used while moving and fighting, and it
+   sits beside the dash and the existing controls.
+4. Dancing is a second expression of the same rhythm. Dance moves are attacks,
+   they are funny, and they trade off with the instrument.
+5. The instrument and the moves are original and belong to the Moth's
+   futuristic direction. No existing instrument or game is copied.
+6. The work is meant to load several systems at once and show where they must
+   improve.
+
 ## Remaining engine gaps
 
 - **Body render lanes (gap D):** expand beyond 4 per-body render lanes (`SdfLanes`, 3 already used on the Moth) so four vents, breath and beat pulse can drive separate emissives.

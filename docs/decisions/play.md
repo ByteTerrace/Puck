@@ -868,8 +868,19 @@ instrument and dance fighting on the world's beat,
 [instrument and dance play](../plans/instrument-play.md)), play by solving and
 play by calculating. The last two are handles for ideas, not a literal healer or
 a literal spreadsheet; which one harms, protects or heals is not asked, and the
-picture of the avatar doing it comes before the gameplay. An ideation round put
-four questions to the owner.
+picture of the avatar doing it comes before the gameplay. The owner's words on
+the other two: "puzzle-healer, and spreadsheet-mage. These are not literal,
+just the most abstract + direct way I could think to express the concept.
+Solving puzzles or maths or riddles, who knows to do damage, tank, heal,
+whatever. We don't have to decide the exact mechanics or which does damage or
+heals, etc. We just have to come up with the avatar interactions for now and
+work out the gameplay once the engine is capable of expressing such things."
+And: "we have to figure out what they even mean", with the owner's examples of
+where the answer might lie: "a much more refined and improved actiony version
+of the alchemy game"; "what might work in a group setting"; "maybe each class
+has their own instrument/toy/tool/totem"; "maybe players mix and match, their
+class is a result of the current configuration". An ideation round put four
+questions to the owner.
 
 **What the owner chose** (the owner's rulings):
 
@@ -906,6 +917,42 @@ The first tools may meet at one place, a moving gate a newcomer watches,
 crosses and then helps the next person through. The design for geometry that
 changes on a body is the longest piece of work here; it opens as a design lane
 without waiting for the bard to finish.
+
+## The owner's answers on the debug world's composition
+
+- **The avatar studio stays a pavilion on the south-east lawn**: a photo area
+  for visitors that happens to be a studio. The owner's rule for the whole
+  world is that most of its features are debug tools disguised as
+  architecture.
+- **The stream follows a centre-west course** to the pool (the lead's call,
+  which the owner deferred). Its condition is that it forces the water
+  interactions properly: swimming and buoyancy in the medium, flow and spill
+  across basins, depth read by regions, and bodies and creatures meeting the
+  water at the bridge, the banks and the pool. [The water plan](../plans/water.md)'s
+  checks cover each.
+- **Tree variety:** several families that are interestingly varied and
+  distinct, not one form or a binary choice. They read as different species at
+  a glance, and each family varies in height, crown, lean and palette, so no
+  two placed trees look cloned.
+- **Time of day varies, and the sun's direction is authored.** The valley's
+  light runs through an authored cycle rather than one fixed sun.
+- **The Moth climbs:** an indoor rock-climbing wall is a must-have; it stands
+  in the nave before the north edge in bay 10 and climbs to level 3
+  ([the climbing wall](../../worlds/gallery/README.md#the-climbing-wall)).
+  Climbability scales from one wall to a whole world, because the owner
+  expects some worlds to be fully climbable. It is authored policy resolved
+  from contact, with precedence:
+  - a world default (the debug world: not climbable; a fully climbable world:
+    climbable);
+  - a material or surface class over the default (the debug world's
+    rock-wall material is climbable; a climbable world can opt out ice or
+    glass);
+  - a placement over its material.
+
+  The ability (reach, speed, stamina) stays in the standard's climbing
+  action. The engine only resolves climbability at contact, at the same
+  per-contact cost whatever the world's default, so a fully climbable world
+  costs no more per contact than one wall does.
 
 ## Decided here
 

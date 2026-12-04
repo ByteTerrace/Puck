@@ -22,6 +22,30 @@ world model's invariants; each is stated below with the ruling it rests on.
 Three stay the owner's, and the owner has deferred them
 ([deferred calls](#the-owners-deferred-calls)).
 
+## What the owner said in the MMO foundations round
+
+The owner's statements the round worked from, beside the purpose AGENTS.md
+records:
+
+- Portals are meant to solve many of an MMO's hard problems.
+- The card and board game systems exist to satisfy the "casino fantasy" that
+  many RPGs implement poorly.
+- Puck's world model (every zone, character and server is the same kind of
+  world, with its authority placed per world) changes how nearly everything is
+  implemented. Remote servers can and will be authoritative; escrow and the
+  related concepts exist because of the tension between worlds of different
+  authority.
+- Visible portals are the wrong default for shards and layers; hidden seams may
+  fit them.
+- The line between client and server is blurred in Puck because of federation.
+  Direct player-to-player interaction, if implemented, is in effect raw PvP.
+- Azure and Entra are one provider, not the design: identity, issuance, key
+  lifetimes, revocation, storage and hosting sit behind Puck's own
+  abstractions, so Puck could move off Azure.
+- Local games reveal the MMO ([the ruling](play.md#the-game)); it came after
+  the round closed and changes none of its decisions, but puts the move from a
+  local authority to a hosted one into a player's first hours.
+
 ## Three answers for anything worth fighting over
 
 **Decided.** Every class of value takes one of three answers, chosen by the

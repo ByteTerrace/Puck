@@ -2578,6 +2578,65 @@ assigned when its document composes (`WorldFaceCatalog`); while its door is shut
 (`WorldPortalClosures`) its owner holds no session through it, so it shows no
 picture, wants no slot and asks for no image
 ([portals in play](../plans/portals-in-play.md)).
+## What the owner settled in the rendering research
+
+The rendering research put the owner four questions about what the engine
+does; no look value was among them (a look is an authored value over a
+neutral engine default). The owner's rulings:
+
+1. **How a shared product is named and trusted.** A local cache key computed
+   from everything, a shared name from meaning, trust from a check at the
+   receiver's own tolerance, and a local floor on every device
+   ([engine design](engine-design.md#a-derived-product-is-a-cache-never-the-truth)).
+2. **The memory caps.** 8 GB of GPU memory on the RTX 4070 and 4.5 GB on the
+   RTX 2060, leaving room on each card for the rest of the desktop, and the
+   Steam Deck's 10 GB for the process and the GPU together. Each is a cap on
+   what is resident around the viewer, never on a world's size. It is the
+   device's: two seats on one machine share it.
+3. **Render scale.** Delegated to the lead, adjustable as feedback arrives.
+   The frame bar is measured at a native render scale on every device, so
+   meeting it says something about the engine. Render scale is an authored
+   setting in each device's quality table, so authors and the standard
+   package may lower it for players; that choice does not count as the
+   engine meeting its bar.
+4. **Who draws a world for a viewer that may not receive its data.** Three
+   tiers, authored per portal or screen, and never per-observer server
+   rendering (two hundred people watching thirty screens is six thousand
+   renders):
+   - **Published pictures, the floor.** The publishing world's host renders
+     each declared camera once, for a declared audience, at an authored rate,
+     and every observer receives the same image. It gives up parallax. This
+     is built first.
+   - **The visible part, with secrets withheld (the target for most cases).**
+     The viewer is sent the part of the destination that can be seen through
+     the opening from the region it can stand in, redacted cell by cell by the
+     disclosure engine (card backs, not card faces; a hidden room left out),
+     and its own GPU draws it with full perspective at no server cost. The new
+     part is a visible set through a fixed opening from a region of eye
+     positions, which a distance field can prove rather than estimate
+     (`SdfFieldEvaluator.TryCertifiedLineOfSight`).
+   - **Layered pictures, when the geometry itself is the secret.** The host
+     renders the view once per opening as colour and depth in a few layers,
+     and each viewer reprojects them to its own eye, which gives parallax;
+     depth reveals only what a viewer could see by walking past.
+
+   All three follow change: a destination is published again only when it
+   changes, and a still view is a derived product keyed by its inputs.
+5. **Vendor binaries.** Windows builds may ship the Agility SDK; FSR 3.1
+   (MIT) is the default optional upscaler; FSR 4 and XeSS are engine-optional
+   on the hardware that runs each; DLSS is an opt-in vendor package, never an
+   engine part ([the register](runtime-and-delivery.md#vendor-binaries)).
+
+The detail budgets (one pixel of error for a level, one texel for a shadow
+map) are the owner's recorded rulings: they stay the engine's defaults, and
+an authored table may differ. A directional light with no authored angular
+size is a point source; the standard package authors the soft edge it wants.
+The size the bar is read at, the two topologies and the order of devices are
+ruled, and sharpening stays ahead of bloom. Whether the simulation step may
+run on a thread of its own is a design question the
+[job system](../plans/engine-job-system.md) owns; it reaches the owner only if
+the design it settles on adds latency for the world the player acts in.
+
 ## What the state-of-the-art audit found ahead, and what stays rejected
 
 An audit of the renderer's algorithms against published and shipped practice

@@ -4,6 +4,37 @@ A bustling federated city reached via a gallery portal painting: ~2,000 schedule
 
 Every citizen and vehicle is a real simulated body (never an animated prop) so players can shift between four interacting perspectives: **city builder** (top-down camera + grant-checked zoning/stall/route mutations), **driver** (possessing vehicles; road crossing rules must still yield to possessed vehicles), **citizen** (possessing scheduled walkers), and **progression-gated shifting**. Districts are authored as a generic `worlds/standard/` zone simulation (residential, commercial, industrial, agricultural, civic, port) plus a **platform-generated district** fed by hosting observation rows (storage -> warehouse stock, traffic -> vehicle flow, queues -> market lines, compute -> factory activity) with zero provider nouns in engine or world syntax.
 
+## What the owner asked for
+
+- **What:** a bustling city, a stress test of how Puck scales with content.
+- **Where:** its own world, a separate document federated like the garden and
+  the night field, reached through a portal painting in the gallery. Crossing
+  teaches worlds without exposition, and the painting shows the city from the
+  gallery.
+- **Scale:** about 2,000 citizens with daily schedules, about 100 vehicles, a
+  market, about 500 lights, and a day and night cycle. Every citizen and
+  vehicle runs real engine systems (navigation, motion programs, state rules,
+  lights), never an animated prop.
+- **Look:** at least the quality of The Wind Waker and Borderlands: the debug
+  world's painterly toon treatment and held palette, with authored ink
+  outlines and selective hatching. One cohesive look with the gallery. Their
+  quality is the bar; their look, characters and assets are never copied.
+- **Frame bar:** 60 FPS at the highest quality on the RTX 4070 at 2560 by 1440
+  and the RTX 2060 at 1920 by 1080, first with the authority in the same
+  process, then against a remote authority. It is expected to miss at first;
+  the misses are the engine gaps it exists to find.
+- **Perspectives** (the owner's ruling): different players see and play the
+  same city from different perspectives, through different game systems that
+  all interact, and shifting between perspectives is a long-term player
+  unlock. So every citizen and vehicle stays a real engine body under real
+  systems: anything a player might take over must already run what a player
+  would run.
+
+Decided with the lead (standing rulings; the owner corrects if not): the
+local topology comes first and the remote topology is stage 5's acceptance; a
+player bumps and steps around citizens from stage 2, and trades at the market
+from stage 3.
+
 ## Stages and acceptance
 
 1. **Blockout and portal.** Four districts (square/market, terraces, works, quay) with separate pavement and road navigation domains, gallery painting portal, arrival/return frames, and a `citySeam` benchmark chapter. *Check:* walk in/out (`body.place`), painting shows square, `world.navigation route` reaches every district.

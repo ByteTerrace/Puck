@@ -2,6 +2,61 @@
 
 A deep valley around the gallery under a sky with federated moons reached seamlessly either by portal or by flying a ship through the atmosphere into space and landing. Old valley/moon documents under `experimental/debug-world/` are prior art. The moon is rebuilt as a package of its own, owned by neither the gallery nor the debug world, which a world other than the gallery links and shows ([the wave](wave.md)'s goal 3); the valley's places and crossings are rebuilt in `worlds/debug` and `worlds/standard/`.
 
+## The owner's rulings
+
+- **The valley** is a basin or caldera with relatively close slopes, not far
+  away: the walls rise near the clear floor rather than beyond open plains.
+  The built valley is sized to that.
+- **The Nexus island is not part of this design yet.** The valley stands on its
+  own.
+- **Two moons** that look relatively close in the sky, one lighter and one
+  darker, both pocked by asteroid craters; no rings yet. Phase 2 finishes one
+  and measures it before the second.
+- **A ship flies from the valley to the moon, and a portal reaches it too**
+  (the owner's ruling, superseding "the Moth's wings, no craft"): a player
+  can fly a ship from the debug world up through the atmosphere to the debug
+  moon and land, and can also step through a portal to it. Each way in is made
+  as seamless and natural as its perspective allows (the owner: "Implement what
+  is needed to make each perspective as seamless/natural as possible"), in
+  keeping with [one world, many perspectives](../decisions/play.md#the-game).
+  The ship is a real engine body a seat possesses; its flight is an authored
+  motion program in `worlds/standard/`, and the Moth's own free flight stays.
+- **The journey is continuous, planet to atmosphere to space to the moon, and
+  movement includes jetpack flight and a space mode** (the owner's direction,
+  naming No Man's Sky for the continuous journey and Anthem and Firefall for
+  jetpack movement, "but with our fancy tech"). The flight from the valley up
+  through the air, into space and down onto a moon has no load or cut at any
+  stage, the portal stays a second way in, and both are built on Puck's own
+  properties (federated worlds, the shared mesh store, the view clock, the
+  rider's mount). Jetpack flight (thrust, hover, boost) is an authored motion
+  program in `worlds/standard/`, as the dash is, and a space mode is a seat
+  program that changes the camera rig and motion model by altitude or medium,
+  never an engine-coded feature. The rock skip exists to show continuous
+  transport inside a moving frame, as a submarine carries its crew, and the
+  same mount relationship carries riders in ships and stations across a seam.
+- **Landing is open,** anywhere a body can stand, as it is now.
+- **Each moon is a federated world of its own**, beside the debug world rather
+  than inside it: "it actually makes sense in Puck for a moon and the debug
+  world to be federated worlds", whether both run in one process or on two
+  hosts. Crossing to a moon exercises custody, what a visited world may write,
+  and seams ([worlds and federation](../decisions/worlds-and-federation.md)).
+  The moons are places to explore, not backdrops.
+- **The valley as built falls short** (the owner, walking it): its walls read as
+  soft white masses with metre-scale grain, without material, with clipped
+  exposure and no sense of distance. It needs a real terrain pass, not tuning:
+  terrain-scale noise (ridged and domain-warped, octaves from kilometres to
+  centimetres), slope and altitude materials, contact on the drawn relief, the
+  exposure meter fixed at its cause, and distance haze, each a generic engine
+  capability. The standard package ships **two terrain material sets an author
+  chooses, a natural alpine one and a stylized painterly one**; the valley uses
+  the painterly one, after the owner's selected Canyon workshop direction (warm
+  terracotta and peach strata, green ledges, a grassy floor;
+  [references](../game/art/valley-and-gallery.md)). The design and its order of work are
+  [the terrain pass](terrain-pass.md).
+
+Still open, for when the work reaches them: whether the moons dominate the day
+or the night, and how long the ascent is.
+
 ## Remaining phases
 
 - **Phase 2 — One real moon, then a second.** Rebuild one federated moon world with surface arrival, return portal, sky `View` layer and intentional lighting; measure before adding the second moon.
@@ -25,7 +80,6 @@ Open gaps on the trip (in priority order):
 7. **Moon terrain facet resolution.** Raise moon surface detail with [terrain pass](terrain-pass.md) so ground stops showing coarse facets underfoot.
 8. **Pre-start moon routed residency.** Warm the seam neighbour's routed residency while inside the approach band so the crossing frame does zero residency planning (removes 210–330 ms crossing hitches).
 9. **Replay tape seam content.** Record neighbour contact-band bodies and definition identity on the tape (`WorldEventFeed`) so re-driving a cross-seam contact tick is self-contained.
-10. **Open artistic choices (when reached):** whether moons dominate day or night, and target ascent duration.
 
 ---
 

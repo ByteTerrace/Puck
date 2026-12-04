@@ -836,12 +836,26 @@ them twice. The facades are `WorldDocument`, `WorldTick`, `WorldRuleHost`,
 `WorldExtensions`, `WorldGrants` and `WorldPersistence`, and `WorldServer`
 keeps its public API, constructor and phase order.
 
-**Live authoring uses journaled deltas and file-driven reloads.** Granted
-authors may live-edit a published world through ordinary grant-checked journal
-deltas, and a release refuses to overwrite a conflicting live row. Locally,
-saved `.puck` files drive a running World first (`world.watch` on by default
-for local source-tree boots), and World Studio stays a browser sandbox rather
-than the live-World editor.
+**Live authoring uses journaled deltas and file-driven reloads.**
+
+1. **A granted author may live-edit a published world (the owner's ruling).**
+   The edit is a delta through the world's own door under its own grants,
+   durable in its journal, and a release refuses to overwrite a live row it
+   conflicts with. The grant is the one [disclosure](../plans/disclosure.md)
+   designs. Every zone being a world with its own authors is the point of the
+   model.
+2. **Saved files drive the running World first (the lead's call, which the
+   owner delegated).** The file is the truth and Git sees it; type-through
+   preview from an unsaved buffer is a later opt-in the author switches on.
+3. **World Studio stays a browser sandbox and utility (the owner's ruling):**
+   a visitor reads and tries a world's rules over official builds with nothing
+   installed. It does not become the editor for a running World; an editor
+   attached to a World's session ([iteration](../plans/iteration.md) step 11)
+   is its own tool and shares the one compiler rather than World Studio's
+   preview engine.
+4. **A World a local operator boots from a source tree watches its sources from
+   boot (the lead's call):** `world.watch` starts on for that case and stays off
+   for a published or remote authority.
 
 ## The presentation view
 

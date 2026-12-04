@@ -2,6 +2,26 @@
 
 Builds the water feature lab (`worlds/debug/labs/`, standard imports only, carrying forward the hydrology arc from prior-art `experimental/debug-world/water*.puck`: glacial melt, waterfall, river, pool, reservoir/aquifer, evaporation and weather). Built: glass medium scatter/contact and two-interface glass shading (`SdfGlass`, `sdfGlassLitAt`, W1), advected flow layers (`SdfFlow`, `sdfApplyFlow`, W2), and hydrology lattices in `worlds/standard/`.
 
+## What the owner asked for
+
+The owner's words, verbatim:
+
+- "A lake at the top of the caldera somewhere that is fed by a melting
+  glacier, with waterfall that feeds the river. This glacier should finish
+  melting after 3 hours of real-world time." The melt style was left to the
+  lead, who chose a tapered melt whose remaining volume is (1 − t/T)³, where
+  t is the time since the melt began and T is the three hours.
+- "The river should drain into an underground aquifer/reservoir system that
+  eventually fills up and then allows the river level to rise. The falls run
+  dry but the river reaches a homeostasis."
+- "The water is meant to stress the engine a bit: visually, architecturally,
+  performance, etc."
+
+The art direction is [valley and gallery](../game/art/valley-and-gallery.md)
+and the water's own target is the
+[caldera water pack](../game/art/caldera-water-pack/README.md): six panels and
+a stage table ("The visible melt") that this plan's acceptance reads against.
+
 ## Open engine gaps (before look sculpting)
 
 - **Gap 5 — Depth-over-bed water response:** `sdfGlassThicknessAt` uses view-ray path length alone with one scatter colour and coefficient, flattening shallow banks and hiding submerged stones. First compare the same sloping bed overhead vs grazing angle to separate path-length haze from material response, then expose bed depth if needed.
