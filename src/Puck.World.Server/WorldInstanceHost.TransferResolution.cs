@@ -1232,18 +1232,45 @@ public sealed partial class WorldInstanceHost {
         }
 
         referencedDocument = ResolveReferenceDocument(neighbourKey: reference.NeighbourKey, source: source);
+
+        return TryResolveSession(
+            cohort: [],
+            destination: destination,
+            reason: out reason,
+            referencedDocument: referencedDocument,
+            resolved: out resolved,
+            scopeKey: WorldSessionResolver.GlobalScopeKey,
+            source: source,
+            standing: standing,
+            waiting: out waiting
+        );
+    }
+    // The session a destination's arrival or observation reaches, every resolution's one path to it: an unambiguous
+    // running instance of a persisted destination's document is adopted under `scopeKey` before the resolver can mint a
+    // parallel generation, an ambiguous one is refused by name, and the resolver then reuses or mints the generation for
+    // `cohort`. Only a standing read waits in place of a start (StandingReadHeld, StandingReadWaits): an arrival, a
+    // traveller's crossing or its return included, always starts its target. `scopeKey` is the key the cohort resolves
+    // under (the global key for an observation), or null when it does not derive, which skips the adoption and leaves
+    // the resolver to refuse by name. On success the generation may name no running instance yet, which the caller
+    // starts or connects. Adoption is for persisted destinations only: an ephemeral destination's generations are the
+    // resolver's to mint, and adopting a running instance of the same document would hand a traveller someone else's
+    // session.
+    private bool TryResolveSession(WorldInstance source, WorldDestination destination, string referencedDocument, string? scopeKey, IReadOnlyList<WorldSessionResolver.CohortMember> cohort, bool standing, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
         var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
+
+        resolved = default;
+        waiting = false;
 
         if (standing && StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
             waiting = true;
             return false;
         }
-        if ((destination.Durability == WorldDestinationDurability.Persisted) && !m_resolver.TryGetActive(
+        if ((destination.Durability == WorldDestinationDurability.Persisted) && (scopeKey is not null) && !m_resolver.TryGetActive(
             destinationName: destination.Name.Value,
             durability: destination.Durability,
             referencedDocument: canonicalDocument,
             resolved: out _,
-            scopeKey: WorldSessionResolver.GlobalScopeKey
+            scopeKey: scopeKey
         )) {
             if (TryFindRunningInstanceByOrigin(ambiguous: out var ambiguousNames, documentPath: referencedDocument, matchedName: out var matchedName)) {
                 if (!m_resolver.TryAdopt(
@@ -1252,12 +1279,12 @@ public sealed partial class WorldInstanceHost {
                     reason: out reason,
                     referencedDocument: canonicalDocument,
                     resolved: out _,
-                    scopeKey: WorldSessionResolver.GlobalScopeKey
+                    scopeKey: scopeKey
                 )) {
                     return false;
                 }
             } else if (ambiguousNames is { Count: > 1 }) {
-                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching {ambiguousNames.Count} running instances [{string.Join(separator: ",", values: ambiguousNames)}] by origin — ambiguous, refused rather than adopting one arbitrarily";
+                reason = $"destination '{destination.Name.Value}' resolves document '{referencedDocument}', matching {ambiguousNames.Count} running instances [{string.Join(separator: ",", values: ambiguousNames)}] by origin — ambiguous, refused rather than adopting one arbitrarily";
                 return false;
             }
         }
@@ -1266,7 +1293,7 @@ public sealed partial class WorldInstanceHost {
             return false;
         }
         return m_resolver.TryResolve(
-            cohort: [],
+            cohort: cohort,
             destination: destination,
             reason: out reason,
             referencedDocument: canonicalDocument,

@@ -1171,6 +1171,15 @@ public sealed partial class WorldInstanceHost {
 
         return cohort;
     }
+    // The scope key a crossing cohort resolves `destination` under, or null when it derives none; the resolver then
+    // derives it again and refuses by name (TryResolveSession).
+    private string? CohortScopeKey(WorldInstance source, WorldDestination destination, WorldSessionResolver.CohortMember[] cohort) => (m_resolver.TryDeriveScopeKey(
+        cohort: cohort,
+        destination: destination,
+        reason: out _,
+        scopeKey: out var scopeKey,
+        sourceDefinition: source.Server.Definition
+    ) ? scopeKey : null);
     private void EnqueueAdjacencyTransfer(WorldInstance instance, in WorldAdjacencyFaceHit hit, RiddenMount? rides = null) {
         var definition = instance.Server.Definition;
         var label = $"{instance.Name}/{hit.Adjacency.Name}";
@@ -1210,58 +1219,18 @@ public sealed partial class WorldInstanceHost {
             source: instance,
             neighbourKey: reference.NeighbourKey
         );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            cohort: cohort,
-            destination: destination,
-            reason: out _,
-            scopeKey: out var homeScopeKey,
-            sourceDefinition: definition
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: destination.Name.Value,
-            durability: destination.Durability,
-            scopeKey: homeScopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: destination,
-                    instanceName: matchedName,
-                    reason: out _,
-                    referencedDocument: canonicalDocument,
-                    resolved: out _,
-                    scopeKey: homeScopeKey
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                CloseAdjacency(
-                    instance: instance,
-                    hit: in hit,
-                    reason: $"its destination document matches several running authorities [{string.Join(
-                        separator: ",",
-                        values: ambiguousNames
-                    )}]"
-                );
-                return;
-            }
-        }
-
-        if (!m_resolver.TryResolve(
+        // A crossing is an arrival, never a standing read: it starts its destination whatever the row's `starts` says.
+        if (!TryResolveSession(
             cohort: cohort,
             destination: destination,
             reason: out var resolveReason,
-            referencedDocument: canonicalDocument,
+            referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
-            sourceDefinition: definition
+            scopeKey: CohortScopeKey(cohort: cohort, destination: destination, source: instance),
+            source: instance,
+            standing: false,
+            waiting: out _
         )) {
             CloseAdjacency(
                 hit: in hit,
@@ -1356,9 +1325,6 @@ public sealed partial class WorldInstanceHost {
             slots: cohortSlots
         );
 
-        // The resolver's own cache-key identity is canonical, resolved once here — never the raw
-        // group.ReferenceDocument string (TryFindRunningInstanceByOrigin below still takes the raw path since
-        // it already canonicalizes both sides internally).
         // A references row is document-relative: resolve it beside the source instance before assigning a
         // resolver identity or starting a preview/transfer, rather than falling back to AppContext's copied
         // Assets tree, which can make an explicitly booted document and its own return reference look like
@@ -1367,76 +1333,18 @@ public sealed partial class WorldInstanceHost {
             source: instance,
             neighbourKey: group.ReferenceDocument
         );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
-        // A destination whose resolved document is the same document a RUNNING instance was already started
-        // from — the boot instance especially — resolves to THAT instance, never minting a second one. Runs
-        // before the ordinary resolve below, and only changes anything on a pair's first resolution:
-        // WorldSessionResolver.TryGetActive gates it, so a key with an active generation is left alone (the
-        // resolver's own cache always wins). A scope-key derivation failure here is not reported — the
-        // ordinary TryResolve call below re-derives the identical key and reports the same refusal.
-        //
-        // Persisted-only: an EPHEMERAL destination's generations are resolver-minted by definition (the
-        // first scoped resolution mints a fresh instance), so adopting a foreign already-running instance
-        // for one would hand an ephemeral traveler someone else's live session purely because it shares the
-        // destination's document. Only a PERSISTED destination's stable identity legitimately means the
-        // same document, already running, is this destination — so this origin scan is narrowed to
-        // persisted rows; ephemeral crossings use the ordinary TryResolve mint-or-reuse path below.
-        if (
-            (group.Destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            sourceDefinition: instance.Server.Definition,
-            destination: group.Destination,
+        // A crossing is an arrival, never a standing read: it starts its destination whatever the row's `starts` says.
+        if (!TryResolveSession(
             cohort: cohort,
-            scopeKey: out var homeScopeKey,
-            reason: out _
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: group.Destination.Name.Value,
-            durability: group.Destination.Durability,
-            scopeKey: homeScopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: group.Destination,
-                    scopeKey: homeScopeKey,
-                    referencedDocument: canonicalDocument,
-                    instanceName: matchedName,
-                    resolved: out _,
-                    reason: out _
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                if (m_narration.HasNarrationSink) {
-                    m_narration.Narrate(
-                        channel: "world.portal",
-                        text: $"[world.portal: '{instance.Name}' {string.Join(
-                            separator: ", ",
-                            values: group.Descriptions
-                        )} refused (destination '{group.Destination.Name}' resolves document '{group.ReferenceDocument}', matching {ambiguousNames.Count} running instances [{string.Join(
-                            separator: ",",
-                            values: ambiguousNames
-                        )}] by origin — ambiguous, refused rather than adopting one arbitrarily)]"
-                    );
-                }
-
-                return;
-            }
-        }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: instance.Server.Definition,
             destination: group.Destination,
-            referencedDocument: canonicalDocument,
-            cohort: cohort,
+            reason: out var resolveReason,
+            referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
-            reason: out var resolveReason
+            scopeKey: CohortScopeKey(cohort: cohort, destination: group.Destination, source: instance),
+            source: instance,
+            standing: false,
+            waiting: out _
         )) {
             if (m_narration.HasNarrationSink) {
                 m_narration.Narrate(
