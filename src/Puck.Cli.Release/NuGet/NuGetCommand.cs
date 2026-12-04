@@ -278,16 +278,6 @@ public static class NuGetCommand {
         CliGitHub.Summarize(message: Summary(manifest: manifest));
         return 0;
     }
-    private static int PrintVersion() {
-        var version = ReadVersion(root: RepositoryPaths.RequireRoot());
-
-        Console.WriteLine(value: version);
-        CliGitHub.Output(
-            key: "version",
-            value: version
-        );
-        return 0;
-    }
     private static async Task<int> PushAsync(string directory) {
         var root = RepositoryPaths.RequireRoot();
         var release = Verify(
@@ -483,10 +473,6 @@ public static class NuGetCommand {
         var packOutputOption = CliOptions.Output(description: "The empty directory to pack into; absent, artifacts/packages.");
         var selectionArgument = new Argument<string>(name: "ids") { Description = "all, or comma-separated full package IDs." };
         var noBuildOption = new Option<bool>(name: "--no-build") { Description = "Pack the already compiled outputs without restoring or building." };
-        var version = new Command(
-            description: "Print the shared version from build/Packaging.targets; set the GITHUB_OUTPUT version when present.",
-            name: "version"
-        );
         var pack = new Command(
             description: "Pack and validate every opted-in project at the shared version.",
             name: "pack"
@@ -507,12 +493,11 @@ public static class NuGetCommand {
             description: "Pack, select, verify, and push a shared-version NuGet release.",
             name: "nuget"
         ) {
-            version, pack, prepare, verify, push, NuGetReleaseCommand.Gate(), NuGetReleaseCommand.Tag(), NuGetReleaseCommand.Release(), NuGetReleaseCommand.VerifyPublished(), NuGetReleaseCommand.Smoke(),
+            pack, prepare, verify, push, NuGetReleaseCommand.Gate(), NuGetReleaseCommand.Tag(), NuGetReleaseCommand.Release(), NuGetReleaseCommand.VerifyPublished(), NuGetReleaseCommand.Smoke(),
         };
 
         command.Detail(detail: "prepare, verify, and push use the shared version and GITHUB_SHA (or git HEAD).");
 
-        version.SetAction(action: _ => PrintVersion());
         pack.SetAction(action: (parseResult, _) => PackAsync(
             noBuild: parseResult.GetValue(option: noBuildOption),
             output: Path.GetFullPath(path: (parseResult.GetValue(option: packOutputOption) ?? RepositoryPaths.Artifact(relativePath: "packages"))),

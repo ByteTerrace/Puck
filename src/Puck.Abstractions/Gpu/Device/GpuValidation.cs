@@ -15,7 +15,7 @@ public enum GpuValidation {
     /// <summary>The API validation layer: the Khronos validation layer with synchronization validation and a messenger
     /// printing <c>[vulkan-debug]</c> lines on Vulkan; the debug layer, its <c>[d3d12-debug]</c> drain and teardown
     /// live-object report on Direct3D 12. A bare <c>--debug-layers</c> asks for it, and every verb that boots a World
-    /// under its layer (<c>puck canary</c>, <c>puck parity</c>, <c>puck qualify</c>) uses it.</summary>
+    /// under its layer (<c>puck canary</c>, <c>puck qualify</c>) uses it.</summary>
     [JsonStringEnumMemberName(name: "basic")]
     Basic = 1,
     /// <summary><see cref="Basic"/>, plus what checks the GPU's own work and advises on cost: GPU-based validation with

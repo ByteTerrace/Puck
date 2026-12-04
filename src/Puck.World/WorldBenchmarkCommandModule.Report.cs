@@ -151,7 +151,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             Opening: (string.Equals(a: opening, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal) ? null : opening)
         );
 
-        return ReadingProvenance.Since(device: deviceProfile?.Current.Profile, from: (first?.BeginStamp ?? System.Diagnostics.Stopwatch.GetTimestamp()), settled: settled);
+        return ReadingProvenance.Since(device: deviceProfile?.Current.Profile, from: (first?.BeginStamp ?? System.Diagnostics.Stopwatch.GetTimestamp()), settled: settled, timing: true);
     }
     // Writes the run's report and frames, whole or partial, and answers with the summary it also narrates on standard error.
     private CommandResult Finish(string? reason, int dropped, HostFrameRecording? recording) {
@@ -194,7 +194,7 @@ public sealed partial class WorldBenchmarkCommandModule {
 
         gpuTiming?.RequireRecording(false);
 
-        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {settledStamp}; {m_entry}");
+        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {settledStamp}; {provenance.Quiet!.Stamp}; {m_entry}");
         if (report["preparation"] is JsonObject prepared) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"; {prepared["what"]} prepared in {prepared["seconds"]!.GetValue<double>():0.0} s before the run, outside its frames");
         }

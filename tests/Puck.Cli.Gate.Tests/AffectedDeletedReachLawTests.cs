@@ -15,8 +15,8 @@ public sealed class AffectedDeletedReachLawTests {
     private const string Orphan = "src/Shaders/Graph/orphan.hlsl";
     private const string Resample = "src/Shaders/Graph/resample.hlsl";
 
-    private static readonly AffectedCanary InkCanary = new(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink", RequiresGpu: true);
-    private static readonly AffectedCanary ResampleCanary = new(Directory: "tests/Canaries/resample", Files: ["tests/Canaries/resample/fixture.graph.json"], Id: "resample", RequiresGpu: true);
+    private static readonly AffectedCanary InkCanary = new(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink");
+    private static readonly AffectedCanary ResampleCanary = new(Directory: "tests/Canaries/resample", Files: ["tests/Canaries/resample/fixture.graph.json"], Id: "resample");
     private static readonly AffectedProject Shaders = new(Directory: "src/Shaders", IsSuite: false, Name: "Shaders", References: []);
 
     // A graph document with one compute pass reading the given source.

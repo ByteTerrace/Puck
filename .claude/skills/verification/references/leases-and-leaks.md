@@ -78,7 +78,7 @@ them.
   law before queuing the World.
 - Keep each of the lead's GPU legs within its time box (at most 20 minutes for
   a GPU lease).
-- A verb that builds the World (`puck test`, `canary`, `sweep`, `parity`,
+- A verb that builds the World (`puck test`, `canary`, `sweep`,
   `counters`, `docs citations`) and the MCP start wait for the `build` lease up
   to two hours (`CliLease.DefaultWait`) with the queue position on stderr, and
   the build then has its own thirty-minute limit, so a deep queue is not a

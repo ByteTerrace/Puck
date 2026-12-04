@@ -20,7 +20,8 @@ namespace Puck.Mcp;
 /// current sources (built only when no earlier run built them, with Vulkan SPIR-V when the World needs it), takes the
 /// machine's GPU lease for a windowed World, waits for the host admission, and launches the World with its standard streams
 /// redirected and unread, in the job that ends it with the adapter. It reports each stage it waits in through its action
-/// (<c>building</c>, <c>gpu-lease</c>, <c>host-admission</c>, then the admission's own wait text) and answers the started
+/// (<c>building</c>, <c>quiet</c> and the reservation's wait lines for a start for measurement, <c>gpu-lease</c>,
+/// <c>host-admission</c>, then the admission's own wait text) and answers the started
 /// process, or a refusal naming why none started; a cancelled start launches nothing it does not stop.</param>
 public sealed record OperatorWorldLaunch(
     string Checkout,
@@ -56,11 +57,13 @@ public sealed record OperatorWorldLaunch(
 /// <see cref="Puck.Abstractions.Gpu.GpuValidation.Off"/> for none.</param>
 /// <param name="Environment">The driver and profiler environment variables the World runs with, each admitted by
 /// <see cref="OperatorWorlds.AdmitsEnvironment"/>; <see langword="null"/> for none.</param>
+/// <param name="Measure">Whether the World is started for measurement: under the machine's quiet reservation, held for its
+/// whole life, so its timing readings can stamp quiet.</param>
 public sealed record OperatorWorldRequest(string Checkout, string Document, Puck.World.WorldBackendPreference? Backend, string? CacheDirectory, string? CaptureTool, string Holder, string? Lane,
     bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan Wait,
     string? Listen = null, string? Connect = null, string? FederationKeyFile = null, int? Width = null, int? Height = null, string? FrameBar = null,
     IReadOnlyList<string>? WithheldGpu = null, Puck.Abstractions.Gpu.GpuValidation DebugLayers = Puck.Abstractions.Gpu.GpuValidation.Off,
-    IReadOnlyDictionary<string, string>? Environment = null);
+    IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false);
 /// <summary>A started World, or why none started.</summary>
 /// <param name="Process">The started World, its streams redirected and unread, or <see langword="null"/> when none started.</param>
 /// <param name="Build">The full path of the <c>Puck.World.dll</c> it runs, or <see langword="null"/>.</param>
@@ -186,6 +189,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var ownerPlay = false;
         var paused = false;
         var lockstep = false;
+        var measure = false;
         var pins = false;
         var seconds = 900;
         var windowed = false;
@@ -218,6 +222,8 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 paused = value.GetBoolean();
             } else if ((key == "lockstep") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
                 lockstep = value.GetBoolean();
+            } else if ((key == "measure") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
+                measure = value.GetBoolean();
             } else if ((key == "pins") && (value.ValueKind is JsonValueKind.True or JsonValueKind.False)) {
                 pins = value.GetBoolean();
             } else if ((key == "holder") && (value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()) && (value.GetString()!.IndexOfAny(anyOf: ['\r', '\n']) < 0)) {
@@ -307,7 +313,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                 CallToolResult result;
 
                 try {
-                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, listen, connect, federationKeyFile, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    result = await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, listen, connect, federationKeyFile, width, height, frameBar, withheldGpu, debugLayers, environment, pins, seconds, attachment, progress, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) {
                     result = Refuse($"Start {id} was cancelled or reached its {seconds}-second deadline; any World it launched was stopped.");
                 } catch (Exception error) {
@@ -349,7 +355,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         return Result(metadata: metadata);
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
-        bool windowed, bool ownerPlay, bool paused, bool lockstep, string? listen, string? connect, string? federationKeyFile, int? width, int? height, string? frameBar,
+        bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, string? listen, string? connect, string? federationKeyFile, int? width, int? height, string? frameBar,
         string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, IReadOnlyDictionary<string, string>? environment, bool pins, int seconds, OperatorAttachment attachment, StartProgress progress, CancellationToken cancellationToken) {
         var budget = TimeSpan.FromSeconds(seconds: seconds);
         var runDirectory = Path.Combine(
@@ -369,7 +375,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             start = await launch!.Start(
                 new OperatorWorldRequest(Backend: backend, CacheDirectory: cacheDirectory, CaptureTool: captureTool, Checkout: checkout, Document: path, Holder: holder, Lane: lane,
                     Lockstep: lockstep, OwnerPlay: ownerPlay, Paused: paused, StateDirectory: state, TemporaryDirectory: attachment.Target, Wait: budget, Windowed: windowed,
-                    Listen: listen, Connect: connect, FederationKeyFile: federationKeyFile, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment),
+                    Listen: listen, Connect: connect, FederationKeyFile: federationKeyFile, Width: width, Height: height, FrameBar: frameBar, WithheldGpu: withheldGpu, DebugLayers: debugLayers, Environment: environment, Measure: measure),
                 text => progress.Stage = text,
                 cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);
@@ -556,28 +562,12 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         };
     }
     // The last nonblank line a World wrote to standard error, or null while it has written none or its log cannot be read.
-    private static string? LastLine(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream, encoding: Encoding.UTF8);
-
-            return reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: '\n').LastOrDefault();
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            return null;
-        }
-    }
+    private static string? LastLine(string path) => Puck.Hosting.LiveFiles.ReadLines(path: path)?.LastOrDefault();
     // The last lines a World wrote to standard error, for a refusal that says why it never attached.
-    private static string Tail(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream, encoding: Encoding.UTF8);
-            var lines = reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n');
-
-            return ((lines.Length == 0) ? string.Empty : $"{Environment.NewLine}Last stderr lines:{Environment.NewLine}{string.Join(separator: Environment.NewLine, values: lines.TakeLast(count: 8).Select(selector: static line => line.TrimEnd(trimChar: '\r')))}");
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            return string.Empty;
-        }
-    }
+    private static string Tail(string path) =>
+        ((Puck.Hosting.LiveFiles.ReadLines(path: path) is { Length: > 0 } lines)
+            ? $"{Environment.NewLine}Last stderr lines:{Environment.NewLine}{string.Join(separator: Environment.NewLine, values: lines.TakeLast(count: 8))}"
+            : string.Empty);
     // The checkout a start boots from: the adapter's own, or another worktree of its repository by absolute path.
     private async Task<(string? Checkout, string? Refusal)> CheckoutAsync(string? requested, CancellationToken cancellationToken) {
         var own = Normalize(path: launch!.Checkout);

@@ -3,8 +3,8 @@
 These laws hold `puck bench`. `StartupBenchmarkTests` checks that incomplete or failed samples cannot produce a
 corpus average, pending or unrelated captures cannot prove rendered readiness, missing overlays fail rendered samples,
 and process output carries elapsed observation times. Actual startup performance requires running
-`puck bench startup` against the built World executable. `StateEvidenceCommandTests`, `StateKernelMatrixLawTests`
-and `ReferenceWalkerLawTests` hold the State evidence inventory and the reference capture.
+`puck bench startup` against the built World executable. `StateKernelMatrixLawTests` holds the scenario matrices
+the State kernel micro-benchmarks run.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

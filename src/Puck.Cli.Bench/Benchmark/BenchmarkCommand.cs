@@ -113,8 +113,9 @@ public static partial class BenchmarkCommand {
             iteration.
             Each run also records the machine it ran on: the adapter's clocks, power, utilization, performance state and clock
             events sampled through every chapter (`adapter`), and the CPU every process outside the run's own tree used, the
-            programs that used most, and any other World or lease holder seen (`machine`). A run whose other processes used more
-            than {Puck.Hosting.ForeignLoad.DisturbedShare:P0} of the machine's CPU or {Puck.Hosting.ForeignLoad.DisturbedCores:0} core, that shared the machine with another World, or whose adapter's clock sat
+            programs that used most, and any other World or lease holder seen (`machine`). A run that no quiet reservation covered
+            from its first chapter to its last (run it under `puck lease quiet`), whose other processes kept more than
+            {Puck.Hosting.ForeignLoad.DisturbedShare:P0} of the machine's cores (at least {Puck.Hosting.ForeignLoad.DisturbedFloorCores:0.0}) busy above the reservation's settle baseline, that shared the machine with another World, or whose adapter's clock sat
             under {AdapterTelemetrySummary.HeldClockFraction:P0} of its ceiling while loaded and not power or thermal limited, is DISTURBED: it is named in the summary
             line, stored as `conditions` in report.json and `machine.verdict` of the run, and its timings are not a verdict on the build.
             --against compares each run's counts with the run of the same name and backend in an earlier report, and `puck

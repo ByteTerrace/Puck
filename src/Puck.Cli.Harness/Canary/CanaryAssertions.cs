@@ -15,10 +15,8 @@ public sealed record CanaryEvaluation(IReadOnlyList<CanaryAssertionResult> Resul
 /// <para>Two windowed captures of identical simulation state are never bit-equal: composed silhouette shading
 /// carries ±1-LSB variance across a boot-time transition, so a byte comparison of two live frames reports a
 /// difference on roughly one run in three.</para>
-/// <para>Deliberately NOT <c>ParityEnvelope</c> (<c>puck parity</c>): that envelope guards a whole-frame MEAN, which fits
-/// diffuse cross-backend codegen noise but not a frame proof, where the change is one object's worth of pixels. A
-/// body relocation covering 0.06% of the frame measures ~0.03 LSB mean — inside the envelope, though every changed
-/// pixel moved by up to 209 LSB.</para>
+/// <para>A whole-frame mean difference does not prove a frame change, which is one object's worth of pixels: a body
+/// relocation covering 0.06% of the frame measures ~0.03 LSB mean, though every changed pixel moved by up to 209 LSB.</para>
 /// <para>Measured against the real World: the ±1-LSB shading yields 0 pixels at or above
 /// <see cref="RgbaFrameDifference.MinChangedDelta"/>; the weakest true body relocation in the travel canaries yields 551.</para>
 /// </remarks>

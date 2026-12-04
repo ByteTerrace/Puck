@@ -138,12 +138,12 @@ public static partial class CountersCommand {
         try {
             script = File.ReadAllText(path: workloadScriptPath).ReplaceLineEndings(replacementText: "\n");
 
-            if (!Puck.Cli.Determinism.DeterminismRecorder.TryLoadWorld(authored: out var authored, definition: out _, error: out var worldError, path: worldPath)) {
+            if (!CliWorldDocuments.TryLoad(definition: out var workload, fullPath: out _, path: worldPath, reason: out var worldError)) {
                 return CliExit.Refuse(verb: Verb, what: "the counters workload", why: worldError.ReplaceLineEndings(replacementText: " "));
             }
 
-            width = authored!.Host.Width;
-            height = authored.Host.Height;
+            width = workload.Host.Width;
+            height = workload.Host.Height;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)) {
             return CliExit.Refuse(verb: Verb, what: "the counters workload", why: exception.Message.ReplaceLineEndings(replacementText: " "));
         }

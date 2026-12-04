@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Hosting;
 using Puck.Hosting.Jobs;
 
 namespace Puck.Cli;

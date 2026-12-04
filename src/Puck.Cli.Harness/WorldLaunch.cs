@@ -76,6 +76,10 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
     /// exclusively and waits for every other device holder to finish, instead of sharing the device by measured
     /// headroom.</summary>
     public bool Timing { get; init; }
+    /// <summary>Gets whether this process holds the machine's quiet reservation for the World
+    /// (<see cref="Puck.Hosting.QuietReservation"/>): the reservation already drained and holds the gpu and heavy leases,
+    /// so the World takes no lease of its own beneath it and passes host admission alone.</summary>
+    public bool Reserved { get; init; }
     /// <summary>Gets what the World is to the host admission, which sets the commit it is expected to peak at.</summary>
     public HostStartKind Kind => Shape switch {
         WorldShape.TestBatch => HostStartKind.ReproduceReplica,
@@ -177,7 +181,8 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
 /// waits on itself); the admitted launch then starts the World once, as a captured run
 /// (<see cref="Run"/>), a driven process (<see cref="Start"/>) or a raw redirected process
 /// (<see cref="StartRedirected"/>). Every process it starts joins a job that the operating system ends with this
-/// process, so a killed CLI leaves no World running. A headless World takes no GPU lease.
+/// process, so a killed CLI leaves no World running. A headless World takes no GPU lease, and neither does one started
+/// under this process's quiet reservation (<see cref="WorldLaunchRequest.Reserved"/>), which holds it already.
 /// </summary>
 public sealed class WorldLaunch : IDisposable {
     /// <summary>The seconds a World's own exit backstop outlasts the deadline of the run that started it, so the run's
@@ -310,7 +315,7 @@ public sealed class WorldLaunch : IDisposable {
     private static async Task<WorldLaunch> AdmitCoreAsync(WorldLaunchRequest request, Action<string> stage, CancellationToken cancellationToken) {
         var profile = request.PredictProfile();
 
-        if (!request.OpensDevice && !request.HeavySuite) {
+        if ((!request.OpensDevice && !request.HeavySuite) || request.Reserved) {
             stage.Invoke(obj: "host-admission");
             await AdmitHostAsync(bound: request.AdmissionWait, cancellationToken: cancellationToken, profile: profile, refuse: true, request: request, reserve: true, stage: stage).ConfigureAwait(continueOnCapturedContext: false);
 

@@ -13,6 +13,11 @@ public static class CliWorldVocabulary {
     // Every verb that reads a world resolves a document with a .puck source to that source, as the game does, and
     // wires the Schema vocabulary hooks before any document load can parse a mask or binding.
     [System.Runtime.CompilerServices.ModuleInitializer]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        category: "Usage",
+        checkId: "CA2255",
+        Justification = "Every process that loads these verbs, the puck root and each test host alike, reads world documents through loaders this assembly does not own; installing when the module loads is the one point that precedes every such read."
+    )]
     internal static void InstallDocumentSource() {
         WorldSchemaVocabularyHooks.Install(probeKindCheck: WorldProbeKinds.IsShipped);
         WorldDefinitionFileSource.UseLocalDocuments(source: Puck.World.Transpiler.WorldCompileSession.Shared);
