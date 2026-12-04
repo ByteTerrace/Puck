@@ -2,8 +2,35 @@ using Puck.Maths;
 
 namespace Puck.State;
 
+// How a row's room changes after the arena is built. The invariant:
+//
+// - A step changes one row's placement (ArenaPlacementStep): its CellStart, CellCapacity, room and VectorByteStart,
+//   and where the cell and vector sections end. Every other row keeps its slots, its generation and its storage.
+// - A row grows in place into its own room, or past it when it ends where the sections end; otherwise it moves to the
+//   ends of the sections and its old slots become a gap no row owns. A shrink keeps the room. A gap is reclaimed only
+//   when a layout is built whole again (a checkpoint restore).
+// - What reads a slot of the moved row follows it: the arena's cell, key, presence and vector storage is copied, and
+//   the journal (below the entry being rewound), the change window and the undo groups holding the row re-address
+//   only that row's entries. Row-local column buffers are indexed from the row's own start and only resize.
+// - Inside a scope a step is journalled with the placement it left (ArenaJournal.RecordPlacement), and a rewind puts
+//   that placement back through the same step, so a rewind restores exactly: every later step was rewound first, so
+//   the slots it left are still a gap or the section's end. A placement change outside a scope is never rewound by
+//   the journal; an undo turn retains the capacity alone and resizes the row wherever it stands.
+// - Nothing outside the storage reads a physical offset: the state hash folds rows logically and retained turns by
+//   row and position, and checkpoints carry the compact placement (ArenaLayout.Compact).
+//
+// PlaceRow is the one door that enforces it: the only caller of ArenaLayout.Place, and the only code that moves a
+// row's storage after the arena is built.
 public sealed partial class StateArena {
+    /// <summary>How many times the arena's backing storage is copied, at most, for each cell slot or vector byte a
+    /// change of room adds to the end of a section. Storage grows by doubling from a construction slack of a quarter of
+    /// the built sections, so the copies a resize makes are charged ahead, to the steps whose growth makes it due.</summary>
+    public const int BackingCopiesPerSlot = 5;
+
     private int m_restoreJournalLimit = -1;
+    // The component bytes of the vector rows that are not pool rows, which StateCapacity.MaxVectorSectionBytes bounds.
+    private long m_vectorSectionBytes;
+
     /// <summary>Reserves room for a compound member operation before it changes membership.</summary>
     /// <param name="rowOrdinal">The row ordinal.</param>
     /// <param name="required">The required member count.</param>
@@ -20,13 +47,18 @@ public sealed partial class StateArena {
     }
     /// <summary>Gets or sets the host's deterministic admission of a proposed storage reservation. A null result
     /// admits it; a reason refuses it before keys, cells or the journal change.</summary>
-    public Func<ArenaLayout, string?>? GrowthAdmission { get; set; }
+    public Func<ArenaReservation, string?>? GrowthAdmission { get; set; }
     /// <summary>Gets deterministic work performed while changing storage reservations, including rewinds.</summary>
     public long ReservationWorkCharged { get; private set; }
 
-    /// <summary>Returns the deterministic work charged for copying and reindexing a changed reservation.</summary>
-    /// <param name="layout">The proposed layout.</param>
-    public static long ReservationWork(ArenaLayout layout) => (8L * layout.CellSlotCount) + (2L * layout.VectorByteCount) + ((long)layout.RowCount * (ArenaColumns.All.Length + 8L));
+    /// <summary>Returns the deterministic work charged for building a whole layout's storage anew, as a checkpoint
+    /// restore does: every cell slot and vector byte written, and every row reindexed.</summary>
+    /// <param name="layout">The layout built.</param>
+    public static long ReservationWork(ArenaLayout layout) => (8L * layout.CellSlotCount) + (2L * layout.VectorByteCount) + ((long)layout.RowCount * StepWork);
+
+    // The fixed work of one row's change of room: each column buffer resizes the row's own values, and the row's
+    // record, generation and pool addresses move.
+    private static long StepWork => (ArenaColumns.All.Length + 8L);
 
     private int GrowthCapacity(int rowOrdinal, int required) {
         var ceiling = DocumentRow(rowOrdinal: rowOrdinal).CellCeiling;
@@ -38,10 +70,10 @@ public sealed partial class StateArena {
 
     private bool TryGrowRow(int rowOrdinal, int required, CellName name, out string reason) {
         try {
-            var next = m_layout.WithCellCapacity(rowOrdinal: rowOrdinal, capacity: GrowthCapacity(rowOrdinal: rowOrdinal, required: required));
+            var reservation = PlanReservation(changes: [(rowOrdinal, GrowthCapacity(rowOrdinal: rowOrdinal, required: required))]);
             var keyBytes = name == default || m_keys.ContainsLocal(name: name) ? 0L : CellKeyTable.EntryBytes(name: name);
-            if (!AdmitReservation(next: next, additionalBytes: keyBytes, reason: out reason)) { return false; }
-            ApplyReservation(next: next);
+            if (!AdmitReservation(reservation: reservation, additionalBytes: keyBytes, reason: out reason)) { return false; }
+            ApplyReservation(reservation: reservation);
             return true;
         } catch (InvalidOperationException exception) {
             reason = exception.Message;
@@ -49,22 +81,74 @@ public sealed partial class StateArena {
         }
     }
 
-    // Every refusal here reads the arena's storage as a whole, so each reaches the headroom watch: the byte total
-    // through FitsCeilings, the others through RefuseHeadroom.
-    private bool AdmitReservation(ArenaLayout next, long additionalBytes, out string reason) {
-        var fits = FitsCeilings(bytes: ((((next.Bytes + m_declarationVisibilityBytes) + m_visibilityBytes) + m_keys.Bytes) + additionalBytes), keys: m_keys.Count);
-        var vectorBytes = 0L;
-        for (var ordinal = 0; ordinal < next.RowCount; ordinal++) {
-            if (m_catalog.IsPoolRow(rowOrdinal: ordinal)) { continue; }
-            ref readonly var row = ref next[ordinal];
-            if (!row.IsStored || row.Kind != CellKind.Vector) { continue; }
-            var bytes = (long)row.CellCapacity * row.Dimensions;
-            if (bytes > StateCapacity.MaxVectorRowBytes) {
-                RefuseHeadroom();
-                reason = $"State row '{ordinal}' reserves {bytes} vector bytes, past the {StateCapacity.MaxVectorRowBytes}-byte row ceiling.";
-                return false;
+    // Plans changes of room against the layout as it stands, each step starting from where the steps before it left
+    // the row and the sections. A change to the capacity a row already has is no step.
+    private ArenaReservation PlanReservation(ReadOnlySpan<(int Row, int Capacity)> changes) {
+        var steps = new List<ArenaPlacementStep>(capacity: changes.Length);
+        var (cells, vectors) = (m_layout.CellSlotCount, m_layout.VectorByteCount);
+        var work = 0L;
+
+        foreach (var (row, capacity) in changes) {
+            var current = m_layout.PlacementOf(row: row);
+
+            for (var index = (steps.Count - 1); (index >= 0); index--) {
+                if (steps[index].Row == row) { current = steps[index].To; break; }
             }
-            vectorBytes += bytes;
+            current = current with { CellSlotCount = cells, VectorByteCount = vectors };
+            if (capacity == current.CellCapacity) { continue; }
+            var step = m_layout.Plan(current: current, capacity: capacity);
+
+            steps.Add(item: step);
+            work += WorkOf(step: step);
+            (cells, vectors) = (step.To.CellSlotCount, step.To.VectorByteCount);
+        }
+        var planned = steps.ToArray();
+
+        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), work: work);
+    }
+
+    // The deterministic work of one step, charged in growth units: what the row's cells and components cost to copy or
+    // clear and to own, the reindex and the re-addressed entries of a move, and the step's share of the backing copies
+    // its growth of a section makes due (BackingCopiesPerSlot).
+    private long WorkOf(in ArenaPlacementStep step) {
+        var (from, to) = (step.From, step.To);
+        var dimensions = (long)m_layout[step.Row].Dimensions;
+        long cells;
+        long components;
+        var entries = UndoWorkOf(moves: step.Moves, row: step.Row);
+
+        if (step.Moves) {
+            // The old slots are released and the new ones owned, written and reindexed.
+            cells = (from.CellCapacity + (3L * to.CellCapacity));
+            components = (to.CellCapacity * dimensions);
+            entries += (((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length) + m_windowEntries.Count);
+        } else {
+            cells = (2L * Math.Abs(value: (to.CellCapacity - from.CellCapacity)));
+            components = (Math.Max(val1: 0L, val2: (to.CellCapacity - from.CellCapacity)) * dimensions);
+            entries += ((to.CellCapacity < from.CellCapacity) ? m_windowEntries.Count : 0L);
+        }
+        var cellGain = Math.Max(val1: 0L, val2: ((long)to.CellSlotCount - from.CellSlotCount));
+        var vectorGain = Math.Max(val1: 0L, val2: ((long)to.VectorByteCount - from.VectorByteCount));
+
+        return checked((((StepWork + (8L * (cells + (BackingCopiesPerSlot * cellGain)))) + (2L * (components + (BackingCopiesPerSlot * vectorGain)))) + entries));
+    }
+
+    // Every refusal here reads the arena's storage as a whole, so each reaches the headroom watch: the byte total
+    // through FitsCeilings, the others through RefuseHeadroom. A planned reservation is judged by the rows it changes
+    // and the totals the arena keeps; a whole layout (a checkpoint restore) by every row.
+    private bool AdmitReservation(ArenaReservation reservation, long additionalBytes, out string reason) {
+        var fits = FitsCeilings(bytes: ((((reservation.Bytes + m_declarationVisibilityBytes) + m_visibilityBytes) + m_keys.Bytes) + additionalBytes), keys: m_keys.Count);
+        var vectorBytes = ((reservation.Replacement is { } whole) ? VectorSectionBytes(layout: whole) : m_vectorSectionBytes);
+
+        if (reservation.Replacement is not null) {
+            for (var ordinal = 0; ordinal < reservation.Layout.RowCount; ordinal++) {
+                if (!TryAdmitVectorRow(capacity: reservation.CellCapacity(rowOrdinal: ordinal), reason: out reason, row: ordinal)) { return false; }
+            }
+        } else {
+            foreach (var step in reservation.Steps) {
+                if (!TryAdmitVectorRow(capacity: step.To.CellCapacity, reason: out reason, row: step.Row)) { return false; }
+                vectorBytes += VectorSectionShare(capacity: (step.To.CellCapacity - step.From.CellCapacity), row: step.Row);
+            }
         }
         if (vectorBytes > StateCapacity.MaxVectorSectionBytes) {
             RefuseHeadroom();
@@ -75,40 +159,184 @@ public sealed partial class StateArena {
             reason = $"arena growth exceeds the {ArenaCapacity.MaxBytes}-byte ceiling";
             return false;
         }
-        if (m_undo is not null) {
-            var bytes = 0L;
-            foreach (var group in m_undo.Values) {
-                bytes += EstimateUndoGroupBytes(catalog: m_catalog, layout: next, rows: group.Rows, depth: group.Depth);
-            }
-            if (bytes > ArenaCapacity.MaxJournalBytes) {
-                RefuseHeadroom();
-                reason = $"arena growth exceeds the {ArenaCapacity.MaxJournalBytes}-byte retained journal ceiling";
-                return false;
-            }
+        if ((m_undo is not null) && (UndoBytesAfter(reservation: reservation) > ArenaCapacity.MaxJournalBytes)) {
+            RefuseHeadroom();
+            reason = $"arena growth exceeds the {ArenaCapacity.MaxJournalBytes}-byte retained journal ceiling";
+            return false;
         }
-        reason = GrowthAdmission?.Invoke(next) ?? string.Empty;
+        reason = GrowthAdmission?.Invoke(reservation) ?? string.Empty;
         if (reason.Length != 0) { RefuseHeadroom(); }
         return reason.Length == 0;
     }
+    private bool TryAdmitVectorRow(int row, int capacity, out string reason) {
+        var bytes = VectorSectionShare(capacity: capacity, row: row);
 
-    private void ApplyReservation(ArenaLayout next) {
-        for (var row = 0; row < m_layout.RowCount; row++) {
-            var previous = m_layout[row].CellCapacity;
-            if (previous == next[row].CellCapacity) { continue; }
-            if (m_journal.Scopes > 0) { m_journal.Record(column: ArenaColumn.CellCapacity, index: row, previous: previous); }
-            else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: row, Number: previous, Reference: null)); }
-            BumpRowGeneration(row: row);
+        if (bytes > StateCapacity.MaxVectorRowBytes) {
+            RefuseHeadroom();
+            reason = $"State row '{row}' reserves {bytes} vector bytes, past the {StateCapacity.MaxVectorRowBytes}-byte row ceiling.";
+            return false;
         }
-        InstallReservation(next: next);
+        reason = string.Empty;
+        return true;
+    }
+    // A row's part of the vector section at a capacity: its components, unless it stores none or is a pool row.
+    private long VectorSectionShare(int row, long capacity) {
+        ref readonly var layout = ref m_layout[row];
+
+        return ((!layout.IsStored || (layout.Kind != CellKind.Vector) || m_catalog.IsPoolRow(rowOrdinal: row)) ? 0L : (capacity * layout.Dimensions));
+    }
+    private long VectorSectionBytes(ArenaLayout layout) {
+        var bytes = 0L;
+
+        for (var row = 0; (row < layout.RowCount); row++) { bytes += VectorSectionShare(capacity: layout[row].CellCapacity, row: row); }
+        return bytes;
     }
 
+    private void ApplyReservation(ArenaReservation reservation) {
+        if (!ReferenceEquals(objA: reservation.Layout, objB: m_layout) || (reservation.Replacement is not null)) {
+            throw new InvalidOperationException(message: "A reservation applies only to the layout it was planned against, as a change of room.");
+        }
+        foreach (var step in reservation.Steps) {
+            if (m_journal.Scopes > 0) { m_journal.RecordPlacement(previous: step.From); }
+            else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: step.Row, Number: step.From.CellCapacity, Reference: null)); }
+            PlaceRow(step: step);
+        }
+    }
+    // A journalled change of room rewound: the row goes back to the placement it left.
+    private void RestorePlacement(ArenaRowPlacement previous) => PlaceRow(step: new ArenaPlacementStep(From: m_layout.PlacementOf(row: previous.Row), To: previous));
+    // A capacity written with no placement (a retained undo turn): the row takes that room wherever it can.
+    private void ResizeRow(int row, int capacity) {
+        if (capacity != m_layout[row].CellCapacity) { PlaceRow(step: m_layout.Plan(current: m_layout.PlacementOf(row: row), capacity: capacity)); }
+    }
+
+    // The one door a row's placement changes through once the arena is built (see the invariant above).
+    private void PlaceRow(in ArenaPlacementStep step) {
+        var (from, to) = (step.From, step.To);
+        var row = step.Row;
+        var dimensions = m_layout[row].Dimensions;
+        var kept = Math.Min(val1: from.CellCapacity, val2: to.CellCapacity);
+        var work = WorkOf(step: step);
+        var shareBefore = UndoRowShareOf(row: row);
+
+        EnsureBacking(cells: to.CellSlotCount, vectorBytes: to.VectorByteCount);
+        if (step.Moves) {
+            m_numbers.AsSpan(start: from.CellStart, length: kept).CopyTo(destination: m_numbers.AsSpan(start: to.CellStart));
+            m_memberKeys.AsSpan(start: from.CellStart, length: kept).CopyTo(destination: m_memberKeys.AsSpan(start: to.CellStart));
+            for (var position = 0; (position < kept); position++) {
+                SetBit(words: m_presence, index: (to.CellStart + position), value: BitWords.Contains(words: m_presence, index: (from.CellStart + position)));
+            }
+            if (dimensions > 0) {
+                m_vectors.AsSpan(start: from.VectorByteStart, length: (kept * dimensions)).CopyTo(destination: m_vectors.AsSpan(start: to.VectorByteStart));
+                for (var position = 0; (position < kept); position++) { InvalidateVectorNorm(slot: (to.CellStart + position)); }
+            }
+            ReleaseCells(start: from.CellStart, count: from.CellCapacity);
+            RemapRowEntries(from: from.CellStart, length: from.CellCapacity, row: row, to: to.CellStart);
+        } else if (to.CellCapacity < from.CellCapacity) {
+            ReleaseCells(start: (to.CellStart + to.CellCapacity), count: (from.CellCapacity - to.CellCapacity));
+            ReleaseWindowEntries(row: row, start: to.CellStart, capacity: to.CellCapacity);
+        }
+        AcquireCells(count: (to.CellCapacity - kept), dimensions: dimensions, start: (to.CellStart + kept), vectorStart: (to.VectorByteStart + (kept * dimensions)));
+        m_layout.Place(step: step);
+        m_vectorSectionBytes += VectorSectionShare(capacity: (to.CellCapacity - from.CellCapacity), row: row);
+        ChangeRowBuffers(row: row);
+        ChangeUndoRow(row: row, before: shareBefore, after: UndoRowShareOf(row: row));
+        if (step.Moves) { Reindex(rowOrdinal: row, layout: m_layout[row]); }
+        if (m_catalog.IsPoolRow(rowOrdinal: row)) { m_poolAddresses = BuildPoolAddresses(catalog: m_catalog, layout: m_layout, occupancy: m_poolOccupancy); }
+        BumpRowGeneration(row: row);
+        ReservationWorkCharged += work;
+        Visit(lanes: work);
+    }
+    // Slots a row takes hold nothing yet, whatever a row that held them before left there.
+    private void AcquireCells(int start, int count, int dimensions, int vectorStart) {
+        if (count <= 0) { return; }
+        m_numbers.AsSpan(start: start, length: count).Clear();
+        m_memberKeys.AsSpan(start: start, length: count).Fill(value: -1);
+        for (var position = 0; (position < count); position++) {
+            SetBit(words: m_presence, index: (start + position), value: false);
+            if (dimensions > 0) { InvalidateVectorNorm(slot: (start + position)); }
+        }
+        if (dimensions > 0) { m_vectors.AsSpan(start: vectorStart, length: (count * dimensions)).Clear(); }
+    }
+    // Slots a row gives up hold no member, so a read by slot finds nothing in a gap.
+    private void ReleaseCells(int start, int count) {
+        m_memberKeys.AsSpan(start: start, length: count).Fill(value: -1);
+        for (var position = 0; (position < count); position++) { SetBit(words: m_presence, index: (start + position), value: false); }
+    }
+    // Backing storage grows by doubling, so its copies amortize to BackingCopiesPerSlot per added slot.
+    private void EnsureBacking(int cells, int vectorBytes) {
+        if (cells > m_numbers.Length) {
+            var length = (int)Math.Min(val1: Array.MaxLength, val2: Math.Max(val1: cells, val2: (2L * m_numbers.Length)));
+            var keys = m_memberKeys.Length;
+
+            Array.Resize(array: ref m_numbers, newSize: length);
+            Array.Resize(array: ref m_memberKeys, newSize: length);
+            m_memberKeys.AsSpan(start: keys).Fill(value: -1);
+            Array.Resize(array: ref m_presence, newSize: length.CeilingDivide(divisor: 64));
+        }
+        if (vectorBytes > m_vectors.Length) {
+            Array.Resize(array: ref m_vectors, newSize: (int)Math.Min(val1: Array.MaxLength, val2: Math.Max(val1: vectorBytes, val2: (2L * m_vectors.Length))));
+        }
+    }
+    // The slack a built arena's storage starts with when a row can grow, so the first resizes are paid ahead.
+    private static int BackingLength(int used, bool grows) => (grows ? checked(used + Math.Max(val1: 64, val2: (used / 4))) : used);
+
+    // A moved row's entries follow it: the journal below the entry being rewound, the change window, and the
+    // retained turns of the undo groups holding the row.
+    private void RemapRowEntries(int row, int from, int length, int to) {
+        m_journal.RemapCells(count: ((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length), from: from, length: length, to: to);
+        for (var index = 0; (index < m_windowEntries.Count); index++) {
+            m_windowEntries[index] = ArenaJournal.RemapCell(entry: m_windowEntries[index], from: from, length: length, to: to);
+        }
+        if (m_undo is not null) {
+            foreach (var group in m_undo.Values) {
+                if (group.Contains(row: row)) { group.RemapCells(from: from, length: length, to: to); }
+            }
+        }
+    }
+    // A shrunk row's window entries past its capacity name positions it no longer has: the window reports the row
+    // opaque instead.
+    private void ReleaseWindowEntries(int row, int start, int capacity) {
+        for (var index = (m_windowEntries.Count - 1); (index >= 0); index--) {
+            var entry = m_windowEntries[index];
+
+            if ((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (m_layout.RowOf(column: entry.Column, index: entry.Index) == row) && ((entry.Index - start) >= capacity)) {
+                WindowOpaque(row: row);
+                m_windowEntries.RemoveAt(index: index);
+            }
+        }
+    }
+    private void ChangeRowBuffers(int row) {
+        m_clockSet.ChangeRow(row: row);
+        m_nextSlots.ChangeRow(row: row);
+        m_previousSlots.ChangeRow(row: row);
+        m_headSlots.ChangeRow(row: row);
+        m_tailSlots.ChangeRow(row: row);
+        m_clockEpochTicks?.ChangeRow(row: row);
+        m_clockEpochEngineTicks?.ChangeRow(row: row);
+        m_clockY0?.ChangeRow(row: row);
+        m_clockV0?.ChangeRow(row: row);
+        m_clockSubstepTicks?.ChangeRow(row: row);
+        m_behaviors?.ChangeRow(row: row);
+        m_texts?.ChangeRow(row: row);
+        m_visibilities?.ChangeRow(row: row);
+        m_observations?.ChangeRow(row: row);
+        m_drawCursors?.ChangeRow(row: row);
+        m_phaseSequences?.ChangeRow(row: row);
+        m_memberKeysBefore?.ChangeRow(row: row);
+        foreach (var buffer in m_changeStamp) { buffer?.ChangeRow(row: row); }
+        foreach (var buffer in m_changeDiffers) { buffer?.ChangeRow(row: row); }
+        foreach (var buffer in m_windowStamp) { buffer?.ChangeRow(row: row); }
+    }
+
+    // Replaces the layout whole (a checkpoint restore): every row is placed afresh, gaps reclaimed, and everything
+    // that addressed a slot is re-addressed or reset.
     private void InstallReservation(ArenaLayout next) {
         var previous = m_layout;
-        var numbers = new long[next.CellSlotCount];
-        var keys = new int[next.CellSlotCount];
+        var numbers = new long[BackingLength(grows: next.Grows, used: next.CellSlotCount)];
+        var keys = new int[numbers.Length];
         Array.Fill(array: keys, value: -1);
-        var presence = new ulong[next.CellSlotCount.CeilingDivide(divisor: 64)];
-        var vectors = new sbyte[next.VectorByteCount];
+        var presence = new ulong[numbers.Length.CeilingDivide(divisor: 64)];
+        var vectors = new sbyte[BackingLength(grows: next.Grows, used: next.VectorByteCount)];
         foreach (var row in previous.ColumnRows) {
             ref readonly var source = ref previous[row];
             ref readonly var target = ref next[row];
@@ -135,16 +363,17 @@ public sealed partial class StateArena {
         }
         if (m_undo is not null) {
             foreach (var group in m_undo.Values) {
-                group.RemapLayout(previous: previous, next: next,
-                    entryCapacity: UndoEntryCapacity(catalog: m_catalog, layout: next, rows: group.Rows), componentCapacity: UndoComponentCapacity(layout: next, rows: group.Rows));
+                group.RemapLayout(previous: previous, next: next, share: UndoShareOf(catalog: m_catalog, layout: next, rows: group.Rows));
             }
         }
+        next.Claim(owner: this);
         m_layout = next;
         m_numbers = numbers;
         m_memberKeys = keys;
         m_presence = presence;
         m_vectors = vectors;
         m_vectorNorms = null;
+        m_vectorSectionBytes = VectorSectionBytes(layout: next);
         m_clockSet.ChangeLayout(next: next);
         m_nextSlots.ChangeLayout(next: next);
         m_previousSlots.ChangeLayout(next: next);

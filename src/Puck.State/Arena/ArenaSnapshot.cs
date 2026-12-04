@@ -14,19 +14,30 @@ public sealed record ArenaSnapshot(int[] Capacities, CellName[] Keys, ArenaNumbe
 
 public sealed partial class StateArena {
     /// <summary>Captures columns, admitted reservations and key identities at a settled boundary.</summary>
+    /// <remarks>Cell positions and vector components are addressed as a freshly built layout over the rows' current
+    /// capacities places them, whatever placement the arena's growth left, so a checkpoint carries its state and
+    /// never the arena's storage history.</remarks>
     public ArenaSnapshot CaptureSnapshot() {
         if (Journal.Scopes != 0) { throw new InvalidOperationException(message: "Cannot checkpoint an open state transaction."); }
         var capacities = new int[m_layout.RowCount];
         for (var row = 0; row < capacities.Length; row++) { capacities[row] = m_layout[row].CellCapacity; }
-        var image = CaptureImage(positions: ImagePositions(layout: m_layout, rows: null), omitDefaults: true);
+        var compact = (m_layout.IsCompact ? m_layout : m_layout.Compact());
+        var image = CaptureImage(positions: ImagePositions(layout: m_layout, rows: null), omitDefaults: true).Translate(from: m_layout, to: compact);
+        var vectors = new sbyte[compact.VectorByteCount];
+        foreach (var row in m_layout.ColumnRows) {
+            ref readonly var source = ref m_layout[row];
+            if (source.IsStored && (source.Dimensions > 0)) {
+                m_vectors.AsSpan(start: source.VectorByteStart, length: (source.CellCapacity * source.Dimensions)).CopyTo(destination: vectors.AsSpan(start: compact[row].VectorByteStart));
+            }
+        }
         return new ArenaSnapshot(Capacities: capacities, Keys: m_keys.Names.ToArray(), Numbers: image.Numbers,
-            Text: image.Text, Visibility: image.Visibility, Observations: image.Observations, Vectors: (sbyte[])m_vectors.Clone());
+            Text: image.Text, Visibility: image.Visibility, Observations: image.Observations, Vectors: vectors);
     }
 
     /// <summary>Restores into a separately prepared arena. The caller adopts it only after validation succeeds.</summary>
     public void RestoreSnapshot(ArenaSnapshot snapshot) {
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
-        InstallReservation(next: SnapshotLayout(capacities: snapshot.Capacities));
+        if (SnapshotLayout(capacities: snapshot.Capacities) is { } whole) { InstallReservation(next: whole); }
         if (!TryRestoreKeys(names: snapshot.Keys, reason: out var reason) || snapshot.Keys.Length != m_keys.Count) { throw new InvalidOperationException(message: reason); }
         foreach (var (column, index) in ImagePositions(layout: m_layout, rows: null)) {
             var row = m_layout.RowOf(column: column, index: index);
@@ -62,7 +73,7 @@ public sealed partial class StateArena {
             RequireImagePosition(layout: m_layout, column: ArenaColumn.Observation, index: entry.Index, number: 0L, reference: entry.Value, what: "checkpoint");
             WriteReferenceRaw(column: ArenaColumn.Observation, index: entry.Index, value: entry.Value);
         }
-        if (snapshot.Vectors.Length != m_vectors.Length || Bytes > ArenaCapacity.MaxBytes) { throw new InvalidOperationException(message: "The checkpoint exceeds the admitted arena."); }
+        if (snapshot.Vectors.Length != m_layout.VectorByteCount || Bytes > ArenaCapacity.MaxBytes) { throw new InvalidOperationException(message: "The checkpoint exceeds the admitted arena."); }
         snapshot.Vectors.CopyTo(m_vectors, 0);
         m_vectorNorms = null;
         for (var row = 0; row < m_layout.RowCount; row++) {
@@ -77,45 +88,80 @@ public sealed partial class StateArena {
         Array.Fill(m_deliveryRows, true);
     }
 
-    // Full and scoped snapshots restore reservations through the same admitted relayout mechanism. A scope
-    // replaces only its reservations; other rows keep their current capacity and contents.
-    private ArenaLayout SnapshotLayout(IReadOnlyList<int> capacities, IReadOnlyList<int>? rows = null) {
-        var layout = m_layout;
-        for (var index = 0; index < capacities.Count; index++) {
-            var row = rows is null ? index : rows[index];
-            if ((uint)row >= (uint)layout.RowCount) { throw new InvalidOperationException("The snapshot names an undeclared row."); }
-            var capacity = capacities[index];
-            if (capacity == layout[row].CellCapacity) { continue; }
-            if ((capacity < 0) || (capacity > m_rows[row].CellCeiling) || !layout.HasColumn(row: row, column: ArenaColumn.CellCapacity)) {
-                throw new InvalidOperationException(message: "The snapshot carries an inadmissible reservation.");
-            }
-            layout = layout.WithCellCapacity(rowOrdinal: row, capacity: capacity);
+    // The whole layout a full snapshot restores into: every row placed compactly at the snapshot's capacities, or
+    // null when the arena already stands so. Admission (memory, retained journal and the host's growth-work charge)
+    // runs only when a capacity changes: a snapshot whose every reservation equals the live one grows nothing.
+    private ArenaLayout? SnapshotLayout(IReadOnlyList<int> capacities) {
+        var changed = false;
+        for (var row = 0; row < capacities.Count; row++) {
+            if (capacities[row] == m_layout[row].CellCapacity) { continue; }
+            RequireSnapshotCapacity(capacity: capacities[row], row: row);
+            changed = true;
         }
-        // A snapshot whose every reservation equals the live one grows nothing, so it is not a proposal: admission
-        // (memory, retained journal and the host's growth-work charge) runs only for a changed one.
-        if (ReferenceEquals(objA: layout, objB: m_layout)) { return layout; }
-        if (!AdmitReservation(next: layout, additionalBytes: 0L, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
-        return layout;
+        if (!changed) { return (m_layout.IsCompact ? null : m_layout.Compact()); }
+        var whole = m_layout.Compact(capacities: capacities);
+        if (!AdmitReservation(reservation: new ArenaReservation(bytes: whole.Bytes, layout: m_layout, replacement: whole, steps: [], work: ReservationWork(layout: whole)), additionalBytes: 0L, reason: out var reason)) {
+            throw new InvalidOperationException(message: reason);
+        }
+        return whole;
+    }
+    // The changes of room a scope restore makes: only its rows' reservations, every other row keeping its room, its
+    // slots and its contents. Admission runs only when one changes.
+    private ArenaReservation ScopeReservation(IReadOnlyList<int> capacities, IReadOnlyList<int> rows) {
+        var changes = new List<(int Row, int Capacity)>();
+        for (var index = 0; index < capacities.Count; index++) {
+            var row = rows[index];
+            if ((uint)row >= (uint)m_layout.RowCount) { throw new InvalidOperationException("The snapshot names an undeclared row."); }
+            if (capacities[index] == m_layout[row].CellCapacity) { continue; }
+            RequireSnapshotCapacity(capacity: capacities[index], row: row);
+            changes.Add(item: (row, capacities[index]));
+        }
+        var reservation = PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
+        if (!reservation.Steps.IsEmpty && !AdmitReservation(reservation: reservation, additionalBytes: 0L, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
+        return reservation;
+    }
+    private void RequireSnapshotCapacity(int row, int capacity) {
+        if ((capacity < 0) || (capacity > m_rows[row].CellCeiling) || !m_layout.HasColumn(row: row, column: ArenaColumn.CellCapacity)) {
+            throw new InvalidOperationException(message: "The snapshot carries an inadmissible reservation.");
+        }
     }
 
     // The column positions a snapshot carries: with no row set, every position a declared, arena-owned column of a
     // row (or no row) holds; with one, the positions of those rows' declared columns. The full and the scoped
-    // snapshot both walk this, for capture and for restore.
+    // snapshot both walk this, for capture and for restore. A cell column is walked row by row in column order, so a
+    // gap no row owns is never carried.
     private static IEnumerable<(ArenaColumn Column, int Index)> ImagePositions(ArenaLayout layout, IReadOnlySet<int>? rows) {
         for (var ordinal = 0; (ordinal < ArenaColumns.All.Length); ordinal++) {
             var column = ArenaColumns.All[ordinal];
             if (column is ArenaColumn.CellCapacity or ArenaColumn.Vector) { continue; }
+            if (ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) {
+                for (var at = 0; (at < layout.ColumnRows.Length); at++) {
+                    var row = layout.ColumnRows[at];
+                    var placed = layout[row];
+                    if (!placed.IsStored || !Carried(layout: layout, column: column, row: row, rows: rows)) { continue; }
+                    for (var position = 0; (position < placed.CellCapacity); position++) { yield return (column, (placed.CellStart + position)); }
+                }
+                continue;
+            }
             for (var index = 0; (index < layout.Size(column: column)); index++) {
                 var row = layout.RowOf(column: column, index: index);
-                var carried = ((rows is null)
-                    ? ((row < 0) || (layout.HasColumn(row: row, column: column) && !layout[row].HostOwned))
-                    : (rows.Contains(item: row) && layout.HasColumn(row: row, column: column)));
-                if (carried) { yield return (column, index); }
+                if (((rows is null) && (row < 0)) || ((row >= 0) && Carried(layout: layout, column: column, row: row, rows: rows))) { yield return (column, index); }
             }
         }
     }
+    private static bool Carried(ArenaLayout layout, ArenaColumn column, int row, IReadOnlySet<int>? rows) => ((rows is null)
+        ? (layout.HasColumn(row: row, column: column) && !layout[row].HostOwned)
+        : (rows.Contains(item: row) && layout.HasColumn(row: row, column: column)));
 
-    private readonly record struct ArenaImage(ArenaNumberImage[] Numbers, ArenaTextImage[] Text, ArenaVisibilityImage[] Visibility, ArenaObservationImage[] Observations);
+    private readonly record struct ArenaImage(ArenaNumberImage[] Numbers, ArenaTextImage[] Text, ArenaVisibilityImage[] Visibility, ArenaObservationImage[] Observations) {
+        // The same image addressed in another placement of the same rows.
+        public ArenaImage Translate(ArenaLayout from, ArenaLayout to) => (ReferenceEquals(objA: from, objB: to) ? this : new(
+            Numbers: Array.ConvertAll(array: Numbers, converter: entry => (entry with { Index = from.Translate(column: entry.Column, index: entry.Index, next: to) })),
+            Text: Array.ConvertAll(array: Text, converter: entry => (entry with { Index = from.Translate(column: ArenaColumn.Text, index: entry.Index, next: to) })),
+            Visibility: Array.ConvertAll(array: Visibility, converter: entry => (entry with { Index = from.Translate(column: ArenaColumn.Visibility, index: entry.Index, next: to) })),
+            Observations: Array.ConvertAll(array: Observations, converter: entry => (entry with { Index = from.Translate(column: ArenaColumn.Observation, index: entry.Index, next: to) }))
+        ));
+    }
 
     // Reads each position into its typed list. A full snapshot omits a number at its column's default, which its
     // restore writes before the image; a scope keeps every number, since its restore checks a complete inventory.

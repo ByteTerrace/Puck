@@ -2,60 +2,10 @@ using Xunit;
 
 namespace Puck.State.Tests;
 
-/// <summary>CONTRACT UNDER TEST: <see cref="ArenaLayout"/> gives every row sharing a lane, a shape, and a cell kind
-/// one contiguous column; gives every declared key of a stored row a cell offset; sizes ring, ordered, vector, and
-/// draw rows from their own declarations; records which derived boards each token and code row feeds; and gives a
-/// host-owned row a descriptor with no columns.</summary>
+/// <summary>CONTRACT UNDER TEST: <see cref="ArenaLayout"/> gives every declared key of a stored row a cell offset;
+/// sizes ring, ordered, vector, and draw rows from their own declarations; records which derived boards each token and
+/// code row feeds; and gives a host-owned row a descriptor with no columns.</summary>
 public sealed class ArenaLayoutLawTests {
-    [Fact]
-    public void EveryColumnIsOneContiguousRunOfOneLaneShapeAndKind() {
-        var (catalog, arena) = ArenaFixture.Build();
-        var layout = arena.Layout;
-        var seen = new HashSet<(StateLane, RowShape, CellKind)>();
-        var next = 0;
-
-        foreach (var column in layout.Columns) {
-            Assert.True(condition: seen.Add(item: (column.Lane, column.Shape, column.Kind)));
-            Assert.Equal(
-                expected: next,
-                actual: column.FirstCell
-            );
-
-            var cells = 0;
-
-            for (var index = column.FirstRow; (index < (column.FirstRow + column.RowCount)); index++) {
-                var ordinal = layout.ColumnRows[index];
-                var descriptor = catalog.Descriptors[ordinal];
-
-                Assert.Equal(
-                    expected: column.Kind,
-                    actual: descriptor.Kind
-                );
-                Assert.Equal(
-                    expected: column.Lane,
-                    actual: descriptor.Lane
-                );
-                Assert.Equal(
-                    expected: column.Shape,
-                    actual: descriptor.Shape
-                );
-
-                cells += layout[ordinal].CellCapacity;
-            }
-
-            Assert.Equal(
-                expected: cells,
-                actual: column.CellCount
-            );
-
-            next += column.CellCount;
-        }
-
-        Assert.Equal(
-            expected: layout.CellSlotCount,
-            actual: next
-        );
-    }
     [Fact]
     public void EveryRowIsSizedFromItsOwnDeclaration() {
         var (_, arena) = ArenaFixture.Build();

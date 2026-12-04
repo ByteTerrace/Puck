@@ -152,6 +152,11 @@ public sealed partial class StateArena {
         ArgumentNullException.ThrowIfNull(argument: catalog);
         ArgumentNullException.ThrowIfNull(argument: layout);
 
+        // A layout another arena stores changes with that arena's growth, so this one takes its own copy.
+        if (!layout.TryClaim(owner: this)) {
+            layout = layout.Detach();
+            _ = layout.TryClaim(owner: this);
+        }
         m_catalog = catalog;
         m_keys = catalog.Keys.Fork();
         m_historyCursors = new long[layout.RowCount];
@@ -165,9 +170,9 @@ public sealed partial class StateArena {
         m_tailSlots = new(column: ArenaColumn.TailSlot, layout: layout);
         m_positions = new PositionTable?[layout.RowCount];
         m_memberCounts = new long[layout.RowCount];
-        m_memberKeys = new int[layout.CellSlotCount];
-        m_numbers = new long[layout.CellSlotCount];
-        m_presence = new ulong[layout.CellSlotCount.CeilingDivide(divisor: 64)];
+        m_numbers = new long[BackingLength(grows: layout.Grows, used: layout.CellSlotCount)];
+        m_memberKeys = new int[m_numbers.Length];
+        m_presence = new ulong[m_numbers.Length.CeilingDivide(divisor: 64)];
         m_clockSet = new ArenaColumnBuffer<bool>(column: ArenaColumn.ClockSet, layout: layout);
         m_reindexRow = new int[layout.RowCount];
         m_reindexStamp = new long[layout.RowCount];
@@ -197,7 +202,8 @@ public sealed partial class StateArena {
             }
             m_poolAddresses = BuildPoolAddresses(catalog: catalog, layout: layout, occupancy: m_poolOccupancy);
         }
-        m_vectors = new sbyte[layout.VectorByteCount];
+        m_vectors = new sbyte[BackingLength(grows: layout.Grows, used: layout.VectorByteCount)];
+        m_vectorSectionBytes = VectorSectionBytes(layout: layout);
         m_keys.SetAdmission(admit: AdmitKeys);
 
         if (reason.Length != 0) {

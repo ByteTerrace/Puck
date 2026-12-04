@@ -315,6 +315,27 @@ public sealed class ArenaJournal {
     internal void RemapLayout(ArenaLayout previous, ArenaLayout next, int count) {
         for (var index = 0; (index < count); index++) { m_entries[index] = previous.Remap(entry: m_entries[index], next: next); }
     }
+    // Follows one row's cells from the slots [from, from + length) to the same offsets from to, in the first count
+    // entries: the entries a moved row's placement change leaves recorded against its old slots.
+    internal int RemapCells(int from, int length, int to, int count) {
+        for (var index = 0; (index < count); index++) { m_entries[index] = RemapCell(entry: m_entries[index], from: from, length: length, to: to); }
+        return count;
+    }
+    internal static ArenaJournalEntry RemapCell(ArenaJournalEntry entry, int from, int length, int to) =>
+        (((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (((uint)(entry.Index - from)) < ((uint)length)))
+            ? (entry with { Index = ((to + entry.Index) - from) })
+            : entry);
+    /// <summary>Records one row's change of room: the capacity it held, and its placement, which a rewind puts back
+    /// exactly.</summary>
+    internal void RecordPlacement(ArenaRowPlacement previous) {
+        m_referenceBytes += RetainedBytes(reference: previous);
+        Append(entry: new ArenaJournalEntry(
+            Column: ArenaColumn.CellCapacity,
+            Index: previous.Row,
+            Number: previous.CellCapacity,
+            Reference: previous
+        ));
+    }
 
     private void Discard(int from) {
         if (from == 0) {
