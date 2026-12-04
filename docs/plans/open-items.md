@@ -140,8 +140,8 @@ small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), whi
 puts proof on the gallery root and the labs. The
 [gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
-**Lanes.** AGENTS.md sets the limit: five lanes on the lead machine and four
-on each partner, Codex and Antigravity counted with Claude and given coding
+**Lanes.** AGENTS.md sets the limit (three lanes on the lead machine, two on
+each partner), Codex and Antigravity counted with Claude and given coding
 lanes as well as reviews. The non-Claude lanes
 alternate between Codex and Antigravity, and orchestration holds the
 [Codex](../../.claude/skills/orchestration/SKILL.md#codex-lanes) and
@@ -245,7 +245,7 @@ the full text):
 - **Never compile, validate, boot or test `experimental/debug-world/`** or any
   other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
-- **Lanes:** each partner runs up to AGENTS.md's cap of four. Every lane
+- **Lanes:** each partner runs up to AGENTS.md's partner cap. Every lane
   branches from the integration tip, never from another unmerged lane's
   branch. Stacked branches carry unreviewed work into whichever one merges
   first: an always-on arrival ground test reached the tip that way, through a
