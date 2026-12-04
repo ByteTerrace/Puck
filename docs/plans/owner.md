@@ -4,15 +4,9 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-- **Upstream reports ready for you to file.** Each page under [upstream bugs](../upstream/README.md) marked "Not filed yet" holds its draft. The newest is [DXC's waterfall loop](../upstream/dxc-waterfall-loop.md). It made every earlier Direct3D 12 per-category reading wrong: the sky layers, the shading bins, the probes, the glass probes and the reflection outcomes. Totals were right. The fix is landed and confirmed on the RTX 4070.
-
 - **The player channel's mesh cache sets.** The lead produces them from the commit pushed to `main`. Open items records that the producing Azure account lacks a data role on the official-content container, so the upload fails. If that is still true, granting the role is yours: [the player channel](../development/ci.md#the-player-channel).
 
-- **The Antigravity worktree `puck_gallery_demo_labs`** (under `C:/Users/kittoes0124/.gemini/antigravity/worktrees/Puck/`). Its branch is fully merged into `lead/winter`. It may back your own open Antigravity conversation, so the lead left it in place during the branch cleanup. Delete it, or keep it.
-
 - **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.
-
-- **`origin/lane/quiet-readings`.** The verb review ported and finished its work (quiet stamps on every timing reading) rather than merging it, so the remote branch still holds commits `lead/winter` lacks, mostly work in progress that the port superseded. Deleting a remote branch with unmerged work is yours: delete it, or keep it.
 
 - **Whether a screen or door window obeys `starts`.** A followed row, a sky view and a seam now start nothing by themselves: they read their destination only while something else runs it, unless the author sets `starts` (the RTX 2060's ruling in [worlds and federation](../decisions/worlds-and-federation.md)). A screen or a door's glass still starts its destination whatever `starts` says. Making windows obey it too would change how the gallery's windows behave, so it waits for you.
 
@@ -48,8 +42,4 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - A design for behaviour already built moves to its decision register.
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave. Kept for now:
-    - `lane/withdrawal-door` on the remote, until the Steam Machine's reset lands.
-
-    `lane/dsl-defects` landed with the row-kind rule, so the lead deletes it. `lane/quiet-readings` was ported rather than merged, so its remote copy still holds unmerged commits; deleting it is yours (it is under Decide).
-- **The NVIDIA Vulkan defects page** (`docs/upstream/nvidia-vulkan-spirv-defects.md`) has no driver version, hardware or reproduction. If you have the original sightings, they belong there before a report is filed.
+  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave. `lane/withdrawal-door` stays on the remote until the Steam Machine's reset lands.
