@@ -461,7 +461,7 @@ public static class SdfMeshPlanarMerge {
             Replace(ears: CollectionsMarshal.AsSpan(list: m_firstEars), outer: CollectionsMarshal.AsSpan(list: m_firstOuter), polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon), ring: CollectionsMarshal.AsSpan(list: m_firstRing));
             Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
             Flip();
-            m_chordError[CreaseKey(a: sites[start], b: sites[end])] = error;
+            m_chordError[PackedIntPair.PackUnordered(a: sites[start], b: sites[end])] = error;
 
             return true;
         }
@@ -509,8 +509,7 @@ public static class SdfMeshPlanarMerge {
             polygon.Add(item: m_corners[Previous(half: fan[^1])]);
             outer.Add(item: -1);
         }
-        private float ChordError(int a, int b) => (m_chordError.TryGetValue(key: CreaseKey(a: a, b: b), value: out var error) ? error : 0f);
-        private static long CreaseKey(int a, int b) => PackedIntPair.Pack(high: Math.Min(val1: a, val2: b), low: Math.Max(val1: a, val2: b));
+        private float ChordError(int a, int b) => (m_chordError.TryGetValue(key: PackedIntPair.PackUnordered(a: a, b: b), value: out var error) ? error : 0f);
         // A scattered order of indices: each times the golden ratio of 2^32 (Knuth's multiplicative hash), so a pass over a
         // lattice's vertices visits neighbours far apart.
         private static uint Scattered(int index) => unchecked(((uint)index) * 2654435761u);
@@ -1034,7 +1033,7 @@ public static class SdfMeshPlanarMerge {
             var from = indices[half];
             var to = indices[(((half % 3) == 2) ? (half - 2) : (half + 1))];
 
-            keys[half] = PackedIntPair.Pack(high: ((int)Math.Min(val1: from, val2: to)), low: ((int)Math.Max(val1: from, val2: to)));
+            keys[half] = PackedIntPair.PackUnordered(a: ((int)from), b: ((int)to));
             order[half] = half;
         }
         across.Fill(value: -1);

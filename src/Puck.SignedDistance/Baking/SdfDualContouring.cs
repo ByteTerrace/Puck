@@ -753,7 +753,7 @@ internal static class SdfDualContouring {
                 var b = quads[at + ((corner + 1) & 3)];
 
                 if (a == b) { continue; }
-                var side = PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
+                var side = PackedIntPair.PackUnordered(a: a, b: b);
 
                 if (!sides.TryGetValue(key: side, value: out var incidence)) {
                     sides.Add(key: side, value: 1);

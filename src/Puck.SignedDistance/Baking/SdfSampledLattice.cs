@@ -3743,7 +3743,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         OwnedLongMap<byte>? reserved = null;
         var claimants = 0;
 
-        static long Edge(int a, int b) => PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
+        static long Edge(int a, int b) => PackedIntPair.PackUnordered(a: a, b: b);
 
         // The set holds at most one entry per quad that can claim a diagonal, so it is sized once, not grown by doubling.
         for (var quad = 0; (quad < contour.QuadCount); quad++) {

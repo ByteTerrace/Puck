@@ -4696,17 +4696,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   standard's `star` sky function).
 - [low] A grid past `TopologyCompilation.MaxCells` reaches the layout as "the
   section does not declare" the topology: name the cell ceiling.
-- [medium] A card bakes defective, and its template is budgeted at the wrong
-  size. `puck mesh audit --world worlds/debug/debug.puck --prototype card-h-k
-  --cpu` gives 497 folds and 1829 flips. A card is a rigid asset: its template
-  bakes once at slot scale 1 and each copy draws at its body's scale
-  (`WorldRigidAssets`), so the audit's rest scene bakes what a World bakes. But
-  the template's group takes its scale steps from the slot's scale
-  (`SdfMeshBakeGroup`), which is 1, so every spacing stated in metres reads as
-  a creation unit: a card drawn at `patienceCardScale` (about a tenth) bakes
-  about ten times finer than it is seen. The template's group should take its
-  steps from the largest scale its copies draw at, which the World knows and
-  the bake does not. Fix the folds at that budget.
+- [medium] A card bakes defective. `puck mesh audit --world
+  worlds/debug/debug.puck --prototype card-h-k --cpu` still counts folds and
+  flipped triangles on the card's creases (the audit's rest scene bakes what a
+  World bakes). The template is now budgeted at the size it is seen: a rigid
+  asset's template rows carry the largest scale its copies draw at
+  (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
+  and geometry key read that scale. Fix the folds at that budget.
 - Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read
