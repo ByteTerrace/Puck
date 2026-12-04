@@ -788,6 +788,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     private int m_nextCameraSample;
     private Vector3 m_camera;
+    // Whether the windows have been laid out; every reader reads WindowsStand, which also asks the words' era.
     private bool m_windowValid;
     private Task? m_worker;
     // Whether the windows may hold probes the worker has not yet traced or relit under the current lighting: set when the
@@ -1185,6 +1186,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (relaid) { ForgetPublication(); }
             if (ScenePendingDue(bakePending: bakePending, frame: frame)) { _ = RefreshScene(bakePending: bakePending, frame: frame); }
             RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights));
+            // A capture that started an era (StartEra) leaves words of the last one, which stage nothing more: the next
+            // staging lays the era's own out (VolumeChangeOf), and until then the views read nothing.
+            if (m_volume.Era != m_era) { return Converging(stage: converging ? SdfMeshConvergenceStage.Refill : SdfMeshConvergenceStage.None); }
             Grant(budget: frame.IndirectBudget);
             if (!m_owed && m_nextLightCheck != 0 && Time.GetTimestamp() >= m_nextLightCheck) { Owe(); }
             m_camera = m_viewCameras[0].Position;
@@ -1353,7 +1357,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private bool TryReplaceVolume(int words) {
         m_requestedVolumeWords = words;
         m_volumeReplacementOwed = true;
-        if (m_preparedVolume is { } ready && ready.Length == words && ready.Device == (GpuTrace is not null)) {
+        if (m_preparedVolume is { } ready && Fits(volume: ready, words: words)) {
             m_preparedVolume = null;
             RetireVolume(next: ready);
             m_volumeReplacementOwed = false;
@@ -1363,13 +1367,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
         return false;
     }
+    // Under the gate: whether words prepared for a volume serve as its `words` words now: of that length, where the trace
+    // runs (host or device), and made for the current era (StartEra).
+    private bool Fits(VolumeWords volume, int words) => ((volume.Length == words) && (volume.Device == (GpuTrace is not null)) && (volume.Era == m_era));
     // Under the gate: how a frame laid out as `layout` changes the volume. Another finest level count, windows not yet
-    // valid or the trace moving between host and device lay it out again (Resizing), since only the measured levels hold
-    // slots; another finest level relays it (Relaid), and the levels both layouts measure keep their caches, which the
-    // refill writes into their new slots. A trace or a camera sample in flight reads the slots of the layout it was
+    // standing (unlaid, or over words of an earlier era, WindowsStand) or the trace moving between host and device lay it
+    // out again (Resizing), since only the measured levels hold slots; another finest level relays it (Relaid), and the
+    // levels both layouts measure keep their caches, which the refill writes into their new slots. A trace or a camera sample in flight reads the slots of the layout it was
     // listed under, so a relayout waits until they land (Deferred: the frame keeps the standing finest level).
     private (bool Resizing, bool Relaid, bool Deferred) VolumeChangeOf(Layout layout) {
-        var resizing = (!m_windowValid || (layout.Levels != m_layout.Levels) || (m_volume.Device != (GpuTrace is not null)));
+        var resizing = (!WindowsStand || (layout.Levels != m_layout.Levels) || (m_volume.Device != (GpuTrace is not null)));
         var relaid = (!resizing && (layout.Finest != m_layout.Finest));
         var deferred = (relaid && ((m_worker is { IsCompleted: false }) || (m_gpuCameraSampleTask is { IsCompleted: false })));
 
@@ -1388,7 +1395,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             using (EnterStaging()) {
                 var (resizing, relaid, _) = VolumeChangeOf(layout: layout);
 
-                if ((!resizing && !relaid) || ((m_preparedVolume is { } ready) && (ready.Length == words) && (ready.Device == (GpuTrace is not null)))) { return true; }
+                if ((!resizing && !relaid) || ((m_preparedVolume is { } ready) && Fits(volume: ready, words: words))) { return true; }
                 // No prepared volume matches, so this only starts its preparation, or leaves a refused one to its retry.
                 _ = TryReplaceVolume(words: words);
                 if (m_volumeBuild is not { IsCompleted: false } running) { return false; }
@@ -1400,12 +1407,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private void PrepareVolume() {
         int words;
         bool device;
+        int era;
         bool needed;
         VolumeWords? discarded;
         lock (m_gate) {
             if (m_disposed) { return; }
             words = m_requestedVolumeWords;
             device = GpuTrace is not null;
+            era = m_era;
             needed = m_volumeReplacementOwed;
             discarded = m_preparedVolume;
             m_preparedVolume = null;
@@ -1413,11 +1422,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         discarded?.Reclaim();
         if (!needed) { return; }
         VolumeWords next;
-        try { next = new VolumeWords(allocator: m_allocator, owner: m_volumeOwner, words: words, device: device); }
+        try { next = new VolumeWords(allocator: m_allocator, owner: m_volumeOwner, words: words, device: device, era: era); }
         catch (HostMemoryRefusedException) { lock (m_gate) { m_volumeRefusedAt = Time.GetTimestamp(); } return; }
         lock (m_gate) {
             m_volumeRefusedAt = 0;
-            if (!m_disposed && m_volumeReplacementOwed && words == m_requestedVolumeWords && device == (GpuTrace is not null)) {
+            if (!m_disposed && m_volumeReplacementOwed && (words == m_requestedVolumeWords) && Fits(volume: next, words: words)) {
                 m_preparedVolume = next;
                 return;
             }
@@ -1866,10 +1875,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 // thread's trace reads none of the device's bounce, so it is another estimate of the light, never a step
                 // toward the device's. A reader with nothing to hold is seeded from its own position.
                 if ((holding || !fresh) && (m_gpuCameraSample is { } answered) && ReferenceEquals(objA: answered.Client, objB: gpu)) { return false; }
-                if ((m_lighting is not { } early) || !m_windowValid) { return false; }
+                if ((m_lighting is not { } early) || !WindowsStand) { return false; }
                 return TryTraceCamera(fresh: fresh, light: light, lighting: early, position: position, skyVisibility: out skyVisibility, source: out source);
             }
-            if ((m_lighting is not { } lighting) || !m_windowValid) {
+            if ((m_lighting is not { } lighting) || !WindowsStand) {
                 return false;
             }
 
@@ -2176,7 +2185,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <returns>One clause, without brackets.</returns>
     public string DescribeBudget() {
         lock (m_gate) {
-            if (!m_windowValid) { return "indirect volume not staged"; }
+            if (!WindowsStand) { return "indirect volume not staged"; }
 
             var counts = string.Join(separator: '+', values: Enumerable.Range(count: SdfMeshIrradianceProbe.Levels, start: 0).Select(selector: level => m_layout.CountOf(level: level).ToString(provider: CultureInfo.InvariantCulture)));
             var cpuBytes = GpuTrace is null ? ((ProbeBlock.FloatsPerProbe + LightBlock.FloatsPerProbe) * sizeof(float)) : SdfMeshIrradianceProbe.LightWords * sizeof(uint);
@@ -2862,10 +2871,14 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         (x.FloorModulo(modulus: dims.X) + (dims.X * (y.FloorModulo(modulus: dims.Y) + (dims.Y * z.FloorModulo(modulus: dims.Z)))));
 
     // The state a worker reads under the gate before it lists or processes probes: with the views' floor its device reads
-    // take (SdfMeshIrradianceParameters.Floor) and the withdrawals made before it (Withdraw).
+    // take (SdfMeshIrradianceParameters.Floor), the withdrawals made before it (Withdraw) and its lighting's era.
     private readonly record struct Snapshot(SdfMeshIrradianceScene Scene, Lighting Lighting, Layout Layout, (int X, int Y, int Z)[] Lows, Vector3 Camera, int Geometry, int WindowVersion,
         (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers,
-        uint Floor, int Withdrawals);
+        uint Floor, int Withdrawals) {
+        // The epoch era of the lighting the snapshot lists under: a result asked under it stands only while it is the
+        // volume's (StartEra).
+        public int Era => EraOf(epoch: Lighting.Epoch);
+    }
 
     private Snapshot? TakeSnapshot() {
         lock (m_gate) {
@@ -4222,7 +4235,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (!CpuQueryReady(point, normal)) { return false; }
         lock (m_gate) {
             selection = default;
-            if ((m_lighting is null) || !m_windowValid || GeometrySettling || Dirty) { return false; }
+            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty) { return false; }
             var probes = new Corners();
             using var hold = m_blocks.Enter();
 
@@ -4275,7 +4288,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         if (!CpuQueryReady(point, normal)) { return false; }
 
         lock (m_gate) {
-            if ((m_lighting is null) || !m_windowValid || GeometrySettling || Dirty) { return false; }
+            if ((m_lighting is null) || !WindowsStand || GeometrySettling || Dirty) { return false; }
 
             Span<(int X, int Y, int Z)> cells = stackalloc (int, int, int)[GatherSlots];
             Span<float> weights = stackalloc float[GatherSlots];
@@ -4319,7 +4332,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 return [string.Create(CultureInfo.InvariantCulture,
                     $"[world.probe: unsettled; published-window=({m_published.Finest.Low.X}, {m_published.Finest.Low.Y}, {m_published.Finest.Low.Z})+{m_published.Finest.Dims.X}x{m_published.Finest.Dims.Y}x{m_published.Finest.Dims.Z} live-window=({live.X}, {live.Y}, {live.Z}); {Describe()}]")];
             }
-            if ((m_lighting is null) || !m_windowValid) {
+            if ((m_lighting is null) || !WindowsStand) {
                 return [$"[world.probe: no volume at {new VectorText(decimals: 2, value: point)}; {Describe()}]"];
             }
             layout = m_layout;
@@ -4723,21 +4736,24 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         public abstract void Reclaim();
     }
     // The volume's slot words, zeroed, charged to the volume's owner in the row their storage lies in (OwnedBuffer names
-    // it). Its words are read only while the volume publishes it or under a hold entered before it was retired.
+    // it), made for one epoch era (StartEra), whose probes alone they hold. Its words are read only while the volume
+    // publishes it or under a hold entered before it was retired.
     private sealed class VolumeWords : Reclaimable {
         public static readonly VolumeWords None = new(allocator: null, owner: null, words: 0);
 
         private readonly OwnedBuffer<uint> m_words;
 
         private readonly bool m_device;
-        public VolumeWords(IAllocator? allocator, IAllocationObserver? owner, int words, bool device = false) {
+        public VolumeWords(IAllocator? allocator, IAllocationObserver? owner, int words, bool device = false, int era = 0) {
             m_device = device;
             Length = words;
+            Era = era;
             m_words = OwnedBuffer<uint>.OfLength(allocator: allocator, clear: true,
                 length: device ? (words / SdfMeshIrradianceProbe.ProbeWords) * 4 : words, observer: owner);
         }
 
         public int Length { get; }
+        public int Era { get; }
         public bool Device => m_device;
         public long Bytes => (((long)m_words.Capacity) * sizeof(uint));
         public Span<uint> Words => !m_device ? m_words.GetSpan() : throw new InvalidOperationException("Device irradiance has no host payload.");
