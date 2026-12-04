@@ -147,9 +147,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// holding it (<see cref="SdfMeshPathBake.Library"/>), or <see langword="null"/> for a library of its own.</param>
     /// <param name="capturePackingDomain">Enables worker packing for a composition whose transform and draw packers
     /// share presentation state only within this identity. Only one worker may pack a domain at a time.</param>
+    /// <param name="irradianceEraBits">The bits of a lighting epoch below its era for the residency's irradiance volume
+    /// (<see cref="SdfMeshIrradiance.DefaultEraBits"/> when <see langword="null"/>); a law that drives an era's rollover
+    /// in a few lighting jumps narrows it.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">A dimension is zero.</exception>
-    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null) {
+    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null, int? irradianceEraBits = null) {
         ArgumentNullException.ThrowIfNull(pipelines);
         ArgumentNullException.ThrowIfNull(frameSource);
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -192,7 +195,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Residency = name,
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
+        m_irradianceEraBits = irradianceEraBits;
+        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
         // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
         // frames before it (or the source's own before the first frame), which a restart at another plans again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
@@ -1382,6 +1386,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the residency's indirect lighting, the irradiance volume its views read while its frame asks for
     /// indirect light.</summary>
     public SdfMeshIrradiance MeshIrradiance { get; private set; }
+    // The era bits every irradiance volume the residency makes takes, a forgotten one's replacement included.
+    private readonly int? m_irradianceEraBits;
     /// <summary>Gets the exposure each view of the residency's latest frame maps the luminance it shades by.</summary>
     public SdfViewExposures Exposures { get; } = new();
     /// <summary>Gets the scene's light about each bounded medium of the residency's latest frame, read once for the world

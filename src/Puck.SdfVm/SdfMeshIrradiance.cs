@@ -1857,6 +1857,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// in [0, 1], when the method returns <see langword="true"/>: one on open ground, whose probes see the sky over the
     /// upper half of their directions, near zero in a closed room.</param>
     /// <param name="source">Whether the sample came from lattice probes, a camera trace, or neither.</param>
+    /// <param name="reach">The camera samples' reach the sample was read under (<see cref="CameraSampleReach"/>), which a
+    /// reader that keeps what it derives from the sample stamps it with (<see cref="SdfCameraSampleHold{T}"/>).</param>
     /// <param name="fresh">Whether the sample must be the camera's own: at a camera cut, a camera sample is reused only
     /// from this very position, never from elsewhere in its cell, so the sample depends on where the camera stands and
     /// not on where it stood before.</param>
@@ -1864,12 +1866,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// receives along each of its six axes (+X, -X, +Y, -Y, +Z, -Z), RGB in nits: the radiance and sky-light cubes summed,
     /// as one probe's indirect light. At least six long when not empty.</param>
     /// <returns><see langword="false"/> while no scene is available or the camera lies inside opaque geometry.</returns>
-    public bool TrySampleCamera(Vector3 position, bool holding, out float skyVisibility, out SdfCameraSampleSource source, bool fresh = false, Span<Vector3> light = default) {
+    public bool TrySampleCamera(Vector3 position, bool holding, out float skyVisibility, out SdfCameraSampleSource source, out long reach, bool fresh = false, Span<Vector3> light = default) {
         skyVisibility = 1f;
         source = SdfCameraSampleSource.None;
         Counters.Count(kind: CameraSamples);
 
         lock (m_gate) {
+            reach = m_cameraSampleReach;
             // The capture a withdrawal refused lights no sample, traced or read from the probes, until its own lands.
             if (m_withdrawOwed) { return false; }
             if (GpuTrace is { } gpu) {

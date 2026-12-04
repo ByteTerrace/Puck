@@ -171,9 +171,12 @@ public sealed partial class SdfMeshIrradiance {
     /// <param name="position">The sampled position, in world units, exactly as it was scheduled.</param>
     /// <param name="light">The six rows to fill with the light received along +X, -X, +Y, -Y, +Z and -Z, RGB in nits.</param>
     /// <param name="skyVisibility">The share of the sky the position sees open, or zero when nothing answers.</param>
+    /// <param name="reach">The camera samples' reach the reading was read under (<see cref="CameraSampleReach"/>), which a
+    /// reader that keeps what it derives from it stamps it with (<see cref="SdfCameraSampleHold{T}"/>).</param>
     /// <returns>Whether the latest reading answers for the position.</returns>
-    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility) {
+    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out long reach) {
         lock (m_gate) {
+            reach = m_cameraSampleReach;
             if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out _)) { return true; }
         }
         skyVisibility = 0f;

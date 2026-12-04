@@ -14,8 +14,9 @@ namespace Puck.SdfVm;
 // withdrawal starts an epoch, which every relight's bounce already reads alone (sdfMeshIrradianceHolds under
 // SDF_MESH_IRRADIANCE_EPOCH), and takes it as the volume's floor (SdfMeshIrradianceParameters.Floor), below which the one
 // read of a written probe every reader passes refuses it (sdfMeshIrradianceWritten, Current on the CPU). The geometry
-// serial steps with it, so no gather a view kept from before stands; the camera samples taken before it are dropped, and
-// one in flight is discarded as it lands (m_withdrawals). The probes keep their hits: the withdrawal costs a relight of
+// serial steps with it, so no gather a view kept from before stands; the camera samples taken before it are dropped, with
+// every value a reader holds from them (CameraSampleReach, read only through SdfCameraSampleHold), and one in flight is
+// discarded as it lands (m_withdrawals). The probes keep their hits: the withdrawal costs a relight of
 // what the views read, owed first where they read it (OwedAfterJump), and no trace.
 //
 // Invariant: the key word's wrapped epoch never aliases. Every probe a reader can reach was relit within the current epoch
@@ -29,7 +30,7 @@ namespace Puck.SdfVm;
 //   retirement, after the views and jobs that read it, and makes a new one (SdfMeshProbeGpuWork.TryTake);
 // - every result in flight is dropped on landing unless its era still stands: a relight batch or a reading by its
 //   geometry, which StartEra advances (Stands, KeepsGpuPublication), and a camera sample by its era (ReadCameraSample),
-//   and StartEra drops the camera samples the volume holds.
+//   and StartEra drops the camera samples the volume holds and every reader holds (CameraSampleReach).
 public sealed partial class SdfMeshIrradiance {
     // The union of the labels of the openings the captures since the latest withdrawal lit from; public while none did.
     private readonly DeliveryLabelUnion m_lightLabel = new();
@@ -45,6 +46,13 @@ public sealed partial class SdfMeshIrradiance {
     private bool m_withdrawOwed;
     // How many withdrawals the volume has made: a camera sample scheduled under an earlier count is discarded as it lands.
     private int m_withdrawals;
+    // The camera samples' reach, from one: moves with every drop of the samples (DropCameraSamples). Written under the gate.
+    private long m_cameraSampleReach = 1L;
+
+    /// <summary>Gets the camera samples' reach: a count, from one, that moves each time the volume drops its camera
+    /// samples, at an epoch era's start and at a withdrawal of its light. A value derived from a sample read under an
+    /// earlier reach describes light no reader may see (<see cref="SdfCameraSampleHold{T}"/> refuses it).</summary>
+    public long CameraSampleReach => Volatile.Read(location: ref m_cameraSampleReach);
     // The bits of a lighting epoch below its era: an era is a quarter of the wrapped epoch's range, so two epochs of one
     // era, or an era's epoch and the floor, which never stands before its era, differ by less than half of it.
     /// <summary>The bits of a lighting epoch below its era in production: an era is a quarter of the wrapped epoch's range.</summary>
@@ -81,8 +89,12 @@ public sealed partial class SdfMeshIrradiance {
         DropCameraSamples();
         Owe();
     }
-    // Drops every camera sample the volume holds, and makes the one in flight ask again as it lands; under the gate.
+    // Drops every camera sample the volume holds, and makes the one in flight ask again as it lands; under the gate. The
+    // reach moves with it, so every value a reader derived from a dropped sample and holds is refused at its one read
+    // (SdfCameraSampleHold.TryRead): the readers' caches (SdfViewExposures, SdfVolumeLight) are dropped with the
+    // volume's own, without this naming them.
     private void DropCameraSamples() {
+        Volatile.Write(location: ref m_cameraSampleReach, value: (m_cameraSampleReach + 1L));
         m_gpuCameraSample = null;
         m_gpuCameraSampleAskedOf = null;
         Array.Clear(array: m_cameraSamples);
