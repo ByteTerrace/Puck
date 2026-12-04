@@ -1,7 +1,7 @@
 # Timing requests
 
 How the lead files and runs a timing question a lane's hand-back names.
-[The skill](../SKILL.md#timing-requests) routes here.
+[The skill](../SKILL.md#readings-and-measurement) routes here.
 
 A lane names a timing question in its hand-back, and the lead files it with
 `puck measure request`: frozen before and after
