@@ -26,7 +26,7 @@ public readonly partial record struct WorldTravelOrigin(
 /// doors after that first one.</remarks>
 /// <param name="Doors">The doors, first to last. Never empty: a traveller with no way back carries no record.</param>
 [WireRecord]
-public sealed partial record WorldTravelOrigins([WireSent(Cap = MaxDepth)] IReadOnlyList<WorldTravelOrigin> Doors) {
+public sealed partial record WorldTravelOrigins([WireSent(Cap = WorldTravelOrigins.MaxDepth)] IReadOnlyList<WorldTravelOrigin> Doors) {
     /// <summary>The most doors a way holds: a representation bound on what a traveller carries across every crossing.</summary>
     public const int MaxDepth = 16;
 

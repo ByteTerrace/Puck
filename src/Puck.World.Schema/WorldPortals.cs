@@ -62,8 +62,9 @@ public enum WorldPortalArrival {
 /// <c>destinations</c> section, is this facet's own. Two reserved names name no row: <see cref="WorldFaceRoutes.SelfDestination"/>,
 /// the world the door stands in, and <see cref="WorldFaceRoutes.OriginDestination"/>, the way each traveller came: the
 /// door it last came through, in the world it left (its origin, carried with the traveller across authorities), which
-/// it steps back out of. A traveller that carries no origin this host can return it to takes
-/// <paramref name="Fallback"/>, or is refused by name when the door names none.</param>
+/// it steps back out of, or, when that world no longer runs, the door it left its home world by. A traveller that
+/// carries no origin this host can return it to takes <paramref name="Fallback"/>, or is refused by name when the door
+/// names none.</param>
 /// <param name="Travel">Who travels through (see <see cref="WorldPortalTravel"/>). Absent resolves against the
 /// world's own <c>portals.portalDefaults.travel</c> (see <see cref="WorldPortalsSection"/>), or
 /// <see cref="WorldPortalTravel.Body"/> when the world declares no <c>portals</c> section at all — see
@@ -302,7 +303,8 @@ public static class WorldFaceRouting {
         (face?.Source is WorldScreenSource.Session { Destination: WorldFaceRoutes.SelfDestination })
     );
     /// <summary>Returns the face as it stands on the route that leads to <paramref name="destination"/>, or the face
-    /// itself when none does: how a reader holding the session the authority opened finds the route it shows.</summary>
+    /// itself when none does: how a reader holding the session the authority opened finds the route it shows. The mirror's
+    /// destination finds the origin route, whose window it is, before the face's own self route.</summary>
     /// <param name="face">The authored face row.</param>
     /// <param name="destination">The destination name the face's session observes.</param>
     /// <returns>The face on that route.</returns>
@@ -322,8 +324,17 @@ public static class WorldFaceRouting {
         if (string.Equals(a: routes.Fallback?.Destination, b: destination, comparisonType: StringComparison.Ordinal)) {
             return On(face: face, route: routes.Entries.Count);
         }
+        if (!string.Equals(a: destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal)) {
+            return face;
+        }
+        // The mirror's session is also the origin route's, whose window it is.
+        for (var index = 0; (index < routes.Entries.Count); index++) {
+            if (string.Equals(a: routes.Entries[index].Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal)) {
+                return On(face: face, route: index);
+            }
+        }
 
-        return (string.Equals(a: destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal) ? Self(face: face) : face);
+        return (string.Equals(a: routes.Fallback?.Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal) ? On(face: face, route: routes.Entries.Count) : Self(face: face));
     }
     /// <summary>Returns whether a session is the one the face shows on its own or on one of its routes: what a
     /// presentation accepts the authority's session for the face's screen against.</summary>
@@ -335,7 +346,12 @@ public static class WorldFaceRouting {
         ArgumentNullException.ThrowIfNull(argument: face);
         ArgumentNullException.ThrowIfNull(argument: session);
 
-        return (Equals(objA: face.Source, objB: session) || Equals(objA: To(face: face, destination: session.Destination).Source, objB: session));
+        return (
+            Equals(objA: face.Source, objB: session) ||
+            Equals(objA: To(face: face, destination: session.Destination).Source, objB: session) ||
+            // A routed face's mirror is both its origin route's window and, past its last route, its own fallback.
+            ((face.Routes is not null) && (session.Destination is WorldFaceRoutes.SelfDestination) && Equals(objA: Self(face: face).Source, objB: session))
+        );
     }
 
     // Each face's self route, built once per face row.
@@ -359,9 +375,9 @@ public static class WorldFaceRouting {
     // instead to each traveller's origin, which supplies the counterpart: its window is the self route's mirror.
     private static WorldPlacementFace Toward(WorldPlacementFace face, WorldFaceRoute entry) {
         if (string.Equals(a: entry.Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal)) {
-            var mirror = Self(face: face);
+            var mirror = Toward(face: face, entry: entry with { Destination = WorldFaceRoutes.SelfDestination, Counterpart = null });
 
-            return mirror with { Portal = mirror.Portal is { } door ? door with { Destination = WorldFaceRoutes.OriginDestination } : null };
+            return mirror with { Portal = ((mirror.Portal is { } door) ? (door with { Destination = WorldFaceRoutes.OriginDestination }) : null) };
         }
 
         var self = string.Equals(a: entry.Destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal);

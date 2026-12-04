@@ -980,7 +980,7 @@ public sealed partial class WorldInstanceHost {
                 TravelTurn: arrivalTurn,
                 Drives: transfer.Rides?.Incarnation,
                 // A mapped arrival that crossed no seam came through a door, the transfer's border.
-                CrossedDoor: ((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.AdjacencyCounterpart is null))
+                CrossedDoor: ((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.Counterpart is not null) && (transfer.AdjacencyCounterpart is null))
             ));
         }
 

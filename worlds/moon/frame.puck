@@ -8,7 +8,8 @@
 // image in the moon's, and both sides of the seam.
 //
 // The planet is the moon's home: the world whose `day` the moon's follows (moon.puck's `day` row) and whose door and seam
-// lead here. Today that is the debug world (../debug/debug.puck), the only world that links the moon.
+// lead here. Today that is the debug world (../debug/debug.puck). Other worlds link the moon by a door alone
+// (link.puck), and the moon's frame sends their travellers back to them.
 
 import "../standard/stars"
 

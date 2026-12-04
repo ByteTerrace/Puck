@@ -482,39 +482,49 @@ public sealed partial class WorldInstanceHost {
         }
     }
     // The instance a traveller's way back leads to and the door it steps out of there: the last door it came through, in
-    // the authority it left, while that authority runs in this host and admits arrivals. A traveller that came by no door,
-    // or whose origin this host does not run, has none, and the reason names which.
+    // the authority it left, while that authority runs in this host; else the first, the door it left its home world by,
+    // so a traveller whose last world is gone goes home rather than nowhere. A traveller that came by no door, or neither
+    // of whose worlds this host runs, has none, and the reason names which.
     private bool TryResolveOrigin(WorldInstance instance, int seat, out WorldTravelOrigin origin, out WorldInstance? target, out string reason) {
         origin = default;
         target = null;
 
-        var way = instance.Server.ExecuteAuthorityOperation(operation: () => instance.Server.Population.CurrentMobility(index: seat)?.Origins?.Last);
-
-        if (way is not { } last) {
+        // Read where the portal scan reads the population: between ticks, on the host's wave.
+        if (instance.Server.Population.CurrentMobility(index: seat)?.Origins is not { Doors: { Count: > 0 } doors }) {
             reason = "it came through no door";
 
             return false;
         }
 
-        origin = last;
+        reason = string.Empty;
 
-        foreach (var name in Names) {
-            var candidate = m_instances[name];
+        for (var attempt = 0; (attempt < Math.Min(val1: doors.Count, val2: 2)); attempt++) {
+            var door = ((attempt == 0) ? doors[(doors.Count - 1)] : doors[0]);
+            var matches = 0;
 
-            if (!string.Equals(a: candidate.Server.AuthorityIdentity, b: last.Authority, comparisonType: StringComparison.Ordinal)) {
-                continue;
+            foreach (var name in Names) {
+                var candidate = m_instances[name];
+
+                if (
+                    !ReferenceEquals(objA: candidate, objB: instance) &&
+                    !candidate.Server.IsRetiring &&
+                    string.Equals(a: candidate.Server.AuthorityIdentity, b: door.Authority, comparisonType: StringComparison.Ordinal)
+                ) {
+                    target ??= candidate;
+                    matches++;
+                }
             }
-            if (ReferenceEquals(objA: candidate, objB: instance) || candidate.Server.IsRetiring) {
-                break;
+            if (matches == 1) {
+                origin = door;
+
+                return true;
             }
 
-            target = candidate;
-            reason = string.Empty;
-
-            return true;
+            target = null;
+            reason += ((reason.Length == 0) ? "" : "; ") + ((matches == 0)
+                ? $"'{door.Authority}' (through '{door.Door}') does not run in this host"
+                : $"{matches} running instances answer as '{door.Authority}', so which it left is ambiguous");
         }
-
-        reason = $"the world it came from ('{last.Authority}', through '{last.Door}') does not run in this host";
 
         return false;
     }

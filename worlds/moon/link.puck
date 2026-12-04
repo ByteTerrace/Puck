@@ -1,0 +1,40 @@
+// What a world writes to link the moon (moon.puck): the moon as its portal library names it, and a door onto it. A
+// library: it emits no document. The world that links the moon writes these rows itself and imports link-sky.puck to
+// show the moon in its sky; the debug world (../debug/moon-link.puck) and the world-link lab
+// (../debug/labs/world-link.puck) both do.
+//
+// A door is all a world needs to send a traveller there and get it back: the moon's frame sends every traveller back
+// out of the door it came through, in whichever world that stands. Only the moon's home (frame.puck: the world whose
+// `day`, beacon switch and sky seam the moon follows) links it with more.
+
+import "../standard/portal"
+import "frame"
+
+// The moon as a linking world's destinations name it: the world `document` names (the moon's moon.puck, named from the
+// linking world's directory), setting a traveller down out of the arrival frame on its pad. link-sky.puck shows the
+// destination this names, so a world that imports it keeps the default name.
+function moonEntry(document, destination = "moon") = portalEntry(
+  destination: destination,
+  document: document,
+  title: "THE MOON",
+  note: "A cratered moon to walk round, its own world. Its frame brings you back out of this door.",
+  arrival: moonArrival,
+  fallback: "#CFC8BC"
+)
+
+// A door onto the moon: a standing gilt frame with its foot at `x`, `z`, its glass facing as `yaw` turns it, wired to
+// `entry` for good and lettered with its title. `id` names the door, and its face is the counterpart the moon's frame
+// sets a traveller back out of.
+function moonDoor(entry, x, z, yaw, id = "moon-door") = portalOf(
+  id: id,
+  x: x,
+  z: z,
+  yaw: yaw,
+  look: portalStanding(
+    color: portalGiltRow.color,
+    roughness: portalGiltRow.roughness,
+    specular: portalGiltRow.specular,
+    post: 0.12
+  ),
+  to: entry
+)

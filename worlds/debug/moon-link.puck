@@ -1,12 +1,12 @@
 // The debug world's moon: the moon package's world (../moon/moon.puck) linked as a destination and shown, as a planet
 // world shows the moon that circles it. A document fragment debug.puck imports; the moon is composed by its frame
-// (../moon/frame.puck) and reached by reference, never based on. Five links, each the engine's own mechanism:
+// (../moon/frame.puck) and its link pieces (../moon/link.puck), reached by reference, never based on. This world is
+// the moon's home, so it links the moon five ways, each the engine's own mechanism:
 //
-//   the sky        the day cycle (../standard/skies.puck) under the moon system's sun, with the moon hanging in it
-//                  where `moonCentre` puts it, drawn from the moon's own world (`moonView`: a sky view of its far
-//                  product), so its lit side is the side this sun is on
+//   the sky        the moon package's linking sky (../moon/link-sky.puck): the day cycle under the moon system's sun,
+//                  with the moon hanging in it, so its lit side is the side this sun is on
 //   the door       a standing frame on the west lawn (`moon-door`), its glass a window onto the moon's pole and a door
-//                  that sets a traveller down out of the arrival frame there; the moon's frame leads back out of this one
+//                  that sets a traveller down out of the arrival frame there; the moon's frame sends it back out of this one
 //   the day        this world's `day` row, which the moon's own `day` follows, so writing it here moves the moon's sun
 //   the beacon     a switch beside the door (`moonBeacon`), which the moon follows and answers by its own rule,
 //                  lighting the beacon on its pad
@@ -15,33 +15,18 @@
 //
 // The door stands where a traveller facing its glass looks north-east, toward the moon, so the moon hangs over it.
 
-import "../standard/skies"
+import "../moon/link-sky"
 import "../standard/portal"
 import "../standard/panel"
 import "../standard/reach"
 import "../moon/frame"
+import "../moon/link"
 
 // The moon, as this world's destinations name it: the world the door opens, and the face a traveller steps out of there.
-let moonEntry = portalEntry(
-  destination: "moon",
-  document: "../moon/moon",
-  title: "THE MOON",
-  arrival: moonArrival,
-  fallback: "#CFC8BC"
-)
+let theMoon = moonEntry(document: "../moon/moon")
 
-// The sky: the moon system's sun on a nearly still day (frame.puck's `systemDay*`), whose `day` the moon follows.
-dayCycle(
-  daySeconds: systemDaySeconds,
-  start: systemDayStart,
-  noonElevation: systemNoonElevation,
-  heading: systemSunHeading,
-  daystar: sunStar,
-  cloudiness: 0.15,
-  bodies: [moonView(destination: moonEntry.destination)]
-)
-
-// The lab's sky mode reads this clock, and debug.sky.* writes it.
+// The linking sky's `day`, which the moon follows: the lab's sky mode reads it, debug.sky.* writes it, and the world's
+// exposure keys on it, so this fragment hands it on to debug.puck.
 exports {
   reads [day]
   actions [day]
@@ -57,21 +42,7 @@ render {
 }
 
 // The door: on the west lawn beyond the forecourt, its glass facing south-west, wired to the moon for good.
-let moonDoors = [
-  portalOf(
-    id: "moon-door",
-    x: -12,
-    z: 46,
-    yaw: 40,
-    look: portalStanding(
-      color: portalGiltRow.color,
-      roughness: portalGiltRow.roughness,
-      specular: portalGiltRow.specular,
-      post: 0.12
-    ),
-    to: moonEntry
-  )
-]
+let moonDoors = [moonDoor(entry: theMoon, x: -12, z: 46, yaw: 40)]
 portalsPlaced(portals: moonDoors)
 // `debug.go moon-door` stands a body before the glass, facing it and the moon over it.
 spawnPoints: portalSpawns(moonDoors)
@@ -184,7 +155,7 @@ prototypes {
 adjacencies [
   {
     name: "sky"
-    destination: moonEntry.destination
+    destination: theMoon.destination
     counterpart: "sky"
     presentation: Apart
     boundary {
