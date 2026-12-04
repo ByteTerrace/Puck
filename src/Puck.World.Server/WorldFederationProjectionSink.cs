@@ -268,6 +268,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_manifestBasis = null;
         m_history.Clear();
         m_ownBodies.Clear();
+        // The new generation's timeline may rewind (a restored checkpoint, a seek), and its whole document supersedes
+        // what the cadence held back.
+        m_sampler.Restart();
         m_opening = true;
         // The peer drops the session table with the ended span, so the new generation relays it again even unchanged, and
         // no shown run goes on across the cut: every run of the new generation opens at a table of that generation.

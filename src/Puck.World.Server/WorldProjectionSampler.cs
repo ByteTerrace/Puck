@@ -160,8 +160,18 @@ public sealed class WorldProjectionSampler {
         );
         m_updateSeconds = updateSeconds;
     }
+    /// <summary>Starts a new timeline: a stream's cut opens a generation whose whole document supersedes everything
+    /// accumulated, and whose ticks may rewind (a restored checkpoint or a seek). The next snapshot is delivered at once
+    /// and may carry any tick.</summary>
+    public void Restart() {
+        ClearAccumulation();
+        m_accumulatedStepTicks = 0UL;
+        m_hasDeliveredSnapshot = false;
+        m_hasObservedSnapshot = false;
+    }
     /// <summary>Accumulates one borrowed authority snapshot and returns the next projection image when due.</summary>
-    /// <param name="snapshot">The next full-rate snapshot, in increasing tick order.</param>
+    /// <param name="snapshot">The next full-rate snapshot, in increasing tick order since the last
+    /// <see cref="Restart"/>.</param>
     /// <param name="projected">The self-contained sampled image when due; otherwise the default value.</param>
     /// <param name="due">Whether the image is owed now whatever the cadence, as the primer of a stream's new generation
     /// is.</param>
