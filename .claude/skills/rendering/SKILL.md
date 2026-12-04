@@ -1,6 +1,6 @@
 ---
 name: rendering
-description: "Maps Puck's SDF renderer, HLSL dispatches, SdfOp, mesh bake, shadows, probe lighting, GPU residency, shader reload, frame captures, and GPU cost on Direct3D 12 and Vulkan."
+description: "Maps Puck's SDF renderer, HLSL dispatches, SdfOp, mesh bake, shadows, probe lighting, GPU residency, shader reload, frame captures, and GPU cost on Direct3D 12 and Vulkan. Sculpting: sdf-authoring."
 ---
 
 # Rendering
@@ -30,11 +30,40 @@ Follow shadow anchors, retained refresh and cascade planning in `SdfWorldPasses`
 
 Use `world.shaders.reload` for kernel edits against a checkout World. Check live shader status after reload. Host layout, generated interfaces and pipeline registration changes require a rebuilt World. Keep bindings and access transitions on the existing generated interface and recorder paths. Review both backend paths for barriers, buffer ranges and resource lifetime.
 
+Build with `dotnet build src/Puck.SdfVm -c Release -nodeReuse:false`, which runs DXC. A Windows build of one project makes DXIL only, so a Vulkan run needs `-p:PuckShaderSpirvEnabled=true` or a solution build. After a reload, `world.shaders.status` reads `unchanged` when no shipped kernel compiles the code you edited. Raster stages (`SdfMeshRasterPass`) are composition-owned and need a rebuilt host.
+
+Driver hazards every kernel edit respects:
+
+- One `mapCore` call site per kernel; more samples go through the rolled `[loop]`. Never `[noinline]`: a real SPIR-V call loses the device on NVIDIA Vulkan.
+- One walk in `mapCore`: NVIDIA D3D12 on Turing takes a second walk for instanced programs too.
+- No signed `%` of a value that can be negative: `OpSRem` is wrong on NVIDIA Vulkan. Lift to non-negative and wrap as `uint`, as `sdfMeshIrradianceSlot` does.
+- Index local arrays by constants only; a dynamic index spills to local memory on NVIDIA Vulkan.
+- A fragment stage addresses per-pixel storage only under `!IsHelperLane()`. Check `sdfScreenSurfaceShades` before a screen-table read. Read a hit through `sdfMeshResolveHit`. An out-of-range read returns zero on D3D12 and loses the Vulkan device.
+- Include shared headers as `Shared/<name>.hlsli`, never `../`.
+- Keep control flow uniform around barriers and groupshared gathers.
+
+The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V defects](../../../docs/upstream/nvidia-vulkan-spirv-defects.md).
+
 ## Performance and cost
 
-Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints. Use driver-native statistics for registers and spills. Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
+Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints. Read registers and spills from the driver's own statistics:
+
+- `world.shaders.status` prints `registers`, `waves`, `spilled`, `private` and `shared` per specialized kernel on Vulkan (`statistics=none` on D3D12).
+- `puck kernel-statistics [--directory <passes>] [--kernel <stem>]` prints the same headless.
+- `--capture-tool renderdoc` or `--debug-layers` writes one `[pipeline-statistics]` line per compute pipeline.
+- On NVIDIA, `Local Memory Size` carries its bytes in the low 32 bits.
+
+Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
 
 For PIX or RenderDoc, select the capture tool before device creation and use `gpu.capture <path>`. Use a presented frame sequence for temporal defects and a settled capture for still comparisons. Name pass, view and resource in the lead's run request. [Verification](../verification/SKILL.md#readings-and-measurement)
+
+## Other pages that own the detail
+
+- [Rendering decisions](../../../docs/decisions/rendering.md) and [residency decisions](../../../docs/decisions/residency.md).
+- [Lighting and shading handbook](../../../docs/rendering/sdf/handbook/lighting-and-shading.md).
+- [Direct3D 12](../../../docs/rendering/directx.md) and [Vulkan](../../../docs/rendering/vulkan.md) backends.
+- [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md) and its [shader README](../../../src/Puck.SdfVm/Assets/Shaders/README.md).
+- [GPU support and shader builds](../../../docs/development/contributing.md#gpu-support-and-shader-builds).
 
 ## Route adjacent work
 

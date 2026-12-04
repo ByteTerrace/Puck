@@ -1,6 +1,6 @@
 ---
 name: sdf-authoring
-description: "Authors Puck SDF creations with primitives, profiles, blends, folds, rigs, materials and paints. Diagnoses shape scopes, contact refusals, and bake cost with creation stats."
+description: "Authors Puck SDF creations with primitives, profiles, blends, folds, rigs, materials and paints. Diagnoses shape scopes, contact refusals, and bake cost with creation stats. Grammar: puck-dsl."
 ---
 
 # Authoring a Puck creation
@@ -18,6 +18,12 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 | Repeated ribs, fins or teeth | A bounded domain fold. A centered repeat produces an odd count along the repeated axis. |
 | Seam following two solids | Groove or pipe blending. Inspect the composition scope before adding a separate cutter. |
 | Stripe, lettering or animated surface wear | Palette paints and weathering. Use a render lane for live wear. Geometric erosion reads its lane at bake time. |
+
+- A strong `flare` with `bulge` near one end can punch holes in the bake: `bulge: 0.8` holed where `0.6` baked whole. The validator accepts it, so look at a capture after raising either value.
+- A symmetry plane satisfies `dot(p, normal) = -offset`. For a +Y normal and a plane at y = 0.99, use `offset: -0.99`.
+- A sweep's quadratic curve passes `(a + 2*b + c)/4` at its middle: to sag by d from the endpoint midpoint, move `b` by 2d.
+
+[Authoring scenes](../../../docs/rendering/sdf/handbook/authoring-scenes.md) and the [`.puck` language reference](../../../docs/reference/dsl.md) hold the document forms.
 
 ## Scope and motion
 

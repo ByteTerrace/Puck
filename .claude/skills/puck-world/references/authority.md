@@ -5,6 +5,7 @@ Read [joining, authority and admission](../../../../docs/architecture/worlds.md#
 ## Submission and admission
 
 - An ingress stamps the authenticated acting principal. Read `context.Principal` in a handler. `WorldGrants` returns a verdict. Check subject legitimacy as well as the grant. An untrusted peer needs a grant to its own concrete subject. Leave an attributable refusal in the existing output path. Server narration passes through `WorldOutputHub`.
+- Channel authority: `ChannelReachMask.Meet(consent)` narrows reach only for an untrusted contributor (`Peer`). Ceilings are per ordinal (`ChannelCeilings`), read from the occupying seat's own row, and are never consulted for a trusted contributor. A trusted contributor (a console, a seat, a document-mounted addon) is bound by its own declared mask. An untrusted delta with no authored consent is refused at staging and never reaches the fold.
 - Local and remote simulation submissions both reach the ordered `SubmissionEnvelope` domain. Use the completion for the verdict, and read back the resulting state. Commands submitted during a drain must respect its publication boundary. Dry runs, console queries and presentation actions follow the routing of their command module.
 - Apply edits through `TryApplyMutation` and the tick journal. A document change prepares and validates the whole resulting definition before swapping any of it into use. An authored rule's effect lowers to the existing mutation vocabulary.
 

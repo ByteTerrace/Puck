@@ -268,9 +268,9 @@ shader source (the owner's ruling puts author shaders in scope: AGENTS.md,
 to one canonical op stream, which the shading kernels interpret at once and
 the engine specializes in the background into a kernel of its own, a derived
 product identified from its inputs.
-[The authored-shading reference](../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency)
-owns the implemented contract and [the plan](../plans/author-shaders.md) the
-remaining steps; the research round's sources and its two citation checks are
+`SdfShadeProgram` is the implemented admission and `SdfShadeHlsl` the shader side
+of the contract ([the shading switches](../rendering/sdf/handbook/lighting-and-shading.md#shading-switches));
+[the plan](../plans/author-shaders.md) holds the remaining steps; the research round's sources and its two citation checks are
 [beside the plan](../plans/author-shaders/README.md) while it is open.
 
 **A program, not source.** Every surveyed engine takes shader source somewhere
@@ -2369,8 +2369,8 @@ borrowed through a doorway. Sky visibility comes from the full-reach radiance
 rays with their cosine weights, not from the bounded surface-map rays. The
 exposure meter keeps its exact camera-to-probe scene tests.
 
-The [mesh-GI reference](../../.claude/skills/rendering/references/mesh-gi.md)
-owns packing, sampling and the CPU/shader sync contract. Surface samples have
+`SdfMeshProbeTrace` and `shade/sdf-mesh-irradiance.hlsli` hold the packing,
+sampling and CPU/shader sync contract. Surface samples have
 finite angular resolution and do not certify geometry below it.
 
 `world.probe` marks changing or unpublished reads unsettled and names the

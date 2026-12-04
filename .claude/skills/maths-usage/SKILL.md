@@ -1,6 +1,6 @@
 ---
 name: maths-usage
-description: "Chooses Puck.Maths primitives for fixed-point arithmetic, rates, random streams, hashes, bounds, rounding, floor division, and hardware bit operations."
+description: "Chooses Puck.Maths primitives for fixed-point arithmetic, rates, random streams, hashes, bounds, rounding, floor division, and hardware bit operations. Laws: maths-laws."
 ---
 
 # Puck.Maths
@@ -12,13 +12,15 @@ Search the owning library by operation or formula. Read the symbol's XML documen
 | Position, displacement, rotation or integrated rate | `FixedPosition`, `FixedVector3`, `FixedQuaternion`, `FixedQ4816`, and the fixed rate accumulators. |
 | A mixed-scale quotient, projection or bound | `FusedArithmetic`, `FixedDirectedRounding`, `FixedInterval` and the vector segment-parameter methods. |
 | A random or weighted choice | `Pcg32XshRr`, `BoundedRandomSampling`, `WeightedSampler` and `AliasTable`. |
-
 | Pair, interleave or divide integer keys | `PackedIntPair`, `BinaryIntegerFunctions.BitwisePair`, `BinaryIntegerFunctions.FloorDivide` and `BitManipulation`. |
 | Single-value primality or modular arithmetic | `PrimeExtensions`, `PrimeKernels` and `ScaledResidueRing64`. [Prime exploration](../../../docs/reference/prime-exploration.md) |
+| A general technique that already has a home | `PartitionPoint.Of`, `Leb128`, `HexColor`, `PackedIntPair.FoldXor`, `PackedIntPairComparer`, `ReciprocalDivisor32`, `SequenceEqualityComparer<T>`, `UnsignedNumberFunctions.NextPowerOfTwo`, `BinaryIntegerFunctions.CeilingDivide`, `BitWords`, `OrderStatistics`, `ExponentialBackoff` and `ReferenceSerial.Of`. |
+
+The [maths chooser](../../../docs/reference/maths.md) lists the rest by need, and the [fixed-point README](../../../src/Puck.Maths/FixedPoint/README.md) holds scale and rounding for the fixed types.
 
 ## Hash by purpose
 
-Use `ProbeHash` for deterministic state, `IdentityKeyBuilder` for persisted identity, and the producer's revision for invalidation. Frame identity inputs that have variable length.
+Use `ProbeHash` for deterministic state, `IdentityKeyBuilder` for persisted identity, and the producer's revision for invalidation. Frame identity inputs that have variable length. Use SHA-256 only for trust and adversarial input (`HASH001`). `HashCode` never persists or keys a comparison. Use `MultisetDigest` for an order-free aggregate.
 
 ## Contracts that bite
 

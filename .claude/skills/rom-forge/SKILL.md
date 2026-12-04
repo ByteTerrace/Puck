@@ -1,6 +1,6 @@
 ---
 name: rom-forge
-description: "Authors and compiles native Puck cartridges and boot firmware. Covers cartridge .puck, forge.open, forge.play, target compilers, and measured cartridge cost."
+description: "Authors and compiles native Puck cartridges and boot firmware. Covers cartridge .puck, forge.open, forge.play, target compilers, and measured cartridge cost. Emulator core: gaming-bricks."
 ---
 
 # Cartridge authoring

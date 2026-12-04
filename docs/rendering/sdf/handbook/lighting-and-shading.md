@@ -307,7 +307,7 @@ in the frame.
   clear. Probes behind the receiver's plane keep a small
   share at the finest level alone; a coarser level's depth test cannot resolve
   the receiver's own wall.
-  [Mesh GI](../../../../.claude/skills/rendering/references/mesh-gi.md) owns the
+  `SdfMeshProbeTrace` and `shade/sdf-mesh-irradiance.hlsli` hold the
   exact CPU/HLSL rule and record. `world.probe` marks changing or pending
   publication reads unsettled, naming the GPU and live windows separately.
 - **Reading it.** The views passes (`shade/sdf-mesh-irradiance.hlsli`) gather

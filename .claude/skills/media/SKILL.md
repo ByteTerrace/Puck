@@ -13,7 +13,7 @@ description: "Maps Puck audio and recording, including synthesis, speakers, cues
 
 Feed cues through the delivered view of the authority so a remote listener hears the same events as a local one. If an audio endpoint fails, the pump parks and retries. A full recording slot queue drops and counts the incoming frame. Keep AV1 framing through `Av1Obu.TryRead`.
 
-Use `audio.render` for offline audio, `capture.start`, `capture.status` and `capture.stop` for a windowed clip. Use the simulation clock for a deterministic clip without audio. The wall clock is the default. For a still, use `world.screenshot`. [Console commands](../../../docs/reference/commands.md)
+Use `audio.render` for offline audio, `capture.start`, `capture.status` and `capture.stop` for a windowed clip. Use the simulation clock for a deterministic clip without audio. The wall clock is the default. For a still, use `world.screenshot`. [Console commands](../../../docs/reference/commands.md), [audio reference](../../../docs/reference/audio.md) and [recording reference](../../../docs/reference/recording.md).
 
 ## Route adjacent work
 

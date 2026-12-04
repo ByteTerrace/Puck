@@ -499,7 +499,7 @@ Separate calls are round trips during which the World keeps stepping, so they
 never land a fixed number of ticks apart. A script whose commands and stills
 must land on exact ticks is armed in one call with `world.at`, which pins
 console lines to boot ticks however long the calls take, and is waited for with
-`world.wait until <tick>`; the procedure, with its measured repeatability, is
+`world.wait until <tick>`; the procedure is
 the `puck-world` skill's
 [tick-exact debug capture](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 

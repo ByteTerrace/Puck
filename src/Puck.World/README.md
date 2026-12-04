@@ -2101,14 +2101,14 @@ pixels; as it settles a CRT screen's treatment, atmosphere and tone map fade out
 view renders at native scale and the root shows only its picture, and the window shows
 the picture as a desktop emulator does, on the matte its route's `display.fill`
 colours. Leaving fades the in-world look back in
-([engagement](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)).
+(`WorldEngagement`).
 The same button sits a seat at a tabletop whose board facet authors an `engage`
 block: the seat is captured on `placement:<id>`, its camera eases to a view of
 the whole board from its side, its controls switch through the `engagement`
 context family's `tabletop` state, and the world's rules play the game from
 its channels and `board(pointer|side|engaged, …)` (a game station,
 [`game-station.md`](../../worlds/gallery/game-station.md);
-[engagement](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)).
+`WorldEngagement`).
 
 A THIRD registered engine, `tune-instrument`
 (`Puck.HumbleGamingBrick.Forge.Tune.TuneInstrumentEngine`), is a diegetic, player-operated
@@ -2806,7 +2806,7 @@ images and the light they emit independent of worker completion timing; a frame 
 settled capture also culls by box and rates no work; and `view.reseed <body>`
 (`WorldCreationInstances.Reseed`) restarts a body's gait drivers, foot plants and
 followers as for a new occupant, which a `body.pose` teleport deliberately does
-not. The procedure and its measured repeatability are in
+not. The procedure is in
 the `puck-world` skill's
 [captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 

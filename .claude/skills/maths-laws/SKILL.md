@@ -1,6 +1,6 @@
 ---
 name: maths-laws
-description: "Authors and runs focused Puck.Maths laws with JSON declarations, LawRegistry bindings, independent oracles, evidence legs, tiers, and waivers."
+description: "Authors and runs focused Puck.Maths laws with JSON declarations, LawRegistry bindings, independent oracles, evidence legs, tiers, and waivers. Primitive choice: maths-usage."
 ---
 
 # Puck.Maths laws

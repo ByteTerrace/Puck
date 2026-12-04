@@ -19,11 +19,12 @@ description: "Maps Puck motion, contact, the body step, sweeps, step-up and snap
 - Preserve the body's scale on every query path. Static rigid contact uses `WorldBody.StaticContactVolumes` with the skin inset. Pair contacts and surface anchors use the full shape. Follow the current authority's arena for solid size after restore.
 - Preserve round-contact core radii when producing witnesses. The solver rebuilds separation from the moving core. Carried rigid bodies contribute prescribed motion to their pair manifolds.
 - Use the contact overlap predicate for overlap events. Exercise the exact-touch boundary, where the dynamic overlap query reports no positive push.
+- One mechanism per question: the rigid solver, `FixedSweepGrid`, `FixedColliderGrid`, `TryRoundPush`, `FixedOrientedBox` and `FixedVector3.LimitAlong`. Every moving sweep goes through `WorldBody.SweepContact`.
 - Reuse the shared Maths projections and directed bounds. Gravity and navigation workspaces are mutable and belong to their callers.
 
 ## Verify
 
-Use the owning physics lab. Read contact and motion with `body.where`, the contact diagnostics and `world.counters physics.contact`. For a bounds change, replay the same poses before comparing work. For step-up or ground snap, exercise the same authored kit at the edge of the permitted height. [Labs](../../../worlds/debug/labs/README.md)
+Use the owning physics lab. Read contact and motion with `body.where`, `body.motion`, `world.kits`, `world.collision.status`, `world.fields`, the contact diagnostics and the `physics.contact`, `physics.sweep` and `physics.bodies` counters (`world.counters <source>`). [Physics reference](../../../docs/reference/physics.md). For a bounds change, replay the same poses before comparing work. For step-up or ground snap, exercise the same authored kit at the edge of the permitted height. [Labs](../../../worlds/debug/labs/README.md)
 
 ## Route adjacent work
 

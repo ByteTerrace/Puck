@@ -1526,7 +1526,7 @@ Gallery and valley. Judge motion and light once the scene has settled.
    [Current prototype](../../../../worlds/debug/labs/companion.puck) ·
    [Senses and glow](../../../../worlds/standard/companion.puck) ·
    [Body render lanes](../../../reference/dsl.md#render-lanes-are-named) ·
-   [Authored shading](../../../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency)
+   [Authored shading](../../../rendering/sdf/handbook/lighting-and-shading.md#shading-switches)
 3. Extend the existing driver’s nearby exhibit and threat cues. Keep the
    visual pose separate from the colliding body. Resolve player choices
    through the existing target registers. Start with a real Gallery plinth

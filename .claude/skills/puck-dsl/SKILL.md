@@ -1,6 +1,6 @@
 ---
 name: puck-dsl
-description: "Maps the .puck parser, lowering, modules, let, template, for, map and range, world and cartridge vocabularies, compile, decompile, format, and PUCK diagnostics."
+description: "Maps the .puck parser, lowering, modules, let, template, for, map and range, world and cartridge vocabularies, compile, decompile, format, and PUCK diagnostics. Shapes: sdf-authoring."
 ---
 
 # The .puck authoring language
@@ -31,7 +31,13 @@ puck symbol <file> <name> --uses
 puck eval <file> "<expression>"
 ```
 
-Run `puck decompile` to import a JSON document, then edit the source. Use `--output` for a disposable cartridge or world compile product where you need the artifact. Keep the working directory and imports consistent with the authored package.
+Run `puck decompile` to import a JSON document, then edit the source. A bare `puck compile <file>` writes derived JSON beside the source, which is never committed; a cartridge source still writes its JSON under `--validate`. Use `--output` for a disposable cartridge or world compile product where you need the artifact. Keep the working directory and imports consistent with the authored package.
+
+## Other pages that own the detail
+
+- [The `.puck` language](../../../docs/reference/dsl.md), [diagnostics](../../../docs/reference/diagnostics.md) and [world vocabulary](../../../docs/reference/world-vocabulary.md).
+- [CLI reference](../../../docs/reference/cli.md) for the DSL verbs.
+- [`Puck.Transpiler`](../../../src/Puck.Transpiler/README.md) and [`Puck.World.Transpiler`](../../../src/Puck.World.Transpiler/README.md) READMEs.
 
 ## Route adjacent work
 

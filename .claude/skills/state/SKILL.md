@@ -23,7 +23,7 @@ description: "Maps Puck state and rule execution: arenas, journal scopes, row ve
 
 ## Check the behavior
 
-Compile the authoring document with `puck compile --validate <source>`. For a firing change, ask for a focused lab run with `world.state` before and after the command, then exercise rollback. For a new read dependency, check that a change to the computed key invalidates only the work that depends on it. [State in worlds](../../../docs/reference/state/worlds.md)
+Compile the authoring document with `puck compile --validate <source>`. For a firing change, ask for a focused lab run with `world.state` before and after the command, then exercise rollback. For a new read dependency, check that a change to the computed key invalidates only the work that depends on it. [State in worlds](../../../docs/reference/state/worlds.md). The [state reference](../../../docs/reference/state.md) maps the rest.
 
 ## Route adjacent work
 

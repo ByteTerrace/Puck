@@ -14,7 +14,7 @@ description: "Maps Puck native windows, Win32, Wayland and XCB, displays, precis
 
 Register a declining service and a reason on unsupported hosts. Camera enumeration returns an empty list for a successful scan with no cameras. A failed scan raises an error. Keep native camera work on its owner thread and join it on disposal.
 
-Inspect the host with `puck host load` and `host.log`. Name the backend and device in hardware verification. [Host reference](../../../docs/reference/hosting.md)
+Inspect the host with `puck host load` and `host.log`. Name the backend and device in hardware verification. [Host reference](../../../docs/reference/hosting.md). The [`Puck.Platform`](../../../src/Puck.Platform/README.md), [`Puck.Platform.Windows`](../../../src/Puck.Platform.Windows/README.md) and [`Puck.Platform.Linux`](../../../src/Puck.Platform.Linux/README.md) READMEs hold each seam's contract.
 
 ## Route adjacent work
 

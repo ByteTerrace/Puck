@@ -14,6 +14,10 @@ Find effective runtime and analyzer settings in `Directory.Build.props`, the tar
 - Inspect generated code at the tier where the cost occurs. A frequently entered dispatcher can reach optimized code while a rarely called helper still runs in its first tier. Separate first-call, warm-up and steady-state measurements.
 - When replacing a collection or a LINQ pipeline, preserve order, short-circuiting, and enumeration semantics. Check allocations and generated code before trading readability for a specialized loop.
 - A SIMD reassociation on a replayed value path needs bit-identical results. Preserve reduction order, rounding and overflow behavior. [Deterministic primitives](../maths-usage/SKILL.md)
+- Test hosts run blocking server GC and some turn tiering off, while the World runs workstation GC with dynamic PGO, so counts do not compare across hosts.
+- `host.memory`'s `jit methods` counts tier-up as well as first compiles.
+- A long pause that is all suspension is a starved thread, not a heap. `CollectorWatch` splits each pause into suspend and work.
+- A runtime or SDK change moves the baseline. Rebuild the base commit on the new SDK before comparing.
 
 ## AOT and trimming
 

@@ -525,7 +525,7 @@ station playing chess, Klondike and FreeCell; its header says what it holds and
 why the Go and Reversi tables are not there yet. The station's two chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station-table` lists who holds which;
-[the engine's chair contract](../../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)),
+`WorldEngagement` is the engine's chair contract),
 and its admission lets a remote player sit too: `puck benchmark serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
 stages the pair.

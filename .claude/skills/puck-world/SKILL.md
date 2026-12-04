@@ -25,13 +25,19 @@ Read the world model before changing how worlds see, reach or act on one another
 
 ## Running it
 
-Use `puck compile --validate <source.puck>` for an offline document check. Request a lead run in the lab that owns the feature, with the exact commands and expected output. [Authoring and testing](../../../docs/authoring/testing-a-world.md)
+A World driven by a whole stdin script (`--devices none --headless`, both streams captured) follows [the stdin recipe](references/running.md#drive-a-whole-script-through-stdin). Use `puck compile --validate <source.puck>` for an offline document check. Request a lead run in the lab that owns the feature, with the exact commands and expected output. [Authoring and testing](../../../docs/authoring/testing-a-world.md)
 
 Use `body.where`, `world.view.camera`, `world.view.pick` and `world.state` to identify what a scene shows. For state writes, inspect the completion and read the affected row. `world.why` distinguishes authority and admission refusals. [Run and attach](references/running.md)
 
 ## The live World is shared
 
 List attachments with `puck_worlds` and name the attachment or process in each call. Use shared Worlds for inspection. Follow the grant in the brief for any mutation, and use an isolated worktree World to prove a source change. Read back the original value before an authorized temporary change and restore it afterward. After an unknown result, read the state before retrying.
+
+## Other pages that own the detail
+
+- [Operator tool reference](../../../src/Puck.Mcp/README.md), [`Puck.World.Server`](../../../src/Puck.World.Server/README.md) and [`Puck.World`](../../../src/Puck.World/README.md) READMEs.
+- [CLI reference](../../../docs/reference/cli.md): `puck test`, `sweep`, `benchmark` and `motion`.
+- [Hosting](../../../docs/reference/hosting.md), [scripting](../../../docs/reference/scripting.md) and [extensions](../../../docs/reference/extensions.md).
 
 ## Route adjacent work
 

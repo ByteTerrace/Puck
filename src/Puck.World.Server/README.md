@@ -1843,8 +1843,6 @@ released at the `PeerDisconnected` event itself (and a checkpoint restore
 releases a restored park's at `RestoreCheckpoint`); a verified-identity
 reconnect that resumes the parked body re-mints its admission templates, less
 its runtime revocations, through the ordinary `PeerAdmitted` event.
-See [session handoff](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)
-for the full contract.
 
 ## Network transport (`WorldPeerHost.cs`)
 
