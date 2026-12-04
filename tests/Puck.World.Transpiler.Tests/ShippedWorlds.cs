@@ -91,12 +91,12 @@ internal static partial class ShippedWorlds {
     /// <summary>Returns every <c>*.puck</c> world source under the worlds directory, recursively, as forward-slashed
     /// paths relative to it, in ordinal order. A source is selected by its <c>schema:</c>
     /// (<see cref="Composition.WorldSourceIndex.IsWorldSource"/>), so a cartridge source in a package is not one.</summary>
-    /// <remarks>What every corpus law holds out is left out
-    /// (<see cref="Puck.Testing.ShippedWorldDocuments.IsQuarantined"/>): a world whose compile would compile a held
-    /// one.</remarks>
+    /// <remarks>The corpus uses the proving roots and their sources (<see cref="Puck.Testing.ShippedWorldDocuments.IsProven"/>).
+    /// A world whose basis reaches a held document is excluded.</remarks>
     /// <returns>The committed source corpus.</returns>
     public static IEnumerable<string> SourcePaths() => Enumerate(pattern: "*.puck").Where(predicate: static path => (
         Composition.WorldSourceIndex.IsWorldSourceFile(path: PathOf(relativePath: path)) &&
+        Puck.Testing.ShippedWorldDocuments.IsProven(path: PathOf(relativePath: path)) &&
         !Puck.Testing.ShippedWorldDocuments.IsQuarantined(path: PathOf(relativePath: path))
     ));
     /// <summary>Returns the committed source corpus as xUnit theory data.</summary>

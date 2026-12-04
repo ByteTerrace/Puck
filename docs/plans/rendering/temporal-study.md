@@ -134,7 +134,7 @@ lines 55 to 57; `gi_probes.js` lines 3893 to 3915). Its rays are a spherical
 Fibonacci set with a Cranley–Patterson rotation (lines 1709 to 1723). *Puck:*
 the fixed 144 directions are the gated mode made permanent. **Has** it. The
 state-of-the-art audit already notes those fixed directions are behind on
-angular resolution ([the audit](../state-of-the-art/audit.md#ahead-or-uniquely-positioned)).
+angular resolution ([the audit](../../decisions/rendering.md#what-the-state-of-the-art-audit-found-ahead-and-what-stays-rejected)).
 
 **Bounding the noise one sparse update admits.** Speedball normalises its
 hysteresis by each probe's real revisit interval but clamps the exponent at one,
@@ -253,7 +253,7 @@ cause and the first ranked change below.
 549); norio's copy uses one fewer. *Puck:* eight Halton (2, 3) offsets with the
 first at the pixel centre (`SdfTemporalHistory.Sample`). **Has** it. Scaling the
 period with the upscale ratio is already an open step of
-[temporal reconstruction](../rendering.md#p15--temporal-reconstruction).
+[temporal reconstruction](../rendering.md).
 
 **Holding the history to the neighbourhood.** three.js clips the history toward
 the centre of a box of the 3×3 mean plus or minus a multiple of the deviation,
@@ -553,7 +553,7 @@ whole tile clear or wholly blocked. With it, the first ranked change would trace
 rays only where the proof fails, at the penumbra and the occluders' edges, and
 the same proof would certify a probe's light answer during the relight.
 This is the illumination plan's
-[visibility brick cache](../illumination.md#what-the-state-of-the-art-audit-adds)
+[visibility brick cache](../illumination.md#after-the-gpu-trace)
 asked of one more consumer.
 
 **The stationary window as an exact integrator.** No source holds a fixed set
@@ -579,4 +579,4 @@ from one ray rather than eight stratified ones.
 
 ---
 
-[Rendering](../rendering.md) · [Illumination](../illumination.md) · [The state-of-the-art audit](../state-of-the-art/audit.md) · [Plans](../README.md)
+[Rendering](../rendering.md) · [Illumination](../illumination.md) · [The state-of-the-art audit](../../decisions/rendering.md#what-the-state-of-the-art-audit-found-ahead-and-what-stays-rejected) · [Plans](../README.md)

@@ -44,7 +44,7 @@ public static partial class PuckParser {
     private static PredicateNode GateExpression(OperandExpressionNode original, Syntax.SyntaxNode node) {
         OperandExpressionNode Operand(Syntax.SyntaxNode value) => RebuildOperand(original, value,
             original.Atoms.Select(static atom => atom.Value).ToArray());
-        while (node is Syntax.SourceGroup group) { node = group.Value; }
+        node = Syntax.Ungrouped(node: node);
         return node switch {
             Syntax.Binary { Operator: "and" } binary => new AndPredicateNode(
                 Operands: Flatten(binary, "and"), Offset: original.Offset, Length: original.Length, Line: original.Line, Column: original.Column),

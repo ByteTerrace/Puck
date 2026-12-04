@@ -7,7 +7,7 @@ using Xunit;
 namespace Puck.World.Presentation.Tests;
 
 /// <summary>
-/// ACCEPTANCE LAW 1 (docs/plans/acceptance-laws.md): a rewind reaches an existing viewer. A federation projection sink
+/// ACCEPTANCE LAW 1: a rewind reaches an existing viewer. A federation projection sink
 /// attached at the Presentation tier before a history seek follows the seek: it stays attached, the value it reads is
 /// the authority's at the restored tick and not one written after it, it never keeps a clock anchor ahead of the
 /// authority, a row it may not read never reaches it, the seek delivers one definition and one snapshot at its target

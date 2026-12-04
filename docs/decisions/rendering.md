@@ -105,7 +105,7 @@ price what the mesh pipeline costs instead:
   window's light as it is, and a display decodes its working image to the linear
   light it emits, in the screen shading and in the screen emission's reduction
   alike. No runtime check yet refuses a graph that joins two kinds without the
-  conversion; the open item is in [the rendering plan](../plans/rendering.md#colour-conversion--scene-light-to-display-values-once).
+  conversion; the open item is in [the rendering plan](../plans/rendering.md).
 - **Authored colour has two types.** A hex literal spells a display colour
   (`DisplayColor`, CSS semantics); shading reads only a scene colour (`SceneColor`),
   which decoding a display colour makes. Surface colours resolve through
@@ -170,8 +170,9 @@ it: every place opts in through its materials, and the direction reviews judge
 each place under it. Cel stays a style per material, never an engine default:
 the engine keeps the mechanism, and the standard package chooses the values. A
 cel pixel passes one tone curve (the display pass's `render.tone`), never one
-inside the material as well. The cel work the
-[illumination plan](../plans/illumination.md#cel-shading) had scheduled resumes.
+inside the material as well. The cel work left (the band under indirect
+light, ink against the meadow and the portals, a dawn leg) is in
+[illumination](../plans/illumination.md#cel-shading).
 
 **Ink is edge signals the engine computes and an ink phase authors write (the
 owner's ruling).** Outlines are meant to be performant and expressive. The
@@ -254,7 +255,7 @@ engine draws no line of its own.
 - **A program that omits the surface phase keeps the material's layers.**
   `cel` only lights and composes, so a banded material keeps its weathering,
   inset and flow until the layers themselves migrate
-  ([the plan's step 6](../plans/author-shaders.md#the-remaining-steps)); a
+  ([the author-shaders plan](../plans/author-shaders.md)); a
   program with a surface phase replaces them. Programs run by default
   (`world.shade programs`), since the cel treatment is one.
 
@@ -268,10 +269,9 @@ shader source (the owner's ruling puts author shaders in scope: AGENTS.md,
 to one canonical op stream, which the shading kernels interpret at once and
 the engine specializes in the background into a kernel of its own, a derived
 product identified from its inputs.
-[The authored-shading reference](../../.claude/skills/rendering/references/authored-shading.md)
-owns the implemented contract and [the plan](../plans/author-shaders.md) the
-remaining steps; the research round's sources and its two citation checks are
-[beside the plan](../plans/author-shaders/README.md) while it is open.
+`SdfShadeProgram` is the implemented admission and `SdfShadeHlsl` the shader side
+of the contract ([the shading switches](../rendering/sdf/handbook/lighting-and-shading.md#shading-switches));
+[the plan](../plans/author-shaders.md) holds the remaining steps.
 
 **A program, not source.** Every surveyed engine takes shader source somewhere
 (Unreal's custom node, Unity's custom function node, Godot's shading language,
@@ -389,7 +389,7 @@ neighbouring group's gather, and the filter pass writes each tile's light masks
 beside its bin, so a binned views kernel reads everything it shades a pixel by
 from records and holds no group state. A tile is still the unit a job shades:
 a list of shading samples in a tile's place is the
-[rendering plan](../plans/rendering.md#gpu-submission-and-routed-worlds)'s next
+[frame budget](../plans/frame-budget.md)'s next
 step for this pass.
 
 **Pipeline state stays engine-owned.** A program changes compute bytecode and
@@ -532,7 +532,7 @@ changes no pixel and needs no authoring: every world gets it, and every nested
 view culls by its own camera, which for a portal window is the frustum fitted
 through its glass. On the debug world it removed 31% to 95% of a frame's
 triangles across eight indoor, outdoor and through-portal views
-([P20](../plans/rendering.md#p20--visibility-areas-and-residency)). The test
+([visibility](../plans/visibility.md)). The test
 is conservative where exactness would risk a pixel: a pixel margin past the
 temporal jitter, a thousandth of the near distance in front of the near plane,
 the shadow filter's reach around receivers, and no box at all for a skinned
@@ -549,11 +549,68 @@ can resolve according to the preceding visible set, including in a settled still
 never occludes, and each nested view tests
 against its own depth. On the debug world it removed a further 34% to 61% of
 the mesh pass's triangles where walls and slabs hide exhibits
-([P20](../plans/rendering.md#p20--visibility-areas-and-residency)).
+([visibility](../plans/visibility.md)).
 The far cascade also uses current camera-depth receiver coverage and two-phase
 light-space entry depth; exit and optical lists remain independent of entry
 visibility. `world.cull camera` isolates cascade culling while keeping camera
 occlusion, and `world.cull frustum` keeps the box cull alone for comparison.
+
+### A level's error is measured against the field, in world units
+
+The field-levels audit (`SdfMeshFieldLevels`, `puck mesh audit --cpu
+--field-levels`) is the instrument that judges any level source. What it
+measures for a level, so that the field's scale never enters a recorded error:
+
+- **Mesh to surface.** From each witness (the level's vertices, triangle
+  centroids, edge midpoints, and a grid at the level's cell over any larger
+  triangle) the oracle walks along the field's gradient in steps no longer
+  than the level's budget until the field changes sign, then bisects the
+  bracket to `τ`, a sixteenth of the group's finest cell. The bracketed
+  distance is an upper bound on the distance to the surface whatever the
+  field's slope; a witness that finds no crossing within twice the budget
+  refuses the level. `|f| / L` from the program's Lipschitz analysis is printed
+  beside it as a certified lower bound; a first-order value-over-gradient
+  estimate is used for nothing.
+- **Surface to mesh.** Level 0's vertices and a grid over its triangles,
+  bracketed onto the surface the same way, measured to the level's nearest
+  triangle by exact point-to-triangle distance through the triangle hierarchy
+  (`SdfMeshIrradianceScene.TryNearestSurface`). A witness inside the group's
+  whole field by more than `τ` lies on an interior surface and is excluded.
+- **Enclosure**, for a level contoured at an outward offset: a surface witness
+  outside the level's mesh by more than `τ` refuses the level, so two closed
+  groups that touch at level 0 touch at every level.
+- **Attribute error.** A surface witness's distance to the nearest level
+  triangle of its own material is its material error, and a witness whose
+  normal differs from the level's by more than the collapse's widest angle is
+  normal-mismatched; such witnesses group into connected runs over level 0's
+  adjacency, and each run contributes its half-diagonal.
+- **Vanished parts and the terminal level.** A component of level 0 with no
+  level triangle within the budget contributes its own half-diagonal. The empty
+  level records the group's half-diagonal as its error and zero vertices, and
+  is selected by the same walk.
+- **Skinned groups** are measured per member in the member's slot frame, so the
+  rest error holds in every pose for a vertex that rides one member; a blended
+  fillet's posed error is bounded by the blend's admitted envelope.
+- **Recorded error** is the largest of the two geometric directions, the
+  material runs, the normal runs and the vanished components, raised to the
+  finer level's. The guarantee stops at the witness spacing, `τ`, and features
+  thinner than level 0's sampling; the audit's `MissingCrossings` runs on every
+  level as part of acceptance.
+
+Measured on the Moth, the `hall-stairs` union and the `shape-trims` face, an
+outward-offset field contour was rejected as the route past the collapse's
+floor: at no more triangles its recorded error exceeded the collapse's on most
+groups, carved and thin parts flipped or were refused, and appended below the
+collapse it cut the Moth's coarsest total by about a third, not the order of
+magnitude needed. `SdfMeshCollapse` stays the one level source; the bake pays
+for no field level. The normal component binds the contract on nearly every
+level measured, so appearance filtering at coarse levels is what would let any
+chain go deeper. The collapse itself answers thin parts: a corner may slide
+along any of its creases, and the normal bound is waived within the level's
+error of a sharp turn (`SdfMeshCollapse.SharpDegrees`), so a plate thinner than
+a level's error closes to a card. What reopens a field level source is one that
+encloses carved and thin parts at coarse cells and brackets every witness there
+([virtual geometry](../plans/virtual-geometry.md)).
 
 ## A pass stands on what it can show
 
@@ -786,8 +843,7 @@ switches each for comparison and prints each lever's longest interval between
 updates at each tier against the tier's period. Rated items spread over a
 tier's period by a lead on the same floor (`PresentationPhases`), which only
 moves one update earlier and never onto a step's frame, so the spread costs no
-rate and needs no clock of its own. Measured on the debug world
-([P20-3](../plans/rendering.md#p20--visibility-areas-and-residency)).
+rate and needs no clock of its own ([visibility](../plans/visibility.md)).
 
 ## A world's shadows are drawn once, and cost what moved
 
@@ -874,8 +930,8 @@ a texel. A far moving caster's shadow lags by at most the authored far period.
 | Option | What it gives | Why not, or not yet |
 |---|---|---|
 | Per-view cascades held between refreshes over a static layer | Little change | Fitted to each camera: every view pays, and a walking camera ends the hold |
-| Shadows straight from the distance field: cone or soft traces against a global field or its bricks (Wright 2015, <https://advances.realtimerendering.com/s2015/DynamicOcclusionWithSignedDistanceFields.pdf>; Epic, distance field soft shadows, <https://dev.epicgames.com/documentation/unreal-engine/distance-field-soft-shadows-in-unreal-engine>) | Light motion is free; softness is the cone | The frame rasterizes baked meshes and keeps no world-space field ([the frame does not interpret SDF programs](#the-frame-does-not-interpret-sdf-programs)); a clipmap of bricks fine enough for 10 cm walls is a new content source, leaks through thin architecture at affordable voxel sizes ([illumination's rejected list](../plans/illumination.md#rejected-and-watched)), misses authored meshes and skinned bodies, and costs every pixel of every view every frame |
-| Hardware ray-traced shadows through the probe trace's acceleration structures | No light-direction cache at all | Cost follows pixels, not motion; soft shadows need a denoiser; the structures are the probe scene's, not rebuilt for moving bodies every frame; a fallback is still a shadow map. Kept as the answer where no map reaches ([GPU capabilities](../plans/rendering-research.md#gpu-capabilities-puck-does-not-use-yet)) |
+| Shadows straight from the distance field: cone or soft traces against a global field or its bricks (Wright 2015, <https://advances.realtimerendering.com/s2015/DynamicOcclusionWithSignedDistanceFields.pdf>; Epic, distance field soft shadows, <https://dev.epicgames.com/documentation/unreal-engine/distance-field-soft-shadows-in-unreal-engine>) | Light motion is free; softness is the cone | The frame rasterizes baked meshes and keeps no world-space field ([the frame does not interpret SDF programs](#the-frame-does-not-interpret-sdf-programs)); a clipmap of bricks fine enough for 10 cm walls is a new content source, leaks through thin architecture at affordable voxel sizes ([illumination](../plans/illumination.md)), misses authored meshes and skinned bodies, and costs every pixel of every view every frame |
+| Hardware ray-traced shadows through the probe trace's acceleration structures | No light-direction cache at all | Cost follows pixels, not motion; soft shadows need a denoiser; the structures are the probe scene's, not rebuilt for moving bodies every frame; a fallback is still a shadow map. Kept as the answer where no map reaches ([illumination](../plans/illumination.md)) |
 | Virtual shadow maps with cached pages (Epic, <https://dev.epicgames.com/documentation/unreal-engine/virtual-shadow-maps-in-unreal-engine>) | Resolution where receivers are; pages cached | Page tables and a physical pool are a large build; a moving sun invalidates every page as it does here. The rectangles are the page invalidation of that design at the granularity Puck can afford now; a paged pool is the next step if anchor memory binds |
 | **Cached world-anchored maps, shared by every view, updated by moved rectangles (chosen)** | Costs what moved and what the light's turn forces, once per world | Light turns still redraw whole layers, held through a share of the penumbra and spread over frames by the scheduler |
 
@@ -1095,7 +1151,7 @@ holds a light, its lantern or housing, is entered and never left short of the
 light, so a light set inside its fixture lights the street as its author meant;
 a two-sided test would let the lantern hide it from every probe. A static fixture has no authored
 way to opt out of the volume's occlusion
-([open item](../plans/rendering.md#gpu-submission-and-routed-worlds)).
+([open item](../plans/open-items.md#lighting-and-gi)).
 
 **What it costs and saves.** A tile that keeps no traced light reads no probe
 record, so the open valley pays nothing for the rule. In the hall the walk's
@@ -1404,7 +1460,7 @@ counts explain where its cost comes from and what a change moves. Read
 `host.frames` and `world.gpu-timing` with no build, test or other GPU work
 beside the debug world. Counts are diagnostic evidence, never a substitute
 for that timing. Dynamic resolution's load signal and the editor's per-pass
-readout ([E9](../plans/editor.md#e9--cost-per-object-and-gpu-pass-timing)) are its
+readout ([editor](../plans/editor.md)) are its
 runtime readers. Work counts extend one shared read
 contract: a completed sample carries identity, labels, pass states, and counts
 together, there is no parallel pipeline-only counting interface, and no label
@@ -1457,13 +1513,13 @@ frame N's capture gave the evaluator, which is a pure function of them
 in `WorldSeatViewState`, the clearance) carry frame N's results rather than
 stepping again. Until that latch exists the pipeline is not built, since
 without it look would gain a frame; the frame's own chain is shortened inside
-its interval instead ([frame production](../plans/frame-production.md#the-steps)).
+its interval instead ([the CPU frame](../plans/open-items.md#the-cpu-frame)).
 
 **A frame costs what changed and what the display shows.** The bars are met
 by the frame's architecture, never by a lower quality, so the architecture
 has to make each kind of work follow its own rate of change. Four rules do,
-and [the frame's plan](../plans/frame-production.md#the-whole-frame-as-one-architecture)
-orders their build:
+ordered across [the engine job system](../plans/engine-job-system.md) and
+[the GPU frame's budget](../plans/frame-budget.md#the-frames-architecture-what-is-left):
 
 - The scene is resident on the device and changes by deltas. A transform slot
   has one writer, chosen when its creation is registered: the host for a
@@ -1572,6 +1628,14 @@ unified-memory devices included.
 "everything is an SDF" with "all environments are SDFs"; meshes, continuous
 fields, and baked distant content may each fit a scene, and no broad shadow or
 ambient-occlusion speedup is assumed without a scene and fidelity comparison.
+
+**The in-process authority steps on its own thread (`WorldStepThread`) while the
+frame thread presents the last collected tick.** `HostLoop` produces frames
+beside an in-flight tick outside lockstep, and `Puck.World.Presentation` has no
+compile-time reference to `Puck.World.Server`, reading only published tick
+snapshots and deliveries collected at `WorldLinkBoundary`. Background authoring
+reclaims (`MemoryAccount.ReclaimForAuthoring`) run as background collections so
+play never blocks for authoring.
 
 ## How worlds reach the GPU
 
@@ -2068,9 +2132,8 @@ moves in it.** A session window, a portal, a mirror, a screen's camera and a
 sky view of another world are many and small, and a hub shows dozens, so one
 instance a view makes the frame thread's recording, the device's fixed
 storage and the installs on a window's growth all scale with the views a
-client holds. Three rules replace that, built in the order
-[the frame's plan](../plans/frame-production.md#2-secondary-views-are-one-view-system)
-gives:
+client holds. Three rules replace that, tracked in
+[the GPU frame's budget](../plans/frame-budget.md#the-frames-architecture-what-is-left):
 
 - A view's cadence follows the motion in its image under the perceptible
   step (`SdfUpdateRateTiers.PerceptibleStepPixels`): its camera's measured
@@ -2136,7 +2199,7 @@ once; the forgetting and the refill of the moved slots run on the volume's
 upkeep, a bounded run of slots for each hold of the volume's gate, so a camera
 cut costs the frame no scan of a window or a table. Full demand-point windowing and
 scene scope are open work in
-[the streaming and memory plan](../plans/streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand).
+[the streaming and memory plan](../plans/streaming-and-memory.md).
 A still cell reuses its measurement until the lighting or geometry changes.
 [The handbook](../rendering/sdf/handbook/lighting-and-shading.md#the-mesh-paths-irradiance-volume)
 owns its layout, costs and limits.
@@ -2369,8 +2432,8 @@ borrowed through a doorway. Sky visibility comes from the full-reach radiance
 rays with their cosine weights, not from the bounded surface-map rays. The
 exposure meter keeps its exact camera-to-probe scene tests.
 
-The [mesh-GI reference](../../.claude/skills/rendering/references/mesh-gi.md)
-owns packing, sampling and the CPU/shader sync contract. Surface samples have
+`SdfMeshProbeTrace` and `shade/sdf-mesh-irradiance.hlsli` hold the packing,
+sampling and CPU/shader sync contract. Surface samples have
 finite angular resolution and do not certify geometry below it.
 
 `world.probe` marks changing or unpublished reads unsettled and names the
@@ -2571,12 +2634,71 @@ full grids, so the decal buffer's bytes do not grow with the screen count.
 assigned when its document composes (`WorldFaceCatalog`); while its door is shut
 (`WorldPortalClosures`) its owner holds no session through it, so it shows no
 picture, wants no slot and asks for no image
-([portals in play](../plans/portals-in-play.md#6-rendering-and-memory)).
+([portals in play](../plans/portals-in-play.md)).
+## What the owner settled in the rendering research
+
+The rendering research put the owner four questions about what the engine
+does; no look value was among them (a look is an authored value over a
+neutral engine default). The owner's rulings:
+
+1. **How a shared product is named and trusted.** A local cache key computed
+   from everything, a shared name from meaning, trust from a check at the
+   receiver's own tolerance, and a local floor on every device
+   ([engine design](engine-design.md#a-derived-product-is-a-cache-never-the-truth)).
+2. **The memory caps.** 8 GB of GPU memory on the RTX 4070 and 4.5 GB on the
+   RTX 2060, leaving room on each card for the rest of the desktop, and the
+   Steam Deck's 10 GB for the process and the GPU together. Each is a cap on
+   what is resident around the viewer, never on a world's size. It is the
+   device's: two seats on one machine share it.
+3. **Render scale.** Delegated to the lead, adjustable as feedback arrives.
+   The frame bar is measured at a native render scale on every device, so
+   meeting it says something about the engine. Render scale is an authored
+   setting in each device's quality table, so authors and the standard
+   package may lower it for players; that choice does not count as the
+   engine meeting its bar.
+4. **Who draws a world for a viewer that may not receive its data.** Three
+   tiers, authored per portal or screen, and never per-observer server
+   rendering (two hundred people watching thirty screens is six thousand
+   renders):
+   - **Published pictures, the floor.** The publishing world's host renders
+     each declared camera once, for a declared audience, at an authored rate,
+     and every observer receives the same image. It gives up parallax. This
+     is built first.
+   - **The visible part, with secrets withheld (the target for most cases).**
+     The viewer is sent the part of the destination that can be seen through
+     the opening from the region it can stand in, redacted cell by cell by the
+     disclosure engine (card backs, not card faces; a hidden room left out),
+     and its own GPU draws it with full perspective at no server cost. The new
+     part is a visible set through a fixed opening from a region of eye
+     positions, which a distance field can prove rather than estimate
+     (`SdfFieldEvaluator.TryCertifiedLineOfSight`).
+   - **Layered pictures, when the geometry itself is the secret.** The host
+     renders the view once per opening as colour and depth in a few layers,
+     and each viewer reprojects them to its own eye, which gives parallax;
+     depth reveals only what a viewer could see by walking past.
+
+   All three follow change: a destination is published again only when it
+   changes, and a still view is a derived product keyed by its inputs.
+5. **Vendor binaries.** Windows builds may ship the Agility SDK; FSR 3.1
+   (MIT) is the default optional upscaler; FSR 4 and XeSS are engine-optional
+   on the hardware that runs each; DLSS is an opt-in vendor package, never an
+   engine part ([the register](runtime-and-delivery.md#vendor-binaries)).
+
+The detail budgets (one pixel of error for a level, one texel for a shadow
+map) are the owner's recorded rulings: they stay the engine's defaults, and
+an authored table may differ. A directional light with no authored angular
+size is a point source; the standard package authors the soft edge it wants.
+The size the bar is read at, the two topologies and the order of devices are
+ruled, and sharpening stays ahead of bloom. Whether the simulation step may
+run on a thread of its own is a design question the
+[job system](../plans/engine-job-system.md) owns; it reaches the owner only if
+the design it settles on adds latency for the world the player acts in.
+
 ## What the state-of-the-art audit found ahead, and what stays rejected
 
 An audit of the renderer's algorithms against published and shipped practice
-([the record](../plans/state-of-the-art/audit.md)) is the starting point for the
-next research round on these areas, so a round does not re-derive it.
+is the starting point for the next research round on these areas, so a round
+does not re-derive it.
 
 **Ahead of, or placed differently from, the shipped answers.**
 

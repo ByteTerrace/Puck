@@ -426,12 +426,24 @@ public static partial class PuckPrinter {
     // spells: a conditional's `?` and its `:`, or one infix level's symbols. A symbol is an infix operator only after
     // an operand, so a sign stays with what it negates.
     private static List<(int Start, int End)> TopLevelBreaks(string text, int start, int end) {
+        if (LetChainBreaks(end: end, start: start, text: text) is { } chain) {
+            return chain;
+        }
+
         var found = new List<(int Start, int End, int Level)>();
         var pendingQuestions = 0;
 
         Scan(end: end, start: start, text: text, visit: (index, previous) => {
             var character = text[index];
 
+            // A lambda's arrow: what stands before it is the binder, and everything after it is the body, so only the
+            // body's operators are this level's, and the arrow itself is never read as a minus and a comparison.
+            if ((character is '-' or '=') && ((index + 1) < end) && (text[(index + 1)] == '>')) {
+                found.Clear();
+                pendingQuestions = 0;
+
+                return 2;
+            }
             if ((character == '?') && !(((index + 1) < end) && (text[(index + 1)] == '?')) && EndsOperand(previous: previous)) {
                 pendingQuestions++;
                 found.Add(item: (index, (index + 1), PuckParser.ConditionalLevel));
@@ -478,6 +490,43 @@ public static partial class PuckPrinter {
 
         return [.. ((arms.Count > 0) ? arms : found.Where(predicate: item => (item.Level == loosest))).Select(selector: static item => (item.Start, item.End))];
     }
+    // A `let … in` chain filling text[start..end) breaks after each `in` that closes one of its own bindings, so each
+    // binding and then the body take a line, as a document's let chain prints; an `in` closing a `let` nested in a
+    // binding's value is that value's. Null when the text is not a let chain.
+    private static List<(int Start, int End)>? LetChainBreaks(string text, int start, int end) {
+        (start, end) = Trimmed(end: end, start: start, text: text);
+        if (!IsWordAt(end: end, index: start, text: text, word: "let")) {
+            return null;
+        }
+
+        var breaks = new List<(int Start, int End)>();
+        var open = 0;
+
+        Scan(end: end, start: start, text: text, visit: (index, _) => {
+            if (IsWordAt(end: end, index: index, text: text, word: "let")) {
+                open++;
+
+                return 3;
+            }
+            if ((open > 0) && IsWordAt(end: end, index: index, text: text, word: "in")) {
+                if (--open == 0) {
+                    breaks.Add(item: (index, (index + 2)));
+                }
+
+                return 2;
+            }
+
+            return 1;
+        });
+
+        return breaks;
+    }
+    // Whether `word` stands at text[index] as a whole name, not part of a longer name or a dotted member.
+    private static bool IsWordAt(string text, int index, int end, string word) =>
+        (((index + word.Length) <= end) &&
+        (string.CompareOrdinal(indexA: index, indexB: 0, length: word.Length, strA: text, strB: word) == 0) &&
+        !((index > 0) && (IdentifierSpelling.IsNameCharacter(character: text[(index - 1)]) || (text[(index - 1)] == '.'))) &&
+        !(((index + word.Length) < end) && (IdentifierSpelling.IsNameCharacter(character: text[(index + word.Length)]) || (text[(index + word.Length)] == '.'))));
     private static bool EndsOperand(char previous) => (IdentifierSpelling.IsNameCharacter(character: previous) || (previous is ')' or ']' or '"' or '`'));
     private static bool IsCallTarget(string text, int before) {
         var previous = before - 1;

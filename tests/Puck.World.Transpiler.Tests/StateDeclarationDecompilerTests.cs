@@ -63,7 +63,7 @@ public class StateDeclarationDecompilerTests {
                 }
                 """,
             NotPrinted: [],
-            Printed: ["bounds(..10.0)"]
+            Printed: ["slot temperature: Fixed = 0 bounds(..10)"]
         ),
         ["a Fixed slot with an advance"] = new(
             Json: """
