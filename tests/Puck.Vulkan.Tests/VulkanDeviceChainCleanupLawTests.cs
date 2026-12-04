@@ -363,6 +363,9 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
                 MaxPushConstantBytes: 128U,
                 MaxRootSignatureWords: 0U
             );
+        // Every subgroup operation class the factory requires, in compute and fragment stages.
+        public (uint Stages, uint Operations) GetSubgroupSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
+            (0x30u, 0xFu);
         public long GetDeviceLuid(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
             throw new NotSupportedException();
         public string GetDeviceName(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>

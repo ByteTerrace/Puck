@@ -434,22 +434,49 @@ completed submission alone makes no device write visible to the host;
 
 ## Required GPU features and shader capabilities
 
-The logical-device factory refuses a device, naming the feature, unless it reports
-`fragmentStoresAndAtomics` (the mesh pass's fragments count the texels they write),
-`shaderSampledImageArrayDynamicIndexing` (the SDF screen shading indexes its sources and samplers),
-`shaderStorageImageExtendedFormats` (incoming shadow visibility writes use R8 or R8G8 storage
-images) and `shaderStorageImageWriteWithoutFormat` (a probe kernel writes its output storage image
-with no format qualifier). It likewise requires `shaderClipDistance` (the portal clip), `shaderDrawParameters`
-(indirect mesh identities through `DrawIndex`) and `shaderDemoteToHelperInvocation` (the view-local
-character fade's `discard`, which DXC compiles to `OpDemoteToHelperInvocation`). Before a shader
-module is created, `VulkanShaderCapabilities` reads the SPIR-V capabilities it declares and refuses,
-naming the module and the capability, any capability outside `VulkanShaderCapabilities.Enabled`:
-Vulkan core's `Shader`, `ImageQuery` and subgroup capabilities, and the capabilities a required
-feature grants, including `StorageImageExtendedFormats` for those incoming-visibility formats,
-`StorageImageWriteWithoutFormat` for the probe kernels' output, `ClipDistance`, `DrawParameters` and `DemoteToHelperInvocation`.
-A kernel that needs a new feature-gated capability therefore fails at startup until the factory
-requires its feature and the list names it, and `VulkanShaderCapabilitiesLawTests` holds every
-module the World ships to that list.
+The logical-device factory refuses a device, naming what it lacks, unless it reports each of these:
+
+- `fragmentStoresAndAtomics`: the mesh pass's fragments count the texels they write.
+- `shaderSampledImageArrayDynamicIndexing`: the SDF screen shading indexes its sources and samplers.
+- `geometryShader`: the mesh and glass fragments read their triangle's primitive id.
+- `shaderInt64` and `shaderBufferInt64Atomics`: the glass raster keeps its layer list in 64-bit words.
+- `shaderClipDistance`: the mesh and shadow passes clip a body at a portal's glass.
+- `shaderStorageImageExtendedFormats`: an author's shader interface may declare an `r8` or `rg8`
+  storage image.
+- `shaderStorageImageWriteWithoutFormat`: a probe kernel writes its output storage image with no
+  format qualifier.
+- `shaderDrawParameters`: indirect mesh identities are read through `DrawIndex`.
+- `shaderDemoteToHelperInvocation`: the view-local character fade's `discard` compiles to
+  `OpDemoteToHelperInvocation`.
+- `timelineSemaphore`: the device's retirement timeline.
+- Subgroup support (`VkPhysicalDeviceSubgroupProperties`): basic operations, arithmetic and
+  ballots in compute and fragment stages, and votes in compute stages.
+
+Vulkan guarantees less subgroup support than that: only the compute stage and basic operations
+([`VkPhysicalDeviceSubgroupProperties`](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceSubgroupProperties.html)),
+and each `GroupNonUniform*` capability is valid only in a stage where the device reports its
+operation class
+([`VkSubgroupFeatureFlagBits`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubgroupFeatureFlagBits.html)).
+Real devices report more, but not all of them: most value groups of
+[`subgroupSupportedOperations` on gpuinfo.org](https://vulkan.gpuinfo.org/displaycoreproperty.php?core=1.1&name=subgroupSupportedOperations&platform=all)
+include basic, vote, arithmetic and ballot, while a few lack arithmetic (187, 699, 1595, 1723) or
+report next to nothing (0, 1, 1537). The bar devices report all four: the Steam Machine's RADV
+reports them in every graphics and compute stage (`vulkaninfo`), and the RTX 4070 and RTX 2060
+are confirmed by a Windows Vulkan boot, which this check would refuse by name if anything were
+missing. A device that lacks one cannot run the shipped kernels, so it is refused at creation
+rather than failing at its first dispatch.
+
+Before a shader module is created, `VulkanShaderCapabilities` reads the SPIR-V capabilities it
+declares and refuses, naming the module and the capability, any capability outside
+`VulkanShaderCapabilities.Enabled` (Vulkan core's `Shader` and `ImageQuery`, and the capabilities
+the requirements above grant) or outside what the device's optional capabilities enable
+(`VulkanShaderCapabilities.Optional`: `RayQueryKHR` for the ray-query probe kernels). A kernel
+that needs a new capability therefore fails at startup until the factory requires what grants it
+and the list names it. `VulkanShaderCapabilitiesLawTests` reads every SPIR-V module in the
+World's own build output, whatever kind of shader output wrote it, and holds each to that list.
+The check reads capabilities, not stages: a subgroup capability declared in a stage the factory
+does not require it for (a vote in a fragment shader) passes it. Modules compiled while the World
+runs (authored shading programs, `world.shaders.reload`) are checked only when they are created.
 
 ## Optional GPU features
 
