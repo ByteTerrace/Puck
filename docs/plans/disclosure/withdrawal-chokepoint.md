@@ -8,9 +8,9 @@ property as one invariant, and designs the structural door that holds it, in
 place of the per-path guards the review kept finding ways around. A design
 review of the first draft found sixteen flaws in that door; this revision
 closes each at its cause and [answers them one by one](#the-design-reviews-findings-answered).
-Steps 1, 2, 3 and 6 of [the build order](#the-build-order) are built, with
-step 3's and step 6's offscreen checks not yet run; steps 4, 5, 7 and 8 are a
-design.
+Steps 1, 2, 3 and 6 of [the build order](#the-build-order) and step 5's
+mechanism are in the code, with the offscreen and windowed checks of steps 3, 5
+and 6 not yet run; steps 4, 7 and 8 are a design.
 
 ## Summary
 
@@ -221,36 +221,10 @@ closes this with a label and a floor on the volume (below).
 
 ### A withdrawn root leaves the old frame on the display
 
-Partly true as stated. The root's image is read from its latest output, which a
-withdrawal clears,
-
-`src/Puck.Shaders/Graph/RenderGraphRuntime.cs:1479-1482`
-
-```csharp
-    private Surface RootImage() {
-        if (m_producers[m_root] is null) {
-            return LatestOf(index: m_root, latch: in m_latch).Image;
-        }
-```
-
-and both compositors treat an empty surface as "no new frame"
-(`src/Puck.DirectX.Presentation/DirectXSurfaceCompositor.cs:345-348`,
-`src/Puck.Vulkan.Presentation/SurfaceCompositor.cs:309-316`). That needs a root
-that does not render in the withdrawal's own frame. The design review added a
-second way to the same result that needs nothing unusual: a present is also
-skipped while the display encode's pipeline is building, whatever surface it is
-handed:
-
-`src/Puck.DirectX.Presentation/DirectXSurfaceCompositor.cs:349-354`
-
-```csharp
-        if (!EnsureEncode(deviceContext: deviceContext)) {
-            // Counted as presentation.skipped, which world.counters reads.
-            m_presentation.RecordSkip();
-
-            return;
-        }
-```
+True until step 5. A withdrawal clears the root's latest output, and the
+compositors skipped a present both for an empty surface and while the display
+encode's pipeline was building, so the withdrawn image stayed on the display.
+Step 5's presenter replacement closes both.
 
 ### The mirror reused across sessions
 
@@ -861,8 +835,8 @@ offscreen-renderer checks for anything about a residency or a bind, each with a
 positive control that the same route draws before the cut, and windowed checks
 for the display. The second and third kinds are GPU legs the lead schedules.
 
-Steps 1 and 2, step 3's mechanism and step 6's mechanism are built, and each is
-described where it lives:
+Steps 1 and 2 and the mechanisms of steps 3, 5 and 6 are in the code, and each
+is described where it lives:
 
 - The stream identity, the generation, the cut and ordered ingress (step 1):
   [`Puck.World.Protocol`](../../../src/Puck.World.Protocol/README.md) and the
@@ -881,10 +855,12 @@ described where it lives:
   `StreamGenerationLawTests`; step 3's device-free checks hold by
   construction of `ShaderPipelineRenderNode.WithdrawIfRetainedEnded`,
   `ResetIfCheckpointStale` and `RenderGraphSlotResults`.
+- The presenter's owed replacement (step 5): the same
+  [runtime contracts](../../../.claude/skills/rendering/references/runtime-contracts.md#image-lifetime-and-results).
 - Sharing by proof (step 6): [observation and display](../../architecture/worlds.md#observation-and-display).
 
-What is left is below. Step 3's offscreen checks and step 6's checks are open
-though their code is built.
+What is left is below. The checks of steps 3, 5 and 6 are open though their
+code is in place.
 
 3. **The withdrawal reset's offscreen checks.**
    *Check, offscreen:* a residency that outlives a child
@@ -930,17 +906,9 @@ though their code is built.
    remade; two equal base scenes with different child routes each draw their
    own children.
 5. **The presenter's owed replacement.**
-   *Built, the check below not yet run.* The runtime keeps the union of the
-   labels of the root surfaces it handed out since it last asked for a
-   replacement, and the first frame whose latch refuses that union hands its
-   surface marked `Surface.ReplacesShown`, empty or not
-   (`RenderGraphRuntime.Handed`). The window host keeps the mark on every
-   surface it hands its presenter until a present succeeds, so a minimized
-   window, a device loss or a skipped present never drops it. Both presenters
-   present a marked surface, or a cleared back buffer when the surface is empty
-   or the display encode is still building, counted as `presentation.cleared`;
-   Vulkan waits up to a bounded time for a swapchain image rather than skip a
-   marked frame, and a frame still skipped stays owed.
+   The code is in place
+   ([runtime contracts](../../../.claude/skills/rendering/references/runtime-contracts.md));
+   the check is open.
    *Check, windowed, both backends:* with the encode forced to rebuild at the
    cut, every presentation opportunity from the cut until the replacement
    either presents the replacement or the clear; the skipped-present counter
