@@ -96,12 +96,10 @@ unsupported metadata or a failed Direct3D resource/view creation refuses the
 GPU tier so the coordinated pair reopens on CPU pixels.
 `Win32D3D11VideoDevice` is the source reader's DXVA
 device. Both shared-tier graphs are `IProbeKernelHost`s: `Win32ProbeKernelBench`
-holds the attached `Win32D3D11ProbeKernel`s and runs them on the graph's worker,
-on the graph's own device, right after the trigger frame converts.
-`Win32RenderedProbeKernelHost` (opened by `Win32ProbeKernelHostService`) is the
-render adapter's own host: a `Win32D3D11VideoDevice` on the render adapter and
-a worker that runs, each time it is signalled, every kernel whose trigger `Ring`
-has published since it last ran. Each
+holds the attached `Win32D3D11ProbeKernel`s for camera-triggered probes and runs
+them on the graph's worker, on the graph's own device, right after the trigger
+frame converts (view- and probe-triggered kernels run on the render device
+through `GpuDeviceProbeKernelHost` instead). Each
 attached kernel's declared `Sensor`/`StrobePair` sockets resolve through
 `IProbeInputResolver` (the FaceAuth graph's converter output/previous view, or
 the source reader's latest published slot); a `Ring` socket's shared targets

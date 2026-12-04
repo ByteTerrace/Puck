@@ -14,13 +14,14 @@ namespace Puck.Platform.Windows;
 /// <see cref="TryRun"/> after converting a trigger frame, holding the device's critical section; the kernel binds the
 /// converted frames it was asked for, dispatches accumulate and finalize, writes its output slot, reads the channels
 /// back, and publishes the reading before returning.
-/// <para>Kernel ABI (<c>puck.probe.manifest.v1</c>): sockets bind <c>t</c> registers in declaration order — a
+/// <para>Kernel ABI (<c>puck.probe.manifest.v1</c>, <see cref="ProbeKernelBindings"/>): sockets bind <c>t</c> registers
+/// from <c>t8</c> in declaration order — a
 /// <see cref="ProbeKernelInput.StrobePair"/> socket spans two consecutive registers (lit, then unlit); every other
 /// socket spans one; <c>cbuffer ProbeConfig : register(b0)</c> is the kind's packed config; <c>cbuffer ProbeFrame :
 /// register(b1)</c> is <c>{ float time; float deltaTime; uint frame; uint boundMask; }</c> — bit <c>i</c> set when
-/// socket <c>i</c> is bound; <c>RWStructuredBuffer&lt;uint&gt; Accumulate : register(u0)</c> is cleared per cycle;
-/// <c>RWStructuredBuffer&lt;float&gt; Channels : register(u1)</c> carries the channels then confidence; a declared
-/// output is <c>RWTexture2D&lt;float4&gt; Output : register(u2)</c>.</para>
+/// socket <c>i</c> is bound; <c>RWStructuredBuffer&lt;uint&gt; Accumulate : register(u2)</c> is cleared per cycle;
+/// <c>RWStructuredBuffer&lt;float&gt; Channels : register(u3)</c> carries the channels then confidence; a declared
+/// output is <c>RWTexture2D&lt;float4&gt; Output : register(u4)</c>.</para>
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe class Win32D3D11ProbeKernel : IDisposable {
@@ -490,17 +491,17 @@ public sealed unsafe class Win32D3D11ProbeKernel : IDisposable {
 
         m_context->CSSetShaderResources(
             NumViews: viewCount,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.InputBase,
             ppShaderResourceViews: views
         );
         m_context->CSSetConstantBuffers(
             NumBuffers: 2,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.ConstantBase,
             ppConstantBuffers: constantBuffers
         );
         m_context->CSSetUnorderedAccessViews(
             NumUAVs: uavCount,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.WritableBase,
             pUAVInitialCounts: null,
             ppUnorderedAccessViews: uavs
         );
@@ -535,18 +536,18 @@ public sealed unsafe class Win32D3D11ProbeKernel : IDisposable {
 
         m_context->CSSetShaderResources(
             NumViews: viewCount,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.InputBase,
             ppShaderResourceViews: noViews
         );
         m_context->CSSetUnorderedAccessViews(
             NumUAVs: uavCount,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.WritableBase,
             pUAVInitialCounts: null,
             ppUnorderedAccessViews: noUavs
         );
         m_context->CSSetConstantBuffers(
             NumBuffers: 2,
-            StartSlot: 0,
+            StartSlot: ProbeKernelBindings.ConstantBase,
             ppConstantBuffers: noConstantBuffers
         );
         m_context->CSSetShader(

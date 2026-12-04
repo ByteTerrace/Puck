@@ -26,6 +26,9 @@ public sealed partial class WorldScreenBinder {
     // probe instance releases that camera.
     private readonly Dictionary<string, ViewExportFeed> m_viewExports = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, int> m_viewExportReferences = new(comparer: StringComparer.Ordinal);
+    // Subset of m_viewExportReferences held by camera-triggered probes on a Direct3D 11 camera graph, the only readers
+    // that cross devices and therefore need a shared Direct3D 12 view export.
+    private readonly Dictionary<string, int> m_sharedViewExportReferences = new(comparer: StringComparer.Ordinal);
     // The export each camera view of another world renders into, by the view's name (WorldViewNames.NestedCamera).
     private readonly Dictionary<string, ViewExportFeed> m_nestedViewExports = new(comparer: StringComparer.Ordinal);
 
@@ -88,23 +91,26 @@ public sealed partial class WorldScreenBinder {
         }
     }
 
-    // The kernel host for probes whose trigger reads a rendered source, opened the first time one starts: a device of its
-    // own on the adapter the render device reported where the host shares surfaces with it, else the render device
-    // itself (GpuDeviceProbeKernelHost). Signalled once per publish.
+    // The render device's own kernel host (GpuDeviceProbeKernelHost) for probes whose trigger reads a rendered source,
+    // opened the first time one starts after a publish. Signalled once per publish.
     private IRenderedProbeKernelHost? m_renderedKernels;
-    // The render device the latest publish ran on, which a kernel host on the render device records on.
+    // The render device the latest publish ran on, which GpuDeviceProbeKernelHost records on.
     private IGpuDeviceContext? m_probeDevice;
 
-    /// <summary>Declares that a probe writes a texture, so a screen may show it, and whether that output is external content
-    /// (<see cref="WorldCaptureFills.IsExternalProbe"/>), which a capture shows the placeholder in place of. Idempotent.</summary>
+    /// <summary>Declares that a probe writes a texture, so a screen may show it, whether that output is external content
+    /// (<see cref="WorldCaptureFills.IsExternalProbe"/>), which a capture shows the placeholder in place of, and whether
+    /// its kernel runs on a camera graph's separate Direct3D 11 device rather than the render device. Idempotent.</summary>
     /// <param name="id">The <c>probes[].id</c>.</param>
     /// <param name="external">Whether the output derives from a device; a probe fed only by in-world views and recorded
     /// tracks is not external.</param>
-    public void DeclareProbeOutput(string id, bool external) {
+    /// <param name="shared">Whether a camera graph's Direct3D 11 device writes the output ring; <see langword="false"/>
+    /// when the kernel runs on the render device itself.</param>
+    public void DeclareProbeOutput(string id, bool external, bool shared = false) {
         var feed = GetOrAddProbeFeed(id: id);
 
         feed.Declared = true;
         feed.External = external;
+        feed.Shared = shared;
     }
     // Whether a screen source or a HUD frame's source shows external content. A probe is external until its row is declared
     // otherwise, so an undeclared one is withheld rather than shown.
@@ -161,8 +167,9 @@ public sealed partial class WorldScreenBinder {
     /// <returns><see langword="true"/> when the current latch refuses what the ring may hold.</returns>
     public bool ProbeOutputWithheld(string id) =>
         (m_probeFeeds.TryGetValue(key: id, value: out var feed) && !feed.ContentLabel.Allows(latch: DeliveryLatch.Capture()));
-    /// <summary>Returns the render adapter's own kernel host, which runs a probe whose trigger socket reads a rendered
-    /// source, opening it on the adapter the render device reported the first time one asks.</summary>
+    /// <summary>Returns the render device's own kernel host (<see cref="GpuDeviceProbeKernelHost"/>), which runs a probe
+    /// whose trigger socket reads a rendered source on Direct3D 12 and Vulkan alike, opening it the first time one asks
+    /// after the render device has published.</summary>
     /// <param name="host">The host, set only when this returns <see langword="true"/>; owned by this binder.</param>
     /// <param name="fault">Why no host is available, set only when this returns <see langword="false"/>.</param>
     /// <returns><see langword="true"/> when the host is open.</returns>
@@ -174,20 +181,8 @@ public sealed partial class WorldScreenBinder {
 
             return false;
         }
-        if (!m_exportsSurfaces) {
-            return TryOpenDeviceKernels(fault: out fault, host: out host);
-        }
-        if (m_renderAdapterLuid is not { } adapterLuid) {
-            fault = "the render adapter reports no LUID yet";
 
-            return false;
-        }
-
-        return TryOpenRenderedKernels(
-            adapterLuid: adapterLuid,
-            fault: out fault,
-            host: out host
-        );
+        return TryOpenDeviceKernels(fault: out fault, host: out host);
     }
     /// <summary>Retires a probe's output ring and drops its pending request; the feed goes dark until the next
     /// <see cref="TryGetProbeOutput"/>.</summary>
@@ -234,14 +229,14 @@ public sealed partial class WorldScreenBinder {
         return (Ok: true, Message: $"screen {index} showing probe '{id}'");
     }
     /// <summary>Reads a named camera's offscreen view as a kernel input ring, registering the view for export on first
-    /// request; the ring arrives at a later publish. On a host that shares surfaces (Windows), the exported image is a
-    /// Direct3D 12 simultaneous-access texture a probe kernel host's Direct3D 11 <c>OpenSharedResource1</c> opens, and each
-    /// frame is published with the value its write signals on a shared fence the kernel waits for: on the Direct3D 12 host
-    /// the render device's own texture and fence, and on the Vulkan host a texture and fence made on the binder's headless
-    /// Direct3D 12 device, which the render device imports to write and signal
-    /// (<see cref="IGpuSurfaceTransferFactory.TryImportWritable"/>). On any other host it is an image of the render device
-    /// alone, which the ring carries (<see cref="ProbeKernelInput.Ring.Images"/>) and a kernel on the render device reads
-    /// after the copy its queue already holds (<see cref="GpuDeviceProbeKernelHost"/>). A camera of
+    /// request; the ring arrives at a later publish. In the normal case (every reader runs on the render device through
+    /// <see cref="GpuDeviceProbeKernelHost"/>), the exported image is a device-local image of the render device alone,
+    /// carried on <see cref="ProbeKernelInput.Ring.Images"/> and ordered on the render device's own queue. When a
+    /// camera-triggered probe on a Direct3D 11 camera graph retains the view (<c>shared: true</c> on
+    /// <see cref="RetainViewExport"/>), the exported image is a shared Direct3D 12 texture and shared fence that
+    /// <c>OpenSharedResource1</c> opens on the camera device (the render device's own texture and fence on Direct3D 12,
+    /// or a texture and fence on the binder's headless Direct3D 12 device imported through
+    /// <see cref="IGpuSurfaceTransferFactory.TryImportWritable"/> on Vulkan). A camera of
     /// the boot world exports its camera registration's view; a camera of a world shown through a screen exports the view
     /// a level presenting that world films it through for its probes (<see cref="WorldNestedScreens{TChild}.TryProbeCamera"/>),
     /// moving to another level's when that one closes, which is a new generation.</summary>
@@ -326,7 +321,9 @@ public sealed partial class WorldScreenBinder {
     /// <summary>Retains one live probe instance's use of a named view export.</summary>
     /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
     /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
-    public void RetainViewExport(string cameraName, string world = WorldDefinitionLoader.BootInstanceName) {
+    /// <param name="shared">Whether the retaining probe runs on a camera graph's separate Direct3D 11 device rather than
+    /// the render device.</param>
+    public void RetainViewExport(string cameraName, string world = WorldDefinitionLoader.BootInstanceName, bool shared = false) {
         var key = ProbeKey(id: cameraName, world: world);
 
         m_viewExportReferences[key] = (m_viewExportReferences.TryGetValue(
@@ -336,6 +333,15 @@ public sealed partial class WorldScreenBinder {
             ? (count + 1)
             : 1
         );
+        if (shared) {
+            m_sharedViewExportReferences[key] = (m_sharedViewExportReferences.TryGetValue(
+                key: key,
+                value: out var sharedCount
+            )
+                ? (sharedCount + 1)
+                : 1
+            );
+        }
     }
     /// <summary>Drops a view export requested through <see cref="TryGetViewExport"/>, so the view's node renders into
     /// images of its own again from its next film. A boot camera still filmed by a jumbotron screen keeps rendering (the
@@ -344,8 +350,17 @@ public sealed partial class WorldScreenBinder {
     /// the view its level films while the level shows it, demanded only by the screens that show it.</summary>
     /// <param name="cameraName">The <c>cameras[]</c> row name.</param>
     /// <param name="world">The name of the world instance whose camera it is: the boot world's by default.</param>
-    public void ReleaseViewExport(string cameraName, string world = WorldDefinitionLoader.BootInstanceName) {
+    /// <param name="shared">Whether the releasing probe ran on a camera graph's separate Direct3D 11 device.</param>
+    public void ReleaseViewExport(string cameraName, string world = WorldDefinitionLoader.BootInstanceName, bool shared = false) {
         var key = ProbeKey(id: cameraName, world: world);
+
+        if (shared && m_sharedViewExportReferences.TryGetValue(key: key, value: out var sharedRefs)) {
+            if (sharedRefs > 1) {
+                m_sharedViewExportReferences[key] = (sharedRefs - 1);
+            } else {
+                _ = m_sharedViewExportReferences.Remove(key: key);
+            }
+        }
 
         if (
             m_viewExportReferences.TryGetValue(
@@ -355,11 +370,24 @@ public sealed partial class WorldScreenBinder {
             (references > 1)
         ) {
             m_viewExportReferences[key] = (references - 1);
+            if (
+                shared &&
+                !m_sharedViewExportReferences.ContainsKey(key: key) &&
+                m_viewExports.TryGetValue(key: key, value: out var demoted) &&
+                demoted.Shared
+            ) {
+                Detach(feed: demoted);
+                _ = m_viewExports.Remove(key: key);
+                if (!m_disposed) {
+                    ReconcileViews();
+                }
+            }
 
             return;
         }
 
         _ = m_viewExportReferences.Remove(key: key);
+        _ = m_sharedViewExportReferences.Remove(key: key);
 
         if (!m_viewExports.Remove(
             key: key,
@@ -403,15 +431,20 @@ public sealed partial class WorldScreenBinder {
     // exports, so it renders at its refresh whether or not a screen shows it. An export of a level that no longer films
     // the camera moves to the one that does.
     private ViewExportFeed GetOrAddPresentedViewExport(string key, WorldNestedCamera camera) {
+        var shared = (m_exportsSurfaces && m_sharedViewExportReferences.ContainsKey(key: key));
+
         if (m_viewExports.TryGetValue(
             key: key,
             value: out var existing
         )) {
-            if (string.Equals(
-                a: existing.Name,
-                b: camera.Name,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            if (
+                (existing.Shared == shared) &&
+                string.Equals(
+                    a: existing.Name,
+                    b: camera.Name,
+                    comparisonType: StringComparison.Ordinal
+                )
+            ) {
                 return existing;
             }
 
@@ -423,10 +456,12 @@ public sealed partial class WorldScreenBinder {
         var feed = new ViewExportFeed(
             create: ExportFactory(
                 height: height,
+                shared: shared,
                 width: width
             ),
             height: height,
             name: camera.Name,
+            shared: shared,
             width: width
         );
 
@@ -458,6 +493,7 @@ public sealed partial class WorldScreenBinder {
     // it on its own device, which keeps its own reference to the shared texture and fence.
     private void Detach(ViewExportFeed feed) {
         feed.Slots.Retire();
+        feed.Unlink();
 
         if (m_cameraViews.TryGetValue(
             key: feed.Name,
@@ -494,12 +530,13 @@ public sealed partial class WorldScreenBinder {
         );
 
         var registration = m_cameraViews[name];
+        var shared = (m_exportsSurfaces && m_sharedViewExportReferences.ContainsKey(key: camera.Name));
 
         if (m_viewExports.TryGetValue(
             key: camera.Name,
             value: out var existing
         )) {
-            if (registration.Export is not null) {
+            if ((registration.Export is not null) && (existing.Shared == shared)) {
                 return existing;
             }
 
@@ -512,10 +549,12 @@ public sealed partial class WorldScreenBinder {
         var feed = new ViewExportFeed(
             create: ExportFactory(
                 height: height,
+                shared: shared,
                 width: width
             ),
             height: height,
             name: name,
+            shared: shared,
             width: width
         );
 
@@ -604,6 +643,7 @@ public sealed partial class WorldScreenBinder {
 
         m_viewExports.Clear();
         m_viewExportReferences.Clear();
+        m_sharedViewExportReferences.Clear();
         m_nestedViewExports.Clear();
     }
 
@@ -616,6 +656,8 @@ public sealed partial class WorldScreenBinder {
         public bool Declared { get; set; }
         // Whether the output derives from a device (a camera or a capture), which a capture withholds.
         public bool External { get; set; } = true;
+        // Whether a camera graph's separate Direct3D 11 device writes this ring rather than the render device itself.
+        public bool Shared { get; set; }
         public string? Fault { get; set; }
         // Why the probe's ring could not be provisioned, until a later provision succeeds.
         public string? Refusal { get; set; }
@@ -635,7 +677,8 @@ public sealed partial class WorldScreenBinder {
         // frames in the ring. So a source joins the ring's provenance the first time it is read and leaves it only when
         // the ring is released: every view export read since then (m_readViews), whose labels written since this feed
         // last read it each read drains (ViewExportFeed.ReadBy), so two writes between reads both count, a withheld frame
-        // the kernel may have sampled before the service refused it included; and every other probe's ring read since
+        // the kernel may have sampled before the service refused it included, and which leaves the list as it retires,
+        // its last labels folded in (TakeRetired); and every other probe's ring read since
         // then (m_readProbes), whose own provenance is folded in as it is read and carried into this one when that ring
         // is released before this one (Release), so an upstream ring's release never drops what it lent.
         //
@@ -665,6 +708,12 @@ public sealed partial class WorldScreenBinder {
                 probe.m_readers.Add(item: this);
             }
             m_sampled.Add(label: probe.Label());
+        }
+        // Takes a retired view export's last labels (ViewExportFeed.Unlink) and stops listing it: no frame of it can be
+        // sampled again, so what it lent stays in the ring's provenance and the export leaves m_readViews.
+        public void TakeRetired(ViewExportFeed view, in DeliveryLabel label) {
+            m_sampled.Add(label: in label);
+            _ = m_readViews.Remove(item: view);
         }
         private DeliveryLabel Label() {
             foreach (var view in m_readViews) { m_sampled.Add(label: view.ReadBy(reader: this)); }
@@ -721,9 +770,10 @@ public sealed partial class WorldScreenBinder {
     }
     // A camera view's export: the image its node copies each frame into, created on the render device, which a probe's
     // kernel host reads through the ring's latest completed slot.
-    private sealed partial class ViewExportFeed(string name, uint width, uint height, Func<IGpuDeviceContext, IGpuExportableImage> create) : IShaderPipelineOutputExport {
+    private sealed partial class ViewExportFeed(string name, uint width, uint height, bool shared, Func<IGpuDeviceContext, IGpuExportableImage> create) : IShaderPipelineOutputExport {
         public uint Height { get; } = height;
         public string Name { get; } = name;
+        public bool Shared { get; } = shared;
         public SingleSlotPublication Slots { get; } = new();
         public uint Width { get; } = width;
 

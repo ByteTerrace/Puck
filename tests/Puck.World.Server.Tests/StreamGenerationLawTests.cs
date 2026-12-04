@@ -296,6 +296,7 @@ public sealed class StreamGenerationLawTests {
             fixture.Step();
             var session = mirror.Span;
             var late = replica.Tick;
+            var (sessionRevision, replicaRevision) = (mirror.Revision, replica.Revision);
 
             Assert.Equal(0L, replica.Span.Generation);
             fixture.Server.RestoreCheckpoint(checkpoint: checkpoint!);
@@ -307,13 +308,13 @@ public sealed class StreamGenerationLawTests {
 
             Assert.Equal(mirror.Span.Generation, proof.Generation);
             Assert.Equal(1L, proof.Timeline);
-            Assert.True(late >= proof.First);
+            Assert.True(late >= proof.Start.Tick);
             // A frame read before the restore at a tick past the restored one is refused, from either stream; the same
-            // read in the restored span is covered.
-            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: session.Generation, last: late, stream: session.Stream)));
-            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 0L, last: late, stream: 0UL)));
-            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: mirror.Span.Generation, last: late, stream: session.Stream)));
-            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 1L, last: late, stream: 0UL)));
+            // read in the restored span, once each reader applied what the restore delivered, is covered.
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: session.Generation, last: late, revision: sessionRevision, stream: session.Stream)));
+            Assert.False(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 0L, last: late, revision: replicaRevision, stream: 0UL)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: mirror.Span.Generation, last: late, revision: mirror.Revision, stream: session.Stream)));
+            Assert.True(proof.Covers(frame: new WorldFrameDelivery(first: late, generation: 1L, last: late, revision: replica.Revision, stream: 0UL)));
             Assert.Equal(0L, mirror.IngressRefusals);
             Assert.Equal(0L, replica.IngressRefusals);
         }

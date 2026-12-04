@@ -147,9 +147,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// holding it (<see cref="SdfMeshPathBake.Library"/>), or <see langword="null"/> for a library of its own.</param>
     /// <param name="capturePackingDomain">Enables worker packing for a composition whose transform and draw packers
     /// share presentation state only within this identity. Only one worker may pack a domain at a time.</param>
+    /// <param name="irradianceEraBits">The bits of a lighting epoch below its era for the residency's irradiance volume
+    /// (<see cref="SdfMeshIrradiance.DefaultEraBits"/> when <see langword="null"/>); a law that drives an era's rollover
+    /// in a few lighting jumps narrows it.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">A dimension is zero.</exception>
-    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null) {
+    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null, int? irradianceEraBits = null) {
         ArgumentNullException.ThrowIfNull(pipelines);
         ArgumentNullException.ThrowIfNull(frameSource);
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -192,7 +195,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Residency = name,
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
+        m_irradianceEraBits = irradianceEraBits;
+        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
         // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
         // frames before it (or the source's own before the first frame), which a restart at another plans again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
@@ -224,7 +228,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public SdfMeshDemand MeshDemand { get; } = new();
 
     /// <summary>Describes the residency's mesh residency for <c>world.residency</c>: the latest bake's landing from its
-    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), its floors
+    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), where the
+    /// bake's work and waits go (<see cref="SdfMeshPathBake.DescribeWork"/>), its floors
     /// (<see cref="SdfMeshPathBake.DescribeFloors"/>), the store's reads, the mesh region's landing
     /// (<see cref="SdfWorldTables.DescribeLanding"/>), what the latest upload flushed of each table
     /// (<see cref="SdfWorldTables.DescribeRegionFlushes"/>), what the raster passes selected of it
@@ -244,6 +249,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         return [
             MeshPathBake.DescribeResidency(radius: radius),
+            MeshPathBake.DescribeWork(),
             MeshPathBake.DescribeFloors(),
             $"{(MeshPathBake.Library.Disk?.DescribeReads() ?? "store=none")} {SdfMesh.DescribeRestores()}",
             (m_tables?.DescribeLanding() ?? "region=none"),
@@ -294,13 +300,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
     /// (its minimum): its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
-    /// frame, or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
-    /// so a world becomes resident and lit before its glass shows. False once both are done, when only a reader prepares
+    /// frame, a far product is owed from it (<see cref="SdfMeshPathBake.FarDemand"/>), whose far tier lands the same way,
+    /// or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
+    /// so a world becomes resident and lit before its glass shows. False once all are done, when only a reader prepares
     /// it; while it is parked (<see cref="IsParked"/>), when only a reader wakes it; and while the presentation's sight
     /// has let it go (<see cref="SightLetGo"/>): no rendering view sees its glass or is led to it, so nothing shows it
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
-    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || MeshIrradiance.Settling));
+    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
@@ -846,10 +853,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         JoinPack();
         if (m_pack != PackStage.Ran) { return; }
         m_pack = PackStage.Ended;
-        // The background work draws on the presentation's budget by the share of the display the frame is shown over.
-        if ((m_tables is { } weighed) && (m_frame is { } shown)) {
-            weighed.GpuWork.Weigh(share: shown.DisplayShare);
-            weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+        // The background work draws on the presentation's budget by the share of the display the frame is shown over, and
+        // the bake's work is ordered against other residencies' by it on the workers and the memory room they share.
+        if (m_frame is { } shown) {
+            MeshPathBake.Weight = shown.DisplayShare;
+            if (m_tables is { } weighed) {
+                weighed.GpuWork.Weigh(share: shown.DisplayShare);
+                weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+            }
         }
         // Tables whose frame waits on a pipeline still serve their background work: the upload is what lets the bake
         // bind the program the construction uploaded, so it samples while the driver compiles the rest.
@@ -1382,6 +1393,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the residency's indirect lighting, the irradiance volume its views read while its frame asks for
     /// indirect light.</summary>
     public SdfMeshIrradiance MeshIrradiance { get; private set; }
+    // The era bits every irradiance volume the residency makes takes, a forgotten one's replacement included.
+    private readonly int? m_irradianceEraBits;
     /// <summary>Gets the exposure each view of the residency's latest frame maps the luminance it shades by.</summary>
     public SdfViewExposures Exposures { get; } = new();
     /// <summary>Gets the scene's light about each bounded medium of the residency's latest frame, read once for the world

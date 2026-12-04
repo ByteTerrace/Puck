@@ -16,12 +16,13 @@ public sealed partial class SdfProgram {
     /// <param name="indices">The indices in <see cref="Instructions"/> of the instructions the excerpt holds.</param>
     /// <param name="rewrite">The instructions that stand for an instruction, given its index and the instruction; its own
     /// instruction alone when <see langword="null"/>. A shape carrying a side-table entry ends its own answer.</param>
+    /// <param name="sampled">Optional captured voxel snapshots, keyed by this program's sampled-field handle.</param>
     /// <returns>The excerpt.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="indices"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An index names no instruction.</exception>
     /// <exception cref="ArgumentException">The excerpt is no valid program, such as a field scope it opens and never
     /// closes.</exception>
-    public SdfProgram Excerpt(IReadOnlyList<int> indices, Func<int, SdfInstruction, IEnumerable<SdfInstruction>>? rewrite = null) {
+    public SdfProgram Excerpt(IReadOnlyList<int> indices, Func<int, SdfInstruction, IEnumerable<SdfInstruction>>? rewrite = null, IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null) {
         ArgumentNullException.ThrowIfNull(argument: indices);
 
         var instructions = new List<SdfInstruction>(capacity: indices.Count);
@@ -29,6 +30,7 @@ public sealed partial class SdfProgram {
         var sweeps = new List<SdfSweepCurve>();
         var paths = new List<SdfCompiledPath>();
         var samples = new List<SdfSampledBinding>();
+        Dictionary<int, SdfSampledField>? captured = null;
         var rawShapes = new HashSet<int>();
         // The source of each instruction the excerpt holds, so a relief can tell whether its rows already precede it.
         var sources = new List<int>(capacity: indices.Count);
@@ -71,7 +73,18 @@ public sealed partial class SdfProgram {
             if ((source.Op != SdfOp.ShapeBlend) || (at < 0)) { continue; }
             if (ShapeStepScaleAt(instructionIndex: index) == 1f) { _ = rawShapes.Add(item: at); }
             foreach (var entry in m_sampledBindings) {
-                if (entry.InstructionIndex == index) { samples.Add(entry with { InstructionIndex = at }); }
+                if (entry.InstructionIndex != index) { continue; }
+                var field = entry.Field;
+                var handle = (int)BitConverter.SingleToUInt32Bits(value: source.Data1.Z);
+
+                if (sampled is not null && sampled.TryGetValue(key: handle, value: out var snapshot)) {
+                    captured ??= new Dictionary<int, SdfSampledField>();
+                    if (!captured.TryGetValue(key: handle, value: out field!)) {
+                        field = entry.Field.At(snapshot);
+                        captured.Add(key: handle, value: field);
+                    }
+                }
+                samples.Add(entry with { Field = field, InstructionIndex = at });
             }
             if (TryFindConvexPolygonVertices(convexPolygonProfiles: m_convexPolygonProfiles, instructionIndex: index, vertices: out var vertices)) {
                 polygons.Add(item: (at, vertices));

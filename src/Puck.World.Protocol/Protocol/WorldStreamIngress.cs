@@ -24,7 +24,7 @@ public readonly record struct WorldStreamSpan(ulong Stream, long Generation, lon
 /// a new stream reaches the reader only as a new admission does, with its own identity. An unspanned record (the
 /// authority's own fan-out, <see cref="WorldStreamStamp.Own"/>) moves only a reader no spanned stream has ever
 /// bound: once a reader has held a span it takes spanned records alone, so nothing unordered reaches it after a
-/// close. Such a reader's span is the fan-out's timeline: a record of a later timeline (the authority restored a
+/// close. Such a reader's span is the fan-out's timeline and the latest ordinal it took: a record of a later timeline (the authority restored a
 /// checkpoint) moves it as a cut would, and one of an earlier timeline is dropped.</summary>
 /// <remarks>Records of one stream arrive from one thread at a time, in the order that stream sends them; the gate makes
 /// each decision whole against a <see cref="Close"/> raised from another thread. Every stream that closed is
@@ -127,9 +127,12 @@ public sealed class WorldStreamIngress(Action? withdraw = null) {
                 return false;
             }
             if (stream.Generation > m_span.Generation) {
-                m_span = m_span with { Generation = stream.Generation };
+                m_span = m_span with { Generation = stream.Generation, Ordinal = stream.Ordinal };
                 MoveSpan(withdraws: true);
                 stepped = true;
+            } else {
+                // The fan-out's single delivering thread orders its records; the span keeps the latest ordinal taken.
+                m_span = m_span with { Ordinal = Math.Max(val1: m_span.Ordinal, val2: stream.Ordinal) };
             }
             return true;
         }

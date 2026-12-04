@@ -8,10 +8,14 @@ namespace Puck.Vulkan.Factories;
 
 /// <summary>
 /// The default <see cref="IVulkanLogicalDeviceFactory"/>: it creates a logical device, enabling the
-/// swapchain extension, <c>shaderSampledImageArrayDynamicIndexing</c>, <c>fragmentStoresAndAtomics</c> and
-/// <c>shaderStorageImageExtendedFormats</c>, <c>shaderStorageImageWriteWithoutFormat</c>,
-/// <c>shaderDemoteToHelperInvocation</c> and <c>timelineSemaphore</c> always, refusing a device without any of them,
-/// and the optional pipeline-executable-properties,
+/// swapchain extension and every feature a shipped shader module's SPIR-V capabilities need
+/// (<see cref="VulkanShaderCapabilities.Enabled"/>: <c>geometryShader</c>, <c>shaderInt64</c>,
+/// <c>shaderBufferInt64Atomics</c>, <c>shaderClipDistance</c>, <c>shaderStorageImageExtendedFormats</c>,
+/// <c>shaderStorageImageWriteWithoutFormat</c>, <c>shaderDrawParameters</c> and
+/// <c>shaderDemoteToHelperInvocation</c>), with <c>shaderSampledImageArrayDynamicIndexing</c>,
+/// <c>fragmentStoresAndAtomics</c> and <c>timelineSemaphore</c>, always, refusing a device without any of them or
+/// without the subgroup votes, arithmetic and ballots its kernels and fragments run
+/// (<see cref="RequireSubgroupSupport"/>); and the optional pipeline-executable-properties,
 /// storage-image-read-without-format, external memory and semaphore,
 /// and GPU capability-floor (fp16, 16-bit storage, subgroup-size-control) features only when the
 /// physical device supports them.
@@ -81,7 +85,9 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     // atomically add to storage buffers, as the SDF mesh pass's fragments count the texels they write, so a device without
     // it is refused.
     private const uint FragmentStoresAndAtomicsFeatureIndex = 26u;
-    // R8 and R8G8 storage images hold the policy-sized incoming shadow visibilities.
+    // The 0-based VkPhysicalDeviceFeatures flag index of shaderStorageImageExtendedFormats, which an r8 or rg8 storage
+    // image needs (the SPIR-V StorageImageExtendedFormats capability): an author's shader interface may declare one
+    // (ShaderInterface.StorageFormatSpelling).
     private const uint StorageImageExtendedFormatsFeatureIndex = 29u;
     // The 0-based VkPhysicalDeviceFeatures flag index of shaderStorageImageWriteWithoutFormat, which a storage image
     // written with no format qualifier needs (the SPIR-V StorageImageWriteWithoutFormat capability): a probe kernel
@@ -146,11 +152,23 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     private static readonly (uint Index, string Feature, string Need)[] RequiredBaseFeatures = [
         (GeometryShaderFeatureIndex, "geometryShader", "the SDF mesh and glass passes' fragments read the triangle they cover as their primitive id"),
         (FragmentStoresAndAtomicsFeatureIndex, "fragmentStoresAndAtomics", "the SDF mesh pass's fragments need to count the texels they write"),
-        (StorageImageExtendedFormatsFeatureIndex, "shaderStorageImageExtendedFormats", "the shadow handoff texture needs R8 and R8G8 storage images"),
+        (StorageImageExtendedFormatsFeatureIndex, "shaderStorageImageExtendedFormats", "an author's shader interface may declare an r8 or rg8 storage image"),
         (StorageImageWriteWithoutFormatFeatureIndex, "shaderStorageImageWriteWithoutFormat", "a probe kernel writes its output storage image without a format qualifier"),
         (SampledImageArrayDynamicIndexingFeatureIndex, "shaderSampledImageArrayDynamicIndexing", "the SDF screen shading needs to index its screen sources and samplers"),
         (ClipDistanceFeatureIndex, "shaderClipDistance", "the SDF mesh and shadow passes clip a body straddling a portal at its glass"),
         (ShaderInt64FeatureIndex, "shaderInt64", "the SDF glass raster keys its layer list in 64-bit words"),
+    ];
+
+    // The subgroup support every device is created with, each with its name and what needs it, a device reporting any
+    // absent is refused naming it. Vulkan 1.1 guarantees only basic operations in compute; the SPIR-V GroupNonUniform*
+    // capabilities a module declares are valid only where VkPhysicalDeviceSubgroupProperties reports their operation class
+    // and the module's stage (the Vulkan specification's SPIR-V capabilities appendix). VkShaderStageFlagBits and
+    // VkSubgroupFeatureFlagBits values from vulkan_core.h.
+    private static readonly (uint Stages, uint Operations, string Name, string Need)[] RequiredSubgroupSupport = [
+        (0x30u, 0x1u, "basic subgroup operations in compute and fragment stages", "the kernels and the shadow glass fragment run basic subgroup operations"),
+        (0x20u, 0x2u, "subgroup votes in compute stages", "the glass and views-filter kernels vote across a subgroup"),
+        (0x30u, 0x4u, "subgroup arithmetic in compute and fragment stages", "the kernels and the mesh, glass, film-grain and overlay fragments sum across a subgroup"),
+        (0x30u, 0x8u, "subgroup ballots in compute and fragment stages", "the kernels and the mesh, glass, film-grain and overlay fragments ballot across a subgroup"),
     ];
 
     // 0-based VkPhysicalDeviceFeatures flag indices enabled only when the device reports them: storage-image reads
@@ -552,6 +570,24 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             throw VulkanResultExtensions.Unavailable(reason: $"The Vulkan device cannot bind Puck's grouped binding contract: {string.Join(separator: "; ", values: missing)}.");
         }
     }
+    /// <summary>Refuses a device whose subgroup support lacks an operation class, or a stage for it, that a shipped module's
+    /// <c>GroupNonUniform*</c> capability needs (<see cref="VulkanShaderCapabilities.Enabled"/>).</summary>
+    /// <param name="stages">The device's <c>subgroupSupportedStages</c>, as <c>VkShaderStageFlags</c>.</param>
+    /// <param name="operations">The device's <c>subgroupSupportedOperations</c>, as <c>VkSubgroupFeatureFlags</c>.</param>
+    /// <exception cref="GpuDeviceUnavailableException">An operation class or stage is missing; the message names
+    /// each.</exception>
+    public static void RequireSubgroupSupport(uint stages, uint operations) {
+        var missing = new List<string>();
+
+        foreach (var (requiredStages, requiredOperations, name, need) in RequiredSubgroupSupport) {
+            if (((stages & requiredStages) != requiredStages) || ((operations & requiredOperations) != requiredOperations)) {
+                missing.Add(item: $"{name}, which {need}");
+            }
+        }
+        if (missing.Count != 0) {
+            throw VulkanResultExtensions.Unavailable(reason: $"The Vulkan device does not report {string.Join(separator: "; ", values: missing)}.");
+        }
+    }
     /// <inheritdoc/>
     public VulkanLogicalDevice Create(
         VulkanInstance instance,
@@ -579,6 +615,13 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         );
 
         RequireGroupedBinding(capabilities: capabilities);
+
+        var (subgroupStages, subgroupOperations) = m_physicalDeviceApi.GetSubgroupSupport(
+            instance: instance.Commands,
+            physicalDeviceHandle: physicalDevice.Handle
+        );
+
+        RequireSubgroupSupport(operations: subgroupOperations, stages: subgroupStages);
 
         var support = m_physicalDeviceApi.GetFeatureSupport(
             instance: instance.Commands,

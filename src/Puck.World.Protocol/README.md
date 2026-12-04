@@ -147,7 +147,8 @@ can withhold from it) and says so with `DeliverCut`, which carries no content;
 a terminal cut ends the stream. A restored checkpoint cuts every stream. The
 authority's own fan-out is stream zero (`WorldStreamStamp.Own`), whose
 generation is its timeline: zero at boot, one more at each restored
-checkpoint. A `WorldSessionMirror`'s `WorldStreamIngress` is the one writer of
+checkpoint, and whose ordinal rises with every record it fans out, so a
+reader's image revision orders what it applied at one tick. A `WorldSessionMirror`'s `WorldStreamIngress` is the one writer of
 the span it holds: it takes records only from the stream that bound it, at or
 past its generation and after its last ordinal, and a terminal record or a
 lost remote connection closes the span and withdraws what the mirror held. A

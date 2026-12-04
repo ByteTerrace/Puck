@@ -9,8 +9,10 @@ namespace Puck.World.Client;
 /// ticks from the one its program's content was read at to the one its dress read last.
 /// </summary>
 /// <remarks>
-/// <para>Invariant: a stamp never names a tick later than the earliest delivery the frame's content reads, nor a span
-/// other than the one every delivery it reads came in. A frame's program is stamped one of two ways:</para>
+/// <para>Invariant: a stamp never names a tick or an image revision later than the earliest delivery the frame's content
+/// reads, nor a span other than the one every delivery it reads came in. The revision is the mirror's
+/// (<see cref="WorldSessionMirror.Revision"/>), read after the span and before the content, so it never runs ahead of
+/// what the content holds. A frame's program is stamped one of two ways:</para>
 /// <list type="bullet">
 /// <item>While the composition holds the program its content calls for (no build stands, so the program was emitted
 /// from the revisions this capture read, <see cref="SdfCompositionFrameSource.Building"/>), the program is what an
@@ -27,8 +29,8 @@ namespace Puck.World.Client;
 /// carries it. A frame whose program's emission was not seen, or whose span moved since, names no deliveries.</item>
 /// </list>
 /// <para>A stamp a viewer refused only because its content was read before the first delivery the viewer's proof covers
-/// (<see cref="WorldFrameDelivery.Lags"/>) is stamped afresh at the next capture that reads a later tick while its
-/// program is still the one its content calls for. A span's first deliveries can leave the world's tick behind its
+/// (<see cref="WorldFrameDelivery.Lags"/>) is stamped afresh at the next capture that reads a later tick or revision
+/// while its program is still the one its content calls for. A span's first deliveries can leave the world's tick behind its
 /// proof's first tick (a mirror keeps its last tick across a cut until the new span's first snapshot), so this is what
 /// bounds how long a legitimately shared view waits.</para>
 /// <para>What enforces it: the one stamper per composition, called at each capture's start (<see cref="Follow"/>) and
@@ -36,14 +38,15 @@ namespace Puck.World.Client;
 /// program (a mesh it reuses by geometry) is the mesh fence's.</para>
 /// </remarks>
 /// <param name="source">The composition whose frames are stamped.</param>
-/// <param name="read">Reads the span of the stream that feeds the world the composition draws and that world's latest
-/// delivered tick, the span first.</param>
-public sealed class WorldFrameStamper(SdfCompositionFrameSource source, Func<(WorldStreamSpan Span, ulong Tick)> read) {
-    // The span and tick each emission not yet superseded by the frames' program read its content at, by emission number.
-    private readonly Dictionary<long, (WorldStreamSpan Span, ulong Tick)> m_emitted = [];
+/// <param name="read">Reads the span of the stream that feeds the world the composition draws, that world's latest
+/// delivered tick and its image revision, the span first.</param>
+public sealed class WorldFrameStamper(SdfCompositionFrameSource source, Func<(WorldStreamSpan Span, ulong Tick, long Revision)> read) {
+    // The span, tick and image revision each emission not yet superseded by the frames' program read its content at, by
+    // emission number.
+    private readonly Dictionary<long, (WorldStreamSpan Span, ulong Tick, long Revision)> m_emitted = [];
     private readonly List<long> m_superseded = [];
-    // The span and tick read as the latest capture began, and how many emissions the composition had made then.
-    private (WorldStreamSpan Span, ulong Tick) m_follow;
+    // The span, tick and revision read as the latest capture began, and how many emissions the composition had made then.
+    private (WorldStreamSpan Span, ulong Tick, long Revision) m_follow;
     private long m_emissionsAtFollow;
     private bool m_followed;
     private WorldFrameDelivery? m_stamp;
@@ -73,24 +76,24 @@ public sealed class WorldFrameStamper(SdfCompositionFrameSource source, Func<(Wo
         }
         foreach (var emission in m_superseded) { _ = m_emitted.Remove(key: emission); }
 
-        var (span, tick) = read();
+        var (span, tick, _) = read();
         var held = (((m_stamp is { } stamp) && (m_stampProgram == program) && stamp.Names(generation: span.Generation, stream: span.Stream) && !span.Closed) ? stamp : null);
 
         if (!source.Building) {
             // The program is what this capture's content calls for, read in the span its start read.
             if (!m_followed || !SameSpan(left: span, right: m_follow.Span)) { return (m_stamp = null); }
-            if ((held is not null) && !(held.Lags && (m_follow.Tick > held.First))) {
+            if ((held is not null) && !(held.Lags && ((m_follow.Tick > held.First) || (m_follow.Revision > held.Revision)))) {
                 held.Extend(last: tick);
                 return held;
             }
-            return Stamp(first: m_follow.Tick, last: tick, program: program, span: span);
+            return Stamp(first: m_follow.Tick, last: tick, program: program, revision: m_follow.Revision, span: span);
         }
         if (held is not null) {
             held.Extend(last: tick);
             return held;
         }
         if (!m_emitted.TryGetValue(key: program, value: out var emitted) || !SameSpan(left: span, right: emitted.Span)) { return (m_stamp = null); }
-        return Stamp(first: emitted.Tick, last: tick, program: program, span: span);
+        return Stamp(first: emitted.Tick, last: tick, program: program, revision: emitted.Revision, span: span);
     }
     /// <summary>Extends the stamp of a frame whose content a capture answers again unchanged (a refit of held content) to
     /// the tick it is answered at, while the span stands. Call on the frame thread from the refit, only once it has found
@@ -98,14 +101,14 @@ public sealed class WorldFrameStamper(SdfCompositionFrameSource source, Func<(Wo
     /// <param name="held">The held frame's <see cref="SdfFrameSettings.Delivery"/>.</param>
     public void Refit(object? held) {
         if (!ReferenceEquals(objA: held, objB: m_stamp) || (m_stamp is not { } stamp)) { return; }
-        var (span, tick) = read();
+        var (span, tick, _) = read();
 
         if (span.Holds(generation: stamp.Generation, stream: stamp.Stream)) { stamp.Extend(last: tick); }
     }
 
-    private WorldFrameDelivery Stamp(long program, WorldStreamSpan span, ulong first, ulong last) {
+    private WorldFrameDelivery Stamp(long program, WorldStreamSpan span, ulong first, ulong last, long revision) {
         m_stampProgram = program;
-        return (m_stamp = new WorldFrameDelivery(first: first, generation: span.Generation, last: last, stream: span.Stream));
+        return (m_stamp = new WorldFrameDelivery(first: first, generation: span.Generation, last: last, revision: revision, stream: span.Stream));
     }
     // Records the span and tick an emission the latest capture made read its content at: the capture's own start, which
     // it read no earlier than.

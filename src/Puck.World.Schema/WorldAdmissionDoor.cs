@@ -399,8 +399,8 @@ public static class WorldAdmissionDoor {
     }
     /// <summary>Matches the exact verified trust identity against admission entries, retaining mode, pinned key,
     /// domain and subject from <see cref="TryAdmit"/> at first connection — factored out so
-    /// a later re-authorization (a whole-document rebuild re-checking an already-connected peer against the
-    /// current policy rather than the connection-time one — see <c>Server.WorldGrants.RemintPeerAdmissionGrants</c>)
+    /// a later re-authorization (an admission change or a reset re-checking an already-connected peer against the
+    /// current policy rather than the connection-time one — see <c>Server.WorldGrants.ReauthorizePeers</c>)
     /// can never drift from what a fresh connection would decide. This performs no cryptographic verification at
     /// all — the caller already holds a verified identity; this only asks "does this set of admission entries still
     /// trust it, and if so, what does the matching entry mint."</summary>

@@ -58,7 +58,7 @@ public sealed partial class SdfMeshIrradiance {
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
             // replaces it (m_sceneUnplaced) rather than queueing behind the cancelled head.
             // Nor does a capture a withdrawal refused: the sample waits for the withdrawal's own capture.
-            if (GpuTrace is not { } client || m_disposed || !m_windowValid || m_gpuVolume is null || m_sceneUnplaced || m_withdrawOwed) { return; }
+            if (GpuTrace is not { } client || m_disposed || !WindowsStand || m_gpuVolume is null || m_sceneUnplaced || m_withdrawOwed) { return; }
             // A fault is Stage's to report, once, as the worker's is.
             if (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }) { return; }
             if (frame.ConvergesLighting && (m_owed || m_worker is { IsCompleted: false })) { return; }
@@ -122,13 +122,14 @@ public sealed partial class SdfMeshIrradiance {
     // are set.
     private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Vector4[] origins, Vector4[] lighting, int words, Vector3[] positions, int[] rows, ReferenceRevision[] cuts, uint[] result) {
         try {
-            _ = await gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Geometry, snapshot.WindowVersion, result).ConfigureAwait(false);
-            // Admission checked the scene and window, and the device read the volume they stood for, so the reading
-            // stands for its positions even when the window has moved on since.
+            _ = await gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Geometry, snapshot.WindowVersion, snapshot.Era, result).ConfigureAwait(false);
+            // Admission checked the scene, window and era, and the device read the volume they stood for, so the reading
+            // stands for its positions even when the window or the geometry has moved on since.
             lock (m_gate) {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
-                // A sample lit under a capture a withdrawal has since refused is discarded, and asked again.
-                if (snapshot.Withdrawals != m_withdrawals) {
+                // A sample lit under a capture a withdrawal has since refused, or read from a volume of an era since ended
+                // (StartEra), is discarded, and asked again.
+                if ((snapshot.Withdrawals != m_withdrawals) || (snapshot.Era != m_era)) {
                     m_gpuCameraSampleAskedOf = null;
                     return;
                 }
@@ -155,7 +156,7 @@ public sealed partial class SdfMeshIrradiance {
         var client = GpuTrace;
         var scene = client?.SceneWait;
         lock (m_gate) {
-            if (!m_windowValid) { return "window"; }
+            if (!WindowsStand) { return "window"; }
             if (m_scene is null) { return "scene-build"; }
             if (client is null) { return "cpu"; }
             if (scene is not null) { return scene; }
@@ -170,9 +171,12 @@ public sealed partial class SdfMeshIrradiance {
     /// <param name="position">The sampled position, in world units, exactly as it was scheduled.</param>
     /// <param name="light">The six rows to fill with the light received along +X, -X, +Y, -Y, +Z and -Z, RGB in nits.</param>
     /// <param name="skyVisibility">The share of the sky the position sees open, or zero when nothing answers.</param>
+    /// <param name="reach">The camera samples' reach the reading was read under (<see cref="CameraSampleReach"/>), which a
+    /// reader that keeps what it derives from it stamps it with (<see cref="SdfCameraSampleHold{T}"/>).</param>
     /// <returns>Whether the latest reading answers for the position.</returns>
-    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility) {
+    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out long reach) {
         lock (m_gate) {
+            reach = m_cameraSampleReach;
             if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out _)) { return true; }
         }
         skyVisibility = 0f;

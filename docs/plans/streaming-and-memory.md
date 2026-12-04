@@ -1432,7 +1432,7 @@ Built with it:
   deal template whose dealt or variant row can withhold, a card back dealt in
   a withheld cell's place, a responding row whose condition reads such a
   row). The run of such proofs continues across the identity changes every
-  deal makes (`WorldSceneShare.ContentFirst`), and the endpoint door admits
+  deal makes (`WorldSceneShare.ContentStart`), and the endpoint door admits
   it (`WorldInstanceHost.ShareOf`). The screen binder then films
   the session as a view of the World's own residency with an audience of its
   own (`SdfViewSnapshot.Audience`, allocated per session mirror in

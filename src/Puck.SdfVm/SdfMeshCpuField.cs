@@ -1,12 +1,14 @@
 using System.Numerics;
+using Puck.Abstractions.Counting;
+using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.SignedDistance.Queries;
 namespace Puck.SdfVm;
 /// <summary>The shared CPU render-field sampler for offline contours and rigid seam fallback: each value from the
 /// fixed-point evaluator's point walk, and each gradient by one rule (<see cref="Answer"/> and
-/// <see cref="Gradients"/> both answer through it). A gradient is the field's exact slope from one forward-mode walk
-/// (<see cref="SdfFieldEvaluator.TryExactGradient"/>), as the bake kernel's gradient walk answers it, wherever that walk
+/// <see cref="Gradients"/> both answer through it). A gradient comes from one forward-mode walk
+/// (<see cref="SdfFieldEvaluator.TryGradient"/>), as the bake kernel's gradient walk answers it, wherever that walk
 /// covers every op it meets; only a sample whose walk meets an op or formula without a fixed-point dual takes four
 /// tetrahedral taps (<see cref="SdfMeshBakeTaps"/>) at <see cref="TapSpacing"/>, and each answer says which it took.</summary>
 public sealed class SdfMeshCpuField : ISdfMeshLevelField {
@@ -51,14 +53,22 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: (long)offset + lattice.OutputBytes, other: output.LongLength);
         if (!tapped.IsEmpty) { ArgumentOutOfRangeException.ThrowIfLessThan(value: tapped.Length, other: lattice.Samples); }
 
+        Work.Count(kind: Lattices);
         if (lattice.Searches) {
             var probe = Probe(spacing: lattice.TapSpacing, out var taps);
+            var probes = lattice.Search(output: output.AsSpan(start: offset, length: lattice.OutputBytes), probe: probe, tapped: tapped.Span);
+            var took = taps();
 
-            _ = lattice.Search(output: output.AsSpan(start: offset, length: lattice.OutputBytes), probe: probe, tapped: tapped.Span);
-            return taps();
+            Work.Add(amount: lattice.Samples, kind: SurfaceRows);
+            Work.Add(amount: lattice.SearchedRows, kind: SearchedRows);
+            Work.Add(amount: probes, kind: SurfaceProbes);
+            Work.Add(amount: took, kind: Tapped);
+            return took;
         }
 
         var gradients = (lattice.Gradients && !lattice.Points.IsEmpty);
+
+        Work.Add(amount: lattice.Samples, kind: (gradients ? GradientSamples : ValueSamples));
         var count = 0;
 
         _ = Parallel.For(
@@ -82,9 +92,29 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
             },
             localFinally: workerTapped => Interlocked.Add(location1: ref count, value: workerTapped)
         );
+        Work.Add(amount: count, kind: Tapped);
 
         return count;
     }
+
+    /// <summary>Gets the kind counting the bake lattices answered on the CPU (<see cref="Answer"/>).</summary>
+    public static WorkKind Lattices { get; } = new(name: "sdf.mesh-cpu.lattices", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the samples of lattices that ask a value and material alone.</summary>
+    public static WorkKind ValueSamples { get; } = new(name: "sdf.mesh-cpu.value-samples", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the samples of points lattices that also ask a gradient.</summary>
+    public static WorkKind GradientSamples { get; } = new(name: "sdf.mesh-cpu.gradient-samples", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the rows of surface lattices, searched edges and plain samples together.</summary>
+    public static WorkKind SurfaceRows { get; } = new(name: "sdf.mesh-cpu.surface-rows", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the surface rows that search an edge for its root.</summary>
+    public static WorkKind SearchedRows { get; } = new(name: "sdf.mesh-cpu.searched-rows", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the probes the surface rows' searches took, each a value and a gradient.</summary>
+    public static WorkKind SurfaceProbes { get; } = new(name: "sdf.mesh-cpu.surface-probes", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the gradients that took four taps where the exact walk met an op it has no dual of.</summary>
+    public static WorkKind Tapped { get; } = new(name: "sdf.mesh-cpu.tapped", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the process-wide work of every CPU answer of a bake lattice, counted once a lattice. The field walks
+    /// each sample takes count in the evaluator's own sources (<see cref="SdfFieldEvaluator.PointWork"/>,
+    /// <see cref="SdfQueryWork.ProcessWork"/>).</summary>
+    public static WorkCounterSet Work { get; } = new(name: "sdf.mesh-cpu", kinds: [Lattices, ValueSamples, GradientSamples, SurfaceRows, SearchedRows, SurfaceProbes, Tapped]);
 
     private const int Serial = 256;
 
@@ -93,8 +123,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
     /// <summary>Initializes a new instance of the <see cref="SdfMeshCpuField"/> class over a program's render field, one
     /// shared evaluator with a bounded regional index.</summary>
     /// <param name="program">The program, in the frame its answers are asked in.</param>
-    public SdfMeshCpuField(SdfProgram program) {
-        m_reader = new Reader(program: program);
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the program.</param>
+    /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
+    public SdfMeshCpuField(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
+        m_reader = new Reader(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
         StepScale = ((float)((double)m_reader.Field.StepScale));
     }
 
@@ -157,8 +189,8 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
 
         private readonly Func<Vector3, float> m_value;
 
-        public Reader(SdfProgram program) {
-            Field = SdfMeshAudit.RenderEvaluator(program);
+        public Reader(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas, float glyphCell) {
+            Field = SdfMeshAudit.RenderEvaluator(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
             m_value = point => Value(material: out _, point: point);
         }
 
@@ -168,9 +200,10 @@ public sealed class SdfMeshCpuField : ISdfMeshLevelField {
         // The field's gradient at a point, in field units per metre: the exact walk's wherever it answers, which is the
         // kernel's rule too (it keeps even a zero slope), else the four taps at the spacing the evaluator resolves.
         public Vector3 Gradient(Vector3 point, float spacing, out bool tapped) {
-            if (Field.TryExactGradient(gradient: out var exact, position: SdfMeshAudit.Fixed(point: point))) {
+            var localSpacing = FixedQ4816.Max(x: FixedQ4816.Epsilon, y: FixedQ4816.FromDouble(value: spacing));
+            if (Field.TryGradient(gradient: out var walked, position: SdfMeshAudit.Fixed(point: point), localSpacing: localSpacing)) {
                 tapped = false;
-                return exact.ToVector3();
+                return walked.ToVector3();
             }
             tapped = true;
             return SdfMeshBakeTaps.Gradient(field: m_value, point: point, spacing: TapSpacing(requested: spacing));

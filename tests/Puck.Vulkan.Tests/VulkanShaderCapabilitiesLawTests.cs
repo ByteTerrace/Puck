@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Puck.Abstractions.Gpu;
 using Xunit;
 
 namespace Puck.Vulkan.Tests;
@@ -38,9 +39,18 @@ public sealed class VulkanShaderCapabilitiesLawTests {
         }
     }
     [Fact]
-    public void ShadowStorageFormatsRequireTheirEnabledCapability() {
-        Assert.True(condition: VulkanShaderCapabilities.IsEnabled(capability: VulkanShaderCapabilities.StorageImageExtendedFormats));
-        VulkanShaderCapabilities.Require(module: "shadow-fade", spirv: Module(49u));
+    public void Every_module_the_World_ships_declares_only_capabilities_its_device_is_created_with() {
+        var refusals = new List<string>();
+
+        foreach (var (module, spirv) in ShippedModules()) {
+            try {
+                VulkanShaderCapabilities.Require(module: module, optional: AllOptional(), spirv: spirv);
+            } catch (NotSupportedException refusal) {
+                refusals.Add(item: refusal.Message);
+            }
+        }
+
+        Assert.Empty(collection: refusals);
     }
     [Fact]
     public void A_malformed_module_is_refused() {
@@ -56,6 +66,23 @@ public sealed class VulkanShaderCapabilitiesLawTests {
         _ = Assert.Throws<ArgumentException>(testCode: () => VulkanShaderCapabilities.Declared(spirv: new byte[6]));
     }
 
+    // Every optional capability a device may be created with, which a module's variant for such a device may use.
+    private static GpuOptionalCapabilities AllOptional() =>
+        VulkanShaderCapabilities.Optional.Aggregate(seed: GpuOptionalCapabilities.None, func: static (all, row) => (all | row.EnabledBy));
+    // Every SPIR-V module in the World's own build output beside this suite's (the World is a build-order reference), named
+    // by its path there. Whatever the shader build writes and the World ships (stage outputs, probe kernels, any later kind
+    // of output) is read here with no list of its own; an output with no modules fails rather than passing empty.
+    private static IReadOnlyList<(string Module, byte[] Spirv)> ShippedModules() {
+        var output = new DirectoryInfo(path: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var world = Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}");
+        var modules = Directory.GetFiles(path: world, searchOption: SearchOption.AllDirectories, searchPattern: "*.spv")
+            .Order(comparer: StringComparer.Ordinal)
+            .Select(selector: path => (Path.GetRelativePath(path: path, relativeTo: world).Replace(oldChar: '\\', newChar: '/'), File.ReadAllBytes(path: path)))
+            .ToArray();
+
+        Assert.NotEmpty(collection: modules);
+        return modules;
+    }
     // A minimal module: the header, one OpCapability per capability, and OpMemoryModel Logical GLSL450.
     private static byte[] Module(params uint[] capabilities) {
         var words = new List<uint> { 0x07230203u, 0x00010600u, 0u, 1u, 0u };

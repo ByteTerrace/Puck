@@ -1,28 +1,26 @@
 namespace Puck.Abstractions.Gpu;
 
 /// <summary>
-/// Where a kernel-class probe's registers land in SPIR-V. A kernel names its resources by Direct3D register
-/// (<c>puck.probe.manifest.v1</c>: <c>b0</c> the kind's config, <c>b1</c> the frame constants, <c>t0…</c> its sockets,
-/// <c>u0</c> the accumulators, <c>u1</c> the channels, <c>u2</c> the output), so the SPIR-V compile shifts each register
-/// class into its own range of set 0 (DXC's <c>-fvk-b-shift</c>, <c>-fvk-t-shift</c> and <c>-fvk-u-shift</c>) and leaves
-/// a storage image's format unknown (<c>-fspv-use-unknown-image-format</c>), which the device's
-/// <c>shaderStorageImageWriteWithoutFormat</c> feature admits. The compiler adds <see cref="SpirvOptions"/> to a kernel's
-/// SPIR-V step, and a host on a Vulkan device lays out its descriptor set from the same numbers.
+/// Where a kernel-class probe's registers and bindings sit across Direct3D 11 (<c>cs_5_0</c>), Direct3D 12 (<c>cs_6_6</c>
+/// DXIL) and Vulkan (SPIR-V, descriptor set 0). Each register class occupies its own non-overlapping range inside
+/// <c>cs_5_0</c>'s register limits (<c>b0..b1</c>, <c>u2..u4</c>, <c>t8..</c>), so a kernel's HLSL <c>register(...)</c>
+/// numbers equal the bindings of <c>GpuDeviceProbeKernelHost</c>'s grouped root layout on Direct3D 12 and Vulkan with no
+/// remapping, and <c>Win32D3D11ProbeKernel</c> binds its camera-graph slots at the same offsets. For SPIR-V, DXC leaves a
+/// storage image's format unknown (<c>-fspv-use-unknown-image-format</c>), which the device's
+/// <c>shaderStorageImageWriteWithoutFormat</c> feature admits.
 /// </summary>
 public static class ProbeKernelBindings {
-    /// <summary>The binding of constant register <c>b0</c>; <c>bN</c> is at <c>N</c>.</summary>
+    /// <summary>The register and binding of <c>ProbeConfig</c> (<c>b0</c>); <c>ProbeFrame</c> is at <c>b1</c>.</summary>
     public const uint ConstantBase = 0;
-    /// <summary>The binding of shader-resource register <c>t0</c>; <c>tN</c> is at <c>16 + N</c>, room for
-    /// <c>ProbeKernelInputLimits.MaxRegisters</c>.</summary>
-    public const uint InputBase = 16;
-    /// <summary>The binding of unordered-access register <c>u0</c>; <c>uN</c> is at <c>32 + N</c>.</summary>
-    public const uint WritableBase = 32;
+    /// <summary>The first unordered-access register and binding (<c>u2</c> accumulators, <c>u3</c> channels, <c>u4</c>
+    /// output), within Direct3D 11 <c>cs_5_0</c>'s <c>u0..u7</c> range and above the two constant buffers.</summary>
+    public const uint WritableBase = 2;
+    /// <summary>The first shader-resource register and binding (<c>t8</c>); socket register <c>N</c> sits at
+    /// <c>8 + N</c>, room for <c>ProbeKernelInputLimits.MaxRegisters</c> above the writable bindings.</summary>
+    public const uint InputBase = 8;
 
-    /// <summary>The DXC options a kernel's SPIR-V step adds to the common ones, derived from the bases above.</summary>
+    /// <summary>The DXC options a kernel's SPIR-V step adds to the common ones.</summary>
     public static IReadOnlyList<string> SpirvOptions { get; } = [
-        "-fvk-b-shift", ConstantBase.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "0",
-        "-fvk-t-shift", InputBase.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "0",
-        "-fvk-u-shift", WritableBase.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "0",
         "-fspv-use-unknown-image-format",
     ];
 }

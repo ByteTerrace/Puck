@@ -31,7 +31,8 @@ public enum MemoryAllowance {
     /// the authored host bar less the headroom, and to the machine's room.</summary>
     Play,
     /// <summary>Authoring work: held to the machine's measured room alone (its free physical memory and commit room, as
-    /// the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>, and none while the system signals low
+    /// the account reads them, less <see cref="MemoryAccount.AuthoringMargin"/>; within its bounded working set,
+    /// <see cref="MemoryAccount.AuthoringWorkingSet"/>, less only the headroom; and none while the system signals low
     /// memory), never to the play bar or a share of the installed memory, unless the process is a player's.</summary>
     Authoring,
 }
@@ -70,9 +71,11 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// host bar on what play holds and has promised, and fits the machine's room, which counts the private bytes beyond
 /// every owner; play's part of those bytes, past the bar with what play holds, marks pressure rather than shrinking the
 /// bar's room, since no admission can shrink them; authoring storage fits the machine's measured room less
-/// <see cref="AuthoringMargin"/> on everything the pool holds and has promised, and nothing while the system signals low
-/// memory, so a bake draws on the machine's headroom and gives it back as the machine fills, and never waits on the
-/// part of play's budget play does not hold. The one place
+/// <see cref="AuthoringMargin"/> on everything the pool holds and has promised, or, while authoring holds and has
+/// promised less than <see cref="AuthoringWorkingSet"/>, that room less only <see cref="Headroom"/>, and nothing while the
+/// system signals low memory, so a bake keeps a bounded working set whatever other programs take, draws on the machine's
+/// headroom past it and gives that back as the machine fills, and never waits on the part of play's budget play does not
+/// hold. The one place
 /// that enforces it is the account's room arithmetic (<c>Fits</c>, <c>FitsHostBar</c>), which
 /// every door reaches with the owner's allowance, and the allowance's held and promised bytes move only where an owner's
 /// charge or peak moves (<c>Owner.RecordChange</c>, <c>Owner.SetPeak</c>). A player's build counts authoring as play
@@ -185,8 +188,9 @@ public sealed class MemoryAccount {
     private long m_forcedBytes;
     private long m_forcedJobs;
     // The bytes past the room that owners which handed the forced allowance on still reserve (Owner.PassForced), and the
-    // most it may reach: the largest forced grant among them and the holder's, so the forced allowance and its passed
-    // reservations stand past the room by no more than two forced jobs' worth. Zero cap while nothing is passed.
+    // most it may reach: the largest forced grant among them and the holder's, and for authoring apart from play at least
+    // ProgressAllowance, so the forced allowance and its passed reservations stand past the room by no more than that
+    // allowance or two forced jobs' worth, whichever is more. Zero cap while nothing is passed.
     private long m_passedBytes;
     private long m_passedCap;
     // The bytes past the room that owners which handed the allowance on uncapped still reserve (Owner.PassForced(bool)):
@@ -230,7 +234,12 @@ public sealed class MemoryAccount {
     /// machine without room (<see cref="Reclaims"/>); <see langword="null"/> starts a background collection of every
     /// generation, which frees the heap's garbage while every other thread runs on, so the frame a player sees never
     /// stops for authoring's sake.</param>
-    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null) {
+    /// <param name="authoringWorkingSet">The bytes authoring apart from play may always hold and promise above the
+    /// machine's floor (<see cref="AuthoringWorkingSet"/>); <see langword="null"/> takes half of
+    /// <see cref="AuthoringMargin"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="authoringWorkingSet"/> is negative.</exception>
+    public MemoryAccount(Func<long?>? availablePhysicalBytes = null, long? installedPhysicalBytes = null, Func<long>? clock = null, Func<bool>? lowMemorySignaled = null, Action? reclaim = null, long? authoringWorkingSet = null) {
+        if (authoringWorkingSet is { } set) { ArgumentOutOfRangeException.ThrowIfNegative(set); }
         var installed = (installedPhysicalBytes ?? (HostMemory.InstalledPhysicalBytes() ?? GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
 
         m_reclaim = (reclaim ?? (static () => GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Forced, blocking: false, compacting: false)));
@@ -240,6 +249,7 @@ public sealed class MemoryAccount {
         DefaultBudget = DefaultBudgetOf(installedPhysicalBytes: installed);
         Headroom = HeadroomOf(installedPhysicalBytes: installed);
         AuthoringMargin = AuthoringMarginOf(installedPhysicalBytes: installed);
+        AuthoringWorkingSet = (authoringWorkingSet ?? (AuthoringMargin / 2));
     }
 
     /// <summary>Gets how long a reading of the machine's free physical memory stands before an admission reads it
@@ -399,6 +409,21 @@ public sealed class MemoryAccount {
     /// leaves a bake's garbage standing, so the account collects it itself when the margin refuses authoring work
     /// (<see cref="Reclaims"/>).</summary>
     public long AuthoringMargin { get; }
+    /// <summary>Gets the bytes authoring work apart from play may stand past the authoring room in the reservations its
+    /// forced steps handed on (<see cref="Owner.PassForced()"/>): a quarter of <see cref="AuthoringMargin"/>, at least the
+    /// largest forced grant they hold. Each forced step is still held to the machine's floor when it is granted, so the
+    /// allowance spends part of the margin, never the floor: a bake on a machine whose free memory has fallen under the
+    /// margin keeps a few groups past their refinements in flight beside the one refining, rather than one at a time, and
+    /// leaves the rest of the margin to the collector and the free-memory reading's lag.</summary>
+    public long ProgressAllowance => (AuthoringMargin / 4);
+    /// <summary>Gets the working set authoring work apart from play may always hold and promise, whatever the machine's
+    /// free memory reads above its floor: half of <see cref="AuthoringMargin"/> unless the account was made with another.
+    /// Authoring draws on the machine's room
+    /// less the margin past it, but within it only the machine's limit less <see cref="Headroom"/>, and the system's
+    /// low-memory signal, refuse it, so a bake whose working set is bounded keeps a bounded reservation however much of the
+    /// machine other programs take, and the other half of the margin stays the collector's and the free-memory reading's
+    /// lag's.</summary>
+    public long AuthoringWorkingSet { get; }
     /// <summary>Gets the default cache allowance, governed by the same authority as job admission.</summary>
     public long CacheBudget => Math.Clamp((DefaultBudget / 12), (16L << 20), (512L << 20));
 
@@ -967,14 +992,21 @@ public sealed class MemoryAccount {
     // where the host reports none.
     private long? MeasuredLimit(long margin) => ((m_available is { } available) ? (available.AddSaturating(right: m_availableHeld) - margin) : null);
     // Under m_gate: the room authoring apart from play has left for a new promise: the machine's limit, leaving the
-    // authoring margin, less what the whole pool holds and has promised; none while the system's low-memory signal stands.
-    // Play's budget is not reserved out of it: what play holds is already out of the free memory and what it has promised
-    // is taken here, and play's growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative when
-    // the pool stands past it.
+    // authoring margin, less what the whole pool holds and has promised; and while authoring holds and has promised less
+    // than its working set (AuthoringWorkingSet), at least the rest of that working set, as far as the machine's limit
+    // leaving only the headroom allows; none while the system's low-memory signal stands. Play's budget is not reserved
+    // out of it: what play holds is already out of the free memory and what it has promised is taken here, and play's
+    // growth past both is bounded by its bar, not by keeping a bake waiting for it. Negative when the pool stands past it.
     private long AuthoringRoomLocked() {
-        var room = ((MachineLimit(margin: AuthoringMargin) - HeldOf(pool: PhysicalMemory.Host)) - PromisedOf(pool: PhysicalMemory.Host));
+        var held = (HeldOf(pool: PhysicalMemory.Host) + PromisedOf(pool: PhysicalMemory.Host));
+        var room = (MachineLimit(margin: AuthoringMargin) - held);
 
-        return (m_lowMemory ? Math.Min(val1: 0L, val2: room) : room);
+        if (m_lowMemory) { return Math.Min(val1: 0L, val2: room); }
+
+        // The bounded working set: what other programs do with the machine's free memory narrows it only at the floor.
+        var working = Math.Min(val1: (AuthoringWorkingSet - (AuthoringHeld + AuthoringPromised)), val2: (MachineLimit() - held));
+
+        return Math.Max(val1: room, val2: working);
     }
     // Under m_gate: a pool's spend limit, or null where nothing bounds it (a device pool no reading names). The host
     // pool's is play's: its budget (the authored bar, or the operator's or machine-derived budget) less the headroom, and
@@ -1288,7 +1320,9 @@ public sealed class MemoryAccount {
         if (holder.Finishes) {
             m_finishingBytes += past;
         } else {
-            var cap = Math.Max(val1: m_passedCap, val2: m_forcedBytes);
+            // Authoring apart from play may stand its progress allowance past its room in passed steps, so a bake under a
+            // machine short of its margin keeps several groups past their refinements rather than one.
+            var cap = Math.Max(val1: Math.Max(val1: m_passedCap, val2: m_forcedBytes), val2: (Apart(allowance: holder.Allowance) ? ProgressAllowance : 0L));
 
             if ((m_passedBytes + past) > cap) { return; }
             if (past > 0L) {
@@ -1669,7 +1703,8 @@ public sealed class MemoryAccount {
         /// account for no more, so the allowance paces the steps that need room past the pool's, one at a time, never
         /// the whole of the work behind them. The part of the reservation that stands past the room joins the account's
         /// passed total (<see cref="MemoryAdmissionReading.Passed"/>), which never passes the largest forced grant among
-        /// the passed owners and the holder's: while it would, the owner keeps the allowance and hands it on as soon as
+        /// the passed owners and the holder's, or for authoring apart from play its <see cref="ProgressAllowance"/> where
+        /// that is more: while it would, the owner keeps the allowance and hands it on as soon as
         /// passed reservations narrow or end enough to leave it room. Nothing when the owner does not hold the allowance,
         /// or is disposed.</summary>
         public void PassForced() => PassForced(finishes: false);
@@ -1677,8 +1712,8 @@ public sealed class MemoryAccount {
         /// does; a finishing reservation hands it on at once whatever the passed total holds.</summary>
         /// <param name="finishes">Whether the reservation's part past the room is counted apart from the passed total's
         /// cap, so the owner never keeps the allowance waiting on passed reservations whose work may need it: for a
-        /// reservation its caller holds one of at a time (a bake's readback window, which its admitted work's answers
-        /// need, and the one group a bake admits with nothing else of it admitted), which only the forced reservation's
+        /// reservation its caller holds a bounded few of at once (a bake's readback window, which its admitted work's answers
+        /// need, and the few groups a bake admits past the room, bounded by their count), which only the forced reservation's
         /// own bounds (the host bar, the machine's floor) hold. The owner's part leaves the total it joined as its
         /// reservation narrows or ends, or as it is forced again.</param>
         public void PassForced(bool finishes) {

@@ -42,9 +42,10 @@ precise float sdfExtrude2D(float d, float pz, float h) {
 // (baked). ecs = (0, 1) collapses this to the exact regular n-gon (m = 2). The GLSL `mod` is FLOOR modulo — use the
 // house sdfFloorMod so a negative atan2 sector index folds correctly (HLSL fmod truncates and would mis-fold).
 precise float sdfStar2D(float2 p, float r, float an, float2 ecs) {
-    float2 acs = float2(cos(an), sin(an));
+    float2 acs = sdfSinCos(an).yx;
     float bn = (sdfFloorMod(atan2(p.x, p.y), (2.0 * an)) - an);
-    p = (length(p) * float2(cos(bn), abs(sin(bn))));
+    float2 sc = sdfSinCos(bn);
+    p = (length(p) * float2(sc.y, abs(sc.x)));
     p = (p - (r * acs));
     p = (p + (ecs * clamp((-dot(p, ecs)), 0.0, ((r * acs.y) / ecs.y))));
     return (length(p) * sign(p.x));

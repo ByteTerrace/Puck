@@ -45,14 +45,13 @@ plus the pieces that need no OS-specific code at all.
   neutral fixed-point currency between an probe and every binding that
   consumes it, published through the shared `PublishBuffer<ProbeReading>`
   latest-value handoff; `IProbeKernelHost`/`IProbeKernelRun`, the seam a kernel-class
-  probe attaches to its host through: a camera graph, or a rendered host
-  (`IRenderedProbeKernelHost`) for a kernel whose trigger reads a rendered
-  source. On Windows the rendered host is a Direct3D 11 device of its own on the
-  render adapter, opened by `IProbeKernelHostService`; elsewhere
-  (`NullProbeKernelHostService`) it is `GpuDeviceProbeKernelHost`, which runs the
-  kernel's SPIR-V on the render device itself, over rings that never leave it.
-  `IProbeKernelHost.BytecodeExtension` names the bytecode each host runs.
-  `ProbeKernelRequest.Inputs`
+  probe attaches to its host through: a camera graph (`Win32D3D11ProbeKernel` on
+  Windows), or the render device's own host (`IRenderedProbeKernelHost`,
+  implemented by `GpuDeviceProbeKernelHost`) for a kernel whose trigger reads a
+  rendered source on Direct3D 12 (`.dxil`) or Vulkan (`.spv`), over device-local
+  rings on the render device's queue unless a socket reads a camera-triggered
+  probe's shared ring. `IProbeKernelHost.BytecodeExtension` names the bytecode
+  each host runs. `ProbeKernelRequest.Inputs`
   is a socket list of `ProbeKernelInput` arms—`Sensor` (a camera sensor's
   converted frame), `StrobePair` (that sensor's lit frame and the unlit frame
   kept beside it), `Ring` (an `ISharedSlotRing` of rendered images, e.g. another

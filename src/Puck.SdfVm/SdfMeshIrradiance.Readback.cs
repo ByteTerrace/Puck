@@ -30,7 +30,7 @@ public sealed partial class SdfMeshIrradiance {
             var ready = m_queryReady && ReferenceEquals(m_queryReadingClient, gpu) && m_queryReadingKey.Point == point && m_queryReadingKey.Normal == normal &&
                 m_queryReadingKey.Geometry == m_geometry && m_queryReadingKey.Window == m_windowVersion;
             if (ready && m_queryReadingKey.Relit == m_relit && (!references || m_queryReferencesReady)) { return true; }
-            if (m_disposed || !m_windowValid || m_scene is null || m_lighting is null || m_gpuVolume is null || m_queryTask is { IsCompleted: false }) { return ready; }
+            if (m_disposed || !WindowsStand || m_scene is null || m_lighting is null || m_gpuVolume is null || m_queryTask is { IsCompleted: false }) { return ready; }
             var layout = m_layout;
             var lows = Lows();
             var scene = m_scene.Acquire();
@@ -65,7 +65,7 @@ public sealed partial class SdfMeshIrradiance {
                     }
                 }
             }
-            var result = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, key.Geometry, key.Window).ConfigureAwait(false);
+            var result = await gpu.ReadRecords(scene, slots, cacheSlots, layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords, key.Geometry, key.Window, EraOf(epoch: lighting.Epoch)).ConfigureAwait(false);
             hits = new ProbeBlock(count, m_allocator, payloadHits: false);
             lights = new LightBlock(count, lighting.Inputs, m_allocator);
             hits.Charge(this);
