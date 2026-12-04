@@ -1,11 +1,11 @@
 # Pose clips, body parts and reach
 
 This is the design for three rig gaps the
-[instrument and dance plan](../instrument-play.md#the-rig) names: poses that
+[instrument and dance plan](../instrument-play.md#remaining-engine-gaps) names: poses that
 do not blend and layers that cannot be masked (gap A), an effector that cannot
 aim at its own body (gap B), and a press that reaches the rig a tick late
 (gap C). It also names the shape mask once, as a body part, for every later
-[play expression](../play-expressions.md#what-the-bards-first-wave-should-take-from-this),
+[play expression](../../decisions/play.md#play-expressions),
 and decides what happens to the rig's caps.
 
 Steps 1 to 8 are built: the compiled rig (`CreationRig`), the one view the
@@ -114,7 +114,8 @@ document for itself. Step 1 routes every one through the compiled rig:
   `CreationRig.HasPartMotion` and the tight bound of a blend group rest on it.
 - `CreationMotion.Envelope` bounds how far two sides of a smooth seam can
   move apart, which decides whether the seam is skinned or split
-  ([the admitted envelope](../moving-blends.md#admitted-motion-envelope-f1)).
+  (the moving-blends design's admitted envelope; its open checks are in
+  [bake detail](../open-items.md#bake-detail)).
 - `CreationMotion.MovingBlends` decides which seams join shapes that move
   apart.
 - `WorldGaitDrivers.ComposeDelta` evaluates swings and slides each frame.
@@ -390,8 +391,8 @@ they cannot be called with a document that was never lowered.
 This is also the form the rendering plan asks for and has not built: one
 compiled motion program from which a CPU evaluator, a GPU kernel and a bound
 all derive
-([decision 12](../rendering-research.md#12-keep-motion-and-placement-as-authored-programs-at-zone-scale),
-[authored motion on the GPU](../visibility.md#v2-instance-updates-proportional-to-change-and-authored-motion-on-the-gpu)).
+(the rendering research's decision 12, and
+[the motion kernel](../frame-budget.md#the-frames-architecture-what-is-left)).
 Whether a slot's motion may run on the GPU is decided from the compiled reads
 of that slot and of every ancestor, and never from a term's keys alone. A
 shape is not eligible when an effector writes it or an ancestor, when a
@@ -470,7 +471,7 @@ reducing them is safe, and loose.
 
 **Still to find out.** Nothing this page owns. The distance the bound
 computes is the margin the
-[bounds for skinned draws](../virtual-geometry.md#d2-bounds-for-skinned-and-multi-slot-draws)
+[bounds for skinned draws](../virtual-geometry.md#open-build-order) (G3b)
 need for a blended group. That plan reads it from the compiled rig, and
 until it does a blended draw stays without a box, as today.
 
@@ -1207,12 +1208,12 @@ and its applied weight, and the source a led driver read.
   is the place for it.
 - **Playing one body's clip on another body.** It belongs to the plan the
   owner's chosen concept opens
-  ([the recorded self](../play-expressions.md#the-engine-gaps-the-memos-share)).
+  (the recorded self, [play expressions](../../decisions/play.md#play-expressions)).
 - **A limb that touches something in the simulation.** Everything here is
   presentation. A blade or a solid that the simulation must meet needs its
   own motion program on the fixed tick before contact can follow it, however
   it is drawn. Strikes at the limb are
-  [readable interaction](../readable-interaction.md#build-order)'s steps 1
+  [readable interaction](../play.md#readable-interaction)'s steps 1
   and 2.
 - **A moved body.** Turning a body and moving it along a path is the timed
   turn lane (gap F). A dance clip poses the body around a capsule that lane

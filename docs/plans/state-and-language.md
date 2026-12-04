@@ -42,6 +42,63 @@ Wave 1 (`with`, `function`, compound assignment, one expression language, one br
 - **Wave 3:** names for bodies and identities with dot reads; one composition construct; typed test steps with `eventually`.
 - **Wave 4:** complete state sugar; one rule grammar for cartridges; one authorization declaration; creation axes and rotations (owned by [modeling authoring](modeling-authoring.md)).
 
+### S11 — Ergonomic is optimal
+
+The owner's ruling ([AGENTS.md](../../AGENTS.md#puck-is-pre-release)): cost
+follows what a document means, never how it is spelled, and every spelling
+lowers to one canonical form. An audit of the debug world's sources listed the
+gaps; this package holds the designs the owner chose and what they leave open.
+
+#### Designs chosen
+
+Each lowers to the existing canonical form, so the corpus proves it with a pair
+the day it lands. The owner chose the recommendation in every case (S9's
+wave 1, `with` and `function`, carries G1 to G3 and G8):
+
+- **G1, G2:** `base with { ... }`, shallow, from a library `let` (G2 (b)).
+- **G3, G8:** `function name(p) = expression`, inlined into values and gates.
+- **G7:** derived by the engine; the hand-summed totals go.
+- **G13:** canonical form first: a zero member that means none is omitted.
+- **G14:** constants fold; a template whose body splices into a rule body.
+- **G15:** a `let`'s object refuses a quoted enum word (PUCK110).
+- **G16:** renumber the Moth's right side by one offset, then a `side` template.
+- **G17:** one lowering for a write whatever names its row, key or value: an
+  interpolated name is a write target wherever a literal is, a local or a
+  `for` variable resolves in every argument of a call form as it does in the
+  sugar, a compile-time string on a right side is text, and the export list
+  takes the backquoted name; each with a corpus pair against the spelling that
+  works today.
+
+**G16 — The Moth's mirrored halves.** The right half of the Moth restates the
+left, its shape ids offset from the left's by eleven irregular amounts, so a
+`side` template would need a table as long as the shapes. The options were
+(a) renumber the right half to `left id + 1000` (groups likewise, updating
+every id frames, chains and effectors name) and write each limb once as a
+template over `side`, with nothing new in the language; or (b) a mirror
+construct over a set of shape rows, emitting the reflected copies at compile
+time. **Decided: (a).** The irregular offsets are history, not design; once
+the ids are regular the existing template expresses the side, and the
+language needs (b) only if several creatures want it. The
+[modeling authoring plan](modeling-authoring.md#the-decisions) has since
+proposed (b) as a `mirror` block; it replaces this choice only if the owner
+accepts it in that plan's review, and until then (a) stands and neither is
+built. Measured, not yet done: the compiled Moth pairs 125 left and right
+shapes at eleven id offsets. Beyond the mirror, 8 axially symmetric cylinders
+and 4 prisms keep the left's rotation; the right back pod's 40 parts carry
+rotations that are not the mirrors of the left pod's; `sideLock`'s and
+`blinkCrease`'s positions are not mirrored; and `kneeGuard`'s profile differs.
+Writing the right side through a `side` template makes it the left's mirror
+wherever these differ, so which half is right is a look to judge in a windowed
+capture before the template lands.
+
+**What the hidden-information games met** that a game spells around rather
+than a language gap: a rule's write never mints a key in a keyed row (only a
+pile takes new members), so every chat slot, audience cell and vote is
+declared up front, and a literal-key read of a cell no seed declares is
+refused at validation (`StateCellUndeclared`); a search job restarts whenever a
+row it reads changes and `observe` restamps every remembered cell, so a job
+scoring over a `knowledge` row finishes only when the observe runs on change.
+
 ### S10 — The state review
 
 Steps 2 (charge what is used) and 3 (one live store and write door) are built. Remaining steps in order:

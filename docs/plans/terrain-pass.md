@@ -146,7 +146,7 @@ Gap numbers name rows of [the engine gaps](open-items.md#the-engine-gaps).
 
 1. **Image meter checks (GPU leg):** verify 18% grey card reads 118 ±3 under manual EV, <0.5% clipped rock pixels at valley rim/slope, order-independent EV convergence within 0.05 EV, and composite meter GPU cost.
 2. **Relative caps and shape bounds (gap 1):** add relative caps on relief and smooth blends and tighten sector bounds so sectors bake at declared spacing without raising warm-boot bake work; finish terrain source tiles ([streaming](streaming-and-memory.md#open-build-order) step 10).
-3. **Relief mask remainder (gap 4):**
+3. **Relief mask remainder (gap 4):** the mask is built in the row form of [the relief mask design](terrain-pass/relief-mask-design.md#the-row-form); what remains is its steps [B](terrain-pass/relief-mask-design.md#b-the-band-as-a-wavelength) and [C](terrain-pass/relief-mask-design.md#c-kernel-agreement-kernel-cost-and-the-look), the `mask` construct and its spelling pair, and the RELIEF MASK exhibit's headless test and the lake's capture on Direct3D 12:
    - *Band as wavelength:* make `CreationNoiseDocument.DetailSpacing` and `WorldColliderSet.ReliefField` read the narrowest mask fade band so thin masked strips refine accurately (`puck mesh audit --cpu`).
    - *GPU agreement and cost:* compare kernel vs CPU bakes of masked sectors and measure bake-kernel bytecode/GPU cost to decide whether mask rows stay before the relief instruction or jump past it.
    - *Shading octaves:* pack typed masks for the shading stage so terrain programs can read mask weights.

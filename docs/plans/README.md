@@ -77,7 +77,8 @@ Architecture: [worlds](../architecture/worlds.md).
   real moon as its own package, exact frames, merged adjacency, atmosphere and
   flight, and the round trip at the frame bar.
 - [Portals in play](portals-in-play.md): player-placed, moving, ray-followed
-  and cross-world lease-backed portals.
+  and cross-world lease-backed portals; [the evidence page](portals-in-play/evidence.md)
+  holds the code reading behind it.
 - [The city](city.md): bustling MMO-scale city world (~2,000 citizens, 100
   vehicles, 500 lights) behind a gallery painting.
 - [Play](play.md): remaining reference-game engineering, cross-authority party
@@ -85,7 +86,8 @@ Architecture: [worlds](../architecture/worlds.md).
 - [The toybox](toybox.md): stairs, rental stalls, the cartridge library, the
   flaw puzzle, the central tree and climbing.
 - [Instrument and dance play](instrument-play.md): beat-judged bard play and
-  dance combat.
+  dance combat; [pose clips, body parts and reach](instrument-play/pose-clips.md)
+  is the design of its engine gaps.
 - [The benchmark](benchmark.md): live routes, `--remote` and four-seat routes,
   and diegetic gallery walkthroughs.
 
@@ -97,12 +99,18 @@ Decisions: [rendering](../decisions/rendering.md),
 - [Rendering](rendering.md): the RTX 2060's frame, bake quality (the contour
   rule and true distance under a non-uniform scale), the colour conversion's
   remainder, temporal reconstruction, sky bodies, wallpaper-fold bounds and
-  visibility observations.
+  visibility observations; [the temporal stability study](rendering/temporal-study.md)
+  compares how three open WebGPU projects keep a probe-lit, jittered image
+  stable.
 - [The GPU frame's budget](frame-budget.md): per-pixel pipeline redesign on
   the RTX 4070 (views chain, reconstruction, tile lights, nested views).
 - [Streaming and memory](streaming-and-memory.md): one memory account,
   residency staged by demand, floors and eviction, sparse backing, lighting on
-  the same demand, areas and tiles, and each device's memory bar.
+  the same demand, areas and tiles, and each device's memory bar; its research
+  round is [shipped MMO streaming](streaming-and-memory/mmo-streaming.md),
+  [GPU streaming with feedback](streaming-and-memory/gpu-streaming.md),
+  [device budgets](streaming-and-memory/device-budgets.md) and
+  [Puck's own residency code](streaming-and-memory/puck-today.md).
 - [Visibility and submission](visibility.md): retained instances, incremental
   updates and shared multi-view work.
 - [Virtual geometry](virtual-geometry.md): LOD selection (including glass),
@@ -110,16 +118,29 @@ Decisions: [rendering](../decisions/rendering.md),
 - [Arrival work proportional to change](arrival-proportional.md): stable draw
   rows, top-level trace scene and incremental hand-over.
 - [Field programs](field-programs.md): generated SDF readers from one op
-  definition and bake-kernel cost.
+  definition and bake-kernel cost; its research is
+  [the kernel measurement](field-programs/research-measure.md),
+  [where the bake's wall time goes](field-programs/research-bake-time.md),
+  [the op catalogue](field-programs/research-ops.md),
+  [the graph](field-programs/research-graph.md) and
+  [elsewhere](field-programs/research-elsewhere.md).
 - [Illumination](illumination.md): atomic relight publication, direct light at
-  scale, face lights at night, AO and GPU probe trace gaps.
+  scale, face lights at night, AO and GPU probe trace gaps;
+  [the settle-time record](illumination/research-settle-time.md) measures how
+  long lighting takes to settle.
 - [Transmission and self-shadow](transmission.md): wrapped-material self-shadow
   via per-cascade-texel body identity.
 - [Author shaders](author-shaders.md): `.puck` `shade` programs, background
-  specialization and smooth curvature.
-- [Ink](ink.md): per-view edge signals, authored ink phase and temporal lock.
+  specialization and smooth curvature; its research record is
+  [in `author-shaders/`](author-shaders/README.md).
+- [Ink](ink.md): per-view edge signals, authored ink phase and temporal lock;
+  its research is [line art in shipped games](ink/research-shipped.md),
+  [GPU edges and authored ink](ink/research-gpu.md) and
+  [ink from the field](ink/research-field.md).
 - [The terrain pass](terrain-pass.md): terrain relief, certified contact on
-  drawn relief, terrain materials, haze and far shadows.
+  drawn relief, terrain materials, haze and far shadows;
+  [the relief mask design](terrain-pass/relief-mask-design.md) holds the mask's
+  steps.
 - [The water feature](water.md): engine gaps (depth over the bed, a moving
   cutter, the particle pool), the hydrology lab, its definition of done and
   its lanes.
