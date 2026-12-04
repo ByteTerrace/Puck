@@ -22,8 +22,8 @@ public sealed class AdvancedIdleEquivalenceLawTests {
     // pip is the shipped advanced cartridge; it is silent, so tetromino, built for this machine, carries music through
     // every channel the spans must leave exactly as the single steps would.
     [Theory]
-    [InlineData("agb/pip.agb")]
-    [InlineData("cgb/tetromino.cgb")]
+    [InlineData("pip.agb")]
+    [InlineData("tetromino.cgb")]
     public void TheAdvancedMachineIdlesExactlyAsItsHaltedStepsWould(string cartridge) {
         var document = Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: $"{cartridge}.puck"));
         // An advanced palette holds sixteen colours; a Colour one, four.
