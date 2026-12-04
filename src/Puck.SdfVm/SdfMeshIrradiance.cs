@@ -159,7 +159,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Registers the probe cache's sampled storage in the process account.</summary>
     /// <param name="allocator">The native allocator the volume's large storage comes from (the residency's mesh library's),
     /// or null for the process's.</param>
-    public SdfMeshIrradiance(IAllocator? allocator = null) {
+    /// <param name="eraBits">The bits of a lighting epoch below its era (<see cref="DefaultEraBits"/> when null); a law that drives the
+    /// epoch past an era's end without millions of lighting jumps passes a smaller one.</param>
+    public SdfMeshIrradiance(IAllocator? allocator = null, int? eraBits = null) {
+        m_eraBits = (eraBits ?? DefaultEraBits);
         m_allocator = allocator;
         m_levels = CreateLevels(allocator: (allocator ?? ProcessAllocator.Current), blocks: m_blocks, counters: Counters);
         m_cacheOwner = Puck.Hosting.Jobs.MemoryAccount.Shared.CreateSampledOwner(backing: MemoryBacking.NativeAllocator, memoryClass: MemoryClass.Cached, name: "sdf.mesh-gi.probe-cache", read: CacheTableBytes);
@@ -2874,11 +2877,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // take (SdfMeshIrradianceParameters.Floor), the withdrawals made before it (Withdraw) and its lighting's era.
     private readonly record struct Snapshot(SdfMeshIrradianceScene Scene, Lighting Lighting, Layout Layout, (int X, int Y, int Z)[] Lows, Vector3 Camera, int Geometry, int WindowVersion,
         (int Geometry, ChangeTree? Tree)[] Changes, ReadOnlyMemory<long> VersionTimes, int VersionBase, int Sweep, float AgeTarget, CameraSnapshot[] ViewCameras, CameraSnapshot[] Readers,
-        uint Floor, int Withdrawals) {
-        // The epoch era of the lighting the snapshot lists under: a result asked under it stands only while it is the
-        // volume's (StartEra).
-        public int Era => EraOf(epoch: Lighting.Epoch);
-    }
+        uint Floor, int Withdrawals, int Era);
+    // (Snapshot.Era is the epoch era of the lighting the snapshot lists under: a result asked under it stands only while
+    // it is the volume's (StartEra).)
 
     private Snapshot? TakeSnapshot() {
         lock (m_gate) {
@@ -2888,7 +2889,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!m_viewCameras.AsSpan().SequenceEqual(other: m_viewCamerasSnapshot)) { m_viewCamerasSnapshot = [.. m_viewCameras]; }
             return new Snapshot(Camera: m_camera, Changes: (m_changesSnapshot ??= [.. m_changes]), Geometry: m_geometry, Layout: m_layout, Lighting: m_lighting, Lows: Lows(), Scene: m_scene.Acquire(),
                 Sweep: m_sweep, VersionBase: m_versionBase, VersionTimes: m_versionTimes, WindowVersion: m_windowVersion, AgeTarget: m_budget.Age, ViewCameras: m_viewCamerasSnapshot, Readers: m_readerCameras,
-                Floor: m_floor, Withdrawals: m_withdrawals);
+                Floor: m_floor, Withdrawals: m_withdrawals, Era: EraOf(epoch: m_lighting.Epoch));
         }
     }
     // Whether the windows, the layout and the geometry a worker listed its probes for still stand.
