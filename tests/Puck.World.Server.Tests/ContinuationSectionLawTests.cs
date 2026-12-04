@@ -177,10 +177,7 @@ public sealed class ContinuationSectionLawTests {
                     userMessage: $"{name} does not reach the section's digest"
                 );
 
-                var reader = new WireReader(bytes: bytes);
-                var read = TSection.Read(reader: ref reader);
-
-                Assert.True(condition: reader.TryFinish(failure: out var failure), userMessage: $"{name} does not read back: {failure}");
+                Assert.True(condition: WireRecordSupport.TryDecode(bytes: bytes, value: out TSection read, failure: out var failure), userMessage: $"{name} does not read back: {failure}");
                 Assert.True(condition: bytes.AsSpan().SequenceEqual(other: Encode(section: in read)), userMessage: $"{name} reads back as another value");
                 Fields++;
             }
