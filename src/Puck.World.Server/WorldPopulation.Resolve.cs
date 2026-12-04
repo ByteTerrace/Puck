@@ -25,6 +25,7 @@ public sealed partial class WorldPopulation {
         m_seatVariation = definition.Population.SeatVariation;
         m_peerColors = definition.Population.PeerColors;
         m_reconnectGraceTicks = definition.PopulationReconnectGraceTicks;
+        m_reconnect = definition.Population.ReconnectPolicy;
         // The validator admits only a floor that lands on a whole engine tick.
         _ = FixedTickConversion.TryDurationEngineTicksExact(
             seconds: definition.Population.SleepAfterSeconds,

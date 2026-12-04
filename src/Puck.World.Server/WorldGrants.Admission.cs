@@ -177,14 +177,20 @@ public sealed partial class WorldGrants {
                     verdict: out var verdict,
                     kind: Protocol.WorldAdmissionArrival.Visitor
                 ) is not null) ||
-                (verdict is null) ||
-                !Host.Population.TryUnparkTransferredPeer(
-                    index: principal.Index,
-                    tier: verdict.Tier,
-                    admissionTrust: verdict.TrustIdentity,
-                    admitted: out var admitted
-                )
+                (verdict is null)
             ) {
+                return false;
+            }
+            // Read before the unpark: the park's kept rows and revocations decide what the resume mints. A traveller's
+            // credential names this body, so it resumes in place whatever bodies.reconnect says of a fresh body.
+            var templates = Host.Population.ResumeTemplates(index: principal.Index, templates: verdict.Templates);
+
+            if (!Host.Population.TryUnparkTransferredPeer(
+                index: principal.Index,
+                tier: verdict.Tier,
+                admissionTrust: verdict.TrustIdentity,
+                admitted: out var admitted
+            )) {
                 return false;
             }
             ApplyLifecycleEvents(
@@ -195,7 +201,7 @@ public sealed partial class WorldGrants {
                 mintedGrants: BuildAdmissionGrants(
                     principal: admitted.Identity,
                     bodyIndex: admitted.BodyIndex,
-                    templates: verdict.Templates
+                    templates: templates
                 )
             );
             return true;
@@ -288,38 +294,50 @@ public sealed partial class WorldGrants {
         }
 
         // BODY-RESUME (peer range): an ordinary connect (never a transfer commit — that always reserves a specific
-        // slot) whose verified identity matches a body still parked from an earlier disconnect resumes that SAME
-        // retained body in place, mirroring the local-seat Join resume (WorldPopulation.TryResumeParkedSeat's own
+        // slot) whose verified identity matches a body still parked from an earlier disconnect takes it back as
+        // bodies.reconnect says, mirroring the local-seat Join resume (WorldPopulation.TryResumeParkedSeat's own
         // caller). The resumed generation's rows died with its previous connection (the PeerDisconnected event
-        // releases them, and a checkpoint restore releases a restored park's the same way), so the fresh
-        // connection's verdict re-mints its admission templates through the SAME PeerAdmitted event a new admission
-        // rides — idempotent over the already-resumed entry, and what unparks and re-mints a replayed resume at the
-        // identical tick. A live acquisition beyond the templates does not survive the gap: an exclusive subject
-        // freed at the disconnect stays with whoever acquired it since (the template's re-mint refuses loudly).
+        // releases them, and a checkpoint restore releases a restored park's the same way), so the new connection's
+        // verdict, less what the generation had revoked from it and plus what a Grants park kept
+        // (WorldPopulation.ResumeTemplates), is minted through the SAME PeerAdmitted event a new admission rides —
+        // idempotent over the already-resumed entry, and what unparks and re-mints a replayed resume at the identical
+        // tick. A kept row a rival acquired since is refused by the grant door by name. Under Fresh the parked body is
+        // retired through a recorded disconnect and the connection falls through to a new admission below.
         if (
             (reservedSlot is null) &&
-            Host.Population.TryResumeParkedPeer(
+            Host.Population.TryFindParkedPeer(
             identityDomain: decision.IdentityDomain,
             identitySubject: decision.IdentitySubject,
             admissionTrust: decision.TrustIdentity,
-            admitted: out admitted
+            index: out var parked
         )
         ) {
-            admitted = admitted with { AdmissionTrust = decision.TrustIdentity, Tier = decision.Tier };
-            ApplyLifecycleEvents(
-                admitted: [admitted],
-                disconnected: [],
-                ordered: true,
-                input: true,
-                mintedGrants: BuildAdmissionGrants(
-                    principal: admitted.Identity,
-                    bodyIndex: admitted.BodyIndex,
-                    templates: decision.Templates
-                )
-            );
-            refusal = string.Empty;
+            if (Host.Population.ReconnectResume == WorldReconnectResume.Fresh) {
+                ApplyLifecycleEvents(
+                    admitted: [],
+                    disconnected: [Host.Population.SupersedeParkedPeer(index: parked)],
+                    ordered: true,
+                    input: true
+                );
+            } else {
+                var templates = Host.Population.ResumeTemplates(index: parked, templates: decision.Templates);
 
-            return true;
+                admitted = Host.Population.ResumeParkedPeer(index: parked) with { AdmissionTrust = decision.TrustIdentity, Tier = decision.Tier };
+                ApplyLifecycleEvents(
+                    admitted: [admitted],
+                    disconnected: [],
+                    ordered: true,
+                    input: true,
+                    mintedGrants: BuildAdmissionGrants(
+                        principal: admitted.Identity,
+                        bodyIndex: admitted.BodyIndex,
+                        templates: templates
+                    )
+                );
+                refusal = string.Empty;
+
+                return true;
+            }
         }
 
         var admittedOk = ((reservedSlot is { } slot)
@@ -670,28 +688,28 @@ public sealed partial class WorldGrants {
                     );
 
                     // BODY-RESUME: a re-Join against a slot still PARKED from an earlier leave tries to recover that
-                    // retained body first — see TryResumeParkedSeat's own remarks for the identity match rule. Only a
-                    // slot that is not parked at all falls through to ActivateSeat's fresh-spawn path (its own no-op
-                    // guard against an already-active, never-parked slot is unaffected).
-                    if (Host.Population.IsSeatParked(slot: join.Slot)) {
-                        if (!Host.Population.TryResumeParkedSeat(
+                    // retained body first — see TryResumeParkedSeat's own remarks for the identity match rule. A resumed
+                    // seat is active, so ActivateSeat's own no-op guard leaves it; a slot that is not parked, or whose
+                    // parked body bodies.reconnect's Fresh retired, gets ActivateSeat's fresh spawn.
+                    if (
+                        Host.Population.IsSeatParked(slot: join.Slot) &&
+                        !Host.Population.TryResumeParkedSeat(
                             slot: join.Slot,
                             profile: profile,
                             mismatch: out _
-                        )) {
-                            return new SessionReply(
-                                Accepted: false,
-                                AssignedIndex: -1,
-                                RosterEcho: string.Empty,
-                                Reason: $"slot {join.Slot} is parked by a different identity — it can only resume for the identity that disconnected, or reactivate once its grace window ends"
-                            );
-                        }
-                    } else {
-                        Host.Population.ActivateSeat(
-                            slot: join.Slot,
-                            profile: profile
+                        )
+                    ) {
+                        return new SessionReply(
+                            Accepted: false,
+                            AssignedIndex: -1,
+                            RosterEcho: string.Empty,
+                            Reason: $"slot {join.Slot} is parked by a different identity — it can only resume for the identity that disconnected, or reactivate once its park ends"
                         );
                     }
+                    Host.Population.ActivateSeat(
+                        slot: join.Slot,
+                        profile: profile
+                    );
 
                     // The freshly admitted (or resumed) body's own WorldBody instance postdates the last
                     // Install/construction-time resync, so it starts at the constructed default (Scale == One)

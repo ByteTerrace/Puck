@@ -251,7 +251,8 @@ internal sealed class WorldContinuationMemo {
             ArrayCapacity.EnsureScratch(ref m_admissionRevoked, revoked.Count);
             for (var index = 0; (index < revoked.Count); index++) { m_admissionRevoked[index] = revoked[index]; }
             m_admissionRevokedCount = revoked.Count;
-            m_admission = (admission with { InstalledGrantTemplates = m_admissionTemplates, RevokedKeys = m_admissionRevoked });
+            // A park's kept rows change only at a disconnect or resume, so they are copied, not kept in scratch.
+            m_admission = (admission with { InstalledGrantTemplates = m_admissionTemplates, RevokedKeys = m_admissionRevoked, ParkedGrants = [.. (admission.ParkedGrants ?? [])] });
             m_admissionDigest = digest;
             m_hasAdmissionDigest = true;
         }
@@ -279,6 +280,8 @@ internal sealed class WorldContinuationMemo {
             (held.MobilityGeneration != current.MobilityGeneration) ||
             (held.Parked != current.Parked) ||
             (held.ParkedUntilTick != current.ParkedUntilTick) ||
+            (held.ParkStands != current.ParkStands) ||
+            !(held.ParkedGrants ?? []).SequenceEqual(second: (current.ParkedGrants ?? [])) ||
             !string.Equals(a: held.PlacementId, b: current.PlacementId, comparisonType: StringComparison.Ordinal) ||
             (held.Titled != current.Titled) ||
             (held.SpawnPosition != current.SpawnPosition) ||

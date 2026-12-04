@@ -292,6 +292,10 @@ public sealed partial class WorldPopulation {
             MobilityGeneration: entry.MobilityGeneration,
             Parked: entry.Parked,
             ParkedUntilTick: entry.ParkedUntilTick,
+            ParkStands: entry.ParkStands,
+            ParkedGrants: (alias
+                ? entry.ParkedGrants
+                : [.. entry.ParkedGrants]),
             PlacementId: entry.PlacementId,
             RevokedKeys: revokedKeys,
             SelectedKit: entry.SelectedKit,
@@ -404,6 +408,7 @@ public sealed partial class WorldPopulation {
         // Restore is replacement. All caller-controlled entry and route addresses were preflighted above, before
         // this destructive phase starts.
         m_activeCarryCount = 0;
+        m_restoredParks.Clear();
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];
 
@@ -431,14 +436,14 @@ public sealed partial class WorldPopulation {
                 !entry.Parked &&
                 !(continuingFederatedBodies?.Contains(item: captured.Index) ?? false)
             ) {
-                if (m_reconnectGraceTicks.IsNever) {
-                    entry.Parked = true;
-                    entry.ParkedUntilTick = null;
-                } else if (m_reconnectGraceTicks.IsZero) {
+                if (m_reconnectGraceTicks.IsZero) {
                     entry.Retire(clearAdmission: true);
                 } else {
                     entry.Parked = true;
-                    entry.ParkedUntilTick = unchecked((((long)tick) + m_reconnectGraceTicks.Ticks));
+                    entry.ParkedUntilTick = (m_reconnectGraceTicks.IsNever
+                        ? null
+                        : unchecked((((long)tick) + m_reconnectGraceTicks.Ticks)));
+                    m_restoredParks.Add(item: captured.Index);
                 }
             }
         }
@@ -480,6 +485,8 @@ public sealed partial class WorldPopulation {
         entry.MobilityGeneration = admission.MobilityGeneration;
         entry.Parked = admission.Parked;
         entry.ParkedUntilTick = admission.ParkedUntilTick;
+        entry.ParkStands = admission.ParkStands;
+        entry.ParkedGrants = admission.ParkedGrants;
         entry.PlacementId = admission.PlacementId;
         entry.Titled = admission.Titled;
         entry.SpawnPosition = admission.SpawnPosition;
