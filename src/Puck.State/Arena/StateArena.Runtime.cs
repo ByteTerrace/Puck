@@ -400,11 +400,7 @@ public sealed partial class StateArena {
     /// <remarks>The arena copies an arbitrary reader list into its immutable, tightly sized representation. Passing
     /// back a visibility read from the arena reuses that representation.</remarks>
     public bool TryWriteVisibility(int rowOrdinal, CellKey key, StateVisibility? visibility) {
-        if (!WritesRuntimeColumn(column: ArenaColumn.Visibility, rowOrdinal: rowOrdinal) || !TryPresentSlot(
-            key: key,
-            rowOrdinal: rowOrdinal,
-            slot: out var slot
-        ) ||
+        if (!TryRuntimeSlot(column: ArenaColumn.Visibility, key: key, rowOrdinal: rowOrdinal, slot: out var slot) ||
             !StateVisibilityStorage.TryNormalize(
             bytes: out var bytes,
             normalized: out var normalized,
@@ -464,12 +460,24 @@ public sealed partial class StateArena {
     ) &&
         ((m_poolMutationDepth != 0) || !m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))
     );
-    private bool TryWriteCellNumber(int rowOrdinal, CellKey key, ArenaColumn column, long value) {
-        if (!WritesRuntimeColumn(column: column, rowOrdinal: rowOrdinal) || !TryPresentSlot(
+    // The slot a key-addressed runtime-state write lands in: the column takes a write and the cell holds a value.
+    private bool TryRuntimeSlot(ArenaColumn column, int rowOrdinal, CellKey key, out int slot) {
+        slot = -1;
+
+        return (
+            WritesRuntimeColumn(
+            column: column,
+            rowOrdinal: rowOrdinal
+        ) &&
+            TryPresentSlot(
             key: key,
             rowOrdinal: rowOrdinal,
-            slot: out var slot
-        )) {
+            slot: out slot
+        )
+        );
+    }
+    private bool TryWriteCellNumber(int rowOrdinal, CellKey key, ArenaColumn column, long value) {
+        if (!TryRuntimeSlot(column: column, key: key, rowOrdinal: rowOrdinal, slot: out var slot)) {
             return false;
         }
 
@@ -482,11 +490,7 @@ public sealed partial class StateArena {
         return true;
     }
     private bool TryWriteCellReference(int rowOrdinal, CellKey key, ArenaColumn column, object? value) {
-        if (!WritesRuntimeColumn(column: column, rowOrdinal: rowOrdinal) || !TryPresentSlot(
-            key: key,
-            rowOrdinal: rowOrdinal,
-            slot: out var slot
-        )) {
+        if (!TryRuntimeSlot(column: column, key: key, rowOrdinal: rowOrdinal, slot: out var slot)) {
             return false;
         }
 
