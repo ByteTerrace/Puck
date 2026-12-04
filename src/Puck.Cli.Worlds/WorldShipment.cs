@@ -25,6 +25,25 @@ public sealed record WorldShipment(IReadOnlyList<string> Packages, IReadOnlyList
     /// the loose files.</summary>
     public IReadOnlyList<string> Copy => [.. Packages, .. Files];
 
+    /// <summary>Lays the shipment out in the authored layout: compiles the world sources among the files the composition
+    /// read into documents, and copies the packages and loose files as they stand, each at its place relative to
+    /// <paramref name="tree"/> (<c>puck compile --tree</c>). A player build and a host release both ship the packages
+    /// their entry reads this way.</summary>
+    /// <param name="tree">The authored worlds directory the shipment was planned against (<see cref="Of"/>).</param>
+    /// <param name="destination">The folder that receives the layout: the shipped <c>worlds/</c> directory.</param>
+    /// <param name="verb">The verb narrating the build.</param>
+    /// <exception cref="InvalidOperationException">The compile refused; its errors are on standard error.</exception>
+    public void Lay(string tree, string destination, string verb) {
+        Console.WriteLine(value: $"{verb}: the entry reads {Packages.Count} package(s) of {CliPaths.ToDisplay(fullPath: tree)} ({string.Join(separator: ", ", values: Packages.Select(selector: static root => Path.GetFileName(path: root)))}) and {Files.Count} loose file(s); compiling {Sources.Count} source(s) into {CliPaths.ToDisplay(fullPath: destination)}.");
+        if (CompileCommand.Create().Parse(args: [
+            .. Sources,
+            "--tree", tree, "--output", destination,
+            .. Copy.SelectMany(selector: static path => (string[])["--copy", path]),
+        ]).Invoke() != 0) {
+            throw new InvalidOperationException(message: "compiling the packages the entry reads failed; its errors are above.");
+        }
+    }
+
     /// <summary>Plans the shipment of a composition.</summary>
     /// <param name="composed">The composition (<see cref="WorldPrepareCommand.Compose"/>).</param>
     /// <param name="tree">The authored worlds directory the build mirrors: the parent of the packages.</param>

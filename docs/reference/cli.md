@@ -711,8 +711,10 @@ is not part of a rehearsal.
 `world host build <package> --output <directory>` assembles a host release for this
 machine's runtime: the CLI (which carries the silo) published self-contained at the
 root, the stub and installer in `launcher/`, each `--extension` in
-`extensions/<name>/`, the package copied into `worlds/` with its composed hosted
-worlds beside it, and, with `--tls-front`, Caddy's pinned Linux release at
+`extensions/<name>/`, every package the package's world reads (the shipment `world player`
+plans) laid out under `worlds/<package>/` as authored, its composed hosted documents in the
+primary package's directory (`worlds/official`, the silo's `documentDirectory`), the prewarmed
+`derived/` caches beside the executable, and, with `--tls-front`, Caddy's pinned Linux release at
 `tls/caddy`. `puck publish --app puck.world.host --channel server` turns it into a
 release. `world host fetch <signed tree> --to <install root>` installs the tree's
 payload for this runtime exactly as a hosting machine does: the installer the

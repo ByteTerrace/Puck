@@ -416,7 +416,7 @@ Every pre-commit recovery outcome names its cause: `RecoverPreCommitAsync` is
 the one door, and it appends the failure that began recovery to every result. `world prepare` relocates
 provider-declared machine asset paths from nested origins to the common worlds
 directory, preserving the host release's asset layout; the silo resolves those paths beside its document's
-`documentDirectory` (the installed version's `worlds`), which becomes every hosted definition's `DocumentDirectory`,
+`documentDirectory` (`WorldHostLayout.OfficialDocumentDirectory`: the primary package's directory under the installed version's `worlds`, beside the packages it reads), which becomes every hosted definition's `DocumentDirectory`,
 and the machine host reads content beside the directory of the definition it prepares. Colocated silo rows with neither
 authority nor listen endpoint sign with the stable instance name, matching the
 server's authority identity; listening rows still require an advertised endpoint.

@@ -18,22 +18,28 @@ public static class WorldPrepareCommand {
             return CliExit.Refuse(verb: "world prepare", what: CliPaths.ToDisplay(fullPath: primary), why: refusal);
         }
 
-        Directory.CreateDirectory(path: output);
         var composed = Compose(primary: entry);
 
-        foreach (var (name, definition, _) in composed.Worlds) {
-            File.WriteAllBytes(
-                Path.Combine(
-                    path1: output,
-                    path2: name
-                ),
-                WorldDefinitionSerialization.Serialize(definition: definition)
-            );
-        }
+        WriteDocuments(composed: composed, output: output);
         PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
         PrepareShading(output: output, sets: composed.ShadeSets);
         Console.WriteLine(value: $"Prepared {composed.Worlds.Count} hosted world definitions, with {composed.PrimaryName} as the primary world.");
         return 0;
+    }
+
+    /// <summary>Writes each composed world's hosted document, one file per canonical world name.</summary>
+    /// <param name="composed">The composition (<see cref="Compose"/>).</param>
+    /// <param name="output">The directory that receives the documents. Their relative asset paths are rebased to resolve
+    /// beside the primary world's directory, so a host reads them from the directory that takes that place in the layout
+    /// it runs.</param>
+    public static void WriteDocuments(Composition composed, string output) {
+        _ = Directory.CreateDirectory(path: output);
+        foreach (var (name, definition, _) in composed.Worlds) {
+            File.WriteAllBytes(
+                path: Path.Combine(path1: output, path2: name),
+                bytes: WorldDefinitionSerialization.Serialize(definition: definition)
+            );
+        }
     }
 
     /// <summary>A primary world composed with every neighbour it references, as hosted storage holds them.</summary>
