@@ -1155,4 +1155,4 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
 
 ---
 
-[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · Rendering research
+[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · [Rendering decisions](../../decisions/rendering.md)

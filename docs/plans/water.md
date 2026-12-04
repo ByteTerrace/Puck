@@ -320,7 +320,12 @@ before and after G3, on Direct3D 12 and Vulkan.
 
 Not built. The weather decision
 ([particles are shared presentation state](../decisions/engine-design.md#weather-is-a-regions-composition-of-generic-pieces))
-fixes the shape and the research record below settles the collider.
+fixes the shape, and the water round's research settled the collider: a GPU
+particle pool is fixed-capacity, budget-sized, gated by a visibility box,
+stepped at a fixed rate, seeded for replay, and collides with a distance field
+when it must work off screen (Godot's `GPUParticlesCollisionSDF3D` and
+`GPUParticles3D`, Unity VFX Graph's fixed capacity, and Aaltonen's Claybook,
+GDC 2018, on an SDF world as a fluid's natural collider).
 
 **Outcome.** A region-owned GPU pool: a compute step recorded before `views`
 in the root chain at the presented tick's fixed rate over a budget-sized
@@ -476,8 +481,8 @@ at speed 60 (T = 5 400 ticks after the speed is set):
 | 4 falls dry, lake at its sill | +5 460 | `glacier` = 0, `fallsFlow` < 0.01, `lakeLevel` within 0.01 of 0.4 |
 | 5 homeostasis | +6 750 | `riverDepth` within 0.005 of `riverAt[11]`, `aquiferFill` ≥ 0.99 |
 
-The views, each an operator camera pose (`view.override camera look …`,
-the audit's table), and what each must show at each stage,
+The views, each an operator camera pose (`view.override camera look …`),
+and what each must show at each stage,
 read against the art pack's panels:
 
 | View | Panel | Stage 1 | Stages 2–3 | Stage 4 | Stage 5 |

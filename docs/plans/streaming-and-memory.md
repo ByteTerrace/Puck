@@ -1680,14 +1680,13 @@ in the landing commit.
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
-([engine gap 3](open-items.md#the-engine-gaps), and the rendering
-research's decision 9).
+([engine gap 3](open-items.md#the-engine-gaps)).
 The RTX 2060 machine shows it on the smallest bar device: with half a
-gigabyte of elastic room the region refused hundreds of meshes even warm
-(what it showed), and a refused group that keeps
+gigabyte of elastic room the region refused hundreds of meshes even warm, and
+a refused group that keeps
 no floor shows a hole until step 5 lands. Step 5 needs only step 3 and claims relief only after
-step 7, so it lands ahead of steps 4 and 7. The rendering plan's decision 8
-counters, which size a floor, are built, and so is the other half of gap 3,
+step 7, so it lands ahead of steps 4 and 7. The selection counters
+(`SdfWorldTables.ObserveSelectionMarks`), which size a floor, are built, and so is the other half of gap 3,
 the distant shadow map of [the terrain pass](terrain-pass.md#open-order-of-work).
 
 Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
@@ -1788,8 +1787,8 @@ executor it finds.
   volume, the hit and meter caches) and each client's small tables are fixed
   storage until they reserve: never refused, and outside the elastic budget.
   They outlive a job, so they are a holder's reservation, not a job's. On the
-  RTX 2060 machine they are about 0.65 GB of a 4.83 GB device pool
-  (what it showed), where elastic detail had
+  RTX 2060 machine they are about 0.65 GB of a 4.83 GB device pool, where
+  elastic detail had
   about half a gigabyte.
 - *Retired bytes by segment.* A holder states them and names a pool.
 - *Priority across residencies.* The background budget weighs each
@@ -2475,7 +2474,7 @@ whose meshes are not stored shows the last complete scene or the fallback image
 until the place's floors and lighting stand, and the same holds when a mesh
 cannot be derived at all.
 
-**As built, and what remains.** The rendering plan's decision 8 counters come
+**As built, and what remains.** The selection counters come
 first: every eighth stage of a raster pass marks the draws it selects with the
 level each draws, read back with the portal sight verdicts
 (`SdfWorldTables.ObserveSelectionMarks`), and `world.residency`'s selection

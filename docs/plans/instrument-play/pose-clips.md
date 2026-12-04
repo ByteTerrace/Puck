@@ -391,8 +391,7 @@ they cannot be called with a document that was never lowered.
 This is also the form the rendering plan asks for and has not built: one
 compiled motion program from which a CPU evaluator, a GPU kernel and a bound
 all derive
-(the rendering research's decision 12, and
-[the motion kernel](../frame-budget.md#the-frames-architecture-what-is-left)).
+([the motion kernel](../frame-budget.md#the-frames-architecture-what-is-left)).
 Whether a slot's motion may run on the GPU is decided from the compiled reads
 of that slot and of every ancestor, and never from a term's keys alone. A
 shape is not eligible when an effector writes it or an ancestor, when a
@@ -1218,8 +1217,9 @@ and its applied weight, and the source a led driver read.
 - **A moved body.** Turning a body and moving it along a path is the timed
   turn lane (gap F). A dance clip poses the body around a capsule that lane
   moves.
-- **How closely a GPU evaluation of terms agrees with the CPU's.** The
-  rendering plan's decision 12 lists it as open and owns it.
+- **How closely a GPU evaluation of terms agrees with the CPU's.** It belongs
+  to [the motion kernel](../frame-budget.md#the-frames-architecture-what-is-left),
+  which owns it.
 
 ## What the research round could change
 
