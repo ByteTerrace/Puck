@@ -110,7 +110,7 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md#10-pause-is-a-world-policy) designs
+  [The hub plan](../plans/hub-and-saves.md) designs
   it and records what is built.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged

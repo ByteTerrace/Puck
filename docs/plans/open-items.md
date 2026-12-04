@@ -1133,8 +1133,8 @@ Owner: lead · `[high]` · Next: [illumination](illumination.md) and
 Owner: Steam Machine partner · `[high]` · Next: verify Vulkan parity and clean
 teardown on gallery and labs.
 - `[high]` **Teardown hang on Vulkan:** capture thread stacks when a windowed
-  Vulkan World hangs past 30 s in `WindowHostPresentation.RunTeardown`
-  (`vkDeviceWaitIdle` / `RetiredBuilds.Drain`).
+  Vulkan World hangs past 30 s in `WindowHostPresentation.cs` (`RunTeardown`,
+  `vkDeviceWaitIdle` / `RetiredBuilds.Drain`).
 - `[medium]` **Warm pipeline compilation:** confirm Vulkan first-frame stalls
   for glass, sky-environment, bloom and display pipelines are gone after
   `SdfShadeKernels` caching and `SdfWorldPipelines.BuildOrder`.
@@ -1338,7 +1338,7 @@ and green Azure release of `worlds/official`.
 
 Owner: lead · `[low]` · Next: keep dashboard and hosting storage free of
 vendor lock-in.
-- `[low]` Keep `Puck.Dashboard` and hosted storage abstractions clean of
+- `[low]` Keep `src/Puck.Dashboard` and hosted storage abstractions clean of
   Azure-specific assumptions so alternate providers plug in directly.
 
 ### Edit to running, hot reload and boot

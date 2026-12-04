@@ -25,7 +25,7 @@ modeller session.
 The [Canyon discovery gallery](canyon-discovery-pack/README.md) develops the
 major demos into connected rooms and walk-up play/learning activities.
 
-The existing [valley brief](../../plans/valley-and-moons.md#the-owners-rulings)
+The existing [valley brief](../../plans/valley-and-moons.md)
 places the gallery on the clear floor of a deep basin or caldera, with close
 slopes, an overlook, and two cratered moons, one lighter and one darker. The
 [gallery](../../../worlds/gallery/shapes.md) has four storeys, exhibits on plinths,

@@ -1095,7 +1095,7 @@ unverified when no device run exists.
   maximum), so a held clock shows in the readout itself; check the clocks with
   `nvidia-smi --query-gpu=pstate,clocks.gr --format=csv -l 5` beside the run
   (`puck benchmark` records them itself and marks a run whose clock was held
-  down DISTURBED, [the conditions](../plans/benchmark.md#comparing-runs)), and
+  down DISTURBED, [benchmark plan](../plans/benchmark.md)), and
   take a timing on a console session. A capture's replay runs the GPU at its
   working clocks there, so RenderDoc's per-event GPU durations
   (`GPUCounter.EventGPUDuration`) compare one kernel across two builds or two
@@ -1242,8 +1242,7 @@ unverified when no device run exists.
   coreclr named as the faulting module, any managed caller) is first a question
   of which thread loaded mimalloc: the loader is its main thread, and once that
   thread exits a later thread on a reused TEB address faults in `mi_thread_init`
-  on the torn-down static main theap
-  ([memory plan](../plans/memory-pooling.md#mimalloc-integration)).
+  on the torn-down static main theap.
   `MimallocAllocator` loads it on its own owner thread; a dump whose faulting
   thread's TLS slot points into `mimalloc.dll`'s image at a theap whose first
   word is zero is this case. Native heap misuse (a double free, an overrun, a

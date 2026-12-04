@@ -91,7 +91,7 @@ backends under `debugLayers`. Every World the run starts on a listed backend
 boots with `--debug-layers`, the functional canaries' included. A cell on a listed backend fails on any
 `[vulkan-debug] validation` message or any `[d3d12-debug]` message. This is
 how qualification answers the Direct3D 12 buffer-transition question in the
-[rendering plan](../plans/rendering.md#p1b--foundation-qualification): the
+[rendering plan](../plans/rendering.md): the
 first transition of a buffer in a command list relies on implicit promotion
 from `COMMON`, and a debug-layer run with no message is the evidence that it
 is valid. Both layers also judge teardown. The Vulkan validation layer reports

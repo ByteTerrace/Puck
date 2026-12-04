@@ -20,8 +20,8 @@ Every citizen and vehicle is a real simulated body (never an animated prop) so p
 1. Serial kit-body advance (2,000 serial transactions/tick; [engine job system](engine-job-system.md)).
 2. Rules cannot designate a point (`WorldBodyDesignationKind` only allows `Body` and `Clear`, not `WorldTargetDesignation.AtPoint`).
 3. Local crowd avoidance at density beyond `FixedFlockSteering`.
-4. Many-lights ceiling (128/frame vs ~500; [illumination](illumination.md#the-build-order)).
-5. Authored ink/hatching gaps ([ink](ink.md#build-order)).
+4. Many-lights ceiling (128/frame vs ~500; [illumination](illumination.md)).
+5. Authored ink/hatching gaps ([ink](ink.md)).
 6. Per-recipient placement projection churn (`WorldRecipientView.Placements`).
 7. Nested view cost of a crowded painting (`views.nestingDepth`).
 8. Per-tick awake-population scans (`WorldRuleHost.DeriveFacts`, perception image; [body-state-door](body-state-door.md) D9).

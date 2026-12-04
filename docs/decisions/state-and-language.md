@@ -496,7 +496,7 @@ host binds only what the outer document explicitly names in its own `exports`
   weakening the cross-import boundary.
 
 Author-facing work belongs to the existing language packages. Their remaining
-cross-host and scenario gaps live in the [state plan's open items](../plans/state-and-language.md#open-items).
+cross-host and scenario gaps live in [the state and language plan](../plans/state-and-language.md).
 
 ### The importer chooses which fragments supply defaults
 
@@ -540,8 +540,8 @@ Confidence comes from three instruments:
 - a log of where authors (the games, the debug world, agents authoring from
   prompts) hit walls or reach for clumsy forms.
 
-[The programme's package for this ruling](../plans/state-and-language.md#s11--ergonomic-is-optimal)
-holds the designs chosen under it.
+[The state and language plan](../plans/state-and-language.md)
+holds the open designs chosen under it.
 
 ### A function is passed and inlined
 
@@ -1029,12 +1029,11 @@ dropped at any time without moving a hash.
 - *Wall-clock budgets per rule*: a timing is not deterministic and not
   comparable across machines; the sheet prices in work units.
 - *DBSP's delta idea, kept as open work and not set aside.* The state-of-the-art
-  audit ([the record](../plans/state-of-the-art/audit.md#14-rule-scheduling-re-judges-every-key))
-  placed version-pushed rule scheduling ahead of the engines it compared, and
+  audit placed version-pushed rule scheduling ahead of the engines it compared, and
   proposed one extension: per-key versions in the moved feed, so a keyed sweep's
   due set is the keys that changed. It applies the delta to the due list and
   leaves the evaluator alone, so it does not meet the objection to a
-  differential program above ([the plan](../plans/state-and-language.md#open-items)
+  differential program above ([the plan](../plans/state-and-language.md)
   holds the step).
 - *Speculating the due list's gates on the pool*, committing in order, costs a
   fork's dispatch and join, a partition-owned evaluation context and
@@ -1298,7 +1297,7 @@ pointed at a live layout. What it does not cover: growth work and memory
 admission (`ReservationWork` over the whole layout, the arena byte and
 retained-journal ceilings, and the validator's vector-byte and undo-byte checks)
 still read reservations, the remaining instance of the class
-([disclosure open items](../plans/disclosure.md#open-items)).
+([disclosure](../plans/disclosure.md)).
 
 ## Finite solves keep the structure that makes them cheap
 

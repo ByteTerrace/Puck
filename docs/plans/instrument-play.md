@@ -11,7 +11,7 @@ An active bard play style in `worlds/standard/` and `worlds/debug`: playing a wo
   - Collect one-tick gameplay cues via `RuleEvaluator.Commit` / `WorldRuleHost.FireGameplayCue` carrying name, optional text, optional integer argument (opt-in millihertz pitch on synth patches or same-named look frame), source tick and body generation.
   - Materialize cues only on recipient snapshot delivery filtered by `WorldRecipientView` rule footprint and visible target entity (never in primers, never carried past their tick).
   - Let `puck.music.v1` scores match `cue:<name>` after recipient disclosure, propagate authored layer gain to bed emitters, and update `VoiceSynth` voice stealing (live and offline) to replace lowest gain-weighted envelope (oldest on ties) past 32 voices.
-- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md#the-build-order) D2), GPU/compiled rig motion ([visibility](visibility.md#the-build-order) V2), keying Moth ability pose cells by body instead of body 0, physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#active--near-term-packages) readable interaction).
+- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md) D2), GPU/compiled rig motion ([visibility](visibility.md) V2), keying Moth ability pose cells by body instead of body 0, physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#active--near-term-packages) readable interaction).
 
 ## Open stages (stages 0–1 rhythm judge & haptics exist)
 

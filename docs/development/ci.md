@@ -810,7 +810,7 @@ its summary, with the commands above; it holds nothing. `produce --to
 
 ## Azure production deployment
 
-The [runtime and delivery programme](../plans/runtime-and-delivery.md#release-pairs)
+The [runtime and delivery programme](../plans/runtime-and-delivery.md)
 proposes a unified operator workflow for deployment, progress-preserving
 rollback, and explicit restore. The procedure below describes current behavior.
 

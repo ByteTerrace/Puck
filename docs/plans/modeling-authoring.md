@@ -5,7 +5,7 @@ Compiler lowerings and inspection tools that remove blind manual quaternion, sig
 ## Proposed constructs & slices
 
 1. **S1 — `mirror` block and `CreationMirror` (supersedes G16 if approved by owner).**
-   - Add `CreationMirror.Mirror(ShapeDocument, axis)` as the single total classification of frame-bearing fields (mirroring position, quaternion `q_m`, extruded prism `q_m ⊗ j`, sweep curve points, shear odd terms, bump centre, twist/bend signs; refusing unsupported members like `warp`/`displace`/`cells`/`erode`/`panel`/`trims`/`jitter`/`wallpaper` by name with a new PUCK code, verified by `CreationMirrorLawTests`).
+   - Add a `CreationMirror` helper taking `(ShapeDocument, axis)` as the single total classification of frame-bearing fields (mirroring position, quaternion `q_m`, extruded prism `q_m ⊗ j`, sweep curve points, shear odd terms, bump centre, twist/bend signs; refusing unsupported members like `warp`/`displace`/`cells`/`erode`/`panel`/`trims`/`jitter`/`wallpaper` by name with a new PUCK code, verified by `CreationMirrorLawTests`).
    - Add `mirror <x|y|z> as <name> [["a", "b"]] { }` lowered like a 2-step `for`, passing side 1 through `CreationMirror`, with `world.save` reflecting edits back through the inverse.
    - Verify with `mirror-block` corpus pairs and rewrite `worlds/debug/birds.puck` (reporting any hand-mirror discrepancies with `puck mesh preview` sheets).
 2. **S2 — Rotation builtins & `--frame` readout (owns [S9](state-and-language.md#s9--the-authoring-consensus) wave 4 creation rotations).**
@@ -18,7 +18,7 @@ Compiler lowerings and inspection tools that remove blind manual quaternion, sig
 4. **S4 — Shape-attributed preview compare.** Add `puck mesh preview --against <dir>` using `MeshVisibility.Triangle` and the triangle-to-shape map to report changed pixels and every affected shape name per view before taking captures.
 5. **S5 — Named frames (`anchors { }`).** Declare named local frames on shapes/creations usable by `relativeTo: "shape.anchor"`, `WorldPlacementAttach`, and [editor](editor.md) E3/E7 snap/measure/gizmo targets.
 
-Remaining engine limits outside this memo: moving-blend material coordinates (open items), thin tips `< 1.5` cells ([bake detail](open-items.md#bake-detail)), true distance under non-uniform scale ([rendering](rendering.md#bake-quality)), and live `.puck` expression console input / `world.flip` / shape selection ([editor](editor.md)).
+Remaining engine limits outside this memo: moving-blend material coordinates (open items), thin tips `< 1.5` cells ([bake detail](open-items.md#bake-detail)), true distance under non-uniform scale ([rendering](rendering.md)), and live `.puck` expression console input / `world.flip` / shape selection ([editor](editor.md)).
 
 ---
 

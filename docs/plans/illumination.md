@@ -4,7 +4,7 @@ Direct light admission by contribution, role-indexed shadow cascades (`SdfLights
 
 ## Open build steps
 
-1. **Direct light remainder:** after [visibility](visibility.md#the-build-order)'s caster culling (V5), fold the eye-centred cascade set and terrain far shadow map (`SdfMeshShadowCascades.DistantEntry`) into one primary-role set; clear glass shadows by tile; scale shadow/AO biases and `NormalBias` with body/scene scale. Verify sun/moon role exchange and far-shadow captures on both backends.
+1. **Direct light remainder:** after [visibility](visibility.md)'s caster culling (V5), fold the eye-centred cascade set and terrain far shadow map (`SdfMeshShadowCascades.DistantEntry`) into one primary-role set; clear glass shadows by tile; scale shadow/AO biases and `NormalBias` with body/scene scale. Verify sun/moon role exchange and far-shadow captures on both backends.
 2. **Lighting proportional to change:**
    - Replace the two CPU sky renderers (`SdfSkyEnvironmentRefresh.Owes` and frame-thread capture) with one GPU sky pass.
    - Store indirect light per source group and combine at publication (after pricing memory against `SdfProgramBuilder.MaxScreenSurfaces`) so colour/intensity changes to one light or screen need zero retraces.

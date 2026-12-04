@@ -4,7 +4,7 @@ Row-stable draw staging (`SdfMeshRows`, `StageMeshDraw`, `GpuRowCursor`), derive
 
 ## Open steps
 
-- **R2. Piece rows:** built together with [visibility](visibility.md#the-build-order)'s V1b (split instance and geometry records, stable identity).
+- **R2. Piece rows:** built together with [visibility](visibility.md)'s V1b (split instance and geometry records, stable identity).
 - **S2. Clustered top level:** group static draws in `SdfMeshIrradianceScene` into spatial cells whose clusters are reused by equal sorted draw lists and backed in the scene arena, rebuilding only changed clusters on pack. *Check:* ray cross-check and irradiance laws pass; a pack rebuilds no unchanged cluster; abandoning an upload on scene change causes no Vulkan device loss.
 
 ## Windowed R1b verification request

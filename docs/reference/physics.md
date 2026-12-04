@@ -127,7 +127,7 @@ offset in engine ticks. The host takes the difference between successive
 displacement samples and sends it through the ordinary body sweep at the
 sampled orientation. The samples cover the authored move's translation. The volume
 swept by a rotating collider between samples belongs to
-[predicted sweep and frontier](../plans/readable-interaction.md#build-order).
+[predicted sweep and frontier](../plans/play.md).
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
 allows a new normal within that angle. A positive `edgeReach` clips upward
