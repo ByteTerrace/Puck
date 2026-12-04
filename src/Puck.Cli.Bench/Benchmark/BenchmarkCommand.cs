@@ -99,10 +99,9 @@ public static partial class BenchmarkCommand {
             --remote, on --seats seats.
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
             profile, waits (windowed, at most ten minutes) for its own work to settle (world.benchmark settled work), arms the
-            route and resumes. A windowed run is measured (settled required): it warms up for
-            {WorldBenchmarkCommandModule.WarmupSeconds} s of the world's ticks on the route's first pose, so the GPU clock
-            comes to speed and what the running pose asks for lands, then reads the World's settled stamp once as its window
-            opens. Every line of a fresh run lands on the same absolute tick from the boot image. A World whose own work still
+            route and resumes. A windowed run is measured (settled required): it warms up for a fixed span of the world's
+            ticks on the route's first pose, so the GPU clock comes to speed and what the running pose asks for lands, then
+            reads the World's settled stamp once as its window opens. Every line of a fresh run lands on the same absolute tick from the boot image. A World whose own work still
             moves at the bound, or whose work or GPU clock still stands at the window's opening, refuses the run and names
             what stands; one held only by the device's own state (a relight behind its age bound) plays, its report stamped
             partial with that state and carrying no verdict. A client of a remote authority boots running, since a paused boot commits no
