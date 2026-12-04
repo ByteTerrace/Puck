@@ -126,9 +126,9 @@ public static class WorldReleaseRewindBoundary {
 
             if (
                 (admission.Mobility is { } mobility) &&
-                (admission.MobilityGeneration == admission.Generation) &&
+                (admission.MobilityGeneration == admission.Facts.Generation) &&
                 !containsAuthority(mobility.Incarnation.Authority) &&
-                !(admission.IsRemoteHuman && admission.IsAuthorityTransferred)
+                !(admission.Facts.RemoteHuman && admission.Facts.AuthorityTransferred)
             ) {
                 throw new InvalidOperationException(message: $"rewind checkpoint holds body:{entry.Index}, a traveler from outside the closed group that is not a player's seat");
             }

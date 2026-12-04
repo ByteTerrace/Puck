@@ -163,7 +163,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
             expectedSubstring: "latch=held"
         );
     }
-    // Control 3 — leave a remote-human entry unparked: a captured entry marked IsRemoteHuman with Parked=false must
+    // Control 3 — leave a remote-human entry unparked: a captured entry marked RemoteHuman with Parked=false must
     // be parked as of the restore tick (WorldPopulation.Restore's own new rule) — proving the field is consulted,
     // not merely round-tripped structurally.
     [Fact]
@@ -187,11 +187,11 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
 
         var entries = checkpoint!.Population.Entries;
 
-        Assert.False(condition: entries[0].Admission.IsRemoteHuman);
+        Assert.False(condition: entries[0].Admission.Facts.RemoteHuman);
 
         var corrupted = checkpoint with {
             Population = checkpoint.Population with {
-                Entries = [entries[0] with { Admission = entries[0].Admission with { IsRemoteHuman = true, Parked = false, ParkedUntilTick = null } }, .. entries.Skip(count: 1)],
+                Entries = [entries[0] with { Admission = entries[0].Admission with { Facts = entries[0].Admission.Facts with { RemoteHuman = true }, Parked = false, ParkedUntilTick = null } }, .. entries.Skip(count: 1)],
             },
         };
 
@@ -210,7 +210,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
     // Active in the first place, not that motion is gated. No public read-back exposes the latch itself to assert on
     // directly either. Named, not faked. What this control DOES prove, extending
     // Control_UnparkedRemoteHumanEntry_ReadsRed from the local-seat range control 3 covers into the PEER range: a
-    // captured non-parked IsRemoteHuman peer entry — the exact shape a live federated arrival leaves — is parked as
+    // captured non-parked RemoteHuman peer entry — the exact shape a live federated arrival leaves — is parked as
     // of the restore tick too, through WorldPopulation.IsParked (WorldPopulation.IsSeatParked, control 3's own
     // check, only covers slot &lt; LocalSeatCount).
     [Fact]
@@ -250,7 +250,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
         var restoredHonest = Restore(checkpoint: checkpoint);
         // The counterfactual: a checkpoint that captured this row as already parked (unchanged by restore's own
         // rule either way) never proves the rule fired — corrupting it to explicitly UNparked is what makes a
-        // restore that failed to consult IsRemoteHuman observably different from one that does.
+        // restore that failed to consult RemoteHuman observably different from one that does.
         var forcedUnparked = checkpoint with {
             Population = checkpoint.Population with {
                 Entries = [.. checkpoint.Population.Entries.Select(selector: e => ((e.Index == PeerSlot)
@@ -310,9 +310,10 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
             reason: out _
         ));
 
-        var entry = checkpoint!.Population.Entries.Single(predicate: e => (e.Index == PeerSlot)).Admission;
+        var section = checkpoint!.Population.Entries.Single(predicate: e => (e.Index == PeerSlot)).Admission;
+        var entry = section.Facts;
 
-        Assert.False(condition: entry.Parked);
+        Assert.False(condition: section.Parked);
 
         // Positive: a genuine reconnect resumes the SAME slot and the SAME generation — not a fresh mint.
         var restoredHonest = Restore(checkpoint: checkpoint);
@@ -321,7 +322,7 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
         Assert.True(condition: restoredHonest.Population.TryResumeParkedPeer(
             identityDomain: entry.IdentityDomain,
             identitySubject: entry.IdentitySubject,
-            admissionTrust: entry.AdmissionTrust,
+            admissionTrust: entry.Trust,
             admitted: out var resumed
         ));
         Assert.Equal(
@@ -329,8 +330,8 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
             actual: resumed.BodyIndex
         );
         Assert.Equal(
-            expected: admitted.Generation,
-            actual: resumed.Generation
+            expected: admitted.Admission.Generation,
+            actual: resumed.Admission.Generation
         );
         Assert.False(condition: restoredHonest.Population.IsParked(index: PeerSlot));
 

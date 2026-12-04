@@ -22,7 +22,8 @@ public sealed class ParkedGrantReleaseLawTests {
     public void ParkedPeerRequiresTheSameAdmissionTrustToResume() {
         using var fixture = Fixtures.FreshServer(definition: WithGrace(seconds: 3.0f));
         var trust = new WorldAdmissionTrustIdentity(WorldAdmissionTrustMode.SignsDirectly, "test", "peer", "algorithm", "key");
-        var entry = PeerEntry(peer: Principal.Peer(index: PeerBodyIndex, generation: PeerGeneration)) with { AdmissionTrust = trust };
+        var peer = PeerEntry(peer: Principal.Peer(index: PeerBodyIndex, generation: PeerGeneration));
+        var entry = peer with { Admission = peer.Admission with { Trust = trust } };
         fixture.Server.ApplyServerEvent(serverEvent: new WorldServerEvent.PeerAdmitted(Entries: [entry], MintedGrants: []));
         Disconnect(fixture: fixture, peer: fixture.Server.Population.PeerPrincipal(index: PeerBodyIndex));
         Assert.True(condition: fixture.Server.Population.IsParked(index: PeerBodyIndex));
@@ -33,8 +34,8 @@ public sealed class ParkedGrantReleaseLawTests {
             admissionTrust: trust with { KeyHash = "another-key" }, admitted: out _));
         Assert.True(condition: fixture.Server.Population.TryResumeParkedPeer(identityDomain: "test", identitySubject: "peer",
             admissionTrust: trust, admitted: out var resumed));
-        Assert.Equal(expected: trust, actual: resumed.AdmissionTrust);
-        Assert.Equal(expected: entry.Generation, actual: resumed.Generation);
+        Assert.Equal(expected: trust, actual: resumed.Admission.Trust);
+        Assert.Equal(expected: entry.Admission.Generation, actual: resumed.Admission.Generation);
     }
 
     private const int PeerBodyIndex = 4;
@@ -96,16 +97,14 @@ public sealed class ParkedGrantReleaseLawTests {
         fixture.Server.Grants.Held(grantee: principal).Contains(value: (capability, subject));
     private static WorldPeerEventEntry PeerEntry(Principal peer) => new(
         BodyIndex: PeerBodyIndex,
-        Generation: peer.Generation,
         Source: IntentSource.Live,
         Identity: peer,
-        IdentityDomain: "test",
-        IdentitySubject: "peer",
-        AuthorityTransferred: false,
-        ArrivalPlaced: false,
-        PlacementId: null,
-        TravelTurn: default,
-        RemoteHuman: true
+        Admission: (WorldAdmissionFacts.Empty with {
+            Generation = peer.Generation,
+            IdentityDomain = "test",
+            IdentitySubject = "peer",
+            RemoteHuman = true,
+        })
     );
     private static WorldDefinition WithGrace(float seconds, int rateHz = 240) {
         var definition = Fixtures.BuildDocumentAtRate(rateHz: Fixtures.RecordedTraceRateHz);

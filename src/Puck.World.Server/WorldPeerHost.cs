@@ -762,7 +762,7 @@ public sealed class WorldPeerHost : IDisposable {
             var connection = new Connection(
                 id: connectionId,
                 peerIndex: admitted.BodyIndex,
-                generation: admitted.Generation,
+                generation: admitted.Admission.Generation,
                 client: client,
                 stream: stream,
                 remoteEndpoint: remoteEndpoint,

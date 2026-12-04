@@ -170,7 +170,7 @@ public sealed partial class FederationTransferLawTests {
             index: bodyIndex,
             peer: out var captured
         ));
-        Assert.True(condition: captured.AuthorityTransferred);
+        Assert.True(condition: captured.Admission.AuthorityTransferred);
 
         Assert.Equal(
             expected: 1,

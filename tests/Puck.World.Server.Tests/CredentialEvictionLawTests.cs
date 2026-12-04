@@ -288,7 +288,7 @@ public sealed class CredentialEvictionLawTests {
         server.DisconnectPeerConnection(peer: oldConnection);
         Assert.True(condition: server.TryAdmitPeerConnection(verdict: verdict, expectedAdmissionEntries: server.Definition.Admission,
             admitted: out var resumed, refusal: out refusal), userMessage: refusal);
-        Assert.Equal(expected: oldConnection.Generation, actual: resumed.Generation);
+        Assert.Equal(expected: oldConnection.Admission.Generation, actual: resumed.Admission.Generation);
         fixture.Step();
         Assert.False(condition: server.Population.IsParked(index: resumed.BodyIndex));
         Assert.True(condition: server.Grants.Allows(principal: resumed.Identity, capability: WorldCapability.Observe, subject: body).IsAllowed);

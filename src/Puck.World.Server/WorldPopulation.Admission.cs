@@ -51,16 +51,14 @@ public sealed partial class WorldPopulation {
 
         body.SetIntentSource(source: inhabit.Source);
         entry.Body = body;
-        entry.PlacementId = placement.Id;
+        entry.Admission = (entry.Admission with { PlacementId = placement.Id, TravelTurn = FixedQ4816.Zero, Generation = checked((entry.Admission.Generation + 1)) });
         entry.Titled = (inhabit.Role is not null);
         entry.KitIndex = kitIndex;
         entry.LookIndex = ResolveInhabitLook(placement: placement);
-        entry.TravelTurn = FixedQ4816.Zero;
         SeedInhabitantProducer(altitude: altitude, entry: entry, index: index, kitIndex: kitIndex);
         entry.AutonomyState.Clear();
         entry.NavigationState.Clear();
         ClearDesignations(entry: entry);
-        entry.Generation = checked((entry.Generation + 1));
         entry.Active = true;
     }
 
@@ -75,7 +73,7 @@ public sealed partial class WorldPopulation {
         if (entry.Active) {
             throw new InvalidOperationException(message: $"body:{index} is active; its generation advances with its occupant");
         }
-        entry.Generation = checked((entry.Generation + 1));
+        entry.Admission = (entry.Admission with { Generation = checked((entry.Admission.Generation + 1)) });
     }
     /// <summary>Gives an inactive body index back the occupant generation it had before one landing, undoing a landing
     /// no one observed: a destination lands a cohort only to build its arrival record, undoes it while the record is
@@ -87,10 +85,10 @@ public sealed partial class WorldPopulation {
     public void RestoreGeneration(int index, int generation) {
         var entry = m_entries[index];
 
-        if (entry.Active || (entry.Generation != checked((generation + 1)))) {
-            throw new InvalidOperationException(message: $"body:{index} at generation {entry.Generation} ({(entry.Active ? "active" : "inactive")}) cannot return to generation {generation}");
+        if (entry.Active || (entry.Admission.Generation != checked((generation + 1)))) {
+            throw new InvalidOperationException(message: $"body:{index} at generation {entry.Admission.Generation} ({(entry.Active ? "active" : "inactive")}) cannot return to generation {generation}");
         }
-        entry.Generation = generation;
+        entry.Admission = (entry.Admission with { Generation = generation });
     }
 
     // Where remote human `index` arrives, under the world's authored arrivals (WorldArrivals). The anchor is the one its
@@ -225,8 +223,7 @@ public sealed partial class WorldPopulation {
             throw new InvalidOperationException(message: $"remote human body:{index} is activated with no arrival point");
         }
 
-        m_entries[index].TravelTurn = FixedQ4816.Zero;
-        m_entries[index].IsRemoteHuman = remoteHuman;
+        m_entries[index].Admission = (m_entries[index].Admission with { TravelTurn = FixedQ4816.Zero, RemoteHuman = remoteHuman });
         m_entries[index].ProducerState = BodyProducerState.Fresh;
         SeedSimulated(index: index);
         if (remoteHuman) {
@@ -265,12 +262,12 @@ public sealed partial class WorldPopulation {
         entry.Body = player;
         entry.AutonomyState.Clear();
         ClearDesignations(entry: entry);
-        entry.Generation = (generation ?? checked((entry.Generation + 1)));
+        entry.Admission = (entry.Admission with { Generation = (generation ?? checked((entry.Admission.Generation + 1))) });
         entry.Titled = false;
     }
     // The networkPlayers admission cap counts remote humans only (the owner's ruling): a census bot, an inhabitant and
     // an autonomous traveler such as a companion are never networked players. A parked human keeps its slot (it is
-    // still Active and IsRemoteHuman through the grace window), so it still counts.
+    // still Active and a remote human through the grace window), so it still counts.
     private int CountRemoteHumans(int except = -1) {
         var count = 0;
 
@@ -278,7 +275,7 @@ public sealed partial class WorldPopulation {
             if (
                 (index != except) &&
                 m_entries[index].Active &&
-                m_entries[index].IsRemoteHuman
+                m_entries[index].Admission.RemoteHuman
             ) {
                 count++;
             }
@@ -287,25 +284,12 @@ public sealed partial class WorldPopulation {
     }
     private WorldPeerEventEntry PeerEventEntry(int index) {
         var entry = m_entries[index];
-        var identity = Principal.Peer(
-            index: index,
-            generation: entry.Generation
-        );
 
         return new WorldPeerEventEntry(
             BodyIndex: index,
-            Generation: entry.Generation,
             Source: (entry.Body?.Source ?? m_defaultPeerSource),
-            Identity: identity,
-            IdentityDomain: entry.IdentityDomain,
-            IdentitySubject: entry.IdentitySubject,
-            AdmissionTrust: entry.AdmissionTrust,
-            Tier: entry.AdmissionTier,
-            AuthorityTransferred: entry.IsAuthorityTransferred,
-            ArrivalPlaced: entry.IsArrivalPlaced,
-            PlacementId: entry.PlacementId,
-            TravelTurn: entry.TravelTurn,
-            RemoteHuman: entry.IsRemoteHuman
+            Identity: Principal.Peer(index: index, generation: entry.Admission.Generation),
+            Admission: entry.Admission
         );
     }
     // Retire an inhabited peer slot back to an inactive census peer (its body dropped, its placement tag cleared). The
@@ -314,7 +298,7 @@ public sealed partial class WorldPopulation {
         var entry = m_entries[index];
 
         entry.Body = null;
-        entry.PlacementId = null;
+        entry.Admission = (entry.Admission with { PlacementId = null });
         entry.Active = false;
         entry.ProducerState.AcquiredTarget = -1;
         entry.ProducerState.CurveArcRaw = 0L;
@@ -397,19 +381,19 @@ public sealed partial class WorldPopulation {
         var entry = m_entries[slot];
 
         entry.Active = true;
-        entry.IsAuthorityTransferred = authorityTransferred;
-        entry.IsArrivalPlaced = placed;
         // Before the admitted event is taken, so the event a tape records carries the arrival's turn.
-        if (occupant is { } transferred) {
-            entry.TravelTurn = transferred.TravelTurn;
-        }
+        entry.Admission = (entry.Admission with {
+            AuthorityTransferred = authorityTransferred,
+            ArrivalPlaced = placed,
+            TravelTurn = (occupant?.TravelTurn ?? entry.Admission.TravelTurn),
+            IdentityDomain = (identityDomain ?? string.Empty),
+            IdentitySubject = (identitySubject ?? string.Empty),
+        });
         // The server-authored PeerAdmitted event applies the requested rows through the live grant door immediately
         // after this allocation and then records ONLY the rows that succeeded. Nothing is installed yet at this
         // point, so the revocation baseline must begin empty rather than containing authored attempts.
         entry.AdmissionInstalledGrantTemplates = [];
         entry.AdmissionRevokedKeys.Clear();
-        entry.IdentityDomain = (identityDomain ?? string.Empty);
-        entry.IdentitySubject = (identitySubject ?? string.Empty);
         m_simulatedCount = CountActiveCensus();
         m_revision++;
         admitted = PeerEventEntry(index: slot);
@@ -460,17 +444,16 @@ public sealed partial class WorldPopulation {
         SeedSeatSteeringProducer(slot: slot);
         entry.Body = body;
         entry.BodyColor = (profile?.Color ?? Vector3.Zero);
-        entry.TravelTurn = FixedQ4816.Zero;
-        entry.Generation = checked((entry.Generation + 1));
+        entry.Admission = (entry.Admission with { TravelTurn = FixedQ4816.Zero, Generation = checked((entry.Admission.Generation + 1)) });
         entry.Titled = false;
         entry.Active = true;
         m_revision++;
     }
     /// <summary>Re-applies one recorded admission through the population door. A live event reaches this after the
     /// point of effect and is idempotent (<see cref="TryAdmitRemotePeer"/> already set every field this touches);
-    /// replay reaches it before the effect and reconstructs the body — including the <see cref="Entry.IsRemoteHuman"/>
-    /// marker, read from <see cref="WorldPeerEventEntry.RemoteHuman"/>. The source cannot stand in for it: a census or
-    /// inhabitant body reads <see cref="IntentSource.Live"/> under the default peer source without being a human.</summary>
+    /// replay reaches it before the effect and reconstructs the body — including the remote-human marker, read from
+    /// <see cref="WorldAdmissionFacts.RemoteHuman"/>. The source cannot stand in for it: a census or inhabitant body
+    /// reads <see cref="IntentSource.Live"/> under the default peer source without being a human.</summary>
     /// <param name="peer">The recorded peer entry.</param>
     /// <param name="grantTemplates">The admission templates reconstructed from this event's concrete minted grant
     /// rows. Empty for a document-authored/simulated peer and for a legitimately zero-grant remote identity.</param>
@@ -482,13 +465,14 @@ public sealed partial class WorldPopulation {
         }
 
         var entry = m_entries[peer.BodyIndex];
+        var admission = peer.Admission;
 
         if (!entry.Active) {
             FixedSpawnPoint? arrival = null;
 
             // The live admission chose a point against the same standing bodies, so a replay that finds none has diverged.
-            if (peer.RemoteHuman) {
-                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, placed: peer.ArrivalPlaced, refusal: out var refusal)
+            if (admission.RemoteHuman) {
+                arrival = (TryChooseArrival(arrival: out var chosen, index: peer.BodyIndex, placed: admission.ArrivalPlaced, refusal: out var refusal)
                     ? chosen
                     : throw new InvalidOperationException(message: $"replayed admission of body:{peer.BodyIndex} found no arrival: {refusal}"));
             }
@@ -496,8 +480,8 @@ public sealed partial class WorldPopulation {
             ActivateSimulated(
                 arrival: arrival,
                 index: peer.BodyIndex,
-                generation: peer.Generation,
-                remoteHuman: peer.RemoteHuman,
+                generation: admission.Generation,
+                remoteHuman: admission.RemoteHuman,
                 source: peer.Source
             );
             entry.Active = true;
@@ -510,38 +494,30 @@ public sealed partial class WorldPopulation {
         // silently unparking a stranger's body.
         if (
             entry.Parked &&
-            (entry.Generation == peer.Generation)
+            (entry.Admission.Generation == admission.Generation)
         ) {
             Unpark(entry: entry);
         }
 
-        entry.IsAuthorityTransferred = peer.AuthorityTransferred;
-        entry.IsArrivalPlaced = peer.ArrivalPlaced;
-        entry.PlacementId = peer.PlacementId;
-        entry.TravelTurn = peer.TravelTurn;
-
-        // Live admission already installed these fields before emitting the event, so this is idempotent there.
+        // Live admission already installed these facts before emitting the event, so this is idempotent there.
         // Replay reaches this path with a fresh population and needs the verified identity restored so a later
         // recorded rebuild re-authorizes the peer against the same facts the live rebuild consulted. The revoked keys
         // are left alone: a fresh occupant's are empty (every retirement and TryAdmitRemotePeer clear them), and a
-        // resumed generation keeps the revocations it carried through its park.
+        // resumed generation keeps the revocations it carried through its park. The generation and the remote-human mark
+        // are the activation's (just above, or the live admission's), which the event only restates.
+        entry.Admission = (admission with { Generation = entry.Admission.Generation, RemoteHuman = entry.Admission.RemoteHuman });
         entry.AdmissionInstalledGrantTemplates = grantTemplates;
         // A resume's grants were read from these before its event was taken (ResumeTemplates); the event mints them.
         entry.ParkedGrants = [];
-        entry.IdentityDomain = peer.IdentityDomain;
-        entry.IdentitySubject = peer.IdentitySubject;
-        entry.AdmissionTrust = peer.AdmissionTrust;
-        entry.AdmissionTier = peer.Tier;
         m_simulatedCount = CountActiveCensus();
     }
     /// <summary>Re-applies one recorded disconnect through the population door. Park-with-grace: on the same terms as
     /// <see cref="DeactivateSeat"/>, this defers the body/occupancy half of the teardown (<see cref="Entry.Body"/>,
-    /// <see cref="Entry.Active"/>, <see cref="Entry.IsRemoteHuman"/>) to <see cref="ReclaimExpiredParks"/> when the
-    /// compiled grace is positive or <see cref="CompiledTickDuration.IsNever"/> (a positive authored grace at
+    /// <see cref="Entry.Active"/>, <see cref="WorldAdmissionFacts.RemoteHuman"/>) to <see cref="ReclaimExpiredParks"/>
+    /// when the compiled grace is positive or <see cref="CompiledTickDuration.IsNever"/> (a positive authored grace at
     /// simulation rate 0 — see <see cref="DeactivateSeat"/>'s own remarks) — the entry marks
     /// <see cref="Entry.Parked"/> instead, and <see cref="IsAdmittedPeer"/> (hence <see cref="IsHumanOccupied"/>)
-    /// keeps reading <see langword="true"/> through the grace window since <see cref="Entry.IsRemoteHuman"/> is
-    /// untouched. Only the BODY half is deferred: the disconnected generation's grant rows are released
+    /// keeps reading <see langword="true"/> through the grace window since the remote-human mark is untouched. Only the BODY half is deferred: the disconnected generation's grant rows are released
     /// unconditionally by the caller (<c>Server.WorldServer.ApplyServerEvent</c>) — authority follows the
     /// connection, and a verified-identity reconnect that resumes this body
     /// (<see cref="ResumeParkedPeer"/>) re-mints its admission templates through the ordinary
@@ -568,7 +544,7 @@ public sealed partial class WorldPopulation {
 
         if (
             !entry.Active ||
-            (entry.Generation != peer.Generation)
+            (entry.Admission.Generation != peer.Admission.Generation)
         ) {
             return;
         }
@@ -576,7 +552,7 @@ public sealed partial class WorldPopulation {
         if (entry.Parked || m_reconnectGraceTicks.IsZero) {
             entry.Retire(clearAdmission: true);
         } else {
-            if (entry.IsRemoteHuman) {
+            if (entry.Admission.RemoteHuman) {
                 KeepParkedAuthority(entry: entry, identity: peer.Identity, index: peer.BodyIndex, released: (revokedGrants ?? []));
             }
             entry.Parked = true;
@@ -684,10 +660,10 @@ public sealed partial class WorldPopulation {
     }
     /// <summary>Returns a value indicating whether <paramref name="bodyIndex"/> is bound to a remote-admitted human.
     /// Live for a body a <see cref="TryAdmitRemotePeer"/> call is still holding (see
-    /// <see cref="Entry.IsRemoteHuman"/>); a socket door's disconnect clears it through
+    /// <see cref="WorldAdmissionFacts.RemoteHuman"/>); a socket door's disconnect clears it through
     /// <see cref="ApplyPeerDisconnected"/> exactly as admission set it.</summary>
     /// <param name="bodyIndex">The 0-based entity index.</param>
-    public bool IsAdmittedPeer(int bodyIndex) => ((((uint)bodyIndex) < Capacity) && m_entries[bodyIndex].IsRemoteHuman);
+    public bool IsAdmittedPeer(int bodyIndex) => ((((uint)bodyIndex) < Capacity) && m_entries[bodyIndex].Admission.RemoteHuman);
 
     /// <summary>Gets the number of remote humans the instance holds, parked ones included: what the
     /// <see cref="NetworkPlayers"/> cap counts.</summary>
@@ -803,31 +779,22 @@ public sealed partial class WorldPopulation {
             ? m_entries[bodyIndex].AdmissionRevokedKeys
             : EmptyAdmissionRevokedKeys
         );
-    /// <summary>Gets a value indicating whether the body at <paramref name="bodyIndex"/> arrived through an authority
-    /// transfer rather than a connection handshake, which decides which admission-door arm re-authorizes it.</summary>
+    /// <summary>Returns how the occupant of <paramref name="bodyIndex"/> was admitted: whether it arrived through an
+    /// authority transfer (which decides which admission-door arm re-authorizes it), its verified identity names (empty
+    /// for a slot without a remote identity), the exact trust mode and pinned identity that authenticated it (which
+    /// re-authorization matches through <see cref="WorldAdmissionDoor.TryMatchEntry"/> instead of selecting another
+    /// trust row with the same names), and its disclosure tier.</summary>
     /// <param name="bodyIndex">The 0-based body index.</param>
-    public bool PeerAuthorityTransferred(int bodyIndex) =>
-        ((((uint)bodyIndex) < Capacity) && m_entries[bodyIndex].IsAuthorityTransferred);
-    /// <summary>The exact mode and pinned identity that authenticated this peer. Reauthorization uses this
-    /// provenance with <see cref="WorldAdmissionDoor.TryMatchEntry"/> instead of selecting a different trust row
-    /// with the same domain and subject.</summary>
-    /// <param name="bodyIndex">The 0-based body index.</param>
-    public WorldDisclosureTier PeerAdmissionTier(int bodyIndex) => m_entries[bodyIndex].AdmissionTier;
-    /// <summary>The authentication provenance of the admitted generation.</summary>
-    public WorldAdmissionTrustIdentity? PeerAdmissionTrust(int bodyIndex) => m_entries[bodyIndex].AdmissionTrust;
-    /// <summary>Gets the admitted identity names, or two empty strings for a slot without a remote identity.</summary>
-    /// <param name="bodyIndex">The 0-based body index.</param>
-    public (string Domain, string Subject) PeerIdentity(int bodyIndex) =>
-        ((((uint)bodyIndex) < Capacity)
-            ? (m_entries[bodyIndex].IdentityDomain, m_entries[bodyIndex].IdentitySubject)
-            : (string.Empty, string.Empty)
-        );
+    /// <returns>The slot's admission facts, or <see cref="WorldAdmissionFacts.Empty"/> for an index outside the
+    /// table.</returns>
+    public WorldAdmissionFacts Admission(int bodyIndex) =>
+        ((((uint)bodyIndex) < Capacity) ? m_entries[bodyIndex].Admission : WorldAdmissionFacts.Empty);
     /// <summary>Gets the current generation-bearing peer identity for a peer slot.</summary>
     /// <param name="index">The peer body index.</param>
     /// <returns>The current peer principal.</returns>
     public Principal PeerPrincipal(int index) => Principal.Peer(
         index: index,
-        generation: m_entries[index].Generation
+        generation: m_entries[index].Admission.Generation
     );
     /// <summary>Returns the principal a body index stands for: a local seat below the seat count, the slot's current
     /// generation-bearing peer identity above it.</summary>
@@ -854,7 +821,7 @@ public sealed partial class WorldPopulation {
 
     /// <summary>Tears down every entry parked past its grace deadline — the deferred half of
     /// <see cref="DeactivateSeat"/>/<see cref="ApplyPeerDisconnected"/>'s teardown (see <see cref="Entry.Parked"/>'s
-    /// own remarks): drops the body, clears <see cref="Entry.Active"/> and (for a peer) <see cref="Entry.IsRemoteHuman"/>,
+    /// own remarks): drops the body, clears <see cref="Entry.Active"/> and (for a peer) <see cref="WorldAdmissionFacts.RemoteHuman"/>,
     /// exactly as an immediate disconnect already did before park-with-grace existed. Covers both local seats and
     /// peers in one pass — the same <c>Active &amp;&amp; Parked</c> gate discriminates a park regardless of
     /// <see cref="PopulationKind"/>, so there is no separate seat/peer sweep. Grant rows are never this sweep's to
@@ -951,11 +918,10 @@ public sealed partial class WorldPopulation {
             return false;
         }
         var entry = m_entries[index];
-        if (!entry.IsRemoteHuman || !entry.IsAuthorityTransferred) {
+        if (!entry.Admission.RemoteHuman || !entry.Admission.AuthorityTransferred) {
             return false;
         }
-        entry.AdmissionTier = tier;
-        entry.AdmissionTrust = admissionTrust;
+        entry.Admission = (entry.Admission with { Tier = tier, Trust = admissionTrust });
         Unpark(entry: entry);
         admitted = PeerEventEntry(index: index);
         return true;
@@ -1001,9 +967,9 @@ public sealed partial class WorldPopulation {
             }
         }
         if (expiry == WorldReconnectExpiry.Remove) {
-            var retiredPeer = ((index >= LocalSeatCount) ? Principal.Peer(index: index, generation: entry.Generation) : (Principal?)null);
+            var retiredPeer = ((index >= LocalSeatCount) ? Principal.Peer(index: index, generation: entry.Admission.Generation) : (Principal?)null);
 
-            entry.Retire(clearAdmission: entry.IsRemoteHuman);
+            entry.Retire(clearAdmission: entry.Admission.RemoteHuman);
             if (retiredPeer is { } departed) { onPeerRetired?.Invoke(obj: departed); }
 
             return;
@@ -1096,9 +1062,7 @@ public sealed partial class WorldPopulation {
 
         var entry = m_entries[slot];
 
-        entry.PlacementId = placement.Id;
-        entry.IsAuthorityTransferred = false;
-        entry.IsArrivalPlaced = false;
+        entry.Admission = (entry.Admission with { PlacementId = placement.Id, AuthorityTransferred = false, ArrivalPlaced = false });
         BindInhabitant(
             entry: entry,
             kitIndex: kitIndex,
@@ -1152,7 +1116,7 @@ public sealed partial class WorldPopulation {
         m_placementToBody.Clear();
 
         for (var index = 0; (index < m_entries.Length); index++) {
-            if (m_entries[index].PlacementId is not { } placementId) {
+            if (m_entries[index].Admission.PlacementId is not { } placementId) {
                 continue;
             }
 
@@ -1368,7 +1332,7 @@ public sealed partial class WorldPopulation {
     /// <param name="tier">The matched policy's current disclosure tier.</param>
     public void SetPeerAdmissionTier(int bodyIndex, WorldDisclosureTier tier) {
         if (((uint)bodyIndex) < Capacity) {
-            m_entries[bodyIndex].AdmissionTier = tier;
+            m_entries[bodyIndex].Admission = (m_entries[bodyIndex].Admission with { Tier = tier });
         }
     }
     /// <summary>Replaces one connected peer's persistent explicit-revocation set after rebuild re-authorization.</summary>
@@ -1424,7 +1388,7 @@ public sealed partial class WorldPopulation {
     /// to <see cref="ReconcileInhabitants"/>'s inhabited-body admission: the body claims the first free body of
     /// <see cref="ArrivalOrder"/> for a visitor (the document's <c>bodies.arrivals.bodies</c> in its order, else the
     /// lowest free peer body), so it never renumbers an existing peer; the census skips any slot this method marks
-    /// <see cref="Entry.IsRemoteHuman"/>. Refused by name on whichever bound fails: no free visitor body, or the
+    /// <see cref="WorldAdmissionFacts.RemoteHuman"/>. Refused by name on whichever bound fails: no free visitor body, or the
     /// document's <c>networkPlayers</c> admission cap already met (the cap counts admitted remote humans only, never a
     /// census bot, inhabitant or companion).</summary>
     /// <param name="source">The intent source the body starts with (<see cref="IntentSource.Live"/> for a genuine
@@ -1520,13 +1484,8 @@ public sealed partial class WorldPopulation {
     }
     /// <summary>Captures the generation-bearing admission row for a live transferred peer before detachment.</summary>
     public bool TryCaptureTransferredPeer(int index, out WorldPeerEventEntry peer) {
-        if (
-            (((uint)(index - LocalSeatCount)) < PeerCapacity) &&
-            m_entries[index].Active &&
-            m_entries[index].IsRemoteHuman
-        ) {
-            peer = PeerEventEntry(index: index);
-            return true;
+        if ((((uint)index) < Capacity) && m_entries[index].Admission.RemoteHuman) {
+            return TryCaptureTransferredEntity(index: index, peer: out peer);
         }
 
         peer = default;
@@ -1573,7 +1532,7 @@ public sealed partial class WorldPopulation {
         m_actionStateLane.Input?.DepartBody(slot);
         profile = body.Profile;
         ClearDesignations(entry: entry);
-        var remoteHuman = entry.IsRemoteHuman;
+        var remoteHuman = entry.Admission.RemoteHuman;
 
         entry.Retire(clearAdmission: remoteHuman);
         if (remoteHuman) { m_simulatedCount = CountActiveCensus(); }
@@ -1689,14 +1648,14 @@ public sealed partial class WorldPopulation {
     public bool TryFindParkedPeer(string identityDomain, string identitySubject, WorldAdmissionTrustIdentity? admissionTrust, out int index) {
         if (identityDomain.Length > 0) {
             for (index = LocalSeatCount; (index < Capacity); index++) {
-                var entry = m_entries[index];
+                ref readonly var admission = ref m_entries[index].Admission;
 
                 if (
                     IsParked(index: index) &&
-                    !(entry.IsAuthorityTransferred && (entry.IdentitySubject.Length == 0)) &&
-                    (entry.AdmissionTrust == admissionTrust) &&
-                    string.Equals(a: entry.IdentityDomain, b: identityDomain, comparisonType: StringComparison.Ordinal) &&
-                    string.Equals(a: entry.IdentitySubject, b: identitySubject, comparisonType: StringComparison.Ordinal)
+                    !(admission.AuthorityTransferred && (admission.IdentitySubject.Length == 0)) &&
+                    (admission.Trust == admissionTrust) &&
+                    string.Equals(a: admission.IdentityDomain, b: identityDomain, comparisonType: StringComparison.Ordinal) &&
+                    string.Equals(a: admission.IdentitySubject, b: identitySubject, comparisonType: StringComparison.Ordinal)
                 ) {
                     return true;
                 }

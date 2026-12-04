@@ -1106,7 +1106,7 @@ since a placement's ordinal can carry a different row reference after a
 reorder without its overall count changing. Growth claims the highest free
 slot in document order (mirroring the literal path); shrink retires the
 lowest surviving index that is not a seat's own claimed body
-(`Entry.IsRemoteHuman`), so a possessed inhabitant never gets torn out from
+(`Entry.Admission.RemoteHuman`), so a possessed inhabitant never gets torn out from
 under its player. The resolved count clamps to the tighter of the world's
 peer capacity and the distribution's own sample count, echoing the clamp on
 the `world.placement` narration channel (`count <n> of <cell> (clamped by
@@ -2288,7 +2288,7 @@ reads only the images of those placement-read rows, and a write that leaves a ro
 disclosed content as it was keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
 and `world.counters world.disclosure` its monotonic totals.
 
-A remote-admitted body is tagged `WorldPopulation.Entry.IsRemoteHuman`
+A remote-admitted body is tagged `WorldAdmissionFacts.RemoteHuman` on its entry
 (`IsAdmittedPeer` reads it) so `world.population`'s census lever can never
 silently reassign or deactivate a connected human's body—see "The entity
 table" above.

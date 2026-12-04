@@ -6,60 +6,40 @@ using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
-/// <summary>Who occupies a slot and under what admission: the occupant's generation and kind flags, its kit, its
-/// placement and mobility identity, its park state, where it spawns, the turn its arrivals have accumulated, and the
-/// admission identity and grants a remote occupant holds.</summary>
-/// <param name="Generation">The slot's occupant generation.</param>
-/// <param name="IsAuthorityTransferred">Whether the occupant arrived through an authority transfer.</param>
-/// <param name="IsArrivalPlaced">Whether that transfer placed the occupant itself (a mapped or posed arrival), so no
-/// <c>bodies.arrivals</c> policy chose its spawn.</param>
-/// <param name="IsRemoteHuman">Whether the slot is bound to a remote-admitted human connection.</param>
+/// <summary>Who occupies a slot and under what admission: how the occupant was admitted, its kit, its mobility
+/// identity, its park state, where it spawns, and the grants a remote occupant holds.</summary>
+/// <param name="Facts">How the occupant was admitted: its generation, kind flags, placement, accumulated turn, and
+/// verified identity, trust and tier.</param>
 /// <param name="KitIndex">The kit row the assignment policy resolved for the slot.</param>
 /// <param name="SelectedKit">The kit row the body's own selector cell picks, or -1.</param>
 /// <param name="Mobility">The occupant's cross-authority incarnation and epoch.</param>
 /// <param name="MobilityGeneration">The local generation whose occupant owns <paramref name="Mobility"/>.</param>
 /// <param name="Parked">Whether the occupant is parked awaiting a reconnect.</param>
 /// <param name="ParkedUntilTick">The tick the park expires at, or <see langword="null"/> for a park with no expiry.</param>
-/// <param name="PlacementId">The placement row the occupant inhabits.</param>
 /// <param name="Titled">Whether the occupant was spawned as an owned traveller.</param>
 /// <param name="SpawnPosition">The position a fresh activation places the body at.</param>
 /// <param name="SpawnYaw">The heading a fresh activation faces the body toward.</param>
-/// <param name="TravelTurn">The turn the occupant's mapped arrivals have accumulated, which every later crossing
-/// advances; always inside the reduced interval <see cref="WorldFrameIsometry.IsTurn"/> admits.</param>
 /// <param name="InstalledGrantTemplates">The admission templates that reached the live grant table.</param>
 /// <param name="RevokedKeys">The explicit runtime revocations, ascending by capability then subject.</param>
-/// <param name="IdentityDomain">The verified admission identity's domain.</param>
-/// <param name="IdentitySubject">The verified admission identity's subject.</param>
-/// <param name="AdmissionTrust">The admission's trust mode and pinned identity.</param>
 /// <param name="ParkStands">Whether the park's grace ran out and left the body standing with no deadline.</param>
 /// <param name="ParkedGrants">The rows a parked generation held at its disconnect, kept to be granted again when it
 /// resumes.</param>
-/// <param name="AdmissionTier">The connection's independent disclosure entitlement.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct EntryAdmissionSection(
-    [WireSent] int Generation,
-    [WireSent] bool IsAuthorityTransferred,
-    [WireSent] bool IsArrivalPlaced,
-    [WireSent] bool IsRemoteHuman,
+    [WireSent] WorldAdmissionFacts Facts,
     [WireSent] byte KitIndex,
     [WireSent] int SelectedKit,
     [WireSent] WorldMobilityIdentity? Mobility,
     [WireSent] int MobilityGeneration,
     [WireSent] bool Parked,
     [WireSent] long? ParkedUntilTick,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string? PlacementId,
     [WireSent] bool Titled,
     [WireSent] FixedVector3 SpawnPosition,
     [WireSent] FixedQ4816 SpawnYaw,
-    [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] FixedQ4816 TravelTurn,
     [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> InstalledGrantTemplates,
     [WireSent(Cap = WorldAuthorityCheckpointCodec.MaxSectionElements)] IReadOnlyList<(WorldCapability Capability, GrantSubject Subject)> RevokedKeys,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
-    [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust,
     [WireSent] bool ParkStands,
-    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> ParkedGrants,
-    [WireSent] WorldDisclosureTier AdmissionTier = WorldDisclosureTier.Frames
+    [WireSent(Cap = WorldGrantsCheckpoint.MaxRows)] IReadOnlyList<WorldAdmissionGrant> ParkedGrants
 ) : IContinuationSection<EntryAdmissionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Admission;

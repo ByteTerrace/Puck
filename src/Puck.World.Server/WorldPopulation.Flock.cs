@@ -124,10 +124,10 @@ public sealed partial class WorldPopulation {
             state.FlockSeeded = false;
         }
         state.FlockBinding = producer;
-        if (state.FlockGeneration != entry.Generation) {
+        if (state.FlockGeneration != entry.Admission.Generation) {
             state.FlockSeeded = false;
             state.FlockSampleOrdinal = 0;
-            state.FlockGeneration = entry.Generation;
+            state.FlockGeneration = entry.Admission.Generation;
         }
         work.Flock = work.Flock with { Followers = (work.Flock.Followers + 1) };
         if (
@@ -172,7 +172,7 @@ public sealed partial class WorldPopulation {
             index,
             flock.Source.CandidateBudget,
             FixedFlockSteering.IndexPhase(
-                generation: ((uint)entry.Generation),
+                generation: ((uint)entry.Admission.Generation),
                 index: 0U,
                 key: ((uint)index),
                 ordinal: state.FlockSampleOrdinal++
@@ -231,7 +231,7 @@ public sealed partial class WorldPopulation {
             if (target) {
                 state.FlockTarget = new WorldFlockObservation(
                 other,
-                m_entries[other].Generation,
+                m_entries[other].Admission.Generation,
                 m_perception!.Position(index: other)
             );
             }
@@ -324,7 +324,7 @@ public sealed partial class WorldPopulation {
         if (
             (entry.ProducerState.FlockTarget is not { } observed) ||
             !m_entries[observed.Index].Active ||
-            (m_entries[observed.Index].Generation != observed.Generation)
+            (m_entries[observed.Index].Admission.Generation != observed.Generation)
         ) { return BodySensorTarget.None; }
         return new BodySensorTarget(
             observed.Index,
@@ -368,7 +368,7 @@ public sealed partial class WorldPopulation {
 
     internal void AppendFlockStateHash(ref ProbeHash hash) {
         foreach (var entry in m_entries) {
-            hash.Add(value: entry.Generation);
+            hash.Add(value: entry.Admission.Generation);
             if (
                 !entry.Active ||
                 (entry.Body is not { } body)

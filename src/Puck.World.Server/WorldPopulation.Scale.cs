@@ -73,7 +73,7 @@ public sealed partial class WorldPopulation {
             return;
         }
 
-        var frameScale = m_entries[index].PlacementId is { } id && m_spaceMembers is not null && m_spaceMembers.TryGetValue(id, out var root)
+        var frameScale = m_entries[index].Admission.PlacementId is { } id && m_spaceMembers is not null && m_spaceMembers.TryGetValue(id, out var root)
             ? m_bodySpaces[root].Current.FixedScale : FixedQ4816.One;
         if ((slot < 0) || !m_entries[index].Active) {
             body.SetScale(value: frameScale);

@@ -574,7 +574,7 @@ public sealed partial class WorldPopulation {
             )
         );
         // A remote human's spawn is the arrival TryChooseArrival chose against the bodies standing when it was admitted.
-        if (!entry.IsRemoteHuman) {
+        if (!entry.Admission.RemoteHuman) {
             SeedCensusSpawn(entry: entry, offset: offset);
         }
         entry.BodyColor = WorldColor.HsvToRgb(
@@ -1206,7 +1206,7 @@ public sealed partial class WorldPopulation {
         // no steering to batch.
         var standDown = entry.ProducerState.StandDown;
         var locallyAutonomous = (
-            !entry.IsRemoteHuman &&
+            !entry.Admission.RemoteHuman &&
             !player.Source.IsLive &&
             !player.HasMotionTape &&
             !player.RequiresFullRateAutonomy &&
@@ -1216,7 +1216,7 @@ public sealed partial class WorldPopulation {
             ? kit.AutonomousMotionTicks
             : 0UL
         );
-        var producing = (!entry.IsRemoteHuman && Producing(entry: entry, player: player));
+        var producing = (!entry.Admission.RemoteHuman && Producing(entry: entry, player: player));
         var steeringPeriod = (producing
             ? kit.AutonomousSteeringTicks
             : 0UL

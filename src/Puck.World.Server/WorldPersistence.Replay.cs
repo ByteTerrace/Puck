@@ -12,8 +12,7 @@ public sealed partial class WorldPersistence {
         }
         for (var index = 0; (index < Host.Population.Capacity); index++) {
             if (
-                Host.Population.IsAdmittedPeer(bodyIndex: index) ||
-                Host.Population.PeerAuthorityTransferred(bodyIndex: index)
+                Host.Population.Admission(bodyIndex: index) is { RemoteHuman: true } or { AuthorityTransferred: true }
             ) {
                 return "a remote connection or transferred body depends on this timeline — replay in an isolated session";
             }

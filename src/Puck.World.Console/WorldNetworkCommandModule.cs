@@ -52,9 +52,11 @@ public sealed class WorldNetworkCommandModule(IWorldConsoleAuthority authority, 
                 continue;
             }
 
+            var admission = population.Admission(bodyIndex: slot);
+
             rows.Add(item: $"body:{slot} {population.PeerPrincipal(index: slot).Describe()}" +
-                (population.PeerAuthorityTransferred(bodyIndex: slot) ? " transferred" : " admitted") +
-                (host ? $" identity:{population.PeerIdentity(bodyIndex: slot).Domain}/{population.PeerIdentity(bodyIndex: slot).Subject}" : string.Empty));
+                (admission.AuthorityTransferred ? " transferred" : " admitted") +
+                (host ? $" identity:{admission.IdentityDomain}/{admission.IdentitySubject}" : string.Empty));
         }
 
         return ((rows.Count == 0)

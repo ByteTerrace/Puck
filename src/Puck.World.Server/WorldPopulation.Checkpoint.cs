@@ -127,7 +127,7 @@ public sealed partial class WorldPopulation {
     public WorldPopulationCheckpoint Capture() =>
         new(
             Entries: CaptureEntries(),
-            Generations: m_entries.Select(selector: entry => entry.Generation).ToArray(),
+            Generations: m_entries.Select(selector: entry => entry.Admission.Generation).ToArray(),
             EventBodies: m_eventBodies.ToArray(),
             SleepingGravity: [.. m_sleepGravity.OrderBy(keySelector: static pair => pair.Key).Select(selector: static pair => (pair.Key, pair.Value))],
             AttachedSolids: MovingSolids?.CaptureAttached(),
@@ -195,7 +195,7 @@ public sealed partial class WorldPopulation {
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];
 
-            if (entry is not { Active: true, IsRemoteHuman: true, Parked: false, Body: { } body }) {
+            if (entry is not { Active: true, Admission.RemoteHuman: true, Parked: false, Body: { } body }) {
                 continue;
             }
 
@@ -206,7 +206,7 @@ public sealed partial class WorldPopulation {
                 Body: index,
                 EngineTick: engineTick,
                 Entry: WorldOwnBodyContinuation.Create(image: new WorldOwnBodyImage(Attached: attached, Carriers: carriers, Entry: image)).Memory,
-                Generation: entry.Generation,
+                Generation: entry.Admission.Generation,
                 Owner: PeerPrincipal(index: index),
                 Tick: tick
             ));
@@ -276,17 +276,10 @@ public sealed partial class WorldPopulation {
         image.Index = index;
         body.CaptureSections(alias: alias, held: held, registers: out var registers, sections: out image.Body);
         image.Admission = new(
-            AdmissionTrust: entry.AdmissionTrust,
-            AdmissionTier: entry.AdmissionTier,
-            Generation: entry.Generation,
-            IdentityDomain: entry.IdentityDomain,
-            IdentitySubject: entry.IdentitySubject,
+            Facts: entry.Admission,
             InstalledGrantTemplates: (alias
                 ? entry.AdmissionInstalledGrantTemplates
                 : [.. entry.AdmissionInstalledGrantTemplates]),
-            IsAuthorityTransferred: entry.IsAuthorityTransferred,
-            IsArrivalPlaced: entry.IsArrivalPlaced,
-            IsRemoteHuman: entry.IsRemoteHuman,
             KitIndex: entry.KitIndex,
             Mobility: entry.Mobility,
             MobilityGeneration: entry.MobilityGeneration,
@@ -296,13 +289,11 @@ public sealed partial class WorldPopulation {
             ParkedGrants: (alias
                 ? entry.ParkedGrants
                 : [.. entry.ParkedGrants]),
-            PlacementId: entry.PlacementId,
             RevokedKeys: revokedKeys,
             SelectedKit: entry.SelectedKit,
             SpawnPosition: entry.SpawnPosition,
             SpawnYaw: entry.SpawnYaw,
-            Titled: entry.Titled,
-            TravelTurn: entry.TravelTurn
+            Titled: entry.Titled
         );
         image.Designations = new(Targets: (alias
             ? entry.Designations
@@ -380,7 +371,7 @@ public sealed partial class WorldPopulation {
 
     /// <summary>Restores every entity-table slot from a previously captured checkpoint. Every slot is cleared first —
     /// this replaces the live table wholesale rather than merging onto it. A captured entry that is
-    /// <see cref="Entry.IsRemoteHuman"/> and not already <see cref="Entry.Parked"/> is parked as of
+    /// <see cref="WorldAdmissionFacts.RemoteHuman"/> and not already <see cref="Entry.Parked"/> is parked as of
     /// <paramref name="tick"/>, exactly as <see cref="ApplyPeerDisconnected"/> parks a live disconnect — the
     /// connection that occupied it does not survive a restore (<see cref="WorldOutputHub"/>/<see cref="WorldPeerHost"/>
     /// state is excluded from the checkpoint). A validated captured federation continuation instead preserves its
@@ -414,7 +405,7 @@ public sealed partial class WorldPopulation {
 
             // A slot the checkpoint holds no entry for stays as Retire leaves it; a captured entry overwrites it below.
             entry.Retire(clearAdmission: true);
-            entry.Generation = checkpoint.Generations[index];
+            entry.Admission = (entry.Admission with { Generation = checkpoint.Generations[index] });
             entry.ProducerState = BodyProducerState.Fresh;
             entry.AutonomyState.Clear();
             entry.Titled = false;
@@ -432,7 +423,7 @@ public sealed partial class WorldPopulation {
             RestoreEntrySections(captured: in captured, entry: entry, seatKit: checkpoint.SeatKit);
 
             if (
-                entry.IsRemoteHuman &&
+                entry.Admission.RemoteHuman &&
                 !entry.Parked &&
                 !(continuingFederatedBodies?.Contains(item: captured.Index) ?? false)
             ) {
@@ -476,27 +467,18 @@ public sealed partial class WorldPopulation {
         entry.SelectedKit = admission.SelectedKit;
         entry.SelectedLook = captured.Look.SelectedLook;
         entry.BodyColor = captured.Look.BodyColor;
-        entry.TravelTurn = admission.TravelTurn;
-        entry.Generation = admission.Generation;
-        entry.IsAuthorityTransferred = admission.IsAuthorityTransferred;
-        entry.IsArrivalPlaced = admission.IsArrivalPlaced;
-        entry.IsRemoteHuman = admission.IsRemoteHuman;
+        entry.Admission = admission.Facts;
         entry.Mobility = admission.Mobility;
         entry.MobilityGeneration = admission.MobilityGeneration;
         entry.Parked = admission.Parked;
         entry.ParkedUntilTick = admission.ParkedUntilTick;
         entry.ParkStands = admission.ParkStands;
         entry.ParkedGrants = admission.ParkedGrants;
-        entry.PlacementId = admission.PlacementId;
         entry.Titled = admission.Titled;
         entry.SpawnPosition = admission.SpawnPosition;
         entry.SpawnYaw = admission.SpawnYaw;
         entry.AdmissionInstalledGrantTemplates = admission.InstalledGrantTemplates;
         entry.AdmissionRevokedKeys = [.. admission.RevokedKeys.Select(selector: static key => (key.Capability, key.Subject))];
-        entry.IdentityDomain = admission.IdentityDomain;
-        entry.IdentitySubject = admission.IdentitySubject;
-        entry.AdmissionTrust = admission.AdmissionTrust;
-        entry.AdmissionTier = admission.AdmissionTier;
         entry.ProducerState = new BodyProducerState {
             AcquiredTarget = producer.AcquiredTarget,
             ActiveProducerCurveIndex = producer.ActiveCurveIndex,
@@ -821,7 +803,7 @@ public sealed partial class WorldPopulation {
             if ((captured.Admission.SelectedKit < -1) || (captured.Admission.SelectedKit >= m_kits.Length) || (captured.Body.Pose.Scale <= FixedQ4816.Zero)) {
                 throw new InvalidOperationException(message: $"population checkpoint entry {captured.Index} has invalid selected geometry.");
             }
-            if (captured.Admission.Generation != checkpoint.Generations[captured.Index]) {
+            if (captured.Admission.Facts.Generation != checkpoint.Generations[captured.Index]) {
                 throw new InvalidOperationException(message: "population checkpoint entry generation disagrees with the slot image.");
             }
             var flock = captured.Producer.Flock;
@@ -829,7 +811,7 @@ public sealed partial class WorldPopulation {
             if (
                 (flock.RemainingTicks > (120UL * FixedTickConversion.TicksPerSecond)) ||
                 (flock.Desired.Length > FixedQ4816.FromDouble(value: 3.0001)) ||
-                (flock.Seeded && (flock.Generation != captured.Admission.Generation))
+                (flock.Seeded && (flock.Generation != captured.Admission.Facts.Generation))
             ) {
                 throw new InvalidOperationException(message: "population checkpoint carries invalid flock steering or cadence state.");
             }
@@ -941,7 +923,7 @@ public sealed partial class WorldPopulation {
     }
 
     private byte CapturedKitIndex(in WorldPopulationEntryCheckpoint captured, byte seatKit) => ((captured.Admission.SelectedKit >= 0)
-        ? checked((byte)captured.Admission.SelectedKit) : (((captured.Index < LocalSeatCount) || captured.Admission.IsRemoteHuman) ? seatKit : captured.Admission.KitIndex));
+        ? checked((byte)captured.Admission.SelectedKit) : (((captured.Index < LocalSeatCount) || captured.Admission.Facts.RemoteHuman) ? seatKit : captured.Admission.KitIndex));
     private static void ValidateAutonomyCheckpoint(in EntryCadenceSection state, in EntrySteeringSection steering, in FixedWorldKit kit) {
         var maximum = FixedTickConversion.TicksPerSecond;
 

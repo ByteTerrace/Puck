@@ -236,7 +236,8 @@ public sealed partial class AdmissionArrivalLawTests {
             transferId: 42
         );
 
-        var (domain, subject) = fixture.Server.Population.PeerIdentity(bodyIndex: slot);
+        var admission = fixture.Server.Population.Admission(bodyIndex: slot);
+        var (domain, subject) = (admission.IdentityDomain, admission.IdentitySubject);
 
         Assert.Equal(
             expected: "forged-subject",

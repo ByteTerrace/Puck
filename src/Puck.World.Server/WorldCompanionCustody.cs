@@ -352,11 +352,11 @@ public sealed class WorldCompanionCustody {
                     if (member.Companion?.Ticket is { } ticket) {
                         carried.Add(item: (((member.MemberId < 0) ? index : member.MemberId), ticket.Incarnation, ticket.Home));
                     }
-                    if ((member.Companion is not null) && (index < transfer.Landed.Count) && (transfer.Landed[index].Peer?.PlacementId is { } placementId) && IsHome(authority: transfer.Landed[index].Mobility.Incarnation.Authority)) {
+                    if ((member.Companion is not null) && (index < transfer.Landed.Count) && (transfer.Landed[index].Peer?.Admission.PlacementId is { } placementId) && IsHome(authority: transfer.Landed[index].Mobility.Incarnation.Authority)) {
                         m_placements[transfer.Landed[index].Mobility.Incarnation] = placementId;
                     }
                 }
-                m_ownDepartures[transfer.TransferId] = (transfer.TargetAuthority, carried, [.. transfer.Landed.Select(selector: static member => (member.SourceSlot, member.Peer?.PlacementId))]);
+                m_ownDepartures[transfer.TransferId] = (transfer.TargetAuthority, carried, [.. transfer.Landed.Select(selector: static member => (member.SourceSlot, member.Peer?.Admission.PlacementId))]);
                 break;
             }
             case WorldCrossingRecord.Settlement settlement:

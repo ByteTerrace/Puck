@@ -12,7 +12,7 @@ public static class SiloControlAdmission {
         if (server.Grants.IsOperator(principal: peer.Identity)) { return AllowsSurface(command: command, operates: true); }
         return (server.IsLivePeer(principal: peer.Identity) && AllowsSurface(command: command, operates: false) &&
         WorldAdmissionDoor.TryMatchOAuthEntry(entries: server.Definition.Admission, issuer: identity.Issuer, subject: identity.Subject, verdict: out var current) &&
-        (current.Tier == WorldDisclosureTier.Replica) && (server.Population.PeerAdmissionTier(bodyIndex: peer.BodyIndex) == WorldDisclosureTier.Replica));
+        (current.Tier == WorldDisclosureTier.Replica) && (server.Population.Admission(bodyIndex: peer.BodyIndex).Tier == WorldDisclosureTier.Replica));
     }
     /// <summary>Describes the surface an accepted admission would offer; dispatch rechecks the live grant.</summary>
     public static bool Describes(CommandMetadata command, WorldAdmissionVerdict verdict) => ((verdict.Tier == WorldDisclosureTier.Replica) &&
