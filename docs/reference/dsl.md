@@ -900,6 +900,12 @@ leaves this precedence intact. Within a tier, list order still determines the
 order of rows each import adds. A `defaults` suffix applies to a document
 import, including an aliased one. Library imports bring in declarations.
 
+A document import composes the fragment's values, not its names. Its `let`
+bindings, templates and functions stay private to it, so an importer cannot
+read them. A value two documents share belongs in a library, a file that emits
+no document, which each of them imports by name (`import "day-system" {
+sunTurn }`).
+
 A document composes its basis first, then its defaults imports, then its
 ordinary imports, then its own body. Each tier refines the layer below it
 using the same rules as a document refining its basis. The importing document
