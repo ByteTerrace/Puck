@@ -29,8 +29,9 @@ public static class VulkanShaderCapabilities {
     /// <summary>The SPIR-V <c>ClipDistance</c> capability, with which the mesh and shadow passes clip a body at a portal's
     /// glass. Requires the device's <c>shaderClipDistance</c> feature.</summary>
     public const uint ClipDistance = 32u;
-    /// <summary>The SPIR-V storage-image formats beyond the core set, which a shader interface's <c>r8</c> or <c>rg8</c>
-    /// storage image declares. Requires the device's <c>shaderStorageImageExtendedFormats</c> feature.</summary>
+    /// <summary>The SPIR-V storage-image formats beyond the core set, which an author's shader interface declares with an
+    /// <c>r8</c> or <c>rg8</c> storage image (<c>ShaderInterface.StorageFormatSpelling</c>). Requires the device's
+    /// <c>shaderStorageImageExtendedFormats</c> feature.</summary>
     public const uint StorageImageExtendedFormats = 49u;
     /// <summary>The SPIR-V <c>StorageImageWriteWithoutFormat</c> capability, with which a probe kernel writes its output
     /// storage image with no format qualifier (<c>-fspv-use-unknown-image-format</c>). Requires the device's

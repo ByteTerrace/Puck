@@ -8,10 +8,14 @@ namespace Puck.Vulkan.Factories;
 
 /// <summary>
 /// The default <see cref="IVulkanLogicalDeviceFactory"/>: it creates a logical device, enabling the
-/// swapchain extension, <c>shaderSampledImageArrayDynamicIndexing</c>, <c>fragmentStoresAndAtomics</c> and
-/// <c>shaderStorageImageExtendedFormats</c>, <c>shaderStorageImageWriteWithoutFormat</c>,
-/// <c>shaderDemoteToHelperInvocation</c> and <c>timelineSemaphore</c> always, refusing a device without any of them,
-/// and the optional pipeline-executable-properties,
+/// swapchain extension and every feature a shipped shader module's SPIR-V capabilities need
+/// (<see cref="VulkanShaderCapabilities.Enabled"/>: <c>geometryShader</c>, <c>shaderInt64</c>,
+/// <c>shaderBufferInt64Atomics</c>, <c>shaderClipDistance</c>, <c>shaderStorageImageExtendedFormats</c>,
+/// <c>shaderStorageImageWriteWithoutFormat</c>, <c>shaderDrawParameters</c> and
+/// <c>shaderDemoteToHelperInvocation</c>), with <c>shaderSampledImageArrayDynamicIndexing</c>,
+/// <c>fragmentStoresAndAtomics</c> and <c>timelineSemaphore</c>, always, refusing a device without any of them or
+/// without the subgroup votes, arithmetic and ballots its kernels and fragments run
+/// (<see cref="RequireSubgroupSupport"/>); and the optional pipeline-executable-properties,
 /// storage-image-read-without-format, external memory and semaphore,
 /// and GPU capability-floor (fp16, 16-bit storage, subgroup-size-control) features only when the
 /// physical device supports them.
@@ -81,7 +85,9 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     // atomically add to storage buffers, as the SDF mesh pass's fragments count the texels they write, so a device without
     // it is refused.
     private const uint FragmentStoresAndAtomicsFeatureIndex = 26u;
-    // R8 and R8G8 storage images hold the policy-sized incoming shadow visibilities.
+    // The 0-based VkPhysicalDeviceFeatures flag index of shaderStorageImageExtendedFormats, which an r8 or rg8 storage
+    // image needs (the SPIR-V StorageImageExtendedFormats capability): an author's shader interface may declare one
+    // (ShaderInterface.StorageFormatSpelling).
     private const uint StorageImageExtendedFormatsFeatureIndex = 29u;
     // The 0-based VkPhysicalDeviceFeatures flag index of shaderStorageImageWriteWithoutFormat, which a storage image
     // written with no format qualifier needs (the SPIR-V StorageImageWriteWithoutFormat capability): a probe kernel
@@ -146,7 +152,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     private static readonly (uint Index, string Feature, string Need)[] RequiredBaseFeatures = [
         (GeometryShaderFeatureIndex, "geometryShader", "the SDF mesh and glass passes' fragments read the triangle they cover as their primitive id"),
         (FragmentStoresAndAtomicsFeatureIndex, "fragmentStoresAndAtomics", "the SDF mesh pass's fragments need to count the texels they write"),
-        (StorageImageExtendedFormatsFeatureIndex, "shaderStorageImageExtendedFormats", "the shadow handoff texture needs R8 and R8G8 storage images"),
+        (StorageImageExtendedFormatsFeatureIndex, "shaderStorageImageExtendedFormats", "an author's shader interface may declare an r8 or rg8 storage image"),
         (StorageImageWriteWithoutFormatFeatureIndex, "shaderStorageImageWriteWithoutFormat", "a probe kernel writes its output storage image without a format qualifier"),
         (SampledImageArrayDynamicIndexingFeatureIndex, "shaderSampledImageArrayDynamicIndexing", "the SDF screen shading needs to index its screen sources and samplers"),
         (ClipDistanceFeatureIndex, "shaderClipDistance", "the SDF mesh and shadow passes clip a body straddling a portal at its glass"),

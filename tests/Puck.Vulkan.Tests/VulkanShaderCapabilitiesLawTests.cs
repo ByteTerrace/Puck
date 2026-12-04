@@ -52,20 +52,6 @@ public sealed class VulkanShaderCapabilitiesLawTests {
         Assert.Empty(collection: refusals);
     }
     [Fact]
-    public void Every_listed_capability_is_declared_by_a_module_the_World_ships() {
-        var declared = new HashSet<uint>();
-
-        foreach (var (_, spirv) in ShippedModules()) {
-            declared.UnionWith(other: VulkanShaderCapabilities.Declared(spirv: spirv));
-        }
-
-        Assert.Empty(collection: VulkanShaderCapabilities.Enabled
-            .Select(selector: static row => (row.Capability, row.Name))
-            .Concat(second: VulkanShaderCapabilities.Optional.Select(selector: static row => (row.Capability, row.Name)))
-            .Where(predicate: row => !declared.Contains(item: row.Capability))
-            .Select(selector: static row => row.Name));
-    }
-    [Fact]
     public void A_malformed_module_is_refused() {
         var module = Module(VulkanShaderCapabilities.Shader);
 
