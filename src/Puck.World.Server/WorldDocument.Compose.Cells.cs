@@ -366,6 +366,7 @@ public sealed partial class WorldDocument {
                 if (!StateVector.TryParseBase64Url(
                     text: rawToken,
                     dimensions: space.Identity.Dimensions,
+                    metric: space.Metric,
                     vector: out var parsedVector,
                     error: out var parseError
                 )) {

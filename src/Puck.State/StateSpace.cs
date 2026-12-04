@@ -25,9 +25,18 @@ public sealed record StateSpace(
 
     /// <summary>Gets the size of one component step of a <see cref="VectorMetric.Euclidean"/> space, in the author's
     /// own units: a component holds a value in [-127, 127] steps, so a coordinate spans ±127 × scale. Required and
-    /// positive for a Euclidean space; absent for a cosine one.</summary>
+    /// positive for a Euclidean space; absent for a cosine one. Typed <see cref="decimal"/> so a document number reads
+    /// exactly; the engine computes with <see cref="ScaleRaw"/>.</summary>
     [DocumentText("the size of one component step, in the author's units; a coordinate spans ±127 × scale")]
-    public Puck.Maths.FixedQ4816? Scale { get; init; }
+    public decimal? Scale { get; init; }
+
+    /// <summary>Gets <see cref="Scale"/> as raw Q48.16 bits, as <see cref="Puck.Maths.FixedQ4816"/> parses its decimal
+    /// spelling, or zero when no scale is declared or it does not parse.</summary>
+    [JsonIgnore]
+    public long ScaleRaw => ((Scale is { } scale) &&
+        Puck.Maths.FixedQ4816.TryParse(s: scale.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), provider: System.Globalization.CultureInfo.InvariantCulture, result: out var raw)
+        ? raw.Value
+        : 0L);
 
     /// <summary>Initializes a space from its document spelling.</summary>
     /// <param name="name">The stable space name, unique within the section.</param>
@@ -56,6 +65,43 @@ public sealed record StateSpace(
 
         return ((Metric == other.Metric) && (Scale == other.Scale) && (Identity == other.Identity));
     }
+
+    /// <summary>Returns the largest whole number of squared component steps that lies within a distance in this
+    /// Euclidean space's units: floor((distance / scale)²), computed exactly on the raw bits.</summary>
+    /// <param name="distance">The distance, in the author's units; at least zero.</param>
+    /// <returns>The squared steps, saturated at <see cref="long.MaxValue"/>.</returns>
+    /// <exception cref="InvalidOperationException">The space is not Euclidean.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="distance"/> is negative.</exception>
+    public long SquaredStepsWithin(Puck.Maths.FixedQ4816 distance) {
+        var scale = RequireScale();
+
+        ArgumentOutOfRangeException.ThrowIfNegative(value: distance.Value, paramName: nameof(distance));
+
+        var steps = (((UInt128)(ulong)distance.Value * (ulong)distance.Value) / ((UInt128)(ulong)scale * (ulong)scale));
+
+        return ((steps > long.MaxValue) ? long.MaxValue : (long)steps);
+    }
+
+    /// <summary>Returns the distance, in this Euclidean space's units, that a squared step count stands for:
+    /// √squaredSteps × scale.</summary>
+    /// <param name="squaredSteps">The exact squared distance in component steps; at least zero.</param>
+    /// <returns>The distance in the author's units.</returns>
+    /// <exception cref="InvalidOperationException">The space is not Euclidean.</exception>
+    public Puck.Maths.FixedQ4816 Distance(long squaredSteps) =>
+        (Puck.Maths.FixedQ4816.Sqrt(value: Puck.Maths.FixedQ4816.FromInteger(value: squaredSteps)) * Puck.Maths.FixedQ4816.FromRawBits(value: RequireScale()));
+
+    /// <summary>Quantizes positions in this Euclidean space's units into signed 8-bit component steps: each value
+    /// divided by the scale, rounded half to even, exactly on the raw bits.</summary>
+    /// <param name="rawValues">The positions' raw Q48.16 bits, one per dimension.</param>
+    /// <param name="destination">The destination components; as long as <paramref name="rawValues"/>.</param>
+    /// <returns><see langword="true"/> when every step lies in [-127, 127]; otherwise <see langword="false"/>.</returns>
+    /// <exception cref="InvalidOperationException">The space is not Euclidean.</exception>
+    public bool TryQuantize(ReadOnlySpan<long> rawValues, Span<sbyte> destination) =>
+        Puck.Maths.SignedByteVectorFunctions.TryDivideRounded(components: rawValues, destination: destination, divisor: RequireScale());
+
+    private long RequireScale() => (((Metric == VectorMetric.Euclidean) && (ScaleRaw is > 0L and var scale))
+        ? scale
+        : throw new InvalidOperationException(message: $"Space '{Name}' is not a euclidean space with a scale."));
 
     /// <summary>Adds one refusal for each declaration field outside its limit: a cosine space's identity, or a
     /// Euclidean space's dimensions, positive scale and absent model and revision.</summary>
@@ -89,7 +135,7 @@ public sealed record StateSpace(
             admitted = false;
         }
 
-        if ((Scale is not { } scale) || (scale <= Puck.Maths.FixedQ4816.Zero)) {
+        if (ScaleRaw <= 0L) {
             refusals.Add(item: $"{path}.scale is required for a euclidean space and must be positive: the size of one component step in the author's units.");
             admitted = false;
         }

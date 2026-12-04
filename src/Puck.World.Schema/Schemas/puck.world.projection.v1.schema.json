@@ -8734,13 +8734,38 @@
             "title": "CellName",
             "type": "string"
           },
+          "metric": {
+            "description": "Gets how the space\u0027s vectors are admitted, compared and combined; Cosine unless the document names another.",
+            "enum": [
+              "Cosine",
+              "Euclidean"
+            ],
+            "title": "VectorMetric",
+            "x-enumDescriptions": {
+              "Cosine": "Each vector is a meaning: a unit direction of length 127 that an embedding model produced, compared by cosine similarity or dot product, with combinations renormalized to unit length.",
+              "Euclidean": "Each vector is a position: components in the author\u0027s units, quantized by the space\u0027s scale, compared by squared Euclidean distance, with combinations taken as weighted means. Any in-range vector is admitted, the origin included."
+            }
+          },
+          "scale": {
+            "description": "Gets the size of one component step of a Euclidean space, in the author\u0027s own units: a component holds a value in [-127, 127] steps, so a coordinate spans \u00B1127 \u00D7 scale. Required and positive for a Euclidean space; absent for a cosine one. Typed Decimal so a document number reads exactly; the engine computes with ScaleRaw.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "model": {
             "description": "The model name, non-empty and at most 128 characters.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "description": "The model revision, non-empty and at most 128 characters.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "dimensions": {
             "description": "The component dimension count, in [8, 1024].",
@@ -21745,6 +21770,32 @@
       "additionalProperties": false,
       "title": "StateTransformRemember"
     },
+    "StateTransformVectorPoint": {
+      "description": "Writes a position into a vector cell of a euclidean space: one expression per dimension, each evaluated in the space\u0027s units and quantized by its scale.",
+      "properties": {
+        "$type": {
+          "const": "point"
+        },
+        "into": {
+          "description": "The target vector cell or slot, in a euclidean space.",
+          "type": "string"
+        },
+        "from": {
+          "description": "One expression per dimension of the target\u0027s space, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExpressionProgramNonNullable2",
+            "description": "A postfix expression program: \u0027instructions\u0027 in evaluation order, each an object whose \u0027op\u0027 names an operation and whose remaining members are that operation\u0027s payload, plus the optional shared \u0027subprograms\u0027 a fold or call indexes into."
+          }
+        }
+      },
+      "required": [
+        "into",
+        "from"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformVectorPoint"
+    },
     "StateTransform": {
       "description": "The closed set of atomic state transforms. Each folds one candidate document and journals once.",
       "type": "object",
@@ -21799,6 +21850,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformRemember"
+        },
+        {
+          "$ref": "#/$defs/StateTransformVectorPoint"
         }
       ],
       "title": "StateTransform"

@@ -23,8 +23,11 @@ internal static class EmbedClusterCommand {
         var fork = new Option<bool>("--fork") { Description = "Fork a large batch's assignment across idle processors; the codebook is the same either way." };
         var halfLife = new Option<double>("--slow-half-life") { Description = "SlowAverage half-life in epochs.", DefaultValueFactory = _ => 0.5 };
         var table = new Option<string?>("--puck-table") { Description = "Print a .puck Int table body with the given row name instead of a JSON codebook." };
+        var centroids = new Option<string?>("--centroids") { Description = "Print the codebook as a .puck table of positions with the given row name, for a euclidean space; needs --scale." };
+        var scale = new Option<decimal?>("--scale") { Description = "The euclidean space's scale: each centroid coordinate is rounded half to even to a multiple of it, within ±127 steps." };
+        var centroidSpace = new Option<string?>("--centroid-space") { Description = "The euclidean space the printed centroid table names in its space(...) modifier." };
         var command = new Command("cluster", "Bake an unnormalized Euclidean e-means codebook from a fixed dataset.") {
-            input, space, clusters, epochs, seed, batchSize, peakStep, finalization, fork, halfLife, table,
+            input, space, clusters, epochs, seed, batchSize, peakStep, finalization, fork, halfLife, table, centroids, scale, centroidSpace,
         };
         command.SetAction(async (parse, cancellationToken) => await ExecuteAsync(
             path: parse.GetRequiredValue(input),
@@ -40,14 +43,32 @@ internal static class EmbedClusterCommand {
                 Fork: parse.GetValue(fork)
             ),
             table: parse.GetValue(table),
+            centroids: new CentroidTable(Name: parse.GetValue(centroids), Scale: parse.GetValue(scale), Space: parse.GetValue(centroidSpace)),
             cancellationToken: cancellationToken
         ).ConfigureAwait(false));
 
         return command;
     }
 
-    private static async Task<int> ExecuteAsync(string path, string? space, EMeansOptions options, string? table, CancellationToken cancellationToken) {
+    private readonly record struct CentroidTable(string? Name, decimal? Scale, string? Space);
+
+    private static async Task<int> ExecuteAsync(string path, string? space, EMeansOptions options, string? table, CentroidTable centroids, CancellationToken cancellationToken) {
         try {
+            if ((centroids.Name is not null) != (centroids.Scale is not null)) {
+                throw new FormatException("--centroids and --scale go together: a centroid table is written on its space's scale.");
+            }
+            if (centroids.Scale is <= 0m) {
+                throw new FormatException("--scale must be positive.");
+            }
+            if ((table is not null) && (centroids.Name is not null)) {
+                throw new FormatException("--puck-table prints labels and --centroids prints positions; ask for one.");
+            }
+            if (centroids.Name is not null) {
+                ValidateIdentifier(name: centroids.Name, option: "--centroids");
+            }
+            if (centroids.Space is not null) {
+                ValidateIdentifier(name: centroids.Space, option: "--centroid-space");
+            }
             var fromRoot = path.EndsWith(".puck", StringComparison.OrdinalIgnoreCase);
             var fromLock = fromRoot || path.EndsWith(EmbeddingLock.LockSuffix, StringComparison.OrdinalIgnoreCase);
             if (!fromLock && space is not null) {
@@ -78,10 +99,12 @@ internal static class EmbedClusterCommand {
                 loss += match.SquaredDistance;
                 labels.Add(name, match.Cluster);
             }
-            if (table is null) {
-                var centroids = new double[model.Clusters][];
+            if (centroids is { Name: { } centroidName, Scale: { } step }) {
+                Console.Write(CentroidTableText(model: model, name: centroidName, scale: step, space: centroids.Space));
+            } else if (table is null) {
+                var centroidRows = new double[model.Clusters][];
                 for (var cluster = 0; cluster < model.Clusters; cluster++) {
-                    centroids[cluster] = model.GetCentroid(cluster).ToArray();
+                    centroidRows[cluster] = model.GetCentroid(cluster).ToArray();
                 }
 
                 Console.WriteLine(JsonSerializer.Serialize(new {
@@ -94,7 +117,7 @@ internal static class EmbedClusterCommand {
                     peakStep = model.PeakStep,
                     revivedCount = model.RevivedCount,
                     meanSquaredDistance = loss / rows.Count,
-                    centroids,
+                    centroids = centroidRows,
                     labels,
                 }));
             } else {
@@ -170,7 +193,7 @@ internal static class EmbedClusterCommand {
             if (EmbeddingText.Hash(text: entry.Text).Hex != hash) {
                 throw new FormatException($"Lock entry '{hash}' does not match its text digest.");
             }
-            if (!StateVector.TryParseBase64Url(text: entry.Vector, dimensions: selected.Identity.Dimensions, vector: out var vector, error: out var error)) {
+            if (!StateVector.TryParseBase64Url(text: entry.Vector, dimensions: selected.Identity.Dimensions, metric: VectorMetric.Cosine, vector: out var vector, error: out var error)) {
                 throw new FormatException($"Lock entry '{hash}' has an invalid vector: {error}");
             }
 
@@ -184,12 +207,45 @@ internal static class EmbedClusterCommand {
         return (rows, selected.Identity.Dimensions, selected.Identity);
     }
 
-    private static void ValidateTable(string table, SortedDictionary<string, double[]> rows) {
-        if (table.Length == 0 || !char.IsAsciiLetter(table[0]) ||
-            table.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_') ||
-            !CellName.TryParse(table, out _, out _)) {
-            throw new FormatException("--puck-table must be a simple .puck identifier.");
+    // The codebook as a .puck table of positions, one cell per cluster (group0, group1, ...), each coordinate written as
+    // a multiple of the scale, so the space's own quantization of the numeric list is exact.
+    private static string CentroidTableText(EMeansCodebook model, string name, decimal scale, string? space) {
+        var result = new StringBuilder().Append("table ").Append(name);
+
+        if (space is not null) {
+            result.Append(" space(\"").Append(space).Append("\")");
         }
+
+        result.Append(" capacity(").Append(model.Clusters.ToString(CultureInfo.InvariantCulture)).AppendLine(") {");
+        for (var cluster = 0; cluster < model.Clusters; cluster++) {
+            var centroid = model.GetCentroid(cluster);
+
+            result.Append("  group").Append(cluster.ToString(CultureInfo.InvariantCulture)).Append(" = [");
+            for (var axis = 0; axis < centroid.Length; axis++) {
+                var steps = decimal.Round((decimal)centroid[axis] / scale, MidpointRounding.ToEven);
+
+                if (Math.Abs(steps) > 127m) {
+                    throw new FormatException($"Centroid {cluster} lies {steps} steps out on axis {axis}; a euclidean component holds at most 127 steps of scale {scale}, so the scale is too fine for this data.");
+                }
+
+                result.Append((axis == 0) ? "" : ", ").Append((steps * scale).ToString(CultureInfo.InvariantCulture));
+            }
+            result.AppendLine("]");
+        }
+
+        return result.AppendLine("}").ToString();
+    }
+
+    private static void ValidateIdentifier(string name, string option) {
+        if (name.Length == 0 || !char.IsAsciiLetter(name[0]) ||
+            name.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_') ||
+            !CellName.TryParse(name, out _, out _)) {
+            throw new FormatException($"{option} must be a simple .puck identifier.");
+        }
+    }
+
+    private static void ValidateTable(string table, SortedDictionary<string, double[]> rows) {
+        ValidateIdentifier(name: table, option: "--puck-table");
         if (rows.Count > StateCapacity.MaxCellsPerRow) {
             throw new FormatException($"A .puck table takes at most {StateCapacity.MaxCellsPerRow} rows; omit --puck-table for JSON.");
         }

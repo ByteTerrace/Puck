@@ -97,7 +97,7 @@ public static partial class ArenaVectorTransforms {
             isFixedScore: isFixedScore,
             metric: (space?.Metric ?? VectorMetric.Cosine),
             threshold: (euclidean
-                ? EuclideanThreshold(threshold: request.Threshold, fixedScore: (into.Kind == CellKind.Fixed), scale: space!.Scale!.Value)
+                ? EuclideanThreshold(threshold: request.Threshold, fixedScore: (into.Kind == CellKind.Fixed), space: space!)
                 : request.Threshold
             )
         );
@@ -113,7 +113,7 @@ public static partial class ArenaVectorTransforms {
         var matched = selection.Finish();
 
         if (euclidean) {
-            WriteEuclideanScores(matches: matches[..matched], fixedScore: (into.Kind == CellKind.Fixed), scale: space!.Scale!.Value);
+            WriteEuclideanScores(matches: matches[..matched], fixedScore: (into.Kind == CellKind.Fixed), space: space!);
         }
 
         var mark = arena.BeginScope();
@@ -137,31 +137,27 @@ public static partial class ArenaVectorTransforms {
 
     // A Euclidean threshold is a largest distance kept: squared component steps for an Int destination, a distance in
     // the author's units for a Fixed one. The selector scores the negated squared distance, so the threshold enters the
-    // same negated domain; an author-unit distance becomes whole squared steps, floored, since distances are integers.
-    private static long? EuclideanThreshold(long? threshold, bool fixedScore, FixedQ4816 scale) {
+    // same negated domain; an author-unit distance becomes whole squared steps, floored, since squared distances are
+    // integers. A negative distance keeps nothing nearer than zero, so it reads as zero.
+    private static long? EuclideanThreshold(long? threshold, bool fixedScore, StateSpace space) {
         if (threshold is not { } limit) {
             return null;
         }
-        if (!fixedScore) {
-            return -limit;
-        }
 
-        var steps = (FixedQ4816.FromRawBits(value: limit) / scale);
-
-        return -((steps * steps).Value >> FixedQ4816.FractionBitCount);
+        return -(fixedScore
+            ? space.SquaredStepsWithin(distance: FixedQ4816.FromRawBits(value: Math.Max(val1: limit, val2: 0L)))
+            : limit
+        );
     }
     // Reads each retained Euclidean score back as the distance its destination holds: squared component steps for an
-    // Int row, or the distance in the author's units (the square root of the squared steps, times the scale) for a
-    // Fixed row. Ranking is already settled, so this changes no order.
-    private static void WriteEuclideanScores(Span<VectorTransforms.NearestMatch> matches, bool fixedScore, FixedQ4816 scale) {
+    // Int row, or the distance in the author's units for a Fixed row. Ranking is already settled, so this changes no
+    // order.
+    private static void WriteEuclideanScores(Span<VectorTransforms.NearestMatch> matches, bool fixedScore, StateSpace space) {
         for (var rank = 0; (rank < matches.Length); rank++) {
             var squared = VectorTransforms.NearestSelection.EuclideanDistance(score: matches[rank].Score);
 
             matches[rank] = (matches[rank] with {
-                Score = (fixedScore
-                    ? (FixedQ4816.Sqrt(value: FixedQ4816.FromInteger(value: squared)) * scale).Value
-                    : squared
-                ),
+                Score = (fixedScore ? space.Distance(squaredSteps: squared).Value : squared),
             });
         }
     }

@@ -171,7 +171,9 @@ public abstract partial class StateRowJsonConverter<TRow> : JsonConverter<TRow>,
 
         var text = (element.GetString() ?? string.Empty);
 
-        if (!StateVector.TryParseBase64Url(error: out var error, text: text, vector: out var vector)) {
+        // The row's space is not resolved here, so the cell meets only the structural check every metric shares; the
+        // validator admits it by its space's own metric.
+        if (!StateVector.TryParseBase64Url(error: out var error, metric: VectorMetric.Euclidean, text: text, vector: out var vector)) {
             throw new JsonException(message: $"{context} is not a valid StateVector: {error}");
         }
 

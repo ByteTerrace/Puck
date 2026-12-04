@@ -61,9 +61,7 @@ public static partial class ArenaVectorTransforms {
         // A Euclidean threshold is a distance in the author's units: a stored point within it, in whole squared
         // component steps, is a near duplicate.
         var withinSteps = (euclidean
-            ? ((FixedQ4816.FromRawBits(value: request.UnlessWithinQ16) / space!.Scale!.Value) is var steps
-                ? ((steps * steps).Value >> FixedQ4816.FractionBitCount)
-                : 0L)
+            ? space!.SquaredStepsWithin(distance: FixedQ4816.FromRawBits(value: request.UnlessWithinQ16))
             : 0L);
         while (arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: into.RowOrdinal)) {
             if (arena.Keys[key: key] != request.Key &&

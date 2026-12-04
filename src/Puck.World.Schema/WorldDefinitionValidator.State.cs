@@ -1800,6 +1800,8 @@ public static partial class WorldDefinitionValidator {
             if (row.Kind == CellKind.Vector) {
                 if ((resolvedSpace is not null) && (cell.Value.AsVector.Length != resolvedSpace.Identity.Dimensions)) {
                     errors.Add(item: $"{StateCellPath(index: cellIndex, path: path)}.vector dimensions {cell.Value.AsVector.Length} must match space '{resolvedSpace.Name}' dimensions {resolvedSpace.Identity.Dimensions}.");
+                } else if ((resolvedSpace is not null) && !StateVector.TryCreate(components: cell.Value.AsVector.Span, error: out var admission, metric: resolvedSpace.Metric, vector: out _)) {
+                    errors.Add(item: $"{StateCellPath(index: cellIndex, path: path)}.vector is not admitted by space '{resolvedSpace.Name}': {admission}");
                 }
 
                 if (cell.Advance is not null) {

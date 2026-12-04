@@ -316,6 +316,7 @@ public static partial class RuleCompiler {
         if (!StateVector.TryParseBase64Url(
             dimensions: space.Identity.Dimensions,
             error: out var error,
+            metric: space.Metric,
             text: literal,
             vector: out var parsed
         )) {
@@ -369,6 +370,53 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 verb: "mean"
             )
+        );
+    }
+    private static VectorPointEffect ResolveVectorPointTransform(StateTransform.VectorPoint point, string ruleName, RuleCompileContext context) {
+        var into = ResolveVectorDestination(
+            context: context,
+            intoSpelling: point.Into,
+            ruleName: ruleName,
+            where: "point into"
+        );
+        var space = into.Space;
+
+        if (space.Metric != VectorMetric.Euclidean) {
+            throw new RuleException(
+                detail: $"point into '{point.Into}' writes a position, which only a euclidean space holds; space '{space.Name}' is {space.Metric}",
+                refusal: RuleRefusal.VectorMetricMismatch,
+                ruleName: ruleName
+            );
+        }
+        if ((point.From?.Count ?? 0) != space.Identity.Dimensions) {
+            throw new RuleException(
+                detail: $"point into '{point.Into}' lists {(point.From?.Count ?? 0)} values where space '{space.Name}' has {space.Identity.Dimensions} dimensions",
+                refusal: RuleRefusal.VectorSpaceMismatch,
+                ruleName: ruleName
+            );
+        }
+
+        var components = new CompiledProgram[point.From!.Count];
+
+        for (var index = 0; (index < components.Length); index++) {
+            components[index] = new CompiledProgram(tokens: CompileExpression(
+                context: context,
+                expression: point.From[index],
+                kind: CellKind.Fixed,
+                result: out _,
+                resultKind: CellKind.Fixed,
+                ruleName: ruleName,
+                verb: $"point component {index.ToString(provider: CultureInfo.InvariantCulture)}"
+            ));
+        }
+
+        return new VectorPointEffect(
+            components: components,
+            describe: $"point {into.Describe}",
+            dimensions: space.Identity.Dimensions,
+            key: into.Key,
+            keyFrom: into.KeyFrom,
+            rowOrdinal: into.RowOrdinal
         );
     }
     private static VectorMixEffect ResolveVectorMixTransform(StateTransform.Mix mix, string ruleName, RuleCompileContext context) {

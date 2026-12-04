@@ -1309,6 +1309,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `kits.rows[].actions{*}.onPress.effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `kits.rows[].actions{*}.onPress.effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -1948,6 +1966,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `kits.rows[].actions{*}.onRelease.effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `kits.rows[].actions{*}.onRelease.effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -2587,6 +2623,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `kits.rows[].actions{*}.onFact[].effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `kits.rows[].actions{*}.onFact[].effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -3975,6 +4029,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `rules[].effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `rules[].effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `rules[].effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `rules[].effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `rules[].effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `rules[].effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -4632,6 +4704,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `rules[].decision.options[].effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `rules[].decision.options[].effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `rules[].decision.options[].effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].decision.options[].effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `rules[].decision.options[].effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `rules[].decision.options[].effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -5312,6 +5402,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `rules[].decision.onNoChoice[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `rules[].decision.onNoChoice[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].decision.onNoChoice[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `rules[].decision.onNoChoice[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `rules[].decision.onNoChoice[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -5934,6 +6042,24 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][transformState].transform[remember].into` | State | Names | Read | `StateTransform.Remember.Into` |
 | `interactions.interactions[].effects[][transformState].transform[remember].key` | State | Key | Read | `StateTransform.Remember.Key` |
 | `interactions.interactions[].effects[][transformState].transform[remember].from` | State | Expression | Read | `StateTransform.Remember.From` |
+| `interactions.interactions[].effects[][transformState].transform[point].into` | State | Expression | Read | `StateTransform.VectorPoint.Into` |
+| `interactions.interactions[].effects[][transformState].transform[point].from` | State | Expression | Read | `StateTransform.VectorPoint.From` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `interactions.interactions[].effects[][generate].row` | State | Names | Action | `ActionEffect.Generate.Row` |
 | `interactions.interactions[].effects[][removeStateCell].state` | State | Names | Action | `ActionEffect.RemoveStateCell.State` |
 | `interactions.interactions[].effects[][removeStateCell].key` | State | Key | Read | `ActionEffect.RemoveStateCell.Key` |
@@ -6968,6 +7094,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `kits.rows[].actions{*}.onPress.effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onPress.effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `kits.rows[].actions{*}.onPress.effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -7431,6 +7573,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onRelease.effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `kits.rows[].actions{*}.onRelease.effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -7894,6 +8052,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onFact[].effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `kits.rows[].actions{*}.onFact[].effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -8632,6 +8806,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.lattices[][graph].edges[].direction` | `GraphEdge.Direction` | a direction local to its own topology |
 | `state.lattices[][field].reactions[][emit].tag` | `WorldReaction.Emit.Tag` | an emission tag |
 | `state.spaces[].name` | `StateSpace.Name` | a space name declares a vector embedding space local to the document |
+| `state.spaces[].metric` | `StateSpace.Metric` | cosine (meanings: unit vectors an embedding model produced) or euclidean (positions in the author's units, quantized by scale) |
+| `state.spaces[].scale` | `StateSpace.Scale` | the size of one component step, in the author's units; a coordinate spans ±127 × scale |
 | `state.enums[].name` | `StateEnum.Name` | an enum name declares a symbolic value domain local to the document |
 | `state.enums[].members` | `StateEnum.Members` | an enum member name is local to its enum |
 | `state.families[].name` | `StateFamily.Name` | a family name declares a row range local to the document |
@@ -8714,6 +8890,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `rules[].effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `rules[].effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `rules[].effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -9194,6 +9386,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `rules[].decision.options[].effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].decision.options[].effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `rules[].decision.options[].effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -9692,6 +9900,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `rules[].decision.onNoChoice[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].decision.onNoChoice[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `rules[].decision.onNoChoice[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
@@ -10165,6 +10389,22 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][transformState].transform[boardCombine].element` | `StateTransform.BoardCombine.Element` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][transformState].transform[nearest].threshold` | `StateTransform.Nearest.Threshold` | a numeric threshold |
 | `interactions.interactions[].effects[][transformState].transform[remember].unlessWithin` | `StateTransform.Remember.UnlessWithin` | a numeric threshold |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][transformState].transform[point].from[]{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `interactions.interactions[].effects[][if].condition[compareState].text` | `ActionPredicate.CompareState.Text` | literal text |
 | `interactions.interactions[].effects[][if].condition[compareValue].left{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][if].condition[compareValue].left{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |

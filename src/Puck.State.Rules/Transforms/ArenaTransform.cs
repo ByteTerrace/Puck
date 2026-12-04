@@ -122,8 +122,15 @@ public abstract record ArenaTransform {
     /// <param name="IntoRowOrdinal">The destination table's catalog ordinal.</param>
     /// <param name="Key">The key the stored vector takes.</param>
     /// <param name="From">The source vector.</param>
-    /// <param name="UnlessWithinQ16">The cosine ceiling in Q48.16, in [0, 1].</param>
+    /// <param name="UnlessWithinQ16">The near-duplicate threshold in Q48.16: a cosine in [0, 1] in a cosine space, or a
+    /// distance of at least zero in a euclidean space's units.</param>
     public sealed record Remember(int IntoRowOrdinal, CellName Key, VectorSource From, long UnlessWithinQ16) : ArenaTransform;
+    /// <summary>Writes a position into a vector cell of a euclidean space.</summary>
+    /// <param name="IntoRowOrdinal">The destination row's catalog ordinal.</param>
+    /// <param name="IntoKey">The destination cell key.</param>
+    /// <param name="RawComponents">The position's raw Q48.16 values in the space's units, one per dimension; the arena
+    /// quantizes them by the space's scale.</param>
+    public sealed record Point(int IntoRowOrdinal, CellKey IntoKey, long[] RawComponents) : ArenaTransform;
     /// <summary>Writes one value over the longest run a pattern accepts, walked outward from an origin.</summary>
     /// <param name="RowOrdinal">The board row's catalog ordinal.</param>
     /// <param name="Origin">The origin's topology cell ordinal, excluded from the read word and the write, or

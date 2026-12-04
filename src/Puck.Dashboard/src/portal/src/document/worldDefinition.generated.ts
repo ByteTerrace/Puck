@@ -5658,13 +5658,21 @@ export type StateSpace = {
    */
   name: CellName;
   /**
+   * Gets how the space's vectors are admitted, compared and combined; Cosine unless the document names another.
+   */
+  metric?: VectorMetric;
+  /**
+   * Gets the size of one component step of a Euclidean space, in the author's own units: a component holds a value in [-127, 127] steps, so a coordinate spans ±127 × scale. Required and positive for a Euclidean space; absent for a cosine one. Typed Decimal so a document number reads exactly; the engine computes with ScaleRaw.
+   */
+  scale?: number | null;
+  /**
    * The model name, non-empty and at most 128 characters.
    */
-  model: string;
+  model: string | null;
   /**
    * The model revision, non-empty and at most 128 characters.
    */
-  revision: string;
+  revision: string | null;
   /**
    * The component dimension count, in [8, 1024].
    */
@@ -5674,7 +5682,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -6058,6 +6066,21 @@ export type StateTransformTransfer = {
 };
 
 /**
+ * Writes a position into a vector cell of a euclidean space: one expression per dimension, each evaluated in the space's units and quantized by its scale.
+ */
+export type StateTransformVectorPoint = {
+  $type?: "point";
+  /**
+   * The target vector cell or slot, in a euclidean space.
+   */
+  into: string;
+  /**
+   * One expression per dimension of the target's space, in order.
+   */
+  from: ExpressionProgramNonNullable2[];
+};
+
+/**
  * Writes one value into every cell of a board whose bit is set in a cell-set mask read from a state cell: the way a set built from $board:mask and the and/or/xor/not/shift/image expression ops lands back on the board. The one board-writing form for every topology of at most 64 cells; a wider topology has no transform of its own and composes through per-cell rules instead.
  */
 export type StateTransformWriteSet = {
@@ -6257,6 +6280,8 @@ export type TopologyElementAlias = {
 };
 
 export type TopologyWrap = "None" | "X" | "Y" | "Both";
+
+export type VectorMetric = "Cosine" | "Euclidean";
 
 /**
  * One term of a Mix: a vector operand with an integer weight.

@@ -327,7 +327,7 @@ public static class EmbedCommand {
         StateVector queryVector;
 
         if (lockFile.TryGet(spaceName: resolvedSpaceName, text: text, vectorBase64Url: out var existingVector)) {
-            if (!StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out var err, text: existingVector, vector: out var vec)) {
+            if (!StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out var err, metric: VectorMetric.Cosine, text: existingVector, vector: out var vec)) {
                 return CliExit.Refuse(verb: ProbeVerb, what: $"space '{resolvedSpaceName}'", why: $"its locked vector is corrupt: {err}");
             }
             queryVector = vec;
@@ -365,7 +365,7 @@ public static class EmbedCommand {
         var querySpan = queryVector.Components;
 
         foreach (var entry in lockSpace.Entries.Values) {
-            if (StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out _, text: entry.Vector, vector: out var targetVec)) {
+            if (StateVector.TryParseBase64Url(dimensions: lockSpace.Identity.Dimensions, error: out _, metric: VectorMetric.Cosine, text: entry.Vector, vector: out var targetVec)) {
                 var targetSpan = targetVec.Components;
                 var sim = SignedByteVectorFunctions.CosineQ16(left: querySpan, right: targetSpan);
                 var dot = SignedByteVectorFunctions.Dot(left: querySpan, right: targetSpan);
@@ -461,7 +461,9 @@ public static class EmbedCommand {
             (root["state"] is JsonObject stateObj) &&
             (stateObj["spaces"] is JsonArray spacesArr)) {
             foreach (var spNode in spacesArr) {
-                if (spNode is JsonObject spObj) {
+                // A euclidean space holds authored positions, never model embeddings, so the lock has nothing to hold
+                // for it.
+                if ((spNode is JsonObject spObj) && (WorldDocumentEmitter.ReadSpaceMetric(space: spObj).Metric != VectorMetric.Euclidean)) {
                     discoveredSpaces.Add(item: new DiscoveredSpace(
                         Identity: WorldDocumentEmitter.ReadSpaceIdentity(space: spObj),
                         Name: (spObj["name"]?.ToString() ?? "")

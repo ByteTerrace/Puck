@@ -1,4 +1,5 @@
 using Puck.Assets.Documents;
+using Puck.Maths;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Puck.State;
@@ -53,22 +54,44 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    internal static EmbeddingIdentity? FindSpaceIdentity(JsonObject? parent, string? spaceName) {
+    internal static EmbeddingIdentity? FindSpaceIdentity(JsonObject? parent, string? spaceName) =>
+        ((FindSpace(parent: parent, spaceName: spaceName) is { } space) ? ReadSpaceIdentity(space: space) : null);
+
+    // The lowered declaration of the named space, or of the only one declared when no name is given.
+    internal static JsonObject? FindSpace(JsonObject? parent, string? spaceName) {
         if ((parent is null) || (parent["state"]?["spaces"] is not JsonArray spacesArr)) {
             return null;
         }
 
         if (string.IsNullOrEmpty(value: spaceName)) {
-            return (((spacesArr.Count == 1) && (spacesArr[0] is JsonObject defaultObj)) ? ReadSpaceIdentity(space: defaultObj) : null);
+            return (((spacesArr.Count == 1) && (spacesArr[0] is JsonObject defaultObj)) ? defaultObj : null);
         }
 
         foreach (var node in spacesArr) {
             if ((node is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: spaceName, comparisonType: StringComparison.Ordinal)) {
-                return ReadSpaceIdentity(space: obj);
+                return obj;
             }
         }
 
         return null;
+    }
+
+    /// <summary>Reads the metric a lowered document's <c>state.spaces</c> entry declares and, for a euclidean space, its
+    /// scale.</summary>
+    /// <param name="space">One object of the lowered document's <c>state.spaces</c> array.</param>
+    /// <returns>The metric, <see cref="VectorMetric.Cosine"/> unless the entry names euclidean, and the scale's raw
+    /// Q48.16 bits, zero when the space is cosine or its scale is absent or does not parse.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="space"/> is <see langword="null"/>.</exception>
+    public static (VectorMetric Metric, long ScaleRaw) ReadSpaceMetric(JsonObject space) {
+        ArgumentNullException.ThrowIfNull(argument: space);
+
+        var euclidean = string.Equals(a: space["metric"]?.ToString(), b: "euclidean", comparisonType: StringComparison.OrdinalIgnoreCase);
+        var scaleRaw = ((euclidean && (space["scale"] is JsonValue scaleNode) &&
+            FixedQ4816.TryParse(s: scaleNode.ToJsonString(), provider: CultureInfo.InvariantCulture, result: out var scale))
+            ? scale.Value
+            : 0L);
+
+        return ((euclidean ? VectorMetric.Euclidean : VectorMetric.Cosine), scaleRaw);
     }
     // The one admission of an authored vector(...) literal, whichever surface wrote it: base64url, carrying exactly
     // as many components as the space it lands in has dimensions. A literal with no space to hold it against — none
@@ -76,9 +99,11 @@ public static partial class WorldDocumentEmitter {
     internal static bool TryAdmitVectorLiteral(string text, string? space, DocumentScope scope, SourceSpan span) {
         var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
         string? error;
-        var admitted = ((FindSpaceIdentity(parent: root, spaceName: space) is { Dimensions: > 0 } info)
-            ? StateVector.TryParseBase64Url(dimensions: info.Dimensions, error: out error, text: text, vector: out _)
-            : StateVector.TryParseBase64Url(error: out error, text: text, vector: out _));
+        var declaration = FindSpace(parent: root, spaceName: space);
+        var metric = ((declaration is null) ? VectorMetric.Euclidean : ReadSpaceMetric(space: declaration).Metric);
+        var admitted = (((declaration is not null) && (ReadSpaceIdentity(space: declaration) is { Dimensions: > 0 } info))
+            ? StateVector.TryParseBase64Url(dimensions: info.Dimensions, error: out error, metric: metric, text: text, vector: out _)
+            : StateVector.TryParseBase64Url(error: out error, metric: metric, text: text, vector: out _));
 
         if (!admitted) {
             scope.Diagnostics.ReportError(
@@ -97,6 +122,18 @@ public static partial class WorldDocumentEmitter {
             if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var pObj) && (pObj is JsonObject parent)) {
                 resolvedSpace = FindDefaultSpace(parent: parent);
             }
+        }
+
+        if (!string.IsNullOrEmpty(value: resolvedSpace) &&
+            scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) &&
+            (FindSpace(parent: (rootNode as JsonObject), spaceName: resolvedSpace) is { } declaration) &&
+            (ReadSpaceMetric(space: declaration).Metric == VectorMetric.Euclidean)) {
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.VectorOperandMismatch,
+                message: $"Euclidean space '{resolvedSpace}' holds positions, so text cannot be embedded into it; write the position as a numeric list.",
+                span: span
+            );
+            return false;
         }
 
         if (!string.IsNullOrEmpty(value: resolvedSpace)) {
@@ -228,10 +265,39 @@ public static partial class WorldDocumentEmitter {
                 var model = false;
                 var revision = false;
                 var dimensions = false;
+                var scale = false;
+                var euclidean = false;
 
                 foreach (var s in spaceBlock.Statements) {
                     if (s is PropertyNode prop) {
                         switch (prop.Name) {
+                            case "metric":
+                                var metricName = prop.Value switch {
+                                    IdentifierExpressionNode metricIdent => metricIdent.Name,
+                                    LiteralExpressionNode { Value: string metricText } => metricText,
+                                    _ => null,
+                                };
+
+                                if (string.Equals(a: metricName, b: "euclidean", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                                    euclidean = true;
+                                } else if (!string.Equals(a: metricName, b: "cosine", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                                    scope.Diagnostics.ReportError(
+                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                        message: "Vector space 'metric' must be 'cosine' or 'euclidean'.",
+                                        span: prop.Span
+                                    );
+                                }
+                                break;
+                            case "scale":
+                                scale = true;
+                                if (!((prop.Value is LiteralExpressionNode { Unit: null, Value: long or double or decimal } scaleLit) && (Convert.ToDecimal(value: scaleLit.Value, provider: CultureInfo.InvariantCulture) > 0m))) {
+                                    scope.Diagnostics.ReportError(
+                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                        message: "Vector space 'scale' must be a positive number: the size of one component step in the author's units.",
+                                        span: prop.Span
+                                    );
+                                }
+                                break;
                             case "model":
                                 model = true;
                                 if (!((prop.Value is LiteralExpressionNode { Value: string mStr }) && (mStr.Length is > 0 and <= 128))) {
@@ -275,14 +341,38 @@ public static partial class WorldDocumentEmitter {
                     }
                 }
 
-                if (!model) {
+                // A euclidean space holds positions no model produced: it takes a scale and refuses an identity; a
+                // cosine space is an embedding space, identified by its model and revision.
+                if (euclidean) {
+                    if (model || revision) {
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                            message: $"Euclidean space '{resolvedName}' holds positions, not embeddings: it takes no 'model' or 'revision'.",
+                            span: spaceBlock.Span
+                        );
+                    }
+                    if (!scale) {
+                        scope.Diagnostics.ReportError(
+                            code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                            message: $"Euclidean space '{resolvedName}' requires a 'scale': the size of one component step in the author's units.",
+                            span: spaceBlock.Span
+                        );
+                    }
+                } else if (scale) {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                        message: $"Embedding space '{resolvedName}' takes a 'scale' only with 'metric: euclidean'.",
+                        span: spaceBlock.Span
+                    );
+                }
+                if (!model && !euclidean) {
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' requires a 'model' field.",
                         span: spaceBlock.Span
                     );
                 }
-                if (!revision) {
+                if (!revision && !euclidean) {
                     scope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' requires a 'revision' field.",
@@ -301,6 +391,76 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
+    // A euclidean row's cell written as a numeric list in the space's units, [x, y, ...], lowers to the one canonical
+    // spelling, the base64url of its components quantized by the space's scale (StateSpace.TryQuantize's rule: each value
+    // divided by the scale, rounded half to even, exactly).
+    private static JsonNode? LowerEuclideanPoint(ArrayExpressionNode point, string context, string spaceName, DocumentScope scope) {
+        var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
+
+        if ((FindSpace(parent: root, spaceName: spaceName) is not { } declaration) ||
+            (ReadSpaceMetric(space: declaration) is not { Metric: VectorMetric.Euclidean, ScaleRaw: > 0L } metric)) {
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.VectorOperandMismatch,
+                message: $"A numeric list in {context} names a position, which only a euclidean space with a scale holds; space '{spaceName}' is not one.",
+                span: point.Span
+            );
+            return null;
+        }
+
+        var dimensions = ReadSpaceIdentity(space: declaration).Dimensions;
+
+        if (point.Elements.Count != dimensions) {
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.VectorLiteralInvalid,
+                message: $"A position in {context} lists {point.Elements.Count} values where space '{spaceName}' has {dimensions} dimensions.",
+                span: point.Span
+            );
+            return null;
+        }
+
+        var raw = new long[dimensions];
+
+        for (var index = 0; (index < dimensions); index++) {
+            if (!TryReadAuthoredNumber(expr: point.Elements[index], rawBits: out raw[index])) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.VectorLiteralInvalid,
+                    message: $"A position in {context} takes numeric literals; value {index} is not one.",
+                    span: point.Elements[index].Span
+                );
+                return null;
+            }
+        }
+
+        var components = new sbyte[dimensions];
+
+        if (!SignedByteVectorFunctions.TryDivideRounded(components: raw, destination: components, divisor: metric.ScaleRaw)) {
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.VectorLiteralInvalid,
+                message: $"A position in {context} lies beyond 127 steps of space '{spaceName}''s scale on some axis.",
+                span: point.Span
+            );
+            return null;
+        }
+
+        return JsonValue.Create(value: StateVector.CreateUnchecked(components: components).ToBase64Url());
+    }
+    // A numeric literal, optionally negated, as raw Q48.16 bits read from the author's own digits.
+    private static bool TryReadAuthoredNumber(ExpressionNode expr, out long rawBits) {
+        var negate = false;
+
+        if (expr is UnaryExpressionNode { Operator: "-", Operand: var operand }) {
+            negate = true;
+            expr = operand;
+        }
+        if ((expr is LiteralExpressionNode { Unit: null, Value: long or double or decimal } literal) &&
+            FixedQ4816.TryParse(s: (literal.RawText ?? Convert.ToString(value: literal.Value, provider: CultureInfo.InvariantCulture)), provider: CultureInfo.InvariantCulture, result: out var value)) {
+            rawBits = (negate ? -value.Value : value.Value);
+            return true;
+        }
+
+        rawBits = 0L;
+        return false;
+    }
     private static JsonNode? LowerVectorCellValue(
         ExpressionNode expr,
         string context,
@@ -312,6 +472,10 @@ public static partial class WorldDocumentEmitter {
                 return JsonValue.Create(b64)!;
             }
             return null;
+        }
+
+        if (expr is ArrayExpressionNode point) {
+            return LowerEuclideanPoint(context: context, point: point, scope: scope, spaceName: spaceName);
         }
 
         if (expr is CallExpressionNode call) {
@@ -520,13 +684,14 @@ public static partial class WorldDocumentEmitter {
     private static JsonObject LowerTransformStatement(TransformStatementNode transform, DocumentScope scope) {
         var call = transform.Transform;
 
-        if (call.Name is "mix" or "mean" or "nearest" or "remember") {
+        if (call.Name is "mix" or "mean" or "nearest" or "remember" or "point") {
             DocumentLowering.RefuseMisspelledArguments(call: call, scope: scope);
         }
 
         var inner = DocumentLowering.At(scope: scope, context: typeof(StateTransform), lower: () => call.Name switch {
             "mix" => LowerMixTransform(call: call, scope: scope),
             "mean" => LowerMeanTransform(call: call, scope: scope),
+            "point" => LowerPointTransform(call: call, scope: scope),
             "nearest" => LowerNearestTransform(call: call, scope: scope),
             "pushRay" => LowerPushRayTransform(call: call, scope: scope),
             "remember" => LowerRememberTransform(call: call, scope: scope),
@@ -629,6 +794,43 @@ public static partial class WorldDocumentEmitter {
             ["$type"] = "mix",
             ["into"] = into,
             ["terms"] = termsArr,
+        };
+    }
+    // point(into: cell, from: [expr, ...]): each element is an expression a rule evaluates when it fires, bound as a
+    // local's expression is and lowered to its IR here, since the document-wide expression walk converts members by
+    // name and leaves list elements as text.
+    private static JsonObject LowerPointTransform(CallExpressionNode call, DocumentScope scope) {
+        var into = "";
+        var from = new JsonArray();
+
+        foreach (var arg in call.Arguments) {
+            if (string.Equals(a: arg.Name, b: "into", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                into = (GetStringOrIdent(expr: arg.Value, scope: scope) ?? "");
+            } else if (string.Equals(a: arg.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                if (arg.Value is ArrayExpressionNode values) {
+                    foreach (var value in values.Elements) {
+                        from.Add(item: WorldExpressionJson.Node(
+                            diagnostics: scope.Diagnostics,
+                            text: DocumentExpression(text: BindOperand(
+                                operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: value, form: DocumentValueForm.Expression),
+                                scope: scope
+                            ))
+                        ));
+                    }
+                } else {
+                    scope.Diagnostics.ReportError(
+                        code: PuckDiagnosticCodes.VectorOperandMismatch,
+                        message: "point(...) takes 'from' as a list of expressions, one per dimension of its space.",
+                        span: arg.Value.Span
+                    );
+                }
+            }
+        }
+
+        return new JsonObject {
+            ["$type"] = "point",
+            ["into"] = into,
+            ["from"] = from,
         };
     }
     private static JsonObject LowerMeanTransform(CallExpressionNode call, DocumentScope scope) {

@@ -2496,13 +2496,38 @@
             "title": "CellName",
             "type": "string"
           },
+          "metric": {
+            "description": "Gets how the space\u0027s vectors are admitted, compared and combined; Cosine unless the document names another.",
+            "enum": [
+              "Cosine",
+              "Euclidean"
+            ],
+            "title": "VectorMetric",
+            "x-enumDescriptions": {
+              "Cosine": "Each vector is a meaning: a unit direction of length 127 that an embedding model produced, compared by cosine similarity or dot product, with combinations renormalized to unit length.",
+              "Euclidean": "Each vector is a position: components in the author\u0027s units, quantized by the space\u0027s scale, compared by squared Euclidean distance, with combinations taken as weighted means. Any in-range vector is admitted, the origin included."
+            }
+          },
+          "scale": {
+            "description": "Gets the size of one component step of a Euclidean space, in the author\u0027s own units: a component holds a value in [-127, 127] steps, so a coordinate spans \u00B1127 \u00D7 scale. Required and positive for a Euclidean space; absent for a cosine one. Typed Decimal so a document number reads exactly; the engine computes with ScaleRaw.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "model": {
             "description": "The model name, non-empty and at most 128 characters.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "description": "The model revision, non-empty and at most 128 characters.",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "dimensions": {
             "description": "The component dimension count, in [8, 1024].",
