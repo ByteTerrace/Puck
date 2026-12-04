@@ -3141,12 +3141,17 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   after `world.wait bakes` and `world.wait residency` (60 s on a place's first side, 15 s on the others, 240 s for the
   pass). Each capture is listed in its run's `captures` with its path, a `partial` flag when a wait released unsettled,
   and the waits' answers; a capture the pass's time ran out before is listed as not taken.
-- **Where a run starts.** A windowed World boots paused and waits up to ten minutes for its `world.benchmark settled` stamp.
-  A remote client settles the same way once its body is delivered. The route requires the same stamp at the first chapter's
-  opening. A timeout or a partial opening leaves the route unrun and names what is still moving. On a paused boot the route is
+- **Where a run starts.** A windowed World boots paused and waits up to ten minutes for its own work to settle
+  (`world.benchmark settled work`: bakes and landings, residency, shaders, lighting). A remote client settles the same way
+  once its body is delivered. The route is then armed as a measured run (`settled required`) and the World resumes: it plays
+  a warm-up of `WorldBenchmarkCommandModule.WarmupSeconds` of the world's ticks on the route's first pose, unrecorded, which
+  brings the GPU clock an idle paused boot lowered back to speed and lands what the running pose and its moving lighting
+  ask for. The window's opening reads the whole `world.benchmark settled` stamp once: the World's work or GPU clock still
+  standing leaves the route unrun and names them; the device's own state alone (a relight behind its age bound) lets the
+  route play, its report and every reading stamped partial with that state, no verdict. On a paused boot the route is
   armed before the first tick. `--at <tick>` names the tick
-  the first chapter's first line lands at (otherwise four ticks after the boot), and every line then lands on the same
-  absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
+  the first chapter's first line lands at (otherwise four ticks after the boot, or the warm-up's end for a measured run), and
+  every line then lands on the same absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
   run` is `attached`, and its state hashes are informational and never compared. `--loops <n>` (1..16) plays the route
   again from the state the run left, armed as each loop ends, and the report calls the first loop cold, the second warm and
   the rest steady. A chapter arrives from whatever state the one before it left: its first tick releases every control

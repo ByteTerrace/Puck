@@ -951,7 +951,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// converges, or, with its geometry settled and no fault, whether its relight has yet to close a cycle or fell behind
     /// its age bound. Safe to read from any thread.</summary>
     /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
-    public string? MeasurementPending() {
+    public string? MeasurementPending() => MeasurementPending(behind: out _);
+    /// <summary>Names what keeps this irradiance volume from being at rest for measurement, as
+    /// <see cref="MeasurementPending()"/> does, and says whether that is the device's own standing state rather than work
+    /// still settling: under a moving lighting with its geometry settled, no fault held and a relight cycle measured, the
+    /// relight fell behind its age bound (<c>moving-relight-behind</c>). That is a frame-bar failure a player sees as
+    /// stale light, which waiting does not end; every other term settles given time.</summary>
+    /// <param name="behind">Whether the answer is the relight falling behind its age bound.</param>
+    /// <returns>The terms separated by <c>,</c>, or <see langword="null"/>.</returns>
+    public string? MeasurementPending(out bool behind) {
+        behind = false;
         lock (m_gate) {
             var names = new List<string>();
             var moving = MovingLighting;
@@ -964,7 +973,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     if (GeometryTerms(names: geometry)) {
                         names.Add(item: $"moving-geometry-settling:{string.Join(separator: '+', values: geometry)}");
                     } else if (!RecoveringFromFault) {
-                        names.Add(item: ((m_cycleStart == 0L) ? "moving-no-relight-cycle" : "moving-relight-behind"));
+                        behind = (m_cycleStart != 0L);
+                        names.Add(item: (behind ? "moving-relight-behind" : "moving-no-relight-cycle"));
                     }
                 }
             } else if (!moving && m_filling && (m_worker is { IsCompleted: false })) {

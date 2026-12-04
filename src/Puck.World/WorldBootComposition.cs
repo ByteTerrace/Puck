@@ -1191,7 +1191,7 @@ public static class WorldBootComposition {
             deviceProfile: sp.GetRequiredService<WorldDeviceProfileState>(),
             host: sp.GetRequiredService<WorldHostSettings>(),
             gpuWork: sp.GetService<IGpuWorkRegistry>(),
-            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+            measurement: sp.GetService<WorldMeasurementState>()
         ));
         services.AddSingleton<WorldDiagnostics>();
         services.AddSingleton<WorldDiagnosticOverlay>();

@@ -98,10 +98,14 @@ public static partial class BenchmarkCommand {
             routes in fresh Worlds on each backend. With --route it plays that route on each backend, in process or against
             --remote, on --seats seats.
             Each World boots paused before its first tick, waits for the renderer with authority held, applies the device
-            profile, waits (windowed, at most ten minutes) for its settled stamp to read settled, arms the route at the named
-            tick and resumes, so every line of a fresh run lands on the same absolute tick from the boot image and the run
-            measures a settled world. A World still moving at that bound, or unsettled when the window opens, refuses
-            the run and names what is still moving. A client of a remote authority boots running, since a paused boot commits no
+            profile, waits (windowed, at most ten minutes) for its own work to settle (world.benchmark settled work), arms the
+            route and resumes. A windowed run is measured (settled required): it warms up for
+            {WorldBenchmarkCommandModule.WarmupSeconds} s of the world's ticks on the route's first pose, so the GPU clock
+            comes to speed and what the running pose asks for lands, then reads the World's settled stamp once as its window
+            opens. Every line of a fresh run lands on the same absolute tick from the boot image. A World whose own work still
+            moves at the bound, or whose work or GPU clock still stands at the window's opening, refuses the run and names
+            what stands; one held only by the device's own state (a relight behind its age bound) plays, its report stamped
+            partial with that state and carrying no verdict. A client of a remote authority boots running, since a paused boot commits no
             transfer, waits for its seat's body to be handed over and delivered, then settles the same way, and its runs are
             attached. Nothing in a run pauses, settles or waits. A windowed World opens at the device profile's frame bar unless --width and --height name a size.
             report.json (puck.bench.v1) holds, for each run, every loop's chapters: arrival, end state hash, frame statistics
@@ -659,22 +663,24 @@ public static partial class BenchmarkCommand {
     // How long a windowed World may take to settle before a reading starts.
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromMinutes(minutes: 10);
 
-    // Waits for the same World stamp used at the window's ends. Returns a refusal naming what stood if the wait expires.
-    private static string? WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print) {
+    // Waits for a World stamp to read settled: by default the one used at the window's ends; a measured route's paused
+    // boot asks for its own work's alone ("world.benchmark settled work"), since the GPU clock comes to speed only in the
+    // run's warm-up. Returns a refusal naming what stood if the wait expires.
+    private static string? WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print, string stamp = "world.benchmark settled") {
         var clock = Stopwatch.StartNew();
         var told = TimeSpan.Zero;
-        var stamp = MeasurementState.Unknown;
+        var read = MeasurementState.Unknown;
         string? readError = null;
 
         while (!budget.Expired) {
             var remaining = (SettleTimeout - clock.Elapsed);
             if (remaining <= TimeSpan.Zero) { break; }
-            var answer = live.Run("world.benchmark settled", Math.Min(30, (int)Math.Ceiling(remaining.TotalSeconds)));
+            var answer = live.Run(stamp, Math.Min(30, (int)Math.Ceiling(remaining.TotalSeconds)));
             if (answer.Ok) {
-                stamp = ParseSettledStamp(answer: answer);
+                read = ParseSettledStamp(answer: answer);
                 readError = null;
-                if ((stamp == MeasurementState.Settled) && (clock.Elapsed < SettleTimeout) && !budget.Expired) {
-                    print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: World reported settled after {clock.Elapsed.TotalSeconds:0} s\n"));
+                if ((read == MeasurementState.Settled) && (clock.Elapsed < SettleTimeout) && !budget.Expired) {
+                    print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: World reported settled ({stamp}) after {clock.Elapsed.TotalSeconds:0} s\n"));
                     return null;
                 }
             } else {
@@ -682,12 +688,12 @@ public static partial class BenchmarkCommand {
             }
             if ((clock.Elapsed - told) >= ProgressInterval) {
                 told = clock.Elapsed;
-                print($"{Verb}: settling: {stamp}\n");
+                print($"{Verb}: settling: {read}\n");
             }
             _ = budget.Token.WaitHandle.WaitOne(PollInterval);
         }
         var failure = (readError ?? budget.Reason);
-        return string.Create(CultureInfo.InvariantCulture, $"the World did not settle after {clock.Elapsed.TotalSeconds:0} s ({stamp}){(failure is null ? string.Empty : $"; {failure}")}");
+        return string.Create(CultureInfo.InvariantCulture, $"the World did not settle after {clock.Elapsed.TotalSeconds:0} s ({read}){(failure is null ? string.Empty : $"; {failure}")}");
     }
 
     // The window size arguments: the named size, or the device profile's frame bar.
@@ -708,7 +714,9 @@ public static partial class BenchmarkCommand {
     // waits for the World's own report. With a remote authority this verb started, the authority's own tick accounting
     // over the span the route plays is read from its console and written into the run's report beside the client's.
     private static Outcome PlayRoute(string directory, SweepWorld live, SweepWorld? authority, RunOptions options, ParseResult parse, bool paused, Play play, string prefix, int seats, SuiteBudget budget, Action<string> print, bool requireSettled) {
-        if (requireSettled && (WaitForSettled(budget: budget, live: live, print: print) is { } refusal)) {
+        // A measured run's World settles its own work before it arms; the GPU clock and what the running first pose asks
+        // for come in the run's warm-up, and the World tests the whole stamp once, at the window's opening.
+        if (requireSettled && (WaitForSettled(budget: budget, live: live, print: print, stamp: "world.benchmark settled work") is { } refusal)) {
             throw new TimeoutException($"the route '{play.Route}' was not armed: {refusal}");
         }
         var timeout = parse.GetValue(options.Timeout);

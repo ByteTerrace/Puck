@@ -20,7 +20,7 @@ puck benchmark --route gallery-quick
 puck benchmark --route gallery
 ```
 
-The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes the walks. The CLI polls `world.benchmark settled` before arming a windowed route. The World requires that same `WorldMeasurementState` answer at the first chapter's opening before it admits the route's first input. If settling times out or the opening check fails, the leg is unrun and reports what was still moving.
+The [gallery guide](../../worlds/gallery/README.md#benchmark-routes) describes the walks. The CLI polls `world.benchmark settled work` (the World's own work, which a paused boot finishes) before arming a windowed route. The run warms up on the route's first pose for a fixed span of running ticks, then reads the whole `WorldMeasurementState` answer once at the first chapter's opening, before it admits the route's first input. If settling times out, or the World's work or GPU clock still stands at the opening, the leg is unrun and reports what was still moving; the device's own state alone (a relight behind its age bound) plays the leg stamped partial, with no verdict.
 
 The final stops hold a stationary view while the World keeps running at its normal pace. The run's `settled` and the closing chapter's `settledAtEnd` read the same closing mark. A detail tier that the walk requested and that still owes a bake at that mark makes the run partial. Its pending work remains visible in the report.
 
