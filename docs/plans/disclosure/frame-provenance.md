@@ -3,444 +3,476 @@
 A window may draw a session's picture from a scene another stream feeds (its
 world's own replica, a shared scene's lead, a stream relayed from another
 process) only while the authority says that stream's picture is the session's.
-[The withdrawal chokepoint](withdrawal-chokepoint.md#every-proof-holds-from-a-record)
-built that as a proof with a range and a frame stamp, compared at the frame
-door. Four review rounds each found a race in it, and the fourth found nine
-(B1 to B9 below). This memo replaces the approach. Nothing here is built.
+[The withdrawal chokepoint](withdrawal-chokepoint.md#7-two-viewers-share-only-on-the-authoritys-proof)
+built that as a proof compared at a frame door, and review rounds kept finding
+races in it (B1 to B9 below). A design that replaced the proof with coverage
+records carried by the stream was reviewed in turn and rated unsound (P1 to
+P11 below). This memo answers a different question first. Nothing here is
+built.
+
+## The question: is drawing one stream's scene for another session worth this boundary now?
+
+**No. This memo recommends deferring it.** Each session is drawn only from the
+mirror its own stream feeds, and there is no coverage, proof, stamp or frame
+door. This touches the owner's memory bar, so the lead puts it to the owner
+before any step is assigned ([what the owner is asked](#what-the-owner-is-asked)).
+
+Four reasons, in order of weight.
+
+1. **The reviews do not converge, and the cause is structural.** A stream's own
+   recipient may see everything its mirror holds at any moment, so a frame can
+   read the mirror whenever it likes and only a cut needs ordering. A session
+   drawn from another stream may see that stream's content only over part of
+   its life, and the part changes inside the stream's span. Every read of the
+   carrier then needs to know exactly which records it read, and so does every
+   product kept from it. P1 to P8 are that one requirement met at eight
+   places: the capture, the pose endpoints, emitted programs and mesh
+   stand-ins, the standing, the authority's commit, the wire image, cues, and
+   retained output. Answering them gives the whole presentation pipeline a
+   second key beside the span, and every later retained product owes that key
+   by convention.
+2. **The memory bar does not rest on it.** The owner's bar is "a world is
+   resident once however many views show it". The lead's ruling from it
+   ([decision 10](../streaming-and-memory.md#decision-10-a-world-is-resident-once-and-an-instance-is-an-overlay-on-it))
+   is that what is a function of a world's content is held once and only an
+   instance's own state is held per instance. That is built by keying each
+   store by content at its own door: one mesh region for every residency
+   (`SdfMeshRegionStore`), one library (`SdfMeshLibrary`, handed to the World's
+   residency, every routed scene and every session residency alike), one tier
+   board, one trace geometry. A second residency of a world already draws the
+   meshes the first one placed. Sharing by content key is sound without any
+   statement from the authority, because a session shares only a product of
+   content its own stream delivered. Coverage adds something else on top: one
+   scene (one mirror's draw records, shadows, lighting volume and frame work)
+   serving several sessions.
+3. **The breach has no reader today.** *(A reading of the code and the
+   chokepoint memo, not a run.)* A shared frame is drawn from a stream the
+   presenting process already holds for its own display: the in-process
+   authority's replica, which is the operator's and unfiltered by design
+   ([the shared display](withdrawal-chokepoint.md#where-the-guarantee-stops)),
+   or a remote client's own delivery (`WorldSessionRelay` shows a screen only
+   from "the stream's own picture"). No message carries a screen's rendered
+   picture to another process. The boundary therefore decides what a screen
+   shows to someone who already has the content. It starts to protect a
+   second party when a screen's picture travels (frames as a delivery, a
+   relayed window), and that work is not built.
+4. **The cost of deferring is bounded and measurable**, and is counted next.
+
+### What deferring costs
+
+Counts are from the code on this branch. The memory figures are the readings
+decision 10 recorded on the RTX 2060 (Direct3D 12, a warm store, the debug
+benchmark route) when the debug world's own session windows drew a second
+scene; they were taken before the stores were keyed by content and have not
+been taken again since.
+
+**Where a residency is added.** Sharing removes a residency only when a
+session looks at a world the presentation also draws for someone else. That is
+two cases:
+
+- a window, mirror or portal of the world a seat stands in (`SessionFeed.Home`,
+  and `WorldFramePresenter.AttachWindow` when a seat is presented in a routed
+  world);
+- two sessions the authority found alike by scene identity though their
+  disclosure classes differ (P9).
+
+A window onto a world no seat stands in builds one scene either way: the
+endpoint's today, the session's own after. Sessions of one disclosure class
+already present one mirror (`WorldImageClasses`, copied as
+`session.Mirror.Presented` in `WorldPresentationCopy.Session`), and the scene
+for a mirror is one residency however many windows show it
+(`WorldFramePresenter.AttachSharedWindow`, keyed by the mirror). So the cost is
+**one more residency per disclosure class of sessions looking at a world a
+seat stands in**, while a view of it is in sight (`JudgeBySight` parks it
+otherwise). For the gallery's self paintings and the debug world's session
+screens that is one.
+
+| Per added residency | Today, shared | Deferred |
+|---|---|---|
+| Meshes, trace geometry, tiers | Once | Once: content-keyed stores |
+| Draw records and tables | None | Its own; the reading was 7,163 groups beside the world's 7,395 |
+| Irradiance | None | Its own volume at the nested levels; the reading was 19 MB of hits and 12 MB of feedback beside the world's 62 MB and 48 MB |
+| Shadows | None | Its own cascades; the reading was about 0.5 GB across the world's and the routed residencies' entries at 2048 texels (the 2060 now authors 1024, a quarter of that) |
+| GPU per frame | One more view | The same view, plus the residency's preparation, its shadow updates, and its share of the one background budget (`WorldRenderSettings.NestedDisplayShare`), which it takes from the world's and does not add to |
+| CPU per frame | None | One more emitter, program build and pack (`WorldSessionSceneEmitter`, `SdfCompositionFrameSource`) |
+| Delivery on the authority | The session's stream, plus a scene-identity compare per delivery (`SettleSceneProof`) and a table compose per federation sink per tick (`RelaySessions`) | The same stream; the compare and the table are deleted |
+| Mirror | One per disclosure class | The same |
+
+When that reading was taken the route peaked at 5.74 GB against the 2060's
+4.83 GB cap, with the mesh region held twice (415 MB beside 250 MB). The region
+is now held once. What the route peaks at with one second scene and
+content-keyed stores is the measurement that decides how soon decision 10's
+lighting overlay is needed ([request 1](#verification-requests)).
+
+**A remote viewer loses a picture until a relay exists.** A client presenting
+its world from another authority's delivery holds no session stream. Today a
+screen that shows the client's own world is drawn from the client's own stream
+when the relayed table allows it, "so it costs no second stream and no
+composition" (`WorldSessionRelay.cs:9`). Deferred, that screen shows its
+fallback colour until the authority relays the session's own stream
+([a hosted world on a client](../remote-content.md#the-design), decision 3,
+whose step 7 is not built). The gallery's self paintings are such screens. This
+is a capability a remote player has today and would lose, and it is the first
+thing the owner is asked.
+
+**Two sessions alike only by scene identity** each keep a mirror and a
+residency. No world in the tree was counted for this case; request 1 counts
+it.
+
+### What the owner is asked
+
+Deferring gives up, until sharing is rebuilt on content keys, two things the
+owner's rulings name: one residency of the debug world and the gallery for
+their own windows (the memory bar), and a remote player's self-view screens
+(client and server play alike). The memo's case is that the first costs an
+overlay, not a second copy of the world, and that the second is owed the relay
+the remote-content plan already designs. If the owner rules that neither may
+regress even for a wave, the order changes: the relay of a session's stream
+(remote-content step 7) and decision 10's lighting overlay are built first,
+and steps 1 to 3 below land after them. The design does not change.
 
 ## Summary
 
-- **The shared cause.** A proof is taken at one moment and the state it vouches
-  for is read at another. The proof is copied on the pump, the frame is read on
-  the frame thread, the relayed table is published by the socket beside the
-  mirror it describes, and the stamp dates a frame by the newest record its
-  mirror applied, not by the oldest content the frame can read.
-- **The change.** There is no proof object to copy. Who else a stream's picture
-  may be drawn for is a record of that stream, applied by the reader through
-  the same door as its content and published with it as one value. A frame's
-  inputs and its provenance are captured in one call, by the reader that holds
-  both. The frame door asks the reader's current value one question.
-- **What it deletes.** `WorldSceneShare`, `WorldProofStart`, `WorldSceneProof`,
-  `WorldFrameDelivery`'s ticks and lag mark, the run ordinal on the wire
-  (`WorldRelayedSession.Since`), the image a new run forces
-  (`m_sessionImageOwed`), the table field the socket publishes on its own
-  (`WorldRemoteAuthority.m_sessions`), and every per-sink `SettleSceneProof`
-  call.
-- **What it costs.** One struct publication per applied record, one read of it
-  per capture, and a table compare per authority settle. No steady allocation.
-- **What it does not settle.** Seven questions need a run or a wider read; each
-  has [an owner](#open-questions-and-their-owners).
+- **The invariant shrinks** to the chokepoint's own: content travels with the
+  span it was delivered in, and a session's picture is made only from records
+  addressed to that session.
+- **What is deleted:** the proof (`WorldSceneProof`, `WorldSceneShare`,
+  `WorldProofStart`), the frame stamp (`WorldFrameDelivery`,
+  `WorldFrameStamper`), the frame door (`WorldScreenBinder.FramesShared`), the
+  relayed table (`WorldSessionRelay`, `WorldRelayedSession`), the scene
+  identity (`WorldDisclosureImages.SceneIdentity`), the join of an endpoint's
+  scene (`WorldFramePresenter.AttachWindow`) and the home view. Five whole
+  files of 799 lines and one test file of 118; the names they define appear
+  on 254 lines of 48 source files and 47 lines of 14 test files
+  (`grep -rE` over `src` and `tests` for the names listed in
+  [step 2](#implementation-steps)).
+- **What is kept:** `WorldImageClasses`, which makes sessions of one
+  disclosure one stream on the authority, and one residency per presented
+  mirror.
+- **What it does not settle:** four findings are defects whether or not
+  anything is shared (B4, B8, P6's cadence, P10), and each keeps a step.
+  One window in `WorldImageClasses` was found on the way and has
+  [a step](#implementation-steps) and [an owner](#open-questions-and-their-owners).
+- **How sharing returns:** by content key, as decision 10's overlay. A
+  residency whose static scene and lighting inputs equal another's binds the
+  other's tables. Nothing there asks whether two streams are alike.
 
 ## The invariant
 
-Three terms.
+> A frame drawn for a session reads one mirror: the one the authority feeds
+> for that session. Everything kept from that frame carries the span of that
+> mirror's stream, and is readable only while the span is current for the
+> route that reads it.
 
-- A reader's **image** is everything it holds of one stream: the document, the
-  values, both pose endpoints of every body, the solid sizes.
-- A stream's **coverage** is the authority's statement of which other sessions
-  that stream's image is also the picture of, and how fully.
-- A **run** is an unbroken stretch of one stream's records over which one
-  session stayed covered. It is named by the ordinal of the record that opened
-  it.
+"The mirror the authority feeds for a session" is the session's own
+(`WorldSessionMirror`, fed by its `WorldSessionSink`), or the mirror of the
+leader of its disclosure class while `WorldImageClasses.Judge` binds it there.
+Both are decided on the authority and travel its outbox in order.
 
-The invariant:
+The second sentence is
+[the chokepoint's invariant](withdrawal-chokepoint.md#the-invariant) unchanged.
+The first replaces its part 7 and the coverage design.
 
-> A frame is drawn for a session other than its stream's own recipient only
-> while the reader that fed the frame holds an open run for that session, in the
-> generation the frame was read in, that opened at or before the oldest record
-> whose content the frame can read.
+## The one enforcer
 
-Three facts make it checkable without comparing two moments.
+A session view has one way to obtain a residency, and it takes only the feed's
+mirror:
 
-1. Coverage is a record of the stream it is about. The reader applies it in
-   order with content and publishes both in one value, so no reader ever holds
-   a newer image under an older coverage.
-2. The authority sends a coverage record that takes a session away ahead of the
-   first content the session may not see, and one that adds a session only
-   after the last record that completes the image it is true of. Take away
-   early, add late.
-3. The reader, not the authority, numbers a run: the ordinal of the coverage
-   record that first showed the session after any record that did not.
+- `WorldScreenBinder.SessionResidencyOf`, for a session alone on its mirror;
+- the scene of a mirror several feeds present
+  (`WorldFramePresenter.AttachSharedWindow`), grouped by reference equality of
+  `SessionFeed.Mirror` in place of the proof's scene identity.
 
-## The types
+A feed's mirror comes only from the collect's copy of
+`WorldObservationSession.Mirror.Presented`. After steps 1 and 2 no value
+reaches the binder from which another scene could be chosen:
+`WorldObservationAdmission.Proof` and `Window` are deleted,
+`WorldSessionRoute.Settle` takes no endpoint, and `SessionFeed.Home` does not
+exist. A new caller has nothing to construct a shared view from, which is the
+same kind of enforcement the chokepoint lists for a residency and its route.
 
-Names are for what each piece is; an implementer may choose better ones.
-
-### The mark, published once per record
-
-`WorldImageMark` is a small struct each reader publishes after it applies a
-record's content:
-
-| Member | Meaning |
-|---|---|
-| `Stream`, `Generation`, `Open` | The span the image belongs to. |
-| `Head` | The ordinal of the latest record applied. |
-| `Snapshot` | The ordinal of the latest snapshot applied. The previous pose endpoint was current until just before it. |
-| `HistoryCurrent` | Whether every body's previous endpoint equals its current one, so the image holds no history older than `Head`. |
-| `Composing` | The reader's composing revision, which moves when what a program is emitted from moves. |
-| `Opened` | The ordinal of the latest coverage record that opened any run. |
-| `Coverage` | The coverage table in force: an immutable object, each shown row with the ordinal its run opened at. |
-
-`WorldImageMarks` is the one publisher, held by `WorldSessionMirror` and
-`WorldClient` alike. It replaces both `Applied` methods and both `Revision`
-properties. It publishes through `PublishBuffer<T>`, the existing latest-value
-handoff, so a write copies one struct and a read takes one interlocked
-increment, a copy and a decrement.
-
-A span that ends publishes a mark of the next generation, with `Head` zero and
-empty coverage, before the reader drops what it held, as `Withdraw` zeroes the
-revision first today.
-
-### The read, captured once per frame
-
-`WorldImageRead` is what a frame reads a world through. `Capture` on the reader
-is the one way to make it:
-
-1. read the mark;
-2. take the document reference, follow the state mirror, and take the body
-   image (`CaptureBodyImage`), as `WorldRoutedScene.Follow` does today in
-   three separate steps;
-3. fix the interpolation fraction for the frame;
-4. return the inputs with their `WorldFrameProvenance`.
-
-The provenance holds the publisher it came from, the stream and generation of
-the mark, and one ordinal, the **floor**:
-
-- `Head`, when `HistoryCurrent` holds or the fraction is one, so no previous
-  endpoint is read;
-- `Snapshot - 1` otherwise.
-
-Why reading the mark first is enough: the reader publishes a mark only after it
-applied the record's content, and within one generation content only moves
-forward. Everything taken in step 2 is therefore at least as new as the mark
-says. Content newer than the mark is handled at the door, below.
-
-The poses a frame blends are read from the body image with the fraction the
-read fixed. The live per-field getters (`PresentedPosition`,
-`InterpolationAlpha`) leave the surface a scene can reach, so a scene cannot
-blend a pose it did not capture.
-
-A frame whose program was emitted by an earlier capture keeps that capture's
-provenance. The newer capture confirms it, raising its floor to its own, only
-when the two marks carry the same `Composing` value: nothing a program is
-emitted from moved in between.
-
-`WorldFrameStamper` shrinks to that bookkeeping: the provenance of each
-emission not yet superseded. It holds the previous provenance object while the
-generation stands and `Opened` is not past its floor, so a steady frame
-allocates nothing. A lower floor is still true, only stricter.
-
-### The claim, held by a viewer
-
-A viewer holds a `WorldCoverageClaim`, minted only by a publisher:
-`marks.Own()` for a view of the reader's own recipient, or
-`marks.Claim(key, standing)` for a session the stream may cover. The key is
-the name the stream's authority knows the session by: the session stream's own
-random identity inside the authority's process, the screen index on a relayed
-stream.
-
-The frame door is one method, `claim.Covers(provenance)`:
-
-1. the provenance came from the claim's publisher (a reference the caller
-   never sees);
-2. the publisher's mark now is open, in the provenance's stream and generation;
-3. an own claim passes here; otherwise the mark's coverage now shows the key at
-   the standing asked, in a run whose opening ordinal is at or below the floor.
-
-`WorldScreenBinder.FramesShared` calls it for the frame the residency captured
-and the frame its tables hold, as it calls `Covers` today.
-
-Why one read of the mark is enough. A run is named by the ordinal that opened
-it. If the mark now shows a run that opened at or below the floor, that run has
-been open over every record from the floor to now, and the frame's content was
-read from records in that range. If a record took the session away and newer
-content followed, the run is gone, and a later run opened above the floor.
-
-### Coverage on the authority
-
-`Compose(server, stream)` on `WorldImageCoverage` is the one composer. Given the
-view a stream is composed through (none for the authority's own fan-out), it
-lists each session whose picture the stream's is: whole, whole but for the
-placements its disclosure varies, or withheld with a reason. It unifies
-`WorldSessionRelay.Compose` and the comparison in `SettleSceneProof`.
-
-`WorldCoverageRelay` holds the table a stream last sent and applies the
-ordering rule for every kind of stream:
-
-- `Before(now)`: the rows of the sent table that `now` no longer shows are
-  taken away, as one record, ahead of any content;
-- `After(now)`: `now` is sent whole, as one record, once the stream's image is
-  complete;
-- `Cut()`: the generation's table is forgotten.
-
-The hub's fan-out, a session sink that leads a shared scene, and the
-federation sink each hold one.
-
-### One door on the hub
-
-`Settle()` on `WorldOutputHub` brings every subscriber's image to the live world and
-says whom it covers:
-
-1. compose coverage and send `Before`;
-2. deliver the pending document, rows or values;
-3. deliver a snapshot when a step completed or step 2 delivered anything;
-4. send `After`.
-
-`DeliverDefinition`, `DeliverPresentation`, `DeliverState` and
-`DeliverSnapshot` become private to it. A step's end, an administrative drain,
-a restore, a history seek, a change to a world's observing sessions and an
-attach each call `Settle` and nothing else. A document can then not reach a
-reader without the snapshot that completes it, and an attach cannot prime from
-a world newer than the fan-out's last record.
-
-The federation sink follows the same shape inside its own delivery: `Before`
-ahead of every record of the tick (where `RelaySessions` is called now), and
-`After` once it wrote a snapshot or holds nothing accumulated.
-
-## How each question in the brief is answered
-
-1. **A stamp made from what the frame reads.** `Capture` returns inputs and
-   provenance together. The floor dates the oldest content the frame can read,
-   the previous pose endpoint included.
-2. **Proof and state as one publication.** Coverage is a record the reader
-   applies; the mark carries it with `Head`. The socket publishes nothing of
-   its own.
-3. **Attach.** `Settle` runs before the primer, so the primer and the stamp
-   describe the same world. The new session is first shown by the `After`
-   record of a settle, which every reader of the fan-out applies after the
-   content it is true of.
-4. **Liveness.** A new run needs no image. Its opening record is itself a
-   record, so a paused world's readers move `Head` to it, and a frame captured
-   after that has a floor at or above it once no history is read. A restore
-   and a session change call `Settle`, which owes nothing to drain order.
-5. **Stream identity.** The provenance names its publisher; the claim names
-   its publisher. The door compares them itself.
-6. **B8 and B9.** The sent-input ring binds to the delivery span at its one
-   writer. `WorldSceneProof` is deleted.
-
-## The findings, one by one
-
-The citations were read on this branch.
-
-**B1. A copied relay proof authorizes a newer image after withdrawal.**
-Confirmed. The socket writes the table to its own field
-(`WorldRemoteAuthority.cs:1139`) and the snapshot to the sink a few lines
-earlier, the collect copies an open proof (`WorldPresentationCopy.cs:175`,
-`Proof: proof`), and the door later captures the residency against the live
-mirror (`WorldScreenBinder.Availability.cs:274`). Cannot recur: the table is
-applied by the mirror and read from its mark at the door, nothing is copied,
-and a run a withholding record broke is not in the mark.
-
-**B2. The latest applied record does not date every input.** Confirmed.
-`DeliverDefinition` applies the document and publishes the record's ordinal
-(`WorldSessionMirror.cs:1117`), the body table is untouched, and a blended pose
-reads the previous endpoint (`WorldSessionMirror.cs:996`). The stamper then
-dates the frame from that head (`WorldFrameStamper.cs:89`). Cannot recur: the
-floor is `Snapshot - 1` while a previous endpoint can be read. The second half,
-a proof settled after a delivery that left values to a later snapshot
-(`WorldSessionSink.cs:651`, `:665`), cannot recur because no sink settles
-anything: a session is added only by `After`, which follows the snapshot.
-
-**B3. Attach puts the previous stamp on newer state.** Confirmed.
-`AttachSink` takes `OwnStamp` and then reads the live definition and builds a
-primer (`WorldDocument.Delivery.cs:95`, `:97`, `:100`); a drain delivers
-pending changes only after its batch (`WorldTick.Step.cs:100`). Cannot recur:
-attach calls `Settle` first, and the session it admits is covered from a later
-record of the fan-out, never from one already sent.
-
-**B4. The sampler refuses a same-tick snapshot.** Confirmed.
-`WorldProjectionSampler.TryProject` throws on `snapshot.Tick <=
-m_lastObservedTick` (`WorldProjectionSampler.cs:174`) before it reads `due`,
-and a paused drain emits at the tick the world stands at
-(`WorldTick.Step.cs:890`). Two changes. A snapshot at the tick last observed is
-an image the world made without stepping; it is accumulated and is always due,
-since no later tick will carry it. The sampler, the snapshot history, the own
-bodies and the sent table become one per-generation value the cut door
-(`WorldFederationProjectionSink.TakeCut`, `:264`) replaces, so a restore cannot
-leave one of them behind. No run forces an image, so `m_sessionImageOwed`
-(`:566`, `:599`) is deleted.
-
-**B5. A relayed window stays paused when its session is admitted while idle.**
-Confirmed. `SettleIdle` drains before it settles sessions
-(`WorldInstanceHost.Waves.cs:268`), and `PublishScreenSessions` only assigns
-`ObservingSites` (`WorldInstanceHost.ScreenSessions.cs:295`). Cannot recur:
-assigning a world's observing sessions is a hub operation that ends in
-`Settle`, whose `After` sends the table as a record. The order of the drain and
-the session settle no longer matters.
-
-**B6. A paused restore leaves the boot client waiting.** Confirmed. The restore
-marks the definition pending and delivers it alone
-(`WorldPersistence.Checkpoint.cs:729`), and `WorldClient.Applied` publishes a
-revision only for the span its last snapshot moved to (`WorldClient.cs:1430`).
-Cannot recur: the restore calls `Settle`, which follows the definition with a
-snapshot, and the hub has no other way to send one without the other.
-`WorldTick.PresentRestoredTimeline`, which already pairs them by hand, becomes
-the same call.
-
-**B7. `Within` trusts its caller for stream identity.** Confirmed. For a frame
-of another spanned stream `span` is true and `record` is zero
-(`WorldSceneShare.cs:216`, `:218`), and the binder makes up for it with `Names`
-(`WorldScreenBinder.Availability.cs:297`). Cannot recur: `WorldSceneShare` is
-deleted, and `claim.Covers` compares publishers itself. `Issue` taking stamps
-from its caller (`WorldSessionRelay.cs:32`) goes with it: the reader numbers
-runs from records it applied.
-
-**B8. Input history survives the prediction reset.** Confirmed. `Bind` resets
-the seat on a span move (`Puck.World/WorldSeatPrediction.cs:263`) and the clock
-at `:287`, while the ring clears only on endpoint or incarnation
-(`Puck.World.Client/WorldSeatPrediction.cs:119`) and `TryFindSent` matches
-without a span (`:155`). The ring keeps the endpoint mirror's `DeliverySpan`
-beside the endpoint and incarnation. `Record`, its one writer, clears the ring
-and the clock when any of the three moved, and `TryFindSent` finds nothing once
-the span it holds is not the mirror's.
-
-**B9. `WorldSceneProof.Close` and a forwarding wrapper.** Confirmed
-(`WorldSceneProof.cs:34`, `WorldSessionSink.cs:353`). Both are deleted, the
-first with its type and the second by calling the cursor.
+On the authority, `WorldImageClasses.Judge` is the only place a mirror is
+bound to a stream that is not its own.
 
 ## Where the guarantee stops
 
-- **One frame.** The door reads the mark once a frame. A record that takes a
-  session away is honoured from the next frame latched after the reader
-  applied it.
-- **The composer's honesty.** That `Compose` names everything a scene reads is
-  review's, as the image-class row of
-  [the hazards table](../../development/hazards.md#silent-invariants) already
-  says of `WorldImageClasses.Judge`.
-- **What reaches `Settle`.** The design assumes every change to what a session
-  may read marks a delivery pending or changes the observing sessions. It was
-  not checked for every input (open question 3).
-- **Reads outside the capture.** A camera that follows a body, a seat's
-  presented pose, audio and queued cues read the mirror directly. A cue queued
-  before a run opened can still play after it (open question 5).
-- **Program confirmation.** Raising an old program's floor rests on the
-  composing revision moving with every input a program reads.
-- **Retained render state.** Temporal history and lighting accumulated from
-  frames drawn before a run opened are the chokepoint's steps 5 and 6.
-- **Another authority's word.** A relayed table is that authority's statement
-  about its own sessions and its own content.
+- **One frame.** A cut that ingress accepts after a frame latched takes effect
+  at the next latch, as the chokepoint already says. The latched frame reads
+  only its own stream's mirror, so it shows nothing its session was not
+  delivered.
+- **A follower leaving its class.** *(Reasoned from the code, not run.)* When
+  `Judge` unbinds a follower, or closes a class because its leader's class
+  moved, the record is replayed in order (`WorldImageRecord.Apply`), but the
+  presentation learns which mirror a feed presents only from the next collect
+  (`WorldPresentationCopy.cs:195`), and the leader's mirror goes on applying
+  the leader's stream in place. A frame prepared between the unbinding and the
+  collect reads the leader's mirror for the departed session. The route does
+  hold the leader mirror's delivery span, and a class change does not end it.
+  Step 4 closes this to one frame; closing it exactly is
+  [open question 1](#open-questions-and-their-owners).
+- **A residency reused across a cut.** A picture rendered under a new span can
+  be drawn from content delivered before it until the chokepoint's step 4 (the
+  mirror per span and the holder per route) lands; `ContentAccess` covers it
+  until then. Nothing here changes that.
+- **Products shared by content.** That a mesh or a trace geometry is already
+  resident is a timing channel, as the chokepoint already places outside its
+  guarantee.
+- **What a stream is delivered** is the disclosure plan's, and that a
+  disclosure class names everything a composition reads is review's
+  ([hazards](../../development/hazards.md#silent-invariants)).
+- **Verified:** nothing was run. Every claim about behaviour is from reading.
 
-## Cost
+## The findings, one by one
 
-| Where | Work | Allocation | Locks |
-|---|---|---|---|
-| Reader, per record | One struct published | None | The publish buffer's writer lock, uncontended |
-| Reader, per coverage record | One pass over the rows to carry run ordinals | One table | None new |
-| Frame, per capture | One mark read; the document, state and body captures made today | None while no run opened past the held floor | None |
-| Frame door, per judged frame | One mark read, one row lookup | None | None |
-| Authority, per settle | One compose over the world's sessions, one compare with the table sent | A table only when it changed | None beyond the authority gate |
-| Wire | A coverage record only when a row changed | | |
+The citations were read on this branch. "Removed" means the code the finding
+is about is deleted by the step named, so the finding has no subject.
 
-`SettleSceneProof` runs once per session sink per delivery today, and the
-federation sink composes its table every tick, so the authority's work does not
-grow. The restore path gains one snapshot.
+### The earlier findings (B1 to B9)
+
+| # | Finding | Against the smaller design |
+|---|---|---|
+| B1 | A copied relay proof authorizes a newer image after withdrawal | Removed (step 3). The table the socket publishes beside the mirror (`WorldRemoteAuthority.cs:1139`) and the proof the collect copies (`WorldPresentationCopy.cs:175`) are deleted, with the door that read them (`WorldScreenBinder.Availability.cs:274`). The same shape survives once, in the class binding, and is listed above |
+| B2 | The latest applied record does not date every input | Removed (step 2). No frame is dated (`WorldFrameStamper.cs:89`). A frame reads its own stream's mirror, every endpoint of which was delivered to its session |
+| B3 | Attach puts the previous stamp on newer state | Removed (step 2). `AttachSink` settles no proof (`WorldDocument.Delivery.cs:95`), so a primer built from the live world (`:100`) is only a primer, composed through the attaching recipient's own view |
+| B4 | The sampler refuses a same-tick snapshot | Half removed. `m_sessionImageOwed` goes with the table (`WorldFederationProjectionSink.cs:566`). The rest is a defect on its own: `TryProject` throws when `snapshot.Tick <= m_lastObservedTick` (`WorldProjectionSampler.cs:174`), a paused edit emits at the tick the world stands at (`WorldTick.Step.cs:890`), and `TakeCut` (`WorldFederationProjectionSink.cs:264`) leaves the sampler's history. Step 5 |
+| B5 | A relayed window stays paused when its session is admitted while idle | Removed (step 3). No table is owed after `SettleIdle` (`WorldInstanceHost.Waves.cs:268`) or after `ObservingSites` is assigned (`WorldInstanceHost.ScreenSessions.cs:295`) |
+| B6 | A paused restore leaves the boot client waiting | Removed (step 2). Nothing waits on the boot client's revision (`WorldClient.cs:1430`); a home view no longer exists. The restore's lone definition (`WorldPersistence.Checkpoint.cs:729`) is then a liveness matter for the boot view alone, read in request 3 |
+| B7 | `Within` trusts its caller for stream identity | Removed (step 2) with `WorldSceneShare` (`WorldSceneShare.cs:212`) and the binder's `Names` test (`WorldScreenBinder.Availability.cs:297`) |
+| B8 | Input history survives the prediction reset | Stands; nothing shared is involved. Step 6, as P10 corrects it |
+| B9 | `WorldSceneProof.Close` and a forwarding wrapper | Removed (step 2): the type (`WorldSceneProof.cs:34`), and `DiscloseToReplica` (`WorldSessionSink.cs:353`) becomes a call of the cursor |
+
+### The coverage design's review (P1 to P11)
+
+**P1. `Capture` reads the mark and the content separately.** Removed. There is
+no mark. A frame's reads of the document, the state mirror and the body image
+(`WorldRoutedScene.cs:340`, `WorldSessionMirror.cs:666`) may still straddle a
+delivery, and every value they return was delivered to the session they are
+drawn for, so the straddle is a picture question and not a disclosure one. The
+finding's requirement, a committed capture version, is what sharing would owe
+if it returned by coverage; returning by content key does not owe it.
+
+**P2. `Snapshot − 1` is not the endpoint's source record.** Removed. No floor
+exists, and no baseline is certified. Prediction, which the finding asks to
+bind to its own recipient or keep out of shared frames, is only ever a seat's
+own view of its own stream.
+
+**P3. Emitted programs and mesh stand-ins carry provenance the composing
+revision misses.** Removed as a run question. A program and a stand-in belong
+to one residency, which belongs to one mirror, so their provenance is the
+route's span. What remains is the chokepoint's mesh fence (its step 7): a
+stand-in baked under one span must not be drawn under the next. The coverage
+design left that as its question 7; it is the chokepoint's step and needs
+nothing from here.
+
+**P4. Coverage must withdraw a standing and an incarnation.** Removed. No
+standing exists: `SharesAuthority`, `SharesContent` and the audience overlay's
+home view are deleted (step 1). An observation replaced at one screen index
+(`WorldInstanceHost.ScreenSessions.cs:714`) is a new stream with a new sink,
+which the chokepoint already treats as a new span, and the run comparison that
+could not tell the two apart (`WorldSessionRelay.cs:119`) is deleted. A viewer
+binds no claim, so "own access derived from the actual recipient binding" is
+the collect's `Presented` copy and nothing a caller chooses.
+
+**P5. `Settle` needs a committed outer boundary.** Removed. No `Settle` door is
+added and the hub's four delivery methods stay as they are. The coverage design's
+questions 2 to 4 (a document before simulation, every input to coverage
+reaching `Settle`, `Settle` inside a drain) dissolve. The review's correction
+stands as a fact for whoever next touches the drain: `FinishTick` builds or
+resumes the snapshot before it delivers the pending document
+(`WorldTick.Step.cs:578`).
+
+**P6. Federation must settle against the wire image it sent.** Removed for
+coverage: no addition waits on an accumulated snapshot. Its second half is a
+defect on its own and joins B4 in step 5: `Accumulate` adds a paused
+emission's `StepTicks`, which `WorldTick.Step.cs:890` fills with the last
+step's width, so making a same-tick snapshot due would count time that did not
+pass.
+
+**P7. Cues need their own audience and lifetime.** The lead's ruling put cues
+under the coverage claim; its subject is removed. A cue reaches a session's
+effects only from its own stream's queue, admitted for that recipient
+(`WorldTick.Cues.cs:16`), and what it becomes lives in that mirror's span. A
+run can no longer end inside a span. One residue: a class follower presents
+its leader's cue queue, which is right only if cue admission reads nothing of
+a view beyond what its class witnesses
+([open question 2](#open-questions-and-their-owners)).
+
+**P8. A run's end must invalidate retained output in the same span.**
+Removed. Without runs, the only lifetime a route's products have is the span,
+and the built parts of the chokepoint end them with it: the route label built
+from spans (`WorldScreenBinder.Availability.cs:202`, `:359`), the withdrawal
+reset, and the presenter's owed replacement. `SdfWorldResidency.RefusePackedFrame`
+loses its one caller and is deleted with the door.
+
+**P9. Question 6 compares two equivalence rules.** Settled by keeping one.
+The authority's class (`WorldRecipientView.cs:75`, judged at
+`WorldImageClasses.cs:59`) is the only rule under which two sessions present
+one mirror. The presentation's grouping by scene identity
+(`WorldScreenBinder.Session.cs:272`) is deleted, and feeds group by the mirror
+they present. The lead ruled that the cases the grouping reaches and the
+classes do not be counted before the grouping is deleted. The case is exactly
+the one P9 names: two sessions that differ on a row no scene reads. They keep
+separate mirrors and residencies and share meshes by content. Request 1
+counts them in the debug world; if the count is material, the answer is a
+class keyed by what a scene reads, decided on the authority, not a comparison
+in the presentation.
+
+**P10. The prediction ring must gate all reads.** Adopted; step 6. The
+submission captures the endpoint, the delivery span, the entity address and
+the clock basis before it queues the intent, and the ring and its clock are
+reachable only through a binding that checks that tuple. `Count`, `At` and
+`TryFindSent` (`Puck.World.Client/WorldSeatPrediction.cs:84`, `:143`, `:155`)
+stop being public on the ring.
+
+**P11. The cost and the landing checks.** Adopted. The cost is counted
+[above](#what-deferring-costs) by residency, with the carrier count that sizes
+it. The checks below follow the review's three kinds: name searches for
+deletions, device-free ordered-delivery checks for the two protocol steps, and
+offscreen or windowed runs, which are the lead's, for what a residency drew
+and what reached the display.
 
 ## Implementation steps
 
-Each step builds, and its check is a search or a build, not a run.
+Each step builds, and its check is a search or a build. Steps 1 to 3 are one
+push, because the proof's writer, its copy and its reader cannot stand
+without each other. Steps 4, 5 and 6 are independent of it and of each other.
 
-1. **The mark.** Add `WorldImageMark` and `WorldImageMarks`; publish from the
-   mirror and the client. Delete both `m_revision` fields and `Applied`
-   methods. *Check:* no `m_revision` in `WorldSessionMirror.cs` or
-   `WorldClient.cs`; both projects build.
-2. **The capture.** Add `Capture` and `WorldImageRead`; move
-   `WorldRoutedScene.Follow` and the presenter's follow onto it; read blended
-   poses from the read. Delete `WorldFrameDelivery` and the stamper's tick and
-   lag logic. *Check:* `PresentedPosition` and `InterpolationAlpha` are no
-   longer public on the mirror, and `Puck.World.Client` builds; no
-   `WorldFrameDelivery` in `src/`.
-3. **Coverage as a record.** Add `DeliverCoverage` to `IClientSink`; route
-   `WorldFederationResponse.Sessions` to the sink. Delete
-   `WorldRemoteAuthority.m_sessions`, `Sessions`, `RemoteSessions` and
-   `WorldRelayedSessionTable`. *Check:* none of those names in `src/`.
-4. **The authority.** Add `WorldImageCoverage` and its `Compose`, `WorldCoverageRelay`
-   and `Settle` on the hub; make the hub's four delivery methods private.
-   Delete `SettleSceneProof`, `CloseSceneProof`, `WorldSceneProof`,
-   `WorldRelayedSession.Since`, `ShownSince`, the contiguity test and
-   `m_sessionImageOwed`. *Check:* the four delivery methods have no caller outside
-   `WorldOutputHub.cs`; `DeliverPending` has one caller.
-5. **The door.** Add `WorldCoverageClaim`; `FramesShared` calls
-   `claim.Covers`. Delete `WorldSceneShare`, `WorldProofStart`, `ShareOf`'s
-   proof and the lead's second check. *Check:* no `WorldSceneShare` in `src/`.
-6. **The sampler.** Same-tick snapshots are due; per-generation sink state is
-   one value. *Check:* `TakeCut` assigns one field for that state.
-7. **The seat.** Bind the sent ring to the delivery span. *Check:* `Record`
-   reads `DeliverySpan`; `Bind` no longer resets the clock itself.
-8. **Documents.** Replace "Every proof holds from a record" and the two
-   paragraphs of [observation and display](../../architecture/worlds.md#observation-and-display)
-   that describe proofs and relayed runs; add the hazards row. *Check:*
-   `puck docs links`.
+1. **Every session view draws its own mirror.** In
+   `WorldScreenBinder.SettleSessionRoutes` a feed never becomes a home view and
+   never joins an endpoint; `GroupSharedScenes` groups by `SessionFeed.Mirror`.
+   *Deletes:* `SessionFeed.Home`, `Audience`, `FrameShared`, the `Judged`
+   members and `DoorRefusal`; `FramesShared`, `FrameShared`,
+   `CoversDrawnFrames`, `DescribeFrameDoor` and `DrawnResidencyOf`; the
+   endpoint branch of `WorldSessionRoute.Settle`;
+   `WorldFramePresenter.AttachWindow`; `WorldSessionAccess.Everything`;
+   `SdfWorldResidency.RefusePackedFrame`; the binder's audience overlay
+   (`OverlayAudienceOf`, `SetAudienceOverlays`, `WorldAudienceOverlay`).
+   *Check:* none of those names in `src/`; `WorldSessionRoute.Settle` has no
+   `WorldAuthorityEndpoint` parameter; `Puck.World.Presentation` builds.
+2. **The proof and the stamp.** *Deletes:* `WorldSceneProof.cs`,
+   `WorldSceneShare.cs` (with `WorldProofStart` and `WorldFrameDelivery`),
+   `WorldFrameStamper.cs`, `WorldDisclosureImages.SceneIdentity.cs`,
+   `SettleSceneProof`, `CloseSceneProof`, `WorldSessionObservation.SceneProof`,
+   `WorldInstanceHost.ShareOf`, `WorldObservationAdmission.Proof` and `Window`,
+   `WorldRecipientView.SceneIdentity`, `ReadsSceneInputsWhole` and
+   `FirstSceneRowWithheld`, `WorldServer.WholeSceneIdentity`, the frame
+   settings' `Delivery` member, `SessionProofLawTests`, and the image revision
+   on `WorldClient` and `WorldSessionMirror` if `puck references` shows the
+   stamper was its only reader. `DiscloseToReplica` becomes its cursor call.
+   *Check:* none of those names in `src/` or `tests/`; `Puck.World.Server`,
+   `Puck.World.Client` and `Puck.World` build.
+3. **The relayed table.** *Deletes:* `WorldSessionRelay.cs`,
+   `WorldFederationResponse.Sessions` and its codec case,
+   `WorldRemoteAuthority.m_sessions` and `RemoteSessions`,
+   `WorldFederationProjectionSink.RelaySessions`, `m_sessionsSent` and
+   `m_sessionImageOwed`, and `RelayedSessionToken` and `Relayed` in
+   `WorldPresentationCopy`. A remote viewer's self screen shows its fallback,
+   `world.nesting` says its session's stream is not relayed, and
+   [open items](../open-items.md) names remote-content step 7 as its cause.
+   *Check:* none of those names in `src/`; `Puck.World.Server` and `Puck.World`
+   build.
+4. **A class's tenure is on the route.** A follower's mirror mints a
+   `DeliverySpan` when `Follow` is replayed and ends it when `Unfollow` or the
+   class's `Withdraw` is, and `WorldScreenBinder.WalkRoute` visits it. A frame
+   latched after the unbinding then refuses the leader's mirror without
+   waiting for a collect, and everything kept from the leader's mirror for the
+   follower ends with the binding.
+   *Check, device-free, beside `StreamGenerationLawTests`:* a follower is
+   unbound and its leader is then delivered a record; a latch taken after the
+   unbinding finds the follower's route ended. This is an interleaving a run
+   cannot show.
+5. **The sampler.** A snapshot at the tick last observed is accepted in record
+   order; cadence is charged only for ticks that elapsed, so a paused
+   emission passes no step width; the sampler's history and accumulated work
+   are one per-generation value that `TakeCut` replaces.
+   *Check:* `TryProject` has no throw on an equal tick; `TakeCut` assigns one
+   field for that state; `Puck.World.Server` builds.
+6. **The seat.** P10's binding. *Check:* `Count`, `At`, `TryFindSent` and the
+   clock are not public outside the binding type; `Bind` no longer resets the
+   clock itself.
+7. **Documents.** Replace part 7 of the chokepoint, its "every proof holds
+   from a record", its enforcement row and its step 6; the three paragraphs of
+   [observation and display](../../architecture/worlds.md#observation-and-display)
+   on proofs, the relayed table and joining a destination's scene; "a window of
+   the world the presentation draws" in decision 10, which reopens; the
+   session cut lab's fifth check; and the `world.screens` door readout. The
+   hazards row for `WorldImageClasses` gains the tenure span as its enforcing
+   place. *Check:* `puck docs links`.
 
-Steps 1 and 2 land together or the tree holds two stamps. Steps 3 to 5 are one
-push for the same reason. Steps 6 and 7 are independent.
+Steps 1 to 3 change a trust boundary by removing a door, and step 4 adds one,
+so each takes an adversarial review by another family.
 
-Steps 3 to 5 change a trust boundary, so they take an adversarial review by
-another family.
+`SdfMeshAudience` and the audience argument of `SdfMeshOcclusion.Stage` lose
+their only use in step 1. They are a per-view filter over one residency's
+draws, which is what decision 10's overlay needs. Whether they are deleted now
+or kept for it is [open question 3](#open-questions-and-their-owners).
 
 ## Verification requests
 
-For the lead, each in the lab that owns session screens, headless, read with
-`world.screens`:
+For the lead. None was run by this lane.
 
-1. Paused world, one edit: the window stays covered across the edit.
-2. Paused world, a session screen added by an edit: the window is covered
-   without a step.
-3. Paused world, checkpoint restored: the window and the home view are covered
-   without a step.
-4. Remote viewer, a row withheld from the screen's session in the same
-   generation: the window pauses on the frame after the record, and no frame
-   drawn after it reads newer content.
-5. A session attached during an administrative drain that also edits: no frame
-   read before the edit is covered.
-6. A sampled federation stream, paused world, one edit: the stream stays
+1. **The residency census, before and after steps 1 to 3.** The debug world on
+   its benchmark route, settled, under the quiet lease, on the RTX 4070 and
+   the 2060: `world.residency` (the count and each residency's groups),
+   `host.memory peak`, and the frame statistics. *Expect:* one more residency
+   per disclosure class of the debug world's own session screens, no second
+   mesh region, and a peak under each device's cap. *Decides:* whether
+   decision 10's lighting overlay is the next memory step, and how many
+   sessions P9's case separates.
+2. **The windows still draw.** Windowed, the session cut lab and the debug
+   world's painting wing: each session screen shows its destination from a
+   residency `world.nesting` names as its own or its class's, and a cut shows
+   the fallback and then draws again.
+3. **A paused restore.** Paused world, a checkpoint restored: the boot view
+   shows the restored world without a step.
+4. **A remote viewer.** The loopback pair: a self screen shows its fallback
+   and `world.nesting` names why; no `Sessions` record is on the wire.
+5. **A paused edit under a sampled observer** (step 5): the stream stays
    attached and the edit reaches the viewer.
-7. `puck test --reproduce` on the benchmark world, since step 4 moves when a
-   document is delivered within a tick.
 
 ## Open questions and their owners
 
-1. **The fraction a paused boot client blends with.** If the host hands a
-   fraction below one while its world is paused, the previous endpoint stays
-   on screen and the floor stays below a new run. The mirror's own fraction
-   reaches one after a step of wall time. Owner: the lead, by request 2 on the
-   boot client. If it sticks, a coverage record sent by a settle that did not
-   step tells the reader to drop its pose history.
-2. **Document before simulation.** A step delivers pending changes before it
-   builds its snapshot. Whether any subscriber needs them earlier in the tick
-   was not read. Owner: the implementer of step 4.
-3. **Every input to coverage reaches `Settle`.** A grant that stops a session
-   observing must end in a settle. Owner: the implementer of step 4, checked by
-   the review.
-4. **`Settle` inside a drain.** The authority gate admits a nested operation
-   between an install and the batch's delivery. Whether a snapshot may be
-   built there was not read. Owner: the implementer of step 4.
-5. **Cues across a run's opening.** Decided: part of steps 3 to 5, under
-   the same rule as any frame. A cue is content a covered session reads, so
-   a cue plays for that session only under a run that opened at or before
-   the cue's record. `WorldCoverageClaim` enforces it, and the review of
-   steps 3 to 5 checks it.
-6. **Shared scenes among restricted sessions.** This is a duplicate internal
-   mechanism, not a product capability, so the team decides it.
-   `WorldImageClasses` already shares one mirror among the sessions of a
-   disclosure class. The implementer of steps 3 to 5 counts the cases the
-   scene-identity grouping reaches that `WorldImageClasses` does not:
-   - if none remain, that push deletes the grouping;
-   - if some do, the grouping stays as coverage on the lead's stream, and
-     the push names the case.
-7. **The mesh fence.** The stamper's remarks leave content an emitter keeps
-   outside its program to it. Not read. Owner: the implementer of step 2.
+1. **Closing a class departure exactly.** Step 4 leaves one frame: a frame
+   latched before the unbinding can read content the leader's mirror applied
+   while the frame was being prepared. Closing it means the leader's content
+   after a departure goes to a new scene object, which is the chokepoint's
+   step 4 (a mirror per span) with one more rule: a class that loses a member
+   retires its image, at the price of a reprime for the members that stay.
+   Owner: the lane that builds the chokepoint's step 4.
+2. **Whether a class witnesses a cue's audience.** `CueAdmission` is built
+   from the recipient's view; whether it reads anything of the view that the
+   class key (the audience text and the body policy) does not name was not
+   read. Owner: the reviewer of step 4. If it does, a stream whose snapshot
+   carried a cue is ineligible to follow, as one carrying an input record is.
+3. **The audience filter on the GPU.** Delete `SdfMeshAudience` with step 1,
+   or keep it as the door decision 10's overlay is built on. Owner: the lead.
+   This memo recommends keeping it, since the overlay is the planned return of
+   sharing and its invariant (no view's draw list holds a draw disclosed to
+   another audience) is the one the overlay needs.
+4. **The order, if the owner will not let the two capabilities lapse.** See
+   [what the owner is asked](#what-the-owner-is-asked). Owner: the owner,
+   through the lead.
 
 ## Systems considered
 
-- `PublishBuffer<T>`: used for the mark. No new publication mechanism.
-- `WorldImageClasses`: binds a follower's mirror to a leader's, in order,
-  through the outbox. It decides which mirror a session presents; coverage
-  decides which frames of it may be drawn. Kept.
-- `DeliverySpan` and `DeliveryLatch`: say whether a span was open when a frame
-  latched. They carry no ordinal, so they cannot date content inside a span.
-  The seat's binding uses them.
-- `WorldSessionMirror.CaptureBodyImage` and `FollowState`: the per-frame
-  captures the read is built from.
-- A fully immutable image per record was weighed and set aside: the state view
-  is a mutable arena under a lock, and versioning it per record is a rewrite
-  the floor makes unnecessary.
+- `WorldImageClasses`: kept as the one way two sessions present one mirror. It
+  is decided on the authority from each view's own class and ordered through
+  the outbox, so it needs no statement about content.
+- `SdfMeshRegionStore`, `SdfMeshLibrary` and its tier board,
+  `SdfMeshIrradianceScene.GeometryKey`: the content-keyed stores that hold a
+  world's content once across residencies. They are why a second residency is
+  an overlay and not a second copy.
+- `DeliverySpan`, `DeliveryLatch` and `DeliveryLabel`: the span machinery every
+  route already uses. Step 4 adds one span to it and no new mechanism.
+- `WorldFramePresenter.AttachSharedWindow`: already keyed by the mirror a scene
+  draws, so grouping by mirror needs no change to it.
+- Coverage as ordered records with a committed capture, a certified baseline
+  and a committed authority boundary (the direction its review gave) was
+  weighed and set aside: it is sound in outline, and it gives every product a
+  frame keeps a second lifetime inside its span, for a saving the
+  content-keyed stores already make most of.
+- A static whole reader (a session that reads everything by grant, so its
+  standing cannot change inside a span) was weighed and set aside. No such
+  grant exists, a session's standing today follows row policies and zone
+  membership, and adding one would be an authored surface built to rescue a
+  mechanism.
