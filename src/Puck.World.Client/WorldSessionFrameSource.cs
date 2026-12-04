@@ -1,12 +1,12 @@
-using System.Diagnostics;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
 
 /// <summary>
-/// A session view's frame source, on its own clock: the destination is independently scheduled, so the view hands its
-/// composition the interval between its own frames rather than the host's frame delta, and no interpolation fraction.
-/// Wall-clock and presentation-only: the away-seat framing it paces is not reproducible run to run. Before each capture
+/// A session view's frame source, on the destination's clock: the destination is independently scheduled, so the view
+/// hands its composition no interpolation fraction, and its scene animates on the destination's presentation time
+/// (<see cref="WorldSessionMirror.PresentationSeconds"/>, read by <see cref="WorldSessionSceneEmitter"/>), never the host's
+/// frame interval, so it stops while the destination is paused as the destination's own view does. Before each capture
 /// it has the world capture its own frame (the <c>captureHostFirst</c> action), so a window session fits against the
 /// seat camera of the frame it renders in (<see cref="WorldWindowFrustumFit.FitFrom(Func{Puck.Abstractions.Cameras.CameraSnapshot?}, Func{WorldDefinition?}, Func{WorldDefinition}, Func{WorldScreen?}, string?)"/>), whatever order the frame's
 /// residencies prepare in.
@@ -21,9 +21,6 @@ namespace Puck.World.Client;
 public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Action captureHostFirst, WorldScreenResolution? resolution = null,
     Func<SdfViewSnapshot, uint, uint, SdfViewSnapshot>? resolveResolution = null) : ISdfFrameSource {
     private readonly List<SdfViewSnapshot> m_views = [];
-
-    private bool m_hasProduced;
-    private long m_lastProduceTimestamp;
 
     /// <inheritdoc/>
     public float FarDistance => ((ISdfFrameSource)inner).FarDistance;
@@ -46,19 +43,8 @@ public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Act
     public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
         captureHostFirst();
 
-        var timestamp = Stopwatch.GetTimestamp();
-        var ownDelta = (m_hasProduced
-            ? ((float)Stopwatch.GetElapsedTime(
-                endingTimestamp: timestamp,
-                startingTimestamp: m_lastProduceTimestamp
-            ).TotalSeconds)
-            : 0f);
-
-        m_lastProduceTimestamp = timestamp;
-        m_hasProduced = true;
-
         var frame = inner.CaptureFrame(
-            deltaSeconds: ownDelta,
+            deltaSeconds: deltaSeconds,
             height: ((uint)(resolution?.Height ?? ((int)height))),
             interpolationAlpha: 0f,
             width: ((uint)(resolution?.Width ?? ((int)width)))
@@ -83,10 +69,5 @@ public sealed class WorldSessionFrameSource(SdfCompositionFrameSource inner, Act
     /// <remarks>The residency built over this source is its one reader, so its frame's claim goes with it.</remarks>
     public void ReleaseFrames() => m_frameWriter.Release();
     /// <inheritdoc/>
-    /// <remarks>The time a device loss takes to recover must not land as one giant smoothing delta on the next
-    /// frame.</remarks>
-    public void NotifyDeviceLost() {
-        ((ISdfFrameSource)inner).NotifyDeviceLost();
-        m_hasProduced = false;
-    }
+    public void NotifyDeviceLost() => ((ISdfFrameSource)inner).NotifyDeviceLost();
 }

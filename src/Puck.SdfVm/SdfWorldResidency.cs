@@ -1489,7 +1489,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var source = (SdfCompositionFrameSource)m_frameSource;
         var delta = CaptureInterval(context: in context, converging: false);
         var alpha = (float)context.InterpolationAlpha;
-        var ready = source.PrepareCapture(deltaSeconds: delta, interpolationAlpha: alpha, rebuilt: out var rebuilt);
+        var ready = source.PrepareCapture(interpolationAlpha: alpha, rebuilt: out var rebuilt);
 
         SourceWaiting = source.Waiting;
         m_capturePacking = new CapturePacking(Delta: delta, Alpha: alpha, Rebuilt: rebuilt);

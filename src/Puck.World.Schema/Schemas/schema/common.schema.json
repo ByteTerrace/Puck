@@ -5044,6 +5044,18 @@
         "Replace": "The laid program alone shades every surface, over each material\u0027s own values, whatever program the material names."
       }
     },
+    "WorldCameraClock": {
+      "enum": [
+        "World",
+        "Wall",
+        null
+      ],
+      "title": "WorldCameraClock",
+      "x-enumDescriptions": {
+        "World": "The presentation time of the world the program frames (WorldSessionMirror.PresentationSecondsAt): the camera stops when its world pauses, and a local view and a portal or session view of the same world move together.",
+        "Wall": "The process\u0027s wall clock: the camera keeps moving while its world is paused, for presentation outside the world such as a menu or an editor camera. Not reproducible run to run."
+      }
+    },
     "WorldAnchorNonNullable": {
       "description": "WHERE a placeable thing rides \u2014 the one shared pose-target vocabulary a placeable WorldCamera and a placeable WorldSpeaker both consume through the SAME resolver, distinct from HOW the thing looks at or emits from that pose (a WorldCameraProgram, a feed). The $type string is the JSON discriminator; a new anchor kind is a new derived record plus its JsonDerivedTypeAttribute line.",
       "type": "object",
@@ -15315,6 +15327,11 @@
         "shadeMode": {
           "$ref": "#/$defs/SdfShadeOverride",
           "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
+          "default": null
+        },
+        "clock": {
+          "$ref": "#/$defs/WorldCameraClock",
+          "description": "The clock the program moves on over time; absent, the world\u0027s (World).",
           "default": null
         }
       },

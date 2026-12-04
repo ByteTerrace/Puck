@@ -58,12 +58,20 @@ decision, not part of making one.
 ## Camera programs
 
 A camera rig answers one question every frame: given a subject's anchor,
-where is the eye, where is it looking, and at what field of view? The rig also
-receives the presentation clocks (`SdfCameraClock`) for camera-only motion.
+where is the eye, where is it looking, and at what field of view?
 
 ```text
-(Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock);
+(Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor);
 ```
+
+A rig reads no clock of its own. What moves a camera over time is a bound or
+keyed operand, which its host fills at the presented tick of the world it
+frames, and the boom its `dynamics` row eases, which a named camera's host
+(`WorldNamedCameraFramer`) eases on the program's `clock`: the world's
+presentation time by default (`WorldSessionMirror.PresentationSecondsAt`), so the
+camera stops while its world is paused and a local view and a portal view of one
+world move together; or, with `clock: Wall`, the process's wall clock, for a
+camera that stands outside the world, such as a menu's or an editor's.
 
 A world authors its cameras as camera programs: authored ops, subjects and
 state bindings that `WorldCameraRigCompiler` compiles into one presentation rig

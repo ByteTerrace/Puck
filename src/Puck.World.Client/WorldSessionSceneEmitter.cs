@@ -4,7 +4,6 @@ using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
 using Puck.Text;
@@ -117,6 +116,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private readonly WorldSessionStampSource m_source;
 
     private SdfProgram? m_lastProgram;
+    private WorldPresentationStep m_worldClock;
     // The WINDOW projection's per-produced-frame override — set by WorldScreenBinder.Publish (the one place with access
     // to both the local eye and the border pair's two face rows) before the render graph renders this view.
     // Null (the default, and every non-window session's steady state) leaves Dress on the ordinary camera path below.
@@ -309,10 +309,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
         if (row is { } cameraRow) {
             var cameras = Cameras.GetValue(key: mirror, derive: static held => new SessionCameras(mirror: held));
-            var clock = new SdfCameraClock(
-                AuthoritativeTick: mirror.Tick,
-                PresentationSeconds: ((float)mirror.PresentationSeconds)
-            );
+            var worldSeconds = mirror.PresentationSeconds;
             WorldNamedCameraPose pose;
 
             lock (cameras) {
@@ -323,12 +320,12 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                     anchors: cameras.Anchors,
                     camera: cameraRow,
                     client: null,
-                    clock: in clock,
                     definition: definition,
                     domains: domains,
                     facts: cameras,
                     mirror: cameras.State,
-                    slot: 0
+                    slot: 0,
+                    worldSeconds: worldSeconds
                 );
             }
 
@@ -378,8 +375,12 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         );
 
         m_lastProgram = program;
-        // The pool's replay cursors advance on this view's own produced-frame interval, latched for the next pack.
-        m_pool.Tick(deltaSeconds: deltaSeconds);
+        // The pool's animation advances on the destination's presentation clock, as the destination's own local view's
+        // does (WorldFramePresenter), so it stops while that world is paused; the host frame's interval moves nothing
+        // of the world.
+        var worldSeconds = m_mirror.PresentationSeconds;
+
+        m_pool.Tick(deltaSeconds: m_worldClock.Advance(seconds: worldSeconds));
 
         var fitted = m_windowFit?.Invoke();
         var camera = (fitted?.Camera ?? ResolveCamera(
@@ -429,7 +430,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             content: new SdfFrameContent(
                 Program: program,
                 ProgramChanged: programChanged,
-                Time: 0f,
+                Time: ((float)worldSeconds),
                 Views: m_views
             ) {
                 // The destination's own presented tick, never the viewer's, so its sky and media show its authority's time.

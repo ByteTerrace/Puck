@@ -7197,6 +7197,8 @@ export type WorldCameraBoom = {
   step: number;
 };
 
+export type WorldCameraClock = "World" | "Wall";
+
 export type WorldCameraHistory = "Kept" | "None" | "Trail";
 
 /**
@@ -7235,6 +7237,10 @@ export type WorldCameraProgram = {
    * How Shade meets each material's own program: laid over it (the default, Wrap), or replacing it.
    */
   shadeMode?: SdfShadeOverride | null;
+  /**
+   * The clock the program moves on over time; absent, the world's (World).
+   */
+  clock?: WorldCameraClock | null;
 };
 
 /**

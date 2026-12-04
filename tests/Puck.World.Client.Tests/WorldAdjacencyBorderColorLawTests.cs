@@ -120,7 +120,7 @@ public sealed class WorldAdjacencyBorderColorLawTests {
         );
         var builder = new SdfProgramBuilder();
 
-        var context = new SdfEmitContext(false, 0f, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(false, Vector3.Zero, Vector3.Zero, 0);
 
         // The live build bakes the post's bound color into the border.
         if (emitter.OwnsMaterialScope) {

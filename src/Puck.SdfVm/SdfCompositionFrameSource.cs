@@ -146,7 +146,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private SdfSampledSet? m_sampled;
     // The words the held program differs in from the one held before it, when its background build measured them.
     private SdfProgramDelta? m_programDelta;
-    private float m_time;
     // What a background build hands the program it finished (ObserveBuilds), and the transforms the build's program was
     // emitted under, copied at the emission: one build runs at a time, so the next emission waits for this one's to finish.
     private Action<SdfProgram, IReadOnlyList<DynamicTransform>>? m_built;
@@ -440,7 +439,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             var firstInstance = builder.InstanceCount;
             var emitContext = new SdfEmitContext(
                 Probe: context.Probe,
-                Time: context.Time,
                 RenderOrigin: context.RenderOrigin,
                 ParkPosition: context.ParkPosition,
                 SlotBase: m_slotBases[index],
@@ -683,7 +681,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
             var context = new SdfEmitContext(
                 Probe: false,
-                Time: m_time,
                 RenderOrigin: Vector3.Zero,
                 ParkPosition: ParkPosition,
                 SlotBase: m_slotBases[index],
@@ -845,7 +842,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// current slot layout films nothing and packs nothing, so the frame a residency holds keeps its transforms and the
     /// moved set loses no row; <see cref="Waiting"/> names why.</remarks>
     public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
-        if (!PrepareCapture(deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha, rebuilt: out var rebuilt)) { return null; }
+        if (!PrepareCapture(interpolationAlpha: interpolationAlpha, rebuilt: out var rebuilt)) { return null; }
         PackCapture(rebuilt: rebuilt);
         return FinishCapture(width: width, height: height, deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha);
     }
@@ -891,16 +888,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     }
 
     // Program adoption and emitter preparation run before a fork. The host may latch shared presentation inputs here.
-    internal bool PrepareCapture(float deltaSeconds, float interpolationAlpha, out bool rebuilt) {
+    internal bool PrepareCapture(float interpolationAlpha, out bool rebuilt) {
         // A disposed composition builds nothing again, whose claim nothing would release, and films nothing.
         if (m_disposed) {
             rebuilt = false;
             return false;
         }
-        m_time += MathF.Max(
-            x: deltaSeconds,
-            y: 0f
-        );
         m_interpolationAlpha = interpolationAlpha;
 
         // Captured BEFORE the build, deliberately, and into PENDING rather than straight into the built record. Both
@@ -948,7 +941,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             var builder = EmitProgram(
                 context: new SdfEmitContext(
                     Probe: false,
-                    Time: m_time,
                     RenderOrigin: Vector3.Zero,
                     ParkPosition: ParkPosition,
                     SlotBase: 0,
