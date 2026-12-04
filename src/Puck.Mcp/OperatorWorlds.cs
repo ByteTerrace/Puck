@@ -562,28 +562,12 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         };
     }
     // The last nonblank line a World wrote to standard error, or null while it has written none or its log cannot be read.
-    private static string? LastLine(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream, encoding: Encoding.UTF8);
-
-            return reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: '\n').LastOrDefault();
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            return null;
-        }
-    }
+    private static string? LastLine(string path) => Puck.Hosting.LiveFiles.ReadLines(path: path)?.LastOrDefault();
     // The last lines a World wrote to standard error, for a refusal that says why it never attached.
-    private static string Tail(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream, encoding: Encoding.UTF8);
-            var lines = reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n');
-
-            return ((lines.Length == 0) ? string.Empty : $"{Environment.NewLine}Last stderr lines:{Environment.NewLine}{string.Join(separator: Environment.NewLine, values: lines.TakeLast(count: 8).Select(selector: static line => line.TrimEnd(trimChar: '\r')))}");
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
-            return string.Empty;
-        }
-    }
+    private static string Tail(string path) =>
+        ((Puck.Hosting.LiveFiles.ReadLines(path: path) is { Length: > 0 } lines)
+            ? $"{Environment.NewLine}Last stderr lines:{Environment.NewLine}{string.Join(separator: Environment.NewLine, values: lines.TakeLast(count: 8))}"
+            : string.Empty);
     // The checkout a start boots from: the adapter's own, or another worktree of its repository by absolute path.
     private async Task<(string? Checkout, string? Refusal)> CheckoutAsync(string? requested, CancellationToken cancellationToken) {
         var own = Normalize(path: launch!.Checkout);

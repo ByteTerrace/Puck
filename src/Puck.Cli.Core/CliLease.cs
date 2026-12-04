@@ -5,6 +5,7 @@ using Puck.Confinement;
 using Puck.Hosting;
 using Puck.Maths;
 using static Puck.Hosting.LeaseFiles;
+using static Puck.Hosting.LiveFiles;
 
 namespace Puck.Cli;
 

@@ -53,22 +53,10 @@ public static class LeaseFiles {
         for (var slot = 2; (slot <= SharedSlots); slot++) { yield return (first + "." + slot.ToString(provider: CultureInfo.InvariantCulture)); }
     }
 
-    /// <summary>Reads a small metadata file's non-empty trimmed lines without stopping its writer from replacing or deleting
-    /// it.</summary>
-    /// <param name="path">The file.</param>
-    /// <returns>The lines, or <see langword="null"/> when the file is absent or unreadable.</returns>
-    public static string[]? ReadLines(string path) {
-        try {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream: stream);
-
-            return reader.ReadToEnd().Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: '\n');
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { return null; }
-    }
     /// <summary>Reads a slot's holder file.</summary>
     /// <param name="directory">The slot directory.</param>
     /// <returns>Its lines, or <see langword="null"/> when no holder file is readable.</returns>
-    public static string[]? ReadHolder(string directory) => ReadLines(path: Path.Combine(path1: directory, path2: HolderFile));
+    public static string[]? ReadHolder(string directory) => LiveFiles.ReadLines(path: Path.Combine(path1: directory, path2: HolderFile));
     /// <summary>Reads the process a holder file or ticket names.</summary>
     /// <param name="lines">The file's lines.</param>
     /// <returns>The process id and start ticks, or <see langword="null"/> when the metadata is unrecognized.</returns>
@@ -121,5 +109,5 @@ public static class LeaseFiles {
     /// <param name="owner">The owner's holder or ticket lines.</param>
     /// <returns>The values, or <see langword="null"/> when the sidecar is absent or names another process.</returns>
     public static string[]? Owned(string sidecar, string[] owner) =>
-        (((owner.Length >= 4) && (ReadLines(path: sidecar) is [var pid, var ticks, .. var values]) && (pid == owner[2]) && (ticks == owner[3])) ? values : null);
+        (((owner.Length >= 4) && (LiveFiles.ReadLines(path: sidecar) is [var pid, var ticks, .. var values]) && (pid == owner[2]) && (ticks == owner[3])) ? values : null);
 }
