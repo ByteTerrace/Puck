@@ -31,21 +31,12 @@ public sealed partial class StateArena {
 
         ref readonly var layout = ref m_layout[rowOrdinal];
 
-        if (
-            (layout.MaskWordStart < 0) ||
-            (((uint)index) >= ((uint)layout.MaskCount)) ||
-            (m_maskWords is null)
-        ) {
-            return default;
-        }
-
-        var word = (layout.MaskWordStart + (index * 4));
-
-        return new ClosedBitset256(
-            Word0: ((ulong)m_maskWords[word]),
-            Word1: ((ulong)m_maskWords[(word + 1)]),
-            Word2: ((ulong)m_maskWords[(word + 2)]),
-            Word3: ((ulong)m_maskWords[(word + 3)])
+        return (((layout.MaskWordStart < 0) || (((uint)index) >= ((uint)layout.MaskCount)))
+            ? default
+            : DrawnMaskAt(
+                index: index,
+                layout: in layout
+            )
         );
     }
     /// <summary>Reads one cell's <see cref="StateCellBehavior"/> override.</summary>
@@ -160,7 +151,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the clock was stored.</returns>
     public bool TryWriteClock(int rowOrdinal, CellKey key, long epochTick, long epochEngineTick, long y0, long v0, long substepTicks, out string reason) {
-        if (!m_layout.HasColumn(column: ArenaColumn.ClockSet, row: rowOrdinal) || ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))) {
+        if (!WritesRuntimeColumn(column: ArenaColumn.ClockSet, rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' declares no writable clock";
             return false;
         }
@@ -183,35 +174,13 @@ public sealed partial class StateArena {
             return false;
         }
 
-        WriteNumber(
-            column: ArenaColumn.ClockEpochTick,
-            index: slot,
-            value: epochTick
-        );
-        WriteNumber(
-            column: ArenaColumn.ClockEpochEngineTick,
-            index: slot,
-            value: epochEngineTick
-        );
-        WriteNumber(
-            column: ArenaColumn.ClockY0,
-            index: slot,
-            value: y0
-        );
-        WriteNumber(
-            column: ArenaColumn.ClockV0,
-            index: slot,
-            value: v0
-        );
-        WriteNumber(
-            column: ArenaColumn.ClockSubstepTicks,
-            index: slot,
-            value: substepTicks
-        );
-        WriteNumber(
-            column: ArenaColumn.ClockSet,
-            index: slot,
-            value: 1L
+        WriteClockAt(
+            epochEngineTick: epochEngineTick,
+            epochTick: epochTick,
+            slot: slot,
+            substepTicks: substepTicks,
+            v0: v0,
+            y0: y0
         );
 
         reason = string.Empty;
@@ -270,6 +239,31 @@ public sealed partial class StateArena {
             return false;
         }
 
+        WriteDrawnMaskAt(
+            index: index,
+            layout: in layout,
+            mask: in mask
+        );
+
+        return true;
+    }
+    // The four words of one drawn mask, the one layout every mask read and write shares. The caller has admitted
+    // the row as a draw site and the index as one of its contexts.
+    private ClosedBitset256 DrawnMaskAt(in ArenaRowLayout layout, int index) {
+        if (m_maskWords is not { } words) {
+            return default;
+        }
+
+        var word = (layout.MaskWordStart + (index * 4));
+
+        return new ClosedBitset256(
+            Word0: ((ulong)words[word]),
+            Word1: ((ulong)words[(word + 1)]),
+            Word2: ((ulong)words[(word + 2)]),
+            Word3: ((ulong)words[(word + 3)])
+        );
+    }
+    private void WriteDrawnMaskAt(in ArenaRowLayout layout, int index, in ClosedBitset256 mask) {
         var word = (layout.MaskWordStart + (index * 4));
 
         WriteNumber(
@@ -292,8 +286,6 @@ public sealed partial class StateArena {
             index: (word + 3),
             value: ((long)mask.Word3)
         );
-
-        return true;
     }
     /// <summary>Writes a ring row's history cursor.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
@@ -341,7 +333,7 @@ public sealed partial class StateArena {
     /// <remarks>A lattice row's cells are addressed by topology cell ordinal without interning a key per cell,
     /// which is what a whole-board sweep needs.</remarks>
     public bool TryWriteObservationAt(int rowOrdinal, int position, StateObservation? observation) {
-        if (!m_layout.HasColumn(column: ArenaColumn.Observation, row: rowOrdinal) || ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))) {
+        if (!WritesRuntimeColumn(column: ArenaColumn.Observation, rowOrdinal: rowOrdinal)) {
             return false;
         }
         if (!TryPresentSlotAt(
@@ -408,11 +400,7 @@ public sealed partial class StateArena {
     /// <remarks>The arena copies an arbitrary reader list into its immutable, tightly sized representation. Passing
     /// back a visibility read from the arena reuses that representation.</remarks>
     public bool TryWriteVisibility(int rowOrdinal, CellKey key, StateVisibility? visibility) {
-        if (!m_layout.HasColumn(column: ArenaColumn.Visibility, row: rowOrdinal) || ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) || !TryPresentSlot(
-            key: key,
-            rowOrdinal: rowOrdinal,
-            slot: out var slot
-        ) ||
+        if (!TryRuntimeSlot(column: ArenaColumn.Visibility, key: key, rowOrdinal: rowOrdinal, slot: out var slot) ||
             !StateVisibilityStorage.TryNormalize(
             bytes: out var bytes,
             normalized: out var normalized,
@@ -463,12 +451,33 @@ public sealed partial class StateArena {
             words: m_presence
         );
     }
-    private bool TryWriteCellNumber(int rowOrdinal, CellKey key, ArenaColumn column, long value) {
-        if (!m_layout.HasColumn(column: column, row: rowOrdinal) || ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) || !TryPresentSlot(
+    // Whether a runtime-state column of this row takes a write here: the row stores the column, and a pool's row is
+    // written only inside a pool mutation.
+    private bool WritesRuntimeColumn(ArenaColumn column, int rowOrdinal) => (
+        m_layout.HasColumn(
+        column: column,
+        row: rowOrdinal
+    ) &&
+        ((m_poolMutationDepth != 0) || !m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))
+    );
+    // The slot a key-addressed runtime-state write lands in: the column takes a write and the cell holds a value.
+    private bool TryRuntimeSlot(ArenaColumn column, int rowOrdinal, CellKey key, out int slot) {
+        slot = -1;
+
+        return (
+            WritesRuntimeColumn(
+            column: column,
+            rowOrdinal: rowOrdinal
+        ) &&
+            TryPresentSlot(
             key: key,
             rowOrdinal: rowOrdinal,
-            slot: out var slot
-        )) {
+            slot: out slot
+        )
+        );
+    }
+    private bool TryWriteCellNumber(int rowOrdinal, CellKey key, ArenaColumn column, long value) {
+        if (!TryRuntimeSlot(column: column, key: key, rowOrdinal: rowOrdinal, slot: out var slot)) {
             return false;
         }
 
@@ -481,11 +490,7 @@ public sealed partial class StateArena {
         return true;
     }
     private bool TryWriteCellReference(int rowOrdinal, CellKey key, ArenaColumn column, object? value) {
-        if (!m_layout.HasColumn(column: column, row: rowOrdinal) || ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) || !TryPresentSlot(
-            key: key,
-            rowOrdinal: rowOrdinal,
-            slot: out var slot
-        )) {
+        if (!TryRuntimeSlot(column: column, key: key, rowOrdinal: rowOrdinal, slot: out var slot)) {
             return false;
         }
 

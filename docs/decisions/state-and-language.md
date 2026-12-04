@@ -1108,9 +1108,9 @@ members in the same order (rule 4).
 **The state a member keeps follows the same set.** A row keyed by the bodies
 players hold declares no cell and no capacity: the rule that sweeps `$players`
 reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write mints
-the body's cell, for a number and for a text alike (`StateArena.TryWriteTextOrMint`,
-reached through `ArenaEffectHost.ApplyText`; the number's door is
-`TryWriteLiveOrMint`), growing the row when it is full. A row seeded for a count of
+the body's cell, for a number and for a text alike (`ArenaEffectHost.ApplyCell`
+reaches `StateArena.TryWriteOrMint` for a text and `TryWriteLiveOrMint` for a
+number, both minting through one arm), growing the row when it is full. A row seeded for a count of
 bodies, or sized by one, names the number of players a world can hold, and a body
 beyond it either reads absent in a comparison that then never fires or has its text
 write refused. `worlds/standard/player-rows.puck` holds the declaration forms. A rule

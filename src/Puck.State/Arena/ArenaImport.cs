@@ -503,28 +503,12 @@ public sealed partial class StateArena {
             (row.DrawnMasks is { } masks)
         ) {
             for (var index = 0; (index < masks.Count); index++) {
-                var word = (layout.MaskWordStart + (index * 4));
                 var mask = masks[index];
 
-                WriteNumber(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: word,
-                    value: ((long)mask.Word0)
-                );
-                WriteNumber(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 1),
-                    value: ((long)mask.Word1)
-                );
-                WriteNumber(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 2),
-                    value: ((long)mask.Word2)
-                );
-                WriteNumber(
-                    column: ArenaColumn.DrawnMaskWord,
-                    index: (word + 3),
-                    value: ((long)mask.Word3)
+                WriteDrawnMaskAt(
+                    index: index,
+                    layout: in layout,
+                    mask: in mask
                 );
             }
         }

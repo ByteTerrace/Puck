@@ -208,32 +208,28 @@ public sealed partial class StateArena {
     /// <remarks>Only a missing cell mints, so a refusal of a cell the row holds reports the write's own reason.
     /// Every other shape's addresses are its own — a lattice's topology keys, a ring's slot indices, a slot row's
     /// reserved key — so a write naming an address such a row does not hold is refused by the write door, never
-    /// minted beside them. The stored door sets a traited cell's base and leaves its clock where it is;
-    /// <see cref="TryWriteLiveOrMint"/> is the door that rebases it.</remarks>
-    public bool TryWriteOrMint(int rowOrdinal, CellKey key, CellValue value, out CellName? evicted, out string reason) {
-        if (MintsAbsent(
+    /// minted beside them. A value of a kind the row does not store is refused by the write door too. Any kind
+    /// passes this door, a text or vector value included. The stored door sets a traited cell's base and leaves
+    /// its clock where it is; <see cref="TryWriteLiveOrMint"/> is the door that rebases it.</remarks>
+    public bool TryWriteOrMint(int rowOrdinal, CellKey key, CellValue value, out CellName? evicted, out string reason) => (
+        TryMintAbsent(
+            door: WriteDoor.Stored,
+            evicted: out evicted,
             key: key,
-            rowOrdinal: rowOrdinal
-        )) {
-            return TryMintEvicting(
-                evicted: out evicted,
-                key: out _,
-                name: m_keys[key],
+            minted: out var minted,
+            operand: 0L,
+            reason: out reason,
+            rowOrdinal: rowOrdinal,
+            value: in value
+        )
+            ? minted
+            : TryWrite(
+                key: key,
                 reason: out reason,
                 rowOrdinal: rowOrdinal,
                 value: value
-            );
-        }
-
-        evicted = null;
-
-        return TryWrite(
-            key: key,
-            reason: out reason,
-            rowOrdinal: rowOrdinal,
-            value: value
-        );
-    }
+            )
+    );
     /// <summary>Attempts an explicit numeric write through the live door — rebasing a traited cell's clock, as
     /// <see cref="TryWriteLive(int, CellKey, long, StateWriteKind, in ArenaTime, out string)"/> does — minting
     /// the cell when a keyed or ordered row holds none under the key.</summary>
@@ -249,95 +245,90 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the value was stored.</returns>
     /// <remarks>Mints on exactly the terms <see cref="TryWriteOrMint"/> does. A text or vector row takes no numeric
     /// write and is refused by the write door.</remarks>
-    public bool TryWriteLiveOrMint(int rowOrdinal, CellKey key, long operand, StateWriteKind write, in ArenaTime time, out CellName? evicted, out string reason) {
-        if (
-            MintsAbsent(
+    public bool TryWriteLiveOrMint(int rowOrdinal, CellKey key, long operand, StateWriteKind write, in ArenaTime time, out CellName? evicted, out string reason) => (
+        TryMintAbsent(
+            door: WriteDoor.Live,
+            evicted: out evicted,
             key: key,
-            rowOrdinal: rowOrdinal
-        ) &&
-            (m_layout[rowOrdinal].Kind is not (CellKind.Text or CellKind.Vector))
-        ) {
-            return TryMintEvicting(
-                evicted: out evicted,
-                key: out _,
-                name: m_keys[key],
-                reason: out reason,
-                rowOrdinal: rowOrdinal,
-                value: CellValue.FromNumber(
-                    kind: m_layout[rowOrdinal].Kind,
-                    raw: operand
-                )
-            );
-        }
-
-        evicted = null;
-
-        return TryWriteLive(
-            key: key,
+            minted: out var minted,
             operand: operand,
             reason: out reason,
             rowOrdinal: rowOrdinal,
-            time: in time,
-            write: write
-        );
-    }
-
-    /// <summary>Attempts to set one text cell, minting the cell when a keyed or ordered row holds none under the
-    /// key, as <see cref="TryWriteLiveOrMint"/> does for a number.</summary>
-    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
-    /// <param name="key">The cell key, resolved by this arena's key table.</param>
-    /// <param name="text">The text to store.</param>
-    /// <param name="evicted">The name of the cell a mint dropped from a full evicting row, or
-    /// <see langword="null"/>.</param>
-    /// <param name="reason">Why the write or the mint was refused, or empty on success.</param>
-    /// <returns><see langword="true"/> when the text was stored.</returns>
-    /// <remarks>Mints on exactly the terms <see cref="TryWriteOrMint"/> does, so a rule writing <c>row[$each]</c>
-    /// lands the same way on a text row as on a number row. A row of another kind is refused by the write door.</remarks>
-    public bool TryWriteTextOrMint(int rowOrdinal, CellKey key, string text, out CellName? evicted, out string reason) {
-        if (
-            MintsAbsent(
-            key: key,
-            rowOrdinal: rowOrdinal
-        ) &&
-            (m_layout[rowOrdinal].Kind == CellKind.Text)
-        ) {
-            return TryMintEvicting(
-                evicted: out evicted,
-                key: out _,
-                name: m_keys[key],
+            value: default
+        )
+            ? minted
+            : TryWriteLive(
+                key: key,
+                operand: operand,
                 reason: out reason,
                 rowOrdinal: rowOrdinal,
-                value: CellValue.Text(value: (text ?? string.Empty))
-            );
+                time: in time,
+                write: write
+            )
+    );
+
+    // The mint arm both write-or-mint doors share. It answers true when the address mints, with the mint's own
+    // answer in `minted`, and false when the door's own write decides: a held cell, any address of a shape other
+    // than keyed or ordered, and a value of a kind the row does not store all reach the write door, which admits
+    // or refuses them by name. The stored door mints its value; the live door mints its operand on a numeric row.
+    private bool TryMintAbsent(WriteDoor door, int rowOrdinal, CellKey key, in CellValue value, long operand, out bool minted, out CellName? evicted, out string reason) {
+        minted = false;
+        evicted = null;
+        reason = string.Empty;
+
+        if (
+            !TryRowLayout(
+            layout: out var layout,
+            rowOrdinal: rowOrdinal
+        ) ||
+            (layout.Shape is not (RowShape.Keyed or RowShape.Ordered)) ||
+            !m_keys.TryGetName(
+            key: key,
+            name: out var name
+        ) ||
+            TryCellSlot(
+            key: key,
+            rowOrdinal: rowOrdinal,
+            slot: out _
+        )
+        ) {
+            return false;
         }
 
-        evicted = null;
+        var carried = (door switch {
+            WriteDoor.Stored => value,
+            _ when (layout.Kind is not (CellKind.Text or CellKind.Vector)) => CellValue.FromNumber(
+                kind: layout.Kind,
+                raw: operand
+            ),
+            _ => default,
+        });
 
-        return TryWriteText(
-            key: key,
+        if (
+            !carried.HasValue ||
+            (carried.Kind != layout.Kind)
+        ) {
+            return false;
+        }
+
+        minted = TryMintEvicting(
+            evicted: out evicted,
+            key: out _,
+            name: name,
             reason: out reason,
             rowOrdinal: rowOrdinal,
-            text: text!
+            value: carried
         );
+
+        return true;
     }
 
-    // Whether a write to this address mints: the key names no cell of a keyed or ordered row.
-    private bool MintsAbsent(int rowOrdinal, CellKey key) => (
-        TryRowLayout(
-        layout: out var layout,
-        rowOrdinal: rowOrdinal
-    ) &&
-        (layout.Shape is (RowShape.Keyed or RowShape.Ordered)) &&
-        m_keys.TryGetName(
-        key: key,
-        name: out _
-    ) &&
-        !TryCellSlot(
-        key: key,
-        rowOrdinal: rowOrdinal,
-        slot: out _
-    )
-    );
+    // Which write a write-or-mint door runs on a cell the row holds: the stored door's carried value, or the live
+    // door's numeric operand, which rebases a traited cell's clock.
+    private enum WriteDoor : byte {
+        Stored,
+        Live,
+    }
 
     /// <summary>Attempts to push one value onto a ring row, overwriting the oldest slot once the ring is
     /// full.</summary>
