@@ -25,6 +25,18 @@ By its end:
    Fixed` and `toFixed(...)` both lower to one form, with only a
    contradiction refused, and `lane/dsl-defects`' other fixes land on that
    rule.
+5. **Each machine lands a leap** (general health), a structural change on a
+   fundamental with its figure read before and after in a quiet window
+   ([orchestration](../../.claude/skills/orchestration/SKILL.md#work-as-one-team)):
+   - **Lead machine: the cold bake.** The fresh debug world, moon included,
+     baked from an empty store on the RTX 4070 in about a minute per backend,
+     from roughly half an hour today, with the World's own memory inside its
+     bar and no mesh released only to be restored.
+   - **RTX 2060: a far world costs a far tier.** A world seen only in the sky
+     or through a window holds no full residency; its far product builds from
+     the coarsest bake levels.
+   - **Steam Machine:** its own leap, chosen in its area (Linux, Vulkan on
+     RADV, remote play), with its figure named in its row.
 
 A finding that serves none of these is fixed at its cause if it is a flaw
 (general health), or goes to [open items](open-items.md).
@@ -67,6 +79,9 @@ the owner column names the branch where work has begun.
 | 3 | The moon, landed as its own package: the lead's windowed boots of the fresh debug world on both backends (moon lit over the door, the glass shows the pad, crossings land on the named faces, `day` and `moonBeacon` follow, the moon's sky holds no full residency), then the world-link lab's return-route and standing-read checks | lead | nothing |
 | 3 | A traveller returns to an origin on another host, proven across two hosts and then across machines | RTX 2060, `p2060/cross-host-return` and `p2060/federate-stage` | nothing |
 | health | The arena-growth fix's verification: a two-seat gallery boot reading `world.rule.failures`, and `puck bench rules` in a quiet window to recalibrate the growth price | lead | a quiet window for the bench |
+| 5 | The cold-bake leap: the fresh debug world from an empty store in about a minute per backend on the RTX 4070. Before, with the thrash fix, on a shared machine (no verdict): the world's 1,460 groups land in roughly five to six minutes, with the GPU dispatching about 4 s of the first 265 s, the authoring room at 0 (649 refusals, 332 forced jobs) and a quarter GPU share; the linked moon's 518 groups are baked by two residencies (`routed` and `sky`) and form the tail past six minutes. Quiet-window readings before and after each step | lead, `lane/bake-leap` | nothing |
+| 5 | The far-tier leap: a sky or window view of another world holds no full residency | RTX 2060, `p2060-sky-far-tier` | nothing |
+| 5 | The Steam Machine's leap, figure named here when chosen | Steam Machine | nothing |
 | health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window |
 | health | End-of-wave backstop sweep: deduplication and cleanup over the areas the wave touched. For each duplicate found, the lead fixes why its lane missed it (brief, skill or `puck scan`), so the sweeps can stop | a Codex or Claude lane on the lead machine | the wave's last landing |
 | health | The tree-wide `puck format` sweep: thousands of C# files drift (member spacing, whitespace, named arguments). It runs once, after a Release build of the whole solution so no project goes unchecked, in a window when no lane on any machine is editing, and every machine merges it at once | lead | the wave's last landing |
