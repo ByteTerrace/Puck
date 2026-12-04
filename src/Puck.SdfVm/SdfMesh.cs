@@ -479,7 +479,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Band == other.Band) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -511,6 +511,13 @@ public readonly record struct SdfMeshDraw {
     /// viewer reads alike (the irradiance volume, the distant shadow map, the far product) must hold nothing one viewer
     /// is withheld.</summary>
     public byte Audience { get; init; }
+    /// <summary>Gets whether the draw is incidental to the world its residency draws: drawn there, but not something the
+    /// world's own document places where it stands, such as a neighbour's authored mesh projected across a seam
+    /// (<see cref="ISdfSceneEmitter.Incidental"/>, <see cref="SdfMeshInstance.Incidental"/>). It stays in the residency's
+    /// static scene, which it lights and shadows like any other draw; only the world's far product
+    /// (<see cref="SdfFarProduct"/>), named by its own document alone, leaves it out. No staged record or pass reads
+    /// it.</summary>
+    public bool Incidental { get; init; }
     /// <summary>Gets the detail tier the drawn mesh was baked at (<see cref="SdfMeshTier"/>), or -1 for a mesh no bake
     /// tiered (an authored mesh). It reports only, in the selection counts
     /// (<see cref="SdfWorldTables.DescribeSelection"/>): no staged record or pass reads it.</summary>

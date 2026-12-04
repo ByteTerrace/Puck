@@ -162,20 +162,14 @@ public sealed partial class StateArena {
             }
             proposed = PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
         } catch (InvalidOperationException exception) { reason = exception.Message; return false; }
-        var keyBytes = m_keys.Bytes;
+        var keyBytes = 0L;
 
         foreach (var name in pending) {
             keyBytes += CellKeyTable.EntryBytes(name: CellName.Parse(candidate: name));
         }
-        if ((((proposed.Bytes + m_declarationVisibilityBytes) + visibilityBytes) + keyBytes) > ArenaCapacity.MaxBytes) {
-            reason = $"the imported rows bring the arena's retained keys or live visibility payload past the {ArenaCapacity.MaxBytes}-byte ceiling";
-            return false;
-        }
-
-        if (!proposed.Steps.IsEmpty) {
-            if (!AdmitReservation(reservation: proposed, additionalBytes: (keyBytes - m_keys.Bytes) + (visibilityBytes - m_visibilityBytes), reason: out reason)) { return false; }
-            reservation = proposed;
-        }
+        // The rows' room, their retained keys and their live visibility are judged together, room changed or not.
+        if (!AdmitReservation(reservation: proposed, additionalBytes: (keyBytes + (visibilityBytes - m_visibilityBytes)), additionalKeys: pending.Count, reason: out reason)) { return false; }
+        if (!proposed.IsEmpty) { reservation = proposed; }
         reason = string.Empty;
 
         return true;

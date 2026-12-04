@@ -95,7 +95,11 @@ arena's cell section ends, and otherwise moves to the end, leaving a gap no row
 owns; every other row keeps its slots and its generation. The journal, the
 change window and the undo groups re-address only the moved row's entries,
 through one rule (`IArenaEntryMap`). A shrink, which a scope restore or a
-rewind makes, drops the positions past the row's new capacity: the change
+rewind makes, drops the positions past the row's new capacity. A rewound turn
+gives its rows' room back as one restore reservation, admitted before any write
+is rewound and landed after them; a turn's writes only grow rows, so an imported
+turn that would grow a row, or leave a member past the room it restores, is
+refused at validation. The change
 window reports the row opaque, an undo group holding one loses its turns
 ([rule groups](rule-groups.md#rewind-a-turn)), and the journal never holds one. A
 checkpoint carries the compact placement a fresh build would give the same
@@ -113,10 +117,33 @@ capacities and declarations and the entries the arena records, as the dearest
 way the change can run wherever those rows sit: a growth is priced as a move, and
 a reservation's steps are priced together, each against the largest undo
 reservation any of them can leave a group holding, so a price is never below
-the work it admits. A
-host's budget reads only the prices committed (`StateArena.ReservationPriceCharged`);
-the work the storage actually performed (`StateArena.ReservationWorkCharged`) is
-measurement for `puck bench rules` and never decides an admission. The price is
+the work it admits. The retained journal ceiling is held against that same peak
+holding, not the one the reservation ends at: a restore that grows one row of a
+group before it shrinks another holds both rows' turns between its steps.
+
+A price is charged to one of two accounts (`ArenaReservation.Account`,
+`StateArena.PriceCharged`). Play's account takes the growth a write, mint or
+row load needs. The administrative account takes the host's own work: every
+restore (a scope image, a checkpoint, a rewound undo turn), and play's changes
+while the host replays or applies them outside a tick of play
+(`StateArena.Administer`: a recovered journal tail, an edit applied while the
+world stands). Each account is admitted through the same door and priced by
+the same rule; only the account debited differs. A host reads only the prices
+committed; the work the storage actually performed (`StateArena.ReservationWorkCharged`) is
+measurement for `puck bench rules` and never decides an admission.
+
+The arena itself sets no ceiling on either account beyond its memory, vector and
+retained journal ceilings: with no host admission (`StateArena.GrowthAdmission`)
+set, every reservation those admit lands. A world's rule host
+(`WorldRuleHost.AdmitGrowth`) holds both accounts to the growth its rules time
+budget leaves a tick, which the world authors as `simulation.rulePercent`
+(`WorldSimulationDefaults.RulePercent`, 25 by default). Play spends that
+allowance across the tick and is charged twice what it commits, since each of
+its reservations may need rolling back with every one before it. An
+administrative reservation is judged alone, once, against the same allowance,
+and never draws on play's, so play in the tick of a scope restore admits the
+same growth in a scoped recording and its replays whatever room the restore
+found, and a journal tail many ticks long recovers one reservation at a time. The price is
 what the changed row copies, clears and re-addresses, and a possible rollback,
 never the size of the whole arena, held against what the ceiling leaves after the
 world's work sheet; the sheet already
@@ -769,9 +796,10 @@ undo history's row admission.
 `CaptureScope` retains selected plain document rows, their reservations, ring and
 draw cursors, and stored cell metadata. `RestoreScope` restores their captured
 reservations through the same admitted change of room a growth takes, so rows
-outside the scope keep their slots. The restore is admitted and charged when it
-runs, so a host counts it toward the growth budget of that tick, and a replay of
-the tick runs the same restore and judges every growth after it alike. An empty keyed
+outside the scope keep their slots. The restore is admitted when it runs, on the
+administrative account, against the totals it leaves: its rows' room and the
+image's visibility payloads in place of theirs, whether or not any room changes.
+It never draws on play's allowance for the tick. An empty keyed
 row without an explicit capacity can grow from zero to one cell and rewind to
 empty; growth in an unrelated row stays live. Selected keys keep their arena-local
 identities and newly interned names remain available to unrelated live state.
@@ -783,7 +811,7 @@ declarations agree before it carries one.
 Validation checks the complete image against the layout it will restore before
 changing any live column: its inventory, and every position's value under the
 checkpoint admission above. It admits no change of room, so validating a
-checkpoint's scope image never consults a tick's growth budget. Timed, vector, host-owned and pool rows require a wider
+checkpoint's scope image never consults a host's admission. Timed, vector, host-owned and pool rows require a wider
 continuation and are refused by name at capture. World replay cancellation or
 refusal ends the active drive and discards an incomplete first recording, leaving
 the runtime idle and checkpointable.
