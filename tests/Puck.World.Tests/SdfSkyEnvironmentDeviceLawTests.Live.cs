@@ -88,13 +88,13 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         }
         // Finish the actual pipeline work under the liveness watchdog before counting graph transitions. A cold
         // driver wait names the outstanding kernels; publication then has its own bounded frame count.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             residency.BeginFrame();
             var ready = residency.Prepare(context: context);
 
             Report();
             return ready;
-        }, reason: Status, wait: residency.WaitPipelineBuilds);
+        }, reason: Status);
         void Produce() {
             views.BeginFrame(context: context);
             residency.BeginFrame();

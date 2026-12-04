@@ -191,15 +191,14 @@ public sealed class SdfWorldPassesHostParkingLawTests {
             for (var frame = 0; (frame < count); frame++) { Frame(); }
         }
         // The host's tables are built by its own preparation, which BeginFrame serves every frame while it is not parked.
-        // A finished pipeline build lands only when a frame polls it, so the wait blocks on the builds themselves
-        // (WaitPipelineBuilds) and a frame takes what they built.
-        public void UntilTablesBuilt() => TestLiveness.Until(
+        // A finished pipeline build lands only when a frame polls it, so the wait blocks on the builds themselves and a
+        // frame takes what they built.
+        public void UntilTablesBuilt() => Host.Until(
             step: () => {
                 Frame();
                 return (Host.Tables is not null);
             },
-            reason: () => $"The host never built its tables: {Host.NotReadyReason}",
-            wait: Host.WaitPipelineBuilds
+            reason: () => $"The host never built its tables: {Host.NotReadyReason}"
         );
     }
 }

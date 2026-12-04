@@ -289,14 +289,6 @@ internal sealed class UploadModelGpu :
         public ulong SizeBytes => buffer.SizeBytes;
         public void Dispose() => buffer.Dispose();
     }
-    // As the device factories do: a host-visible buffer of the data's size, written once from the data.
-    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) {
-        var buffer = ((IGpuBufferFactory)this).CreateHostVisible(name: in name, sizeBytes: ((ulong)data.Length), usage: usage);
-
-        buffer.Write(data: data);
-
-        return buffer;
-    }
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) => Buffer(hostVisible: true, sizeBytes: sizeBytes);
     IGpuPipeline IGpuPipelineFactory.Create(IGpuRenderPass renderPass, IGpuShaderModule vertexShaderModule, IGpuShaderModule? fragmentShaderModule, GpuGraphicsPipelineDescription description, in GpuObjectName name) =>
         m_inner.Services.PipelineFactory.Create(description: description, fragmentShaderModule: fragmentShaderModule, name: name, renderPass: renderPass, vertexShaderModule: vertexShaderModule);

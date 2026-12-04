@@ -72,7 +72,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
             var context = rig.Context;
             DeviceLostException? escaped = null;
 
-            TestLiveness.Until(
+            rig.Residency.Until(
                 reason: () => rig.Residency.NotReadyReason,
                 step: () => {
                     try {
@@ -82,8 +82,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
                     }
 
                     return (escaped is not null);
-                },
-                wait: rig.Residency.WaitPipelineBuilds
+                }
             );
             Assert.Same(expected: lost, actual: escaped);
         } finally {
@@ -229,14 +228,13 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
         public void ProduceUntilReady() {
             var context = Context;
 
-            TestLiveness.Until(
+            Residency.Until(
                 reason: () => Residency.NotReadyReason,
                 step: () => {
                     _ = Residency.Produce(context: in context);
 
                     return Residency.IsReady;
-                },
-                wait: Residency.WaitPipelineBuilds
+                }
             );
         }
     }

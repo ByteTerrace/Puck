@@ -260,7 +260,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
                 b: refusal.Message,
                 comparisonType: StringComparison.Ordinal
             )) {
-                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal.Message}");
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[{label}] engine build refused, retried when its inputs change: {refusal}");
             }
 
             // The key is read again: the attempt may have taken the lease or installed the set it failed with, and a
