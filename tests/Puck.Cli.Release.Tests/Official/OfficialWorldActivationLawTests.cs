@@ -27,7 +27,7 @@ public sealed class OfficialWorldActivationLawTests {
     public async Task TheOfficialWorldPublishesItsBaselineCheckpointAndRecoversFromIt() {
         var token = TestContext.Current.CancellationToken;
         using var temporary = new TemporaryDirectory(prefix: "puck-official-activation-");
-        var package = RepositoryPaths.Resolve(relativePath: AzureCommand.HostedWorldSource);
+        var package = RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld);
         var worlds = Path.Combine(path1: temporary.RootPath, path2: WorldHostLayout.WorldsDirectory);
         var keyFile = Path.Combine(path1: temporary.RootPath, path2: "federation.pk8");
 
