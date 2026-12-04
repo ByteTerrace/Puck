@@ -1988,7 +1988,9 @@ the routed scene of the world's endpoint (a door's glass onto it seen large, or 
 view's session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
 is built and makes no residency of its own. A view of a world no residency here holds draws its fallback while the
 store is read; only on a miss does it draw that world whole once, its residency demanding the far tier, build the
-product from it, then swap to it. The publishing world authors what it shows (`render.farProduct`: the cell, and the
+product from it, then swap to it. One consumer draws the world whole for a miss: a sky layer that a camera is fitted to
+comes before a window (`WorldScreenBinder.FarSkyDraws`), so a window waits on the layer rather than joining the world's
+scene beside it, and one whole residency stands while the product is derived. The publishing world authors what it shows (`render.farProduct`: the cell, and the
 smallest part kept), since a far look is the author's choice.
 
 **Its residency composes the product alone.** The view's scene is one emitter that emits the product's materials and
@@ -2008,14 +2010,44 @@ residency composes the product alone, dressed with the world's sky, lights and e
 opens none of that world's screens; while the store is read for the product the window draws nothing. A window that
 authors nothing never switches, which is the neutral default; the standard portal glass carries the value as
 `portalOf`'s `farBelow`, and the moon door sets it (`worlds/moon/link.puck`). Only a window whose session is proven
-handed the world's whole scene switches: the product holds every static placement of the world, which a session handed
-less may not be shown. The switch is decided at one place (`WorldScreenBinder.FarWindowOf`), read before a window joins
+handed the world's whole scene switches (below). The switch is decided at one place (`WorldScreenBinder.FarWindowOf`), read before a window joins
 or shares any scene, which holds the invariant that a window under its threshold holds no residency of the world it
 shows once the store has answered for that world's version. Where it stops: while the store misses the version and no
-sky layer draws the world whole to derive it, the window draws the world whole, so the product is derived from the
-residency it joins, once per store. A threshold is in pixels of glass, not of the product's cells: the product's cell
+sky layer fitted to a camera draws the world whole to derive it, the window draws the world whole, so the product is
+derived from the residency it joins, once per store. A threshold is in pixels of glass, not of the product's cells: the product's cell
 and least size are the world's choice for its farthest viewers, and what it leaves out is seen through a window from
 the counterpart's distance, so an author sets the threshold by how the switch reads.
+
+**Only a viewer handed the world's whole scene is shown its product.** The product holds every static placement of its
+world, so a sky view or a window draws it only while the authority's proof says its session is handed what a whole
+reader of that world is handed (`WorldSceneShare.SharesAuthority`, the access `WorldSessionAccess.Everything`). A
+viewer handed less draws its world as its own session delivers it, as a view that asks for no product does, and neither
+names nor derives a product. A product per disclosure, named by what each audience is handed, was weighed: it costs a
+derivation, a store entry and a residency to derive from for every audience, while a partly disclosed view of another
+world already draws that world through its own session; drawing the fallback instead would hide a world the viewer may
+see. Invariant: a far product is drawn only into a residency whose viewer is proven handed the shown world's whole scene
+now, and is named and derived only from such a viewer's content. One door enforces the draw: the content access every
+view's own residency is made and kept under (`ContentAccess` in `WorldScreenBinder`, reached from `InfinityResidencyOf`
+and `SessionResidencyOf`, the sky layer's and the window's) charges a source that composes a product as content
+delivered under `Everything`, so none is made for a viewer handed less, and the frame's settle releases one whose
+viewer's access narrows. The plan routes by the same proof (`SeesWhole`, read by `ReplanInfinity` and `FarWindowOf`;
+a proof that comes or goes replans the sky), and the product's sources take it (`FarSourceOf`, `FarLayerSourceOf` and
+the probe that names a product of a world no residency holds). Where it stops: the proof is the authority's word that
+the scene identity it compares covers everything the product reads, which the disclosure's own invariants hold
+(`WorldSessionObservation.SettleSceneProof`).
+
+**A world another host's authority holds shows no product here.** A window's or sky view's session is an observation
+of a world this host runs (`WorldInstanceHost.TryResolveObservedDestination`): a passive sky read of a world held by
+another host's authority waits, and a window, or a read whose row starts, onto one is refused rather than starting a
+copy of that world here, which would be a second authority showing it past its own admission. A client presenting a
+world from its authority's stream is relayed the screens that show that world as the stream does (`WorldSessionRelay`),
+each with a proof and the presented endpoint, so such a window switches as a local one does, its product derived from
+the residency the client holds of that world anyway. A window or sky view of a third world, seen from another host,
+waits on the owning authority relaying cross-world sessions and sky layers
+([remote content](../plans/remote-content.md), step 7), with a proof of whether each session is handed the
+destination's whole scene. Then the product is read as it is here, since its name comes from the delivered document
+and options alone: the client names it from a composition of the relayed mirror on the CPU and reads its own store,
+holding no residency of the world, and derives it on a miss from the relayed session's residency.
 
 **The hand-over is the seam.** A sky view across a seam shows the far product; crossing the seam moves the seat into
 that world, whose own residency draws it. Both draw the same meshes (the product is built from the drawn ones), and

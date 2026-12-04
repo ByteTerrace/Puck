@@ -36,7 +36,7 @@ public sealed partial class WorldScreenBinder {
         feed.FrameSource = frameSource;
         feed.SourceFar = far;
         feed.Emitter = emitter;
-        feed.Content.Made();
+        feed.Content.Made(product: (far is not null));
         emitter.Film = views => FilmFeed(
             feed: feed,
             views: views

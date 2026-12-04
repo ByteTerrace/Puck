@@ -18,8 +18,8 @@ namespace Puck.World;
 // world, which SettleSessionRoutes reads before it joins or shares any scene: a window drawing the product, or waiting
 // for the store, joins none and shares none, its own residency composes the product alone (OwnSourceOf), and its
 // world's screens are not opened beneath it (ReconcileFeed). Where it stops: while the store misses the world's current
-// version and no sky layer draws the world whole to derive it, the window draws the world whole, so the product is
-// derived from the residency it joins (FarSourceOf), once per store.
+// version and no sky layer fitted to a camera draws the world whole to derive it (FarSkyDraws), the window draws the
+// world whole, so the product is derived from the residency it joins (FarSourceOf), once per store.
 public sealed partial class WorldScreenBinder {
     // The share of its threshold a window drawing its world whole must shrink under before it draws the product again.
     private const float FarReturnShare = 0.75f;
@@ -40,10 +40,11 @@ public sealed partial class WorldScreenBinder {
 
     // What a window that would join its world's scene draws instead, by its glass's span: the world while it spans its
     // threshold, else the world's current product, else nothing while the store has not answered for the world's
-    // version. A version the store answered without a product, or missed while no sky layer draws the world whole to
-    // derive it, is drawn whole: its residency is then the product's source.
+    // version. A version the store answered without a product is drawn whole, and so is one the store missed while no
+    // sky layer draws the world whole to derive it or is fitted to (FarSkyDraws): its residency is then the product's one
+    // source. A window whose session is handed less than its world's whole scene never switches (SeesWhole).
     private FarWindow FarWindowOf(SessionFeed feed) {
-        if (feed.FarBelow is not { } below) { return FarWindow.Whole; }
+        if ((feed.FarBelow is not { } below) || !SeesWhole(access: feed.Route.Access.Level)) { return FarWindow.Whole; }
         if (GlassSpanOf(feed: feed) is > 0f and var span) {
             feed.FarHeld = (span < (feed.FarHeld ? below : (below * FarReturnShare)));
         }
@@ -53,7 +54,7 @@ public sealed partial class WorldScreenBinder {
         var version = feed.Mirror.Document.Version;
 
         return ((m_farProducts.GetValueOrDefault(key: feed.InstanceName) is { } state)
-            && ((state.BuiltFor == version) || ((state.MissedFor == version) && (FarLayerSourceOf(instance: feed.InstanceName) is null))))
+            && ((state.BuiltFor == version) || ((state.MissedFor == version) && !FarSkyDraws(instance: feed.InstanceName))))
             ? FarWindow.Whole
             : FarWindow.Waits;
     }

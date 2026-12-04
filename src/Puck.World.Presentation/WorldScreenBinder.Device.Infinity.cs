@@ -124,7 +124,9 @@ public sealed partial class WorldScreenBinder {
 
             if (!ReferenceEquals(objA: hosted?.Token, objB: row.Hosted?.Token)
                 || !ReferenceEquals(objA: hosted?.Observation?.Token, objB: row.Observation?.Token)
-                || (row.Available != (hosted?.Observation is { Ended: false }))) {
+                || (row.Available != (hosted?.Observation is { Ended: false }))
+                // A proof that comes or goes keeps the admission's token, and moves whether a far view may draw the product.
+                || (row.Whole != SeesWhole(access: AccessOf(observation: hosted?.Observation)))) {
                 return true;
             }
         }
@@ -142,23 +144,29 @@ public sealed partial class WorldScreenBinder {
         foreach (var spec in roots) { owners[WorldViewNames.Sky(layer: spec.Name)] = (root.Mirror, root.Instance); }
         var plan = WorldInfinityViewPlan.Resolve(roots, Children, depth);
 
-        foreach (var planned in plan.Views) {
-            var source = Source(name: planned.Name, spec: planned.Spec);
-            var prototypes = ((planned.Spec.Kind == InfinityViewKind.Far)
+        foreach (var view in plan.Views) {
+            var source = Source(name: view.Name, spec: view.Spec);
+            var prototypes = ((view.Spec.Kind == InfinityViewKind.Far)
                 ? source.Mirror?.Definition.Render?.Sky?.Layers?.OfType<WorldRenderSkyLayer.Far>()
-                    .FirstOrDefault(predicate: layer => (layer.Name == planned.Spec.Name))?.Prototypes
+                    .FirstOrDefault(predicate: layer => (layer.Name == view.Spec.Name))?.Prototypes
                 : null);
             var ready = ((source.Mirror is not null) && ((source.Hosted is null) || (source.Hosted.Observation is { Ended: false })));
-            // A view asking for its world's far product draws the product once it is built. Until then it draws its
+            var asks = (ready && view.Spec.FarProduct);
+            // A view asking for its world's far product draws it only while its session is proven handed that world's
+            // whole scene (SeesWhole); handed less, it draws its world as its session delivers it, as any view does, and
+            // neither names nor builds a product.
+            var whole = (asks && SeesWhole(access: LayerAccessOf(hosted: source.Hosted)));
+            var planned = ((asks && !whole) ? (view with { Spec = (view.Spec with { FarProduct = false }) }) : view);
+            // A view drawing its world's far product draws the product once it is built. Until then it draws its
             // fallback while the presentation holds a residency of that world anyway, the product's source (FarSourceOf),
             // and only otherwise the world whole, its own residency then the source.
-            if (ready && planned.Spec.FarProduct) { root.FarWants[source.Instance!] = source.Hosted; }
+            if (whole) { root.FarWants[source.Instance!] = source.Hosted; }
 
-            var far = ((ready && planned.Spec.FarProduct) ? FarProductOf(instance: source.Instance!) : null);
-            var waits = (ready && planned.Spec.FarProduct && (far is null) && FarWaits(hosted: source.Hosted, instance: source.Instance!));
+            var far = (whole ? FarProductOf(instance: source.Instance!) : null);
+            var waits = (whole && (far is null) && FarWaits(hosted: source.Hosted, instance: source.Instance!));
 
-            if (ready && planned.Spec.FarProduct) {
-                Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {((far is not null) ? "from its far product" : (waits ? "once its far product is built" : "whole until its far product is built"))}]");
+            if (asks) {
+                Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {((far is not null) ? "from its far product" : (waits ? "once its far product is built" : (whole ? "whole until its far product is built" : "whole as its session delivers it, which is handed less than its whole scene")))}]");
             }
 
             if (root.Entries.TryGetValue(key: planned.Name, value: out var held)
@@ -199,7 +207,7 @@ public sealed partial class WorldScreenBinder {
                 var hosted = Observations.Infinity(layer: spec.Name, owner: owner.Instance);
 
                 root.Observations.Add(item: new InfinityObservation(owner.Instance, spec.Name, hosted,
-                    hosted?.Observation, (hosted?.Observation is { Ended: false })));
+                    hosted?.Observation, (hosted?.Observation is { Ended: false }), SeesWhole(access: AccessOf(observation: hosted?.Observation))));
                 cached = ((hosted is { InstanceName: { } instance, Observation: { Ended: false } })
                     ? new InfinitySource(hosted.Mirror, instance, hosted)
                     : default);
@@ -304,8 +312,8 @@ public sealed partial class WorldScreenBinder {
     }
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {
         if (entry.Residency is { } held) { return held; }
-        if ((m_viewPipelines is null) || (entry.Source is not { } source) || !entry.Content.MayMake(access: entry.Access.Level)) { return null; }
-        entry.Content.Made();
+        if ((m_viewPipelines is null) || (entry.Source is not { } source) || !entry.Content.MayMake(access: entry.Access.Level, product: (entry.Far is not null))) { return null; }
+        entry.Content.Made(product: (entry.Far is not null));
         var residency = new SdfWorldResidency(
             dynamicTransformCapacity: source.DynamicTransformCapacity,
             frameSource: new WorldSessionFrameSource(source, CaptureHostFirst),
@@ -468,7 +476,7 @@ public sealed partial class WorldScreenBinder {
     }
     private readonly record struct InfinitySource(WorldSessionMirror? Mirror, string? Instance, WorldObservedSession? Hosted);
     private readonly record struct InfinityObservation(string Owner, string Layer, WorldObservedSession? Hosted,
-        WorldObservationAdmission? Observation, bool Available);
+        WorldObservationAdmission? Observation, bool Available, bool Whole);
     private readonly record struct InfinityOutput(InfinityEntry Entry, int Index);
     private readonly record struct InfinityContent(SdfFarProduct? Far, WorldSessionMirror Mirror, object? Hosted, InfinityViewSpec Spec, string Prototypes, int ScreenDepth);
     private sealed class InfinityScreenSources(InfinityEntry entry) : ISdfScreenSources {

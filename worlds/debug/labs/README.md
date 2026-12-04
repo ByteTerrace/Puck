@@ -178,6 +178,23 @@ frames and a frame comparison held before the cut all go;
 the names it needs. Place: `hero`, in the room facing the screen. The light is
 read settled, once the lighting has converged.
 
+### Far disclosure
+
+[far-disclosure.puck](far-disclosure.puck): two worlds hanging in the sky over a
+floor, each a sky view asking for its world's far product, which holds every
+static placement of that world. Both show the watched columns
+([shown-columns.puck](shown-columns.puck)). On the left, `whole`
+([session-cut-shown.puck](session-cut-shown.puck)) admits the sky's session
+whole, so the view draws its far product and holds no residency of its world.
+On the right, `part` ([far-disclosure-shown.puck](far-disclosure-shown.puck))
+admits it at the `Presentation` disclosure, less than its whole scene, so the
+view draws that world as its session delivers it and names, reads and builds
+no product of it ([the decision](../../../docs/decisions/rendering.md#a-far-viewer-draws-a-worlds-far-product)).
+The boot log says which: a `[world.far: …/whole shows 'whole' …]` line naming
+the product, and `…/part shows 'part' whole as its session delivers it`.
+`world.far` lists a product for `whole` and none for `part`. Place: `hero`,
+facing the two.
+
 ### Lights
 
 [lights.puck](lights.puck): one straight avenue of 512 point lights spaced every
@@ -606,7 +623,12 @@ the address the moon's own admission rows vouch for the lab at (the `endpoint`
 of the pin naming `lab-world-link`, which `puck world federate` writes),
 through the same reservation a door to another host takes. A lab no row
 vouches for, or one that does not answer, sends it through the frame's
-fallback. One that came
+fallback. On two hosts the lab's door glass and sky show nothing of the moon:
+a window or sky view observes only a world its own host runs, and starting a
+copy of the moon beside the moon's own authority would show it past that
+authority's admission, so the lab refuses it by name until the moon's host
+relays what they show ([remote content](../../../docs/plans/remote-content.md),
+step 7). One that came
 by no door (a seat booted on the moon, a body that climbed through
 the sky seam) takes the frame's fallback, the debug world. The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read

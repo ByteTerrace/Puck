@@ -1,0 +1,42 @@
+// The far-disclosure lab's sky (far-disclosure.puck): the labs' held midday, with the two watched worlds hanging over the
+// floor, each a sky `view` asking for its world's far product (`farProduct: true`). `whole` admits the view's session
+// whole, so it draws the product; `part` admits it at less than that, so it draws its world as the session delivers it.
+// A document fragment, since the cycle authors `render` and `state.world`, which a library cannot write.
+
+import "../../standard/skies"
+
+// A sky view of the watched columns standing `at` in this world, eight metres over the floor: with `follow`, the anchor is
+// the point of the shown world that this world's origin stands at, so the columns' foot (the shown world's origin) stands
+// at `at`. Its bound holds the columns and their floor's middle, so only they cover the sky.
+function columnsView(name, destination, at) = {
+  $type: "view"
+  name: name
+  destination: destination
+  anchor [(0 - at[0]), (0 - at[1]), (0 - at[2])]
+  follow: true
+  coverage: true
+  farProduct: true
+  bound { center [0, 1.5, 0], radius: 4.5 }
+  farDistance: 120
+  scale: 1
+  refresh: 1
+  shadows: false
+}
+
+dayCycle(
+  daySeconds: 86400,
+  start: 11.5,
+  noonElevation: 60,
+  heading: 37,
+  cloudiness: 0.15,
+  bodies: [
+    columnsView(name: "whole", destination: "whole", at: [-9, 8, -30]),
+    columnsView(name: "part", destination: "part", at: [9, 8, -30])
+  ]
+)
+
+// The lab's sky mode (lab-time.puck) holds this clock.
+exports {
+  reads [day]
+  actions [day]
+}

@@ -48,7 +48,10 @@ brings it back to the lab. The lab and the moon may run on two hosts: the way
 back records the address the lab listens at, and the frame returns the body
 there through the same reservation a door to another host takes. A lab that no
 longer answers, or refuses the body, sends it through the frame's fallback to
-the planet.
+the planet. On two hosts the lab's door glass and sky show nothing of the moon,
+since a window or sky view observes only a world its own host runs; the moon's
+host relaying them is open work
+([remote content](../../docs/plans/remote-content.md), step 7).
 
 The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from
