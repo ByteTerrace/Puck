@@ -281,6 +281,128 @@ from 1024 to 1. The spheroid's ellipse takes no ratio limit: its interval
 holds the distance at every stop, so an extreme ratio can widen it but never
 make it wrong (the law reads it at 100 to 1).
 
+**The solves.** Every shape here is symmetric in X and in Z, so a point is
+read by its absolute X and Z, and by its absolute Y where the shape is
+symmetric in Y. `s = (sx, sy, sz)` is the scale and `p` the point in the
+shape's own frame. A coordinate that is exactly zero takes the branch written
+for it; nothing is moved toward zero to reach one.
+
+*The ellipsoid.* The root with three terms. Two equal radii are the ellipse
+revolved at offset zero, which is the root with two terms.
+
+*The capsule.* The scaled capsule is the segment from the origin to
+`(0, 2h, 0)`, `h = sy / 4`, swept by the ellipsoid of radii
+`(sx, sqrt(sx * sz), sz)` (`SdfSolidGeometry.CapsuleRadii`), and it already
+lowers to that: the ellipsoid read at `p` less its nearest segment point (an
+`Elongate`). With an exact ellipsoid that reading is exact on both sides. The
+ellipsoid is symmetric about its equator, so outside the solid the nearest
+copy along the segment is the clamped one. Inside, the Y radius is never the
+least of the three, so an inside point's foot on its end's ellipsoid lies on
+the point's side of the equator, on the capsule's own surface, and between the
+planes the foot lies in the section. The capsule therefore needs no solve of
+its own: it takes the ellipsoid's.
+
+*The cone.* The scaled cone has its apex at `(0, sy, 0)` and its base, the
+ellipse `(sx, sz)`, in the plane `y = -sy`. With `Y = p.y - sy` and
+`b = 1 / (4 * sy^2)`, its side is the nappe
+`x^2 / sx^2 + z^2 / sz^2 = b * Y^2`, `Y <= 0`. A foot on the nappe is
+`(sx^2 * p.x / (sx^2 + k), Y / (1 - k * b), sz^2 * p.z / (sz^2 + k))`, where
+`k` is a root of
+`G(k) = (sx * p.x / (sx^2 + k))^2 + (sz * p.z / (sz^2 + k))^2 - b * Y^2 / (1 - k * b)^2`.
+The foot's normal points out from the solid nappe exactly when `k >= 0`.
+
+- `Y < 0`: `G` falls strictly from the pole `-min(sx, sz)^2` to the pole
+  `1 / b`, and has one root between. When the coordinate of the lesser
+  horizontal axis is zero and the rest of `G` is zero or less at that
+  pole, the root is the pole and that coordinate comes from the nappe's
+  equation.
+- `Y = 0`: if `p.x` and `p.z` are zero the point is the apex. Otherwise the
+  root is the pole `k = 1 / b`: the horizontal coordinates are
+  `p.x * b * sx^2 / (b * sx^2 + 1)` and its twin in Z, and the height comes
+  from the nappe's equation.
+- `Y > 0`: if `sx^2 * p.x^2 + sz^2 * p.z^2 <= Y^2 / b` the nearest point
+  of the nappe is the apex. Otherwise, with `u = 1 / k`,
+  `H(u) = (sx * p.x / (1 + u * sx^2))^2 + (sz * p.z / (1 + u * sz^2))^2 - b * Y^2 / (u - b)^2`
+  falls strictly over `(0, b)` and has one root.
+
+The cone's answer, by where the point is:
+
+- Inside the cone (inside the nappe and at or above the base): the lesser
+  of the height over the base, `Y + 2 * sy`, and the distance to the
+  nappe's foot.
+- Inside the solid nappe and below the base: the base's answer. That is
+  `-2 * sy - Y` straight down when the point is under the base and
+  `(p.x, p.z)` lies in its ellipse, and otherwise the rim: the root of the
+  squares of `Y + 2 * sy` and the ellipse's distance at `(p.x, p.z)`.
+- Outside the solid nappe: the nappe's foot when it is at or above the
+  base, or the apex. Otherwise the base's answer, by the same rule.
+
+*The round cone.* Its surface is the ellipsoid of radii `s` below the plane
+`y = sy / 2`, the ellipsoid of radii `s / 2` about `(0, sy, 0)` above
+`y = 5 * sy / 4`, and between them a nappe with its apex at `(0, 2 * sy, 0)`
+and `b = 1 / (3 * sy^2)`. Outside, the nappe's foot is the answer when the
+point is outside the solid nappe and the foot lies between the planes.
+Otherwise the answer is the nearer of the two ellipsoids' nearest points
+among those that lie on their own caps. Its inside is not designed here:
+step 7 owns it.
+
+*The torus.* The unit torus has a major radius of one and a tube of ratio
+`r = 0.4`. Each half of the tube, outer and inner, is measured from its own
+equator by `t` in `[0, 1]`, the tangent of half the angle from that equator:
+`sin a = 2 * t / (1 + t^2)`, and `cos a = (1 - t^2) / (1 + t^2)` on the outer
+half and its negative on the inner. The top is `t = 1` on both. A latitude is
+the ellipse `(1 + r * cos a) * (sx, sz)` at the height `sy * r * sin a`, and
+`D(t)` is the distance from `p` to it: the root of the squares of the
+height's difference and the ellipse's distance at `(p.x, p.z)`. `D` is a
+distance to the surface at every `t`, and it changes by at most
+`2 * r * max(s)` per unit of `t`.
+
+For `p.y > 0` let `m = sy * (p.y / sin a - sy * r)`,
+`A = sx * (1 + r * cos a) + m * cos a / sx`, and `B` the same with `sz`. A
+foot at that latitude has an azimuth `f` with `p.x = A * cos f` and
+`p.z = B * sin f`, so its `t` is a root of
+`G = (p.x / A)^2 + (p.z / B)^2 - 1` where `A` and `B` are positive, or a
+zero of `A` or `B` where that coordinate of `p` is zero. `m` is the foot's
+signed reach along its normal: zero or more outside, below zero inside.
+
+- *Outside, `p.y > 0`.* Feet have `m >= 0`, which is
+  `sin a <= p.y / (sy * r)`: every `t` when `p.y >= sy * r`, and otherwise
+  `t` up to `t_m` on each half. The search runs on the outer half when
+  `(p.x / sx)^2 + (p.z / sz)^2 >= 1` and on the inner half when not. On the
+  outer half `A` and `B` are positive and `G` rises with `t` from below
+  zero at the equator to zero or more at the half's end. On the inner half
+  `G` is zero or less at the half's end and rises as `t` falls, and any
+  `t` at which `A` or `B` is not positive counts as past the root,
+  whatever the point's coordinates. One root or one such edge lies between.
+  The answer is `D` over the final bracket: `[D - 2 * r * max(s) * w, D]`
+  for `D` at its middle and its width `w`.
+- *Outside, `p.y = 0`.* `D` at the outer equator when
+  `(p.x / sx)^2 + (p.z / sz)^2 >= 1`, and at the inner equator when not.
+- *Inside.* Feet have `m < 0`: `t` from `t_m` to one on each half, with
+  `m = -sy^2 * r` and `t_m = 0` when `p.y` is zero. Each half is cut where
+  the derivative of `A` or of `B` changes sign, which is at
+  `sin a = cbrt(sy * p.y / (r * (sy^2 - sx^2)))` for `A` when `sy > sx` and
+  that is below one, and likewise for `B`. On a piece `A` and `B` are each
+  monotone, so their end values bound them, padded for the cut's own
+  rounding. A piece on which `A` or `B` is nowhere positive holds no foot.
+  Otherwise `(p.x / A)^2` lies between its value at the larger end of `A`
+  and its value at the smaller, which is unbounded when the smaller end is
+  not positive, and likewise for `B`. A piece whose bounds keep `G` off
+  zero holds no foot. Any other piece is halved, widest first, until it is
+  as narrow as its consumer needs, until its whole range of `G` is inside
+  the rounding of its bounds, or until the budget of pieces is spent. Each
+  piece left answers `[D - 2 * r * max(s) * w, D]`, and one whose range
+  could not be decided is cut into equal parts for its `D` alone. When
+  `p.y` is zero, `D` at both equators is a candidate too. The depth's
+  interval is the least lower end and the least upper end over all of
+  them.
+- *Inside, `sy` no more than `sx` and `sz`.* `A` and `B` are positive and
+  rise toward the outer equator over the whole arc, so `G` has one root
+  and a plain bracket finds it, unless `A` and `B` are both constant
+  (`p.y = 0`, with `p` on the one horizontal axis whose scale equals `sy`).
+  Then `G` is constant; when it is zero every latitude is a foot at one
+  distance, which `D` at any `t` reads.
+
 **Why the interval holds the distance.** Each claim is used where a solve
 names a region, drops a candidate or bounds a piece.
 
