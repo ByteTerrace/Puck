@@ -7,9 +7,14 @@ public sealed class WorldSolidScaleMirror {
     private readonly Dictionary<string, (float Previous, float Current)> m_sizes = new(comparer: StringComparer.Ordinal);
     private readonly HashSet<string> m_seen = new(comparer: StringComparer.Ordinal);
     private readonly List<string> m_removed = [];
+    private bool m_restarting;
 
     /// <summary>Copies a complete tick's sampled sizes, retaining the preceding endpoint for surviving roots.</summary>
     public void Deliver(ReadOnlySpan<WorldSolidScale> sizes) {
+        if (m_restarting) {
+            m_restarting = false;
+            m_sizes.Clear();
+        }
         m_seen.Clear();
         foreach (var sample in sizes) {
             if (!m_seen.Add(item: sample.Placement)) { continue; }
@@ -21,6 +26,9 @@ public sealed class WorldSolidScaleMirror {
         foreach (var id in m_sizes.Keys) { if (!m_seen.Contains(item: id)) { m_removed.Add(item: id); } }
         foreach (var id in m_removed) { m_sizes.Remove(key: id); }
     }
+    /// <summary>Starts every root over: the next delivery forgets the endpoints held before it, so each size it carries
+    /// is both endpoints of its root, as a root's first delivery is. Until then reads keep the endpoints held.</summary>
+    public void Restart() => m_restarting = true;
     /// <summary>Reads the sampled root at the same interpolation fraction as its supporting bodies.</summary>
     public float? Read(string placementId, float alpha) => (m_sizes.TryGetValue(key: placementId, value: out var size)
         ? ((size.Previous == size.Current) ? size.Current : float.Lerp(amount: alpha, value1: size.Previous, value2: size.Current)) : null);
