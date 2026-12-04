@@ -1829,8 +1829,8 @@ holds, and its refinement waits in one queue for every bake in the process,
 holding its lattice and no worker, and takes the lattice and that count only as
 the queue's door starts it (`SdfMeshPathBake.Refinement`), narrowing to the fine
 samples it measured once it has them; a lattice whose region cells take a second
-round holds the plan's count until that round names its own. Admissions stop while a refinement waits
-for room, and no bake worker waits on the account
+round holds the plan's count until that round names its own. Admissions stop
+while a refinement waits for room, and no bake worker waits on the account
 (`MemoryAccount.NeverWaitOnThisThread`): a store read it has no room for is
 read again later. A bake's readback is promised as its lattices are taken,
 not whole.

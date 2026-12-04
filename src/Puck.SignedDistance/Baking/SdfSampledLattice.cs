@@ -2578,6 +2578,27 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
     }
+    // Whether a coarse cell whose closed box holds the fine sample at (x, y, z) lies in MarkCells' mixed plane, where values
+    // of both signs may lie. Every holder of a measured sample is refined, since it touches the cell that measured it, and
+    // CloseSample keeps the plane a superset as it closes samples.
+    private bool HeldByMixed(int x, int y, int z) {
+        var mixed = CellPlane(plane: MixedPlane);
+        var (lowX, highX) = HoldersAlong(at: x, cells: (m_samplesX - 1));
+        var (lowY, highY) = HoldersAlong(at: y, cells: (m_samplesY - 1));
+        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
+
+        for (var cz = lowZ; (cz <= highZ); cz++) {
+            for (var cy = lowY; (cy <= highY); cy++) {
+                var row = ((cy + ((m_samplesY - 1) * cz)) * m_cellRowWords);
+
+                for (var cx = lowX; (cx <= highX); cx++) {
+                    if (((mixed[(row + (cx >> 6))] >> (cx & 63)) & 1UL) != 0UL) { return true; }
+                }
+            }
+        }
+
+        return false;
+    }
     // The first and last of `count` closed spans `span` wide, laid end to end from zero, that hold place `at`, given
     // at / span as `quotient`.
     private static (int Low, int High) SpansHolding(int at, int quotient, int span, int count) =>
@@ -3312,6 +3333,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             for (var visit = 0; (visit < visits); visit++) {
                 var key = m_fineKeys[((pass == 0) ? visit : revisit[visit])];
                 var (x, y, z) = FineCoordinates(key: key);
+
+                // Each of the sample's six neighbours lies in the closed box of a cell holding the sample, and a cell
+                // outside MarkCells' mixed plane holds values of one sign there, the sample's: a sample no mixed cell
+                // holds is a corner of no alternating face, and its neighbours are not read.
+                if (!HeldByMixed(x: x, y: y, z: z)) { continue; }
+
                 // The sample's six neighbours whose sign differs from its own, a bit each at 2 * axis + (1 for the step
                 // up): a face alternates in sign only where both of the sample's neighbours on it differ from the
                 // sample, so a face missing either is passed before any of its corners is read.

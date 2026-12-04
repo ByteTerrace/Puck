@@ -2932,7 +2932,7 @@ public sealed partial class SdfMeshPathBake {
         } else {
             // The refinement now names its fine samples, so the reservation the queue's door took narrows from the plan's
             // bound of them to their count; a lattice whose second round is still to choose holds the plan's bound until
-            // that round names its own (ChooseSurface).
+            // that round names its own (ChooseNear).
             _ = group.Memory.TryReserve(peak: Math.Max(val1: PeakOf(final: final, fineSamples: ((final.Stage == FinalStage.Refinement) ? final.Sampled!.MostFineSamples : 0)), val2: group.PeakFloor));
             final.Points = points;
         }
