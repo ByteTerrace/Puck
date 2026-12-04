@@ -395,24 +395,28 @@ public sealed partial class WorldCompileSession {
     /// document is passed over, as the crossing reaching for it is refused by name at run time. A test's
     /// expectations about a sibling document are checked against this walk when its source compiles, and
     /// <c>puck test</c> stages the documents it yields.</summary>
-    /// <param name="roots">The composed worlds the walk starts from, each with the path it stands at.</param>
-    /// <param name="known">The names already standing beside the roots, which the walk neither reads nor yields.</param>
+    /// <param name="roots">The composed worlds the walk starts from, each with the path it stands at; the walk neither
+    /// reads nor yields a document standing at a root's path.</param>
     /// <returns>Each reached document once, in reach order: its name, its resolved path, the directory its name is
     /// relative to (the referring document's, so a name such as <c>labs/climbing</c> does not lead from its own
-    /// directory) and the tree as read, which the caller owns.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="roots"/> or <paramref name="known"/> is
-    /// <see langword="null"/>.</exception>
-    public IEnumerable<(string Name, string Path, string NamedFrom, JsonObject Document)> ReachDocuments(IEnumerable<(JsonObject World, string Path)> roots, IEnumerable<string> known) {
+    /// directory) and the tree as read, which the caller owns. A document is one by where it stands, never by the
+    /// name that reaches it, so two documents of one name in different directories are both reached.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="roots"/> is <see langword="null"/>.</exception>
+    public IEnumerable<(string Name, string Path, string NamedFrom, JsonObject Document)> ReachDocuments(IEnumerable<(JsonObject World, string Path)> roots) {
         ArgumentNullException.ThrowIfNull(argument: roots);
-        ArgumentNullException.ThrowIfNull(argument: known);
 
-        var reached = new HashSet<string>(collection: known, comparer: Puck.Assets.Documents.DocumentName.Comparer);
-        var pending = new Queue<(JsonObject World, string Path)>(collection: roots);
+        var queued = roots.ToList();
+        var reached = new HashSet<string>(
+            collection: queued.Select(selector: static root => Standing(carrier: root.Path)),
+            comparer: Puck.Abstractions.PuckPaths.Comparer
+        );
+        var pending = new Queue<(JsonObject World, string Path)>(collection: queued);
 
         while (pending.TryDequeue(result: out var next)) {
             foreach (var reference in ((next.World["references"] as JsonArray) ?? []).OfType<JsonObject>()) {
                 if ((reference["document"]?.GetValue<string>() is not { } name) || !WorldDocumentName.TryValidate(name: name, reason: out _) ||
-                    !reached.Add(item: name) || !TryRead(content: out var content, name: name, reason: out _, referrerName: next.Path, resolvedName: out var resolved) ||
+                    !reached.Add(item: Standing(carrier: Path.Combine(path1: (Path.GetDirectoryName(path: next.Path) ?? string.Empty), path2: WorldDocumentName.DocumentFile(name: name)))) ||
+                    !TryRead(content: out var content, name: name, reason: out _, referrerName: next.Path, resolvedName: out var resolved) ||
                     (ParseObject(bytes: content!) is not { } found)) {
                     continue;
                 }
@@ -427,6 +431,8 @@ public sealed partial class WorldCompileSession {
             }
         }
 
+        // The full path a document stands at, without the carrier suffix, so its source and its document are one.
+        static string Standing(string carrier) => Puck.Abstractions.PuckPaths.Normalize(path: WorldDocumentName.OfCarrierFile(path: carrier));
         static JsonObject? ParseObject(byte[] bytes) {
             try {
                 return (JsonNode.Parse(utf8Json: bytes) as JsonObject);
