@@ -13,8 +13,9 @@ namespace Puck.World.Server;
 public sealed class WorldSceneProof {
     private readonly WorldServer m_server;
 
-    internal WorldSceneProof(WorldServer server, ContentPin scene, bool sharesAuthority, bool sharesContent, ulong first, ulong contentFirst) {
+    internal WorldSceneProof(WorldServer server, ContentPin scene, bool sharesAuthority, bool sharesContent, ulong first, ulong contentFirst, long generation) {
         m_server = server;
+        Generation = generation;
         Scene = scene;
         SharesAuthority = sharesAuthority;
         SharesContent = (sharesAuthority || sharesContent);
@@ -26,6 +27,10 @@ public sealed class WorldSceneProof {
     /// of one world whose identities are equal and whose ranges both cover a delivery prove that the two streams were
     /// handed the same scene inputs at it.</summary>
     public ContentPin Scene { get; }
+    /// <summary>Gets the generation of the stream the proof was issued under (<see cref="WorldDeliveryCursor.Generation"/>).
+    /// The observation hands the proof out only while the stream is still in that generation, so a proof from before a
+    /// cut never stands after it.</summary>
+    public long Generation { get; }
     /// <summary>Gets whether the stream is handed what a whole reader of the world is handed: its scene inputs equal an
     /// operator's, and its world's observer disclosure redacts no body. A viewer may then draw the session from the
     /// world's own residency.</summary>
