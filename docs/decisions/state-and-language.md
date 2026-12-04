@@ -792,6 +792,11 @@ model visible in the source.
 Int and Fixed (Q48.16) meet in one rule: a conversion the compiler inserts
 never loses precision, so it either is exact or is refused by name.
 
+**Row kind (owner).** `table x: Fixed { a = 2 }` and `table x { a = toFixed(2) }`
+lower to the same row and value. An annotation allows a value of its own kind or
+one that widens exactly to it. The formatter and decompiler put the kind in the
+header, where it applies to every cell and still describes an empty table.
+
 - **Int widens to Fixed implicitly.** Wherever Fixed is expected (a write, a
   record field, a function argument, an arm or operand beside a Fixed value,
   either side of a comparison), the Int value is shifted left 16 bits exactly,

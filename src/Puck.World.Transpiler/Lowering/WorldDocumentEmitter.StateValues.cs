@@ -23,52 +23,47 @@ public static partial class WorldDocumentEmitter {
         if (expr is LiteralExpressionNode) {
             return expr;
         }
-        if (DocumentLowering.LowerValue(
-            expr: expr,
-            scope: scope
-        ) is not JsonValue lowered) {
-            return expr;
-        }
-
+        var lowered = DocumentLowering.LowerValue(expr: expr, scope: scope);
         refused = DocumentLowering.IsRefusedRead(value: lowered);
+        return ResolvedStateLiteral(expr: expr, value: lowered);
+    }
 
-        object? value = null;
+    private static ExpressionNode ResolvedStateLiteral(ExpressionNode expr, JsonNode? value) {
+        object? resolved = (value is not JsonValue scalar ? null
+            : scalar.TryGetValue<bool>(value: out var flag) ? flag
+            : scalar.TryGetValue<string>(value: out var text) ? text
+            : DocumentNumbers.TryInteger(node: value, number: out var integer) ? integer
+            : DocumentNumbers.TryExact(node: value, number: out var exact) ? exact
+            : scalar.TryGetValue<double>(value: out var real) ? real : null);
 
-        if (lowered.TryGetValue<long>(value: out var whole)) {
-            value = whole;
-        } else if (lowered.TryGetValue<bool>(value: out var flag)) {
-            value = flag;
-        } else if (lowered.TryGetValue<string>(value: out var text)) {
-            value = text;
-        } else if (lowered.TryGetValue<decimal>(value: out var exact)) {
-            value = (((exact == decimal.Truncate(d: exact)) && (exact >= long.MinValue) && (exact <= long.MaxValue))
-                ? ((object)((long)exact))
-                : ((double)exact)
-            );
-        } else if (lowered.TryGetValue<double>(value: out var real)) {
-            value = real;
-        }
-
-        return ((value is null)
+        return ((resolved is null)
             ? expr
             : new LiteralExpressionNode(
                 Column: expr.Column,
                 Length: expr.Length,
                 Line: expr.Line,
                 Offset: expr.Offset,
-                Value: value
+                Value: resolved
             )
         );
     }
     private static JsonNode LowerStateScalarValue(ExpressionNode expr, string kind, string context, DocumentScope scope) {
-        var literal = ResolveStateLiteral(
-            expr: expr,
-            refused: out var refused,
-            scope: scope
-        );
+        if (expr is LiteralExpressionNode { Unit: null } literal) {
+            return LowerStateScalarLiteral(expr: literal, kind: kind, context: context, scope: scope);
+        }
 
+        return LowerResolvedStateScalar(
+            context: context,
+            expr: expr,
+            kind: kind,
+            scope: scope,
+            value: DocumentLowering.LowerValue(expr: expr, scope: scope)
+        );
+    }
+
+    private static JsonNode LowerResolvedStateScalar(ExpressionNode expr, string kind, string context, DocumentScope scope, JsonNode? value) {
         // A refused read was reported where it was read; its kind's zero stands in without a second report.
-        if (refused) {
+        if (DocumentLowering.IsRefusedRead(value: value)) {
             return kind switch {
                 "Bool" => JsonValue.Create(value: false),
                 "Text" => JsonValue.Create(value: string.Empty),
@@ -77,15 +72,22 @@ public static partial class WorldDocumentEmitter {
             };
         }
 
-        return kind switch {
-            "Bool" => LowerStateBoolValue(context: context, expr: literal, scope: scope),
-            "Text" => LowerStateTextValue(context: context, expr: literal, scope: scope),
-            "Fixed" => LowerStateFixedValue(context: context, expr: literal, scope: scope),
-            _ => LowerStateIntValue(context: context, expr: literal, scope: scope),
-        };
+        if ((kind == "Int") && (ResolvedValueKind(expr: expr, value: value) == "Fixed")) {
+            return LowerStateIntValue(expr: expr, context: context, scope: scope);
+        }
+
+        return LowerStateScalarLiteral(expr: ResolvedStateLiteral(expr: expr, value: value), kind: kind, context: context, scope: scope);
     }
+
+    private static JsonNode LowerStateScalarLiteral(ExpressionNode expr, string kind, string context, DocumentScope scope) =>
+        kind switch {
+            "Bool" => LowerStateBoolValue(context: context, expr: expr, scope: scope),
+            "Text" => LowerStateTextValue(context: context, expr: expr, scope: scope),
+            "Fixed" => LowerStateFixedValue(context: context, expr: expr, scope: scope),
+            _ => LowerStateIntValue(context: context, expr: expr, scope: scope),
+        };
     private static JsonNode LowerStateIntValue(ExpressionNode expr, string context, DocumentScope scope) {
-        if ((expr is LiteralExpressionNode { Unit: null, Value: decimal exact }) &&
+        if ((expr is LiteralExpressionNode { Unit: null, RawText: null, Value: decimal exact }) &&
             (exact == decimal.Truncate(d: exact)) && (exact >= long.MinValue) && (exact <= long.MaxValue)) {
             return JsonValue.Create(((long)exact))!;
         }
@@ -103,7 +105,7 @@ public static partial class WorldDocumentEmitter {
             code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
             message: DiagnosticText.Compose(
                 example: "'initial: 3'",
-                fix: "Write a whole-number literal, or a 'let' constant that holds one",
+                fix: "Write a whole number, or use toInt(value) to convert a Fixed value explicitly",
                 problem: $"{context} of an Int row takes {DocumentValueKind.WholeNumber.Words()}, and {ExpressionDescription.Of(expression: expr)} is written"
             ),
             span: expr.Span
@@ -168,7 +170,7 @@ public static partial class WorldDocumentEmitter {
     private static bool TryFormatFixedLiteral(ExpressionNode expr, out string text) {
         text = "";
 
-        if (expr is not LiteralExpressionNode { Unit: null, Value: var raw }) {
+        if (expr is not LiteralExpressionNode { Unit: null, Value: var raw } literal) {
             return false;
         }
 
@@ -176,7 +178,7 @@ public static partial class WorldDocumentEmitter {
             long l => l.ToString(provider: CultureInfo.InvariantCulture),
             ulong ul => ul.ToString(provider: CultureInfo.InvariantCulture),
             decimal exact => exact.ToString(provider: CultureInfo.InvariantCulture),
-            double d => d.ToString(format: "R", provider: CultureInfo.InvariantCulture),
+            double d => literal.RawText ?? d.ToString(format: "R", provider: CultureInfo.InvariantCulture),
             _ => null,
         });
 
@@ -225,6 +227,12 @@ public static partial class WorldDocumentEmitter {
                     denominator: out denominator,
                     numerator: out numerator,
                     text: (literal.RawText ?? d.ToString(format: "R", provider: CultureInfo.InvariantCulture))
+                );
+            case decimal exact:
+                return TryReduceDecimalRate(
+                    denominator: out denominator,
+                    numerator: out numerator,
+                    text: (literal.RawText ?? exact.ToString(provider: CultureInfo.InvariantCulture))
                 );
             default:
                 return false;

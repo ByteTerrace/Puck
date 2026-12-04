@@ -50,7 +50,7 @@ public sealed class DiagnosticMessageLawTests {
 
         var error = Assert.Single(collection: diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
 
-        Assert.Contains(expectedSubstring: "a string runs past the end of its line", actualString: error.Message);
+        Assert.Contains(expectedSubstring: "Close it with '}' on the same line", actualString: error.Message);
     }
     [Fact]
     public void AClosingBraceWithNoOpenBlockSaysHowToFixIt() {

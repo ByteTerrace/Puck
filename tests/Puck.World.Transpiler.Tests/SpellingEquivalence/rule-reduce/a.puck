@@ -1,0 +1,20 @@
+// A reduce over a list the compiler knows, in a rule template, is the chain of steps written out in place.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot a = 0
+    slot b = 0
+  }
+}
+
+rule template total(values) {
+  a = reduce(values, 0, (sum, v) => sum + v)
+  b = reduce(values, b, (acc, v) => acc * 2 + v)
+}
+
+rule "fold" {
+  when a < 10
+  total(values: [1, 2, 3])
+}

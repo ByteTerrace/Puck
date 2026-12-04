@@ -49,7 +49,7 @@ public sealed class EnumRowLawTests {
         ) { Alone = true, Mentions = "'grid field: Enum'" },
         ["a table naming a record"] = new(
             Body: "state {\n    record Card {\n        rank: Int\n    }\n    world {\n        table cards: Card {\n            a = 1\n        }\n    }\n}\n",
-            Code: PuckDiagnosticCodes.StateDeclarationKindAnnotated,
+            Code: PuckDiagnosticCodes.StateDeclarationNamesRecord,
             Needle: "table cards: Card"
         ) { Alone = true, Mentions = "pool cards of Card capacity(...)" },
     };
