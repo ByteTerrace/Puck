@@ -496,7 +496,6 @@ public static partial class WorldModelShape {
             [],
             [
                 M("maxRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "MaxRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).MaxRate),
-                M("tileSize", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "TileSize", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).TileSize),
             ],
             []),
         T(typeof(global::Puck.State.ActionEffect), true, JsonTypeInfoKind.Object, null,

@@ -90,8 +90,8 @@ public sealed class SdfFrameBlockLawTests {
         // sky composes it in nits and exposes it with its own layers.
         SdfWorldPackage.ExposeShare];
     // The values whose trailing components no reader takes, which the writer leaves zero: the debug options' tolerance,
-    // bodies and band fill three of its four, and the views rate's coarsest rate and tile size two of its four.
-    private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 2 };
+    // bodies and band fill three of its four, and the views rate's coarsest rate one of its four.
+    private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 1 };
     // A camera basis none of whose components is zero.
     private static readonly Quaternion Basis = Quaternion.CreateFromYawPitchRoll(pitch: 0.4f, roll: 0.5f, yaw: 0.3f);
     // A grid none of whose components is zero.

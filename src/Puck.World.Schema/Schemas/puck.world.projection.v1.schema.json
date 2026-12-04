@@ -1087,7 +1087,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
           "default": null
         },
         "farProduct": {
@@ -10358,21 +10358,16 @@
       "title": "WorldFarShadows"
     },
     "SdfViewsRate": {
-      "description": "The maximum square shading footprint and the tile classified together, in render pixels.",
+      "description": "The largest spacing a view\u0027s shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter\u0027s phase rotating it through the cell.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "maxRate": {
-          "description": "Shading samples are at most this many pixels apart along each axis.",
+          "description": "Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.",
           "type": "integer",
           "default": 1
-        },
-        "tileSize": {
-          "description": "Edge length of the region that must qualify together.",
-          "type": "integer",
-          "default": 8
         }
       },
       "additionalProperties": false,
@@ -10695,7 +10690,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
           "default": null
         },
         "nested": {

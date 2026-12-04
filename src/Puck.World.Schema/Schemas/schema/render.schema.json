@@ -952,7 +952,7 @@
     },
     "viewsRate": {
       "$ref": "./common.schema.json#/$defs/SdfViewsRate",
-      "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+      "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
       "default": null
     },
     "farProduct": {
