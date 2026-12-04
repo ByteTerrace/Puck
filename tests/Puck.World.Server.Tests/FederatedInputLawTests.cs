@@ -128,7 +128,6 @@ public sealed class FederatedInputLawTests {
     private static WorldPeerEventEntry Admitted(int body) => new(
         BodyIndex: body,
         Source: IntentSource.Live,
-        Identity: Principal.Console,
         Admission: (WorldAdmissionFacts.Empty with { Generation = 1, IdentityDomain = "test", IdentitySubject = "input", RemoteHuman = true })
     );
 }
