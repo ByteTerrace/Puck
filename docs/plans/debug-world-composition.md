@@ -12,9 +12,10 @@ forces, which engine systems meet where two places touch, and the order the
 composition lanes run in. It is a plan, so positions are named areas and rough
 extents; where a place already exists its coordinates are cited from the world.
 
-The valley itself is built ([the valley plan](valley-and-moons.md)): eight
-terrain sectors whose feet stand 205 to 230 m from the origin and whose summits
-rise 300 to 430 m, a flat floor disc at y 0 that runs on under the walls, an
+The valley stood in the old debug world and is to be rebuilt for the live
+worlds ([the valley plan](valley-and-moons.md)); no live world has it yet. It
+was eight terrain sectors whose feet stood 205 to 230 m from the origin and
+whose summits rose 300 to 430 m, a flat floor disc at y 0 that ran on under the walls, an
 overlook deck at 345 m on the south-west face, and 6000 m of draw distance
 (the old debug world's `experimental/debug-world/valley.puck`, prior art that
 nothing builds, as is every `experimental/debug-world/` path in this plan). Compass 0 is +Z (north) and 90 is +X (east). The

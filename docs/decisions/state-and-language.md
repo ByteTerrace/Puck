@@ -904,7 +904,7 @@ needs review. A default frame is refused at runtime, not made unforgeable.
 
 The behavioral witnesses are indexed in
 [Rule-fault examples](../reference/state/rules.md#rule-fault-examples).
-[The plan](../plans/rule-faults.md) holds the remaining generation, scratch,
+[The rule-faults packet](../plans/open-items.md#rule-faults) holds the remaining generation, scratch,
 source-timing and measurement work only.
 
 ### The state review
@@ -1299,6 +1299,64 @@ admission (`ReservationWork` over the whole layout, the arena byte and
 retained-journal ceilings, and the validator's vector-byte and undo-byte checks)
 still read reservations, the remaining instance of the class
 ([disclosure open items](../plans/disclosure.md#open-items)).
+
+## Finite solves keep the structure that makes them cheap
+
+**The thesis.** Authors declare legal outcomes and preferences; the engine keeps
+enough of the problem's structure to choose an exact algorithm, applies the
+answer through the rule journal, and reproduces it after a checkpoint restore.
+A general search is the fallback, not the default. The thesis fails for a model
+if specialization silently changes its legal outcomes, if a work limit is read
+as an infeasibility verdict, or if a non-authoritative cache changes the
+published answer. Whether it saves time is a separate claim, decided per
+workload.
+
+**What is built.** One `solveFinite` transform compiles to three plans
+([the reference](../reference/state/transforms.md#solve-finite-compatibility-constraints)):
+binary compatibility by propagation and bounded search
+(`FiniteConstraintPlan.Solve`), weighted assignment by primal-dual matching
+(`WeightedAssignment`, `worlds/debug/labs/formation.puck`) and one pick per
+group under a shared capacity by a dynamic programme (`ChoiceKnapsack`,
+`worlds/debug/labs/loadout.puck`). The author states the model's shape; the
+compiler does not infer it from arbitrary predicates, and a relation a plan
+cannot honour (a coupling between two selected targets, a negative weight) is a
+compile diagnostic, never a silently dropped constraint.
+
+**The invariants and what enforces them.**
+
+- An answer reaches the arena only after the independent verifier certifies it
+  (`ChoiceKnapsack.Satisfies`, `WeightedAssignment.Verify`, the compatibility
+  plan's recheck). A count or an index never gates an answer: it selects among
+  answers the verifier then certifies.
+- Exhaustion is not infeasibility. A spent budget refuses the firing (or records
+  verdict 2 in a `refusal` slot) and never claims impossibility; a stale witness
+  is not certified as current without a recheck.
+- The assignment's certificate (the matching and its dual labels) is
+  authoritative state in a `ruleOwned` row, not a cache. The world compiler
+  requires that designation, and the mutation doors refuse external cell edits,
+  row replacement and removal, and submitted transforms on it. A warm repair can
+  pick a different equally good assignment than a cold solve, so replay restores
+  the certificate rather than re-deriving it; the knapsack's tie-break is
+  history-independent and needs none.
+- Repair rides the rule journal: a solve opens a journal scope only with a
+  complete candidate to check and publish, and never leaves the arena partially
+  assigned across ticks.
+
+**Counting and alternatives.** "Best, and how many reach it" is the same table
+read in a paired algebra. The knapsack carries a count beside each value in its
+one table (`ties`, `variant`). The compatibility search counts by exhaustion
+under its own budget (`FiniteConstraintPlan.Count`). Counting optimal
+assignments is the permanent of the tight subgraph, which no lowering of the
+matching gives, so the assignment reports turns to equally good alternatives
+(`WeightedAssignment.Turn`, `alternatives`) rather than a ranking.
+
+**What stays open** is in the
+[language and authoring packet](../plans/open-items.md#language-and-authoring):
+the target-hardware reading of repair against cold solves (the dense headless
+fixture showed fewer solver operations but a worse p95, so repair is not
+promoted on its median or work count), a cost objective for the compatibility
+model, and a typed constraint model shared across models once a second
+independent workload forces one.
 
 ## Games
 

@@ -424,7 +424,8 @@ The walkthrough works a display in first person under a controller program and
 takes a still of each exhibit it shows, beside its screen and its prototype's
 mesh audit: the old debug world's walkthrough (prior art in
 `experimental/debug-world/walkthrough-tests.puck`) held the programs and its sweep's
-route stops played them ([the walkthrough plan](../../docs/plans/walkthrough.md)).
+route stops played them; the benchmark's exhibits route replaces both
+([the benchmark plan](../../docs/plans/benchmark.md#the-exhibits-routes-steps)).
 
 Every inspection the debug world offers works on an exhibit:
 

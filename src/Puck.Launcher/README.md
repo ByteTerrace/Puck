@@ -189,7 +189,7 @@ executable records its health after startup (`HealthGateFile`, through
 `InstallTransaction.RecordHealthy`), only when its registration holds
 `versions/<current>`: that proves its exact install and clears its payload's
 attempts in one commit. The design and its failure schedules are in
-[the updater policy plan](../../docs/plans/updater-policy.md).
+[the install record](../../docs/reference/install-record.md).
 
 ### Pruning past versions
 

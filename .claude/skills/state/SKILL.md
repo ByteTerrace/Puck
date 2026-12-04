@@ -400,7 +400,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   `WorldStateDisclosure` statics and `WorldStateReadView` remain until the
   plan's step 6; bodies are disclosed spatially by `WorldObserverDisclosure`
   beside both ([disclosure plan](../../../docs/plans/disclosure.md)).
-- Rule-fault follow-ups are in [the rule-faults plan](../../../docs/plans/rule-faults.md),
+- Rule-fault follow-ups are in [the rule-faults packet](../../../docs/plans/open-items.md#rule-faults),
   evaluation cost in [the job-system memo](../../../docs/plans/engine-job-system.md#rule-evaluation-stays-serial).
 
 ## Verify

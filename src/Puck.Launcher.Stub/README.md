@@ -26,7 +26,7 @@ recent proven install that is none of those, or the launch is refused by name
 with exit code 2, naming every disqualification. Selection raises the floor to
 the chosen version's generation, counts the launch under its payload and names
 it current in one durable commit, before the child starts. The policy and its
-failure schedules are in the [updater policy plan](../../docs/plans/updater-policy.md)
+failure schedules are in [the install record](../../docs/reference/install-record.md)
 and the [launcher README](../Puck.Launcher/README.md#the-release-record).
 
 Each successful process start writes its selected version, child PID and
