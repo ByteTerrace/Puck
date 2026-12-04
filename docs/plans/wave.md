@@ -49,7 +49,14 @@ hardware (owner): the same worlds, the same route, the same window, after
 the defects that could skew a reading are fixed. Those readings are the
 baseline every leap is judged against.
 
-The baseline so far, before the benchmark legs:
+The baseline so far:
+- **The benchmark legs** (official world, in-process authority, quiet lease):
+  - **RTX 4070, 2560×1440.**
+    - `gallery-quick` settled at both ends: the first verdict, a miss. Its p50 is 33.3 ms on D3D12 (avg 30.1, p99 50.0) and 27.9 ms on Vulkan. Frames lock to every other refresh because the GPU frame runs past 16.7 ms: views 8.5–13.8 ms, surface 1.8–3.5, views-filter 2.8–3.6, resolve 1.7–2.0.
+    - The frame thread takes 6.4–12.3 ms an iteration (capture 1.8–4.6, record 1.5–3.7, pump 1.9–2.5), and the host working set is 10.8–11.1 GB against an 8 GB bar.
+    - `gallery` is partial, with no verdict: a tier is still baking at the close, and on D3D12 an overlay read its frame before it committed. Its averages are 24.8 ms on D3D12 and 28.1 ms on Vulkan.
+  - **Steam Machine, RADV, 1920×1080:** partial on both routes, the moved camera's geometry refill trailing its bound. p50 is 30–39 ms per chapter. The views pass takes 9–14 ms.
+  - **RTX 2060:** owed.
 - **Cold bake of the fresh debug world from an empty store:**
   - RTX 4070, D3D12: 111 s (shared machine, no verdict);
   - Steam Machine, RADV: 134 s, of which 107 s is admission wait;
