@@ -58,7 +58,7 @@ public sealed partial class StateArena {
             if ((m_undo is not null) && m_undo.TryGetValue(key: plan.Name, value: out var existing) && existing.Matches(rows, plan.Depth)) {
                 next.Add(key: plan.Name, value: existing);
             } else {
-                next.Add(key: plan.Name, value: new ArenaUndoGroup(plan.Name, rows, plan.Depth, UndoEntryCapacity(catalog: m_catalog, layout: m_layout, rows: rows), UndoComponentCapacity(layout: m_layout, rows: rows)));
+                next.Add(key: plan.Name, value: new ArenaUndoGroup(plan.Name, rows, plan.Depth, UndoShareOf(catalog: m_catalog, layout: m_layout, rows: rows)));
             }
         }
         m_undo = next;
@@ -162,16 +162,21 @@ public sealed partial class StateArena {
         return true;
     }
     /// <summary>Exports all retained and in-progress turn records for a typed checkpoint.</summary>
-    public ArenaUndoSnapshot ExportUndoSnapshot() => new(Groups: ((m_undo is null)
-        ? []
-        : m_undo.Values.Select(selector: group => group.Snapshot()).ToArray()));
+    /// <remarks>Cell positions are addressed as a freshly built layout over the rows' current capacities places them,
+    /// as <see cref="CaptureSnapshot"/> addresses its cells.</remarks>
+    public ArenaUndoSnapshot ExportUndoSnapshot() => TranslateUndo(
+        from: m_layout,
+        snapshot: new(Groups: ((m_undo is null) ? [] : m_undo.Values.Select(selector: group => group.Snapshot()).ToArray())),
+        to: (m_layout.IsCompact ? m_layout : m_layout.Compact())
+    );
     /// <summary>Restores a typed undo checkpoint against the already configured plans.</summary>
     public bool TryImportUndoSnapshot(ArenaUndoSnapshot snapshot, out string reason) {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (m_journal.Scopes != 0) {
             throw new InvalidOperationException(message: "Undo history is imported only between ordinary arena scopes.");
         }
-        if (!ValidateUndoSnapshot(reason: out reason, snapshot: snapshot)) {
+        snapshot = LiveUndo(snapshot: snapshot);
+        if (!ValidateLiveUndo(reason: out reason, snapshot: snapshot)) {
             return false;
         }
         if (snapshot.Groups.Count == 0) {
@@ -186,6 +191,31 @@ public sealed partial class StateArena {
     /// <summary>Checks a typed undo checkpoint against the configured plans without changing the arena.</summary>
     public bool ValidateUndoSnapshot(ArenaUndoSnapshot snapshot, out string reason) {
         ArgumentNullException.ThrowIfNull(snapshot);
+        return ValidateLiveUndo(reason: out reason, snapshot: LiveUndo(snapshot: snapshot));
+    }
+    // A checkpoint's cell positions, which address the compact placement, read in the arena's own.
+    private ArenaUndoSnapshot LiveUndo(ArenaUndoSnapshot snapshot) => (m_layout.IsCompact ? snapshot : TranslateUndo(from: m_layout.Compact(), snapshot: snapshot, to: m_layout));
+    // Re-addresses every cell position of an undo checkpoint from one placement of the arena's rows to another. A
+    // live group retains only positions its rows hold, so an export always translates; on import a position no row
+    // holds in the first becomes -1, which validation refuses, and a malformed checkpoint is left for validation to
+    // name.
+    private static ArenaUndoSnapshot TranslateUndo(ArenaUndoSnapshot snapshot, ArenaLayout from, ArenaLayout to) {
+        if (ReferenceEquals(objA: from, objB: to) || (snapshot.Groups is null) || snapshot.Groups.Any(predicate: group => (group?.Segments is null) || group.Segments.Any(predicate: segment => segment?.Entries is null) || ((group.Pending is { } pending) && (pending.Entries is null)))) {
+            return snapshot;
+        }
+        ArenaUndoSegmentSnapshot? Segment(ArenaUndoSegmentSnapshot? segment) => ((segment is null)
+            ? null
+            : (segment with { Entries = segment.Entries.Select(selector: entry => ((entry is null) ? entry! : (entry with { Index = TranslateCell(column: entry.Column, from: from, index: entry.Index, to: to) }))).ToArray() }));
+
+        return new ArenaUndoSnapshot(Groups: snapshot.Groups.Select(selector: group => ((group is null)
+            ? group!
+            : (group with { Segments = group.Segments.Select(selector: segment => Segment(segment: segment)!).ToArray(), Pending = Segment(segment: group.Pending) }))).ToArray());
+    }
+    private static int TranslateCell(ArenaLayout from, ArenaColumn column, int index, ArenaLayout to) {
+        if (!Enum.IsDefined(value: column) || (ArenaColumns.Space(column: column) != ArenaIndexSpace.Cell)) { return index; }
+        return ((((uint)index) < ((uint)from.CellSlotCount)) && (from.RowOf(column: column, index: index) >= 0)) ? from.Translate(column: column, index: index, next: to) : -1;
+    }
+    private bool ValidateLiveUndo(ArenaUndoSnapshot snapshot, out string reason) {
         if (snapshot.Groups is null) {
             reason = "undo checkpoint contains a null group list";
             return false;
@@ -268,6 +298,17 @@ public sealed partial class StateArena {
                         reason = $"undo checkpoint group '{group.Name}' {entryReason}";
                         return false;
                     }
+                }
+            }
+            // A rewind stops at the newest turn that is not rewindable, so that turn and every older one are past
+            // restoring, and a live group retains nothing in them (ArenaUndoGroup.Lose).
+            var reachable = true;
+
+            foreach (var segment in ((group.Pending is null) ? group.Segments.Reverse() : group.Segments.Reverse().Prepend(element: group.Pending))) {
+                reachable &= segment.Rewindable;
+                if (!reachable && (segment.Entries.Count != 0)) {
+                    reason = $"undo checkpoint group '{group.Name}' retains entries in a turn no rewind can reach";
+                    return false;
                 }
             }
             if (!ValidateUndoChain(configured: configured, reason: out var chainReason, snapshot: group)) {
@@ -433,9 +474,11 @@ public sealed partial class StateArena {
         }
         var row = m_layout.RowOf(column: entry.Column, index: entry.Index);
 
+        // A turn keeps the room a row had, not where it stood: its rewind resizes the row wherever it stands then.
+        if (entry.Column == ArenaColumn.CellCapacity) { entry = (entry with { Reference = null }); }
         if (m_undoWriter is { } writer) {
             if ((row < 0) || !writer.Contains(row: row)) {
-                writer.Pending!.Rewindable = false;
+                writer.Lose();
             } else if (UndoPositionCount(catalog: m_catalog, column: entry.Column, layout: m_layout[row], row: row) == 0) {
                 // The compact plan admits only mutation columns reachable for this row. If a future write door
                 // reaches another one, preserve the hard storage bound and refuse this turn's rewind. Member
@@ -443,7 +486,7 @@ public sealed partial class StateArena {
                 // metadata. Compare the first pre-scope value with the final value so those resets remain a
                 // no-op, while a real excluded-column change still makes the turn unrewindable.
                 if (differs ?? Differs(entry: entry)) {
-                    writer.Pending!.Rewindable = false;
+                    writer.Lose();
                 }
             } else {
                 var memberKey = (((entry.Column == ArenaColumn.MemberKey) && (entry.Number >= 0)) ? m_keys.Names[((int)entry.Number)].Value : null);
@@ -454,20 +497,13 @@ public sealed partial class StateArena {
         InvalidateUndo(row: row, except: m_undoWriter);
     }
     // A row changed by something other than the turn that holds it: a group's open turn can no longer be rewound, and
-    // its newest closed turn would write stale values over the change, so it stops being rewindable too.
+    // its newest closed turn would write stale values over the change, so the group loses its turns.
     private void InvalidateUndo(int row, ArenaUndoGroup? except) {
         if ((m_undo is null) || (row < 0)) {
             return;
         }
         foreach (var group in m_undo.Values) {
-            if (ReferenceEquals(objA: group, objB: except) || !group.Contains(row: row)) {
-                continue;
-            }
-            if (group.Pending is { } pending) {
-                pending.Rewindable = false;
-            } else {
-                group.InvalidateLatest();
-            }
+            if (!ReferenceEquals(objA: group, objB: except) && group.Contains(row: row)) { group.Lose(); }
         }
     }
 
@@ -559,44 +595,47 @@ public sealed partial class StateArena {
         return checked(((((4L + (3L * plan.Name.Length)) + (entries * (6L + containment))) + (2L * components)) + reindex));
     }
 
-    private static long EstimateUndoGroupBytes(StateCatalog catalog, ArenaLayout layout, int[] rows, int depth) {
-        var entryCapacity = UndoEntryCapacity(catalog: catalog, layout: layout, rows: rows);
-        var componentCapacity = UndoComponentCapacity(layout: layout, rows: rows);
+    private static long EstimateUndoGroupBytes(StateCatalog catalog, ArenaLayout layout, int[] rows, int depth) =>
+        UndoGroupBytes(depth: depth, rowCount: rows.Length, share: UndoShareOf(catalog: catalog, layout: layout, rows: rows));
+    // A group's retained reservation is linear in its rows' shares, so one row's change of room moves it by that row's
+    // share alone (ArenaUndoGroup.Share, kept by PlaceRow).
+    private static long UndoGroupBytes(int rowCount, int depth, UndoShare share) {
         // The group owns its rows and segment-reference array, plus one dictionary reused for whichever segment is
         // currently pending. Its bucket and entry slack is charged once, not once per retained segment.
-        var sharedBytes = (((256L + (sizeof(int) * ((long)rows.Length))) + (sizeof(long) * (depth + 1L))) + (64L * entryCapacity));
-        var segmentBytes = ((96L + (48L * entryCapacity)) + componentCapacity);
+        var sharedBytes = checked((((256L + (sizeof(int) * ((long)rowCount))) + (sizeof(long) * (depth + 1L))) + (64L * share.Entries)));
+        var segmentBytes = checked((((96L + (48L * share.Entries)) + share.Components) + share.Payload));
 
-        foreach (var row in rows) {
-            ref readonly var rowLayout = ref layout[row];
-
-            foreach (var column in ArenaColumns.All) {
-                var positions = UndoPositionCount(catalog: catalog, column: column, layout: rowLayout, row: row);
-
-                if (column == ArenaColumn.Text) {
-                    segmentBytes = checked((segmentBytes + (((long)positions) * (32L + (2L * StateCapacity.MaxTextValueLength)))));
-                } else if (column == ArenaColumn.Visibility) {
-                    var visibilityBytes = ((((64L + 32L) + (2L * SafeName.MaxLength)) + 64L) + (((long)StateCapacity.MaxVisibilityReaders) * ((sizeof(long) + 32L) + (2L * StateCapacity.MaxVisibilityReaderLength))));
-
-                    segmentBytes = checked((segmentBytes + (((long)positions) * visibilityBytes)));
-                } else if (column == ArenaColumn.Observation) {
-                    segmentBytes = checked((segmentBytes + (((long)positions) * 32L)));
-                }
-            }
-        }
         return checked((sharedBytes + (segmentBytes * (depth + 1L))));
     }
-    private static int UndoEntryCapacity(StateCatalog catalog, ArenaLayout layout, int[] rows) {
-        var count = 0;
+    private static UndoShare UndoShareOf(StateCatalog catalog, ArenaLayout layout, int[] rows) {
+        var share = default(UndoShare);
 
-        foreach (var row in rows) {
-            ref readonly var value = ref layout[row];
+        foreach (var row in rows) { share += UndoRowShare(catalog: catalog, layout: layout[row], row: row); }
+        return share;
+    }
+    // One row's share of a group's retained reservation: the positions a turn can retain, the vector components they
+    // copy, and the reference payloads they can hold at their ceilings.
+    private static UndoShare UndoRowShare(StateCatalog catalog, in ArenaRowLayout layout, int row) {
+        const long VisibilityBytes = ((((64L + 32L) + (2L * SafeName.MaxLength)) + 64L) + (((long)StateCapacity.MaxVisibilityReaders) * ((sizeof(long) + 32L) + (2L * StateCapacity.MaxVisibilityReaderLength))));
+        var entries = 0L;
+        var payload = 0L;
 
-            foreach (var column in ArenaColumns.All) {
-                count = checked((count + UndoPositionCount(catalog: catalog, column: column, layout: value, row: row)));
-            }
+        foreach (var column in ArenaColumns.All) {
+            var positions = (long)UndoPositionCount(catalog: catalog, column: column, layout: layout, row: row);
+
+            entries += positions;
+            payload += (column switch {
+                ArenaColumn.Text => (positions * (32L + (2L * StateCapacity.MaxTextValueLength))),
+                ArenaColumn.Visibility => (positions * VisibilityBytes),
+                ArenaColumn.Observation => (positions * 32L),
+                _ => 0L,
+            });
         }
-        return count;
+        return new UndoShare(Entries: entries, Components: ((long)layout.CellCapacity * layout.Dimensions), Payload: payload);
+    }
+    private readonly record struct UndoShare(long Entries, long Components, long Payload) {
+        public static UndoShare operator +(UndoShare left, UndoShare right) => new(Entries: checked(left.Entries + right.Entries), Components: checked(left.Components + right.Components), Payload: checked(left.Payload + right.Payload));
+        public static UndoShare operator -(UndoShare left, UndoShare right) => new(Entries: (left.Entries - right.Entries), Components: (left.Components - right.Components), Payload: (left.Payload - right.Payload));
     }
     private static int UndoPositionCount(StateCatalog catalog, ArenaColumn column, ArenaRowLayout layout, int row) {
         if (!layout.HasColumn(column: column)) { return 0; }
@@ -632,15 +671,47 @@ public sealed partial class StateArena {
             _ => 0,
         });
     }
-    private static int UndoComponentCapacity(ArenaLayout layout, int[] rows) {
-        var count = 0;
-
-        foreach (var row in rows) {
-            ref readonly var value = ref layout[row];
-
-            count = checked((count + (value.CellCapacity * value.Dimensions)));
+    private UndoShare UndoRowShareOf(int row) => ((m_undo is null) ? default : UndoRowShare(catalog: m_catalog, layout: m_layout[row], row: row));
+    // A row's change of room moves the reservation of each group holding it by the row's share alone.
+    private void ChangeUndoRow(int row, UndoShare before, UndoShare after) {
+        if ((m_undo is null) || (before == after)) { return; }
+        foreach (var group in m_undo.Values) {
+            if (group.Contains(row: row)) { group.Resize(share: ((group.Share - before) + after)); }
         }
-        return count;
+    }
+    // The undo work of a change of the row's room: each group holding it resizes its segments, and a move or a shrink
+    // re-addresses the entries they retain (or sheds them, which costs no more).
+    private long UndoWorkOf(int row, bool remaps) {
+        var work = 0L;
+
+        if (m_undo is not null) {
+            foreach (var group in m_undo.Values) {
+                if (group.Contains(row: row)) { work += (((group.Depth + 1L) * (group.Share.Entries + group.Share.Components)) + (remaps ? group.EntryCount : 0L)); }
+            }
+        }
+        return work;
+    }
+    // The retained journal's worst case once a reservation applies: each group's kept shares, moved by the shares of
+    // the rows the reservation changes.
+    private long UndoBytesAfter(ArenaReservation reservation) {
+        var bytes = 0L;
+
+        foreach (var group in m_undo!.Values) {
+            var share = group.Share;
+
+            if (reservation.Replacement is { } whole) {
+                share = UndoShareOf(catalog: m_catalog, layout: whole, rows: group.Rows);
+            } else {
+                foreach (var step in reservation.Steps) {
+                    if (group.Contains(row: step.Row)) {
+                        share = ((share - UndoRowShare(catalog: m_catalog, layout: (m_layout[step.Row] with { CellCapacity = step.From.CellCapacity }), row: step.Row))
+                            + UndoRowShare(catalog: m_catalog, layout: (m_layout[step.Row] with { CellCapacity = step.To.CellCapacity }), row: step.Row));
+                    }
+                }
+            }
+            bytes = checked((bytes + UndoGroupBytes(depth: group.Depth, rowCount: group.Rows.Length, share: share)));
+        }
+        return bytes;
     }
     private ArenaUndoGroup RequireUndo(string group) => (((m_undo is not null) && m_undo.TryGetValue(key: group, value: out var state))
         ? state
@@ -683,7 +754,7 @@ public sealed partial class StateArena {
         }
         hash.Add(value: ((ulong)m_undo.Count));
         foreach (var group in m_undo.Values) {
-            group.AddTo(hash: ref hash);
+            group.AddTo(hash: ref hash, layout: m_layout);
         }
     }
 
@@ -695,18 +766,29 @@ public sealed partial class StateArena {
         private int m_head;
         private bool m_pending;
 
-        public ArenaUndoGroup(string name, int[] rows, int depth, int entryCapacity, int componentCapacity) {
+        public ArenaUndoGroup(string name, int[] rows, int depth, UndoShare share) {
             Name = name;
             Rows = rows;
             Depth = depth;
+            Share = share;
             m_segments = new ArenaUndoSegment[(depth + 1)];
-            m_seen = new Dictionary<long, int>(capacity: entryCapacity, comparer: PackedIntPairComparer.Instance);
+            m_seen = new Dictionary<long, int>(capacity: checked((int)share.Entries), comparer: PackedIntPairComparer.Instance);
             for (var index = 0; (index < m_segments.Length); index++) {
-                m_segments[index] = new ArenaUndoSegment(componentCapacity: componentCapacity, entryCapacity: entryCapacity);
+                m_segments[index] = new ArenaUndoSegment(componentCapacity: checked((int)share.Components), entryCapacity: checked((int)share.Entries));
             }
         }
 
         public int Depth { get; }
+        // What the group's rows can retain in one turn at their current rooms, which its segments are sized to.
+        public UndoShare Share { get; private set; }
+        public long EntryCount {
+            get {
+                var count = 0L;
+
+                foreach (var segment in m_segments) { count += segment.Count; }
+                return count;
+            }
+        }
         public string Name { get; }
         public ArenaUndoSegment? Pending => (m_pending ? m_segments[Depth] : null);
         public int[] Rows { get; }
@@ -721,7 +803,8 @@ public sealed partial class StateArena {
         public void Add(ArenaJournalEntry entry, ReadOnlySpan<sbyte> components, string? memberKey) {
             var identity = EntryIdentity(column: entry.Column, index: entry.Index);
 
-            if (m_seen.ContainsKey(key: identity)) {
+            // A turn that can no longer be rewound retains nothing (Lose).
+            if (!Pending!.Rewindable || m_seen.ContainsKey(key: identity)) {
                 return;
             }
             m_seen.Add(key: identity, value: m_seen.Count);
@@ -749,19 +832,36 @@ public sealed partial class StateArena {
             m_seen.Clear();
             m_pending = false;
         }
+        // An abandoned turn keeps the writes it committed, so a turn that wrote anything leaves the closed turns
+        // unrestorable over it.
         public void CancelPending() {
-            if ((Pending!.Count > 0) || !Pending.Rewindable) {
-                InvalidateLatest();
-            }
+            var wrote = ((Pending!.Count > 0) || !Pending.Rewindable);
+
             m_segments[Depth].Reset(rewindable: true);
             m_seen.Clear();
             m_pending = false;
+            if (wrote) {
+                Lose();
+            }
         }
-        public void InvalidateLatest() {
-            if (m_count == 0) {
+        // The group's newest turn (its pending one, else its newest closed one) can no longer be rewound. A rewind
+        // stops at the newest turn that is not rewindable, and nothing makes a turn rewindable again, so no turn the
+        // group holds can ever be restored: each is marked so and sheds what it retained, and a pending turn retains
+        // nothing more (Add). The ring keeps its count, so the group answers every later rewind and refusal as it
+        // would have. This is the one door a turn stops being rewindable through, which keeps the invariant: a group
+        // retains entries only in turns a rewind can still reach, so a later change of a row's room or members never
+        // leaves an entry addressing a position or holding a value the row can no longer take.
+        public void Lose() {
+            if (m_pending ? !Pending!.Rewindable : ((m_count == 0) || !m_segments[(((m_head + m_count) - 1) % Depth)].Rewindable)) {
                 return;
             }
-            m_segments[(((m_head + m_count) - 1) % Depth)].Rewindable = false;
+            for (var index = 0; (index < m_count); index++) {
+                m_segments[((m_head + index) % Depth)].Reset(rewindable: false);
+            }
+            if (m_pending) {
+                m_segments[Depth].Reset(rewindable: false);
+            }
+            m_seen.Clear();
         }
         public bool TryPeek(out ArenaUndoSegment segment) {
             if (m_count == 0) {
@@ -805,7 +905,7 @@ public sealed partial class StateArena {
                 m_seen.Clear();
             }
         }
-        public void AddTo(ref ProbeHash hash) {
+        public void AddTo(ref ProbeHash hash, ArenaLayout layout) {
             hash.Add(value: ProbeHash.Compute(values: Name.AsSpan()));
             hash.Add(value: ((ulong)Depth));
             hash.Add(value: ((ulong)Rows.Length));
@@ -814,13 +914,34 @@ public sealed partial class StateArena {
             }
             hash.Add(value: ((ulong)m_count));
             for (var index = 0; (index < m_count); index++) {
-                m_segments[((m_head + index) % Depth)].AddTo(hash: ref hash);
+                m_segments[((m_head + index) % Depth)].AddTo(hash: ref hash, layout: layout);
             }
             hash.Add(value: ((Pending is null) ? 0UL : 1UL));
-            Pending?.AddTo(hash: ref hash);
+            Pending?.AddTo(hash: ref hash, layout: layout);
         }
-        public void RemapLayout(ArenaLayout previous, ArenaLayout next, int entryCapacity, int componentCapacity) {
-            foreach (var segment in m_segments) { segment.RemapLayout(componentCapacity: componentCapacity, entryCapacity: entryCapacity, next: next, previous: previous); }
+        // A row of the group changed its room: its retained entries follow it, and the pending turn's seen positions
+        // with them. A turn that retained a position the change drops could no longer restore it, so the group loses
+        // its turns. Its own rewind never drops one: a turn's entries for a row it grew follow the growth and are
+        // restored before it, and every older turn's were retained at a room no larger.
+        public void Remap<TMap>(TMap map) where TMap : struct, IArenaEntryMap {
+            var kept = true;
+
+            foreach (var segment in m_segments) { kept &= segment.TryRemap(map: map); }
+            if (!kept) {
+                if (TryPeek(segment: out var newest) && (newest.RestoreLimit >= 0)) {
+                    throw new InvalidOperationException(message: $"Undo group '{Name}' rewinds a turn whose change of room drops a position it has yet to restore.");
+                }
+                Lose();
+            }
+            ReseePending();
+        }
+        // The group's rows changed their room: the segments hold what one turn can retain at the new rooms, and never
+        // less than they already hold.
+        public void Resize(UndoShare share) {
+            Share = share;
+            foreach (var segment in m_segments) { segment.Resize(componentCapacity: checked((int)share.Components), entryCapacity: checked((int)share.Entries)); }
+        }
+        private void ReseePending() {
             m_seen.Clear();
             if (Pending is { } pending) {
                 for (var index = 0; (index < pending.Count); index++) {
@@ -845,14 +966,27 @@ public sealed partial class StateArena {
         }
 
         public int Count => m_count;
-        public bool Rewindable { get; set; }
+        // Set only by Reset, so a turn stops being rewindable only through its group's Lose.
+        public bool Rewindable { get; private set; }
 
         public ArenaUndoEntry this[int index] => m_entries[index];
 
-        public void RemapLayout(ArenaLayout previous, ArenaLayout next, int entryCapacity, int componentCapacity) {
+        // A restore in progress re-addresses only the entries it has not restored yet. Answers false when the change
+        // drops a position an entry retains; that entry is left as it was, for the group to shed.
+        public bool TryRemap<TMap>(TMap map) where TMap : struct, IArenaEntryMap {
             var count = ((RestoreLimit >= 0) ? RestoreLimit : m_count);
+            var kept = true;
 
-            for (var index = 0; (index < count); index++) { m_entries[index] = m_entries[index] with { Entry = previous.Remap(entry: m_entries[index].Entry, next: next) }; }
+            for (var index = 0; (index < count); index++) {
+                if (map.TryMap(entry: m_entries[index].Entry, mapped: out var mapped)) {
+                    m_entries[index] = (m_entries[index] with { Entry = mapped });
+                } else {
+                    kept = false;
+                }
+            }
+            return kept;
+        }
+        public void Resize(int entryCapacity, int componentCapacity) {
             Array.Resize(array: ref m_entries, newSize: Math.Max(val1: m_count, val2: entryCapacity));
             Array.Resize(array: ref m_components, newSize: Math.Max(val1: m_componentCount, val2: componentCapacity));
         }
@@ -909,14 +1043,21 @@ public sealed partial class StateArena {
                 Add(new ArenaJournalEntry(Column: entry.Column, Index: entry.Index, Number: number, Reference: reference), (entry.Components ?? []), memberName);
             }
         }
-        public void AddTo(ref ProbeHash hash) {
+        // A cell position folds as its row and its offset in the row, so the hash reads what was retained and never
+        // where the row's storage stands.
+        public void AddTo(ref ProbeHash hash, ArenaLayout layout) {
             hash.Add(value: (Rewindable ? 1UL : 0UL));
             hash.Add(value: ((ulong)m_count));
             for (var index = 0; (index < m_count); index++) {
                 var value = m_entries[index];
 
                 hash.Add(value: ((ulong)value.Entry.Column));
-                hash.Add(value: ((ulong)value.Entry.Index));
+                if ((ArenaColumns.Space(column: value.Entry.Column) == ArenaIndexSpace.Cell) && (layout.RowOf(column: value.Entry.Column, index: value.Entry.Index) is var row and >= 0)) {
+                    hash.Add(value: ((ulong)row));
+                    hash.Add(value: ((ulong)(value.Entry.Index - layout[row].CellStart)));
+                } else {
+                    hash.Add(value: ((ulong)value.Entry.Index));
+                }
                 var number = value.Entry.Column switch {
                     ArenaColumn.MemberKey => ((value.MemberKey is null) ? -1L : 0L),
                     ArenaColumn.Vector => 0L,

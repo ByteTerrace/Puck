@@ -2,7 +2,7 @@ using Xunit;
 
 namespace Puck.State.Tests;
 
-/// <summary>CONTRACT UNDER TEST: a transfer between two ordered vector rows carries the member's bytes intact,
+/// <summary>CONTRACT UNDER TEST: a transfer between two keyed vector rows carries the member's bytes intact,
 /// whether the member leaves from the source's end or from in front of another vector, because the value is
 /// copied out before the source compacts.</summary>
 public sealed class ArenaVectorTransferLawTests {
@@ -29,10 +29,7 @@ public sealed class ArenaVectorTransferLawTests {
                     Kind: CellKind.Vector,
                     Space: "space8",
                     Capacity: 2,
-                    Domain: new StateDomain.KeysOf(
-                        ArenaFixture.Name(value: "tokens"),
-                        Ordered: true
-                    ),
+                    Domain: new StateDomain.KeysOf(ArenaFixture.Name(value: "tokens")),
                     Cells: [
                         new StateCell(
                             Key: ArenaFixture.Name(value: "a"),
@@ -49,10 +46,7 @@ public sealed class ArenaVectorTransferLawTests {
                     Kind: CellKind.Vector,
                     Space: "space8",
                     Capacity: 2,
-                    Domain: new StateDomain.KeysOf(
-                        ArenaFixture.Name(value: "tokens"),
-                        Ordered: true
-                    ),
+                    Domain: new StateDomain.KeysOf(ArenaFixture.Name(value: "tokens")),
                     Cells: []
                 ),
             ],

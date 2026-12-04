@@ -11,9 +11,9 @@ public sealed class FamilyZoneDueLawTests {
     // `to` before computing it selects no row and the rule never applies.
     private static StateSection Section() {
         static StateRow Pile(string name, params string[] tokens) => new(
-            Name: TransformFixture.Name(value: name), Kind: CellKind.Int, Capacity: 6,
+            Name: TransformFixture.Name(value: name), Kind: CellKind.Bool, Capacity: 6,
             Domain: new StateDomain.KeysOf(Ordered: true, Row: TransformFixture.Name(value: "cards")),
-            Cells: [.. tokens.Select(token => TransformFixture.Cell(key: token, value: 0L))]);
+            Cells: [.. tokens.Select(token => TransformFixture.Member(key: token))]);
         static StateRow Keyed(string name, long first, long second) => new(
             Name: TransformFixture.Name(value: name), Kind: CellKind.Int, Capacity: 2,
             Cells: [TransformFixture.Cell(key: "0", value: first), TransformFixture.Cell(key: "1", value: second)]);
@@ -100,7 +100,7 @@ public sealed class FamilyZoneDueLawTests {
         var inPlace = Run(due: false);
 
         // In place, table 0 deals its first card to down2 and its next to down3, then finishes.
-        Assert.True(inPlace.Exists(line => line.Contains("down20=0=0 down30=1=0", StringComparison.Ordinal)), string.Join(Environment.NewLine, inPlace));
+        Assert.True(inPlace.Exists(line => line.Contains("down20=0 down30=1", StringComparison.Ordinal)), string.Join(Environment.NewLine, inPlace));
         Assert.Equal(expected: inPlace, actual: Run(due: true));
     }
 }
