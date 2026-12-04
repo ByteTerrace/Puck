@@ -17,7 +17,7 @@ loses it at the cut:
 | The screen's picture | screen 0, the session source naming `shown` and its camera `shown` | shows the stand-in until the next delivery |
 | The light the picture casts | the room's walls, through the screen's emission | falls to neutral, and returns only after a reduction made from new content |
 | A camera filming the screen | camera `screen-eye`, on the room's east side | its exported frames are withheld |
-| A probe reading that camera | probe `screen-meter` (the standard `average` kind) | its run ends with "view export withheld" and starts again once the camera's frames are readable |
+| A probe reading that camera | probe `screen-meter` (the standard `average` kind) | its run ends at the cut, then starts again on the camera's next frames, which no longer carry the session, and reads the blank screen |
 | A held frame comparison | `world.compare hold` taken while the screen shows the session | refused after the cut |
 
 The seat boots in the room's middle, facing the screen (`hero`).
@@ -72,8 +72,13 @@ lighting converged, `world.exposure` steady).
    (`world.screenshot <path.png> presented 8`) shows the stand-in and walls
    without the last picture's colour; judge it only beside the readout.
 3. **The probe.** `probe.status screen-meter` reads `state=running` with
-   `cycles=` climbing before the cut. After the cut it reads `state=idle
-   waiting=view export withheld: …`, and after the return a new run. An idle
+   `cycles=` climbing before the cut. At the cut its run ends (`cycles=`
+   starts again from zero): the camera's frames that carried the session are
+   withheld, so a frame from before the cut is never read. The next frames
+   show the stand-in, carry no session and are readable, so a new run reads
+   the blank screen within a few ticks (its mean colour falls, on this lab
+   from about 0.17 to 0.05), and after the return another new run reads the
+   picture again. An idle
    probe always names why: `waiting=` for what is still coming, `fault=` for a
    refusal or a run that ended, and a run that ends or fails to attach also
    writes one `[probe: screen-meter in world '<name>': <fault>]` line to the
