@@ -264,7 +264,7 @@ public sealed class HistoryRefusalLawTests {
             MintedGrants: [], Session: session, Templates: []
         ));
         harness.StepWithoutInput();
-        server.ApplyServerEvent(serverEvent: new WorldServerEvent.SessionEnded(RevokedGrants: [], Session: session));
+        server.ApplyServerEvent(serverEvent: new WorldServerEvent.SessionEnded(Session: session));
         harness.Steps(count: 3);
 
         Assert.False(condition: server.IsLiveSession(principal: session));
