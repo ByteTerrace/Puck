@@ -30,6 +30,10 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
   - **The menu-rules arena growth fix** went to the RTX 2060, which owns state and the arena.
   - **The release-shipment branch** lands only with both halves, CI and the host layout. It is now pushed.
   - **Landing windows** are every three hours from 03:00 Central.
+  - **What the plans restore brings back.** Fable found that the first prune also deleted some of your rulings and answers (the valley and moons rulings, the portal render tiers, the toybox's "no cheating" and climbing bar, among others), and the designs behind steps that are still open. The lead ruled:
+    - The design behind every open step comes back, whether or not another page cites it.
+    - A design for behaviour already built moves to its decision register.
+    - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
   - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is `lane/idle-work`. Kept for now:
     - `lane/dsl-defects`, for the row-kind work;
