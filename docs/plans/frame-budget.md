@@ -202,7 +202,7 @@ tile's sampled pixel is the one views shades: one function
 
 **Steps and their checks.**
 
-1. *The survey and the decision* (built). Check: `world.counters gpu pass
+1. *Read the survey and the decision.* Check: `world.counters gpu pass
    sdf.world$views-filter` row `rate-tiles` reads the tiles that decided as
    steps and those whose own survey qualified as texels; `views-bins` quarter
    rows read those that also passed their neighbours, and none after
