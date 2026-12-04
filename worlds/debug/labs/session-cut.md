@@ -104,8 +104,13 @@ lighting converged, `world.exposure` steady).
    tick past the cut; the first frames may read `,lag,refused` (content read
    before that tick), and from the first one whose `ticks:` start at or past
    the proof's first tick both read `,covered` and the door covers again. A
-   frame read `,covered` whose ticks start before the proof's first tick, or
-   whose `gen:` is a timeline the proof does not name, is a defect.
+   frame read `,covered` whose ticks start before the proof's first tick, whose
+   `stream:` is neither the proof's nor `0`, or whose `gen:` is a generation or
+   timeline the proof does not name, is a defect. While `frame=` reads
+   `,covered` and `packed=` `,refused`, the window draws nothing and its
+   residency packs the covered frame on the next frame, so the door covers again
+   within a frame or two; a door that stays refused with only `packed=`
+   refused is a defect.
 6. **A restore of the shown world.** The `shown` world keeps a history of its
    own, addressed by the same trailing token:
 

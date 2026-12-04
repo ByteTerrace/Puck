@@ -540,7 +540,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// (<see cref="SdfWorldResidency.OwesPreparation"/>): on a frame that rates views
     /// (<see cref="SdfUpdateRates.Views"/>, no locked tick, no converging capture, a host paced to a display) one
     /// residency, the one that has gone longest past the slowest tier's period without a capture, so the worlds nothing
-    /// shows cost a frame at most one capture; on any other frame every owed residency. Each residency the minimum serves
+    /// shows cost a frame at most one capture; on any other frame every owed residency. A residency whose packed frame a
+    /// reader refused (<see cref="SdfWorldResidency.PackRefused"/>) is served on every frame. Each residency the minimum serves
     /// is staged once the frame's packs are done (<see cref="ReadsPrepared"/>), and so is the host while it owes its
     /// minimum, whether or not a view renders it. Every other residency is
     /// prepared only for an instance the frame reads (<see cref="PrepareRead"/>), or when a recording or a new binding
@@ -619,7 +620,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         m_minimumServed.Clear();
         foreach (var residency in m_residencies.Keys) {
             if (residency.IsReleased || ReferenceEquals(objA: residency, objB: m_host) || !residency.OwesPreparation) { continue; }
-            if (!rated) {
+            // A residency whose packed frame a reader refused is withheld from that reader until its replacement is packed,
+            // so it is not left waiting for its turn.
+            if (!rated || residency.PackRefused) {
                 SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Minimum);
                 _ = residency.Prepare(context: in context);
                 m_minimumServed.Add(item: residency);

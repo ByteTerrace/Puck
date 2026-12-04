@@ -1124,7 +1124,12 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    attached stream cuts (`WorldDeliveryCursor.Rewind`), and the fan-out's
    records carry its next timeline (`WorldStreamStamp.Own`), so a mirror the
    fan-out feeds drops what the replaced timeline delivered before it takes
-   the restored world, and a frame of the replaced timeline names a span no
+   the restored world. The local client reads the fan-out through the same
+   ingress (`WorldStreamIngress`): the restored timeline's first record starts
+   every body's interpolation over before it is applied, so the first restored
+   snapshot seeds both pose endpoints, drops correction offsets and forgets the
+   sampled sizes and net offsets, and the client's state values and cues begin
+   a new lifetime. A frame of the replaced timeline names a span no
    restored proof was issued in, however its ticks compare with the restored
    ones. The collect copies it as the value a viewer carries
    (`WorldSceneShare`, through `WorldInstanceHost.ShareOf`), which names that
@@ -1132,7 +1137,13 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    (`WorldRelayedSessionTable`) carries the stamp of the record it came in, the
    remote reader drops it when the stream's span moves, the relay sends it
    again at each new generation, and the copy uses it only while the
-   endpoint's mirror holds that span. Proof by content also lets two sessions
+   endpoint's mirror holds that span. Each relayed session carries the first
+   tick of the unbroken run over which its authority found it disclosed what
+   the stream is (`WorldRelayedSession.Since`), which is the copied proof's
+   first tick, so no earlier frame of the generation is covered. The table goes
+   ahead of every other record of a tick (`WorldFederationProjectionSink`), so
+   the table that withholds a session, which takes its proof away, reaches the
+   reader before any content of the tick that ended the run. Proof by content also lets two sessions
    share with each other: sessions whose proofs carry one identity for one
    world render one scene drawn from the first one's mirror
    (`WorldScreenBinder.SharedSceneOf`). That is the debug world's case: its
@@ -1152,8 +1163,14 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    (`WorldScreenBinder.FramesShared`): a view drawn from a residency another
    stream feeds is available only while the feed's proof, and the lead's for a
    shared scene, cover the stamp of the frame the residency captured this
-   frame and of the frame its tables hold; the graph host pauses a view it
-   refuses. A frame refused only because its content was read before the
+   frame and of the frame its tables hold, and one of them names the frame's
+   stream and generation (`WorldSceneShare.Names`); the graph host pauses a
+   view it refuses. A view refused only for the frame its tables hold, while
+   the captured frame is covered, refuses that packed frame
+   (`SdfWorldResidency.RefusePackedFrame`): the residency owes a preparation
+   on every frame until a pack replaces it, which the minimum serves even when
+   that withheld view is its only reader, and the next verdict judges what was
+   packed before anything records it. A frame refused only because its content was read before the
    proof's first tick (a mirror keeps its last tick across a cut until the new
    span's first snapshot) marks its stamp lagging, and the stamper stamps the
    unchanged program afresh at the next capture that reads a later tick. So a
