@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Puck.Assets.Documents;
+using Puck.Maths;
 using Puck.SignedDistance;
 
 namespace Puck.World.Authoring;
@@ -32,7 +33,7 @@ public sealed record ShapeWarpDocument(DocumentVector3 Frequency, float Amplitud
     /// <returns>The radius, creation units; positive infinity for a zero amplitude or frequency.</returns>
     public static float ReliefRadius(float amplitude, Vector3 frequency) {
         var magnitude = Vector3.Abs(value: frequency);
-        var peak = MathF.Max(x: magnitude.X, y: MathF.Max(x: magnitude.Y, y: magnitude.Z));
+        var peak = VectorFunctions.MaxComponent(value: magnitude);
         var bend = (MathF.Abs(x: amplitude) * (peak * peak));
 
         return ((bend > 0f) ? (1f / bend) : float.PositiveInfinity);

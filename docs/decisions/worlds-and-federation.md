@@ -398,9 +398,11 @@ authority's mirror and the incarnation of its body: a restore, a cut or a new
 body replaces the span while the endpoint, the index and the seat clock can
 stand, and every tick of the replaced span is another timeline's, so the one
 door every prediction passes (`WorldSeatPrediction.TryPredict`) forgets the
-cached answer, the path, the trail of tips, the correction, the leads and the
-seat clock's anchors at that move, and refuses an answer whose span moved while
-it was computed.
+cached answer, the path, the trail of tips, the correction, the leads, the sent
+batches and the seat clock's anchors at that move (`WorldSeatSentInput.Restart`),
+even when the seat is bound to no route between the two spans, and refuses an
+answer whose span moved while it was computed. `WorldSeatPredictionSpanLawTests`
+restores a checkpoint under a predicting traveller seat to prove it.
 
 ### The wire's transport lane
 

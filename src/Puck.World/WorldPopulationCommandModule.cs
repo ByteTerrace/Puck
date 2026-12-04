@@ -735,8 +735,18 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var defaults = server.ReadView(context: context).Definition.Population;
         var kitAssignment = DescribeAssignment(assignment: server.ReadView(context: context).Definition.Assignment);
         var lookAssignment = DescribeAssignment(assignment: server.ReadView(context: context).Definition.LookAssignment);
+        // Every active body is a local seat, a census stand-in, a placement's inhabitant, or another peer (a visitor or
+        // a traveller). Inhabitants hold peer principals and grant rows but are no door's admission, so world.peers
+        // never lists them: this line is where their count reads.
+        var inhabitants = 0;
 
-        return $"[world.population: {simulated} network-human stand-ins active (0..{Population.PeerCapacity}), behavior {behavior} | distribution {DescribeDistribution(distribution: defaults.Distribution)} | peerVariation {DescribeVariation(variation: defaults.PeerVariation)} seatVariation {DescribeVariation(variation: defaults.SeatVariation)} peerColors {DescribeSequence(sequence: defaults.PeerColors)} | assignments kit={kitAssignment} look={lookAssignment} | {local} local + {simulated} = {(local + simulated)}/{Population.Capacity} inhabitants | archetypes {kits}]";
+        for (var index = Population.LocalSeatCount; (index < Population.Capacity); index++) {
+            if (Population.IsActive(index: index) && (Population.InhabitantPlacementId(index: index) is not null)) { inhabitants++; }
+        }
+
+        var active = Population.ActiveCount();
+
+        return $"[world.population: {simulated} network-human stand-ins active (0..{Population.PeerCapacity}), behavior {behavior} | distribution {DescribeDistribution(distribution: defaults.Distribution)} | peerVariation {DescribeVariation(variation: defaults.PeerVariation)} seatVariation {DescribeVariation(variation: defaults.SeatVariation)} peerColors {DescribeSequence(sequence: defaults.PeerColors)} | assignments kit={kitAssignment} look={lookAssignment} | {local} local, {simulated} stand-ins, {inhabitants} placement inhabitants, {(active - local - simulated - inhabitants)} other: {active}/{Population.Capacity} bodies | archetypes {kits}]";
     }
     private static string DescribeSequence(WorldSequence sequence) =>
         $"{sequence.Name}(offset={sequence.Offset},step={sequence.Step:0.########})";

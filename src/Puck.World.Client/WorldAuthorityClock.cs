@@ -16,6 +16,14 @@ namespace Puck.World.Client;
 /// most that span and a drift between them moves the mapping by no more than it drifts within it. What enforces it:
 /// <see cref="Observe"/> forgets every anchor older than the window before it takes the greatest of the rest, and
 /// nothing else writes them. The latest anchor is kept however old, so a stalled link still maps.</para>
+/// <para>What <see cref="Moved"/> reads: drift is the steps either side drops while both keep stepping, which moves the
+/// mapping by at most the ticks between two deliveries, a tick or so at a time. A seat clock that stood still while the
+/// authority ran on (the frame thread held through an arrival's bake) raises the mapping by every tick it stood still in
+/// one delivery, and nothing else raises it by more than a link's jitter at once. Such a rise, wider than a
+/// <see cref="Window"/>, is no drift: it is counted apart (<see cref="Shifted"/>), and drift is read from the anchor
+/// taken after it. An authority that stood still lowers the mapping at once too, as its next delivery is anchored, and
+/// that is drift. Prediction reads neither: its lead is measured from answers and the sent seat-clock ticks
+/// alone.</para>
 /// <para>Every member runs on the thread that pumps and presents.</para>
 /// </remarks>
 public sealed class WorldAuthorityClock {
@@ -38,9 +46,13 @@ public sealed class WorldAuthorityClock {
     /// <summary>Gets the authority tick less the seat clock tick, in ticks: what <see cref="TickAt"/> adds; zero until
     /// anchored.</summary>
     public long Offset { get; private set; }
-    /// <summary>Gets how far, in ticks, the authority's clock has moved against the seat clock since the first anchor:
-    /// negative when the authority has fallen behind. The steps the two processes dropped, a reading only.</summary>
+    /// <summary>Gets how far, in ticks, the authority's clock has drifted against the seat clock since the mapping
+    /// settled (the first anchor, or the one after its latest <see cref="Shifted"/> step): negative when the authority
+    /// has fallen behind. The steps the two processes dropped while both kept stepping, a reading only.</summary>
     public long Moved => (IsAnchored ? (Offset - m_first) : 0L);
+    /// <summary>Gets the ticks the mapping rose by, since the first anchor, in rises wider than a <see cref="Window"/>
+    /// that no drift makes: the seat clock stood still while the authority ran on. A reading only.</summary>
+    public long Shifted { get; private set; }
 
     /// <summary>Notes the authority's latest delivered tick as the seat clock reads now. A tick already noted changes
     /// nothing, so a client may note on every step; a tick before the last one noted (the authority sought back or was
@@ -76,6 +88,12 @@ public sealed class WorldAuthorityClock {
         for (var index = 0; (index < m_count); index++) {
             greatest = Math.Max(val1: greatest, val2: m_anchors[((m_head + index) % m_anchors.Length)].Anchor);
         }
+        // A rise wider than a window is no drift (the class remarks): drift is read again from the anchor after it. A
+        // fall of any width is: an authority that stood still is first anchored again as it delivers its next tick.
+        if (!first && ((greatest - Offset) > Window)) {
+            Shifted += (greatest - Offset);
+            m_first += (greatest - Offset);
+        }
         Offset = greatest;
         if (first) {
             m_first = greatest;
@@ -93,5 +111,6 @@ public sealed class WorldAuthorityClock {
         m_delivered = 0UL;
         m_first = 0L;
         Offset = 0L;
+        Shifted = 0L;
     }
 }

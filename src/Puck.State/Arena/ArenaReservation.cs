@@ -1,5 +1,16 @@
 namespace Puck.State;
 
+/// <summary>The account a reservation's price is charged to (<see cref="StateArena.PriceCharged"/>), chosen by the
+/// door that changes the room.</summary>
+public enum ArenaAccount {
+    /// <summary>A change play makes: a growth a write or mint needs, or a row load a mutation makes.</summary>
+    Play,
+    /// <summary>The host's own work on state, never a step of play: a restore (a scope image, a checkpoint, a rewound
+    /// undo turn), and play's changes while the host replays or applies them outside play
+    /// (<see cref="StateArena.Administer"/>).</summary>
+    Administrative,
+}
+
 /// <summary>A proposed change to the cells some rows of an arena reserve, judged before any storage moves: by the
 /// arena's own ceilings, then by its host (<see cref="StateArena.GrowthAdmission"/>).</summary>
 /// <remarks>A reservation is planned against the arena's layout as it stands and commits to it at most once,
@@ -11,20 +22,24 @@ public sealed class ArenaReservation {
     private bool m_admitted;
     private bool m_committed;
 
-    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long bytes, long price, ArenaLayout? replacement = null) {
+    internal ArenaReservation(ArenaLayout layout, ArenaPlacementStep[] steps, long bytes, long price, ArenaAccount account, bool restores = false, ArenaLayout? replacement = null) {
         Layout = layout;
+        Restores = (restores || (replacement is not null));
         m_steps = steps;
         Bytes = bytes;
         Price = price;
+        Account = account;
         Replacement = replacement;
     }
 
+    /// <summary>Gets the account the reservation's price is charged to: what a host holds its admission against.</summary>
+    public ArenaAccount Account { get; }
     /// <summary>Gets the layout the reservation changes.</summary>
     public ArenaLayout Layout { get; }
     /// <summary>Gets the bytes the arena's layout measures once the reservation applies (<see cref="ArenaLayout.Bytes"/>).</summary>
     public long Bytes { get; }
-    /// <summary>Gets the growth units admission charges for the reservation
-    /// (<see cref="StateArena.ReservationPriceCharged"/>): the dearest way the changed rows' cells and components can
+    /// <summary>Gets the growth units admission charges to the reservation's <see cref="Account"/>
+    /// (<see cref="StateArena.PriceCharged"/>): the dearest way the changed rows' cells and components can
     /// be copied, cleared and re-addressed wherever those rows happen to sit, and their share of growing the arena's
     /// backing storage. It is a function of the rows' declarations, their capacities before and after, and the entries
     /// the arena records, so the same state and input price every reservation alike, on a live arena and on its
@@ -33,6 +48,9 @@ public sealed class ArenaReservation {
     internal ReadOnlySpan<ArenaPlacementStep> Steps => m_steps;
     // A whole layout that replaces the arena's (a checkpoint restore), rather than steps over the one it holds.
     internal ArenaLayout? Replacement { get; }
+    // Whether the reservation restores rows to room they held before (a scope image, a checkpoint, a rewound undo
+    // turn) rather than changing them: its caller marks every row it rewrites, so its steps are not recorded.
+    internal bool Restores { get; }
     // Whether the reservation changes nothing: no step and no replacement, which needs no admission.
     internal bool IsEmpty => ((Replacement is null) && (m_steps.Length == 0));
 

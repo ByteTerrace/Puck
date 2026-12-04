@@ -2072,31 +2072,30 @@ public sealed partial class FederationTransferLawTests {
     [Fact]
     public void ReservationWire_RefusesAnUndecodableTravelerIdentityByName() {
         using var fixture = Fixtures.FreshServer();
-        var writer = new WireWriter();
-
-        writer.WriteUInt64(value: 31UL);
-        writer.WriteString(value: "machine-a/boot");
-        writer.WriteInt32(value: 240);
-        writer.WriteUInt64(value: 0UL);
-        writer.WriteUInt64(value: 60UL);
-        writer.WriteString(value: "seam");
-        writer.WriteBoolean(value: false);
-        writer.WriteBoolean(value: true);
-        // The source's settled floor, no counterpart, and no return to the origin.
-        writer.WriteUInt64(value: 0UL);
-        writer.WriteNullableString(value: null);
-        writer.WriteBoolean(value: false);
-        writer.WriteInt32(value: 1);
-        writer.WriteInt32(value: 0);
-        WorldMobilityIdentity.Write(writer: writer, value: Mobility(index: 4));
-        Assert.True(condition: WorldWireCodec.TryWriteIntentSource(writer: writer, source: IntentSource.Idle));
-        writer.WriteVector(value: Vector3.Zero);
-        // The traveler declares an identity and then supplies no id for it.
-        writer.WriteBoolean(value: true);
-        writer.WriteString(value: string.Empty);
+        // The traveler declares an identity and supplies no id for it; the bytes come from the codec's own encoder.
+        var undecodable = Reservation(
+            border: "seam",
+            sourceAuthority: "machine-a/boot",
+            transferId: 31
+        ) with {
+            Members = [new WorldTransferReservationMember(
+                Principal: Principal.Console,
+                PreferredSlot: 4,
+                Identity: new WorldIdentityProjection(
+                    ColorHex: "#336699",
+                    Id: string.Empty,
+                    MoveSpeed: null,
+                    Name: "Nameless",
+                    TurnSpeed: null
+                ),
+                Source: IntentSource.Idle,
+                BodyColor: Vector3.Zero,
+                Mobility: Mobility(index: 4)
+            )],
+        };
 
         Assert.False(condition: WorldFederationCodec.TryDecodeReservation(
-            body: writer.ToArray(),
+            body: WorldFederationCodec.EncodeReservation(request: undecodable),
             request: out var request,
             failure: out var failure
         ));
