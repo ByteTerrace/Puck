@@ -48,11 +48,15 @@ A checkpoint restore applies completely or changes nothing. `CheckpointRestore`
 is the only plan `RestoreCheckpoint` applies, and only its `Validate` builds one:
 every row's name, engine and kind against the live lease, every running row's
 image through the runtime's `TryValidateCheckpoint`, and every slot and link are
-checked before anything moves. A `Refused` row may land on a running lease that
-has neither stepped nor queued a step: the machine keeps its power-on image, so
-a hosted world checkpointed while its content was missing recovers once the
-content is present. A running row never lands on a refused lease, so its image
-is never discarded; that restore is refused by name.
+checked before anything moves. A runtime holding no content (its declaration's
+content file was absent, or its configuration names none) has no image to
+capture and never advances, and is checkpointed as an `Empty` row with no
+runtime image. A `Refused` or `Empty` row may land on a refused lease or on a
+running lease that has neither stepped nor queued a step: the machine keeps what
+it booted with, its power-on image when its content is now present, so a hosted
+world checkpointed while its content was missing recovers once the content is
+present. A running row never lands on a refused or empty lease, so its image is
+never discarded; that restore is refused by name.
 
 `IMachineRuntime` requires execution status, exact-tick advancement, and disposal.
 Video, audio, normalized input ports, and removable content are optional capabilities.
@@ -146,8 +150,9 @@ that folder), and anything else is refused by name. A machine with no folders
 keeps the content it was authored with. A screen showing no declared machine
 mounts nothing: the server refuses `screen.insert` and `forge.play` onto it by
 name. A declaration whose content file
-is absent boots its machine with no cartridge rather than refusing the world;
-an operation naming absent content is refused.
+is absent boots its machine with no cartridge rather than refusing the world, and
+the world checkpoints it as an `Empty` row; an operation naming absent content is
+refused.
 
 A folder may name a default in its own `folder.json`
 (`WorldMachineContentFolder.SettingsFile`, schema `puck.content-folder.v1`),

@@ -25,19 +25,9 @@ public sealed partial class WorldSiloHost {
     /// <param name="cancellationToken">Bounds storage reads, pump admission, and persistence.</param>
     /// <returns>The content pin of the published definition this world accepted: the hash of its bytes as
     /// published, which the world's source revision carries.</returns>
-    public Task<string> ReloadAsync(WorldAuthorityIdentity identity, CancellationToken cancellationToken) {
-        lock (m_drainLock) {
-            if (m_drainTask is not null) { throw new InvalidOperationException(message: "The silo is retiring."); }
-            ObserveCompleted(operations: m_persistenceOperations);
-            var operation = ReloadCoreAsync(
-                cancellationToken: cancellationToken,
-                identity: identity
-            );
-
-            m_persistenceOperations.Add(item: operation);
-            return operation;
-        }
-    }
+    public Task<string> ReloadAsync(WorldAuthorityIdentity identity, CancellationToken cancellationToken) =>
+        (TryTrackPersistence(start: () => ReloadCoreAsync(cancellationToken: cancellationToken, identity: identity)) ??
+            throw new InvalidOperationException(message: "The silo is retiring."));
 
     private async Task<string> ReloadCoreAsync(WorldAuthorityIdentity identity, CancellationToken cancellationToken) {
         await m_reload.WaitAsync(cancellationToken: cancellationToken);
@@ -130,10 +120,10 @@ public sealed partial class WorldSiloHost {
                 } catch (Exception error) { applied.TrySetException(exception: error); }
             });
             await applied.Task.WaitAsync(cancellationToken: cancellationToken);
-            if (!await CheckpointNowCoreAsync(
+            if (await CheckpointNowCoreAsync(
                 ct: cancellationToken,
                 identity: identity
-            )) { throw new IOException(message: "Reload applied but its checkpoint failed; release remains uncommitted."); }
+            ) is { Ok: false } checkpoint) { throw new IOException(message: $"Reload applied but its checkpoint failed ({checkpoint.Detail}); release remains uncommitted."); }
             var written = await m_blobStore.WriteAsync(
                 m_storageTarget,
                 address,

@@ -8,15 +8,19 @@ public enum WorldMachineCheckpointKind : byte {
     Running = 0,
     /// <summary>A preparation refusal, which carries no runtime image and never advanced.</summary>
     Refused = 1,
+    /// <summary>The provider's runtime holding no content (its declaration's content file was absent, or its
+    /// configuration names none), which carries no runtime image and never advanced.</summary>
+    Empty = 2,
 }
 /// <summary>One named machine's lease kind, opaque runtime image and world-owned generation bookkeeping.</summary>
 /// <param name="Name">The declared machine name.</param>
 /// <param name="Engine">The provider identity.</param>
-/// <param name="Kind">Whether the machine ran or was refused; a restore refuses a row whose kind differs from the live
-/// lease's.</param>
+/// <param name="Kind">Whether the machine ran, ran with no content, or was refused; a restore refuses a row whose kind
+/// differs from the live lease's, except a row with no image over a lease that holds no progress.</param>
 /// <param name="Generation">The instance generation used to reject stale operations.</param>
-/// <param name="CompletedSteps">The host's synchronous step count; zero for a refused machine.</param>
-/// <param name="RuntimeState">The complete provider-owned checkpoint encoding; empty for a refused machine.</param>
+/// <param name="CompletedSteps">The host's synchronous step count; zero for a refused or empty machine.</param>
+/// <param name="RuntimeState">The complete provider-owned checkpoint encoding; empty for a refused or empty
+/// machine.</param>
 /// <param name="ContentSelection">The library title the machine ran (<see cref="WorldMachine.ContentBy"/>), 0 for its
 /// own content; a restore mounts it before the image, so the image restores onto the content it was taken from.</param>
 [WireRecord]
@@ -30,10 +34,10 @@ public sealed partial record WorldMachineCheckpoint(
     [WireSent] int ContentSelection = 0
 ) {
     /// <summary>Gets whether the row's image and step count fit its kind: a running row carries an image and a
-    /// non-negative count, a refused row neither.</summary>
+    /// non-negative count, a refused or empty row neither.</summary>
     public bool IsWellFormed => (Kind switch {
         WorldMachineCheckpointKind.Running => ((CompletedSteps >= 0) && (RuntimeState is { Length: > 0 })),
-        WorldMachineCheckpointKind.Refused => ((CompletedSteps == 0) && (RuntimeState is { Length: 0 })),
+        WorldMachineCheckpointKind.Refused or WorldMachineCheckpointKind.Empty => ((CompletedSteps == 0) && (RuntimeState is { Length: 0 })),
         _ => false,
     });
 }
