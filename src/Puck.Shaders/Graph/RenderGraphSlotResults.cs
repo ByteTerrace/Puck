@@ -11,7 +11,7 @@ namespace Puck.Shaders;
 /// slot fence reads signaled after a loss's teardown drain. Single-threaded, on the frame thread.</summary>
 /// <typeparam name="T">The captured result: a readback's destination and request, a publication, a submission's
 /// identities.</typeparam>
-public sealed class RenderGraphSlotResults<T> {
+public sealed class RenderGraphSlotResults<T> : IRenderGraphSlotObserver {
     private readonly Entry[] m_recorded;
     private readonly Entry[] m_submitted;
     private readonly Action<T> m_complete;

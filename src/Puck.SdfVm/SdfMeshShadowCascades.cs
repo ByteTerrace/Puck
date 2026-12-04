@@ -181,7 +181,7 @@ public readonly struct SdfMeshShadowCascades {
 
         if (frame.Views.Count == 0) { return default; }
 
-        var snapshot = frame.Views[Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1))];
+        var snapshot = frame.Views[frame.ViewIndex(view: view)];
         var lights = frame.Lights;
         var key = lights.RoleLight(role: SdfShadowSlots.Primary);
 
@@ -233,7 +233,7 @@ public readonly struct SdfMeshShadowCascades {
     public static (int Texels, int DistantTexels) TexelsFor(SdfFrame frame, int view) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
-        var resolution = frame.Views[Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1))].Quality.ShadowResolution;
+        var resolution = frame.Views[frame.ViewIndex(view: view)].Quality.ShadowResolution;
 
         return (SdfShadowResolutions.Texels(full: frame.ShadowTexels, resolution: resolution), frame.DistantShadows.TexelsAt(resolution: resolution));
     }

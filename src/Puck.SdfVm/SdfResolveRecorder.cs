@@ -81,15 +81,11 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);
         var frame = residency.Frame!;
-        var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
-        var render = (Width: recording.RenderWidth, Height: recording.RenderHeight);
 
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Resolve, tables: tables);
-        var temporal = m_owner.TemporalOf(instance: m_context.Instance, tables: tables, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: render.Width, renderHeight: render.Height);
+        var temporal = m_owner.TemporalOf(instance: m_context.Instance, tables: tables, view: m_view, width: recording.FrameWidth, height: recording.FrameHeight, debug: tables.PassValues.DebugMode, temporal: m_temporal, unread: recording.UnreadFrames, renderWidth: recording.RenderWidth, renderHeight: recording.RenderHeight);
+        var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal, temporal: temporal);
 
-        SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
-            width: render.Width, height: render.Height, temporal: temporal, temporalEnabled: m_temporal, residency: residency,
-            occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
         var set = m_sets.PassSet(slot: recording.Slot);

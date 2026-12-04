@@ -44,7 +44,7 @@ public sealed partial class SdfWorldPasses {
         }
         var hash = ProbeHash.Create();
 
-        hash.Add(value: tables.PassSignature(frame: frame, scopeLighting: LightingOf(entry: entry, part: part, tables: tables), motion: motion, part: part, view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1))));
+        hash.Add(value: tables.PassSignature(frame: frame, scopeLighting: LightingOf(entry: entry, part: part, tables: tables), motion: motion, part: part, view: view.IndexIn(frame: frame)));
         hash.Add(value: entry.Bindings);
         hash.Add(value: entry.SampleRevision);
         hash.Add(value: images);
@@ -62,11 +62,11 @@ public sealed partial class SdfWorldPasses {
             motion: MotionOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables, view: view),
             scopeLighting: LightingOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables),
             part: SdfWorldPackage.Parts.Views,
-            view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)),
+            view: view.IndexIn(frame: frame),
             motionless: out var motionless,
             lightless: out var lightless
         );
-        var shadows = tables.ShadowContentRevisionOf(view: Math.Min(val1: view.View, val2: (frame.Views.Count - 1)));
+        var shadows = tables.ShadowContentRevisionOf(view: view.IndexIn(frame: frame));
         var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
         if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
@@ -84,12 +84,26 @@ public sealed partial class SdfWorldPasses {
             entry.SurfaceLightless = lightless;
             entry.SurfaceShadows = shadows;
             entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz,
-                lingers: frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].Trail.Renders(displayHertz: displayHertz));
+                lingers: frame.Views[view.IndexIn(frame: frame)].Trail.Renders(displayHertz: displayHertz));
         }
     }
 
     internal void MarkSampleRendered(string instance) => Refresh(instance: instance).SampleRenderedFrame = m_frame;
     internal SdfTemporalHistory SkyTemporalOf(string instance) => Refresh(instance: instance).Temporal;
+    // Writes the common frame values of the view an instance renders into a recording's pass block of another layout
+    // (SdfFrameBlock.WriteInto) at its render grid: the residency's staged tables and frame, the view clamped into the
+    // frame, and the instance's temporal sample (SkyTemporalOf) unless the pass reads its own. Returns the view's index
+    // in the frame, which the pass's own words read.
+    internal int WriteFrameInto(in RenderGraphPackageRecording recording, string instance, in SdfWorldView view, SdfWorldTables tables,
+        ReadOnlySpan<SdfFrameBlock.Copy> copies, bool temporalEnabled, SdfTemporalHistory? temporal = null) {
+        var frame = view.Residency.Frame!;
+        var index = view.IndexIn(frame: frame);
+
+        SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: copies, tables: tables.PassValues, frame: frame, view: index,
+            width: recording.RenderWidth, height: recording.RenderHeight, temporal: (temporal ?? SkyTemporalOf(instance: instance)), temporalEnabled: temporalEnabled,
+            residency: view.Residency, occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+        return index;
+    }
 
     private sealed partial class Entry {
         public ulong? SurfaceSignature { get; set; }

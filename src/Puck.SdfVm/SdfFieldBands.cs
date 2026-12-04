@@ -22,7 +22,7 @@ namespace Puck.SdfVm;
 //
 // Threads: Decide, Signature, Recorded, Submitted, Completed and Abandoned run on the frame thread; the emission reads
 // only Band.
-internal sealed class SdfFieldBands : IDisposable {
+internal sealed class SdfFieldBands : IRenderGraphSlotObserver, IDisposable {
     // The evaluation count past the field colours (SdfWorldPackage.FieldCounterWords), read as one little-endian 64-bit
     // word from the colours' last words.
     private const int CounterBytes = (int)(SdfWorldPackage.FieldCounterWords * sizeof(uint));

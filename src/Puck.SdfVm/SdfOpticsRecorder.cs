@@ -44,7 +44,7 @@ internal sealed class SdfOpticsRecorder : SdfViewRecorder, IRenderGraphPackageRe
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var tables = m_view.Residency.Staged(context: recording.Context);
         var frame = m_view.Residency.Frame!;
-        var snapshot = frame.Views[Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1))];
+        var snapshot = m_view.SnapshotIn(frame: frame);
         var bloom = (snapshot.Bloom ?? new CameraBloom());
         var set = m_sets.PassSet(slot: recording.Slot);
         var output = recording.Outputs[0].ReadImage(latch: recording.Latch);

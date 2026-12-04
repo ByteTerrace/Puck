@@ -166,13 +166,12 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
 
         if (signature is not { } value) { return null; }
-        var frame = m_view.Residency.Frame!;
-        var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
+        var snapshot = m_view.SnapshotIn(frame: m_view.Residency.Frame!);
         var hash = ProbeHash.Create();
 
         hash.Add(value: value);
-        hash.AddBits(value: frame.Views[index].Quality.SkyFieldFraction);
-        foreach (var binding in (frame.Views[index].SkyViews ?? [])) {
+        hash.AddBits(value: snapshot.Quality.SkyFieldFraction);
+        foreach (var binding in (snapshot.SkyViews ?? [])) {
             var parameters = binding.Parameters;
 
             hash.Add(value: binding.Layer);
@@ -186,11 +185,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);
         var frame = residency.Frame!;
-        var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
+        var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
 
-        SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
-            width: recording.RenderWidth, height: recording.RenderHeight, temporal: m_owner.SkyTemporalOf(instance: m_context.Instance), temporalEnabled: m_temporal, residency: residency,
-            occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ResolvedSurfaceOffset..], value: ((m_resolved && (m_kernel == SdfKernel.Composite)) ? 1u : 0u));
         var fieldFraction = frame.Views[index].Quality.SkyFieldFraction;
         var fieldWidth = ((fieldFraction == .5f) ? ((recording.RenderWidth + 1u) / 2u) : recording.RenderWidth);

@@ -9,7 +9,7 @@ namespace Puck.SdfVm;
 // (RenderGraphSlotReadback), against the request it was prepared for. Every record of the render extent is stamped with the
 // mesh target's row epoch. A copy is read only once the node proves its slot complete, which precedes the next copy into that
 // slot's buffer; a copy that never reached a submission ends unanswered, so its request records again.
-internal sealed class SdfWorldPickReadback : IDisposable {
+internal sealed class SdfWorldPickReadback : IRenderGraphSlotObserver, IDisposable {
     // Words 0 to 3 are the ray parameter, the identity, the material and the triangle (sdf-visibility.hlsli); words 4 and 5
     // are the draw's frame slot and the surface normal an inspector reads.
     private const int RecordBytes = 24;

@@ -5,7 +5,7 @@ namespace Puck.Shaders;
 /// <summary>A requested byte-range copy of a buffer version a package pass just accessed. The graph records the copy,
 /// its barriers and the transfer-to-host barrier through the pass's counting recorder. The package owns the readback
 /// buffer and reads it only once the node reports the copy's slot complete
-/// (<see cref="IRenderGraphPackageReadback.Completed"/>, through <see cref="RenderGraphSlotResults{T}"/>).</summary>
+/// (<see cref="IRenderGraphSlotObserver.Completed"/>, through <see cref="RenderGraphSlotResults{T}"/>).</summary>
 /// <param name="Version">The buffer version bound to an input or output of this pass.</param>
 /// <param name="SourceOffsetBytes">The first source byte copied.</param>
 /// <param name="SizeBytes">The positive byte count, fitting the source range and the readback buffer's range from
@@ -17,7 +17,7 @@ public readonly record struct RenderGraphBufferReadback(string Version, ulong So
 /// <summary>Optional asynchronous buffer readback for a package recorder. No copy or barrier is recorded when
 /// <see cref="TryReadback"/> returns false for the first index. The graph still owns each buffer's access state,
 /// including a copy's override of its planned state, so a later access is ordered after the transfer.</summary>
-public interface IRenderGraphPackageReadback {
+public interface IRenderGraphPackageReadback : IRenderGraphSlotObserver {
     /// <summary>Gets the actual GPU bytes of this recorder's readback allocations, including every retained ring slot.
     /// These bytes remain owned until this recorder disposes them, even after its graph retires.</summary>
     ulong ReadbackBytes { get; }
@@ -29,6 +29,12 @@ public interface IRenderGraphPackageReadback {
     /// <param name="readback">The source range and destination when requested; default otherwise.</param>
     /// <returns>Whether the graph should copy the requested range.</returns>
     bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback);
+}
+/// <summary>Follows a node's frame slots from submission to the node's proof of completion: a package recorder's
+/// readbacks (<see cref="IRenderGraphPackageReadback"/>) and each per-slot holder a recorder fans those reports out to
+/// (<see cref="RenderGraphSlotResults{T}"/>, <see cref="RenderGraphSlotReadback{TState}"/>). Single-threaded, on the
+/// frame thread.</summary>
+public interface IRenderGraphSlotObserver {
     /// <summary>Reports the latest recording submitted. The node calls it only for a pass whose recording drew in the
     /// frame just submitted (<see cref="RenderGraphPackageOutcome.Drew"/>); a pass that skipped, stood or drew nothing is
     /// not called, so no recorder arms an earlier recording's result. No fence is handed over: completion is the node's

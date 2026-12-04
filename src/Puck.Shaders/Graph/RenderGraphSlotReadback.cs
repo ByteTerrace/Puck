@@ -9,7 +9,7 @@ namespace Puck.Shaders;
 /// (<see cref="RenderGraphSlotResults{T}"/>), which precedes the next copy into that slot's buffer. A copy that never
 /// reached a submission is never read. Single-threaded, on the frame thread.</summary>
 /// <typeparam name="TState">What a frame's reading is read against: the band or extent it was recorded at.</typeparam>
-public sealed class RenderGraphSlotReadback<TState> : IDisposable {
+public sealed class RenderGraphSlotReadback<TState> : IRenderGraphSlotObserver, IDisposable {
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly ulong m_sizeBytes;
     private readonly string m_detail;

@@ -209,6 +209,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private SdfShadeDispatch? m_shadePlan;
 
     private readonly SdfShadeSlots m_shade;
+    // Every per-slot holder above the part keeps (the shade selections, its readbacks, the occlusion's), each told of
+    // every slot the node submits, completes or abandons.
+    private readonly IRenderGraphSlotObserver[] m_slotObservers;
 
     // What the frame's decision chose for its emission.
     private struct Decided {
@@ -270,6 +273,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.ViewsFilter, comparisonType: StringComparison.Ordinal)) {
                 m_lightDemand = owner.LightPoolOf(instance: context.Instance).DemandReadback(context: context);
             }
+            m_slotObservers = [.. new IRenderGraphSlotObserver?[] { m_shade, m_pick, m_diagnosticPick, m_fieldBands, m_lightDemand }.OfType<IRenderGraphSlotObserver>()];
 
             return;
         }
@@ -393,6 +397,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             }
             m_occlusion = new SdfMeshOcclusion(buffers: context.Services.BufferFactory, owner: context.Instance, part: context.Pass, slots: slots, cascade: false,
                 sight: ((m_part == SdfWorldPackage.Parts.Mesh) ? owner.PortalSightOf(instance: context.Instance) : null));
+            m_slotObservers = [m_shade, m_occlusion];
         } catch {
             foreach (var framebuffer in m_framebuffers) {
                 framebuffer?.Dispose();
@@ -544,10 +549,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         m_owner.RecordHits(instance: m_context.Instance, part: m_part, tables: tables);
         var frame = residency.Frame!;
-        var view = Math.Min(
-            val1: m_view.View,
-            val2: (frame.Views.Count - 1)
-        );
+        var view = m_view.IndexIn(frame: frame);
         var width = recording.Width;
         var height = recording.Height;
 
@@ -660,29 +662,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         + (m_lightDemand?.ReadbackBytes ?? 0UL));
 
     public void Submitted(int slot) {
-        m_shade.Submitted(slot: slot);
-        m_pick?.Submitted(slot: slot);
-        m_diagnosticPick?.Submitted(slot: slot);
-        m_fieldBands?.Submitted(slot: slot);
-        m_lightDemand?.Submitted(slot: slot);
-        m_occlusion?.Submitted(slot: slot);
+        foreach (var observer in m_slotObservers) { observer.Submitted(slot: slot); }
     }
     public void Completed(int slot) {
-        m_shade.Completed(slot: slot);
-        m_pick?.Completed(slot: slot);
-        m_diagnosticPick?.Completed(slot: slot);
-        m_fieldBands?.Completed(slot: slot);
-        m_lightDemand?.Completed(slot: slot);
-        m_occlusion?.Completed(slot: slot);
+        foreach (var observer in m_slotObservers) { observer.Completed(slot: slot); }
     }
     public void Abandoned(int slot) {
         if (m_notedMeshRows) { _ = m_owner.NoteMeshRows(instance: m_context.Instance, stamp: m_previousMeshRows); m_notedMeshRows = false; }
-        m_shade.Abandoned(slot: slot);
-        m_pick?.Abandoned(slot: slot);
-        m_diagnosticPick?.Abandoned(slot: slot);
-        m_fieldBands?.Abandoned(slot: slot);
-        m_lightDemand?.Abandoned(slot: slot);
-        m_occlusion?.Abandoned(slot: slot);
+        foreach (var observer in m_slotObservers) { observer.Abandoned(slot: slot); }
     }
 
     private int OutputIndexOf(string member) {
@@ -724,7 +711,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
                     m_shadePlan = (m_binned
                         ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, selectedLights: selectedLights)
-                        : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: Math.Min(val1: m_view.View, val2: (residency.Frame!.Views.Count - 1)), width: recording.Width, height: recording.Height,
+                        : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: m_view.IndexIn(frame: residency.Frame!), width: recording.Width, height: recording.Height,
                             tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTierOf(binned: false)));
                     m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot, tables: tables);
                     break;
@@ -1038,7 +1025,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
 
         var frame = m_view.Residency.Frame!;
-        var view = frame.Views[Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1))];
+        var view = m_view.SnapshotIn(frame: frame);
 
         occlusion.Stage(tables: tables, count: tables.MeshDrawCount, height: recording.RenderHeight, width: recording.RenderWidth, slot: recording.Slot, cull: in cull, detail: in detail, held: tables.HoldsFrame, glass: IsGlass, occlude: twoPhase,
             audience: view.Audience, camera: view.Camera);
