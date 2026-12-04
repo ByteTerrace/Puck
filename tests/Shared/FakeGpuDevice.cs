@@ -676,19 +676,6 @@ internal sealed class FakeGpuDevice :
             )
         );
     }
-    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) {
-        Hit(key: "IGpuBufferFactory.CreateHostVisible(data)");
-
-        return Named(
-            kind: GpuObjectKind.Buffer,
-            name: in name,
-            resource: new Resource(
-                creation: Track(kind: "host-visible buffer"),
-                gpu: this,
-                sizeBytes: ((ulong)data.Length)
-            )
-        );
-    }
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) {
         Hit(key: "IGpuBufferFactory.CreateReadback");
 

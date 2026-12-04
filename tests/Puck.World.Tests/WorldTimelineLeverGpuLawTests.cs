@@ -39,7 +39,7 @@ public sealed class WorldTimelineLeverGpuLawTests {
         using var view = new SdfTestView(new SdfWorldResidency(pipelines, source, pipelines.LoadDeployed(target: target), SdfTestView.Instance, 32, 32), pipelines, device, 32, hostsOnDirectX: (target == ShaderTarget.Dxil));
         var context = SdfTestFrames.Context(device: device, extent: 32);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         device.WaitIdle();
         var sample = new GpuWorkSample();
 

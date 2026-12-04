@@ -21,8 +21,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var copies = 0;
         var reads = 0;
 
@@ -95,8 +94,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
 
         Assert.True(condition: picker.Attached);
@@ -127,8 +125,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var copies = new List<ulong>();
 
         gpu.OnBufferCopy = (_, bytes) => { if (bytes == RecordBytes) { copies.Add(item: bytes); } };
@@ -195,8 +192,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var copied = new List<(uint X, uint Y)>();
         var answered = new List<(uint X, uint Y)>();
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
@@ -258,8 +254,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var node = view.Runtime.Node(instance: 0);
         var installed = node.Plan;
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
@@ -269,11 +264,11 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
         current = current with { Views = [current.Views[0] with { RenderScale = 0.5f, ResolvedRenderScale = 0.5f }] };
         var request = picker.Request(x: 0.25f, y: 0.75f);
 
-        TestLiveness.Until(step: () => {
+        view.Residency.Until(step: () => {
             _ = view.Produce(context: in context);
 
             return (!ReferenceEquals(objA: node.Plan, objB: installed) && !node.IsBuildingCandidate);
-        }, reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
+        }, reason: () => node.LastSwapError?.ToString());
         for (var frame = 0; (frame < 4); frame++) {
             _ = view.Produce(context: in context);
         }
@@ -291,8 +286,7 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         var picker = view.Passes.PickerOf(instance: SdfTestView.Instance);
         var first = picker.Request(x: 0.25f, y: 0.75f);
 

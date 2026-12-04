@@ -82,10 +82,10 @@ public sealed class SdfReactivityDeviceLawTests {
         }
 
         // The spheres render once their bake lands; every frame slot then renders the baked meshes before the read.
-        TestLiveness.Until(step: () => {
+        residency.Until(step: () => {
             Produce();
             return ((probe.Latest is not null) && !residency.MeshPathBake.Pending);
-        }, reason: () => (residency.NotReadyReason ?? "the mesh bake is pending"), wait: residency.WaitPipelineBuilds);
+        }, reason: () => (residency.NotReadyReason ?? "the mesh bake is pending"));
         for (var settled = 0; (settled <= SdfWorldTables.FrameRingSize); settled++) {
             Produce();
         }

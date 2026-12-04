@@ -94,11 +94,11 @@ public abstract partial class SdfWorldPassesTestBase {
                     FrameDeltaTicks = ((displayHertz > 0) ? (Puck.Maths.FixedTickConversion.TicksPerSecond / ((ulong)displayHertz)) : 0UL),
                 };
                 // The pipelines build on the thread pool, so the rig waits on them under the liveness bound.
-                TestLiveness.Until(step: () => {
+                Selected.Until(step: () => {
                     Produce();
                     return (Selected.IsReady && Passes.HasRenderedResolvedView(instance: "world") &&
                         (World.Extent == (Extent, Extent)) && !World.IsBuildingCandidate && !Selected.MeshPathBake.Pending);
-                }, reason: () => $"{Selected.NotReadyReason} ready={Selected.IsReady} resolved={Passes.HasRenderedResolvedView(instance: "world")} extent={World.Extent} candidate={World.IsBuildingCandidate} bake={Selected.MeshPathBake.Pending}", wait: Selected.WaitPipelineBuilds);
+                }, reason: () => $"{Selected.NotReadyReason} ready={Selected.IsReady} resolved={Passes.HasRenderedResolvedView(instance: "world")} extent={World.Extent} candidate={World.IsBuildingCandidate} bake={Selected.MeshPathBake.Pending}");
                 // The irradiance volume's first lighting lands over the frames it is granted, so the rig settles it before a law
                 // counts frames: each publication renders the view again (SdfWorldTables.UpdateTablesSignature).
                 SettleLighting();
