@@ -12,7 +12,7 @@ The visual bar and the probe rule are AGENTS.md's ("The bars", "Puck's purpose")
 - The lead reads a lane's captures and sends a milestone or a doubtful case to `look-critic` when
   fresh eyes pay, at most twice per creation per wave. While the owner pairs on a place's looks, the
   owner is its critic and no `look-critic` round runs for it (the owner's ruling); the pair loop is
-  gallery pair sessions.
+  [gallery pair sessions](../../../../docs/plans/iteration/gallery-pair.md).
 - A change is judged on what it owns: a failure the critic attributes to a filed world-wide item (the
   night lighting, a backend colour defect, another creation's defect) holds that item, not the
   change, once the lead has checked the attribution and the item has a lane or a packet line. An

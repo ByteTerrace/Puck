@@ -12,9 +12,26 @@ in [the decision registers](../decisions/README.md).
   assignments.
 - **[For the owner](owner.md)** holds only what waits on the owner's
   decision or review.
-- **Topic plans** hold one programme's remaining steps and checks. Finished
-  plans are deleted once their durable facts move to `docs/decisions/` or
-  `docs/architecture/`.
+- **Topic plans** hold one programme's open work: its decisions still to
+  build, its steps, and the check that closes each. A plan states what its
+  steps depend on, never a rank among programmes, and never a second list of
+  what is next. Finished plans are deleted once their durable facts move to
+  `docs/decisions/` or `docs/architecture/`.
+- **This page is the only index of the plans.** A new plan is added here in
+  the change that creates it, and a finished one leaves in the change that
+  deletes it.
+- **A step id is unique within its plan.** Outside the plan, cite the plan's
+  name or a link with the id.
+- **A research round's reports are records, not plans.** They are snapshots
+  with no step, queue or owner call, and they lose to the decision and the
+  code. They live in a folder beside the plan they feed only while that plan
+  has open steps. The change that closes the plan writes the sources its
+  decision rests on into the decision and deletes the folder. A review of a
+  memo is deleted once its findings are answered.
+
+A plan's citations are evidence about the code they were written against;
+recheck the code before scheduling work from them. A plan's research record,
+where one exists, is the folder of the plan's own name beside it.
 
 Every check runs on the live worlds: `worlds/gallery/gallery.puck`,
 `worlds/official/official.puck`, `worlds/debug/debug.puck` and
@@ -116,7 +133,9 @@ Decisions: [runtime and delivery](../decisions/runtime-and-delivery.md),
   pool and its channels, bounded waits, tick partitions, GI as jobs and
   per-job scratch.
 - [Iteration](iteration.md): edit-to-frame loops, incremental reload/bake and
-  warm pipeline caching.
+  warm pipeline caching; [the authoring loop memo](iteration/authoring-loop.md)
+  holds its build order, and [gallery pair sessions](iteration/gallery-pair.md)
+  how the owner and the lead tune a place's looks together.
 - [Code size](code-size.md): generator replacements for duplicated families
   and keeping source size falling.
 - [Runtime and delivery](runtime-and-delivery.md): composition, `WorldShipment`,
