@@ -56,14 +56,21 @@ public sealed partial class SdfFieldEvaluator {
     // Count only this named array payload, once at its creation door. Empty shared ToArray results have no new payload.
     private static void CountArrayPayload<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
         if (rows.Length == 0) { return; }
-        work.Count(kind: arrays);
-        work.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<T>()));
+        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
+    }
+    // Counts one array created and its element payload, an empty one included.
+    private static void CountArray<T>(T[] rows, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
+        var shard = work.ThreadShard;
+
+        shard.Count(kind: arrays);
+        shard.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<T>()));
     }
 
+    // A reach scratch array, counted at its creation whatever its length.
     private static FixedQ4816[] CreateReachScratch(int length, ShardedWorkCounterSet work, WorkKind arrays, WorkKind bytes) {
         var rows = new FixedQ4816[length];
-        work.Count(kind: arrays);
-        work.Add(kind: bytes, amount: (rows.LongLength * Unsafe.SizeOf<FixedQ4816>()));
+
+        CountArray(arrays: arrays, bytes: bytes, rows: rows, work: work);
         return rows;
     }
 
