@@ -126,7 +126,7 @@ internal sealed class RefusingGpuDevice :
     void IGpuQueueSubmitter.BeginBatch() => throw Reach(member: "IGpuQueueSubmitter.BeginBatch");
     void IGpuQueueSubmitter.FlushBatch() => throw Reach(member: "IGpuQueueSubmitter.FlushBatch");
     void IGpuQueueSubmitter.AddExternalWait(GpuExternalWait wait) => throw Reach(member: "IGpuQueueSubmitter.AddExternalWait");
-    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) => throw Reach(member: "IGpuShaderModuleFactory.Create");
+    IGpuShaderModule IGpuShaderModuleFactory.Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name) => throw Reach(member: "IGpuShaderModuleFactory.Create");
     IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => throw Reach(member: "IGpuBufferFactory.CreateHostVisible");
     IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => throw Reach(member: "IGpuBufferFactory.CreateHostVisibleDeviceLocal");
     IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) => throw Reach(member: "IGpuBufferFactory.CreateHostVisible(data)");

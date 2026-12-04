@@ -119,21 +119,25 @@ public sealed partial record ProbeKindManifest(
     [JsonIgnore]
     public string Directory { get; private init; } = "";
 
-    /// <summary>Returns where the build wrote one kernel entry point's Direct3D 11 compute bytecode: beside the kernel
-    /// source, as <c>&lt;source stem&gt;.&lt;entry&gt;.dxbc</c>, the name the shared shader build's
-    /// <c>CompileDirect3D11Kernels</c> target writes. A build off Windows writes none.</summary>
+    /// <summary>Returns where the build wrote one kernel entry point's bytecode for a kernel host: beside the kernel
+    /// source, as <c>&lt;source stem&gt;.&lt;entry&gt;&lt;extension&gt;</c>, the names the shared shader build's
+    /// <c>@(ProbeKernelSource)</c> outputs take: <c>.dxbc</c> for a Direct3D 11 host, built on Windows alone, and
+    /// <c>.spv</c> for a host on a Vulkan device, built wherever SPIR-V is.</summary>
     /// <param name="entry">The entry point, <see cref="ProbeKindKernel.Accumulate"/> or
     /// <see cref="ProbeKindKernel.Finalize"/>.</param>
+    /// <param name="extension">The extension of the bytecode the host runs, with its dot
+    /// (<c>IProbeKernelHost.BytecodeExtension</c>).</param>
     /// <returns>The path.</returns>
     /// <exception cref="InvalidOperationException">The kind declares no kernel.</exception>
-    public string KernelBytecodePath(string entry) {
+    public string KernelBytecodePath(string entry, string extension) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: entry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: extension);
 
         var kernel = (Kernel ?? throw new InvalidOperationException(message: $"probe kind '{Name}' declares no kernel."));
 
         return Path.Combine(
             path1: Directory,
-            path2: $"{Path.GetFileNameWithoutExtension(path: kernel.Source)}.{entry}.dxbc"
+            path2: $"{Path.GetFileNameWithoutExtension(path: kernel.Source)}.{entry}{extension}"
         );
     }
     /// <summary>Reads, parses, and validates a manifest file: the <c>$schema</c> tag, the name against the file

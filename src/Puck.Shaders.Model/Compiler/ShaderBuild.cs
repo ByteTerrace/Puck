@@ -212,9 +212,10 @@ public sealed partial class ShaderBuild {
 
                 plans.Add(item: (output, m_compiler.Plan(
                     stage: new ShaderStageSource(
-                        EntryPoint: ShaderCompiler.BuildEntryPointOf(stage: output.Stage),
+                        EntryPoint: (output.KernelEntry ?? ShaderCompiler.BuildEntryPointOf(stage: output.Stage)),
                         IncludeDirectories: m_includeDirectories,
                         Path: output.SourcePath,
+                        ProbeKernel: (output.KernelEntry is not null),
                         Source: text,
                         Stage: output.Stage
                     ),
