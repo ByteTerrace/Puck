@@ -56,7 +56,7 @@ and writes them here.
 | Goal | Item | Owner | Depends on | State |
 |---|---|---|---|---|
 | 1 | Azure validation run on `lead/winter`, then a deploy and `main`. The run started on the final tip is the first to read; the one before it failed on an earlier commit (read its red steps from the run itself) | lead | nothing | read the run first |
-| 1 | `p2060/release-shipment-ci` ("the release ships the packages its entry reads, not the whole worlds tree") looks like the fix for [the host release shipping only the official package](open-items.md#the-release). The 2060 checks it against that item and pushes it; the lead lands it | RTX 2060 | nothing | pushed, unreported |
+| 1 | `p2060/release-shipment-ci` ("the release ships the packages its entry reads, not the whole worlds tree") looks like the fix for [the host release shipping only the official package](open-items.md#the-release). It fixes only the CI half; the 2060 adds the `WorldHostCommand` half (plan the host release from `WorldShipment.Of`, lay it out as `worlds/<package>/`) on the same branch and pushes once; the lead lands it | RTX 2060 | nothing | checked, both halves at go |
 | 1 | The official world's clean player install, run alone and against the hosted authority | RTX 2060 | a green deploy | not started |
 | 2 | The withdrawal reset (`lane/withdrawal-door`'s unbuilt second commit; the hosted world admits no one until it is done) | Steam Machine | nothing | started on the branch; its finished first commit has landed |
 | 2 | A seat on the Steam Machine joins the lead's gallery authority and plays as a local seat does | Steam Machine | the withdrawal reset | not started |
@@ -64,7 +64,7 @@ and writes them here.
 | 2 | Review of the scene-proof generation change (a trust boundary) by a family other than its author's | Codex or Antigravity on the lead machine | nothing | landed, review owed |
 | 3 | The moon world as its own package, linked by a world other than the gallery ([hand-off](open-items.md#start-here), step 4) | lead | nothing | not started |
 | 4 | The row-kind rule and `lane/dsl-defects`' fixes landed on it ([hand-off](open-items.md#start-here), step 3) | lead | nothing | not started |
-| health | Menu rules refused every tick in the gallery: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4) | lead | nothing | not started |
+| health | Menu rules refused every tick in the gallery: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4); the fix is an incremental relayout, not a cheaper price on the full one | RTX 2060 (state and arena owner) | nothing | briefed, starts at go |
 | health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window | owed |
 | health | `puck` verb review: keep what the team uses, delete the rest with its docs and tests; it decides `lane/quiet-readings` too | an agent the lead briefs | nothing | not started |
 | health | `lane/idle-work` (a bench round handed back before this wave): land it or delete it with the owner's word | lead | nothing | not started |
