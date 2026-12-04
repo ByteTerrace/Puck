@@ -3168,7 +3168,7 @@ Federation and transfers:
   (`WorldPackageDocuments`); an unreferenced world or a differing copy needs the
   document resolved from the client's package by pin (`WorldProjectionContent`).
   The continuation's digest-first form
-  ([replication's decision 7](replication.md#the-build-order))
+  ([replication's decision 7](replication.md#decision-7-the-seats-own-body))
   cuts `WorldOwnBodyStream` to eight bytes while the digest matches. Other
   bodies and a moving solid's motion past the continuation's tick are not
   predicted, so a seat on a moving car is corrected by its travel.
