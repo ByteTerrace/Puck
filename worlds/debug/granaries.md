@@ -123,7 +123,7 @@ with height, local offsets, placement scale and yaw. A volume whose extents read
 state row is compiled again when the row changes. A deal's `preserve` and `reflow`
 settings (not used by this board) let an instance own its transform and facets and
 let a guarded, undoable batch rearrange footprints
-([placement deals](../../.claude/skills/puck-world/references/documents-state.md)).
+([placement deals](../../src/Puck.World.Schema/WorldPlacementDeal.cs)).
 
 ## Playing at the table
 

@@ -99,7 +99,9 @@ public static partial class PuckPrinter {
     /// <param name="source">The source text to format.</param>
     /// <param name="vocabulary">The vocabulary whose argument forms and bare modifiers the parse reads, or
     /// <see langword="null"/>.</param>
-    /// <returns>The formatted source, or a null value with the diagnostics that stopped the parse.</returns>
+    /// <returns>The formatted source, or a null value with the diagnostics that stopped the parse, or with
+    /// <see cref="PuckDiagnosticCodes.FormatRoundTrip"/> when the printed text does not parse back to the source's
+    /// document (<see cref="SameDocument"/>).</returns>
     public static CompilationResult<string> Format(string source, IDocumentVocabulary? vocabulary = null) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
@@ -114,14 +116,35 @@ public static partial class PuckPrinter {
 
         // What stops a format is a tree the parse could not build, never a diagnostic about what the tree MEANS:
         // an unfinished rule still formats while its author is writing it.
-        return new CompilationResult<string>(
-            Diagnostics: parsed.Diagnostics,
-            Value: ((parsed.Value is null)
-                ? null
-                : TryPrint(
-                    document: parsed.Value
-                ))
+        if ((parsed.Value is not { } document) || (TryPrint(document: document) is not { } printed)) {
+            return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: null);
+        }
+        if (string.Equals(a: printed, b: source, comparisonType: StringComparison.Ordinal)) {
+            return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: printed);
+        }
+
+        // A format never writes text that means something else: the printed text is parsed again and must hold the
+        // document the source holds.
+        var reparsed = PuckParser.ParseDocumentWithDiagnostics(source: printed, vocabulary: vocabulary);
+
+        if ((reparsed.Value is { } again) && (ErrorCount(diagnostics: reparsed.Diagnostics) <= ErrorCount(diagnostics: parsed.Diagnostics)) && SameDocument(left: document, right: again)) {
+            return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: printed);
+        }
+
+        var refused = new DiagnosticBag();
+
+        refused.AddRange(diagnostics: parsed.Diagnostics);
+        refused.ReportError(
+            code: PuckDiagnosticCodes.FormatRoundTrip,
+            message: ((reparsed.Value is null)
+                ? $"The formatted text does not parse ({reparsed.Diagnostics.FirstOrDefault(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error))?.Message}), so the source is left as written; this is a formatter defect"
+                : "The formatted text parses to a different document than the source, so the source is left as written; this is a formatter defect"),
+            span: document.Span
         );
+
+        return new CompilationResult<string>(Diagnostics: refused, Value: null);
+
+        static int ErrorCount(DiagnosticBag diagnostics) => diagnostics.Count(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
     }
 
     /// <summary>Gets the document's own headers, <c>schema</c> and <c>basis</c>, which a property at the top level
@@ -601,7 +624,7 @@ public static partial class PuckPrinter {
                 return;
             }
             Indent(level: level);
-            switch (statement) {
+            switch (Puck.Transpiler.Lowering.StateRowKinds.Canonical(statement)) {
                 case WorldDeclarationNode world: {
                         m_builder.Append(value: (world.Entry
                             ? "entry world "
@@ -1189,7 +1212,7 @@ public static partial class PuckPrinter {
                             members: table.FamilyMembers,
                             size: table.FamilySize
                         );
-                        EnumAnnotation(name: table.Enum);
+                        TypeAnnotation(enumName: table.Enum, kind: table.Kind);
                         Modifiers(
                             level: level,
                             modifiers: table.Modifiers
@@ -1221,7 +1244,7 @@ public static partial class PuckPrinter {
                             members: grid.FamilyMembers,
                             size: grid.FamilySize
                         );
-                        EnumAnnotation(name: grid.Enum);
+                        TypeAnnotation(enumName: grid.Enum, kind: grid.Kind);
                         Modifiers(
                             level: level,
                             modifiers: grid.Modifiers
@@ -1245,7 +1268,7 @@ public static partial class PuckPrinter {
                             members: slot.FamilyMembers,
                             size: slot.FamilySize
                         );
-                        EnumAnnotation(name: slot.Enum);
+                        TypeAnnotation(enumName: slot.Enum, kind: slot.Kind);
                         if (slot.Value is { } value) {
                             m_builder.Append(value: " = ");
                             Expression(
@@ -1270,7 +1293,8 @@ public static partial class PuckPrinter {
                             members: pile.FamilyMembers,
                             size: pile.FamilySize
                         );
-                        m_builder.Append(value: " of ").Append(value: pile.TokenRow);
+                        m_builder.Append(value: " of");
+                        DeclarationName(expression: pile.TokenRowExpression, level: level, name: pile.TokenRow);
                         Modifiers(
                             level: level,
                             modifiers: pile.Modifiers

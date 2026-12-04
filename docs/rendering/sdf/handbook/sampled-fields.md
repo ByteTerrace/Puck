@@ -129,7 +129,7 @@ and the resolve's reprojection all read that one resolver, so they see one
 surface; the draw's box spans its displacement's band of heights. A height field
 is dynamic for lighting, so the irradiance volume's static scene leaves it out.
 The guarantee and its limits are in the
-[water plan](../../../plans/water.md#field-surfaces-move-at-draw-time).
+[water plan](../../../plans/water.md).
 
 ---
 
@@ -139,8 +139,8 @@ The guarantee and its limits are in the
   `SdfProgramBuilder.SampledValues` in
   [`src/Puck.SignedDistance`](../../../../src/Puck.SignedDistance/), and the
   enum doc in [`SdfFieldShapes.cs`](../../../../src/Puck.SignedDistance/SdfFieldShapes.cs).
-- The `SampledRegion` lane layout and the bake's table: the sampled rows in
-  [the sync pairs](../../../../.claude/skills/rendering/references/sync-pairs.md).
+- The `SampledRegion` lane layout and the bake table: start at `SdfIsaHlsl` and
+  `SdfKernelInterfaces` in [Puck.SdfVm.Model](../../../../src/Puck.SdfVm.Model/).
 - The frame's mesh bake: [the bake](frame-rendering.md#the-bake),
   `SdfMeshPathBake` in [`src/Puck.SdfVm`](../../../../src/Puck.SdfVm/), and
   its lattice and contouring, `SdfSampledLattice` and `SdfDualContouring`, in

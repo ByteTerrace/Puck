@@ -418,7 +418,7 @@ public sealed class McpAdversarialTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-start-");
         var asked = new List<OperatorWorldRequest>();
 
-        _ = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "worlds", path3: "debug"));
+        _ = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "worlds", path3: "fixture"));
         await using var adapter = new InProcessAdapter(
             createSession: () => new ScriptedSession(entered: null),
             directory: scratch.RootPath,
@@ -434,7 +434,7 @@ public sealed class McpAdversarialTests {
         using var answer = await adapter.RequestAsync(
             id: 2,
             method: "tools/call",
-            parameters: """{"name":"puck_world_start","arguments":{"backend":"vulkan","windowed":true,"timeoutSeconds":7}}"""
+            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","backend":"vulkan","windowed":true,"timeoutSeconds":7}}"""
         );
         var structured = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
 
@@ -463,7 +463,7 @@ public sealed class McpAdversarialTests {
         var released = false;
         var asked = new List<OperatorWorldRequest>();
 
-        _ = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "worlds", path3: "debug"));
+        _ = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "worlds", path3: "fixture"));
         await using var adapter = new InProcessAdapter(
             createSession: () => new ScriptedSession(entered: null),
             directory: scratch.RootPath,
@@ -480,7 +480,7 @@ public sealed class McpAdversarialTests {
         using var answer = await adapter.RequestAsync(
             id: 2,
             method: "tools/call",
-            parameters: (("{\"name\":\"puck_world_start\",\"arguments\":{\"windowed\":" + (windowed ? "true" : "false")) + ",\"timeoutSeconds\":7}}")
+            parameters: $$$"""{"name":"puck_world_start","arguments":{"document":"worlds/fixture","windowed":{{{(windowed ? "true" : "false")}}},"timeoutSeconds":7}}"""
         );
         var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "startId").GetString();
         using var finished = await adapter.RequestAsync(id: 3, method: "tools/call",

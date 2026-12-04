@@ -48,7 +48,7 @@ public class EmbeddingDeclarationDecompilerTests {
                 { "name": "companionVectors", "kind": "Vector", "space": "lore", "cells": [ { "key": "entry1", "value": "fwAAAAAAAAA" } ] }
                 """),
             Locked: true,
-            Printed: ["table loreLog embeds(companionVectors)"]
+            Printed: ["table loreLog: Text embeds(companionVectors)"]
         ),
     };
 

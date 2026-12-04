@@ -110,11 +110,11 @@ different text, for example composed and decomposed accents or a Cyrillic `а` f
 ## Row declarations: `table`/`slot`/`pile`/`grid`
 
 ```puck
-table name [family] [: Enum] [modifier(...)]* { key = value [modifier(...)]* ... }
-table name [family] [: Enum] [modifier(...)]* = array-or-object
-slot name [family] [: Enum] [= value] [modifier(...)]*
+table name [family] [: Type] [modifier(...)]* { key = value [modifier(...)]* ... }
+table name [family] [: Type] [modifier(...)]* = array-or-object
+slot name [family] [: Type] [= value] [modifier(...)]*
 pile name [family] of tokenRow [modifier(...)]* { token ... }
-grid name [family] [: Enum] [modifier(...)]* [{ key = value ... }]
+grid name [family] [: Type] [modifier(...)]* [{ key = value ... }]
 ```
 
 `name` is a bare identifier or an interpolation (`$"pile{z}Of"`), and `[family]` is a family bracket (`[count]`,
@@ -149,9 +149,8 @@ block's name does, so `template seatCells(name) { table name capacity(4) }` call
 anything else is PUCK053.
 
 `Ast/StateDeclarationNodes.cs` and `Parsing/PuckParser.StateDeclarations.cs` parse this shape for every vocabulary:
-a declared name (written out, or computed), an optional `: Enum` naming the enum the row's cells are drawn from (the way a record field names
-one, `field: Enum`), an optional bare-identifier reference (`pile`'s
-`of tokenRow`), zero or more `name(args)` modifier calls (reusing the ordinary call-expression grammar verbatim),
+a declared name (written out or computed), an optional `: Type` naming the cell kind or enum, an optional row
+reference (`pile`'s `of tokenRow`, which can be interpolated), zero or more `name(args)` modifier calls,
 and an optional `{ }` body — `key = value` cell entries with their own modifiers (`table`/`grid`), or bare `token`
 entries (`pile`). The core assigns no meaning to a reference, a modifier's name, or where a declaration is
 legal; it is a syntax shape only, so a second document vocabulary with its own row-shaped concept could reuse it
@@ -188,12 +187,12 @@ Family folds retain their runtime subprograms. Embedded vector literals resolve 
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
-For world state, the row kind is inferred from authored values and bindings, `space(...)`, and fractional bounds or
-advances. A cell computed from data that may hold whole numbers alone (a template's caller's positions) is written
-`toFixed(...)`, which makes the row `Fixed` whatever the value is. A fraction or `toFixed(...)` cell in a loop over
-an empty list still decides the row, which then holds no cell. A declaration does not spell `: Int` or another
-kind; such an annotation is refused with PUCK107. The
-word after `:` names an enum instead: `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
+For world state, `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
+Format and decompile use the header annotation for this spelling. Whole numbers widen exactly to `Fixed`.
+An `Int` annotation with a `Fixed` value requires an explicit `toInt(...)` on the value.
+Without an annotation or conversion, the row kind comes from its values and bindings, `space(...)`, and fractional
+bounds or advances. A Fixed cell written inside a loop keeps the kind when the loop produces no cells.
+The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
 composed basis and document imports before it lowers its own declarations and rules. Put shared enums in a
 document fragment and import it wherever its types and members are used. For example, an importer of a fragment that
@@ -203,8 +202,6 @@ once by the validation of the composed world at the line that names it, and `tab
 PUCK107, since a table of records is a `pool`. Every refusal the validation of a composed world draws lands on the
 source's own line: the validator's path indexes the composed document, where a basis's or an import's rows come
 first, and it is traced back into the source's own document before it is read against the source map.
-When decompilation cannot prove that declaration sugar preserves a row's kind—especially an empty non-`Int` row—it
-keeps the explicit `row` form so a round trip does not silently change the domain.
 
 A few invariants hold across every declaration form the world vocabulary lowers:
 
@@ -264,7 +261,7 @@ state {
 ```
 
 - **`spaces` block**: declares one or more named vector embedding spaces with `model`, `revision`, and `dimensions`.
-- **`Vector` kind**: rows of unit-normalized signed 8-bit vectors, inferred from a `space(...)` modifier's presence — a row's kind is never authored (see [world-vocabulary.md](world-vocabulary.md)). In source, values are written as plain text literals.
+- **`Vector` kind** can be written as `: Vector` or inferred from a `space(...)` modifier. It holds unit-normalized signed 8-bit vectors. See [world vocabulary](world-vocabulary.md).
 - **`embeds(vectorRow)` modifier**: links a `Text` table (inferred from its own string cell values) to an auto-generated or explicitly paired `Vector` table, automatically embedding each text entry into vector state.
 - **Embedding literals**: `embed("text")` produces a vector operand inside rule gates and effects, resolved during transpilation against the companion `.embeddings.json` lock file produced by `puck embed`.
 
@@ -778,8 +775,7 @@ weathering's `lane`, a volume's `intensityLane`, an erode's or morph's `lane`). 
 to 3, a body's own, are only numbers. `puck compile` reports a name a document declares twice, or a fifth lane, as
 PUCK139, and a name no lane declares as PUCK138 when the document composes nothing; a composed document is refused
 for the same reasons when it loads. A shade program reads a world lane by index (`lanes.world0`), so a lane it reads
-keeps its place in the composed order
-([surface reference](../../.claude/skills/sdf-authoring/references/surface.md#render-lanes)).
+keeps its place in the composed order.
 
 A render-lane member written with a quote offers the composed document's lane names in the language server
 (`WorldRenderLaneLanguageServices`), and hovering a name shows its lane and index.
@@ -1047,7 +1043,7 @@ leave a parameter or a loop variable alone where it hides a library constant.
 
 ## Verification
 
-The [release evidence package](../plans/runtime-and-delivery.md#the-evidence-package) and [its decisions](../decisions/runtime-and-delivery.md#release-evidence) hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
+The [runtime and delivery plan](../plans/runtime-and-delivery.md) and [its decisions](../decisions/runtime-and-delivery.md#release-evidence) hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
 
 Lowering keeps compile-time values immutable and borrows cached arrays for reads. Indexing one element does not
 copy its containing array; a copy is made when a value enters output. `distinct` uses structural hashing and

@@ -1458,10 +1458,12 @@ public static partial class WorldDecompiler {
         if ((form == WorldArgumentForm.Expression) && (PrintableExpression(node: node) is { } text)) {
             return text;
         }
-        if ((node is JsonObject reference) && (form == WorldArgumentForm.Name) && (reference["field"] is not null)) {
-            return StateChannelRefJsonConverter.FromNode(node: reference).Spelling;
+        if ((node is JsonObject reference) && (form == WorldArgumentForm.Name) &&
+            ((reference["field"] is not null) || (reference["channel"] is not null))) {
+            return DocumentLowering.BareSpelling(form: DocumentValueForm.Name, written: StateChannelRefJsonConverter.FromNode(node: reference).Spelling);
         }
-        if ((node is JsonArray array) && (form is WorldArgumentForm.Name or WorldArgumentForm.Choice or WorldArgumentForm.Key or WorldArgumentForm.Expression) && array.All(predicate: static item => (item is JsonValue))) {
+        if ((node is JsonArray array) && (form is WorldArgumentForm.Name or WorldArgumentForm.Choice or WorldArgumentForm.Key or WorldArgumentForm.Expression) &&
+            array.All(predicate: item => ((item is JsonValue) || PrintsAsText(node: item, form: form)))) {
             return $"[{string.Join(
                 separator: ", ",
                 values: array.Select(selector: item => FormatArgument(context: context, form: form, indentLevel: indentLevel, node: item))

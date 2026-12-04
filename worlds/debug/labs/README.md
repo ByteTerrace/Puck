@@ -107,7 +107,7 @@ facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
   the standard's rope net (the placement's `net` facet), 5 m across and 4 m
   tall, which a body takes by walking into it, climbs and sets swinging;
 - `climb-wall`: the gallery's climbing wall at the gallery's size
-  ([climbing.md](../../../docs/plans/climbing.md)) as far up as the height of
+  ([play decisions](../../../docs/decisions/play.md)) as far up as the height of
   level 3: the standard's kit (`worlds/standard/climbing.puck`) as the hall
   stands it, with the same routes
   ([gallery/climbing-routes.puck](../../gallery/building/climbing-routes.puck)) to that
@@ -525,7 +525,7 @@ station playing chess, Klondike and FreeCell; its header says what it holds and
 why the Go and Reversi tables are not there yet. The station's two chairs each
 hold one occupant and pose the body that sits in them (`world.tabletop
 station-table` lists who holds which;
-[the engine's chair contract](../../../.claude/skills/puck-world/references/engagement.md#tabletops--the-context-button-sits-a-seat-at-a-board)),
+`WorldEngagement` is the engine's chair contract),
 and its admission lets a remote player sit too: `puck benchmark serve --world
 worlds/debug/labs/board-games.puck --listen <ip:port> --bundle <dir> --seats 2`
 stages the pair.

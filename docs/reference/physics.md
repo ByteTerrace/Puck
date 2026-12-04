@@ -127,7 +127,7 @@ offset in engine ticks. The host takes the difference between successive
 displacement samples and sends it through the ordinary body sweep at the
 sampled orientation. The samples cover the authored move's translation. The volume
 swept by a rotating collider between samples belongs to
-[predicted sweep and frontier](../plans/readable-interaction.md#build-order).
+[predicted sweep and frontier](../plans/play.md).
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
 allows a new normal within that angle. A positive `edgeReach` clips upward
@@ -684,7 +684,7 @@ at the hole is never caught climbing the ropes splayed round it. Every reader ma
 grown by `FixedNetSpec.Extent`: the reach, or for a net with an opening twice its
 longer half axis. `physics.nets` counts its work, `parting-steps` the steps a net
 took while parting or closing. The World's host is a placement's
-`net` facet ([the facet](../../.claude/skills/puck-world/references/documents-render.md#a-placements-net-facet)).
+`net` facet ([the facet](../../src/Puck.World.Schema/WorldPlacement.cs)).
 
 ## Bounded local perception
 

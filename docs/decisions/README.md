@@ -62,6 +62,12 @@ contracts belong in the subsystem guides; proposed changes belong in
   player hosts, and identity, storage and hosting as abstractions. The model
   itself (authority, admission, transfers, and the relationships between
   worlds) is [the architecture page](../architecture/worlds.md).
+- [The MMO foundations record](mmo-foundations/synthesis.md): the round whose
+  rulings the worlds-and-federation register states, kept as evidence: its
+  [synthesis](mmo-foundations/synthesis.md), the
+  [attack catalogue on the world model](mmo-foundations/attacks.md) and the
+  [attacks on the synthesis](mmo-foundations/synthesis-attacks.md). The
+  register outranks it where they differ.
 
 A decision should state the problem, the chosen approach, and its consequences.
 When it changes, update both the decision and the affected contract. Preserve

@@ -117,7 +117,7 @@ public static partial class PuckLinter {
                 break;
 
             case OperandExpressionNode operand:
-                if (operand.Syntax is { } syntax && CollectOperandReferences(syntax, operand.Form, references)) {
+                if (operand.Syntax is { } syntax && CollectOperandReferences(syntax, references)) {
                     diagnostics.ReportWarning(
                         code: PuckDiagnosticCodes.EagerConditionalArithmetic,
                         message: DiagnosticText.Compose(fix: "Guard the operation with an 'if'/'else' effect or a short-circuit gate ('and', 'or'), so the divisor is checked before it is used", problem: "A choice ('?:') evaluates both arms, so a division or remainder here can fault on a zero divisor even when its arm is not the one selected"),

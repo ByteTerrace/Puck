@@ -376,20 +376,13 @@ template spreadLootTableState(prefix, uniformGen, ldGen, stratGen, spawnGen, dea
     lastY = 0
     done = 0
   }
-  // Sixteen cards, four of each suit (a card's value is its suit), and the deck holding all of them in order: written
-  // out, since a pile declaration names its token row only literally.
+  // Sixteen cards, four of each suit (a card's value is its suit), and the deck holding all of them in order.
   table $"{prefix}CardTokens" capacity(16) {
     for i in range(0, 16) {
       $"c{i}" = floor(i / 4)
     }
   }
-  row {
-    name: $"{prefix}Deck"
-    kind: "Bool"
-    capacity: 16
-    domain: keysOf(row: $"{prefix}CardTokens", ordered: true)
-    cells: map(range(0, 16), i => { key: $"c{i}", value: true })
-  }
+  pile $"{prefix}Deck" of $"{prefix}CardTokens" capacity(16) = map(range(0, 16), i => $"c{i}")
   drawnRow(name: $"{prefix}DealerSite", source: dealerGen)
   table $"{prefix}SuitGrid" capacity(16) = map(range(0, 16), i => 0)
   table $"{prefix}DealerStats" capacity(6) {

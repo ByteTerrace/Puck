@@ -35,22 +35,23 @@ public static partial class PuckParser {
 
             var (memberLine, memberColumn) = GetLineAndColumn(buffer: context.Scanner.Buffer, offset: memberStart);
 
-            if (TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var member)) {
-                if (!seen.Add(item: member)) {
-                    diagnostics?.ReportError(
-                        code: PuckDiagnosticCodes.DuplicateTypeMember,
-                        message: $"Enum '{name}' declares duplicate member '{member}'",
-                        span: new SourceSpan((cursor.Offset - member.Length), member.Length, line, col)
-                    );
-                }
-                members.Add(item: new EnumMemberNode(
-                    Column: memberColumn,
-                    Length: (cursor.Offset - memberStart),
-                    Line: memberLine,
-                    Name: member,
-                    Offset: memberStart
-                ));
+            if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var member)) {
+                throw CreateException(context: context, message: $"Expected a member name or '}}' closing enum body for '{name}'");
             }
+            if (!seen.Add(item: member)) {
+                diagnostics?.ReportError(
+                    code: PuckDiagnosticCodes.DuplicateTypeMember,
+                    message: $"Enum '{name}' declares duplicate member '{member}'",
+                    span: new SourceSpan(memberStart, (cursor.Offset - memberStart), memberLine, memberColumn)
+                );
+            }
+            members.Add(item: new EnumMemberNode(
+                Column: memberColumn,
+                Length: (cursor.Offset - memberStart),
+                Line: memberLine,
+                Name: member,
+                Offset: memberStart
+            ));
             ConsumeSeparator(context: context);
             SkipWhiteSpace(context: context);
         }

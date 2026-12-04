@@ -18,7 +18,8 @@
     },
     "@module-federation/dts-plugin": {
       "adm-zip": "0.6.1",
-      "undici": "^8.12.4"
+      "undici": "^8.12.4",
+      "ws": "^8.23.1"
     }
   }
 }
