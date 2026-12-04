@@ -740,13 +740,20 @@ public sealed partial class WorldPersistence {
     /// <param name="engineTick">The recorded application engine tick — the exact coordinate the live apply rebased
     /// an Advance epoch against; never re-derived from <paramref name="tick"/> at any rate.</param>
     /// <returns><see langword="true"/> when the mutation re-applied.</returns>
-    internal bool TryApplyJournalTailMutation(WorldMutation mutation, ulong tick, ulong engineTick) => Host.TryApplyMutation(
-        connectionId: -1,
-        correlationId: 0L,
-        engineTick: engineTick,
-        mutation: mutation,
-        preMetered: false,
-        tick: tick
-    );
+    /// <remarks>A tail spans many ticks that play already admitted once, so the replay is the host's own work: it draws
+    /// on no principal's dispatch allowance, and its growth is charged to the arena's administrative account
+    /// (<see cref="StateArena.Administer"/>), each reservation judged alone, never summed into one tick of play.</remarks>
+    internal bool TryApplyJournalTailMutation(WorldMutation mutation, ulong tick, ulong engineTick) {
+        using var administered = Host.Arena.Administer();
+
+        return Host.TryApplyMutation(
+            connectionId: -1,
+            correlationId: 0L,
+            engineTick: engineTick,
+            mutation: mutation,
+            preMetered: true,
+            tick: tick
+        );
+    }
 
 }

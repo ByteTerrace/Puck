@@ -194,7 +194,7 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
         } else if ((args.Count == 2) && args.Is(index: 0, value: "pitch") && (args.Is(index: 1, value: "up") || args.Is(index: 1, value: "down"))) {
             var stepped = (grid.Pitch.Value * (args.Is(index: 1, value: "up") ? 2f : 0.5f));
 
-            if ((MathF.Min(x: stepped.X, y: MathF.Min(x: stepped.Y, y: stepped.Z)) < MinStepPitch) || (MathF.Max(x: stepped.X, y: MathF.Max(x: stepped.Y, y: stepped.Z)) > MaxStepPitch)) {
+            if ((VectorFunctions.MinComponent(value: stepped) < MinStepPitch) || (VectorFunctions.MaxComponent(value: stepped) > MaxStepPitch)) {
                 return CommandResult.Error(output: $"[{GridCommand}: a stepped pitch stays within {Format(value: MinStepPitch)}..{Format(value: MaxStepPitch)}]");
             }
 

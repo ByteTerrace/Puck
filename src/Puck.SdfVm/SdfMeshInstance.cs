@@ -8,6 +8,16 @@ namespace Puck.SdfVm;
 /// <param name="InstanceCount">The number of program instances in the template.</param>
 public readonly record struct SdfMeshTemplateRange(int FirstInstance, int InstanceCount) {
 }
+/// <summary>A half-open run of a composed program's instances that one emitter declared
+/// (<see cref="SdfFrame.IncidentalInstances"/>).</summary>
+/// <param name="FirstInstance">The first program instance ordinal.</param>
+/// <param name="InstanceCount">The number of program instances in the run.</param>
+public readonly record struct SdfInstanceSpan(int FirstInstance, int InstanceCount) {
+    /// <summary>Returns whether the run holds a program instance.</summary>
+    /// <param name="instance">The program instance ordinal.</param>
+    /// <returns><see langword="true"/> when <paramref name="instance"/> lies in the run.</returns>
+    public bool Holds(int instance) => (((uint)(instance - FirstInstance)) < ((uint)InstanceCount));
+}
 /// <summary>A copy of one local baked geometry asset: a row its producer keeps for as long as the copy lives and rewrites
 /// in place when anything about the copy changes (<see cref="Update"/>), so a moving body's pose allocates nothing. Its
 /// pose and host identity never enter the field program. A consumer that remembers a copy remembers its
@@ -76,6 +86,13 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <summary>Gets the draw tag every draw of the copy carries (<see cref="SdfMeshAudience"/>): which views of the
     /// residency may draw it. Neutral, the default, for every view.</summary>
     public byte Audience { get => m_audience; init => m_audience = value; }
+    /// <summary>Gets whether the copy is incidental to the world its residency draws: drawn there, but not something the
+    /// world's own document places where it stands. A scatter cell's copy is incidental (it is streamed around the views
+    /// that stand in the world, so which copies a frame holds depends on where its viewers stand), and so is a
+    /// neighbour's copy projected across a seam (<see cref="ISdfSceneEmitter.Incidental"/>). A world's far product
+    /// (<see cref="SdfFarProduct"/>) leaves every incidental copy out: it is named by the world's own document alone, a
+    /// far viewer stands beyond any stream's reach, and a neighbour shows its own product.</summary>
+    public bool Incidental { get; init; }
     /// <summary>Gets whether material layers use the copy root rather than the world frame. Geometry and static
     /// lighting membership are independent of this material-coordinate choice.</summary>
     public bool UsesRootMaterialFrame { get => m_usesRootMaterialFrame; init => m_usesRootMaterialFrame = value; }

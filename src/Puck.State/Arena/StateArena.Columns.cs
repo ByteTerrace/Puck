@@ -103,7 +103,7 @@ public sealed partial class StateArena {
             case ArenaColumn.PreviousSlot: m_previousSlots[index] = ((int)value); break;
             case ArenaColumn.HeadSlot: m_headSlots[index] = ((int)value); break;
             case ArenaColumn.TailSlot: m_tailSlots[index] = ((int)value); break;
-            case ArenaColumn.CellCapacity: ResizeRow(capacity: ((int)value), row: index); break;
+            case ArenaColumn.CellCapacity: throw new InvalidOperationException(message: "A row's room changes only through a reservation.");
             case ArenaColumn.Number:
                 m_numbers[index] = value;
 

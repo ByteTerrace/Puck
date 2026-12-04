@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -358,7 +359,7 @@ public static class SdfSolidGeometry {
             detail: detail,
             halfExtents: BoxHalfExtents,
             material: material,
-            round: MathF.Min(x: rounding, y: MathF.Min(x: BoxHalfExtents.X, y: MathF.Min(x: BoxHalfExtents.Y, y: BoxHalfExtents.Z))),
+            round: MathF.Min(x: rounding, y: VectorFunctions.MinComponent(value: BoxHalfExtents)),
             smooth: smooth
         ),
             SdfSolidPrimitive.Torus => chain.Torus(
@@ -611,7 +612,7 @@ public static class SdfSolidGeometry {
                 detail: detail
             );
         }
-        var largestScale = MathF.Max(x: effectiveScale.X, y: MathF.Max(x: effectiveScale.Y, y: effectiveScale.Z));
+        var largestScale = VectorFunctions.MaxComponent(value: effectiveScale);
 
         return AppendNativePrimitive(blend: blend, chain: chain, chamfer: chamfer, detail: detail, effectiveScale: effectiveScale, exponent: exponent, material: material, rounding: rounding, smooth: smooth, type: type)
             ?? AppendPrimitive(
@@ -714,7 +715,7 @@ public static class SdfSolidGeometry {
         // rounded-box distance at any aspect; the chamfered arm keeps the same zero set (the authoring doors refuse a
         // chamfer beside a rounding), so the two share outer bounds and a chamfer going to zero lands on the plain Box.
         var boxExtents = (BoxHalfExtents * effectiveScale);
-        var boxRound = MathF.Min(x: rounding, y: MathF.Min(x: boxExtents.X, y: MathF.Min(x: boxExtents.Y, y: boxExtents.Z)));
+        var boxRound = MathF.Min(x: rounding, y: VectorFunctions.MinComponent(value: boxExtents));
 
         if (
             (type == SdfSolidPrimitive.Box) &&
@@ -1162,7 +1163,7 @@ public static class SdfSolidGeometry {
         return (stretched ? Gain(extents: effectiveScale) : Vector3.One);
 
         static Vector3 Gain(Vector3 extents) {
-            var least = MathF.Max(x: MinimumScale, y: MathF.Min(x: extents.X, y: MathF.Min(x: extents.Y, y: extents.Z)));
+            var least = MathF.Max(x: MinimumScale, y: VectorFunctions.MinComponent(value: extents));
 
             return Vector3.Max(value1: Vector3.One, value2: (extents / least));
         }
