@@ -2484,19 +2484,37 @@ What the light gets wrong:
   authored command may run: a rule effect writing a row's advance rate would
   make it a `commands` row or a binding.
 
-Artefacts still to isolate: orange patches on the hall floor near the lobby;
-at `body.pose 66.24 4.57 14.73 329` ceiling hotspots and white wall clipping,
-and at `body.pose 58.17 4.57 30.87 180` diamond patterns around the NOISE and
-ERODE plinths; a general refusal of lighting captures before bakes and
-irradiance settle, and the grazing marks and bands the settle sweeps left
-(Moth backdrop, boardroom jamb feet, painting wing, camera-bay roof, level-3
-stairwell, the garden portal's strip, the spun outlines floor, the wing's
-north-east corner); the SPIN exhibit's dotted seam at the level 3 ceiling on
-both backends; the black lift and hanging-sign interiors, reproduced from the
-original camera; the plinths' box edges reading 45° shading error in the GPU
-bake while the CPU audit is clean (`--group "shape-box ("`). Decide (the
-lead's): the coat layer's F0 semantic, and whether baked static copies occupy
-SDF instances.
+Artefacts still to isolate:
+
+- Orange patches on the hall floor near the lobby, seen once the hall's
+  indirect light read neutral; whether they are sun through the entrance is
+  not checked.
+- The owner's depth-visibility poses in `indirect`: at
+  `body.pose 66.24 4.57 14.73 329` ceiling hotspots remain and the wall clips
+  white; at `body.pose 58.17 4.57 30.87 180` hard diamond and star patterns
+  remain around the NOISE and ERODE plinths.
+- Settlement is configured sweeps, not history-independent convergence. Open:
+  a general refusal of lighting captures before every bake and the irradiance
+  have settled; grazing marks at the Moth backdrop and the boardroom jamb feet
+  (re-read them after the finest probes' blocker-evidence rule, which closed
+  the teal room's wall foot and vertical corner); bright bands in the painting
+  wing and camera-bay roof; curved bands on the level-3 stairwell wall; the
+  garden portal's dark horizontal strip; the spun outlines floor's diagonal
+  patches and black rectangle; the wing's north-east corner remnants.
+- The SPIN exhibit (`gallery.go motion-spin`): a dotted bright seam at the
+  level 3 ceiling and wall junction shows in beauty but not in `indirect`,
+  `normals` or `shadow`, with bright lines at the wall's foot and the blinds'
+  left edges behind it, on both backends. Geometry and direct light are next.
+- The black lift and hanging-sign interiors the owner reported do not
+  reproduce on settled checks; reproduce them with the original camera and
+  lighting state.
+- The plinths' box edges read about 45 degrees of shading error in the GPU
+  bake while `puck mesh audit --cpu` scores them clean: a cluster of 32-degree
+  shading normals along the bottom back edge of `--group "shape-box ("`.
+- Decide (the lead's call): the coat layer's F0 semantic, consistent with the
+  material model; and whether baked static copies occupy SDF instances at all.
+- Depth visibility's bounded depth work and per-tier probe table sizes await a
+  home in the mesh-GI reference.
 
 ### Vulkan regressions and GPU robustness
 
