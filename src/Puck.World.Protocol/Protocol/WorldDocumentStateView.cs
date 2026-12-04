@@ -212,6 +212,33 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     public bool TryReadIndex(int ordinal, ulong index, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) =>
         Read(engineTick: engineTick, index: index, indexed: true, key: default, ordinal: ordinal, sample: out sample, target: target, tick: tick);
 
+    /// <summary>Reads a resolved document row's slot cell as the line it moves along: its stored raw value, the engine
+    /// tick that value stands at, and the trait that moves it from there, as the delivered arena holds them. A reader
+    /// carries the line elsewhere (<see cref="StateAdvance.TryCarry"/>) rather than sampling its value.</summary>
+    /// <param name="ordinal">The row's state catalog ordinal, from <see cref="TryResolveRow"/>.</param>
+    /// <param name="line">The slot's line, or <see langword="default"/>.</param>
+    /// <returns><see langword="true"/> when the ordinal is a document row holding a numeric slot cell.</returns>
+    public bool TryReadLine(int ordinal, out WorldStateLine line) {
+        var rows = Shape().State;
+
+        line = default;
+        if ((BodyStateSlotOf(ordinal: ordinal) >= 0) || (((uint)ordinal) >= ((uint)rows.Count)) || (m_fieldOfOrdinal[ordinal] >= 0) ||
+            !m_arena.Keys.TryResolve(key: out var slot, name: StateRow.SlotKey.Value) ||
+            !m_arena.TryRead(key: slot, rowOrdinal: ordinal, value: out var value) ||
+            (value.Kind is not (CellKind.Bool or CellKind.Fixed or CellKind.Int))) {
+            return false;
+        }
+        _ = m_arena.TryReadClock(rowOrdinal: ordinal, key: slot, epochTick: out _, epochEngineTick: out var epochEngineTick, y0: out _, v0: out _, substepTicks: out _, set: out _);
+        line = new WorldStateLine(
+            Behavior: m_arena.LiveBehavior(key: slot, rowOrdinal: ordinal),
+            EpochEngineTick: epochEngineTick,
+            Max: rows[ordinal].Max,
+            Min: rows[ordinal].Min,
+            Stored: value.Raw
+        );
+
+        return true;
+    }
     // An element a key addresses in a row the view stores by index (a body's state, a field): the index itself, or the
     // characters' unsigned decimal value; -1 for neither.
     private static int Element(ReadOnlySpan<char> key, ulong index, bool indexed) => (indexed

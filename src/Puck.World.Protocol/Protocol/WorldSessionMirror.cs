@@ -370,6 +370,20 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         return true;
     }
 
+    /// <summary>Reads a row's slot cell as the line the delivering authority's latest delivery holds it on
+    /// (<see cref="WorldDocumentStateView.TryReadLine"/>), its epoch on that authority's engine ticks.</summary>
+    /// <param name="rowName">The row's name in the delivering authority's document.</param>
+    /// <param name="line">The slot's line, or <see langword="default"/>.</param>
+    /// <returns><see langword="true"/> when the delivery carries the row with a numeric slot cell.</returns>
+    public bool TryReadDeliveredLine(string rowName, out WorldStateLine line) {
+        lock (m_followGate) {
+            line = default;
+
+            return (m_stateView.TryResolveRow(ordinal: out var ordinal, rowName: rowName) &&
+                m_stateView.TryReadLine(line: out line, ordinal: ordinal));
+        }
+    }
+
     private sealed class SynchronizedStateView(WorldSessionMirror owner) : IWorldStateView {
         public WorldPresentationManifest Manifest { get { lock (owner.m_followGate) { return owner.m_stateView.Manifest; } } }
 

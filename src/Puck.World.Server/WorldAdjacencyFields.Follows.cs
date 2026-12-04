@@ -9,13 +9,22 @@ namespace Puck.World;
 /// <summary>The authority's followed rows (<see cref="WorldStateFollow"/>): each holds a row of a world this one
 /// observes, and is written only by its adoption here.</summary>
 /// <remarks>
-/// <para>The invariant is one value with one writer: a followed row reads what its leader's row reads, at the leader's
-/// tick that stands beside this authority's, within one tick's advance of the leader's row. The one place that enforces
-/// it is <see cref="AdoptFollows"/>, which runs at the host boundary that resolves neighbours, where no authority holds a
-/// tick: it compares the row with the leader's latest delivery and, where they differ, writes the leader's value
-/// through the taped mutation door as the world's own program, so the tick about to step reads it, a replay drive
-/// re-applies it from the tape, and every reader of the row (rules, the clock it keys, every recipient's delivery and
-/// anchor) reads the leader's value. Every other writer is refused at the cell doors by name.</para>
+/// <para>The invariant is one value with one writer, read alike every tick: at each tick this authority steps, a
+/// followed row reads exactly what its leader's row reads at the leader's tick that stands beside it (that tick less the
+/// delay, for a delayed follow), between adoptions as at them. An adoption writes the leader's whole line, not a sample
+/// of it: the leader's advance and envelope into the row's declaration, and the leader's base and epoch carried onto
+/// this authority's engine ticks (<see cref="StateAdvance.TryCarry"/>), so the two lines read alike with no further
+/// write until the leader writes or changes its rate. The one place that enforces it is <see cref="AdoptFollows"/>,
+/// which runs at the host boundary that resolves neighbours, where no authority holds a tick: it compares the row with
+/// the leader at the engine tick the step about to run reads and writes at, exactly, and where they differ writes the
+/// leader's line through the taped mutation door as the world's own program, so the tick about to step reads it, a
+/// replay drive re-applies it from the tape, and every reader of the row (rules, the clock it keys, every recipient's
+/// delivery and anchor) reads the leader's value. Every other writer is refused at the cell doors by name.</para>
+/// <para>Two lines are adopted otherwise, and still read alike every tick, because the comparison runs every tick: a
+/// line no row of this world can carry (a clock nested on another of the leader's rows, a cycle, an easing) is adopted
+/// as a still value at each tick it moves, and a line this authority's clock is too young to carry exactly (the carry's
+/// anchor stands before its first engine tick) is adopted at the tick's value and carried exactly at the first
+/// boundary that can.</para>
 /// <para>A followed destination this world also neighbours reads the adjacency's own observation; any other is
 /// observed once, as a session, for as long as a row follows it.</para>
 /// </remarks>
@@ -25,20 +34,29 @@ public sealed partial class WorldAdjacencyFields {
 
     // Where a followed row stands against its leader: the leader's ticks ahead of this authority's (fixed at each
     // adoption), the tick and delivery it was last compared at (a boundary that meets both again has nothing new, and an
-    // adoption it wrote has yet to drain), and the one refusal narrated for a delivery it cannot adopt.
+    // adoption it wrote has yet to drain), the one refusal narrated for a delivery it cannot adopt, and the line last
+    // adopted at a tick's value because this authority's clock could not carry it yet.
     private sealed class FollowState {
         public bool Adopted;
         public long LeaderAhead;
         public ulong ComparedTick = ulong.MaxValue;
         public ulong ComparedDelivery = ulong.MaxValue;
         public string? Narrated;
-        // A delayed follow's values in flight, oldest first: each is what the leader's row read when this authority
-        // observed a write of it, and the tick it arrives at. The last one observed is the leader's line as this
-        // authority knows it: its value and the leader tick it was read at.
-        public Queue<(ulong DueTick, long Raw)>? InFlight;
-        public bool Observed;
-        public long ObservedRaw;
-        public long ObservedLeaderTick;
+        public FollowLine? Inexact;
+        // A delayed follow's lines in flight, oldest first, each with the tick it arrives at, and the last line observed.
+        public Queue<(ulong DueTick, FollowLine Line)>? InFlight;
+        public FollowLine? Observed;
+    }
+
+    // The leader's line as one boundary reads it: its stored base and epoch on the leader's engine ticks, the advance and
+    // envelope a row of this world carries it with (no advance for a line that holds still, or one moved by a trait no
+    // row here can carry, which Uncarried marks), the leader's value at the tick standing beside the one it is adopted
+    // at, and how far the leader's engine ticks stand ahead of this authority's there.
+    private readonly record struct FollowLine(long Base, long Epoch, StateAdvance? Advance, bool Uncarried, long? Min, long? Max, long Value, Int128 Shift) {
+        // Whether another reading stands on this line: the same base, epoch, rate and envelope, and, for a line moved by
+        // a trait no row here carries, the same value.
+        public bool Same(FollowLine other) => ((Base == other.Base) && (Epoch == other.Epoch) && Equals(objA: Advance, objB: other.Advance) &&
+            (Uncarried == other.Uncarried) && (Min == other.Min) && (Max == other.Max) && (!Uncarried || (Value == other.Value)));
     }
 
     /// <summary>The most values one delayed follow holds in flight. A leader that writes more often than that inside
@@ -80,14 +98,14 @@ public sealed partial class WorldAdjacencyFields {
         state.ComparedTick = tick;
         state.ComparedDelivery = delivered;
         WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowReads, amount: 1L);
-        var engineTick = (server.CompletedEngineTicks + FixedTickConversion.PerRate(ratePerSecond: ((uint)definition.SimulationRateHz)));
+        // The engine tick the step about to run completes at, which its drain writes and its rules read at.
+        var step = FixedTickConversion.PerRate(ratePerSecond: ((uint)definition.SimulationRateHz));
+        var engineTick = (server.CompletedEngineTicks + step);
         var leaderTick = (state.Adopted ? (((long)tick) + state.LeaderAhead) : (((long)delivered) + 1L));
         var leaderRow = follows.LeaderRow(row: name);
 
-        if (
-            !TryReadLeader(mirror: mirror, row: leaderRow, tick: leaderTick, value: out var leader) ||
-            !TryReadLeader(mirror: mirror, row: leaderRow, tick: (leaderTick + 1L), value: out var next)
-        ) {
+        if (!TryReadLeader(mirror: mirror, row: leaderRow, tick: leaderTick, value: out var leader) ||
+            !mirror.TryReadDeliveredLine(line: out var delivery, rowName: leaderRow)) {
             NarrateFollow(state: state, text: $"'{name}' follows row '{leaderRow}' of '{follows.Destination}', which its delivery does not disclose");
             return;
         }
@@ -97,12 +115,25 @@ public sealed partial class WorldAdjacencyFields {
         }
         state.Narrated = null;
 
+        // An affine advance is carried; a nested one runs on a row of the leader's own world, and a cycle or an easing
+        // is a trait a followed row does not take, so this row holds still between the ticks such a line moves at.
+        var carried = ((delivery.Behavior.Advance is { IsNested: false } advance) ? advance : null);
+        var line = new FollowLine(
+            Advance: carried,
+            Base: delivery.Stored,
+            Epoch: delivery.EpochEngineTick,
+            Max: delivery.Max,
+            Min: delivery.Min,
+            Shift: (LeaderEngineTick(mirror: mirror, tick: leaderTick) - engineTick),
+            Uncarried: (!delivery.Behavior.IsNone && (carried is null)),
+            Value: leader.Raw
+        );
+
         if (follows.DelaySeconds > 0m) {
-            AdoptDelayed(server: server, definition: definition, name: name, follows: follows, mirror: mirror, leaderRow: leaderRow, state: state, tick: tick, leaderTick: leaderTick, leader: leader, advances: (next.Raw != leader.Raw));
+            AdoptDelayed(definition: definition, engineTick: engineTick, follows: follows, leaderTick: leaderTick, line: line, row: row, server: server, state: state, step: step, tick: tick);
             return;
         }
-
-        if (state.Adopted && WorldStateReader.TryReadEasedValue(
+        if (state.Adopted && CarriesDeclaration(line: line, row: row) && WorldStateReader.TryReadEasedValue(
             arena: server.Arena,
             definition: definition,
             engineTick: engineTick,
@@ -111,54 +142,33 @@ public sealed partial class WorldAdjacencyFields {
             rowName: name,
             tick: tick,
             value: out var local
-        ) && local.HasValue) {
-            // One tick of the leader's own advance, and a unit of the floor its raw accumulation takes, is the most two
-            // rows of one trait standing a tick apart read differently; a row the leader holds still is compared exactly.
-            var step = Math.Abs(value: (next.Raw - leader.Raw));
-            var tolerance = ((step == 0L) ? 0L : (step + 1L));
-
-            if (Math.Abs(value: (leader.Raw - local.Raw)) <= tolerance) { return; }
+        ) && local.HasValue && (local.Raw == leader.Raw)) {
+            CarryInexact(engineTick: engineTick, row: row, server: server, state: state);
+            return;
         }
 
         state.Adopted = true;
         state.LeaderAhead = (leaderTick - ((long)tick));
-        WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowAdoptions, amount: 1L);
-        server.AdoptFollowed(mutation: new WorldMutation.UpsertStateCell(
-            Key: StateRow.SlotKey.Value,
-            Kind: WorldDocumentWriteKind.Set,
-            Principal: Principal.World,
-            Row: name,
-            Value: leader.Raw
-        ));
+        AdoptLine(engineTick: engineTick, line: line, row: row, server: server, state: state);
     }
 
-    // A delayed follow. The invariant: the row never reads a value earlier than its delay after this authority observed
-    // the leader holding it, and values arrive in the order the leader wrote them. Both hold here and nowhere else:
-    // an observed write joins the back of the line with its arrival tick, and only the front of the line is ever
-    // written. A write is told from the row's own advance by reading the latest delivery back at the tick of the last
-    // observation: the leader's trait is exact, so the two read alike unless something wrote the row since. A row the
-    // leader holds still is compared exactly, as an undelayed follow compares it (a switch from one to zero is one raw
-    // unit); one that advances is allowed the unit its raw accumulation floors by.
-    private void AdoptDelayed(WorldServer server, WorldDefinition definition, string name, WorldStateFollow follows, WorldSessionMirror mirror, string leaderRow, FollowState state, ulong tick, long leaderTick, CellValue leader, bool advances) {
-        var inFlight = (state.InFlight ??= new Queue<(ulong DueTick, long Raw)>());
-        var written = (
-            !state.Observed ||
-            !TryReadLeader(mirror: mirror, row: leaderRow, tick: state.ObservedLeaderTick, value: out var line) ||
-            (Math.Abs(value: (line.Raw - state.ObservedRaw)) > (advances ? 1L : 0L))
-        );
+    // A delayed follow. The invariant: the row never reads a line earlier than its delay after this authority observed
+    // the leader on it, and lines arrive in the order the leader took them. Both hold here and nowhere else: an observed
+    // line joins the back of the queue with its arrival tick, and only the front of the queue is ever adopted. A new
+    // line is told from the leader's own advance by comparing lines, which a write moves and an advance does not.
+    private void AdoptDelayed(WorldServer server, WorldDefinition definition, WorldStateRow row, WorldStateFollow follows, FollowState state, ulong tick, ulong engineTick, ulong step, long leaderTick, FollowLine line) {
+        var inFlight = (state.InFlight ??= new Queue<(ulong DueTick, FollowLine Line)>());
 
-        if (written) {
+        if ((state.Observed is not { } seen) || !seen.Same(other: line)) {
             var due = (tick + Math.Max(val1: 1UL, val2: FixedTickConversion.DurationTicks(ratePerSecond: ((ulong)definition.SimulationRateHz), seconds: follows.DelaySeconds)));
 
             // The leader's ticks ahead of this authority's are fixed at each observation, as an undelayed adoption
             // fixes them, so later boundaries read the leader at the tick that stands beside this one.
             state.Adopted = true;
             state.LeaderAhead = (leaderTick - ((long)tick));
-            state.Observed = true;
-            state.ObservedRaw = leader.Raw;
-            state.ObservedLeaderTick = leaderTick;
+            state.Observed = line;
             if (inFlight.Count >= MaxFollowValuesInFlight) {
-                // The line is full: the newest value in flight gives way to this one, keeping its arrival tick.
+                // The queue is full: the newest line in flight gives way to this one, keeping its arrival tick.
                 var held = inFlight.ToArray();
 
                 inFlight.Clear();
@@ -166,28 +176,66 @@ public sealed partial class WorldAdjacencyFields {
                 due = held[^1].DueTick;
                 WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowDelayOverflows, amount: 1L);
             }
-            inFlight.Enqueue(item: (due, leader.Raw));
+            // The line arrives when this authority's engine tick stands the delay further on, beside the same leader tick.
+            inFlight.Enqueue(item: (due, line with { Shift = (line.Shift - (((Int128)(due - tick)) * step)) }));
             WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowDelayed, amount: 1L);
         }
 
-        while ((inFlight.Count > 0) && (inFlight.Peek().DueTick <= tick)) {
-            var arrived = inFlight.Dequeue();
+        var arrived = false;
 
-            WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowAdoptions, amount: 1L);
-            server.AdoptFollowed(mutation: new WorldMutation.UpsertStateCell(
-                Key: StateRow.SlotKey.Value,
-                Kind: WorldDocumentWriteKind.Set,
-                Principal: Principal.World,
-                Row: name,
-                Value: arrived.Raw
-            ));
+        while ((inFlight.Count > 0) && (inFlight.Peek().DueTick <= tick)) {
+            AdoptLine(engineTick: engineTick, line: inFlight.Dequeue().Line, row: row, server: server, state: state);
+            arrived = true;
         }
+        if (!arrived) { CarryInexact(engineTick: engineTick, row: row, server: server, state: state); }
     }
+
+    // Writes a leader's line into the row as one taped record: the leader's advance and envelope when the row's
+    // declaration does not carry them, and the line's base and epoch carried onto this authority's engine ticks, or,
+    // where it cannot be carried exactly, the leader's value standing at the engine tick the write applies at.
+    private static void AdoptLine(WorldServer server, WorldStateRow row, FollowState state, FollowLine line, ulong engineTick) {
+        var name = row.Name.Value;
+        WorldMutation write;
+
+        if ((line.Advance is { } advance) &&
+            advance.TryCarry(baseValue: line.Base, carriedBase: out var carriedBase, carriedEpoch: out var carriedEpoch, epochEngineTick: line.Epoch, kind: row.Kind, notAfter: engineTick, shift: line.Shift)) {
+            write = new WorldMutation.UpsertStateCell(EpochEngineTick: carriedEpoch, Key: StateRow.SlotKey.Value, Kind: WorldDocumentWriteKind.Set, Principal: Principal.World, Row: name, Value: carriedBase);
+            state.Inexact = null;
+        } else {
+            write = new WorldMutation.UpsertStateCell(Key: StateRow.SlotKey.Value, Kind: WorldDocumentWriteKind.Set, Principal: Principal.World, Row: name, Value: line.Value);
+            state.Inexact = ((line.Advance is { PerSecondNumerator: not 0L }) ? line : null);
+        }
+        if (!CarriesDeclaration(line: line, row: row)) {
+            write = new WorldMutation.Batch(
+                Mutations: [new WorldMutation.UpsertStateRow(Principal: Principal.World, Row: (row with { Advance = line.Advance, Max = line.Max, Min = line.Min })), write],
+                Principal: Principal.World
+            );
+        }
+        WorldFederationWork.Process.Add(kind: WorldFederationWork.FollowAdoptions, amount: 1L);
+        server.AdoptFollowed(mutation: write);
+    }
+
+    // Carries the line last adopted at a tick's value exactly, once this authority's clock reaches the anchor the carry
+    // needs, so the row stops slipping a unit of its accumulation's floor behind the leader's.
+    private static void CarryInexact(WorldServer server, WorldStateRow row, FollowState state, ulong engineTick) {
+        if ((state.Inexact is not { Advance: { } advance } line) ||
+            !advance.TryCarry(baseValue: line.Base, carriedBase: out _, carriedEpoch: out _, epochEngineTick: line.Epoch, kind: row.Kind, notAfter: engineTick, shift: line.Shift)) {
+            return;
+        }
+        AdoptLine(engineTick: engineTick, line: line, row: row, server: server, state: state);
+    }
+
+    // Whether the row's declaration moves it along the line's rate and clamps it into the line's envelope.
+    private static bool CarriesDeclaration(WorldStateRow row, FollowLine line) =>
+        (Equals(objA: row.Advance, objB: line.Advance) && (row.Min == line.Min) && (row.Max == line.Max));
+
+    // The leader's engine tick at one of its simulation ticks, counted from its latest delivery.
+    private static Int128 LeaderEngineTick(WorldSessionMirror mirror, long tick) =>
+        (((Int128)mirror.EngineTick) + ((((Int128)tick) - mirror.Tick) * mirror.StepTicks));
 
     // Reads the leader's row at one of its ticks, by its own trait from its latest delivery.
     private static bool TryReadLeader(WorldSessionMirror mirror, string row, long tick, out CellValue value) {
-        var delivered = mirror.Tick;
-        var engine = (((Int128)mirror.EngineTick) + ((((Int128)tick) - delivered) * mirror.StepTicks));
+        var engine = LeaderEngineTick(mirror: mirror, tick: tick);
 
         if ((tick < 0L) || (engine < 0)) {
             value = default;

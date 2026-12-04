@@ -43,11 +43,12 @@ let moonHold = (centresApart / (1 + squareRoot(planetMass / moonMass)))
 let skySeamAltitude = (moonCentre[1] - ((moonHold * (moonCentre[1] + planetRadius)) / centresApart))
 let skySeamSpan = 20000
 
-// The system's day: the planet's `day` clock, which the moon's row follows. A followed row adopts its leader's value
-// and advances between adoptions at its own rate, so the moon advances at the planet's rate (`systemDaySeconds` a
-// turn) and the planet's sky turns its sun on the same heading and noon height: one sun, so the moon's lit side in the
-// planet's sky is the side the planet's sun is on, and its phase tells the hour. A nearly still midday: a day as long as
-// a real one, starting at half past eleven, so the light hardly moves over a session.
+// The system's day: the planet's `day` clock, which the moon's row follows. A followed row adopts its leader's hour
+// and rate together, so the moon reads the planet's hour every tick, and the planet's sky turns its sun on the same
+// heading and noon height: one sun, so the moon's lit side in the planet's sky is the side the planet's sun is on, and
+// its phase tells the hour. The planet authors the pace (`systemDaySeconds` a turn); the moon's row carries it only
+// until its first adoption. A nearly still midday: a day as long as a real one, starting at half past eleven, so the
+// light hardly moves over a session.
 let systemDaySeconds = 86400
 let systemDayStart = 11.5
 let systemNoonElevation = 60

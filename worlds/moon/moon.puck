@@ -256,7 +256,8 @@ prototypes {
 
 // The day: the planet's own `day`, which this row follows. The planet owns the hour; this authority adopts it from the
 // planet's delivery whenever the two read apart, so writing `day` there moves the moon's sun too, and writing it here
-// is refused. Between adoptions the row advances at the planet's rate (frame.puck), so the two read alike every tick.
+// is refused. An adoption carries the planet's rate with its hour, so the two read alike every tick; the advance below
+// moves the row only until the moon first hears the planet.
 timeline {
   clocks [{ name: day, state: day, spanSeconds: 24h }]
 }
