@@ -1508,7 +1508,8 @@ public sealed partial class SdfMeshPathBake {
                     // to finish past its admission, at least its lattice's share of its refinement (its fine samples are
                     // not known until it is planned), and a readback window, so the groups in flight never hold the
                     // room their own refinements and answers need (FinishSpareOf).
-                    if (!group.Memory.TryReserve(peak: peak, spare: FinishSpareOf(final: group.Final!))) {
+                    // While a heavier residency's bake waits for room, this one takes none of it (HeavierWantsRoom).
+                    if (HeavierWantsRoom() || !group.Memory.TryReserve(peak: peak, spare: FinishSpareOf(final: group.Final!))) {
                         // With fewer than ForcedAdmissions of the bake admitted, the group is admitted whatever the pool
                         // holds, as the process's forced job, held to the machine's floor, so the bake always progresses
                         // and keeps the refinement door fed while one group refines; while another bake holds that
@@ -2909,7 +2910,15 @@ public sealed partial class SdfMeshPathBake {
 
         if (refusal is null) {
             try {
-                if (final.PlannedFine > 0L) { points = final.Sampled!.RefinePlanned(); }
+                if (final.PlannedFine > 0L) {
+                    points = final.Sampled!.RefinePlanned();
+
+                    var (thin, patches, region) = final.Sampled.FineCauses;
+
+                    _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: thin);
+                    _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: patches);
+                    _ = Interlocked.Add(location1: ref m_accounts.FineRegion, value: region);
+                }
                 if (points.Length == 0) {
                     points = ChooseSurfaceRows(final: final);
                 } else {

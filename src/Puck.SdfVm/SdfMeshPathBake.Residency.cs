@@ -642,7 +642,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
     // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
-    // refinement door (Refinement.Enqueue) and the room past the account's (WantsRoom). A world shown through a window,
+    // refinement door (Refinement.Enqueue) and the account's room, within it and past it (HeavierWantsRoom, WantsRoom). A world shown through a window,
     // a sky or a portal weighs its share of the display, so its bake fills the capacity the world the player stands in
     // leaves and never stands on that world's critical path. One until a frame is prepared. Set on the frame thread,
     // read anywhere; it orders work and never changes a mesh.
@@ -650,7 +650,7 @@ public sealed partial class SdfMeshPathBake {
 
     /// <summary>Gets or sets the weight of the residency's views on the display, between
     /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
-    /// on the workers, the refinement door and the room past the memory account's; set each prepared frame.</summary>
+    /// on the workers, the refinement door and the memory account's room; set each prepared frame.</summary>
     internal double Weight {
         get => Volatile.Read(location: ref m_weight);
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));
@@ -664,6 +664,14 @@ public sealed partial class SdfMeshPathBake {
     private static long RoomWantAt;
     private static readonly long RoomWantTicks = (Stopwatch.Frequency / 2);
 
+    // Whether a heavier bake than this one wanted room within RoomWantTicks: this bake then admits no group at all, within
+    // the room or past it, so the room a heavier world waits for is never spent by a lighter one first.
+    private bool HeavierWantsRoom() {
+        var weight = Weight;
+        var now = Stopwatch.GetTimestamp();
+
+        lock (RoomWantGate) { return (((now - RoomWantAt) <= RoomWantTicks) && (weight < RoomWantWeight)); }
+    }
     // Records that this bake's take found no room for a group, and answers whether it may take an admission past the
     // room: no heavier bake has wanted room within RoomWantTicks.
     private bool WantsRoom() {
