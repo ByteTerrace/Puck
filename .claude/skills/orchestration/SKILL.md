@@ -38,6 +38,8 @@ The machines are one team, run from a plan, not from the inbox. The owner should
 - **A partner session is a peer lead.** It builds, boots, joins and measures on its own hardware without waiting to be told, takes `puck lease gpu` for its GPU legs, runs up to its lane cap, and starts its wave rows from the plan without being briefed.
 - **A session owns its machine's Worlds.** A World no live lane uses, including one an earlier session left, is stopped (`puck_world_stop`) as soon as it is found.
 - **Coordination is a habit, not a tool.** A coordination failure is fixed in this skill, never with a new verb, queue or board.
+- **Every machine always has one leap in flight.** A leap is a structural campaign on a fundamental (frame time, bake time, memory, the edit loop) with a named figure, a reading of it before, and the target the change must reach (AGENTS.md, "Structural change is the aim"). It holds a lane slot for as long as it runs, ahead of fixes and cleanup, and it is built through to its payoff, not handed back at each landable step. Cleanup, review fixes and doc work fill the remaining slots. A session that ends a wave with only fixes and cleanup landed has missed its leap, whatever else it closed.
+- **A slot is refilled in the turn it frees.** When a lane hands back, the next brief starts before any other work: merging, replying and landing come after. An empty slot while Next has work is a lapse the lead records in the wave's audit.
 
 ## Write and track assignments
 
@@ -81,7 +83,7 @@ Lanes code; the lead merges, builds and tests in bulk. The lead runs a bulk wind
 |---|---|---|---|
 | Iterate | every lane, in parallel | a build of what it touched and the checks that read its tree; load-independent counters | a timing claim, a World boot, a suite, a re-run for confidence |
 | Integrate | the lead, once per landing batch | a headless boot of the tip, `puck docs links`, the reproduce replays, windowed boots on both backends and the benchmark | per-lane repetition of the same checks |
-| Measure | the lead, in a quiet window after each batch | the timing questions lanes named in their hand-backs, run as alternating paired runs under the quiet lease | a lane timing its own change; a window with no stated end |
+| Measure | the lead, in a quiet window after each batch | each running leap's figure first, then the timing questions lanes named in their hand-backs, run as alternating paired runs under the quiet lease | a lane timing its own change; a window with no stated end; a batch with a leap in it and no reading of its figure |
 
 A quiet window has a stated end, named when it opens; a lane resumes at that time if no close message came first. Wall-time questions run through `puck measure` ([timing requests](../verification/references/timing-requests.md)).
 
@@ -154,7 +156,7 @@ Pick the cheapest model that does the job well and state why in the brief. The f
 
 - Retry an unchanged failing step once. If it fails again, stop, record what failed, and take the next authorised item.
 - Every wait has a deadline. Start a long run in the background and take its exit notice; start each lane as its own background task.
-- **One review pass per change**, run beside the next work. Findings are fixed in the next batch or filed, never bounced between reviewer and author. A running Codex or Antigravity lane takes no messages; a finding against it goes to its next brief, and a finding that overturns its invariant stops and relaunches it.
+- **One review pass per change**, run beside the next work. Findings are fixed in the next batch or filed, never bounced between reviewer and author. A trust or determinism boundary whose re-review is still unsound after its second fix round stops being patched: it gets one owner and a short design that names the invariant and the single door that enforces it, and the next fix rebuilds the boundary around that door. A running Codex or Antigravity lane takes no messages; a finding against it goes to its next brief, and a finding that overturns its invariant stops and relaunches it.
 - **Stop a stalled lane** and save its tree as a WIP commit:
 
   | Lane | No progress for | The lead |
