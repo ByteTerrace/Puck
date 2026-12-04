@@ -203,11 +203,9 @@ public sealed partial class WorldRoutedPresentationLawTests {
             Assert.Equal(expected: "domains", actual: thrown.ParamName);
         }
     }
-    // A routed view's sky clock (its stars' twinkle, its clouds' drift, its media's motion) is the destination's presented
-    // tick: the sky it shows moves as its world does, whatever the viewer's own world has reached. Its presentation time
-    // is still the viewer's frame's.
+    // The routed sky and the frame's time follow the destination while the viewer's clock stays fixed.
     [Fact]
-    public void ARoutedViewsSkyClockIsTheDestinationsTick() {
+    public void ARoutedViewKeepsTheDestinationsPresentationTime() {
         using var north = Endpoint(definition: AwayDocument(), identity: Away, position: AwayPose);
         SdfFrame? viewer = null;
         var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: () => viewer);
@@ -224,7 +222,9 @@ public sealed partial class WorldRoutedPresentationLawTests {
 
         Assert.NotEqual(expected: viewer.Clock, actual: frame.Clock);
         Assert.Equal(actual: frame.Clock, expected: north.FollowState().Presented);
-        Assert.Equal(actual: frame.Time, expected: viewer.Time);
+        Assert.Equal(actual: frame.Time, expected: (float)north.Mirror.PresentationSeconds);
+        Assert.NotEqual(expected: viewer.Time, actual: frame.Time);
+        var time = frame.Time;
 
         north.Mirror.DeliverSnapshot(snapshot: Snapshot(authority: Away, position: AwayPose) with {
             EngineTick = 50400UL,
@@ -234,6 +234,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
 
         Assert.Equal(actual: advanced.Clock, expected: north.FollowState().Presented);
         Assert.Equal(actual: advanced.Clock.Whole, expected: 50400UL);
-        Assert.Equal(actual: advanced.Time, expected: viewer.Time);
+        Assert.Equal(actual: advanced.Time, expected: (float)north.Mirror.PresentationSeconds);
+        Assert.True(condition: (advanced.Time > time));
     }
 }

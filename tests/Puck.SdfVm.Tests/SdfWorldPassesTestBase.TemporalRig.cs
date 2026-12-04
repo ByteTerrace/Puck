@@ -190,6 +190,7 @@ public abstract partial class SdfWorldPassesTestBase {
         public void RefuseRenderSubmission() => m_gpu.FencedSubmissionsBeforeRefusal = 1;
         // Refuses the next background job's submission (a bake's or the lighting's), whichever frame submits it.
         public void RefuseBackgroundSubmission() => m_gpu.BackgroundSubmissionsBeforeRefusal = 0;
+        public bool RefusedBackgroundSubmission => (m_gpu.BackgroundSubmissionsBeforeRefusal < 0);
         public uint HistoryFrames() => BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.HistoryFrames));
         public bool Temporal() => (BitConverter.ToUInt32(value: Block(), startIndex: Offset(member: SdfWorldPackage.Temporal)) != 0u);
         // Whether the latest render settled from a moved change, the resolve's phase restart armed (passGroup.temporalMoved).

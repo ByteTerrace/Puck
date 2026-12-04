@@ -8,23 +8,13 @@ using Xunit;
 namespace Puck.World.Games.Tests;
 
 /// <summary>
-/// Locks the granary board (<c>worlds/debug/granaries.puck</c>, composed over <c>worlds/debug/stage.puck</c>) to its
+/// Checks the granary board in <c>worlds/debug/labs/granaries.puck</c> against its
 /// contract: a board facet over a 4 by 4 grid with a seated engage block, a deal template over the feed's account rows
 /// whose variants choose a piece by kind, sixteen tiles whose influence channels code the cell a piece stands on, and
 /// two staged coverage providers; and locks the deal's sweep to allocate nothing on a quiet tick.
 /// </summary>
 [Collection(AllocationCollection.Name)]
 public sealed class GranaryContentLawTests(ITestOutputHelper output) {
-    private const string StageGranariesSource = """
-        schema: "puck.world.definition.v1"
-        basis: "stage"
-        import "granaries"
-
-        bodies {
-          seatSpawns [stage]
-        }
-        """;
-
     private static readonly Lazy<WorldDefinition> CourtOnce = new(valueFactory: LoadStageGranaries);
 
     private static WorldDefinition Court => CourtOnce.Value;
@@ -33,14 +23,10 @@ public sealed class GranaryContentLawTests(ITestOutputHelper output) {
         var path = Path.Combine(
             path1: AuthoredGameFixtures.Root,
             path2: "worlds",
-            path3: "debug",
-            path4: "granaries-law.puck"
+            path3: "debug/labs",
+            path4: "granaries.puck"
         );
-        var compilation = WorldCompileSession.Shared.Compile(
-            includeTests: false,
-            source: StageGranariesSource,
-            sourcePath: path
-        );
+        var compilation = WorldCompileSession.Shared.CompileFile(path: path, includeTests: false);
 
         Assert.False(
             condition: compilation.Diagnostics.HasErrors,

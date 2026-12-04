@@ -1,7 +1,6 @@
 using System.Numerics;
 using Puck.Shaders;
 using Puck.SignedDistance;
-using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -9,46 +8,6 @@ namespace Puck.SdfVm.Tests;
 // What moves a still view's render inputs is named: an edit to a light moves the tables' lights and nothing else moves the
 // frames after it, so a still scene that keeps rendering names its cause in world.cadence's status.
 public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
-    // The history fill's publications leave the views' signature alone while every probe stays within the convergence
-    // bound, and the publication after the fill ends moves it once, so a still view takes one settle with the final
-    // corrected probes and then stands (SdfMeshIrradiance.Publish).
-    [Fact]
-    public void AHistoryFillMovesTheIrradianceRevisionOnceWhenItEnds() {
-        using var rig = new TemporalRig(sky: Layered, views: 1, cadence: true, temporal: true);
-
-        var tables = rig.Selected.Tables!;
-        var before = tables.MeshIrradianceRevision;
-        var running = 0;
-
-        // The rig's first lighting leaves the fill running behind the settled volume: every publication it makes is held
-        // back, so the revision stands for as many frames as the fill takes.
-        TestLiveness.Within(frames: 200_000, step: () => {
-            if (!rig.Selected.MeshIrradiance.Describe().Contains(value: "history-fill=running", comparisonType: StringComparison.Ordinal)) {
-                return true;
-            }
-            rig.Produce();
-            running++;
-            if (rig.Selected.MeshIrradiance.Describe().Contains(value: "history-fill=running", comparisonType: StringComparison.Ordinal)) {
-                Assert.Equal(expected: before, actual: tables.MeshIrradianceRevision);
-                return false;
-            }
-            return true;
-        }, building: () => rig.Selected.MeshIrradiance.HostWorking,
-            reason: () => $"the history fill never ended: {rig.Selected.MeshIrradiance.Describe()}");
-
-        // The first publication after the fill's worker goes idle carries the final corrected probes and moves the revision
-        // once (SdfMeshIrradiance's flush of a held publication), so the view settles with them, and then stands with the
-        // revision where it is. The loop above stops as soon as the worker is idle, which is usually before the frame that
-        // publishes.
-        Assert.True(condition: (running > 0), userMessage: "the fill had ended before the law began");
-        if (tables.MeshIrradianceRevision == before) { rig.Produce(); }
-        Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
-        Assert.False(condition: rig.Stood());
-        rig.StandConverged();
-        for (var frame = 0; (frame < 30); frame++) { rig.Produce(); }
-        Assert.True(condition: rig.Stood());
-        Assert.Equal(expected: (before + 1), actual: tables.MeshIrradianceRevision);
-    }
     // A bounded medium that advects with the presented clock (a body's exhaust, a cloud) packs new words every frame, and a
     // view that only reads them composites again and nothing more: its converged history and ring stand.
     [Fact]

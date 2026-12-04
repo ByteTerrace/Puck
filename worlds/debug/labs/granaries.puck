@@ -1,0 +1,27 @@
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-granaries"
+
+import "../granaries"
+
+metadata {
+  title: "Granary board lab"
+  description: "A tabletop board that deals pieces from the host's storage-account feed."
+}
+
+bodies {
+  seatSpawns [
+    granaries
+  ]
+}
+
+placements {
+  placement "floor" {
+    parent: "granaryTable"
+    position [0, 0.5, 0]
+  }
+}
+
+spawnPoints [
+  { id: "granaries", parent: granaryTable, position [0, 0.5, -1.6], yawDegrees: 180 }
+]

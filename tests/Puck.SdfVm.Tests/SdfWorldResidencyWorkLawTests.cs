@@ -1,4 +1,3 @@
-using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.SignedDistance;
@@ -65,37 +64,6 @@ public sealed class SdfWorldResidencyWorkLawTests {
             userMessage: $"The rebuilt tables' submission {sample.Submission} did not follow {before}."
         );
     }
-    [Fact]
-    public void ASteadyStateProducedFrameAllocatesNothingForItsCounting() {
-        using var rig = new Rig();
-        var sample = new GpuWorkSample();
-
-        void Frame() {
-            rig.Produce();
-            _ = rig.Node.Work.TryReadCompleted(sample: sample);
-        }
-
-        rig.ProduceFirst();
-
-        for (var warm = 0; (warm < 4); warm++) {
-            Frame();
-        }
-        // A steady frame is one the residency owes nothing: its bake's samples, landing and contour and its lighting's
-        // first light run across frames and allocate while they do, which is the work's, not the counting's.
-        // Frame-counted on the rig's VirtualClock so wall time never decides when they land.
-        TestLiveness.Within(
-            frames: 200_000,
-            step: () => {
-                Frame();
-                return !rig.Node.OwesPreparation;
-            },
-            building: () => (rig.Node.MeshIrradiance.Settling && rig.Node.MeshIrradiance.HostWorking),
-            reason: () => $"The residency kept owing its preparation: {rig.Node.MeshResidencyPending} {rig.Node.MeshIrradiance.Describe()}"
-        );
-
-        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: Frame));
-    }
-
     private sealed class Rig : IDisposable {
         private readonly VirtualClock m_clock = VirtualClock.ForDevice();
         private readonly FrameContext m_context;

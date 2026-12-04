@@ -975,14 +975,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
     /// <summary>Gets whether the volume's background work is computing on the host: a scene build runs, or the worker runs
     /// while its probe service waits on no answer from the device, or a scene upload's worker cuts the scene before any
-    /// of it can be carried. A frame driven while this holds advances nothing the work waits for, so a device-free
-    /// driver waits this out before its next frame. A built scene held back until the trace unit running on the
+    /// of it can be carried, or a completed camera sample is waiting to be published. A frame driven while this holds
+    /// advances nothing the work waits for, so a device-free driver waits this out before its next frame.
+    /// A built scene held back until the trace unit running on the
     /// installed scene ends computes nothing, and the unit waits on the device, so it is not host work. Safe to read
     /// from any thread.</summary>
     public bool HostWorking {
         get {
             lock (m_gate) {
-                return ((m_volumeBuild is { IsCompleted: false }) || ((m_build is { IsCompleted: false }) && (m_pendingInstall is null)) || ((m_worker is { IsCompleted: false }) && !(m_gpuTrace?.AwaitsDevice ?? false)) || (m_gpuTrace?.CutsScene ?? false));
+                return ((m_volumeBuild is { IsCompleted: false }) ||
+                    ((m_build is { IsCompleted: false }) && (m_pendingInstall is null)) ||
+                    ((m_worker is { IsCompleted: false }) && !(m_gpuTrace?.AwaitsDevice ?? false)) ||
+                    ((m_gpuCameraSampleTask is { IsCompleted: false }) && (m_gpuCameraSampleAnswer is { IsCompleted: true })) ||
+                    (m_gpuTrace?.CutsScene ?? false));
             }
         }
     }
@@ -1140,6 +1145,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 m_gpuReattach = false;
                 // The old device's camera sample is complete; a fault it left belonged to that device.
                 m_gpuCameraSampleTask = null;
+                m_gpuCameraSampleAnswer = null;
                 m_gpuCameraSample = null;
                 m_gpuCameraSampleAskedOf = null;
                 // The new tables hold no table and the new service no feedback.
@@ -1265,6 +1271,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
             if (m_gpuCameraSampleTask is { IsFaulted: true } cameraSampleFault) {
                 m_gpuCameraSampleTask = null;
+                m_gpuCameraSampleAnswer = null;
                 m_gpuCameraSampleAskedOf = null;
                 ContainFault(part: "camera-sample", exception: cameraSampleFault.Exception!);
             }

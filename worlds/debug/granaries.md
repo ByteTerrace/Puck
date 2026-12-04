@@ -1,17 +1,10 @@
-# Debug world granary board
+# Granary board lab
 
-The debug world stands the platform's storage accounts on a tabletop board in the
-gallery hall's board game room, the east end of its row of tables on level 2
-([`shapes.md`](../gallery/shapes.md#the-board-game-room)): the board's centre is at
-(65, 9.905, 10.3), over the table's placement (`granaryTable` in
-`granaries.puck`), east of the prior-art Alchemy table ([Alchemy](../../experimental/debug-world/alchemy.md)). Each
-storage account the feed names is one small timber store dealt onto a cell of a
-4 by 4 grid; its look carries the account's kind, and a lectern screen at the
-table's far edge reads the piece under the seated cursor: name, region, kind and
-SKU. [`granaries.puck`](granaries.puck) holds the table and its rules, and
-`debug.puck` imports it whole (`import "granaries"`, ahead of `alchemy` so its
-cursor takes the population's top slot). The Azure adapter knows nothing about
-granaries, and the board knows nothing about Azure: it reads five text rows.
+The [granary board lab](labs/granaries.puck) represents each storage account in
+the host's feed as a timber store on a 4 by 4 tabletop grid. The store's look
+shows the account kind. A lectern at the far edge of the table reads the
+name, region, kind and SKU of the piece under the seated cursor.
+[`granaries.puck`](granaries.puck) supplies the table and its rules.
 
 ## The feed
 
@@ -51,7 +44,7 @@ it the boot refuses with `Provider 'azure' selects uninstalled type
 
 ```text
 dotnet publish src/Puck.World.Azure -c Release -nodeReuse:false -o extensions/Puck.World.Azure
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug --devices all --extensions-config-file worlds/hosting/granaries.extensions.json
+dotnet run --project src/Puck.World -c Release -- --world worlds/debug/labs/granaries.puck --devices all --extensions-config-file worlds/hosting/granaries.extensions.json
 ```
 
 The World then reads the partition accounts every 1,800 ticks; `world.extensions.catalog`
@@ -60,7 +53,7 @@ installed. `extensions/` is ignored, so the installation is never committed.
 Headless and test runs use the fixture instead:
 
 ```text
-dotnet run --project src/Puck.World -c Release -- --world worlds/debug --devices none --headless --extensions-config-file worlds/hosting/granaries.fixture.extensions.json
+dotnet run --project src/Puck.World -c Release -- --world worlds/debug/labs/granaries.puck --devices none --headless --extensions-config-file worlds/hosting/granaries.fixture.extensions.json
 ```
 
 ## How the board is dealt
@@ -127,11 +120,9 @@ let a guarded, undoable batch rearrange footprints
 
 ## Playing at the table
 
-Walk within 2.5 m of the board and press the context button (E, or the pad's RB):
-the Moth sits down in the table's one chair, at the south (`-Z`) edge facing the
-lectern, and the camera looks over the board from it. `debug.go granaries` stands
-her at that edge, close enough to sit. While she sits, the controls are the shared tabletop board
-page (`../standard/contexts/tabletop.puck`).
+The Moth starts at the table's south edge, close enough to sit. Press the context
+button (E or the pad's RB) to sit facing the lectern and look down at the board.
+The [tabletop controls](../standard/contexts/tabletop.puck) apply while seated.
 
 | Device | Move the cursor | Stand up |
 |---|---|---|
@@ -139,14 +130,12 @@ page (`../standard/contexts/tabletop.puck`).
 | Keyboard | W A S D or the arrows | E |
 | Pad | Left stick or d-pad | RB |
 
-A blue outline marks the cursor's cell (`granaryCursor`, body 504); it starts on
-cell 0. The lectern screen (screen 17) shows the feed line, the account, water and
-power tallies, the cursor's cell and, for a piece on it, `granarySel`: its name,
-region, kind and SKU.
+A blue outline marks the cursor's cell, starting at cell 0. The lectern screen
+shows the feed line, account, water and power tallies, and the cursor's cell.
+When the cell holds a piece, the lectern shows its name, region, kind and SKU.
 
 | To | Console line |
 |---|---|
-| Go to the granary board | `debug.go granaries` |
 | Put the cursor on a cell | `world.state.cell.set granarySeat cursor <0..15>` |
 | Read the pieces and cells | `world.state granaryNames`, `world.state granaryCellOf`, `world.state granaryBoard` |
 | Read the account under the cursor | `world.state granarySel` |

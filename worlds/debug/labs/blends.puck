@@ -44,7 +44,11 @@ let blendRows = [
     note: "The quadratic smooth minimum over 12 cm: continuous in slope, sinking the seam a quarter of the radius."
     radius: 0.12
     steps: null
-    cells [{ blend: "SmoothUnion", column: 0 }, { blend: "SmoothIntersection", column: 1 }, { blend: "SmoothSubtraction", column: 2 }]
+    cells [
+      { blend: "SmoothUnion", column: 0 }
+      { blend: "SmoothIntersection", column: 1 }
+      { blend: "SmoothSubtraction", column: 2 }
+    ]
   }
   {
     name: "cubic"
@@ -52,7 +56,11 @@ let blendRows = [
     note: "The cubic smooth minimum over 12 cm: continuous in curvature, so its highlight runs on without a kink."
     radius: 0.12
     steps: null
-    cells [{ blend: "CubicSmoothUnion", column: 0 }, { blend: "CubicSmoothIntersection", column: 1 }, { blend: "CubicSmoothSubtraction", column: 2 }]
+    cells [
+      { blend: "CubicSmoothUnion", column: 0 }
+      { blend: "CubicSmoothIntersection", column: 1 }
+      { blend: "CubicSmoothSubtraction", column: 2 }
+    ]
   }
   {
     name: "circular"
@@ -60,7 +68,11 @@ let blendRows = [
     note: "The circular smooth minimum over 12 cm: an arc across the band, the deepest of the three smooth seams."
     radius: 0.12
     steps: null
-    cells [{ blend: "CircularSmoothUnion", column: 0 }, { blend: "CircularSmoothIntersection", column: 1 }, { blend: "CircularSmoothSubtraction", column: 2 }]
+    cells [
+      { blend: "CircularSmoothUnion", column: 0 }
+      { blend: "CircularSmoothIntersection", column: 1 }
+      { blend: "CircularSmoothSubtraction", column: 2 }
+    ]
   }
   {
     name: "round"
@@ -68,7 +80,11 @@ let blendRows = [
     note: "A quarter circle of 10 cm, exact where the faces meet square, and sharp again past the fillet."
     radius: 0.1
     steps: null
-    cells [{ blend: "RoundUnion", column: 0 }, { blend: "RoundIntersection", column: 1 }, { blend: "RoundSubtraction", column: 2 }]
+    cells [
+      { blend: "RoundUnion", column: 0 }
+      { blend: "RoundIntersection", column: 1 }
+      { blend: "RoundSubtraction", column: 2 }
+    ]
   }
   {
     name: "chamfer"
@@ -76,7 +92,11 @@ let blendRows = [
     note: "A 45 degree bevel 8 cm across the seam: the machined edge."
     radius: 0.08
     steps: null
-    cells [{ blend: "ChamferUnion", column: 0 }, { blend: "ChamferIntersection", column: 1 }, { blend: "ChamferSubtraction", column: 2 }]
+    cells [
+      { blend: "ChamferUnion", column: 0 }
+      { blend: "ChamferIntersection", column: 1 }
+      { blend: "ChamferSubtraction", column: 2 }
+    ]
   }
   {
     name: "stairs"
@@ -84,7 +104,11 @@ let blendRows = [
     note: "Four steps across 20 cm, climbing the seam in every role."
     radius: 0.2
     steps: 4
-    cells [{ blend: "StairsUnion", column: 0 }, { blend: "StairsIntersection", column: 1 }, { blend: "StairsSubtraction", column: 2 }]
+    cells [
+      { blend: "StairsUnion", column: 0 }
+      { blend: "StairsIntersection", column: 1 }
+      { blend: "StairsSubtraction", column: 2 }
+    ]
   }
   {
     name: "groove"
@@ -92,7 +116,11 @@ let blendRows = [
     note: "The hard seam with a round channel 5 cm across cut along it, in every role."
     radius: 0.05
     steps: null
-    cells [{ blend: "GrooveUnion", column: 0 }, { blend: "GrooveIntersection", column: 1 }, { blend: "GrooveSubtraction", column: 2 }]
+    cells [
+      { blend: "GrooveUnion", column: 0 }
+      { blend: "GrooveIntersection", column: 1 }
+      { blend: "GrooveSubtraction", column: 2 }
+    ]
   }
   {
     name: "pipe"
@@ -100,7 +128,11 @@ let blendRows = [
     note: "The hard seam with a round bead 5 cm across laid along it, in every role."
     radius: 0.05
     steps: null
-    cells [{ blend: "PipeUnion", column: 0 }, { blend: "PipeIntersection", column: 1 }, { blend: "PipeSubtraction", column: 2 }]
+    cells [
+      { blend: "PipeUnion", column: 0 }
+      { blend: "PipeIntersection", column: 1 }
+      { blend: "PipeSubtraction", column: 2 }
+    ]
   }
   {
     name: "square"
@@ -152,7 +184,10 @@ let blendAisleYaw = (atan2(blendAisleX, blendAisleZ) * 57.29577951308232)
 // The seat boots before the rows, looking down them.
 spawnPoints: concat(
   [{ id: "hero", position [0, 0, 4], yawDegrees: 0 }],
-  map(range(0, length(blendRows)), r => { id: blendRows[r].name, position [blendAisleX, 0, (blendRowZ(r) + blendAisleZ)], yawDegrees: blendAisleYaw })
+  map(
+    range(0, length(blendRows)),
+    r => { id: blendRows[r].name, position [blendAisleX, 0, (blendRowZ(r) + blendAisleZ)], yawDegrees: blendAisleYaw }
+  )
 )
 
 commands [

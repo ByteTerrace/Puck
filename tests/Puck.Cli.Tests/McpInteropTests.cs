@@ -613,14 +613,21 @@ public sealed class McpInteropTests {
         }
 
         """);
-    // Starts a headless World from its own build output beside this suite's, publishing its control endpoint in the
-    // directory. The task completes when the World announces it, and faults if its standard error closes first.
+    // Starts a headless World from a private copy so the operator can publish a current build while this World runs.
     private static Process LaunchWorld(out Task announced, TemporaryDirectory directory, string source, string stateName) {
         var output = new DirectoryInfo(path: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var build = directory.PathOf(name: "world-bin");
+
+        if (!Directory.Exists(path: build)) {
+            CopyTree(
+                source: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}"),
+                target: build
+            );
+        }
         var world = new ProcessStartInfo(fileName: "dotnet") { CreateNoWindow = true, RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), UseShellExecute = false, WorkingDirectory = directory.RootPath };
 
         foreach (var argument in new[] {
-            Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}/Puck.World.dll"),
+            Path.Combine(path1: build, path2: "Puck.World.dll"),
             "--world", source,
             "--headless", "true",
             "--devices", "none",
