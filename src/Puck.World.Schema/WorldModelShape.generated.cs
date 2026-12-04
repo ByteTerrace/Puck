@@ -6947,6 +6947,7 @@ public static partial class WorldModelShape {
                 M("cases", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldRowSelectorCase>), typeof(global::Puck.World.WorldRowSelector), "Cases", Read | Write | Required, static value => ((global::Puck.World.WorldRowSelector)value).Cases),
                 M("avatar", typeof(global::System.String), typeof(global::Puck.World.WorldRowSelector), "Avatar", Read | Write, static value => ((global::Puck.World.WorldRowSelector)value).Avatar, text: "an avatar module's content key"),
                 M("otherwise", typeof(global::System.String), typeof(global::Puck.World.WorldRowSelector), "Otherwise", Read | Write, static value => ((global::Puck.World.WorldRowSelector)value).Otherwise, text: "a kit or look row name"),
+                M("resident", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldRowSelector), "Resident", Read | Write, static value => ((global::Puck.World.WorldRowSelector)value).Resident, text: "a look row name"),
             ],
             []),
         T(typeof(global::Puck.World.WorldRowSelectorCase), true, JsonTypeInfoKind.Object, null,

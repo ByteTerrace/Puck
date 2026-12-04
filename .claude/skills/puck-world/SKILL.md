@@ -136,11 +136,17 @@ kits, the `suit` register's switch, the chase camera (rig `moth-camera`) and the
 play layout; an avatar or suit authors no world setting. Her avatar document
 (`avatars/moth/moth.puck`) holds her look rows, gait curves, followers and the
 rules that ease her actions' hooks into poses, beside her creations
-(`suits.puck`, `body.puck`, `head.puck`). The stamp pool keeps every form a
-body's look selectors can choose resident beside the one it wears
-(`WorldCreationInstances.Forms.cs`), so a switch composes no program and bakes
-nothing; each selectable look costs that much resident geometry, shared where
-the forms share parts.
+(`suits.puck`, `body.puck`, `head.puck`). A look selector's `resident` set
+names the looks a body wearing one of them keeps resident beside it
+(`WorldRowSelector.Resident`, read through
+`WorldRowAssignment.ResidentBeside` by the stamp pool,
+`WorldCreationInstances.Forms.cs`, and the offline rest scene), so a switch
+within the set composes no program and bakes nothing. The engine default keeps
+nothing resident: a body wearing a look no set names holds only that creation,
+and a switch out of a set registers and bakes the new form then. The player
+module opts the avatar's forms in and the companion roster its kinds, so only
+the bodies wearing a form pay its resident slots and program, never a chess
+piece or a companion for the Moth's suits.
 
 ## Live state reads and writes
 

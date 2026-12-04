@@ -204,12 +204,15 @@ public static class WorldAvatarModule {
 
         return true;
     }
-    // The selectors of an assignment an avatar's rows answer: each keeps only the cases naming one of the rows, and one
-    // naming none of them is not the avatar's.
+    // The selectors of an assignment an avatar's rows answer: each keeps only the cases and resident looks naming one of
+    // the rows, and one whose cases name none of them is not the avatar's.
     private static IReadOnlyList<WorldRowSelector> Exported(IReadOnlyList<WorldRowSelector> selectors, HashSet<string> rows) => [..
         selectors
             .Where(predicate: static selector => (selector.Avatar is null))
-            .Select(selector: selector => (selector with { Cases = [.. selector.Cases.Where(predicate: choice => rows.Contains(item: choice.Row))] }))
+            .Select(selector: selector => (selector with {
+                Cases = [.. selector.Cases.Where(predicate: choice => rows.Contains(item: choice.Row))],
+                Resident = ((selector.Resident is { } resident) ? [.. resident.Where(predicate: rows.Contains)] : null),
+            }))
             .Where(predicate: static selector => (selector.Cases.Count > 0))
     ];
     private static bool TryGather(List<WorldPrototype> creations, WorldDefinition definition, string id, out string reason) {
@@ -438,6 +441,7 @@ public static class WorldAvatarInstall {
             Name = Name(key: key, row: selector.Name),
             Avatar = key,
             Cases = [.. selector.Cases.Select(selector: choice => (choice with { Row = Name(key: key, row: choice.Row) }))],
+            Resident = ((selector.Resident is { } resident) ? [.. resident.Select(selector: row => Name(key: key, row: row))] : null),
         })),
         MarkerSelector(key: key, row: marker),
     ];

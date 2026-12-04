@@ -57,7 +57,8 @@ template companionRoster(kinds, granted = []) {
     )
   }
 
-  // A companion's body wears its kind's look while its register names the kind.
+  // A companion's body wears its kind's look while its register names the kind, and keeps the other kinds' looks
+  // resident while it wears one, so a swap on the companions page bakes nothing.
   looks {
     assignment {
       select [
@@ -65,6 +66,7 @@ template companionRoster(kinds, granted = []) {
           name: "companion"
           bodyState: "companionKind"
           cases: map(kinds, k => { value: k.kind, row: $"companion-{k.id}" })
+          resident: map(kinds, k => $"companion-{k.id}")
         }
       ]
     }
