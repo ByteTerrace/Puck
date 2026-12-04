@@ -370,6 +370,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         return true;
     }
 
+    /// <summary>Reads a row's slot as the line the delivering authority's latest delivery holds it on
+    /// (<see cref="WorldDocumentStateView.TryClockCell"/>), its epoch on that authority's engine ticks.</summary>
+    /// <param name="rowName">The row's name in the delivering authority's document.</param>
+    /// <param name="cell">The slot, or <see langword="default"/>.</param>
+    /// <returns><see langword="true"/> when the delivery carries a Fixed or Int slot of that row.</returns>
+    public bool TryReadDeliveredClock(string rowName, out StateClockCell cell) {
+        lock (m_followGate) { return m_stateView.TryClockCell(cell: out cell, row: rowName); }
+    }
+
     private sealed class SynchronizedStateView(WorldSessionMirror owner) : IWorldStateView {
         public WorldPresentationManifest Manifest { get { lock (owner.m_followGate) { return owner.m_stateView.Manifest; } } }
 
@@ -987,12 +996,19 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         : WorldPoseInterpolation.Orientation(alpha: InterpolationAlpha, current: CurrentOrientation(index: index), previous: PreviousOrientation(index: index)));
     /// <summary>Sets the pose a seat presents one of this world's bodies at this frame (its prediction, eased), which
     /// <see cref="PresentedPosition"/> and <see cref="PresentedOrientation"/> read in place of the delivered blend until
-    /// <see cref="WithdrawPresentedPose"/>. Presentation only, never simulation state. Safe from any thread.</summary>
+    /// <see cref="WithdrawPresentedPose"/>, or until the span it was presented in ends. Presentation only, never
+    /// simulation state. Safe from any thread.</summary>
     /// <param name="index">The 0-based entity index.</param>
     /// <param name="position">The presented position.</param>
     /// <param name="orientation">The presented orientation, normalized.</param>
-    public void PresentPose(int index, Vector3 position, Quaternion orientation) {
+    /// <param name="span">The delivery span the pose was composed in (<see cref="DeliverySpan"/>, read before the
+    /// poses it was composed from). A pose of a span that has ended is not set, so no pose composed from an ended
+    /// span's bodies is drawn in the next.</param>
+    public void PresentPose(int index, Vector3 position, Quaternion orientation, Puck.Abstractions.Presentation.DeliverySpan span) {
         lock (m_presentedGate) {
+            // The ingress ends the span before its withdrawal clears these poses under this gate, so a pose taken after
+            // the clear reads a span other than its own and is dropped.
+            if (!ReferenceEquals(objA: span, objB: m_ingress.DeliverySpan)) { return; }
             if (!m_presentedPoses.TryGetValue(key: index, value: out var shown) || (shown.Position != position) || (shown.Orientation != orientation)) {
                 m_presentedPoses[index] = (position, orientation);
                 Volatile.Write(location: ref m_presentedCount, value: m_presentedPoses.Count);
@@ -1159,7 +1175,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// stream that never closed on it.</remarks>
     public void CloseSpan(ulong stream) => _ = m_ingress.Close(stream: stream);
     // Drops everything an ended span delivered: the undisclosed document in place of the delivered one, an empty table
-    // in place of its bodies, and no route seed or queued cue, applied through the ordinary delivery paths so every
+    // in place of its bodies, and no route seed, presented pose or queued cue, applied through the ordinary delivery paths so every
     // reader follows it. The undisclosed document, never the construction placeholder, which can be a delivered
     // document (a route's, or the authority's last). The ingress runs it on every span move, after the old span ended
     // and before the next opens (WorldStreamIngress), and when the mirror stops presenting another's image (Unfollow).
@@ -1171,6 +1187,14 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             Volatile.Write(location: ref m_presented, value: null);
         }
         lock (m_snapshotWriteGate) { m_seededRouteEntity = null; }
+        // A pose a seat presented belongs to the ended span: its presenter sees the span move and presents again.
+        lock (m_presentedGate) {
+            if (m_presentedPoses.Count != 0) {
+                m_presentedPoses.Clear();
+                Volatile.Write(location: ref m_presentedCount, value: 0);
+                _ = Interlocked.Increment(location: ref m_presentedPoseRevision);
+            }
+        }
         CueFrames.Clear();
         AudioCueFrames.Clear();
         ApplyDefinition(definition: WorldProjection.Undisclosed, version: default);

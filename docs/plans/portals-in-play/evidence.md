@@ -142,7 +142,7 @@ row is a mechanism this design reuses, extends or sets aside.
 | A reservation the far side is bound by | The transfer lease and its checkpoint (`WorldTransferLeaseCheckpoint`), the peer call (`Reserve`, `Commit`, `Abort`) | Extended with a door lease on the same call path |
 | Resolve once, then observe and enter | `WorldSessionResolver` and the model's `ResolvedWorldSession` | Extended: a door resolves at opening, by its opener |
 | A view per visible glass, held when small, at a rate and quality by size | `WorldViewGraphHost.PortalSightOf`, `WorldRenderSettings.NestedRefresh`, `WorldRenderSettings.NestedViewQuality` (`render.nested`), `views.nestingDepth` | Reused |
-| Many views of one world from one residency | A session delivered everything its destination holds renders as a view of that world's one residency, and sessions the authority proves alike share one scene (`WorldSceneProof`, `WorldInstanceHost.TryWindowEndpoint`) | Reused; the design keeps doors inside what the proof covers |
+| Many views of one world from one residency | A session delivered everything its destination holds renders as a view of that world's one residency, and sessions the authority proves alike share one scene (`WorldSceneProof`, `WorldInstanceHost.ShareOf`) | Reused; the design keeps doors inside what the proof covers |
 | A gate on who may pass | The portal facet's doc comment reserves "a future fact-gate field" | Built as the comment describes |
 
 Set aside, with the reason:

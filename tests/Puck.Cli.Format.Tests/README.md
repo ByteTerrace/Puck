@@ -6,7 +6,7 @@ formatter's submission policy (`FormatSubmissionTests`). The suite references `P
 formatting every tracked `.puck` source leaves its compiled document unchanged needs the compiler and lives in
 [`Puck.Cli.Worlds.Tests`](../Puck.Cli.Worlds.Tests/README.md).
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

@@ -11,9 +11,18 @@ namespace Puck.World;
 /// has one writer, the authority that owns it. Rules can read the adopted value on either authority.
 /// </summary>
 /// <remarks>
-/// <para>Between adoptions the row moves by its own trait, so a followed row that advances (a day) authors the advance
-/// its leader authors and the two read alike every tick; the authority re-adopts when they drift apart by more than one
-/// tick's advance, and on every write the leader takes. A row the leader holds still is adopted exactly.</para>
+/// <para>The leader is the destination this row names, the follower's author's choice: never a world that merely links
+/// the follower, which would let any linking world move a value every reader of the follower shares. A follow reads its
+/// leader while something runs it and starts none unless the destination's row starts for reads
+/// (<see cref="WorldDestination.Starts"/>); while no leader runs, the row holds the line it last adopted, or its
+/// authored one.</para>
+/// <para>The row reads exactly what its leader's row reads at every tick, between adoptions as at them: an adoption
+/// carries the leader's whole line, its advance and envelope into this row's declaration and its base and epoch onto
+/// this authority's engine ticks, so a leader that advances (a day) is adopted once and read alike until it is
+/// written or its rate changes, whatever advance this row authored. The authored advance moves the row only until the
+/// first adoption. A leader moved by a trait a followed row cannot take (a cycle, an easing, a clock nested on another
+/// of the leader's rows) is adopted as a still value at each tick it moves. A world that wants its own pace on the
+/// leader's clock nests a clock of its own on this row (<c>StateAdvance.By</c>).</para>
 /// <para>Every outside write of a followed row is refused by name (<see cref="RefuseWrite"/>): a console, a seat, an
 /// addon or a submitted operation writes the leader instead. A rule writing it is not refused yet; the next adoption
 /// restores the leader's value.</para>

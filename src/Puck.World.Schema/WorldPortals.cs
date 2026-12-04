@@ -59,7 +59,12 @@ public enum WorldPortalArrival {
 /// selected destination. Must resolve to an existing row — an undeclared name refuses by name (see
 /// <see cref="WorldDefinitionValidator"/>). No boot-time file-existence check on the destination's own referenced
 /// document — resolving the document is a future consumer's job; resolving the name, against this document's own
-/// <c>destinations</c> section, is this facet's own.</param>
+/// <c>destinations</c> section, is this facet's own. Two reserved names name no row: <see cref="WorldFaceRoutes.SelfDestination"/>,
+/// the world the door stands in, and <see cref="WorldFaceRoutes.OriginDestination"/>, the way each traveller came: the
+/// door it last came through, in the world it left (its origin, carried with the traveller across authorities), which
+/// it steps back out of, or, when that world no longer runs, the door it left its home world by. A traveller that
+/// carries no origin this host can return it to takes <paramref name="Fallback"/>, or is refused by name when the door
+/// names none.</param>
 /// <param name="Travel">Who travels through (see <see cref="WorldPortalTravel"/>). Absent resolves against the
 /// world's own <c>portals.portalDefaults.travel</c> (see <see cref="WorldPortalsSection"/>), or
 /// <see cref="WorldPortalTravel.Body"/> when the world declares no <c>portals</c> section at all — see
@@ -92,6 +97,12 @@ public enum WorldPortalArrival {
 /// destination that does not resolve (see <see cref="WorldPortalRefusal"/>). Default
 /// <see cref="WorldPortalRefusal.Pass"/>: the traveller keeps the pose its own motion gave it, as a body the
 /// <paramref name="Gate"/> refuses does.</param>
+/// <param name="Fallback">Where an origin door (<see cref="WorldFaceRoutes.OriginDestination"/>, on the face or one of
+/// its routes) leads a traveller whose origin it cannot return to: one that came by no door (it spawned here, or crossed
+/// a seam), or whose origin no longer runs. Its destination names a <c>destinations</c> row and its counterpart the face
+/// the traveller steps out of there; its colour is never read, since the door's window is the face's own. Absent, such a
+/// traveller is refused by name and the door does what <paramref name="OnRefused"/> says: the engine never guesses a
+/// way back.</param>
 public sealed record WorldPlacementPortal(
     [property: DocumentText("a destination name")] string Destination,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPortalTravel? Travel = null,
@@ -100,8 +111,19 @@ public sealed record WorldPlacementPortal(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Capacity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementResponseCondition? Open = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPortalGate? Gate = null,
-    WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass
-);
+    WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFaceRoute? Fallback = null
+) {
+    /// <summary>Gets whether the door leads each traveller back the way it came (<see cref="WorldFaceRoutes.OriginDestination"/>).</summary>
+    [JsonIgnore]
+    public bool ReturnsToOrigin => string.Equals(a: Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal);
+    /// <summary>Returns the door an origin door becomes for a traveller its origin cannot take back: the same door leading to
+    /// <see cref="Fallback"/>, or <see langword="null"/> when it names none.</summary>
+    /// <returns>The fallback door, or <see langword="null"/>.</returns>
+    public WorldPlacementPortal? FallbackDoor() => ((Fallback is { } fallback)
+        ? this with { Destination = fallback.Destination, Counterpart = fallback.Counterpart, Arrival = WorldPortalArrival.Mapped, Fallback = null }
+        : null);
+}
 /// <summary>What a door (<see cref="WorldPlacementPortal.OnRefused"/>) does with a traveller whose crossing its
 /// destination refused for good: a full border past its retries, an admission that denies the traveller, a destination
 /// that could not start, or a routed door's destination that does not resolve.</summary>
@@ -191,6 +213,11 @@ public sealed record WorldFaceRoutes(
     /// <summary>The destination a face leads to and shows on its self route: the world it stands in, through the face
     /// itself. A reserved name no <c>destinations</c> row carries; the authority resolves it to the face's own instance.</summary>
     public const string SelfDestination = "$self";
+    /// <summary>The destination a door leads each traveller to on its origin route: back out of the door the traveller last
+    /// came through, in the world it left (<see cref="WorldPlacementPortal.Fallback"/> for one with no origin to return
+    /// to). A reserved name no <c>destinations</c> row carries. Its window shows the mirror, since a window shows one image
+    /// to every viewer and each traveller's way back is its own.</summary>
+    public const string OriginDestination = "$origin";
 
     /// <summary>Gets the route a cell naming no entry takes: the place after the last entry, unless the routes close
     /// the door (<see cref="Closed"/>).</summary>
@@ -267,15 +294,17 @@ public static class WorldFaceRouting {
 
         return SelfFaces.GetValue(key: face, derive: static authored => Toward(face: authored, entry: new WorldFaceRoute(Destination: WorldFaceRoutes.SelfDestination)));
     }
-    /// <summary>Returns whether a face, as it stands on a route, leads to and shows its own world through itself.</summary>
+    /// <summary>Returns whether a face, as it stands on a route, leads to or shows its own world through itself: a mirror's
+    /// window fits the face against itself.</summary>
     /// <param name="face">The face on a route (<see cref="On"/>, <see cref="To"/>, <see cref="Self"/>).</param>
-    /// <returns><see langword="true"/> for the self route.</returns>
+    /// <returns><see langword="true"/> for the self route, and for the origin route, whose window is the mirror.</returns>
     public static bool IsSelf(WorldPlacementFace? face) => (
         (face?.Portal is { Destination: WorldFaceRoutes.SelfDestination }) ||
         (face?.Source is WorldScreenSource.Session { Destination: WorldFaceRoutes.SelfDestination })
     );
     /// <summary>Returns the face as it stands on the route that leads to <paramref name="destination"/>, or the face
-    /// itself when none does: how a reader holding the session the authority opened finds the route it shows.</summary>
+    /// itself when none does: how a reader holding the session the authority opened finds the route it shows. The mirror's
+    /// destination finds the origin route, whose window it is, before the face's own self route.</summary>
     /// <param name="face">The authored face row.</param>
     /// <param name="destination">The destination name the face's session observes.</param>
     /// <returns>The face on that route.</returns>
@@ -295,8 +324,17 @@ public static class WorldFaceRouting {
         if (string.Equals(a: routes.Fallback?.Destination, b: destination, comparisonType: StringComparison.Ordinal)) {
             return On(face: face, route: routes.Entries.Count);
         }
+        if (!string.Equals(a: destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal)) {
+            return face;
+        }
+        // The mirror's session is also the origin route's, whose window it is.
+        for (var index = 0; (index < routes.Entries.Count); index++) {
+            if (string.Equals(a: routes.Entries[index].Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal)) {
+                return On(face: face, route: index);
+            }
+        }
 
-        return (string.Equals(a: destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal) ? Self(face: face) : face);
+        return (string.Equals(a: routes.Fallback?.Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal) ? On(face: face, route: routes.Entries.Count) : Self(face: face));
     }
     /// <summary>Returns whether a session is the one the face shows on its own or on one of its routes: what a
     /// presentation accepts the authority's session for the face's screen against.</summary>
@@ -308,7 +346,12 @@ public static class WorldFaceRouting {
         ArgumentNullException.ThrowIfNull(argument: face);
         ArgumentNullException.ThrowIfNull(argument: session);
 
-        return (Equals(objA: face.Source, objB: session) || Equals(objA: To(face: face, destination: session.Destination).Source, objB: session));
+        return (
+            Equals(objA: face.Source, objB: session) ||
+            Equals(objA: To(face: face, destination: session.Destination).Source, objB: session) ||
+            // A routed face's mirror is both its origin route's window and, past its last route, its own fallback.
+            ((face.Routes is not null) && (session.Destination is WorldFaceRoutes.SelfDestination) && Equals(objA: Self(face: face).Source, objB: session))
+        );
     }
 
     // Each face's self route, built once per face row.
@@ -328,8 +371,15 @@ public static class WorldFaceRouting {
         return faces;
     }
     // The face led toward one route. The self route keeps no counterpart: its counterpart is the face itself, which a
-    // crossing and a window fit read from the face's own frame.
+    // crossing and a window fit read from the face's own frame. The origin route is the self route whose door leads
+    // instead to each traveller's origin, which supplies the counterpart: its window is the self route's mirror.
     private static WorldPlacementFace Toward(WorldPlacementFace face, WorldFaceRoute entry) {
+        if (string.Equals(a: entry.Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal)) {
+            var mirror = Toward(face: face, entry: entry with { Destination = WorldFaceRoutes.SelfDestination, Counterpart = null });
+
+            return mirror with { Portal = ((mirror.Portal is { } door) ? (door with { Destination = WorldFaceRoutes.OriginDestination }) : null) };
+        }
+
         var self = string.Equals(a: entry.Destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal);
 
         return face with {
@@ -446,6 +496,43 @@ public static class WorldPortalCounterpart {
         placement = resolvedPlacement;
         face = resolvedFace;
         reason = string.Empty;
+
+        return true;
+    }
+    /// <summary>Resolves a counterpart string against a definition to the frame of the face it names: the face's own
+    /// derived frame (<see cref="WorldFaceCatalog"/>), the one rendering and every portal scan read, so a door's arrival
+    /// and its drawn glass agree on where the face sits.</summary>
+    /// <param name="definition">The definition the face stands in.</param>
+    /// <param name="counterpart">The authored counterpart string, <c>&lt;placementId&gt;/&lt;face&gt;</c>.</param>
+    /// <param name="frame">The face's frame, when resolution succeeds.</param>
+    /// <param name="reason">The named refusal reason, quoting exactly what was written, when resolution fails.</param>
+    /// <returns><see langword="true"/> when <paramref name="counterpart"/> names a declared creation face in
+    /// <paramref name="definition"/>.</returns>
+    public static bool TryResolveFrame(WorldDefinition definition, string? counterpart, out WorldFaceFrame frame, out string reason) {
+        frame = default;
+
+        // A validated definition declares every face a placement row overrides, so a counterpart that resolves to a
+        // placement face also derives a catalog row.
+        if (!TryResolve(
+            counterpart: counterpart,
+            definition: definition,
+            face: out var resolvedFace,
+            placement: out var resolvedPlacement,
+            reason: out reason
+        )) {
+            return false;
+        }
+        if (!WorldFaceCatalog.For(definition: definition).TryFind(
+            placementId: resolvedPlacement!.Id,
+            faceName: resolvedFace!.Face,
+            out var row
+        )) {
+            reason = $"counterpart '{counterpart}' names no declared creation face";
+
+            return false;
+        }
+
+        frame = row.Frame;
 
         return true;
     }

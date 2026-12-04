@@ -16,19 +16,19 @@ Feeds [S10 step 7](#s10--the-state-review)'s single deterministic semantic allow
 
 ### S6 — Modules, and the forcing world
 
-The module expander (`module`, `use`, `import`, aliases, `export`, typed params, multi-world emission, reciprocal `border`/`door`, `asset` lock pins) is built. Remaining work:
+Remaining work on the module expander (`module`, `use`, `import`, `export`):
 - Integrate reusable modules in `worlds/debug` and `worlds/standard/` with authored tests and source-attributed refusals.
 - Namespace remaining flat module declarations under `alias$name` (spawn points, kits, look names, cameras, navigation domains, property names); support dotted `alias.name` on JSON imports; refuse aliased pool/host-pool collisions in JSON composition (matching PUCK117); include deal variant maps in export checks.
 
 ### S7 — Records and pools
 
-Core `record`, `pool`, `claim`, `release`, fixed-slot generations, pair pools and local identity transfers are built. Remaining work:
+Remaining work on `record`, `pool`, `claim` and `release`:
 - **Remote home adoption:** transfer identity-owned records across separate authorities with signed provenance and an authority-to-package map, closing the debug-world cross-authority round trip.
 - **Timed and policy row traits on records:** support row-only traits (`dynamics`, `cycle`, `phase`, `visibility`, `knowledge`) on record fields without changing their semantics before converting remaining row-based consumers.
 
 ### S8 — Tests are worlds
 
-`test` blocks and `puck test` are built. Remaining gaps:
+Remaining gaps on `test` blocks and `puck test`:
 - Ship authored tests for every reusable debug-world module (green under `--reproduce`) and delete C# laws pinning those worlds' gameplay.
 - Add concise surface syntax for standing/walking/channel steps and yaw in pose steps, plus a rule operand over recorded command refusals.
 - Add browser-host test execution (`--host browser` is currently refused for lack of command ingress/authoritative server) to prove server-vs-browser determinism.
@@ -101,7 +101,7 @@ scoring over a `knowledge` row finishes only when the observe runs on change.
 
 ### S10 — The state review
 
-Steps 2 (charge what is used) and 3 (one live store and write door) are built. Remaining steps in order:
+Remaining steps in order:
 - **Step 0:** Align parallel rule evaluation with the [engine job system](engine-job-system.md) state/jobs ownership contract (fixed partitions, declared read epochs, partition scratch, deterministic commit/slot/key order, snapshots only at publication boundaries).
 - **Step 1:** Verify addon reads and change deliveries against per-recipient disclosure ([disclosure](disclosure.md)).
 - **Step 4:** Hash and checkpoint remaining uncaptured machine states (applied screen operations, live coupled links, enabled rewind history; running addons are already captured).

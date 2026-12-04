@@ -615,6 +615,58 @@ public sealed record StateAdvance(
 
         return true;
     }
+    /// <summary>Carries a cell's line under this advance onto another engine-tick clock exactly: returns a base and an
+    /// epoch on that clock whose line reads, at every engine tick <c>f</c> from the epoch on, what the given line reads
+    /// at <c>f + shift</c> on its own (<see cref="ComputeCurrentValue"/> over one envelope answers alike for both), the
+    /// whole-unit and the turn's reads (<see cref="TurnAt"/>) alike. A line is carried this way into a row that
+    /// follows another authority's (a followed row's adoption), whose engine ticks run beside its own a fixed distance
+    /// apart.</summary>
+    /// <remarks>The accumulation is the floor of an exact rational rate times the elapsed ticks, so it is additive only
+    /// across a span the rate turns into whole units: a multiple of the measure's period (<see cref="DiscreteMeasure.Period"/>).
+    /// The carried epoch is the latest such multiple past the line's own epoch, moved onto the other clock, that stands
+    /// no later than <paramref name="notAfter"/>; there is none while the other clock is younger than the span that
+    /// would reach it, and a nested advance, which runs on a row of its own world, carries no line at all.</remarks>
+    /// <param name="kind">The carrying row's kind, which scales a <see cref="CellKind.Fixed"/> accumulation.</param>
+    /// <param name="baseValue">The line's stored raw base.</param>
+    /// <param name="epochEngineTick">The line's epoch on its own clock.</param>
+    /// <param name="shift">How far the line's clock stands ahead of the other: its engine tick beside the other's tick
+    /// zero. Negative when it stands behind.</param>
+    /// <param name="notAfter">The latest engine tick of the other clock the carried epoch may stand at.</param>
+    /// <param name="carriedBase">The carried line's raw base.</param>
+    /// <param name="carriedEpoch">The carried line's epoch on the other clock.</param>
+    /// <returns><see langword="true"/> when the line carries exactly; <see langword="false"/> for a nested advance, an
+    /// epoch that cannot stand at or before <paramref name="notAfter"/>, or a base past a long.</returns>
+    public bool TryCarry(CellKind kind, long baseValue, long epochEngineTick, Int128 shift, ulong notAfter, out long carriedBase, out ulong carriedEpoch) {
+        carriedBase = baseValue;
+        carriedEpoch = notAfter;
+        if (IsNested) { return false; }
+        if (PerSecondNumerator == 0L) { return true; }
+
+        var scale = CarrierScale(kind: kind);
+        var period = (ExactMeasure(scale: scale).Period ?? BigInteger.Zero);
+
+        if (period.Sign <= 0) { return false; }
+
+        var epoch = ((BigInteger)Math.Max(val1: epochEngineTick, val2: 0L));
+        // The span from the line's epoch to the latest tick the carried epoch may stand at, on the line's own clock.
+        var reach = ((((BigInteger)notAfter) + ((BigInteger)shift)) - epoch);
+
+        if (reach.Sign < 0) { return false; }
+
+        var span = ((reach / period) * period);
+        var epochThere = ((epoch + span) - ((BigInteger)shift));
+
+        if ((epochThere.Sign < 0) || (epochThere > notAfter)) { return false; }
+
+        var magnitude = ExactMeasure(scale: scale).AmountBetween(end: span, start: BigInteger.Zero);
+        var carried = (((BigInteger)baseValue) + ((PerSecondNumerator < 0) ? -magnitude : magnitude));
+
+        if ((carried < long.MinValue) || (carried > long.MaxValue)) { return false; }
+        carriedBase = ((long)carried);
+        carriedEpoch = ((ulong)epochThere);
+
+        return true;
+    }
     /// <summary>Returns the turn a <see cref="CellKind.Fixed"/> row's current value stands at, where one whole unit is one
     /// turn: the fractional part of the exact accumulation, as a fraction of a turn scaled by 2^64. The read value
     /// (<see cref="ComputeCurrentValue"/>) keeps only the carrier's sixteen fractional bits, so a clock read through it

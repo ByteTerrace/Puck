@@ -473,7 +473,7 @@ public static partial class AzureCommand {
 
         Directory.CreateDirectory(path: Path.Combine(
             path1: fixture,
-            path2: "worlds"
+            path2: WorldHostLayout.WorldsDirectory
         ));
         using (var key = ECDsa.Create(curve: ECCurve.NamedCurves.nistP256)) {
             File.WriteAllBytes(
@@ -491,7 +491,7 @@ public static partial class AzureCommand {
                 )
             );
         }
-        _ = CliFiles.CopyDirectory(destination: Path.Combine(path1: fixture, path2: "worlds"), source: worldsDirectory);
+        _ = CliFiles.CopyDirectory(destination: Path.Combine(path1: fixture, path2: WorldHostLayout.WorldsDirectory), source: worldsDirectory);
         var services = new ServiceCollection();
 
         Puck.Storage.DependencyInjection.PuckStorageServiceRegistration.AddCore(services: services);
@@ -499,7 +499,7 @@ public static partial class AzureCommand {
             var authority = new WorldAuthorityBlobStore(
                 documentDirectory: Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: Path.Combine(
                     path1: fixture,
-                    path2: "worlds"
+                    path2: WorldHostLayout.OfficialDocumentDirectory
                 ))),
                 store: provider.GetRequiredService<IObjectBlobStore>(),
                 target: WorldAuthorityBlobStore.DirectoryTarget(rootPath: Path.Combine(
@@ -510,7 +510,7 @@ public static partial class AzureCommand {
 
             foreach (var source in HostedWorldFiles(directory: Path.Combine(
                 path1: fixture,
-                path2: "worlds"
+                path2: WorldHostLayout.OfficialDocumentDirectory
             ))) {
                 var name = WorldDocumentName.OfDocumentFile(path: Path.GetFileName(path: source));
                 var world = CliFiles.ReadJson(path: source);
@@ -529,7 +529,7 @@ public static partial class AzureCommand {
             }
         }
         var silo = SiloDocument(
-            documentDirectory: WorldHostLayout.WorldsDirectory,
+            documentDirectory: WorldHostLayout.OfficialDocumentDirectory,
             keyFile: Path.Combine(path1: fixture, path2: "federation.pk8"),
             owner: Owner,
             store: new JsonObject { ["type"] = "directory", ["settings"] = new JsonObject { ["path"] = Path.Combine(path1: fixture, path2: "store") } },

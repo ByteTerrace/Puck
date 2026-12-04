@@ -108,21 +108,45 @@ public static class WorldConsoleAuthorityExtensions {
     /// <param name="error">The inline refusal echo, on failure.</param>
     /// <returns><see langword="true"/> when a row was resolved.</returns>
     public static bool TryResolveInstance(this IWorldConsoleAuthority authority, CommandContext context, in WireArgs args, string verb, out int count, out WorldInstance instance, out CommandResult error) {
-        count = args.Count;
-        if ((count == 0) || !WorldArgs.IsInstanceToken(token: args[(count - 1)])) {
+        if (!authority.TryResolveInstanceToken(args: in args, context: context, count: out count, error: out error, named: out var named, verb: verb)) {
+            instance = null!;
+            return false;
+        }
+        if (named is null) {
             return authority.TryResolveInstance(context: context, error: out error, instance: out instance, verb: verb);
         }
+        instance = named;
+        return true;
+    }
+    /// <summary>Resolves only an invocation's trailing <c>instance:&lt;name&gt;</c> token: the running row it names, or
+    /// <see langword="null"/> when the line carries none. The one parse of the token every console verb shares; a verb
+    /// whose untokened default is not this invocation's row (a seat's routed world, every running row) reads the
+    /// <see langword="null"/> itself, and every other verb goes through <see cref="TryResolveInstance(IWorldConsoleAuthority, CommandContext, in WireArgs, string, out int, out WorldInstance, out CommandResult)"/>.</summary>
+    /// <param name="authority">The authority to resolve against.</param>
+    /// <param name="context">The invocation's context.</param>
+    /// <param name="args">The invocation's wire arguments, a trailing instance token included.</param>
+    /// <param name="verb">The calling verb's name, for the refusal echo.</param>
+    /// <param name="count">The arguments before any instance token.</param>
+    /// <param name="named">The row the token names, or <see langword="null"/> when there is no token.</param>
+    /// <param name="error">The inline refusal echo, on failure.</param>
+    /// <returns><see langword="true"/> when there is no token or it names a running row.</returns>
+    public static bool TryResolveInstanceToken(this IWorldConsoleAuthority authority, CommandContext context, in WireArgs args, string verb, out int count, out WorldInstance? named, out CommandResult error) {
+        count = args.Count;
+        named = null;
+        error = default;
+        if ((count == 0) || !WorldArgs.IsInstanceToken(token: args[(count - 1)])) {
+            return true;
+        }
         count--;
-        instance = null!;
         if (!WorldArgs.TryParseInstanceName(error: out var parseError, name: out var name, token: args[count], verb: verb)) {
             error = parseError!.Value;
             return false;
         }
-        if (!authority.TryResolveNamed(context: context, instance: out instance, name: name, refusal: out var refusal)) {
+        if (!authority.TryResolveNamed(context: context, instance: out var instance, name: name, refusal: out var refusal)) {
             error = CommandResult.Error(output: $"[{verb}: {refusal}]");
             return false;
         }
-        error = default;
+        named = instance;
         return true;
     }
     /// <summary>Resolves this invocation's row and hands back the link a console submits to it through

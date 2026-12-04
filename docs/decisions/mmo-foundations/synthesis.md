@@ -94,7 +94,7 @@ the memo:
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
    (puck-today, section 2).
-   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1768-1769`):
+   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1798-1799`):
 
    ```csharp
    private WorldIdentity? HomeIdentity(WorldCrossingArrival arrival, int index, string id) => ((
@@ -273,10 +273,9 @@ default and the conversion is the author's program, so identity recomposition,
 per-row admission and the conversion surface
 ([step 6](#6-the-order-of-work)) are built without waiting on anyone.
 
-**Decided: retention of set-aside data.** How long set-aside data (a dropped
-row, a refused image, a quarantined identity) is kept, and who may restore it,
-is an operator setting with a neutral engine default and a restore verb. It is
-not engine design: the same "Authors rule" paragraph keeps a rule of play out of
+**Decided: retention of set-aside data.** The ruling is stated in
+[the register](../worlds-and-federation.md#player-state-across-author-edits).
+Retention is not engine design: the same "Authors rule" paragraph keeps a rule of play out of
 engine code, and "the owner decides only what the engine should do, how it
 should look, and the owner-only actions", with "everything else" left to the
 lane to decide. A studio sets its window when it runs a world.
@@ -377,13 +376,11 @@ custody, leases), and
 through a durable image and crossing log on any desktop that is a destination
 (H7, [decision 10](#decision-10-what-a-player-host-may-be)).
 
-**Recall is engineering, not an owner call.** A title whose custodian has
-missed its lease by a margin the standard package authors is recallable by the
-title authority. Under 10b the recalled body's possible twin at the dead
+**Recall is engineering, not an owner call.** The rule is stated in
+[the register](../worlds-and-federation.md#recall-after-a-missed-lease). Under 10b the recalled body's possible twin at the dead
 destination can earn nothing settled and issues claims only in that host's
 namespace, so the second body costs nothing, and under "wait forever" a host
-with a `*` admission row traps every character that visits it. The same rule
-covers a home restarted without its checkpoint. The two questions the first
+with a `*` admission row traps every character that visits it. The two questions the first
 revision put to the owner (wait forever, or recall) are one mechanism, decided
 here ([B16](synthesis-attacks.md#b16-hostage-bodies-under-wait-forever)).
 
@@ -709,7 +706,7 @@ with a retry ceiling of eight ticks **[opened]**
     public const string GlobalScopeKey = "global";
 ```
 
-and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:730-731`):
+and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:740-741`):
 
 ```csharp
             if (!standing.Allowed) {
@@ -818,7 +815,7 @@ nothing in `src/` binds an authority to an account or marks one neutral
 **The seat's view.** The first revision moved the host's view of a table from
 the dealer to the room without noticing. A screen in a player's room observes
 a nested destination as the room's authority, into the room's mirror
-**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:357-360`):
+**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:373-376`):
 
 ```csharp
         if (target!.Server.TryObserveAsSession(

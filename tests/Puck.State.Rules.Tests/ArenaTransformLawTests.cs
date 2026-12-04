@@ -88,14 +88,14 @@ public sealed class ArenaTransformLawTests {
                 arena: host.Arena,
                 rowOrdinal: deck
             ),
-            expected: "a=1,b=2"
+            expected: "a,b"
         );
         Assert.Equal(
             actual: TransformFixture.Listing(
                 arena: host.Arena,
                 rowOrdinal: hand
             ),
-            expected: "c=3"
+            expected: "c"
         );
     }
     [Fact]
@@ -120,7 +120,7 @@ public sealed class ArenaTransformLawTests {
                     name: "hand"
                 )
             ),
-            expected: "b=2,c=3"
+            expected: "b,c"
         );
     }
     [Fact]
@@ -145,7 +145,7 @@ public sealed class ArenaTransformLawTests {
                     name: "deck"
                 )
             ),
-            expected: "c=3,a=1,b=2"
+            expected: "c,a,b"
         );
     }
     [Fact]
@@ -339,7 +339,7 @@ public sealed class ArenaTransformLawTests {
                 arena: host.Arena,
                 rowOrdinal: deck
             ),
-            expected: "b=2,c=3,a=1"
+            expected: "b,c,a"
         );
         Applies(
             context: context,
@@ -357,7 +357,7 @@ public sealed class ArenaTransformLawTests {
                 arena: host.Arena,
                 rowOrdinal: deck
             ),
-            expected: "a=1,c=3,b=2"
+            expected: "a,c,b"
         );
     }
     [Fact]
@@ -408,7 +408,7 @@ public sealed class ArenaTransformLawTests {
                     name: "deck"
                 )
             ),
-            expected: "a=1,b=2,c=3"
+            expected: "a,b,c"
         );
     }
     [Fact]

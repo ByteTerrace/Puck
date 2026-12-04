@@ -579,6 +579,7 @@ WorldDestination
   durability                # ephemeral | persisted
   scope                     # user | group | global
   groupSelector             # required iff scope=group; $type union below
+  starts                    # whether standing reads start it; default false
   generation policy         # target-resolved; never a source-host counter
 
 WorldGroupSelector
@@ -592,6 +593,11 @@ at the same reference. Future group-selection forms widen `WorldGroupSelector` w
 arm rather than adding parallel optional fields. Destinations are boot-authored document data;
 making them live-editable is a complete mutation-axis addition, never an accidental consequence of
 the row existing.
+
+A world's standing reads of a destination (a followed row, a sky view, a seam's neighbour) read it
+only while something else runs it, and start it only when the row says `starts`; a traveller's
+arrival and a window a world places start it regardless
+([decision](../decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)).
 
 `ResolvedWorldSession` is target-issued runtime state, never authored:
 
@@ -1040,10 +1046,20 @@ and otherwise its image) with an operator's, and requires an observer disclosure
 A row no scene reads, such as a sealed inbox, never refuses sharing; a row the scene does read, such
 as the card row the shedding table deals its faces from, does. The proof covers a range of the
 authority's deliveries and closes at the first delivery that differs or when the session stops
-observing. The window joins the scene the presentation keeps for the destination's endpoint only on
-a frame whose endpoint mirror took a delivery the proof covers (`WorldInstanceHost.TryWindowEndpoint`),
-and leaves it otherwise; disclosure is never traded for the memory the shared residency saves, and
-the window's input stays on the session either way.
+observing, at a cut or when a checkpoint is restored. The window joins the scene the presentation keeps for
+the destination's endpoint while the proof holds (`WorldInstanceHost.ShareOf`), and draws from it only on a
+frame whose own stamp of the deliveries it was composed from the proof covers
+(`WorldScreenBinder.FramesShared`), being paused otherwise; disclosure is never traded for the memory the shared residency saves, and
+the window's input stays on the session either way. A frame is drawn only when a proof it is judged by names its stream and
+generation (`WorldSceneShare.Names`). When the frame the presentation captured is covered and the one its tables still hold is
+not, the window stays paused and the residency owes a preparation on every frame until a pack replaces the refused frame
+(`SdfWorldResidency.RefusePackedFrame`), so a window that is the residency's only reader is not left paused.
+
+A world presented from another authority's delivery learns what its screens observe from a relayed table
+(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the first tick of the unbroken run
+over which its authority found it so (`WorldRelayedSession.Since`), and the proof the presentation copies covers only that
+stream's generation from that tick. The authority relays the table ahead of every other record of a tick, so the table that
+withholds a session reaches the reader before any content of the tick that ended the run.
 
 A world's authority owns the sessions its screens and named infinity layers observe through.
 `WorldInstanceHost` opens one for every screen or placement face whose source is a session and every
@@ -1238,7 +1254,7 @@ same endpoint share one residency, with a view each. A window attached to that w
 seats' views, at its own quality; the scene stays while a seat is presented there or a window is
 attached. The presenter latches membership each frame: attachments enter at the next latch, and
 disposal reserves the window's slot through the current frame. A session screen whose session
-shares its world's whole scene (`WorldSceneProof.SharesAuthority`) joins its destination's scene this
+shares its world's whole scene (`WorldSceneShare.SharesAuthority`) joins its destination's scene this
 way (`WorldSessionRoute`), so every seat and every such session presenting one endpoint share exactly
 one residency, and its GPU node (`sdf:routed$<endpoint>`) reports that row: residencies made and
 released, and the bytes its tables hold by memory. A session of the boot world that does joins no

@@ -3659,7 +3659,7 @@ export type RuleCostCalibration = {
    */
   host: number;
   /**
-   * Picoseconds per arena growth unit (ReservationWork): copying and reindexing a changed reservation, or taking it back.
+   * Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row's cells, or taking the change back.
    */
   growth: number;
   /**
@@ -6392,7 +6392,7 @@ export type WorldAdjacency = {
    */
   name: SafeName;
   /**
-   * A global persisted destination naming the neighbouring authority.
+   * A global persisted destination naming the neighbouring authority. The seam is a standing read: it sees across to the neighbour while something runs it and starts it only when the destination starts for reads (Starts); a body that crosses starts it as any traveller's arrival does.
    */
   destination: string;
   /**
@@ -8209,6 +8209,10 @@ export type WorldDestination = {
    * Which group a Group row resolves through (see WorldGroupSelector). Required exactly when Scope is Group — a selector on any other scope, or a group scope with none, refuses by name (see WorldDefinitionValidator).
    */
   selector?: WorldGroupSelector | null;
+  /**
+   * Whether this world's standing reads of the destination start its world when none runs. A standing read is a link a world holds for as long as it runs, opened and closed by nothing: a followed row (WorldStateFollow), a sky view (View) and an adjacency's neighbour (WorldAdjacency). Absent, the neutral default, a standing read reads the destination only while something else runs it (a traveller's arrival, a door's or a screen's window, the host) and starts nothing, so starting a world never starts every world its links reach. A traveller's crossing and a window a world places start the destination whatever this says.
+   */
+  starts?: boolean;
 };
 
 export type WorldDestinationDurability = "ephemeral" | "persisted";
@@ -12476,7 +12480,7 @@ export type WorldPlacementPolicyDefaults = {
  */
 export type WorldPlacementPortal = {
   /**
-   * The Name of the destinations row naming the selected destination. Must resolve to an existing row — an undeclared name refuses by name (see WorldDefinitionValidator). No boot-time file-existence check on the destination's own referenced document — resolving the document is a future consumer's job; resolving the name, against this document's own destinations section, is this facet's own.
+   * The Name of the destinations row naming the selected destination. Must resolve to an existing row — an undeclared name refuses by name (see WorldDefinitionValidator). No boot-time file-existence check on the destination's own referenced document — resolving the document is a future consumer's job; resolving the name, against this document's own destinations section, is this facet's own. Two reserved names name no row: SelfDestination, the world the door stands in, and OriginDestination, the way each traveller came: the door it last came through, in the world it left (its origin, carried with the traveller across authorities), which it steps back out of, or, when that world no longer runs, the door it left its home world by. A traveller that carries no origin this host can return it to takes Fallback, or is refused by name when the door names none.
    */
   destination: string;
   /**
@@ -12507,6 +12511,10 @@ export type WorldPlacementPortal = {
    * What the door does with a traveller its destination refuses for good, or a routed door's destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.
    */
   onRefused?: WorldPortalRefusal;
+  /**
+   * Where an origin door (OriginDestination, on the face or one of its routes) leads a traveller whose origin it cannot return to: one that came by no door (it spawned here, or crossed a seam), or whose origin no longer runs. Its destination names a destinations row and its counterpart the face the traveller steps out of there; its colour is never read, since the door's window is the face's own. Absent, such a traveller is refused by name and the door does what OnRefused says: the engine never guesses a way back.
+   */
+  fallback?: WorldFaceRoute | null;
 };
 
 /**
@@ -15181,7 +15189,7 @@ export type WorldRenderSkyLayerView = {
    */
   name?: string | null;
   /**
-   * The destination world, by the name a session screen's destination takes. Required.
+   * The destination world, by the name a session screen's destination takes. Required. The view is a standing read: it shows the destination while something runs it and starts it only when its destinations row starts for reads (Starts), drawing its fallback meanwhile.
    */
   destination?: string | null;
   /**

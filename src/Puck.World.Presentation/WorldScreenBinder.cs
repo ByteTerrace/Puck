@@ -234,7 +234,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     /// is registered, so <c>world.counters gpu</c> reports it; <see langword="null"/> when nothing reads it (a headless
     /// boot).</param>
     /// <param name="alwaysFillsCaptures">Whether every frame is a capture frame: an offscreen host, which serves
-    /// captures and <c>puck parity</c>, so external content never reaches any frame it produces.</param>
+    /// captures, so external content never reaches any frame it produces.</param>
     /// <param name="producers">The image producers the host registers beside the four the engine ships, or
     /// <see langword="null"/> for none; each must match a shape in <see cref="WorldImageProducerVocabulary"/>.</param>
     /// <param name="paperWhiteNits">The host's paper-white level, in cd/m², the luminance a working value of one shows at,

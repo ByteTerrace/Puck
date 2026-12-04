@@ -17,7 +17,7 @@
         "type": "string"
       },
       "destination": {
-        "description": "A global persisted destination naming the neighbouring authority.",
+        "description": "A global persisted destination naming the neighbouring authority. The seam is a standing read: it sees across to the neighbour while something runs it and starts it only when the destination starts for reads (Starts); a body that crosses starts it as any traveller\u0027s arrival does.",
         "type": "string"
       },
       "counterpart": {

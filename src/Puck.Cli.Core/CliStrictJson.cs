@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Puck.Cli;
 
-// Shared strict-JSON reading primitives for the CLI's manifest/contract loaders (parity, canary): duplicate-member
+// Shared strict-JSON reading primitives for the CLI's manifest loaders (canary, release profile): duplicate-member
 // refusal, unknown-member refusal, and the typed required-member readers both loaders otherwise carried
 // statement-for-statement. Each caller supplies its own refusal-exception factory (and, where the wording differs,
 // its own vocabulary text) so it keeps raising its own private exception type and message while sharing the

@@ -1,6 +1,6 @@
 # The valley, the moons and the flight between
 
-A deep valley around the gallery under a sky with federated moons reached seamlessly either by portal or by flying a ship through the atmosphere into space and landing. Old valley/moon documents under `experimental/debug-world/` are prior art. The moon is rebuilt as a package of its own, owned by neither the gallery nor the debug world, which a world other than the gallery links and shows ([the wave](wave.md)'s goal 3); the valley's places and crossings are rebuilt in `worlds/debug` and `worlds/standard/`.
+A deep valley around the gallery under a sky with federated moons reached seamlessly either by portal or by flying a ship through the atmosphere into space and landing. Old valley/moon documents under `experimental/debug-world/` are prior art. The moon is the package `worlds/moon` ([README](../../worlds/moon/README.md)), which the fresh debug world (`worlds/debug/moon-link.puck`) and the world-link lab (`worlds/debug/labs/world-link.puck`) link. The valley's places and crossings are rebuilt in `worlds/debug` and `worlds/standard/`.
 
 ## The owner's rulings
 
@@ -59,7 +59,7 @@ or the night, and how long the ascent is.
 
 ## Remaining phases
 
-- **Phase 2 — One real moon, then a second.** Rebuild one federated moon world with surface arrival, return portal, sky `View` layer and intentional lighting; measure before adding the second moon.
+- **Phase 2 — The second moon, and what the first still lacks.** *Check:* a windowed boot of `worlds/debug/debug.puck` on both backends shows the moon lit on its sun side over the moon door, the door's glass shows the pole pad, a crossing lands on the pad and the return lands at the door (`body.where`, `world.transfer`), the moon's `day` and `moonBeacon` follow the debug world's, and the moon's sky shows the valley without a full residency of it (`world.residency`). Still to rebuild from `experimental/debug-world/`: the ship and its launch pad, the `moon` flight route, the doors opened in play (`agreement.puck`), the sun's world and the companion on the moon, exposure that follows altitude, a moon lab under `worlds/debug/labs/`, and the moon trip on the debug world's benchmark route. Measure before adding the second moon.
 - **Phase 3 — Exact frames for finite bodies.** Subtract an exact render origin before narrowing `FixedPosition` to float across interpolation, cameras, shading, shadows, GI and picking; widen planetary gravity arithmetic; then lift the 8,192 m `WorldRenderDefaults.MaxFarDistance` cap and decouple haze extinction from draw distance.
 - **Phase 4 — Residency and merged world adjacency.** Stream valley terrain tiles and moons via [streaming and memory](streaming-and-memory.md) step 10; render far neighbour ridges from disclosed floors beyond the crossing band (feeding [visibility](visibility.md) V5) with cross-border shadows and immediate drop on permission revocation.
 - **Phase 5 — Atmosphere, clouds and flight.** Add a body-frame spherical-shell atmosphere with surface occlusion (keeping valley mist), bounded clouds, and continuous exposure into vacuum; keep Moth free flight unassisted and ship assisted cruise/touchdown as authored `worlds/standard/` motion programs.

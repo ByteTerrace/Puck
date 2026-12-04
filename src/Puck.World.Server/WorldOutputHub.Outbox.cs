@@ -459,7 +459,7 @@ public sealed class WorldSinkRoute {
     }
     internal void DeliverSnapshot(in WorldSnapshot snapshot, WorldInterestFrame frame) {
         if (m_faulted) { return; }
-        if (m_sink is IWorldInterestSink observer && Inline) { observer.DeliverSnapshot(in snapshot, frame); } else { DeliverSnapshot(in snapshot, WorldStreamStamp.Unspanned); }
+        if (m_sink is IWorldInterestSink observer && Inline) { observer.DeliverSnapshot(in snapshot, frame); } else { DeliverSnapshot(in snapshot, m_hub.OwnStamp); }
     }
     /// <summary>Hands the sink a definition.</summary>
     /// <param name="definition">The definition.</param>

@@ -29,7 +29,7 @@ public static class HostCommand {
             var sample = probe.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1));
             var lines = monitor.Observe(sample: sample);
             // What other processes used over the reading's own second, so a reading taken beside other work says so.
-            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable);
+            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false);
             var demands = Profiles.Concat(HostStartTracker.Session.MeasuredProfiles()).Distinct().Select(profile => HostStartTracker.Session.Judge(
                 sample, profile, thresholds, TimeProvider.System, reserve: false)).ToArray();
 
@@ -169,7 +169,7 @@ public static class HostCommand {
               GPU work is a World that opens a device (Puck.World or Puck.World.dll), or a test host for {string.Join(separator: ", ", values: HostProcesses.DeviceTestAssemblies)}
               whose arguments can select a Gpu-trait test: a run carrying --filter-not-trait Category=Gpu is not. Builds,
               restores, MSBuild nodes, compilers and shells never are, and the verb never counts itself.
-              Canary --list/--plan, parity/counters compare, and help run no GPU work.
+              Canary --list/--plan, counters compare, and help run no GPU work.
               reuseNodes counts MSBuild nodes left for reuse by a build or restore run without
               -nodeReuse:false.
 

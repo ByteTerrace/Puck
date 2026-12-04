@@ -934,7 +934,7 @@ public sealed class StateCatalog {
     /// <returns>The compiled catalog.</returns>
     /// <exception cref="InvalidOperationException"><paramref name="section"/> contains a null declaration, a
     /// duplicate document-lane name, a name shared by the participant and identity lanes, a malformed or duplicate
-    /// enum, a host-owned row whose shape no host can serve, or a family whose member rows are missing,
+    /// enum, a host-owned row whose shape no host can serve, an ordered zone that is not kind Bool, or a family whose member rows are missing,
     /// non-contiguous, or of mixed kind. Whole-document validation normally refuses those shapes before runtime
     /// compilation.</exception>
     public static StateCatalog Compile(IStateSection? section) {
@@ -1002,6 +1002,13 @@ public sealed class StateCatalog {
             }
             if ((row.EffectiveDomain is StateDomain.Window) && !StateWindow.TryValidate(row: row, reason: out var windowRefusal)) {
                 throw new InvalidOperationException(message: $"State row '{row.Name.Value}': {windowRefusal}.");
+            }
+
+            // An ordered zone's cell is membership: a token in the zone is a true cell and one out of it has no cell, so
+            // the one kind that can hold nothing else is Bool. Refusing the rest here is what lets a checkpoint of any
+            // stored zone restore (the world validator refuses the same row for the same reason).
+            if ((shape == RowShape.Ordered) && (row.Kind != CellKind.Bool)) {
+                throw new InvalidOperationException(message: $"State row '{row.Name.Value}': an ordered zone's membership cells must be kind Bool, not {row.Kind}.");
             }
 
             rowEnums[index] = ResolveRowEnum(

@@ -216,10 +216,13 @@ public sealed class BenchHostRecorder : IDisposable {
 
         lock (m_lock) { readings = [.. m_readings]; }
         var cpu = readings.Select(selector: static reading => reading.CpuPercent).Where(predicate: double.IsFinite).ToArray();
+        var competing = m_competition!.Finish();
         var provenance = Puck.Hosting.ReadingProvenance.Of(
             build: ((m_entryAssembly is null) ? null : Puck.Hosting.BuildStamp.OfExecutable(entryAssembly: m_entryAssembly)),
-            load: m_competition!.Finish().Load,
-            settled: Puck.Hosting.SettledEnds.NotApplicable
+            competitors: competing.Top,
+            load: competing.Load,
+            settled: Puck.Hosting.SettledEnds.NotApplicable,
+            timing: true
         );
 
         Console.Error.WriteLine(value: $"bench: provenance: {provenance}");

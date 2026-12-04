@@ -182,7 +182,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// pump.</summary>
     /// <param name="into">Receives each world whose authority has relayed a table.</param>
     /// <exception cref="ArgumentNullException"><paramref name="into"/> is <see langword="null"/>.</exception>
-    public void RemoteSessions(List<(WorldAuthorityEndpoint Endpoint, IReadOnlyList<WorldRelayedSession> Sessions)> into) {
+    public void RemoteSessions(List<(WorldAuthorityEndpoint Endpoint, WorldRelayedSessionTable Sessions)> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
         m_remoteSessionEndpoints.Clear();
         AddRemoteSeatEndpoints(endpoints: m_remoteSessionEndpoints);
@@ -268,8 +268,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             : documentPath
         );
     // Resolves a document path a crossing names as WorldFileOrigin.TryResolveCanonicalPath does, probing the file system
-    // once per path until an instance starts or stops (ForgetResolvedDocuments), so the transfers of one crossing and
-    // the next read no file for a document already resolved. A path that resolves to no document is probed again.
+    // once per path until an instance starts or stops (InstancesChanged), so the transfers of one crossing and the next
+    // read no file for a document already resolved. A path that resolves to no document is probed again.
     private bool TryResolveDocument(string path, out string resolved) {
         if (m_resolvedDocuments.TryGetValue(
             key: path,
@@ -288,11 +288,16 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         return resolves;
     }
-    // Forgets every resolved document path, as the documents the host's instances answer for change.
-    private void ForgetResolvedDocuments() {
+    // Notes that an instance started or stopped: forgets every resolved document path and the sorted names, as the
+    // documents the host's instances answer for change, and moves the revision a standing read waiting for a
+    // destination nothing ran asks again at (m_runningRevision).
+    private void InstancesChanged() {
         m_resolvedDocuments.Clear();
         m_names = null;
+        m_runningRevision++;
     }
+    // Moves whenever an instance starts or stops (InstancesChanged).
+    private long m_runningRevision;
 
     // A references row's locator is relative to the document that AUTHORS it, never to the process's output
     // directory. This is the one host-side fold shared by observed previews and traveler entry; both must name the
@@ -914,39 +919,35 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         return false;
     }
-    /// <summary>Looks up the endpoint a portal window may render in place of its session: the endpoint of the local
-    /// instance its session observes, while the instance's proof says the session is handed the scene inputs a whole
-    /// reader is handed (<see cref="WorldSceneProof.SharesAuthority"/>) and covers the delivery the endpoint's mirror last
-    /// took, so the frame bound draws nothing the session's own stream would not show it; or while it proves the session
-    /// shares a whole reader's scene but the placements its disclosure varies (<see cref="WorldSceneProof.SharesContent"/>)
-    /// over a run covering that delivery, when the caller must draw those placements from the session's own delivery
-    /// (the proof's <see cref="WorldSceneProof.SharesAuthority"/> tells which). An instance running under the
+    /// <summary>Looks up the authority's current proof about a session's stream (<see cref="WorldSessionObservation.SceneProof"/>)
+    /// while the local instance running under a name issued it and the session observes that instance, and the endpoint
+    /// a window of the session may render in place of its own stream while the proof says the session is handed a whole
+    /// reader's scene, or all of it but the placements its disclosure varies, which the caller then draws from the
+    /// session's own delivery (<see cref="WorldSceneShare.SharesAuthority"/> tells which). An instance running under the
     /// name that the session does not observe (a replacement started under a stopped instance's name) yields none, since
-    /// the session was never admitted to it and its endpoint's mirror is that instance's whole replica.</summary>
-    /// <param name="observation">The window's session.</param>
-    /// <param name="name">The instance the window's screen resolved.</param>
-    /// <param name="endpoint">The endpoint, when this returns <see langword="true"/>.</param>
-    /// <returns>Whether the window may render the endpoint's mirror now.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="observation"/> is <see langword="null"/>.</exception>
-    public bool TryWindowEndpoint(WorldSessionObservation observation, string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint) {
+    /// the session was never admitted to it and its endpoint's mirror is that instance's whole replica. The proof says
+    /// which deliveries it covers; a frame drawn from the endpoint is checked against it as it is bound
+    /// (<see cref="WorldSceneShare.CoversWhole"/>).</summary>
+    /// <param name="observation">The session.</param>
+    /// <param name="name">The instance the session's screen resolved.</param>
+    /// <param name="window">The endpoint a window of the session may render, or <see langword="null"/> when the proof
+    /// shares less than a whole reader's content or none holds.</param>
+    /// <returns>The proof as a viewer carries it, or <see langword="null"/> when none holds.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="observation"/> or <paramref name="name"/> is
+    /// <see langword="null"/>.</exception>
+    public WorldSceneShare? ShareOf(WorldSessionObservation observation, string name, out WorldAuthorityEndpoint? window) {
         ArgumentNullException.ThrowIfNull(argument: observation);
+        ArgumentNullException.ThrowIfNull(argument: name);
 
-        endpoint = null;
+        window = null;
+        if (!m_instances.TryGetValue(key: name, value: out var instance) || !observation.Observes(server: instance.Server) ||
+            (observation.SceneProof is not { } proof) || !proof.IssuedBy(server: instance.Server)) {
+            return null;
+        }
+        var share = proof.Share;
 
-        return (
-            m_instances.TryGetValue(
-                key: name,
-                value: out var instance
-            ) &&
-            observation.Observes(server: instance.Server) &&
-            (observation.SceneProof is { SharesContent: true } proof) &&
-            proof.IssuedBy(server: instance.Server) &&
-            TryEndpoint(
-                endpoint: out endpoint,
-                name: name
-            ) &&
-            (proof.SharesAuthority ? proof.Covers(tick: endpoint.Mirror.Tick) : proof.CoversContent(tick: endpoint.Mirror.Tick))
-        );
+        if (share.SharesContent && TryEndpoint(endpoint: out var endpoint, name: name)) { window = endpoint; }
+        return share;
     }
     /// <summary>Looks up a running instance by name.</summary>
     /// <param name="name">The console-facing instance name.</param>
@@ -1057,16 +1058,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             return false;
         }
 
-        if (instance.Server.Configuration.SimulationRateHz <= 0) {
-            reason = $"'{name}' authors simulation.rateHz 0 — it never steps by the document's own durable stop, so the live pause lever exists only for a world that would otherwise be stepping (see world.rate)";
-
-            return false;
-        }
-
-        instance.IsPaused = true;
-        reason = string.Empty;
-
-        return true;
+        return instance.TryPause(reason: out reason);
     }
     /// <summary>Releases the live pause lever, resuming a running instance's schedule exactly where its accumulator
     /// held it (see <see cref="WorldInstance.ScheduleAccumulatorTicks"/> — no skew) — <c>world.rate resume</c>'s
@@ -1088,8 +1080,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             return false;
         }
 
-        wasPaused = instance.IsPaused;
-        instance.IsPaused = false;
+        wasPaused = instance.Resume();
         reason = string.Empty;
 
         return true;
@@ -1408,7 +1399,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         _ = m_deferredReaps.Remove(item: name);
         _ = m_stopping.Remove(item: name);
         _ = m_stopNarrated.Remove(key: name);
-        ForgetResolvedDocuments();
+        InstancesChanged();
         _ = m_documentShared.Remove(key: name);
         // A stopped row answers for no transfer. An in-doubt transfer addressed to it waits, by authority, for the
         // row that next claims it: a destination recovered from its crossing log answers what that log holds.
@@ -1610,7 +1601,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
                 val2: lifetime
             );
         }
-        ForgetResolvedDocuments();
+        InstancesChanged();
         _ = EndpointFor(instance: row);
         ResolveForwardedRecoveries();
         SettleScreenSessions(

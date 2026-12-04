@@ -2686,7 +2686,7 @@
           "default": null
         },
         "destination": {
-          "description": "The destination world, by the name a session screen\u0027s destination takes. Required.",
+          "description": "The destination world, by the name a session screen\u0027s destination takes. Required. The view is a standing read: it shows the destination while something runs it and starts it only when its destinations row starts for reads (Starts), drawing its fallback meanwhile.",
           "type": [
             "string",
             "null"
@@ -10067,6 +10067,40 @@
         "Mirror": "The door acts as a mirror: the traveller steps back out of the face it walked into, turned about, into the room it left, and the face stays a mirror for it until it stands a body\u0027s radius clear."
       }
     },
+    "WorldFaceRoute": {
+      "description": "One of a face\u0027s WorldFaceRoutes: where the face leads and what its window shows while the route is chosen.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "destination": {
+          "description": "The Name of the destinations row the face\u0027s portal and its session source lead to and observe on this route.",
+          "type": "string"
+        },
+        "counterpart": {
+          "description": "The destination document\u0027s border face a mapped arrival lands out of on this route (Counterpart\u0027s spelling), or null for the face\u0027s own portal\u0027s.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "fallback": {
+          "description": "The colour the window shows past the deepest nesting on this route, as #RRGGBB, or null for the face\u0027s own session\u0027s.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "destination"
+      ],
+      "additionalProperties": false,
+      "title": "WorldFaceRoute"
+    },
     "WorldPlacementPortal": {
       "description": "A WorldPlacementFace\u0027s portal facet \u2014 the authored decision that a face is a door: which WorldDestination row it leads to, and under what travel scope. Absent (the default) means the face is not a door \u2014 nothing here fires anything by itself; turning the decision into a diegetic step-into trigger is WorldInstanceHost\u0027s job (its per-tick portal scan, ScanInstancePortals, then ResolveAndEnqueueCoalescedTransfers), never this facet\u0027s. Durability, scope, and process-local instance selection live on the named WorldDestination row this facet points at, not here \u2014 a facet composes one destination selection with a travel scope, never re-authors how that destination is minted. Extensible deliberately (an optional-member record, the same widen-without-moving-existing-members shape WorldLatticeMedium\u0027s own remarks describe): a future fact-gate field (an authored predicate a traveler must satisfy to pass) adds cleanly as a new trailing member.",
       "type": [
@@ -10075,7 +10109,7 @@
       ],
       "properties": {
         "destination": {
-          "description": "The Name of the destinations row naming the selected destination. Must resolve to an existing row \u2014 an undeclared name refuses by name (see WorldDefinitionValidator). No boot-time file-existence check on the destination\u0027s own referenced document \u2014 resolving the document is a future consumer\u0027s job; resolving the name, against this document\u0027s own destinations section, is this facet\u0027s own.",
+          "description": "The Name of the destinations row naming the selected destination. Must resolve to an existing row \u2014 an undeclared name refuses by name (see WorldDefinitionValidator). No boot-time file-existence check on the destination\u0027s own referenced document \u2014 resolving the document is a future consumer\u0027s job; resolving the name, against this document\u0027s own destinations section, is this facet\u0027s own. Two reserved names name no row: SelfDestination, the world the door stands in, and OriginDestination, the way each traveller came: the door it last came through, in the world it left (its origin, carried with the traveller across authorities), which it steps back out of, or, when that world no longer runs, the door it left its home world by. A traveller that carries no origin this host can return it to takes Fallback, or is refused by name when the door names none.",
           "type": "string"
         },
         "travel": {
@@ -10118,6 +10152,11 @@
           "$ref": "#/$defs/WorldPortalRefusal",
           "description": "What the door does with a traveller its destination refuses for good, or a routed door\u0027s destination that does not resolve (see WorldPortalRefusal). Default Pass: the traveller keeps the pose its own motion gave it, as a body the Gate refuses does.",
           "default": "Pass"
+        },
+        "fallback": {
+          "$ref": "#/$defs/WorldFaceRoute",
+          "description": "Where an origin door (OriginDestination, on the face or one of its routes) leads a traveller whose origin it cannot return to: one that came by no door (it spawned here, or crossed a seam), or whose origin no longer runs. Its destination names a destinations row and its counterpart the face the traveller steps out of there; its colour is never read, since the door\u0027s window is the face\u0027s own. Absent, such a traveller is refused by name and the door does what OnRefused says: the engine never guesses a way back.",
+          "default": null
         }
       },
       "required": [
@@ -10125,40 +10164,6 @@
       ],
       "additionalProperties": false,
       "title": "WorldPlacementPortal"
-    },
-    "WorldFaceRoute": {
-      "description": "One of a face\u0027s WorldFaceRoutes: where the face leads and what its window shows while the route is chosen.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "destination": {
-          "description": "The Name of the destinations row the face\u0027s portal and its session source lead to and observe on this route.",
-          "type": "string"
-        },
-        "counterpart": {
-          "description": "The destination document\u0027s border face a mapped arrival lands out of on this route (Counterpart\u0027s spelling), or null for the face\u0027s own portal\u0027s.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "fallback": {
-          "description": "The colour the window shows past the deepest nesting on this route, as #RRGGBB, or null for the face\u0027s own session\u0027s.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "destination"
-      ],
-      "additionalProperties": false,
-      "title": "WorldFaceRoute"
     },
     "WorldFaceRoutes": {
       "description": "The destinations a face leads to and shows, one at a time (Routes): a list of routes and the state cell that chooses among them, so a door is pointed somewhere else by a rule\u0027s write rather than by an edit of the document. The face\u0027s own Portal and session Source carry everything a route shares (travel, arrival, gate, projection, attention, ripple); a route replaces only where they lead.",

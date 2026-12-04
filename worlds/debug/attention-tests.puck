@@ -17,8 +17,10 @@ references [
   { document: "attention-world", name: "watched" }
 ]
 
+// The follows start the watched world at this world's first tick (`starts`), so both scenarios count its ticks from
+// the same start, before the window's first settle opens onto it.
 destinations [
-  { durability: persisted, name: "watched", reference: "watched", scope: global }
+  { durability: persisted, name: "watched", reference: "watched", scope: global, starts: true }
 ]
 
 state {

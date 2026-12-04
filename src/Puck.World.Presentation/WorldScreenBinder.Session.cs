@@ -289,20 +289,14 @@ public sealed partial class WorldScreenBinder {
         }
     }
     // The authority's current proof about a feed's stream, while the instance that issued it is the one the feed's
-    // session observes.
-    // The collect checked the proof against the instance running under the name (ProofHolds).
-    private WorldSceneShare? SharedProofOf(SessionFeed feed) => (
-        !feed.InstanceGone &&
-        (feed.Observation is { Proof: { } proof, ProofHolds: true })
-            ? proof
-            : null);
-    // The scene a feed shares this frame: its group's, drawn from its lead's mirror, on a frame whose latched delivery
-    // both the feed's proof and its lead's cover, so the scene the frame binds was handed to both streams alike. None
-    // while the feed is alone in its group or the latched delivery falls outside either proof.
+    // session observes (the collect checked that, WorldInstanceHost.ShareOf).
+    private static WorldSceneShare? SharedProofOf(SessionFeed feed) => (!feed.InstanceGone ? feed.Observation?.Proof : null);
+    // The scene a feed shares this frame: its group's, drawn from its lead's mirror, while the lead's proof was issued in
+    // the span its mirror holds. Which frames of the scene the feed may draw is the frame door's (FrameShared): this binds
+    // the route only. None while the feed is alone in its group.
     private WorldSharedScene? SharedSceneOf(SessionFeed feed) {
-        if (!m_sharedLeads.TryGetValue(key: feed, value: out var lead)) { return null; }
-        var tick = lead.Mirror.Tick;
-        if (!(SharedProofOf(feed: feed)?.Covers(tick: tick) ?? false) || !(SharedProofOf(feed: lead)?.Covers(tick: tick) ?? false)) { return null; }
+        if (!m_sharedLeads.TryGetValue(key: feed, value: out var lead) || (SharedProofOf(feed: lead) is not { } led)) { return null; }
+        if (!lead.Mirror.Span.Holds(generation: led.Generation, stream: led.Stream)) { return null; }
         return new WorldSharedScene(Authority: feed.InstanceName, Mirror: lead.Mirror, Name: lead.SharedName,
             Presented: string.Equals(a: feed.InstanceName, b: WorldDefinitionLoader.BootInstanceName, comparisonType: StringComparison.Ordinal));
     }
@@ -440,6 +434,21 @@ public sealed partial class WorldScreenBinder {
         // The audience a home view of the feed draws the World's residency for (SdfMeshAudience): zero while the session
         // is handed the whole scene, an overlay's while it is handed all but the placements its disclosure varies.
         public byte Audience { get; set; }
+        // The feed whose mirror the scene the feed shares draws, while the route joined a shared scene; settled with the
+        // route.
+        public SessionFeed? SharedLead { get; set; }
+        // Whether the frame the feed's shared residency draws this frame is covered by the proofs the feed draws it under
+        // (FrameShared), and the frame that verdict was taken for.
+        public bool FrameShared { get; set; }
+        public long FrameSharedAt { get; set; } = -1L;
+        // What that verdict was taken on (CoversDrawnFrames): the proofs judged, each drawable frame's stamp as it stood
+        // when judged, and why the verdict refused before reaching a frame. Value copies, written by the door alone, so
+        // reading them back (DescribeFrameDoor) costs the verdict nothing.
+        public WorldSceneShare? JudgedShare { get; set; }
+        public WorldSceneShare? JudgedLead { get; set; }
+        public FrameJudgement JudgedFrame { get; set; }
+        public FrameJudgement JudgedPacked { get; set; }
+        public string? DoorRefusal { get; set; }
 
         public Func<WorldWindowFit?>? WindowFit { get; set; }
         // Whether the views are configured for the feed (RegisterSessionView).

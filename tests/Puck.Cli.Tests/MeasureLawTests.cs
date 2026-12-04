@@ -4,11 +4,12 @@ using Xunit;
 namespace Puck.Cli.Tests;
 
 public sealed class MeasureLawTests {
-    // A sample taken on a quiet machine with nothing to settle, as the runner stamps it.
+    // A sample taken on a quiet machine with nothing to settle. The runner stamps samples as timings, whose quiet test reads
+    // the machine's lease directory; these laws judge the drain's pairing by load alone, so they stamp without it.
     private static readonly Puck.Hosting.ForeignLoad Quiet = new(WallSeconds: 10, Processors: 16, OthersCpuSeconds: 0.5, OthersShare: 0.003, OthersCores: 0.05);
 
     private static MeasurementSample Stamped(MeasurementSample sample, Puck.Hosting.ForeignLoad? load = null) => sample with {
-        Provenance = Puck.Hosting.ReadingProvenance.Of(load: (load ?? Quiet), settled: Puck.Hosting.SettledEnds.NotApplicable).ToJson(),
+        Provenance = Puck.Hosting.ReadingProvenance.Of(load: (load ?? Quiet), settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false).ToJson(),
     };
 
     [Fact]
@@ -85,7 +86,7 @@ public sealed class MeasureLawTests {
             await clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
             clock.Advance(TimeSpan.FromSeconds(2));
         }
-        Assert.Contains("cpu mean=100.0%", await run.WaitAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("cpu mean=100.0%", (await run.WaitAsync(TestContext.Current.CancellationToken)).Refusal);
         Assert.Equal(TimeSpan.FromSeconds(4), clock.Elapsed);
     }
 
@@ -101,7 +102,7 @@ public sealed class MeasureLawTests {
             await clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
             clock.Advance(TimeSpan.FromSeconds(2));
         }
-        Assert.Null(await run.WaitAsync(TestContext.Current.CancellationToken));
+        Assert.Null((await run.WaitAsync(TestContext.Current.CancellationToken)).Refusal);
         Assert.Contains("idle for 30 seconds", output.ToString());
     }
 

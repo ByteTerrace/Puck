@@ -105,12 +105,14 @@ public sealed class ArenaVisibilityBudgetLawTests {
         var rowReaders = new List<string> { "p2" };
         var row = source.Rows![ArenaFixture.Tokens];
         var cell = row.Cells![0];
-        var authoredCells = new[] { cell with {
+        var authoredCells = row.Cells!.ToArray();
+
+        authoredCells[0] = cell with {
             Visibility = new StateVisibility(
                 Readers: cellReaders,
                 ReadersFrom: "tokens"
             ),
-        } };
+        };
         var rows = source.Rows.ToArray();
 
         rows[ArenaFixture.Tokens] = row with {
@@ -238,9 +240,11 @@ public sealed class ArenaVisibilityBudgetLawTests {
         var source = ArenaFixture.Section();
         var row = source.Rows![ArenaFixture.Tokens];
         var cell = row.Cells![0];
-        var authored = new[] { cell with {
+        var authored = row.Cells!.ToArray();
+
+        authored[0] = cell with {
             Visibility = new StateVisibility(ReadersFrom: "tokens"),
-        } };
+        };
         var rows = source.Rows.ToArray();
 
         rows[ArenaFixture.Tokens] = row with { Cells = authored };

@@ -155,7 +155,7 @@ public sealed class ArenaKeyOwnershipLawTests {
             insertFirst: true,
             key: transferKey,
             reason: out reason,
-            toOrdinal: ArenaFixture.Hand
+            toOrdinal: ArenaFixture.Purse
         ), userMessage: reason);
         arena.Rewind(mark: transferScope);
     }

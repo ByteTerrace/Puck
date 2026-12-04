@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
+using Puck.Cli.Automation;
 using Puck.Cli.Format;
 using Puck.GamingBricks.Forge;
 using Puck.GamingBricks.Transpiler;
@@ -299,6 +300,7 @@ public static partial class CompileCommand {
         var writtenOption = new Option<string?>(name: "--written") { Description = "With --tree, write the files the run left under --output to this file once it succeeds, one output-relative path with forward slashes per line, and remove it before the run starts, so it exists only for a whole run." };
 
         var copyOption = new Option<string[]>(name: "--copy") { Description = "With --tree, copy only these folders (every file under one) and files of the tree beside the compiled documents, instead of every other file of the tree, and check document names for collisions only in these folders. A build that ships the packages one world reads names exactly those packages, plus the loose files they need.", };
+        var entryOption = new Option<string[]>(name: "--entry") { Description = "With --tree, ship exactly the packages these world entries read, instead of every source and file of the tree: each entry (a package folder such as worlds/official, whose manifest names its world, or a world source or document inside one) is composed, every file the composition reads is recorded, and the sources among them are compiled and the packages they lie in copied whole, as `puck world player` ships a build. Repeatable, one shipment for the union. Takes no source paths and no --copy.", AllowMultipleArgumentsPerToken = true };
         var command = new Command(
             description: "Compile .puck source files into canonical JSON world or cartridge definitions, and each world document into its compiled world (.puckb) beside it.",
             name: "compile"
@@ -315,6 +317,7 @@ public static partial class CompileCommand {
             writtenOption,
             checkOption,
             copyOption,
+            entryOption,
         };
 
         command.Validators.Add(item: result => {
@@ -325,6 +328,11 @@ public static partial class CompileCommand {
                 if (result.GetValue(option: checkOption) && (result.GetValue(option: writtenOption) is not null)) {
                     result.AddError(errorMessage: "--check writes nothing, so it takes no --written report.");
                 }
+                if ((result.GetValue(option: entryOption) is { Length: > 0 }) && (((result.GetValue(argument: pathArgument)?.Length ?? 0) > 0) || (result.GetValue(option: copyOption) is { Length: > 0 }))) {
+                    result.AddError(errorMessage: "--entry names what the run ships, so it takes no source paths and no --copy.");
+                }
+            } else if (result.GetValue(option: entryOption) is { Length: > 0 }) {
+                result.AddError(errorMessage: "--entry names the packages a --tree run ships and requires --tree.");
             } else if (result.GetValue(option: copyOption) is { Length: > 0 }) {
                 result.AddError(errorMessage: "--copy names the files a --tree run ships and requires --tree.");
             } else if (result.GetValue(option: checkOption)) {
@@ -345,6 +353,20 @@ public static partial class CompileCommand {
             using var measurement = parseResult.GetValue(measureOption) ? new CompilationMeasurement() : null;
             var paths = (parseResult.GetValue(argument: pathArgument) ?? []);
             var copy = (parseResult.GetValue(option: copyOption) is { Length: > 0 } named ? named : null);
+
+            if ((parseResult.GetValue(option: entryOption) is { Length: > 0 } entries) && (parseResult.GetValue(option: treeOption) is { } shippedTree)) {
+                WorldShipment shipment;
+
+                try {
+                    shipment = WorldShipment.OfEntries(entries: entries, tree: Path.GetFullPath(path: shippedTree));
+                } catch (InvalidDataException exception) {
+                    return CliExit.Refuse(verb: "compile", what: "--entry", why: exception.Message);
+                }
+
+                Console.WriteLine(value: $"compile: the entries read {shipment.Packages.Count} package(s) ({string.Join(separator: ", ", values: shipment.Packages.Select(selector: static root => Path.GetFileName(path: root)))}) and {shipment.Files.Count} loose file(s); compiling {shipment.Sources.Count} source(s).");
+                paths = [.. shipment.Sources];
+                copy = [.. shipment.Copy];
+            }
 
             if ((paths.Length == 0) && (parseResult.GetValue(option: treeOption) is { } sourceTree)) {
                 paths = [.. TreeFiles(copy: copy, root: Path.GetFullPath(path: sourceTree)).Where(predicate: IsTreeSource)];

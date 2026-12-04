@@ -61,13 +61,13 @@ change. What is still wrong:
    check, a release, a test). The edit loop belongs to the World and the
    editor, and `puck compile --watch` is deleted.
 
-**What the owner settled** ([below](#what-the-owner-settled)): a granted
-author may live-edit a published world; saved files drive the running World
-first; World Studio stays a browser sandbox and utility.
+**What the owner settled** ([the runtime decision](../../decisions/runtime-and-delivery.md#the-runtime),
+under "Live authoring"): a granted author may live-edit a published world;
+saved files drive the running World first; World Studio stays a browser
+sandbox and utility.
 
-**Where the build order stands** ([below](#build-order)): steps 1 and 2 are
-built; steps 3 and 4 are built in part, with what is left named in each; steps
-5 to 11 are not started.
+**Open build order** ([below](#build-order)): step 3's row-level remainder,
+step 10's template-statement remainder, and steps 5 to 9 and 11.
 
 ## What was measured
 
@@ -582,17 +582,16 @@ What changes is where it comes from and where it goes:
 | Describes | The source revision the authority took against the new one | The same |
 | Pinned by | Content pins of both revisions | The same pins, kept as a digest over row digests, so checking them costs what the delta costs |
 | Applied as | One journal entry for the accepted source edit, installed by `WorldDocument.ReloadInstallKindOf` | Section-scoped admission for granted authors on published worlds |
-| A row both changed | The source's value wins and the verdict names the row | The same for an author's save, since saved files drive the running World first ([what the owner settled](#what-the-owner-settled)); a release over a live world keeps the runtime plan's refusal by row |
+| A row both changed | The source's value wins and the verdict names the row | The same for an author's save, since saved files drive the running World first ([the runtime decision](../../decisions/runtime-and-delivery.md#the-runtime)); a release over a live world keeps the runtime plan's refusal by row |
 | Recorded as | A path and a content hash | The delta's bytes |
 | Sent to a remote authority as | The patch, operator only | The same bytes, admitted like any mutation |
 
 Describing the change between two source revisions, never against the live
-document, is what lets the file and the World be edited together, and that
-part is built: the authority holds the source revision it last took
-(`WorldServer.SourceRevision`), every row the live session changed and the
-file did not keeps its live value, and a state row is seeded again only when
-the delta changes its declaration. Section-scoped admission and tape
-recording of the delta remain.
+document, is what lets the file and the World be edited together. The
+authority holds the source revision it last took (`WorldServer.SourceRevision`),
+every row the live session changed and the file did not keeps its live value,
+and a state row is seeded again only when the delta changes its declaration.
+Section-scoped admission and tape recording of the delta remain.
 
 This is the release transition at the size of one save. The runtime plan's
 authored delta between two releases, applied as admitted changes and refused
@@ -798,16 +797,14 @@ read and validations. Add new counts here when a check needs them. Step 9
 needs nothing from the others and can start at any time;
 the rest follow the order given unless a step says otherwise.
 
-Steps 1 and 2 are built. The three bookkeeping costs are gone
-([the language and its compiler](#the-language-and-its-compiler) describes the
-code now), and `WorldCompileSession` is the one door into the compiler for every
-host, with library parses shared by content (`PuckSourceTable`). What step 2
-did not merge goes elsewhere: the held composed images in
-`WorldDefinitionFileSource` go with step 6's content keys, `WorldSourceIndex`
-stays a static index the session reads, and the cartridge vocabulary's own
-stage order is in [the duplicates](#duplicates-to-remove).
+`WorldCompileSession` owns every host's compile entry with library parses
+shared by content (`PuckSourceTable`). What remains unmerged goes elsewhere:
+the held composed images in `WorldDefinitionFileSource` go with step 6's
+content keys, `WorldSourceIndex` stays a static index the session reads, and
+the cartridge vocabulary's own stage order is in
+[the duplicates](#duplicates-to-remove).
 
-3. **Deltas from changed sources.** Built in part: a value edit recompiles
+**Step 3. Deltas from changed sources.** Built in part: a value edit recompiles
    only the source it is in, because a compile rests on what the siblings it
    resolved a name among claim (`CompileInputKind.Claims`), not on their
    bytes; a recomposition reuses layers with unchanged inputs,
@@ -831,50 +828,15 @@ stage order is in [the duplicates](#duplicates-to-remove).
    source lowered, a handful of rows merged and no whole-document
    serialization, and the incremental-equals-clean law passes over an edit
    corpus drawn from the debug world.
-4. **Join the door.** Built. `WorldSourceWatch` submits a saved edit through
-   the reload boundary. The authority merges the change over the live
-   document, names conflicts where the source wins and records the accepted
-   overlay as one undo entry. The merged document holds the live document's
-   own instance of every row the edit left alone. The keyed merge adopts only
-   changed rows, and `WorldDefinitionMembers.Replace` shares unchanged rows after
-   reading and resolving a replacement. Presentation delivery therefore
-   carries only the changed creation and shade rows, and
-   value delivery uses changed snapshot rows. `world.undo` takes back the
-   acting principal's last edit, not the World's entries recorded after it
-   (sweeps, searches, field writes, rule effects and scoped replays are
-   replayed, never undone), and `world.redo` restores it in place
-   ([several authors](#several-authors-at-once) holds the conflict rule). A
-   replayed patch reads again only the rows it names
-   (`WorldDefinitionMembers.ApplyPatch`, `world.boot.patch-rows-read`), and the
-   World's entries ahead of the journal's first edit fold into the base at the
-   end of the tick that edit lands on, so they cost an undo neither compose nor
-   journal depth (`WorldPersistence.FoldJournal`). An undo
-   of a value or presentation edit is the same narrow install: the undone
-   entries are composed alone again over the replay's document at the first of
-   them, and when they changed only state row values, or only creations in what
-   shading reads and shade programs, exactly those rows are set on the live
-   document to the replay's values
-   (`WorldPersistence.ToggledEdit`) and installed through the narrow install a
-   reload uses (`WorldDocument.TryInstallEdit`, kind named by
-   `WorldDocument.ReloadInstallKindOf`), which validates the rows it moves
-   once; no intermediate replay document is validated. The session's arena,
-   deals and draws carry over. The
-   [live edit path](../iteration.md#open-work) describes the
-   mechanisms and counters. Section-scoped admission for remote authors stays
-   with the [published-world decision](#what-the-owner-settled). *Check:* a
-   one-colour save in the debug world reads one row per delivery
-   (`world.boot.presentation-rows-delivered` over
-   `world.boot.presentation-deliveries`), and undoing it adds one
-   presentation install and no full install; a one-value save and its undo add
-   one value install each, the undo one `world.boot.undo-narrow-installs` and
-   one `world.boot.patch-rows-read` per patch replayed.
-5. **Narrow the remaining document checks** for the delta and for
+
+**Step 5. Narrow the remaining document checks** for the delta and for
    `world.row.set` alike. Start with state declarations and the shared checks
    still in the `document` partition, then make a full reload validate its
    delta. The [disclosure checkpoint](../disclosure.md#validation-partition-checkpoint)
    tracks the remaining dependencies. Use `world.boot.validations` to check
    how many units each edit reaches.
-6. **Content keys.** One store, products named by input digests and reached
+
+**Step 6. Content keys.** One store, products named by input digests and reached
    code, composed images and path keys deleted, the bound restated. The
    composition store now persists layers by their inputs and the code
    that shapes them. It keeps the result of the code walk for the same build,
@@ -887,12 +849,14 @@ stage order is in [the duplicates](#duplicates-to-remove).
    bake's stage keys already share (`CodeClosure`), never a third. *Check:* two
    checkouts at one commit share every entry (hits counted, no misses), and an
    edit to a renderer file misses no compile.
-7. **Record the delta.** The tape holds a file edit's delta bytes. Not
+
+**Step 7. Record the delta.** The tape holds a file edit's delta bytes. Not
    started: a recorded reload is still its kind, origin path and content hash,
    and a replay reads the file again. *Check:* `puck test --reproduce` over a
    scenario that edits a source mid-run passes with the working tree restored
    to its starting state.
-8. **Save by derivation.** Carry derivations for literals, `let`s and
+
+**Step 8. Save by derivation.** Carry derivations for literals, `let`s and
    template arguments; bound each save by the delta it produces; write
    against file digests; decompile shading programs as blocks; fix the debug
    world's refusal. Not started: `WorldDecompiler` still has no case for a
@@ -900,11 +864,13 @@ stage order is in [the duplicates](#duplicates-to-remove).
    `world.row.set` on a template-written creation saves into the call that
    passed it, `puck format --check` still passes, `git diff` shows that one
    span, and the decompile round trip holds over the shade corpus.
-9. **One built CLI.** The CLI in the build store, the stub as `puck`, the
+
+**Step 9. One built CLI.** The CLI in the build store, the stub as `puck`, the
    reinstall and lane-copy procedures deleted from the skills. *Check:* in a
    fresh worktree `puck --version` names that worktree's sources with no
    manual step, and a rebuild while the language server runs succeeds.
-10. **Keep template expansions.** Built for values: the compile session keeps
+
+**Step 10. Keep template expansions.** Built for values: the compile session keeps
     every call of a document-level `function` with value arguments and every
     document-level `let`'s value, each with a record of what it read, and a
     later compile is served each one whose reads still stand
@@ -922,30 +888,11 @@ stage order is in [the duplicates](#duplicates-to-remove).
     through a function or a `let` is served. *Check:* a value tuned through a
     shared `let` and the same value as a literal reach the frame with the same
     counted lowering work.
-11. **The editor on the World's session.** The language server over an
+
+**Step 11. The editor on the World's session.** The language server over an
     attachment, fragments diagnosed in their world, the grammar generated.
-    *Check:* an error introduced in `valley.puck` that only the composed
+    *Check:* an error introduced in a gallery source that only the composed
     world refuses appears on its line in the editor without a reload.
-
-## What the owner settled
-
-1. **A granted author may live-edit a published world (the owner's ruling).**
-   The edit is a delta through the world's own door under its own grants,
-   durable in its journal, and a release refuses to overwrite a live row it
-   conflicts with, as the runtime plan already requires. The grant is the one
-   the disclosure plan designs. Every zone being a world with its own authors is
-   the point of the model.
-2. **Saved files drive the running World first (the lead's call, which the
-   owner delegated).** The file is the truth and Git sees it; type-through
-   preview from an unsaved buffer is a later opt-in the author switches on.
-3. **World Studio stays a browser sandbox and utility (the owner's ruling):**
-   a visitor reads and tries a world's rules over official builds with nothing
-   installed. It does not become the editor for a running World; an editor
-   attached to a World's session, step 11, is its own tool and shares the one
-   compiler rather than World Studio's preview engine.
-4. **A World a local operator boots from a source tree watches its sources from
-   boot (the lead's call):** `world.watch` starts on for that case and stays off
-   for a published or remote authority.
 
 ## Verification requests
 
@@ -953,9 +900,16 @@ stage order is in [the duplicates](#duplicates-to-remove).
   change in `day.puck`, then `world.reload`. Read its `world.iteration` line
   and `host.log category sdf.mesh-bake`. Expected with today's code: no group
   bakes, `builds=0`, and a relight of the whole window, since the materials
-  key moves. It gives step 4 its first seconds for a saved look edit, and says
-  how much of what remains is the lighting work in
+  key moves. It gives the reload door its first seconds for a saved look edit,
+  and says how much of what remains is the lighting work in
   [the iteration plan](../iteration.md#open-work).
+- **What a narrow reload and its undo install.** In the debug world, save a
+  one-colour edit and read one row per delivery
+  (`world.boot.presentation-rows-delivered` over
+  `world.boot.presentation-deliveries`). Undoing it adds one presentation
+  install and no full install. Save a one-value edit and undo it: each adds one
+  value install, and the undo adds one `world.boot.undo-narrow-installs` and
+  one `world.boot.patch-rows-read` per patch replayed.
 - **World Studio on the debug world.** Run the studio's island check on the
   debug world as it stands. The native compile peaks above 2 GB, which is
   near what a browser allows a 32-bit WebAssembly module (4 GB at most), and
@@ -963,8 +917,8 @@ stage order is in [the duplicates](#duplicates-to-remove).
   composed to a few hundred kilobytes. It decides whether the studio needs
   the session's row-level memory before anything else there, and whoever
   runs it refreshes that README's table.
-- **Steps 1 to 4 on a quiet machine.** Frozen builds from before step 1 and
-  from the current tip, `puck compile worlds/debug/debug.puck --validate
+- **The compile session and the reload door on a quiet machine.** Frozen
+  builds from before the compile session and from the current tip, `puck compile worlds/debug/debug.puck --validate
   --measure` three times each with the cache warm, and in a headless World
   one `world.reload` of a one-colour edit to `day.puck`, the first after boot
   and a second. The counts already decided the steps; the timing says what the

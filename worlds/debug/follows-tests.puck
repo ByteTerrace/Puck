@@ -9,17 +9,21 @@ references [
   { document: "follows-leader", name: "leader" }
 ]
 
+// Nothing else here runs the leader, so its row starts it for the follows (`starts`): a follow alone starts nothing.
 destinations [
-  { durability: persisted, name: "leader", reference: "leader", scope: global }
+  { durability: persisted, name: "leader", reference: "leader", scope: global, starts: true }
 ]
 
+// This world's `day` authors a 60-second day, twenty-four times as fast as its leader's 1440-second one: an adoption
+// carries the leader's rate with its hour, so the authored rate moves the row only until the leader is first heard,
+// and the two read alike after.
 state {
   world [
     {
       name: "day"
       kind: "Fixed"
       value: "0"
-      advance { perSecondNumerator: 1, perSecondDenominator: 1440 }
+      advance { perSecondNumerator: 1, perSecondDenominator: 60 }
       follows { destination: "leader" }
     }
     { name: "pulls", kind: "Int", value: 0, follows { destination: "leader" } }
@@ -36,5 +40,17 @@ test "a followed row adopts its leader's day, its leap and its counter" {
     day > 0.75
     day < 0.76
     pulls == 1
+  }
+}
+
+// Six hundred ticks at 30 Hz are twenty seconds, so the leader's day reads 0.75 + 20/1440 = 0.76389, give or take the
+// tick or two that stands between the two worlds; at this row's own authored pace it would read a third of a day on.
+test "a followed row keeps its leader's rate between adoptions" {
+  when {
+    ticks 600
+  }
+  expect {
+    day > 0.7636
+    day < 0.7642
   }
 }

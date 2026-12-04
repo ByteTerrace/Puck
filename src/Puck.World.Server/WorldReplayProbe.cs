@@ -190,8 +190,7 @@ public sealed partial class WorldReplayTape {
         if (instance.Link is not LoopbackTransport transport) {
             throw new InvalidOperationException(message: $"Authority '{instance.Name}' has no local replay input stream.");
         }
-        instance.Tape ??= CompanionTape(row: instance, transport: transport);
-        return instance.Tape.ObserveReplay();
+        return RowTape(row: instance, transport: transport).ObserveReplay();
     }
 
     internal void DetachProbe(WorldReplayProbe probe) { m_probes.Remove(item: probe); RefreshCapture(); }

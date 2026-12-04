@@ -1,6 +1,6 @@
 # Running a World
 
-From the checkout being verified, use the Puck Operator. Supply the absolute `checkout` and the `document` to `puck_world_start`. For a pending start, wait on its `startId` with `puck_world_start_wait`. Use the returned attachment ID or PID in `puck_exec`, `puck_capture_frame` and `puck_world_stop`. Stop only an owned World. The start isolates state and takes the GPU lease for a windowed World.
+From the checkout being verified, use the Puck Operator. Supply the absolute `checkout` and the `document` to `puck_world_start`. For a pending start, wait on its `startId` with `puck_world_start_wait`. Use the returned attachment ID or PID in `puck_exec`, `puck_capture_frame` and `puck_world_stop`. Stop only an owned World. The start isolates state and takes the GPU lease for a windowed World. A start with `measure: true` takes the machine's quiet reservation instead and holds it until the World stops, so the World's timings stamp `quiet` rather than `no verdict` ([reading provenance](../../../../docs/reference/cli.md#reading-provenance)); it holds back every lane's heavy, build and GPU work meanwhile, so stop it as soon as the readings are in.
 
 Finish staging source files before a start: `WorldArtifactKey` reads Git status as well as file contents, so staging while the start waits for the build lease can invalidate it. Never repeat a start while its `startId` is pending.
 

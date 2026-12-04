@@ -61,7 +61,7 @@ public sealed record BrowserPresentationCost(
 /// <summary>The shared authored cost report projected onto the browser wire. Preview-host capability refusals
 /// do not reduce the document's cost; the same definition has the server's report.</summary>
 public sealed record BrowserCostReport(
-    string ModelId, string? EvidenceDigest, string Scope, int SimulationRateHz, string StepAllowanceCycles,
+    string ModelId, string Scope, int SimulationRateHz, string StepAllowanceCycles,
     BrowserCostBound RecurringBound, BrowserCostBound SearchReservations, BrowserCostBound TotalBound,
     BrowserCostBound EditBurstBound, bool Admitted, string HeuristicWorkUnitsPerTick,
     IReadOnlyList<BrowserCostContributor> Contributors, IReadOnlyList<BrowserCostSource> ContributorSources,
@@ -69,7 +69,7 @@ public sealed record BrowserCostReport(
 ) {
     /// <summary>Projects an existing analysis without compiling or repricing any program.</summary>
     public static BrowserCostReport From(WorldCostReport report) => new(
-        report.ModelId, report.EvidenceDigest, report.Scope, report.SimulationRateHz,
+        report.ModelId, report.Scope, report.SimulationRateHz,
         report.StepAllowanceCycles.ToString(provider: CultureInfo.InvariantCulture),
         BrowserCostBound.From(bound: report.RecurringBound), BrowserCostBound.From(bound: report.SearchReservations),
         BrowserCostBound.From(bound: report.TotalBound), BrowserCostBound.From(bound: report.EditBurstBound), report.Admitted,

@@ -1,18 +1,19 @@
 # Illumination
 
-Direct light admission by contribution, role-indexed shadow cascades (`SdfLights.RoleSlot`, `SdfMeshShadowCascades`), probe fallback past cascades (`sdfShadowRoleCoverage`), GPU probe tracing and relighting (`SdfMeshProbeGpuWork` on `SdfGpuWork`), and static-floor tracing (`SdfMeshDraw.Trace`, `SdfMeshTraceJudge`) are built. Decisions live in [rendering decisions](../decisions/rendering.md#global-illumination).
+Direct light, role-indexed shadow cascades (`SdfLights.RoleSlot`, `SdfMeshShadowCascades`) and GPU probe tracing (`SdfMeshProbeGpuWork` on `SdfGpuWork`): decisions live in [rendering decisions](../decisions/rendering.md#global-illumination).
 
 ## Open build steps
 
-1. **Direct light remainder:** after [visibility](visibility.md)'s caster culling (V5), fold the eye-centred cascade set and terrain far shadow map (`SdfMeshShadowCascades.DistantEntry`) into one primary-role set; clear glass shadows by tile; scale shadow/AO biases and `NormalBias` with body/scene scale. Verify sun/moon role exchange and far-shadow captures on both backends.
-2. **Lighting proportional to change:**
+1. **A display's light in the volume:** a display (a `screens[]` row, or a session screen with any projection but `window`) lights views only as direct `ScreenEmission`. `SdfMeshIrradiance.NoteCapture` admits an opening's light only for a portal window (`WorldPrototypeFacets.IsOpening`), so a display's light never bounces. Bring every display's emission into the relight through the same emitter path as a window, labelled with its reduction so a cut withdraws it (`SdfMeshIrradiance.Withdraw`). *Check:* in the session-cut lab, a display's emission lights the room it faces through the volume, with no portal counterpart (`world.probe` near the screen reads its colour). After a cut, `[sdf.mesh-gi]` shows `withdrawals=` incremented and `floor=` raised, and those probes read unlit.
+2. **Direct light remainder:** after [visibility](visibility.md)'s caster culling (V5), fold the eye-centred cascade set and terrain far shadow map (`SdfMeshShadowCascades.DistantEntry`) into one primary-role set; clear glass shadows by tile; scale shadow/AO biases and `NormalBias` with body/scene scale. Verify sun/moon role exchange and far-shadow captures on both backends.
+3. **Lighting proportional to change:**
    - Replace the two CPU sky renderers (`SdfSkyEnvironmentRefresh.Owes` and frame-thread capture) with one GPU sky pass.
    - Store indirect light per source group and combine at publication (after pricing memory against `SdfProgramBuilder.MaxScreenSurfaces`) so colour/intensity changes to one light or screen need zero retraces.
    - Rescale unreached probes by mean sun/sky change while non-multiply edits relight the grid, and stop lockstep moving-sun ticks from relighting the whole window every tick.
-3. **Bitmask ambient occlusion and bent normal:** replace the 8-tap AO obscurance with a visibility-bitmask march over the depth pyramid and carry the bent normal into the visibility record and probe gather. *Check:* foliage free of dark halos in `world.debug-view ao` with `surface` GPU time held.
-4. **Lights and screens:** add LTC area lighting for screens, portal openings and rectangles; bring screens into the unified light selection (range from luminance/area, probe visibility, wake bright out-of-view screens); add budgeted local spot/point shadow residency with named overload deferral. Also evaluate a per-screen-cell shadow ray (through the existing any-hit probe trace) for traced ranged lights to fix coarse probe-spaced floor shadow patches.
-5. **Openings, area emitters and shared probe pool:** represent static emitting faces as area emitters sharing step 2's store; carry disclosure-gated pre-exposure light across portal openings ([disclosure](disclosure.md)); unify probe pools across residencies under one `Lighting` budget with an authored probe-level table in `worlds/standard/`.
-6. **Rule-driven day-cycle hold:** add a rule effect that writes a clock row's advance so worlds can pause/hold time without `world.row.set`.
+4. **Bitmask ambient occlusion and bent normal:** replace the 8-tap AO obscurance with a visibility-bitmask march over the depth pyramid and carry the bent normal into the visibility record and probe gather. *Check:* foliage free of dark halos in `world.debug-view ao` with `surface` GPU time held.
+5. **Lights and screens:** add LTC area lighting for screens, portal openings and rectangles; bring screens into the unified light selection (range from luminance/area, probe visibility, wake bright out-of-view screens); add budgeted local spot/point shadow residency with named overload deferral. Also evaluate a per-screen-cell shadow ray (through the existing any-hit probe trace) for traced ranged lights to fix coarse probe-spaced floor shadow patches.
+6. **Openings, area emitters and shared probe pool:** represent static emitting faces as area emitters sharing step 3's store; carry disclosure-gated pre-exposure light across portal openings ([disclosure](disclosure.md)); unify probe pools across residencies under one `Lighting` budget with an authored probe-level table in `worlds/standard/`.
+7. **Rule-driven day-cycle hold:** add a rule effect that writes a clock row's advance so worlds can pause/hold time without `world.row.set`.
 
 ## Cel shading
 

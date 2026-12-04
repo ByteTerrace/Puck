@@ -1,8 +1,7 @@
 # MMO foundations: attacks on the synthesis
 
-This page is a record of a research round, kept as evidence and not
-maintained; what the round settled is stated in
-[the worlds and federation register](../worlds-and-federation.md).
+This second attack pass belongs to [the MMO foundations record](synthesis.md),
+which says how the round's pages are kept and where its rulings now live.
 
 The second attack pass of the MMO foundations round.
 [The first pass](attacks.md) attacked the world model as the code builds it;
@@ -90,7 +89,7 @@ document id (`WorldTick.StepCore` in
 
 A screen onto a nested destination observes as the owning world's
 authority, into the owning world's mirror
-(`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:357-360`):
+(`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:373-376`):
 
 ```csharp
         if (target!.Server.TryObserveAsSession(

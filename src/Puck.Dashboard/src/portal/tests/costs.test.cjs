@@ -6,7 +6,7 @@ const { wrapRawExports } = require('../src/native/inlineHost.ts');
 test('cost facade keeps large cycle counts exact and unresolved counts absent', async () => {
   const missing = { kind: 'Unmodeled', cycles: null, reason: 'missing evidence' };
   const engine = wrapRawExports({ Costs: () => JSON.stringify({ ok: true, report: {
-    modelId: 'test', evidenceDigest: 'digest', scope: 'authored simulation', simulationRateHz: 30,
+    modelId: 'test', scope: 'authored simulation', simulationRateHz: 30,
     stepAllowanceCycles: '9223372036854775807', recurringBound: missing, searchReservations: { kind: 'Known', cycles: '0', reason: null },
     totalBound: missing, editBurstBound: { kind: 'Overflow', cycles: null, reason: null }, admitted: false,
     heuristicWorkUnitsPerTick: '42', issues: ['missing evidence'],

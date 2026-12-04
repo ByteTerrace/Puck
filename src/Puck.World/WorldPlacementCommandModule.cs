@@ -17,12 +17,12 @@ namespace Puck.World;
 /// analyzer ceiling.
 /// </summary>
 /// <remarks>Every census but <c>world.faces</c> accepts a trailing <c>instance:&lt;name&gt;</c> token that redirects
-/// the read from the boot world onto a named running instance's own population/document — the same grammar
-/// <c>PlayerCommandModule.TryStripInstanceToken</c> and <see cref="WorldRateCommandModule"/> already establish
-/// (see <see cref="TryResolveInstance"/>). <c>world.faces</c> has no instance-addressed form: screens, the
+/// the read from the boot world onto a named running instance's own population/document, resolved by the console's one
+/// token resolver (<see cref="WorldConsoleAuthorityExtensions.TryResolveInstanceToken"/>). <c>world.faces</c> has no
+/// instance-addressed form: screens, the
 /// derived-face index space, and session binding are the boot instance's own presentation state, and a spawned
 /// instance carries neither a client nor a real machine host to bind them from.</remarks>
-internal sealed partial class WorldPlacementCommandModule(WorldServer server, WorldScreenBinder binder, WorldInstanceHost instances, WorldSessionResolver resolver, IServerLink link, WorldDeferredVerbEchoes echoes) : ICommandModule {
+internal sealed partial class WorldPlacementCommandModule(WorldServer server, WorldScreenBinder binder, WorldInstanceHost instances, WorldSessionResolver resolver, IServerLink link, WorldDeferredVerbEchoes echoes, IWorldConsoleAuthority authority) : ICommandModule {
     private static readonly CommandForms WorldPlacementsForms = CommandForms.Of(verb: "world.placements", "[instance:<name>]");
     private static readonly CommandForms WorldInhabitantsForms = CommandForms.Of(verb: "world.inhabitants", "[instance:<name>]");
     private static readonly CommandForms WorldAttachmentsForms = CommandForms.Of(verb: "world.attachments", "[instance:<name>]");
@@ -480,10 +480,14 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
                     : "?"
                 );
                 var arrivalToken = WorldDestinationTokens.ArrivalToken(arrival: portal.Arrival);
-                var counterpartText = ((portal.Arrival == WorldPortalArrival.Mapped)
-                    ? $" counterpart={portal.Counterpart}"
-                    : ""
-                );
+                // An origin door's counterpart is each traveller's own; it names the fallback a traveller with no way
+                // back takes.
+                var counterpartText = (portal.ReturnsToOrigin
+                    ? $" counterpart=origin fallback={((portal.Fallback is { } fallback) ? $"{fallback.Destination}/{fallback.Counterpart}" : "refused")}"
+                    : ((portal.Arrival == WorldPortalArrival.Mapped)
+                        ? $" counterpart={portal.Counterpart}"
+                        : ""
+                    ));
                 var capacityText = ((portal.Capacity is { } capacity)
                     ? capacity.ToString(provider: CultureInfo.InvariantCulture)
                     : "population"
@@ -567,48 +571,28 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
     // Resolves the optional trailing `instance:<name>` token: absent addresses the boot instance (null), a single
     // matching token addresses a named running instance, and anything else — a second token, 'instance:boot', an
     // empty name, or an unknown name — is refused by name rather than silently answering for the boot world.
-    private bool TryResolveInstance(in WireArgs args, CommandForms forms, out WorldInstance? instance, out CommandResult? error) {
-        if (args.Count == 0) {
-            instance = null;
-            error = null;
-
-            return true;
-        }
-
-        if (args.Count > 1) {
-            instance = null;
-            error = forms.Refuse(got: args[1].ToString());
-
-            return false;
-        }
-
-        if (!WorldArgs.IsInstanceToken(token: args[0])) {
-            instance = null;
-            error = forms.Refuse(got: args[0].ToString());
+    private bool TryResolveInstance(CommandContext context, in WireArgs args, CommandForms forms, out WorldInstance? instance, out CommandResult? error) {
+        if (!authority.TryResolveInstanceToken(
+            args: in args,
+            context: context,
+            count: out var count,
+            error: out var refusal,
+            named: out instance,
+            verb: forms.Verb
+        )) {
+            error = refusal;
 
             return false;
         }
 
-        return WorldInstanceArgs.TryResolveInstance(
-            token: args[0],
-            verb: forms.Verb,
-            instances: instances,
-            instance: out instance,
-            error: out error
-        );
+        error = ((count == 0)
+            ? null
+            : forms.Refuse(got: args[0].ToString()));
+
+        return (error is null);
     }
-    // Splices ` instance:<name>` just inside a bracketed echo's closing ']' — the same surgery
-    // PlayerCommandModule.WithInstanceTag uses, so a script can tell which instance answered. A no-op for the boot
-    // instance (null): its own echoes carry no tag.
-    private static string WithInstanceTag(string text, WorldInstance? instance) =>
-        ((instance is not null)
-            ? CommandEcho.SpliceTag(
-                prefix: WorldArgs.InstanceTokenPrefix,
-                text: text,
-                value: instance.Name
-            )
-            : text
-        );
+    // Tags an answer with the named instance that gave it (WorldArgs.TagInstance); the boot world's (null) carries none.
+    private static string WithInstanceTag(string text, WorldInstance? instance) => WorldArgs.TagInstance(instance: instance?.Name, text: text);
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
@@ -622,6 +606,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldPlacementsForms
@@ -649,6 +634,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldInhabitantsForms
@@ -691,6 +677,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldAttachmentsForms
@@ -713,6 +700,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldTurnsForms
@@ -733,20 +721,19 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             forms: WorldRegionForms,
             description: WorldRegionForms.Spelling + $" — Reports one placement region's live occupancy (Immediate): count= is the number of bodies the region pass holds latched inside it, the count a rule's region(...) reads and body.place lists from; occupants= lists them (at most {MaxRegionOccupantsListed}, each body:<index>@(x, y, z)); measured= is the number of active bodies whose position the region's volume holds in the frame the pass last sensed it in, read now; stale= names bodies latched but not inside, and missed= bodies inside but not latched, either of which means the latches drifted from the bodies. A trailing instance:<name> token reads a named running instance's population instead of the boot world's.",
             handler: (context, args) => {
-                if ((args.Count is < 1 or > 2) || WorldArgs.IsInstanceToken(token: args[0])) {
-                    return WorldRegionForms.Refuse();
+                if (!authority.TryResolveInstanceToken(
+                    args: in args,
+                    context: context,
+                    count: out var count,
+                    error: out var tokenError,
+                    named: out var instance,
+                    verb: WorldRegionForms.Verb
+                )) {
+                    return tokenError;
                 }
 
-                WorldInstance? instance = null;
-
-                if ((args.Count == 2) && !WorldInstanceArgs.TryResolveInstance(
-                    token: args[1],
-                    verb: WorldRegionForms.Verb,
-                    instances: instances,
-                    instance: out instance,
-                    error: out var tokenError
-                )) {
-                    return tokenError!.Value;
+                if (count != 1) {
+                    return WorldRegionForms.Refuse();
                 }
 
                 var text = DescribeRegion(placementId: args[0].ToString(), server: (instance?.Server ?? server));
@@ -763,6 +750,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldPortalsForms
@@ -785,6 +773,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldDestinationsForms
@@ -807,6 +796,7 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
             handler: (context, args) => {
                 if (!TryResolveInstance(
                     args: in args,
+                    context: context,
                     error: out var tokenError,
                     instance: out var instance,
                     forms: WorldAdjacenciesForms

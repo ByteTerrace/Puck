@@ -168,8 +168,6 @@ public sealed partial record WorldCostReport(
     IReadOnlyList<string> Issues,
     RuleWork HeuristicWorkUnitsPerTick
 ) {
-    /// <summary>Gets the exact coefficient evidence identity; the model name alone does not identify its prices.</summary>
-    public string? EvidenceDigest { get; init; }
     /// <summary>Gets the work sheet in units. These units are not cycles.</summary>
     public WorldRuleWorkBudget WorkBudget { get; init; }
     /// <summary>Gets the sheet in time on every device the world authors, against the tick's rule budget: what
@@ -269,7 +267,6 @@ public sealed partial record WorldCostReport(
             Issues: issues.AsReadOnly(),
             HeuristicWorkUnitsPerTick: budget.WorkUnitsPerTick
         ) {
-            EvidenceDigest = model.EvidenceDigest,
             ContributorSources = WorldCostSource.From(definition: definition),
             Presentation = WorldPresentationCost.Measure(definition: definition),
             Resources = WorldResourceDimensions.Measure(definition: definition),

@@ -316,9 +316,9 @@ source-blended APNG frames are supported—sub-rectangle and `over`-blended
 frames are refused.
 
 This is a minimal codec pair, not a general image library: just enough to
-round-trip the files Puck itself writes and bakes, including `Puck.Text`'s
-font atlas artifacts (`FontAtlasArtifactWriter` / `FontAtlasImageDataLoader`)
-and `Puck.Recording`'s capture stills (`CaptureSink`).
+round-trip the files Puck itself writes and bakes, including the font atlas
+images `Puck.Text` reads (`FontAtlasImageDataLoader`) and `Puck.Recording`'s
+capture stills (`CaptureSink`).
 
 ## QR encoding
 

@@ -1,14 +1,16 @@
 using System.CommandLine;
 using System.Text;
 
+using Puck.Cli.Docs;
+
 namespace Puck.Cli.Packaging;
 
 // The `puck packages` verb: enumerates every csproj under src/ that opts into packing (<IsPackable>true</IsPackable>,
 // see build/Packaging.targets) by the <PackageId> `dotnet pack` reads, and writes the site page's GENERATED package
 // section from that list, or checks it, through CliGeneratedFile.
 public static class PackagesCommand {
-    private const string GeneratedBegin = "<!-- GENERATED: puck packages -->";
-    private const string GeneratedEnd = "<!-- /GENERATED -->";
+    private static readonly string GeneratedBegin = MarkdownSyntax.GeneratedSectionBegin(source: "puck packages");
+    private const string GeneratedEnd = MarkdownSyntax.GeneratedSectionEnd;
     private const string Page = "docs/site/index.html";
 
     private readonly record struct PackageEntry(string Id);

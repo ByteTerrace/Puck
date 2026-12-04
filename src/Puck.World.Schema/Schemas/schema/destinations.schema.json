@@ -87,6 +87,11 @@
         ],
         "default": null,
         "title": "WorldGroupSelector"
+      },
+      "starts": {
+        "description": "Whether this world\u0027s standing reads of the destination start its world when none runs. A standing read is a link a world holds for as long as it runs, opened and closed by nothing: a followed row (WorldStateFollow), a sky view (View) and an adjacency\u0027s neighbour (WorldAdjacency). Absent, the neutral default, a standing read reads the destination only while something else runs it (a traveller\u0027s arrival, a door\u0027s or a screen\u0027s window, the host) and starts nothing, so starting a world never starts every world its links reach. A traveller\u0027s crossing and a window a world places start the destination whatever this says.",
+        "type": "boolean",
+        "default": false
       }
     },
     "required": [

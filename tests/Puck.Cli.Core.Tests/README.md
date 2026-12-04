@@ -9,7 +9,7 @@ output can release a final stdin command without closing input early, and that
 early exit and timeout remain bounded. The suite references `Puck.Cli.Core`
 and the shared run-directory policy's `Puck.Confinement` leaf.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

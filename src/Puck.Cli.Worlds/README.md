@@ -1,6 +1,6 @@
 # Puck.Cli.Worlds
 
-Puck.Cli.Worlds holds the world-authoring verbs: `compile`, `decompile`, `lint`, `lsp`, `migrate`, `embed`, `test`, `creation`, `registry` and `vocabulary`, with the machine vocabulary they compose (`CliWorldVocabulary`). It is also an executable of its own, which `puck parity` runs to compile its tree in a process of its own.
+Puck.Cli.Worlds holds the world-authoring verbs: `compile`, `decompile`, `lint`, `lsp`, `migrate`, `embed`, `test`, `creation`, `registry` and `vocabulary`, with the machine vocabulary they compose (`CliWorldVocabulary`). `puck` composes them beside every other verb.
 
 ## Documentation
 

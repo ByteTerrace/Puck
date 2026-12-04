@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Globalization;
 using System.Text.Json;
+using Puck.Hosting;
 using System.Text.Json.Serialization;
 using Puck.Abstractions;
 using Puck.Assets.Documents;
@@ -147,8 +148,11 @@ public static class MeasureCommand {
             try {
                 using var quiet = await CliLease.AcquireQuietAsync(leases, parse.GetValue(option: holder)!, TimeSpan.FromSeconds(seconds: waiting), clock, checkout, deadline.Token, ProcessInspection.IsAncestor).ConfigureAwait(continueOnCapturedContext: false);
 
-                if ((settling > 0) && (await settleWait(TimeSpan.FromSeconds(seconds: settling), TimeSpan.FromSeconds(value: (waiting + ((double)settling))), Console.Error, deadline.Token).ConfigureAwait(continueOnCapturedContext: false) is { } reason)) {
-                    return CliExit.Refuse(verb: "measure run", what: "settle", why: reason);
+                if (settling > 0) {
+                    var settled = await settleWait(TimeSpan.FromSeconds(seconds: settling), TimeSpan.FromSeconds(value: (waiting + ((double)settling))), Console.Error, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
+
+                    if (settled.Refusal is { } reason) { return CliExit.Refuse(verb: "measure run", what: "settle", why: reason); }
+                    quiet.RecordBaseline(baseline: settled.Baseline);
                 }
                 return await DrainAsync(pending: pending, rounds: rounds, sampleAsync: (item, side, round, directory, cancellation) => SampleAsync(directory: directory, item: item, round: round, side: side, timeout: bound, token: cancellation), token: token, windowDeadline: deadline, clock: clock).ConfigureAwait(continueOnCapturedContext: false);
             } catch (OperationCanceledException) when (deadline.IsExpired && !token.IsCancellationRequested) {
@@ -351,7 +355,7 @@ public static class MeasureCommand {
                 ChildProcessJob.Assign(process: process);
                 Console.Error.WriteLine(value: $"measure: {item.Name} {side} #{(round + 1)} process {process.Id}");
             }).ConfigureAwait(continueOnCapturedContext: false);
-        var load = competition.Finish().Load;
+        var competing = competition.Finish();
 
         File.WriteAllText(Path.Combine(path1: output, path2: "command.stdout.log"), run.Stdout);
         File.WriteAllText(Path.Combine(path1: output, path2: "command.stderr.log"), run.Stderr);
@@ -362,7 +366,7 @@ public static class MeasureCommand {
         var text = File.ReadAllText(path: reports[0]);
         using var json = JsonDocument.Parse(text);
         var readings = item.Metrics.ToDictionary(metric => metric, metric => ReadMetric(json.RootElement, metric), StringComparer.Ordinal);
-        var provenance = SampleProvenance(load: load, report: System.Text.Json.Nodes.JsonNode.Parse(json: text), side: frozen);
+        var provenance = SampleProvenance(competitors: competing.Top, load: competing.Load, report: System.Text.Json.Nodes.JsonNode.Parse(json: text), side: frozen);
 
         Console.WriteLine(value: $"measure: {item.Name} {side} #{(round + 1)} read {readings.Count} metric(s); provenance: {provenance}");
         return new(side, round, readings, PuckPaths.Normalize(path: reports[0]), Provenance: provenance.ToJson());
@@ -374,8 +378,10 @@ public static class MeasureCommand {
     /// <param name="side">The frozen side the sample ran.</param>
     /// <param name="load">The CPU other processes used across the sample.</param>
     /// <param name="report">The command's report.</param>
-    /// <returns>The provenance.</returns>
-    public static Puck.Hosting.ReadingProvenance SampleProvenance(MeasurementSide side, Puck.Hosting.ForeignLoad load, System.Text.Json.Nodes.JsonNode? report) {
+    /// <param name="competitors">The programs that used most CPU across the sample, named when its window was not quiet;
+    /// <see langword="null"/> names none.</param>
+    /// <returns>The provenance, stamped as a timing: usable only when the sample's whole window was quiet.</returns>
+    public static Puck.Hosting.ReadingProvenance SampleProvenance(MeasurementSide side, Puck.Hosting.ForeignLoad load, System.Text.Json.Nodes.JsonNode? report, IReadOnlyList<HostCompetitor>? competitors = null) {
         var stated = new List<Puck.Hosting.ReadingProvenance>();
         var pending = new Stack<System.Text.Json.Nodes.JsonNode?>([report]);
 
@@ -394,9 +400,11 @@ public static class MeasureCommand {
 
         return Puck.Hosting.ReadingProvenance.Of(
             build: ((build.Known || (side.Revision is null)) ? build : new Puck.Hosting.BuildStamp(Revision: side.Revision, Tree: string.Empty)),
+            competitors: competitors,
             device: stated.Select(selector: static each => each.Device).FirstOrDefault(predicate: static device => device is not null),
             load: load,
-            settled: settled
+            settled: settled,
+            timing: true
         );
     }
 

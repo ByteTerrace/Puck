@@ -122,10 +122,6 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
                     TravelTurn: FixedQ4816.FromDouble(value: -1.25)
                 ),
                 BodyIndex: 4,
-                Identity: Principal.Peer(
-                    generation: 1,
-                    index: 4
-                ),
                 Source: IntentSource.Live
             ),
             Position: new FixedVector3(

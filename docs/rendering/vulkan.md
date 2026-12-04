@@ -719,16 +719,8 @@ read: a frame of the debug world is tens to hundreds of MB.
 
 ## Debug names
 
-Every object the backend creates carries a debug name taken from its creator,
-a `GpuObjectName` passed to the creating member of `GpuDeviceServices`. The
-name joins the owner (an SDF engine, a graph instance, a package), the part of
-it the object is (a table, a pipeline, a pass), an optional detail within that
-part, and an index for one of several alike, usually a frame slot:
-`sdf.world/program[1]`, `overlay/pass`, or `sdf.world/region-copies` for a
-pool. A name holds no handle, counter or clock, so an object has the same name
-on every run.
-
-`VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT`,
+Objects carry the names [the GPU seam](../reference/abstractions.md#gpu-object-names)
+defines. `VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT`,
 and only when the renderer names objects (`VulkanRendererOptions.NameObjects`,
 which any `--debug-layers` level and any `--capture-tool` turn on) and the instance has
 `VK_EXT_debug_utils`. Otherwise naming returns before it formats anything, so a

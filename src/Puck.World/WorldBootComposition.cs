@@ -575,7 +575,7 @@ public static class WorldBootComposition {
                 // A camera is an input device seated like a pad — the binder resolves a seat to its bound device
                 // through the SAME roster every other device-aware seam reads.
                 roster: sp.GetRequiredService<PlayerRoster>(),
-                // An offscreen host serves captures and puck parity, so every frame it produces fills external images.
+                // An offscreen host serves captures, so every frame it produces fills external images.
                 alwaysFillsCaptures: sp.GetRequiredService<WorldHostSettings>().Offscreen,
                 // Image producers the host registers beside the four the engine ships.
                 producers: [.. sp.GetServices<IWorldImageProducer>()],
@@ -750,7 +750,8 @@ public static class WorldBootComposition {
         services.AddSingleton<IWorldDocumentSource>(implementationInstance: WorldCompileSession.Shared);
         services.AddSingleton<ICommandModule, WorldReplayCommandModule>();
         // The in-session history (world.history): keyframes plus the tape capture's per-tick input, for deterministic
-        // seek, branch, diff, and replay-edit over the boot world. Off until world.history on.
+        // seek, branch, diff, and replay-edit over the boot world, which opens each other row's beside it
+        // (WorldHistory.TryOpen). Off until world.history on.
         services.AddSingleton(implementationFactory: static sp => new WorldHistory(
             engines: sp.GetServices<IMachineEngine>(),
             machineHostFactory: sp.GetRequiredService<Func<IReadOnlyList<WorldScreen>, IEnumerable<IMachineEngine>, WorldOutputHub?, IWorldMachineHost>>(),
@@ -1012,6 +1013,7 @@ public static class WorldBootComposition {
             ) {
                 ConsoleLink = sp.GetRequiredService<WorldConsoleServerLink>(),
                 Tape = sp.GetRequiredService<WorldReplayTape>(),
+                History = sp.GetRequiredService<WorldHistory>(),
             };
 
             if (sp.GetService<WorldBootInputs>() is { ConnectEndpoint: { } remoteEndpoint } bootInputs) {

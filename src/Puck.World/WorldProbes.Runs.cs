@@ -521,7 +521,6 @@ internal sealed partial class WorldProbes {
             // The ring key the sockets' sources are sampled into, when the probe writes an output.
             var reader = ((manifest.Output is null) ? null : instance.OutputRingKey);
 
-            if (reader is not null) { m_screens.BeginProbeSampling(id: reader); }
             for (var socketIndex = 0; (socketIndex < sockets.Count); socketIndex++) {
                 var socket = sockets[socketIndex];
 

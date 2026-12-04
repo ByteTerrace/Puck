@@ -89,6 +89,49 @@ lighting converged, `world.exposure` steady).
 4. **The comparison.** `world.compare hold` before the cut. After it,
    `world.compare diff` is refused, and a hold taken after the return is
    accepted.
+5. **The frames the window draws.** `world.screens` reads, on screen 0, the
+   last verdict of the door that admits a shared picture
+   (`WorldScreenBinder.DescribeFrameDoor`): `door=covered` or `door=refused`
+   with the frame it was taken on (`@frame:<n>`), the proof it judged against
+   (`proof=stream:<id>,gen:<n>,timeline:<n>,ticks:<first>..<end|open>`), and
+   each frame the residency may draw (`frame=` and `packed=`, each
+   `stream:<id>,gen:<n>,ticks:<first>..<last>`, `,lag` when refused only for
+   content read before the proof's range, then `,covered` or `,refused`). Read
+   it on consecutive frames across the cut and the return. Settled before the
+   cut: `door=covered`, both frames `,covered`. While cut, the door refuses,
+   either before any frame (`(no proof)`) or with the frames refused. After the
+   return, the proof names the session stream's new generation and a first
+   tick past the cut; the first frames may read `,lag,refused` (content read
+   before that tick), and from the first one whose `ticks:` start at or past
+   the proof's first tick both read `,covered` and the door covers again. A
+   frame read `,covered` whose ticks start before the proof's first tick, whose
+   `stream:` is neither the proof's nor `0`, or whose `gen:` is a generation or
+   timeline the proof does not name, is a defect. While `frame=` reads
+   `,covered` and `packed=` `,refused`, the window draws nothing and its
+   residency packs the covered frame on the next frame, so the door covers again
+   within a frame or two; a door that stays refused with only `packed=`
+   refused is a defect.
+6. **A restore of the shown world.** The `shown` world keeps a history of its
+   own, addressed by the same trailing token:
+
+   ```text
+   world.history on instance:<instance>
+   world.history instance:<instance>
+   world.history seek <tick> instance:<instance>
+   world.screens
+   world.history resume instance:<instance>
+   ```
+
+   Read the window from the second line once it holds a few keyframes, and seek
+   to a tick inside it. The seek answers `matches the recording` and `paused at
+   tick <tick>`, tagged `instance:<instance>`, and the session stays live
+   (`world.grants instance:<instance>` still lists its `observe all` row). The
+   restore moves the `shown` world's timeline, so read check 5 across it: the
+   proof's `timeline:` rises by one, frames stamped on the earlier timeline read
+   `,refused`, and the window draws again once a frame of the restored timeline
+   (`gen:` equal to the proof's new `timeline:` for a frame of the world's own
+   fan-out, `stream:0`) is `,covered`. `resume` releases the pause, and the
+   readout stays covered.
 
 ### The cut from the console
 

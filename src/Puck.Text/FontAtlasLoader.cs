@@ -9,8 +9,7 @@ namespace Puck.Text;
 /// </summary>
 /// <remarks>
 /// This is the pre-baked counterpart to <see cref="IFontAtlasGenerator"/>: instead of rasterizing a font at
-/// runtime, it loads an atlas image and JSON metadata produced ahead of time by <c>puck font-atlas</c>
-/// or an external oracle. The metadata schema is extended with two non-standard conventions this loader honors: a
+/// runtime, it loads an atlas image and JSON metadata produced ahead of time by an external oracle. The metadata schema is extended with two non-standard conventions this loader honors: a
 /// top-level <c>variants[]</c> array, whose first entry's <c>metrics</c>/<c>glyphs</c>/<c>kerning</c>
 /// sections take precedence over the document-level ones when present; and per-glyph <c>emRange</c> /
 /// <c>pxRange</c> / <c>distanceRange</c> distance-field overrides (see

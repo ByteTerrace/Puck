@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.SdfVm;
 using Puck.World.Client;
+using Puck.World.Protocol;
 
 namespace Puck.World;
 
@@ -196,7 +199,7 @@ public sealed partial class WorldScreenBinder {
     // span and the delivery span of every mirror it reads (an ended span while any may not observe). A view whose route
     // already ended is unavailable, so its node pauses rather than rendering pictures no reader may be given. A view gated
     // by neither is open.
-    private static WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
+    private WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
         var spans = route.Next;
         var available = true;
         var latch = DeliveryLatch.Capture();
@@ -205,18 +208,151 @@ public sealed partial class WorldScreenBinder {
         if (spans.Count == 0) {
             return WorldViewAccess.Open;
         }
+        available &= FramesShared(feed: feed);
 
         return new WorldViewAccess(
             Available: available,
             Route: (available ? route.Settle() : DeliveryLabel.Of(span: DeliverySpan.Ended))
         );
     }
-    private static bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
+    private bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
         var available = true;
         var latch = DeliveryLatch.Capture();
 
         WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: null);
-        return available;
+        return (available && FramesShared(feed: feed));
+    }
+    // The frame door: a view drawn from a residency another stream feeds (the World's own for a home view, a routed
+    // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
+    // proof each session it is seen through draws it under.
+    //
+    // Invariant: a scene is drawn for a viewer only while a proof issued in the stream generation and timeline of the
+    // frame being drawn covers it. Each frame names the deliveries its content was composed from (WorldFrameDelivery,
+    // stamped by WorldFrameStamper as it is dressed): the span of the stream that fed it, whose generation a restored
+    // checkpoint moves (a cut of every stream, the next timeline of the authority's own fan-out), and its ticks. This
+    // checks that stamp against the proof the collect copied (WorldSceneShare), for the frame the residency captured this
+    // frame and the one its tables hold, either of which its views may draw. It is the one place a shared picture is
+    // admitted: the graph host pauses a view it refuses, and every resolution of a session view reads availability first
+    // (TryResolveView, ResolveInstanceView, SessionResidencyOf). The verdict is taken once a frame, after capturing the
+    // residency's frame for it.
+    private bool FramesShared(SessionFeed? feed) {
+        for (var current = feed; current is not null; current = current.ParentFeed) {
+            if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
+        }
+        return true;
+    }
+    private bool m_bindingFrame;
+
+    private bool FrameShared(SessionFeed feed) {
+        // A capture the verdict forces may read availability again; it reads the verdict being taken's predecessor,
+        // which the verdict replaces before anything draws.
+        if (m_bindingFrame || (feed.FrameSharedAt == m_frameSerial)) { return feed.FrameShared; }
+        m_bindingFrame = true;
+        try {
+            feed.FrameShared = CoversDrawnFrames(feed: feed);
+        } finally {
+            m_bindingFrame = false;
+        }
+        feed.FrameSharedAt = m_frameSerial;
+        return feed.FrameShared;
+    }
+    // Whether the proofs a routed feed draws under cover every frame its residency may draw this frame: the feed's own,
+    // from its first delivery for a window joined to its world's endpoint or its own world's frame, from the start of
+    // the run of content-sharing proofs for a home view drawn for an audience; and, for a scene shared with other
+    // sessions, the feed's and its lead's, from the delivery each proved this scene identity.
+    private bool CoversDrawnFrames(SessionFeed feed) {
+        feed.JudgedShare = null;
+        feed.JudgedLead = null;
+        feed.JudgedFrame = default;
+        feed.JudgedPacked = default;
+        if (SharedProofOf(feed: feed) is not { } share) { return Refuse(reason: "no proof"); }
+        feed.JudgedShare = share;
+        var lead = ((feed.SharedLead is { } led) ? SharedProofOf(feed: led) : null);
+        if ((feed.SharedLead is not null) && (lead is null)) { return Refuse(reason: "no lead proof"); }
+        feed.JudgedLead = lead;
+        if (DrawnResidencyOf(feed: feed) is not { } residency) { return Refuse(reason: "no residency"); }
+        if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
+        feed.DoorRefusal = null;
+        feed.JudgedFrame = Judge(frame: residency.Frame);
+        if (!feed.JudgedFrame.Covered) { return false; }
+        feed.JudgedPacked = Judge(frame: residency.PackedFrame);
+        if (!feed.JudgedPacked.Covered) {
+            // The captured frame may be drawn and the one the tables hold may not: the view stays withheld, and the
+            // residency, which no withheld view prepares, owes the preparation that packs the captured frame in its place.
+            // The next verdict judges what that preparation packed before any view records it.
+            residency.RefusePackedFrame();
+        }
+        return feed.JudgedPacked.Covered;
+
+        bool Refuse(string reason) {
+            feed.DoorRefusal = reason;
+            return false;
+        }
+        FrameJudgement Judge(SdfFrame? frame) {
+            if (frame is null) { return new FrameJudgement(Judged: true, Present: false, Covered: true); }
+            var delivery = (frame.Settings.Delivery as WorldFrameDelivery);
+            // A frame is drawn only from the deliveries a proof it is judged by is about: the feed's own stream, or a
+            // shared scene's lead's.
+            var covered = ((lead is { } scene)
+                ? ((share.Names(frame: delivery) || scene.Names(frame: delivery)) && share.Covers(frame: delivery) && scene.Covers(frame: delivery))
+                : (share.Names(frame: delivery) && share.CoversWhole(frame: delivery)));
+            return ((delivery is null)
+                ? new FrameJudgement(Judged: true, Present: true, Covered: covered)
+                : new FrameJudgement(Judged: true, Present: true, Covered: covered, Stamped: true, Stream: delivery.Stream,
+                    Generation: delivery.Generation, First: delivery.First, Last: delivery.Last, Lags: delivery.Lags));
+        }
+    }
+    // One drawable frame as the frame door judged it: whether it was judged (the door stops at the first frame it
+    // refuses), whether the residency held one, its stamp's values as they stood (WorldFrameDelivery), and the verdict.
+    private readonly record struct FrameJudgement(bool Judged, bool Present, bool Covered, bool Stamped = false, ulong Stream = 0UL,
+        long Generation = 0L, ulong First = 0UL, ulong Last = 0UL, bool Lags = false) {
+        public void Describe(StringBuilder builder, string name) {
+            _ = builder.Append(value: ' ').Append(value: name).Append(value: '=');
+            if (!Judged) { _ = builder.Append(value: "unjudged"); return; }
+            if (!Present) { _ = builder.Append(value: "none"); return; }
+            if (Stamped) {
+                _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"stream:{Stream},gen:{Generation},ticks:{First}..{Last}");
+                if (Lags) { _ = builder.Append(value: ",lag"); }
+            } else {
+                _ = builder.Append(value: "unstamped");
+            }
+            _ = builder.Append(value: (Covered ? ",covered" : ",refused"));
+        }
+    }
+    private static void DescribeShare(StringBuilder builder, string name, WorldSceneShare share) => _ = builder.Append(
+        provider: CultureInfo.InvariantCulture,
+        handler: $" {name}=stream:{share.Stream},gen:{share.Generation},timeline:{share.Timeline},ticks:{share.First}..{((share.End is { } end) ? end.ToString(provider: CultureInfo.InvariantCulture) : "open")},content-from:{share.ContentFirst},shares:{(share.SharesAuthority ? "authority" : (share.SharesContent ? "content" : "none"))}"
+    );
+    /// <summary>Reads back the frame door's last verdict on a session-sourced screen's shared residency: the frame it was
+    /// taken on, the proof and any shared scene's lead proof it judged against (stream, generation, timeline and range),
+    /// and each frame the residency may draw (<c>frame</c>, captured this frame, and <c>packed</c>, the one its tables
+    /// hold) with its stamp (stream, generation, first and last tick, and the lag mark) and whether the proofs covered
+    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>.</summary>
+    /// <param name="index">The engine screen-surface index.</param>
+    /// <returns>The readout, or <see langword="null"/> when the index carries no session projection.</returns>
+    public string? DescribeFrameDoor(int index) {
+        if (!m_slots.TryGetValue(key: index, value: out var slot) || (slot.Session is not { } feed)) { return null; }
+        if (!feed.Home && (feed.Route.Window is null)) { return "door=own"; }
+        if (feed.FrameSharedAt < 0L) { return "door=unjudged"; }
+        var builder = new StringBuilder();
+        _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"door={(feed.FrameShared ? "covered" : "refused")}@frame:{feed.FrameSharedAt}");
+        if (feed.DoorRefusal is { } refusal) { _ = builder.Append(value: '(').Append(value: refusal).Append(value: ')'); }
+        if (feed.JudgedShare is { } share) { DescribeShare(builder: builder, name: "proof", share: share); }
+        if (feed.JudgedLead is { } lead) { DescribeShare(builder: builder, name: "lead", share: lead); }
+        if (feed.DoorRefusal is null) {
+            feed.JudgedFrame.Describe(builder: builder, name: "frame");
+            feed.JudgedPacked.Describe(builder: builder, name: "packed");
+        }
+        return builder.ToString();
+    }
+    // The residency a routed feed's views draw from: the World's own for a home view, its window's scene's otherwise,
+    // made here when its views have not resolved it yet; null while there is none to draw.
+    private SdfWorldResidency? DrawnResidencyOf(SessionFeed feed) {
+        if ((ViewHost is not { IsReleased: false } host) || (m_viewPipelines is null)) { return null; }
+        if (feed.Home) { return host; }
+        if ((feed.Route.Window is not { } window) || (Presenter is not { } presenter) || !presenter.Presents(scene: window.Scene)) { return null; }
+        var residency = RoutedResidencyOf(host: host, scene: window.Scene);
+        return (residency.IsReleased ? null : residency);
     }
     // Visits every session and layer a view is seen through, from the leaf up.
     private static void WalkRoute(SessionFeed? feed, InfinityEntry? infinity, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available) {

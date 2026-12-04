@@ -146,7 +146,10 @@ public sealed record WorldAdjacencyBoundary(DocumentVector3 Center, float Outwar
 /// grounding, and handoff from the two delivered documents.
 /// </summary>
 /// <param name="Name">This document's stable name for the edge.</param>
-/// <param name="Destination">A global persisted destination naming the neighbouring authority.</param>
+/// <param name="Destination">A global persisted destination naming the neighbouring authority. The seam is a
+/// standing read: it sees across to the neighbour while something runs it and starts it only when the destination
+/// starts for reads (<see cref="WorldDestination.Starts"/>); a body that crosses starts it as any traveller's arrival
+/// does.</param>
 /// <param name="Counterpart">The reciprocal adjacency row in the destination document.</param>
 /// <param name="Boundary">The invisible source-side ownership boundary.</param>
 /// <param name="Unavailable">The authored failure treatment.</param>

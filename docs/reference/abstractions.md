@@ -67,7 +67,7 @@ graph TD
 
 | Group | Primary contracts | Implemented by |
 |---|---|---|
-| **Presentation** | `ISurfacePresenter`, `Surface` (whose format is a `GpuPixelFormat`: `R8G8B8A8Unorm` or `B8G8R8A8Unorm`, and for CPU pixels or a same-device image also `R16G16B16A16Float` or `R32G32B32A32Float`), `DisplayOutput`, `DisplayColorSpace`, `PresentMode`, `PresentationOptions`, present-timing and device-lost feedback, `PresentationWork` (a presenter's `presentation.skipped` counter source) | the GPU backends and their presentation projects |
+| **Presentation** | `ISurfacePresenter`, `Surface` (whose format is a `GpuPixelFormat`: `R8G8B8A8Unorm` or `B8G8R8A8Unorm`, and for CPU pixels or a same-device image also `R16G16B16A16Float` or `R32G32B32A32Float`), `DisplayOutput`, `DisplayColorSpace`, `PresentMode`, `PresentationOptions`, present-timing and device-lost feedback, `PresentationWork` (a presenter's counter source: `presentation.skipped` for presents it skipped, `presentation.cleared` for cleared frames it presented in place of a surface it could not draw, which `Surface.ReplacesShown` asks of it) | the GPU backends and their presentation projects |
 | **Windowing** | `INativeWindow`, `INativeWindowFactory`, `IClipboardService`, per-platform `NativeSurfaceBinding` (Win32, Wayland, Xcb, Vi) | `Puck.Platform` |
 | **Machines** | `IMachineRuntime`, `IMachineEngine`; optional `IMachineVideoOutputs`, `IMachineAudioOutputs`, `IMachineInputPorts`, `IMachineContentSlot`, `IMachineLink`, `ITimeTravelMachine`, `IReconfigurableMachine`, and descriptor-validated `IMachineOperationProvider` | the GamingBrick emulators and other hosted machines |
 | **Gpu** | `IGpuDeviceContext`, whose `Services` (`GpuDeviceServices`: the recorder, bindings, queue submitter and every factory, each bound to the context and taking no device argument) the backend creates with the context and every consumer reaches the device through, whose `Identity` (`GpuDeviceIdentity`: backend, adapter, PCI ids, driver and API versions) the backend records when it creates the device, for readouts only, whose `Capabilities` (`GpuDeviceCapabilities`: descriptor sets or root-signature words, push-constant bytes, constant-buffer view bytes, per-stage descriptor limits, and Direct3D 12's binding tier, root signature version, shader model and heap sizes) it records beside the identity, and whose `MemoryProfile` (`GpuMemoryProfile`: coherent unified memory, device-local bytes, the largest device-local heap, host-visible device-local bytes, unified memory) it fills at the same time for residency; `GpuResidency.Select`, the pure choice of a `GpuResidencyPolicy` (in place, ring or staged) from a profile and a region's size; `GpuRegion`, a region the host writes and GPU work reads under any policy, with `GpuUploadRuns` tracking the ranges each buffer owes; `GpuCreationFaults`, the creation faults each backend passes its services through, which fail the nth creation of a `GpuCreationKind` with `GpuCreationFaultException` when the operator's `gpu.faults` verb arms them; `GpuCreationScope`, the objects an owner creates while it is built, released newest first when the build throws before it completes | the GPU backends; `GpuResidency`, `GpuRegion`, `GpuCreationFaults` and `GpuCreationScope` are backend-neutral |
@@ -146,6 +146,19 @@ public sealed class RenderNode(ISurfacePresenter presenter)
 The composition root—`Puck.Launcher` or `Puck.World`—is the one place that
 chooses the concrete `ISurfacePresenter`, `INativeWindowFactory`, and machine
 implementations and hands them to the code that only knows the contracts.
+
+## GPU object names
+
+Every object a GPU backend creates carries a debug name taken from its creator,
+a `GpuObjectName` passed to the creating member of `GpuDeviceServices`. The
+name joins the owner (an SDF engine, a graph instance, a package), the part of
+it the object is (a table, a pipeline, a pass), an optional detail within that
+part, and an index for one of several alike, usually a frame slot:
+`sdf.world/program[1]`, `overlay/pass`, or `sdf.world/region-copies` for a
+pool. A name holds no handle, counter or clock, so an object has the same name
+on every run. How each backend applies names, and when, is on its page:
+[Direct3D 12](../rendering/directx.md#debug-names) and
+[Vulkan](../rendering/vulkan.md#debug-names).
 
 ## Where the implementations live
 

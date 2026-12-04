@@ -424,7 +424,7 @@ public sealed partial class SdfMeshIrradiance {
         batch.Call = service.Relight(snapshot.Scene, origins.AsMemory(0, count), input.AsMemory(0, inputWords), lightingRows,
             volumeWords, GpuHitCapacity, rays: relightRays.AsMemory(0, count), destinations: destinations.AsMemory(0, count),
             geometry: snapshot.Geometry, window: snapshot.WindowVersion, rows: GpuAnswer.BatchRows(index: batch.Index), answer: GpuAnswer,
-            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows));
+            lightTables: LightTablesOf(lighting: lighting, layout: snapshot.Layout, lows: snapshot.Lows), era: EraOf(epoch: lighting.Epoch));
         return true;
     }
     // Waits out a batch's relight (BeginRelightGpu) and takes each probe's answer: false when the snapshot no longer stands

@@ -6,27 +6,27 @@ using Puck.Text;
 namespace Puck.Overlays;
 
 /// <summary>
-/// A shared SDF glyph atlas flattened into a per-glyph, contiguous signed-distance cell pack — the form every 2D
+/// A generated SDF glyph atlas flattened into a per-glyph, contiguous signed-distance cell pack — the form every 2D
 /// overlay surface carries in its single storage buffer (one RGBA texel per <see cref="uint"/>, little-endian
-/// R|G|B|A) so it samples the field with no second texture binding. The source atlas is a uniform monospace grid
-/// (one cell per printable-ASCII glyph, plus this instance's own appended icon glyphs — see <see cref="TryCreate"/>),
-/// so each glyph's cell is copied out into a tightly packed block; a shader reconstructs each edge with per-channel
+/// R|G|B|A) so it samples the field with no second texture binding. The source atlas is generated with
+/// <see cref="GenerationOptions"/> (one tightly padded rectangle per printable-ASCII glyph, plus this instance's own
+/// appended icon glyphs — see <see cref="TryCreate"/>), and each glyph's rectangle is placed into one shared
+/// monospace cell box, so every glyph's block has the same size; a shader reconstructs each edge with per-channel
 /// bilinear sampling + MEDIAN-OF-3 + a screenPxRange coverage ramp (see <c>Assets/Shaders/overlay-common.hlsli</c>).
 /// Carrying all four channels is what graduates the overlays to true multi-channel reconstruction: a replicated
 /// single-channel atlas medians to exactly its own value, while a true MTSDF atlas medians to sharp corners.
 /// <para>
-/// A cell is the glyph's distance-field box, padding included, so it is wider than the glyph's advance (the shipped
-/// JetBrains Mono cell is 47 texels, its advance 28.8): text advances by <see cref="Advance"/>, and neighbouring cells
-/// overlap. Where the pen origin sits inside a cell differs per glyph (the atlas centres each glyph's ink in its
-/// cell), so the words end in a per-glyph metric table, <see cref="MetricWords"/> words per glyph from
+/// A cell is the distance-field box around the pen position, padding included, so it is wider than the glyph's advance
+/// (the JetBrains Mono cell is 47 texels, its advance 28.8): text advances by <see cref="Advance"/>, and neighbouring
+/// cells overlap. The words end in a per-glyph metric table, <see cref="MetricWords"/> words per glyph from
 /// <see cref="MetricBaseWords"/>: the pen origin's offset from the cell's left edge, then the glyph's advance, both
 /// float atlas texels. A shader places glyph <c>g</c>'s cell at its pen position minus that offset.
 /// </para>
 /// </summary>
 /// <remarks>
 /// <see cref="TryCreate"/> is a pure function of whatever <see cref="FontAtlas"/> and appended codepoint list it is
-/// given (typically <see cref="OverlayGlyphAtlasSet.MonoFont"/>), so it returns <see langword="null"/> only when the
-/// atlas itself is <see langword="null"/> or carries no usable glyph bounds — never by reaching into a global.
+/// given (the atlas <see cref="GenerationOptions"/> asked for), so it returns <see langword="null"/> only when the
+/// atlas itself is <see langword="null"/> or was not generated at the pack's size — never by reaching into a global.
 /// ASCII-95 (<see cref="FirstChar"/>..<see cref="FirstChar"/>+<see cref="AsciiGlyphCount"/>-1) occupies indices
 /// 0..94 always; a caller's appended icon codepoints occupy indices <see cref="AsciiGlyphCount"/>.. in the ORDER the
 /// caller supplied them (index = AsciiGlyphCount + i for the i-th entry) — the caller is the single source of truth
@@ -34,23 +34,36 @@ namespace Puck.Overlays;
 /// glyphs (non-Latin), not extend this one.
 /// </remarks>
 public sealed class OverlayGlyphSdfPack {
-    private const int PackHashBytes = Puck.Maths.IdentityKeyBuilder.SizeInBytes;
     private const int HashStart = 32;
+    private const int PackHashBytes = Puck.Maths.IdentityKeyBuilder.SizeInBytes;
     private const int PackHeaderBytes = (((sizeof(uint) * 6) + (sizeof(float) * 2)) + (PackHashBytes * 3));
-    // The pack is ~1.4 MiB of already-flattened cells (larger once a world appends icon glyphs), but building it
-    // from the atlas decodes the WHOLE combined MTSDF PNG (4435x4440 RGBA ~79 MiB, >=150 MiB transient with the
-    // decoder's scanlines) at every startup. The binary artifact below persists the finished pack beside the atlas,
-    // keyed by the identity key of the source PNG bytes, the mono-layout JSON bytes, AND the appended codepoint list (in
-    // caller order — a different world's icon repertoire is a different pack), so a warm start with the SAME
-    // repertoire reads 1.4-ish MiB and never touches the image decoder. Written on first run (a rebake changes the
-    // key and rebuilds); OverlayGlyphAtlasSet.LoadOverlayPack orchestrates.
+    // The pack is ~1.4 MiB of flattened cells (larger once a world appends icon glyphs), and building it generates an
+    // MTSDF atlas for every glyph it carries. The binary artifact below persists the finished pack, keyed by the
+    // identity key of the font bytes, of the code that generated and flattened it, AND of the appended codepoint list
+    // (in caller order — a different world's icon repertoire is a different pack), so a warm start with the SAME
+    // repertoire reads the file and never generates. A miss is derived again; OverlayGlyphAtlasSet.LoadOverlayPack
+    // orchestrates.
 
     // 'P','O','G','P' + format version; raise the version whenever the pack layout changes.
     private const uint PackMagic = 0x50474F50u;
-    private const uint PackVersion = 5u;
+    private const uint PackVersion = 6u;
+    // The pack's cell box, in texels at EmTexels to the em, relative to the pen origin (x right, y up): the box every
+    // glyph's block is cut from, whatever size its own generated rectangle is. It is JetBrains Mono's, centred on its
+    // 0.6 em advance with room for the distance band either side and for the face's tallest and deepest icons. The
+    // screen scale of overlay text is the on-screen cell height over CellHeight, so these stay fixed
+    // (DesignTokens.Glyph.CellAspectRatio is the other side).
+    private const int CellHeight = 83;
+    private const int CellLeft = -9;
+    private const int CellTop = 60;
+    private const int CellWidth = 47;
+    private const int GenerationPadding = 6;
 
     /// <summary>The number of glyphs in the ASCII block (printable ASCII 0x20-0x7E).</summary>
     public const int AsciiGlyphCount = (0x7F - 0x20);
+    /// <summary>The signed-distance band width the source atlas is generated with, in atlas texels.</summary>
+    public const float DistanceRangeTexels = 6f;
+    /// <summary>The em size, in atlas texels, the source atlas is generated at.</summary>
+    public const int EmTexels = 48;
     /// <summary>The first code point in the ASCII block (space).</summary>
     public const int FirstChar = 0x20;
     /// <summary>The words each glyph's entry in the metric table holds: the pen origin's offset from the cell's left
@@ -84,7 +97,7 @@ public sealed class OverlayGlyphSdfPack {
     /// were appended at <see cref="TryCreate"/>.</summary>
     public int GlyphCount { get; }
     /// <summary>Gets the first word of the per-glyph metric table, just past the last glyph's cell.</summary>
-    public int MetricBaseWords => (GlyphCount * AtlasCellWidth * AtlasCellHeight);
+    public int MetricBaseWords => ((GlyphCount * AtlasCellWidth) * AtlasCellHeight);
     /// <summary>Gets the pack's words, the storage-buffer upload view: the per-glyph contiguous SDF texels, one RGBA texel
     /// per <see cref="uint"/> (little-endian R|G|B|A), word index of glyph g's atlas texel (x, y)
     /// <c>((g * AtlasCellWidth * AtlasCellHeight) + (y * AtlasCellWidth) + x)</c>; then, from
@@ -102,13 +115,13 @@ public sealed class OverlayGlyphSdfPack {
     public float OriginOf(int glyph) => BitConverter.UInt32BitsToSingle(value: m_words[(MetricBaseWords + (glyph * MetricWords))]);
 
     /// <summary>Reads a prepacked artifact, returning <see langword="null"/> when the file is absent, malformed, a
-    /// different format version or shape, or keyed to different source bytes (a rebaked atlas or a different appended
-    /// codepoint list).</summary>
+    /// different format version or shape, or keyed to different inputs (another font, another build of the code that
+    /// generates the pack, or a different appended codepoint list).</summary>
     /// <param name="path">The artifact path.</param>
-    /// <param name="pngHash">The identity key of the current combined-atlas PNG bytes.</param>
-    /// <param name="jsonHash">The identity key of the current mono layout JSON bytes.</param>
+    /// <param name="fontHash">The identity key of the current font file's bytes.</param>
+    /// <param name="buildHash">The identity key of the code that generates the pack.</param>
     /// <param name="extraHash">The identity key of the current appended codepoint list (zero bytes when none).</param>
-    internal static OverlayGlyphSdfPack? TryReadPack(string path, ReadOnlySpan<byte> pngHash, ReadOnlySpan<byte> jsonHash, ReadOnlySpan<byte> extraHash) {
+    internal static OverlayGlyphSdfPack? TryReadPack(string path, ReadOnlySpan<byte> fontHash, ReadOnlySpan<byte> buildHash, ReadOnlySpan<byte> extraHash) {
         byte[] bytes;
 
         try {
@@ -147,11 +160,11 @@ public sealed class OverlayGlyphSdfPack {
             !span.Slice(
             length: PackHashBytes,
             start: HashStart
-        ).SequenceEqual(other: pngHash) ||
+        ).SequenceEqual(other: fontHash) ||
             !span.Slice(
             length: PackHashBytes,
             start: (HashStart + PackHashBytes)
-        ).SequenceEqual(other: jsonHash) ||
+        ).SequenceEqual(other: buildHash) ||
             !span.Slice(
             length: PackHashBytes,
             start: (HashStart + (PackHashBytes * 2))
@@ -193,10 +206,10 @@ public sealed class OverlayGlyphSdfPack {
     /// <summary>Writes this pack as the prepacked artifact (atomic temp-then-move, so a concurrent reader never sees
     /// a torn file). A write failure is narrated once and swallowed — the cache is an optimization, never a gate.</summary>
     /// <param name="path">The artifact path.</param>
-    /// <param name="pngHash">The identity key of the source combined-atlas PNG bytes.</param>
-    /// <param name="jsonHash">The identity key of the source mono layout JSON bytes.</param>
+    /// <param name="fontHash">The identity key of the source font file's bytes.</param>
+    /// <param name="buildHash">The identity key of the code that generated the pack.</param>
     /// <param name="extraHash">The identity key of the appended codepoint list (zero bytes when none).</param>
-    internal void WritePack(string path, ReadOnlySpan<byte> pngHash, ReadOnlySpan<byte> jsonHash, ReadOnlySpan<byte> extraHash) {
+    internal void WritePack(string path, ReadOnlySpan<byte> fontHash, ReadOnlySpan<byte> buildHash, ReadOnlySpan<byte> extraHash) {
         var bytes = new byte[(PackHeaderBytes + (m_words.Length * sizeof(uint)))];
         var span = bytes.AsSpan();
 
@@ -232,11 +245,11 @@ public sealed class OverlayGlyphSdfPack {
             destination: span[28..],
             value: Advance
         );
-        pngHash.CopyTo(destination: span.Slice(
+        fontHash.CopyTo(destination: span.Slice(
             length: PackHashBytes,
             start: HashStart
         ));
-        jsonHash.CopyTo(destination: span.Slice(
+        buildHash.CopyTo(destination: span.Slice(
             length: PackHashBytes,
             start: (HashStart + PackHashBytes)
         ));
@@ -271,133 +284,93 @@ public sealed class OverlayGlyphSdfPack {
             ? (codePoint - FirstChar)
             : -1
         );
-    /// <summary>Flattens a shared SDF atlas into the per-glyph cell pack: the ASCII block (indices 0..94) plus, in
+    /// <summary>Returns the options a pack's source atlas is generated with: the printable-ASCII block plus
+    /// <paramref name="extraCodePoints"/>, at <see cref="EmTexels"/> texels to the em with a
+    /// <see cref="DistanceRangeTexels"/>-texel distance band.</summary>
+    /// <param name="extraCodePoints">Additional codepoints appended after the ASCII block, in caller order.</param>
+    /// <returns>The generation options.</returns>
+    public static FontAtlasGenerationOptions GenerationOptions(IReadOnlyList<int>? extraCodePoints = null) {
+        var tokens = new List<string>(capacity: (1 + (extraCodePoints?.Count ?? 0))) {
+            $"U+{FirstChar:X4}-U+{((FirstChar + AsciiGlyphCount) - 1):X4}",
+        };
+
+        foreach (var codePoint in (extraCodePoints ?? [])) {
+            tokens.Add(item: $"U+{codePoint:X4}");
+        }
+
+        return new FontAtlasGenerationOptions {
+            AllowedCodePointRanges = tokens,
+            DistanceRange = DistanceRangeTexels,
+            FontPixelSize = EmTexels,
+            Padding = GenerationPadding,
+        };
+    }
+    /// <summary>Flattens a generated SDF atlas into the per-glyph cell pack: the ASCII block (indices 0..94) plus, in
     /// order, one cell per entry of <paramref name="extraCodePoints"/> (index = <see cref="AsciiGlyphCount"/> + i —
-    /// the caller's own ordering, never re-derived). Returns <see langword="null"/> when <paramref name="monoFont"/>
-    /// is <see langword="null"/>, carries no usable ASCII glyph bounds or advance, a requested cell is not an equal-sized,
-    /// pixel-aligned rectangle contained in the image, or a glyph with a cell has no plane bounds to place its pen
-    /// origin. Integer edges and half-integer texel-center bounds are
-    /// supported; center bounds include both endpoint texels. Variable-cell generated atlases require the layout-based
-    /// text path, not this fixed-grid pack. A requested extra codepoint the font does
-    /// not declare leaves a blank cell — the same gap the ASCII block's own boundless glyphs (e.g. space) take.</summary>
-    /// <param name="monoFont">The source atlas — a uniform-grid mono atlas (typically
-    /// <see cref="OverlayGlyphAtlasSet.MonoFont"/>).</param>
+    /// the caller's own ordering, never re-derived). Each glyph's rectangle is placed into the pack's one cell box
+    /// by its pen-relative position, the rest of the cell left outside the field (zero), and ink beyond the box is
+    /// clipped. Returns <see langword="null"/> when <paramref name="monoFont"/> is <see langword="null"/>, has no
+    /// image, was not generated at <see cref="EmTexels"/> and <see cref="DistanceRangeTexels"/>, or declares no ASCII
+    /// glyph advance. A requested extra codepoint the font does not declare leaves a blank cell — the same gap the
+    /// ASCII block's own boundless glyphs (e.g. space) take.</summary>
+    /// <param name="monoFont">The source atlas, generated with <see cref="GenerationOptions"/>.</param>
     /// <param name="extraCodePoints">Additional codepoints appended after the ASCII block, in caller order.</param>
     public static OverlayGlyphSdfPack? TryCreate(FontAtlas? monoFont, IReadOnlyList<int>? extraCodePoints = null) {
-        if (monoFont is not { ImageData: { } image } font) {
+        if (
+            (monoFont is not { ImageData: { } image } font) ||
+            (font.Size != EmTexels) ||
+            (font.DistanceRange != DistanceRangeTexels) ||
+            (image.Width != font.Width) ||
+            (image.Height != font.Height)
+        ) {
             return null;
         }
 
-        // Probe the first glyph that HAS atlas bounds for the uniform cell size — SPACE carries no bounds in the
-        // committed atlas (no ink, no cell); boundless glyphs stay blank cells in the pack.
+        // The monospace advance, from the first ASCII glyph the font declares (space has an advance but no ink).
         FontAtlasGlyph? probed = null;
 
         for (var unicode = FirstChar; ((unicode < (FirstChar + AsciiGlyphCount)) && (probed is null)); unicode++) {
-            if (
-                font.TryGetGlyph(
+            if (font.TryGetGlyph(
                 glyph: out var probe,
                 unicode: unicode
-            ) &&
-                (probe.AtlasBounds is not null)
-            ) {
+            )) {
                 probed = probe;
             }
         }
 
-        if (probed is not { AtlasBounds: { } probeBounds }) {
-            return null;
-        }
-
         // Plane bounds are em units and atlas bounds texels, Size texels to the em. The probe's advance is the run
         // advance: the grid is monospace.
-        var advance = (probed.Advance * font.Size);
+        var advance = ((probed?.Advance ?? 0f) * font.Size);
 
         if (!float.IsFinite(f: advance) || (advance <= 0)) {
             return null;
         }
 
-        // The shipped msdf-atlas-gen grid describes the first and last texel centers (.5), not outer pixel
-        // edges. Include both endpoints rather than rounding away a row/column (or rejecting the whole atlas).
-        // GlyphGeometry::getQuadAtlasBounds: https://github.com/Chlumsky/msdf-atlas-gen/blob/master/msdf-atlas-gen/GlyphGeometry.cpp
-        static bool PixelRectangle(FontAtlasBounds bounds) =>
-            (float.IsFinite(f: bounds.Left) && float.IsFinite(f: bounds.Top) && float.IsFinite(f: bounds.Right) && float.IsFinite(f: bounds.Bottom) &&
-            (bounds.Right > bounds.Left) && (bounds.Bottom > bounds.Top) &&
-            ((bounds.Left * 2) == MathF.Truncate(x: (bounds.Left * 2))) &&
-            ((bounds.Top * 2) == MathF.Truncate(x: (bounds.Top * 2))) &&
-            ((bounds.Right - bounds.Left) == MathF.Truncate(x: (bounds.Right - bounds.Left))) &&
-            ((bounds.Bottom - bounds.Top) == MathF.Truncate(x: (bounds.Bottom - bounds.Top))));
-
-        if (!PixelRectangle(bounds: probeBounds) || (probeBounds.Left < 0) || (probeBounds.Top < 0) ||
-            (probeBounds.Right > image.Width) || (probeBounds.Bottom > image.Height)) { return null; }
-        var atlasCellWidth = ((int)(MathF.Ceiling(x: probeBounds.Right) - MathF.Floor(x: probeBounds.Left)));
-        var atlasCellHeight = ((int)(MathF.Ceiling(x: probeBounds.Bottom) - MathF.Floor(x: probeBounds.Top)));
-
-        bool FitsCell(FontAtlasBounds bounds) =>
-            (PixelRectangle(bounds: bounds) &&
-            ((MathF.Ceiling(x: bounds.Right) - MathF.Floor(x: bounds.Left)) == atlasCellWidth) &&
-            ((MathF.Ceiling(x: bounds.Bottom) - MathF.Floor(x: bounds.Top)) == atlasCellHeight) &&
-            (bounds.Left >= 0) && (bounds.Top >= 0) && (bounds.Right <= image.Width) && (bounds.Bottom <= image.Height));
-
         var extraCount = (extraCodePoints?.Count ?? 0);
-        var cellStrideLong = (((long)atlasCellWidth) * atlasCellHeight);
-        var glyphCountLong = (((long)AsciiGlyphCount) + extraCount);
-
-        if ((cellStrideLong + MetricWords) > ((Array.MaxLength / sizeof(uint)) / glyphCountLong)) { return null; }
-        if (
-            (image.Width != font.Width) ||
-            (image.Height != font.Height) ||
-            !float.IsFinite(f: font.DistanceRange) ||
-            (font.DistanceRange <= 0)
-        ) {
-            return null;
-        }
-        for (var index = 0; (index < (((long)AsciiGlyphCount) + extraCount)); index++) {
-            var unicode = ((index < AsciiGlyphCount)
-                ? (FirstChar + index)
-                : extraCodePoints![(index - AsciiGlyphCount)]
-            );
-
-            if (
-                font.TryGetGlyph(
-                glyph: out var glyph,
-                unicode: unicode
-            ) &&
-                (glyph.AtlasBounds is { } bounds) &&
-                (!FitsCell(bounds: bounds) || (glyph.PlaneBounds is not { } plane) || !float.IsFinite(f: plane.Left) || !float.IsFinite(f: glyph.Advance))
-            ) {
-                return null;
-            }
-        }
-        var cellStride = ((int)cellStrideLong);
         var glyphCount = (AsciiGlyphCount + extraCount);
+        var cellStride = (CellWidth * CellHeight);
         var metricBase = (glyphCount * cellStride);
         var words = new uint[(metricBase + (glyphCount * MetricWords))];
-        var imageWidth = image.Width;
-        var imageHeight = image.Height;
 
-        void CopyGlyphCell(int glyphIndex, FontAtlasBounds bounds) {
+        // A glyph's generated rectangle is a padded box whose left column sits at pen-relative texel Round(plane.Left * Size)
+        // and whose top row at Round(-plane.Top * Size) (y down from the baseline), so its texel (k, l) is the cell
+        // box's texel (k + that column - CellLeft, l + that row + CellTop).
+        void CopyGlyphCell(int glyphIndex, FontAtlasBounds bounds, FontAtlasBounds plane) {
             var pixels = image.RgbaPixels;
-            var left = ((int)MathF.Floor(x: bounds.Left));
-            var top = ((int)MathF.Floor(x: bounds.Top));
             var glyphBase = (glyphIndex * cellStride);
+            var left = ((int)bounds.Left);
+            var top = ((int)bounds.Top);
+            var width = (((int)bounds.Right) - left);
+            var height = (((int)bounds.Bottom) - top);
+            var column0 = (((int)MathF.Round(x: (plane.Left * font.Size))) - CellLeft);
+            var row0 = (((int)MathF.Round(x: (-plane.Top * font.Size))) + CellTop);
 
-            for (var y = 0; (y < atlasCellHeight); y++) {
-                var sourceY = Math.Clamp(
-                    max: (imageHeight - 1),
-                    min: 0,
-                    value: (top + y)
-                );
-
-                for (var x = 0; (x < atlasCellWidth); x++) {
-                    var sourceX = Math.Clamp(
-                        max: (imageWidth - 1),
-                        min: 0,
-                        value: (left + x)
-                    );
-                    var sourceBase = (((sourceY * imageWidth) + sourceX) * 4);
+            for (var y = Math.Max(val1: 0, val2: row0); (y < Math.Min(val1: CellHeight, val2: (row0 + height))); y++) {
+                for (var x = Math.Max(val1: 0, val2: column0); (x < Math.Min(val1: CellWidth, val2: (column0 + width))); x++) {
+                    var sourceBase = ((((top + (y - row0)) * image.Width) + (left + (x - column0))) * 4);
 
                     // All four channels ride along (little-endian R|G|B|A); overlays median RGB at shade time.
-                    words[((glyphBase + (y * atlasCellWidth)) + x)] =
+                    words[((glyphBase + (y * CellWidth)) + x)] =
                         pixels[sourceBase]
                         | (((uint)pixels[(sourceBase + 1)]) << 8)
                         | (((uint)pixels[(sourceBase + 2)]) << 16)
@@ -407,7 +380,6 @@ public sealed class OverlayGlyphSdfPack {
         }
 
         for (var index = 0; (index < glyphCount); index++) {
-            var origin = 0f;
             var glyphAdvance = advance;
 
             if (font.TryGetGlyph(
@@ -421,22 +393,21 @@ public sealed class OverlayGlyphSdfPack {
                 if ((glyph.AtlasBounds is { } bounds) && (glyph.PlaneBounds is { } plane)) {
                     CopyGlyphCell(
                         bounds: bounds,
-                        glyphIndex: index
+                        glyphIndex: index,
+                        plane: plane
                     );
-                    // The cell starts at floor(bounds.Left), and bounds.Left is the plane's left edge: the pen
-                    // origin lies plane.Left em to its left.
-                    origin = ((bounds.Left - MathF.Floor(x: bounds.Left)) - (plane.Left * font.Size));
                 }
             }
 
-            words[(metricBase + (index * MetricWords))] = BitConverter.SingleToUInt32Bits(value: origin);
+            // The pen origin lies the same distance in from every cell's left edge, so the metric table carries one value.
+            words[(metricBase + (index * MetricWords))] = BitConverter.SingleToUInt32Bits(value: -CellLeft);
             words[((metricBase + (index * MetricWords)) + 1)] = BitConverter.SingleToUInt32Bits(value: glyphAdvance);
         }
 
         return new OverlayGlyphSdfPack(
             advance: advance,
-            atlasCellHeight: atlasCellHeight,
-            atlasCellWidth: atlasCellWidth,
+            atlasCellHeight: CellHeight,
+            atlasCellWidth: CellWidth,
             distanceRange: font.DistanceRange,
             glyphCount: glyphCount,
             words: words

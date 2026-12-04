@@ -8,7 +8,7 @@ namespace Puck.DirectX.Presentation;
 
 /// <summary>
 /// Default <see cref="IDirectXCommandListRecorder"/> for Direct3D 12: moves the back buffer to the
-/// render-target layout, sets up the RTV, viewport, scissor, and primitive topology, replays each
+/// render-target layout, clears it, sets up the RTV, viewport, scissor, and primitive topology, replays each
 /// <see cref="DirectXDrawCommand"/> (binding the pipeline, the view and sampler heaps, and the group's view and sampler
 /// tables as indicated by non-zero fields), then moves it back to the present layout.
 /// </summary>
@@ -50,6 +50,17 @@ public sealed unsafe class DirectXCommandListRecorder : IDirectXCommandListRecor
             RTsSingleHandleToDescriptorRange: false,
             pDepthStencilDescriptor: null,
             pRenderTargetDescriptors: &rtv
+        );
+
+        // Every frame starts from opaque black, as the Vulkan present pass's load clears it, so an empty list presents a
+        // cleared frame and nothing a flip-discard back buffer kept from an earlier present shows through.
+        var clearColor = stackalloc float[4] { 0f, 0f, 0f, 1f };
+
+        commandList->ClearRenderTargetView(
+            ColorRGBA: clearColor,
+            NumRects: 0,
+            RenderTargetView: rtv,
+            pRects: null
         );
 
         var viewport = new D3D12_VIEWPORT {

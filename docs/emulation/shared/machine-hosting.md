@@ -66,6 +66,9 @@ Construct [AdvancedGamingBrickCore](../agb/embedding.md#quick-start)
 or [HumbleGamingBrickCore](../hgb/embedding.md#quick-start)
 with ROM bytes and explicit configuration. The name describes the adapter
 contract; constructing a core starts no worker or rendering infrastructure.
+A core's package brings its managed dependencies through NuGet, and it needs
+no Puck application, DI registration, window, GPU backend, worker thread or
+environment configuration.
 
 - Keep stepping, input, output, snapshots and disposal on one owning thread.
   Separate cores can run concurrently. Keep supplied ROM/configuration buffers

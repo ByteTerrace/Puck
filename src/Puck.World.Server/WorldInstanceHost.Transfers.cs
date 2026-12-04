@@ -326,8 +326,9 @@ public sealed partial class WorldInstanceHost {
             var splitDestination = ((targetAuthority.Remote is { } remote)
                 ? TransferDestination.Remote(
                     name: targetName,
-                    documentPath: transfer.Destination.DocumentPath!,
-                    authority: remote.Endpoint
+                    documentPath: transfer.Destination.DocumentPath,
+                    authority: remote.Endpoint,
+                    authorityNamespace: remote.PeerAuthority
                 )
                 : TransferDestination.Existing(name: targetName)
             );
@@ -464,7 +465,12 @@ public sealed partial class WorldInstanceHost {
             SourceFloor: SettledTransferFloor(
                 source: source,
                 transferId: transfer.TransferId
-            )
+            ),
+            // The destination resolves a mapped portal arrival's door against its own document and answers its frame,
+            // so a source needs no copy of that document to set its travellers down out of one of its doors.
+            Counterpart: (((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.AdjacencyCounterpart is null)) ? transfer.Counterpart : null),
+            SourceEndpoint: source.Door?.ReachedAt,
+            ReturnsToOrigin: (transfer.Origin is not null)
         ));
 
         // Allocated durably before any peer can hold the id: a restart of this source mints past it. A crossing that sets
@@ -701,8 +707,9 @@ public sealed partial class WorldInstanceHost {
         }
 
         var reservedSlots = reservation.BodyIndices.ToArray();
-        // A destination in this process answers with its live document. A remote one sends none: a mapped arrival is
-        // resolved against the copy of its document this host holds, and the destination places the traveller itself.
+        // A destination in this process answers with its live document. A remote one sends none: it answers a mapped
+        // portal arrival's door as its frame (reservation.CounterpartFrame), and an adjacency arrival is resolved against
+        // the copy of its document this host holds.
         var destinationDefinition = (reservation.DestinationDefinition ?? targetAuthority.Definition);
 
         // Whole-transfer ALL-OR-NOTHING across SOURCE-side authorization too (destination standing was just proven
@@ -788,6 +795,7 @@ public sealed partial class WorldInstanceHost {
                     abortReason = $"mapped adjacency arrival names no counterpart '{adjacencyCounterpart}' in '{targetName}'";
                 }
             } else if (!TryResolvePortalCounterpartFrame(
+                answered: reservation.CounterpartFrame,
                 destinationDefinition: destinationDefinition,
                 frame: out counterpartFrame,
                 reason: out var counterpartReason,
@@ -978,7 +986,9 @@ public sealed partial class WorldInstanceHost {
                 ActionContinuity: actionContinuity,
                 Continuum: continuum,
                 TravelTurn: arrivalTurn,
-                Drives: transfer.Rides?.Incarnation
+                Drives: transfer.Rides?.Incarnation,
+                // A mapped arrival that crossed no seam came through a door, the transfer's border.
+                CrossedDoor: ((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.Counterpart is not null) && (transfer.AdjacencyCounterpart is null))
             ));
         }
 
@@ -1161,6 +1171,15 @@ public sealed partial class WorldInstanceHost {
 
         return cohort;
     }
+    // The scope key a crossing cohort resolves `destination` under, or null when it derives none; the resolver then
+    // derives it again and refuses by name (TryResolveSession).
+    private string? CohortScopeKey(WorldInstance source, WorldDestination destination, WorldSessionResolver.CohortMember[] cohort) => (m_resolver.TryDeriveScopeKey(
+        cohort: cohort,
+        destination: destination,
+        reason: out _,
+        scopeKey: out var scopeKey,
+        sourceDefinition: source.Server.Definition
+    ) ? scopeKey : null);
     private void EnqueueAdjacencyTransfer(WorldInstance instance, in WorldAdjacencyFaceHit hit, RiddenMount? rides = null) {
         var definition = instance.Server.Definition;
         var label = $"{instance.Name}/{hit.Adjacency.Name}";
@@ -1200,58 +1219,18 @@ public sealed partial class WorldInstanceHost {
             source: instance,
             neighbourKey: reference.NeighbourKey
         );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            cohort: cohort,
-            destination: destination,
-            reason: out _,
-            scopeKey: out var homeScopeKey,
-            sourceDefinition: definition
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: destination.Name.Value,
-            durability: destination.Durability,
-            scopeKey: homeScopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: destination,
-                    instanceName: matchedName,
-                    reason: out _,
-                    referencedDocument: canonicalDocument,
-                    resolved: out _,
-                    scopeKey: homeScopeKey
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                CloseAdjacency(
-                    instance: instance,
-                    hit: in hit,
-                    reason: $"its destination document matches several running authorities [{string.Join(
-                        separator: ",",
-                        values: ambiguousNames
-                    )}]"
-                );
-                return;
-            }
-        }
-
-        if (!m_resolver.TryResolve(
+        // A crossing is an arrival, never a standing read: it starts its destination whatever the row's `starts` says.
+        if (!TryResolveSession(
             cohort: cohort,
             destination: destination,
             reason: out var resolveReason,
-            referencedDocument: canonicalDocument,
+            referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
-            sourceDefinition: definition
+            scopeKey: CohortScopeKey(cohort: cohort, destination: destination, source: instance),
+            source: instance,
+            standing: false,
+            waiting: out _
         )) {
             CloseAdjacency(
                 hit: in hit,
@@ -1346,9 +1325,6 @@ public sealed partial class WorldInstanceHost {
             slots: cohortSlots
         );
 
-        // The resolver's own cache-key identity is canonical, resolved once here — never the raw
-        // group.ReferenceDocument string (TryFindRunningInstanceByOrigin below still takes the raw path since
-        // it already canonicalizes both sides internally).
         // A references row is document-relative: resolve it beside the source instance before assigning a
         // resolver identity or starting a preview/transfer, rather than falling back to AppContext's copied
         // Assets tree, which can make an explicitly booted document and its own return reference look like
@@ -1357,76 +1333,18 @@ public sealed partial class WorldInstanceHost {
             source: instance,
             neighbourKey: group.ReferenceDocument
         );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
-        // A destination whose resolved document is the same document a RUNNING instance was already started
-        // from — the boot instance especially — resolves to THAT instance, never minting a second one. Runs
-        // before the ordinary resolve below, and only changes anything on a pair's first resolution:
-        // WorldSessionResolver.TryGetActive gates it, so a key with an active generation is left alone (the
-        // resolver's own cache always wins). A scope-key derivation failure here is not reported — the
-        // ordinary TryResolve call below re-derives the identical key and reports the same refusal.
-        //
-        // Persisted-only: an EPHEMERAL destination's generations are resolver-minted by definition (the
-        // first scoped resolution mints a fresh instance), so adopting a foreign already-running instance
-        // for one would hand an ephemeral traveler someone else's live session purely because it shares the
-        // destination's document. Only a PERSISTED destination's stable identity legitimately means the
-        // same document, already running, is this destination — so this origin scan is narrowed to
-        // persisted rows; ephemeral crossings use the ordinary TryResolve mint-or-reuse path below.
-        if (
-            (group.Destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            sourceDefinition: instance.Server.Definition,
-            destination: group.Destination,
+        // A crossing is an arrival, never a standing read: it starts its destination whatever the row's `starts` says.
+        if (!TryResolveSession(
             cohort: cohort,
-            scopeKey: out var homeScopeKey,
-            reason: out _
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: group.Destination.Name.Value,
-            durability: group.Destination.Durability,
-            scopeKey: homeScopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: group.Destination,
-                    scopeKey: homeScopeKey,
-                    referencedDocument: canonicalDocument,
-                    instanceName: matchedName,
-                    resolved: out _,
-                    reason: out _
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                if (m_narration.HasNarrationSink) {
-                    m_narration.Narrate(
-                        channel: "world.portal",
-                        text: $"[world.portal: '{instance.Name}' {string.Join(
-                            separator: ", ",
-                            values: group.Descriptions
-                        )} refused (destination '{group.Destination.Name}' resolves document '{group.ReferenceDocument}', matching {ambiguousNames.Count} running instances [{string.Join(
-                            separator: ",",
-                            values: ambiguousNames
-                        )}] by origin — ambiguous, refused rather than adopting one arbitrarily)]"
-                    );
-                }
-
-                return;
-            }
-        }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: instance.Server.Definition,
             destination: group.Destination,
-            referencedDocument: canonicalDocument,
-            cohort: cohort,
+            reason: out var resolveReason,
+            referencedDocument: referencedDocument,
             resolved: out var resolvedSession,
-            reason: out var resolveReason
+            scopeKey: CohortScopeKey(cohort: cohort, destination: group.Destination, source: instance),
+            source: instance,
+            standing: false,
+            waiting: out _
         )) {
             if (m_narration.HasNarrationSink) {
                 m_narration.Narrate(
@@ -2326,7 +2244,7 @@ public sealed partial class WorldInstanceHost {
         return true;
     }
 
-    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass) {
+    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass, PortalEdgeHit? origin = null) {
         var source = m_instances.GetValueOrDefault(key: sourceInstance);
         var transferId = ((source is not null)
             ? MintTransferId(source: source)
@@ -2372,7 +2290,8 @@ public sealed partial class WorldInstanceHost {
             CompanionReturn: companionReturn,
             Rides: rides,
             FullRetries: fullRetries,
-            OnRefused: onRefused
+            OnRefused: onRefused,
+            Origin: origin
         ));
 
         return transferId;
@@ -2475,14 +2394,17 @@ public sealed partial class WorldInstanceHost {
             retain: false,
             site: null
         );
-        /// <summary>The normal boot composition routed through a remote authority selected for this run.</summary>
+        /// <summary>A world on a remote authority, reached at <paramref name="authority"/>.</summary>
         /// <param name="name">The instance name the remote authority is held under.</param>
-        /// <param name="documentPath">The document that stands for the remote world until its own arrives.</param>
+        /// <param name="documentPath">The document that stands for the remote world until its own arrives, or
+        /// <see langword="null"/> for a world reached by its address alone (a traveller's way back), which this host
+        /// holds no document for.</param>
         /// <param name="authority">The remote authority's endpoint.</param>
         /// <param name="authorityNamespace">The namespace the remote authority must prove, or <see langword="null"/>
-        /// to expect the one <paramref name="documentPath"/> declares.</param>
+        /// to expect the one <paramref name="documentPath"/> declares; required when <paramref name="documentPath"/> is
+        /// <see langword="null"/>.</param>
         /// <returns>The destination.</returns>
-        public static TransferDestination Remote(string name, string documentPath, string authority, string? authorityNamespace = null) => new(
+        public static TransferDestination Remote(string name, string? documentPath, string authority, string? authorityNamespace = null) => new(
             authority: authority,
             authorityNamespace: authorityNamespace,
             documentPath: documentPath,
@@ -2603,6 +2525,8 @@ public sealed partial class WorldInstanceHost {
     /// <see cref="TransferRetryCeiling"/> for a crossing no portal authors (a seam, a companion's return, a verb).</param>
     /// <param name="OnRefused">What the door does with the travellers when the destination refuses the crossing for
     /// good (<see cref="WorldPlacementPortal.OnRefused"/>); read only for a portal crossing.</param>
+    /// <param name="Origin">The origin door a return to the travellers' origin was queued by, whose fallback takes them
+    /// when that origin refuses them for good or cannot be reached; <see langword="null"/> for every other transfer.</param>
     private readonly record struct PendingTransfer(
         string SourceInstance,
         TransferScope Scope,
@@ -2638,7 +2562,8 @@ public sealed partial class WorldInstanceHost {
         ParkedAllocation? Allocation = null,
         RiddenMount? Rides = null,
         int FullRetries = TransferRetryCeiling,
-        WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass
+        WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass,
+        PortalEdgeHit? Origin = null
     );
     /// <summary>The body a crossing rider rode when its crossing was queued. The rider's transfer waits while that
     /// body's own crossing is undecided, is dropped when the body stays, and carries the incarnation so the destination

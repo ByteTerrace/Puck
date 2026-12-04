@@ -1,3 +1,5 @@
+using Puck.Hosting;
+
 namespace Puck.Cli.Host;
 
 /// <summary>Waits for the machine to be idle and stay idle, by the same readings <c>puck host load</c> prints
@@ -20,14 +22,16 @@ public static class HostQuiet {
                 ? $"a heavy test run is held by {sample.HeavyTestHolder}"
                 : monitor.CapacityWait));
 
-    /// <summary>Takes readings until the machine has stayed idle (<see cref="Busy"/>) for the settle period without a break.</summary>
+    /// <summary>Takes readings until the machine has stayed idle (<see cref="Busy"/>) for the settle period without a break,
+    /// and measures the foreign load over that idle period: the background no lease drains, which readings under the
+    /// reservation are judged above.</summary>
     /// <param name="settle">How long the machine must stay idle.</param>
     /// <param name="timeout">How long to wait, at most, from the first reading.</param>
     /// <param name="progress">Receives a line when the start is announced and whenever what the wait is on changes.</param>
     /// <param name="clock">The clock the bounds are measured on.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
-    /// <returns><see langword="null"/> once the machine has been idle for <paramref name="settle"/>; otherwise why it was not by <paramref name="timeout"/>.</returns>
-    public static async Task<string?> SettleAsync(TimeSpan settle, TimeSpan timeout, TextWriter progress, TimeProvider clock, CancellationToken cancellationToken) {
+    /// <returns>The baseline once the machine has been idle for <paramref name="settle"/>; otherwise why it was not by <paramref name="timeout"/>.</returns>
+    public static async Task<LeaseSettled> SettleAsync(TimeSpan settle, TimeSpan timeout, TextWriter progress, TimeProvider clock, CancellationToken cancellationToken) {
         var thresholds = HostLoadThresholds.ThisMachine;
         var probe = new HostProbe(checkoutRoot: Environment.CurrentDirectory);
         return await SettleAsync(settle, timeout, progress, clock, cancellationToken,
@@ -42,14 +46,16 @@ public static class HostQuiet {
     /// <param name="cancellationToken">Cancels sampling and waits.</param>
     /// <param name="sample">Reads the host.</param>
     /// <param name="thresholds">Idle thresholds.</param>
-    /// <returns>Null when settled, otherwise the blocker at the deadline.</returns>
-    public static async Task<string?> SettleAsync(TimeSpan settle, TimeSpan timeout, TextWriter progress, TimeProvider clock,
+    /// <returns>The baseline load over the idle settle period when settled, otherwise the blocker at the deadline.</returns>
+    public static async Task<LeaseSettled> SettleAsync(TimeSpan settle, TimeSpan timeout, TextWriter progress, TimeProvider clock,
         CancellationToken cancellationToken, Func<Task<HostSample>> sample, HostLoadThresholds thresholds) {
         var monitor = new HostLoadMonitor(cpuSamples: Window, thresholds: thresholds);
         long? started = null;
         var samples = 0;
         long? idleSince = null;
         string? reported = null;
+        // The machine's counters and this process's own CPU when the current idle run began, for the baseline.
+        ((ulong Idle, ulong Total)? Times, double Own) idleOpening = default;
 
         progress.WriteLine(value: $"lease quiet: waiting for {settle.TotalSeconds:0} seconds of idle machine (at most {timeout.TotalSeconds:0}): no GPU work, no heavy test run, cpu mean under {thresholds.CapacityCpuPercent:0.#}%, no memory pressure.");
 
@@ -70,12 +76,19 @@ public static class HostQuiet {
             var why = Busy(monitor: monitor, sample: reading);
 
             if (why is null) {
-                idleSince ??= now;
+                if (idleSince is null) {
+                    idleSince = now;
+                    idleOpening = (HostProcessorTime.CpuTimes(), HostProcessorTime.OwnCpuSeconds());
+                }
 
-                if (clock.GetElapsedTime(startingTimestamp: idleSince.Value) >= settle) {
-                    progress.WriteLine(value: $"lease quiet: the machine has been idle for {settle.TotalSeconds:0} seconds.");
+                var idleFor = clock.GetElapsedTime(startingTimestamp: idleSince.Value);
 
-                    return null;
+                if (idleFor >= settle) {
+                    var baseline = ForeignLoad.Between(after: HostProcessorTime.CpuTimes(), before: idleOpening.Times, ownCpuSeconds: (HostProcessorTime.OwnCpuSeconds() - idleOpening.Own), wallSeconds: idleFor.TotalSeconds);
+
+                    progress.WriteLine(value: $"lease quiet: the machine has been idle for {settle.TotalSeconds:0} seconds; its background load, the baseline readings are judged above, is {baseline}.");
+
+                    return new LeaseSettled(Baseline: baseline, Refusal: null);
                 }
                 progress.WriteLine(value: $"lease quiet: settling: {clock.GetElapsedTime(idleSince.Value).TotalSeconds:0} s of {settle.TotalSeconds:0} s idle.");
                 reported = null;
@@ -91,7 +104,7 @@ public static class HostQuiet {
             var remaining = timeout - clock.GetElapsedTime(started.Value, now);
             var idle = idleSince is { } since ? clock.GetElapsedTime(since, now) : TimeSpan.Zero;
 
-            if (remaining <= TimeSpan.Zero || remaining < settle - idle || (why is not null && remaining <= settle)) { return $"the machine was not idle for {settle.TotalSeconds:0} seconds within {timeout.TotalSeconds:0}: {(why ?? "the idle window had not yet run")}."; }
+            if (remaining <= TimeSpan.Zero || remaining < settle - idle || (why is not null && remaining <= settle)) { return new LeaseSettled(Baseline: ForeignLoad.Unknown, Refusal: $"the machine was not idle for {settle.TotalSeconds:0} seconds within {timeout.TotalSeconds:0}: {(why ?? "the idle window had not yet run")}."); }
 
             await Task.Delay(delay: ((remaining < Interval) ? remaining : Interval), timeProvider: clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         }

@@ -171,9 +171,8 @@ floor at a spawn, and a world that wants the sector it left lays the depths with
 `experimental/debug-world/valley.puck`). The engine supplies the pose operation, never a
 catch-all floor.
 
-**No world runs inside another.** Worlds link by federation; modules nest at
-compile time; a link (`border`, `door`) is one declaration generating both
-halves; each world has its own budget. A world on a screen inside another is a
+**No world runs inside another.** How worlds link and modules nest is
+[the language's decision](state-and-language.md#the-language). A world on a screen inside another is a
 linked world rendered through a screen source, and a live capture of the
 containing window is the weaker self-reference case, bounded by a structural
 rule. A desktop representation, an explicit field proxy, and a
@@ -389,26 +388,61 @@ or companion "return to where I came from", or a standard return point the
 module provides), which lands them back out of the origin door. The record is a
 bounded stack: return goes one hop back, and "all the way home" goes to the
 bottom. A missing or refused origin (that world is offline or gone) falls back
-to the traveller's home world's arrival, and never strands them. Until that is
-built, a destination's way back is the frame it authors; the gallery reaches no
-destination, so none of them names it.
+to the traveller's home world's arrival, and never strands them.
+
+**Built: the carried origin and the origin door.** The way back is
+`WorldTravelOrigins` on the traveller's mobility identity
+(`WorldMobilityIdentity.Origins`): the doors it came through, each the
+authenticated authority it left and the face it crossed there, so it rides the
+reservation, custody and checkpoints with the identity and is recorded state
+(rule 4). Only a destination's landing changes it (`WorldTravelOrigins.Arrive`,
+from the transfer escrow's one landing): a crossing through a door adds that
+door, and landing in a world the way already names ends the way there, so a
+return by any route (the origin door, a fixed door, a seam) pops it and the
+way is never a loop. A door or route whose destination is `$origin` sets a
+traveller back out of its last door, in the world it left, as a transfer to
+that running instance; when that world no longer runs, out of its first door,
+home. A traveller with no way back takes the door's authored `fallback` (a
+destinations row and a face), or is refused by name and does what the door's
+`onRefused` says, so the engine never guesses one. The window shows the mirror,
+since its image would be viewer-dependent and a window shows one image to every
+viewer until per-viewer windows exist. The standard spells it `portalOrigin`
+(`worlds/standard/portal.puck`), and the moon's frame is one.
+
+**Built: the remote way back.** Each door in the record also carries the
+endpoint its authority said it is reached at when it sent the traveller
+(`WorldTravelOrigin.Endpoint`, from the reservation's `SourceEndpoint`), so
+the address is the one every remote destination already uses: an endpoint and
+the namespace whoever answers there must prove at the handshake. An origin
+door whose world runs on no instance of this host returns the traveller
+through the same remote reservation and commit a fixed cross-host door takes,
+with no second transfer path. The destination answers the door it sets the
+traveller down out of as that face's frame
+(`WorldTransferReservationReply.CounterpartFrame`), so the returning host
+needs no copy of its document. An origin that refuses the return for good, or
+cannot be reached, sends the traveller through the door's `fallback`, so a
+gone origin never strands it.
+
+The invariant, and its one door: **a world lands a traveller as a return to
+its origin only if it held that traveller.** The record is only as honest as
+the last authority that sent the traveller, so a forged one could name a world
+that never sent it and have an honest host deliver it there. A return
+reservation says it is one (`WorldTransferReservationRequest.ReturnsToOrigin`),
+and the destination's escrow refuses it by name unless it minted the
+traveller or keeps a credential a landing there wrote for it
+(`WorldTransferEscrow.TravelerRefusal`, `HeldBefore`). Both are recorded
+state, so a replay on either side decides the same without the other host. A
+forged endpoint reaches no other world: the dial is held to the recorded
+authority.
 
 Designed, not built (the engine lacks each piece named here):
 
-- **The carried origin.** A `WorldOriginRecord` (instance or remote world
-  identity, door border `<placement>/<face>`, the arrival frame, the destination
-  row the door used) pushed onto the traveller's mobility identity at commit
-  (`WorldInstanceHost.CompleteCommittedTransfer`), bounded in depth, carried in
-  the custody record so it crosses authorities and checkpoints (it is replayed
-  state, rule 4), and popped by a return. Missing: a field on the mobility
-  identity and its codec, and a transfer whose destination is an existing named
-  instance with no destinations row of the returning world
-  (`TransferDestination.Existing` exists for party splits; the reservation and
-  admission doors assume a resolved row).
-- **The return affordance.** A route kind `$origin` beside `$self`: a door or a
-  verb (`portal.return [all]`) whose crossing reads the traveller's record and
-  whose window shows the mirror (the image would be viewer-dependent, and a
-  window shows one image to every viewer until per-viewer windows exist).
+- **The return verb.** `portal.return [all]`, the menu's or a companion's
+  "return to where I came from", reading the same record (one hop back, or the
+  bottom for all the way home). It needs an arrival the commit does not yet
+  express: a traveller that stands at no door crosses no source face, so it
+  would be set down standing out of the origin face the destination answers
+  (its `CounterpartFrame`) rather than mapped through a pair.
 - **The federated portal group.** A hub world owns a membership row (one row a
   member: its world identity, its arrival face, its title and note); each
   member joins by the standard agreement with the hub (`agreement.puck`: the

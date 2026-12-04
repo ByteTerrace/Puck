@@ -15,7 +15,8 @@ level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
 A lab is booted alone and references no other world, except where crossing
 between worlds is its subject: the avatar lab is two worlds with a door
 between them, and the session cut lab a room whose screen shows a second world
-through a session. Neither reaches the gallery or the debug world. The next
+through a session. None of these reaches the gallery or the debug world; the
+world-link lab links the moon package, whose home is the debug world. The next
 architecture pass routes the gallery's portals to the labs through their
 panels, gives each lab its way back and gives the portal lab its library of
 labs.
@@ -586,6 +587,35 @@ to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
 poses a body there.
+
+### World link
+
+[world-link.puck](world-link.puck): a world linking another world as any
+author's would, by import and one door. It composes the moon package's link
+pieces ([link.puck](../../moon/link.puck): the moon's library entry and its gilt
+door) and its sky ([link-sky.puck](../../moon/link-sky.puck): the moon system's
+sun with the moon hanging in it, which the lab's sky mode holds). The moon was
+built for the debug world, its home, and names no lab, yet its frame sends each
+traveller back out of the door it came through: a body that leaves through this
+lab's door comes back through it, and one that left the debug world's lawn goes
+back to the lawn. A traveller carries that way back from world to world, and
+`body.place` names it (`came=<authority>:<placement>/<face>`, first to last,
+each followed by `@<host:port>` when its world listens). The lab and the moon
+may run on two hosts: the lab declares its own namespace (`lab-world-link`) and
+admits visitors, so the moon's frame returns a body to the address the lab
+listens at, through the same reservation a door to another host takes, and a
+lab that does not answer sends it through the frame's fallback. One that came
+by no door (a seat booted on the moon, a body that climbed through
+the sky seam) takes the frame's fallback, the debug world. The moon's day,
+beacon, sky and seam read its home only while something runs it, and a read
+starts no world: booting the lab starts the moon, through its door and sky, but
+not the debug world. On the moon the day runs from its authored start, the
+beacon stays dark and the sky below is clear, until a traveller sinks through
+the moon's seam or takes the frame's fallback, which starts the debug world as
+any arrival does.
+
+Places: `hero` on the floor, `moon-door` 3.2 m before the door;
+`debug.go <place>` poses a body there.
 
 ### Custody
 

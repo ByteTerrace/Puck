@@ -24,6 +24,8 @@ public sealed class SurfaceCompositor : IDisposable {
     // (WaitForFrameSlot) has already proven retired. A single set was updated while a pending draw still referenced
     // it (VUID-vkUpdateDescriptorSets-None-03047, caught by the validation layer once the per-frame drain left).
     private const int DescriptorSetRingSize = 2;
+    // The pipelines a cleared present names: none.
+    private static readonly Dictionary<AssetContentHash, IGpuPipeline> NoPipelines = [];
 
     private readonly IVulkanBufferApi m_bufferApi;
     private readonly IVulkanCommandBufferRecordingApi m_commandBufferRecordingApi;
@@ -302,17 +304,29 @@ public sealed class SurfaceCompositor : IDisposable {
         return true;
     }
 
-    /// <summary>Encodes the surface fullscreen onto the swapchain. A no-op until presentation resources exist and the
-    /// display encode's pipeline has built, or when the surface is empty (a skipped frame); the swapchain then keeps the
-    /// image it shows.</summary>
+    /// <summary>Encodes the surface fullscreen onto the swapchain. A no-op until presentation resources exist, and when
+    /// the surface is empty (a skipped frame) or the display encode's pipeline is still building; the swapchain then keeps
+    /// the image it shows, unless the surface replaces what is shown (<see cref="Surface.ReplacesShown"/>), when a cleared
+    /// image, which needs no pipeline, is presented instead. A surface that replaces what is shown waits, for a bounded
+    /// time, for a swapchain image rather than skipping.</summary>
     /// <param name="surface">The surface the root render node produced this frame.</param>
-    public void Blit(Surface surface) {
-        if (
-            !m_initialized ||
-            surface.IsEmpty ||
-            !EnsureEncode()
-        ) {
-            return;
+    /// <returns><see langword="true"/> when a frame was presented: the surface or a cleared image.</returns>
+    public bool Blit(Surface surface) {
+        if (!m_initialized) {
+            return false;
+        }
+        if (surface.IsEmpty) {
+            return (surface.ReplacesShown && PresentCleared());
+        }
+        if (!EnsureEncode()) {
+            if (surface.ReplacesShown) {
+                return PresentCleared();
+            }
+
+            // Counted as presentation.skipped, which world.counters reads.
+            m_renderer.Presentation.RecordSkip();
+
+            return false;
         }
 
         // A same-device root hands over its image-view directly. A root whose output crossed a device boundary
@@ -364,10 +378,22 @@ public sealed class SurfaceCompositor : IDisposable {
             m_lastWrittenImageView = imageViewHandle;
         }
 
-        m_renderer.Present(
+        return m_renderer.Present(
             drawCommands: m_drawCommandsPerSet![m_descriptorSetIndex],
-            graphicsPipelines: m_graphicsPipelines!
+            graphicsPipelines: m_graphicsPipelines!,
+            waits: surface.ReplacesShown
         );
+    }
+    // Presents the swapchain image the present pass clears with nothing drawn on it, which needs no pipeline; counted as
+    // presentation.cleared.
+    private bool PresentCleared() {
+        if (!m_renderer.Present(drawCommands: [], graphicsPipelines: NoPipelines, waits: true)) {
+            return false;
+        }
+
+        m_renderer.Presentation.RecordCleared();
+
+        return true;
     }
     /// <summary>Drains the device and releases every resource the compositor holds.</summary>
     public void Dispose() {

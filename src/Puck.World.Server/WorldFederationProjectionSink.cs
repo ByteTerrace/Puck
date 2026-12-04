@@ -45,6 +45,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     private List<WorldRelayedSession> m_sessionsSent = [];
     private List<WorldRelayedSession> m_sessionsNow = [];
     private bool m_sessionsOwed = true;
+    // Whether a cut was taken since the table was last sent: the tick's delivery sends it behind the record that opened
+    // the generation, not a tick later.
+    private bool m_sessionsCut;
     private ulong m_sessionTick;
     /// <summary>The maximum encoded records one projection subscriber retains while its wire consumer is behind.</summary>
     public const int PendingDeliveryLimit = 256;
@@ -263,6 +266,9 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         m_history.Clear();
         m_ownBodies.Clear();
         m_opening = true;
+        // The peer drops the session table with the ended span, so the new generation relays it again even unchanged.
+        m_sessionsOwed = true;
+        m_sessionsCut = true;
 
         return true;
     }
@@ -404,7 +410,7 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     public void DeliverAnswer(in QueryAnswer answer) { }
     public void DeliverComposition(WorldComposition composition) { }
     public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
-        // The hub's fan-out has one span that never ends; this stream decides its own cuts.
+        // No cut ends the hub's fan-out; this stream decides its own cuts.
     }
     public void CloseSpan(ulong stream) { }
     public void DeliverDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream) => DeliverDocument(replaced: true);
@@ -420,6 +426,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         // An install can change the body policy while no snapshot follows (a paused world): it is observed here too, so
         // a policy that turns redacting cuts with the document that carries it.
         _ = ObserveBodies();
+        // The session table goes ahead of the document, as it goes ahead of a tick's snapshot.
+        RelaySessions(tick: server.Tick.DeliveryTick);
 
         if (m_feed is not null) {
             // A pending first document is followed, once adopted, by a composition of everything that moved since its
@@ -526,6 +534,10 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
         // Every authoritative tick checks the peer's anchors, sampled or not: a prediction that misses is owed now. A
         // stream that owes a cut owes its whole projection, carrying the cut, instead, which this tick's snapshot sends
         // ahead of itself (WriteSnapshot), so no delta of the new generation goes ahead of it.
+        // The session table goes ahead of every record of the tick, so a session that stopped being disclosed what the
+        // stream is reaches the recipient withheld before any content of the tick that ended it. A tick that owes a cut
+        // sends it behind the whole projection that carries the cut instead, as does a tick whose records took one.
+        RelaySessions(tick: snapshot.Tick);
         if ((m_feed is not null) && !m_cursor.CutOwed) {
             Present(
                 delivery: m_feed.Step(m_view!, m_cursor, snapshot.Tick, snapshot.EngineTick),
@@ -549,22 +561,28 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
             WriteSnapshot(projected, frame);
         }
         RelayMachines(tick: snapshot.Tick);
-        RelaySessions(tick: snapshot.Tick);
+        if (m_sessionsCut) {
+            RelaySessions(tick: snapshot.Tick);
+        }
     }
     // Queues what each of the world's screens observes, when the table moved since the stream last sent it or the
     // stream missed a tick since.
     private void RelaySessions(ulong tick) {
-        if (!presents || (server is null) || (m_view is null) || (tier == WorldDisclosureTier.Frames) || m_invalidated || m_cursor.CutOwed) {
+        if (!presents || (server is null) || (m_view is null) || (tier == WorldDisclosureTier.Frames) || m_invalidated || m_cursor.CutOwed || m_opening) {
             return;
         }
-        m_sessionsOwed |= (tick != (m_sessionTick + 1UL));
+        // A shared session's run goes on only from the table composed at the tick before, or earlier in this one: a tick
+        // the stream did not relay may have ended it unseen.
+        var contiguous = ((tick == (m_sessionTick + 1UL)) || (tick == m_sessionTick));
+        m_sessionsOwed |= !contiguous;
         m_sessionTick = tick;
-        WorldSessionRelay.Compose(into: m_sessionsNow, server: server, stream: m_view);
+        WorldSessionRelay.Compose(into: m_sessionsNow, previous: (contiguous ? m_sessionsSent : null), server: server, stream: m_view, tick: tick);
         if (!m_sessionsOwed && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsNow).SequenceEqual(other: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_sessionsSent))) {
             return;
         }
         (m_sessionsSent, m_sessionsNow) = (m_sessionsNow, m_sessionsSent);
         m_sessionsOwed = false;
+        m_sessionsCut = false;
         WriteRecord(WorldFederationResponse.Sessions, WorldSessionRelay.Encode(sessions: m_sessionsSent));
         WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTables);
         foreach (var session in m_sessionsSent) {

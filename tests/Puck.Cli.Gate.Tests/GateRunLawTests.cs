@@ -265,7 +265,6 @@ public sealed partial class GateRunLawTests : GateRunLaws {
 
             Assert.DoesNotContain(collection: runner.Steps[0], expected: "--gpu");
             Assert.Equal(actual: runner.Steps.Count(predicate: static step => (step[0] == "canary")), expected: (gpu ? 1 : 0));
-            Assert.Equal(actual: runner.Steps.Count(predicate: static step => (step[0] == "parity")), expected: (gpu ? 1 : 0));
             // Each bound travels with the step it bounds.
             Assert.Equal(actual: runner.Steps[0][^2..], expected: ["--suite-jobs", "2"]);
             if (gpu) {

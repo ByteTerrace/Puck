@@ -39,18 +39,9 @@ sliver beside a crease, face narrower than the cell, or thin tip stopping
 short) and whether its cell was flagged for finer sampling
 (`SdfSampledLattice.Refine`). The failing cells of the blend exhibits and
 nearly all of the Moth's were flagged and measured, so the fix is the
-contour rule, not a trigger. Built: a near-crease row takes the crease's
-vertices, and so does the crowd where creases meet (`SdfContour.Weld`, in
-`SdfContour.Finished`); a material boundary beside a crease vertex lies at
-the vertex (`SdfMeshMaterialCut.Boundary`), which closed most of the hard
-blends' rim folds; the audit counts a fold the field's own crease explains
-apart (a carve's rim meets a face at up to 125 degrees); and a lattice at its
-tier's floor still refines the cells it cannot resolve at all
-(`SdfMeshPathBake.FactorOf`), so the swallow's streamer tips are no longer
-lost. A broad sheet can also take an extra split when the ordinary
-refinement would still leave a coarse cell (`SdfMeshPathBake.ThinSplit`), and
-so do the measured cells beside it (`SdfSampledLattice.Refine`), which closed
-the range windows' flips, folds and off-surface vertices.
+contour rule, not a trigger (`SdfContour.Weld`, `SdfMeshMaterialCut.Boundary`,
+`SdfMeshPathBake.FactorOf` and `SdfMeshPathBake.ThinSplit` handle near-crease
+welding, crease material boundaries, floor refinement and broad thin sheets).
 Still open, each read in the exhibit's own vertices: the junction
 where a groove's lips meet a box edge (`shape-groove-union`) and where a
 rounded rim fades into a sharp edge (`shape-smooth-subtraction`), where the
@@ -501,21 +492,20 @@ no gain); at scales past the admitted ratios; and at a C# caller that writes
 `SdfProgramBuilder.Scale` itself.
 
 1. The record is corrected, and the exhibits and this design exist.
-2. Built: a spheroid lowers to the ellipse revolved at offset zero, whose
-   radii the builder keeps as authored. Owed: the lead's window reads the
-   valley sector's bake work before and after, since the bowl's samples now
-   each run a root.
-3. Built: one root for both interpreters (`FixedEllipsoidProjection`,
-   `sdfEllipse2D`), the ellipse its two-term caller and the spheroid's
-   contact lowering on it; the box rule reads its interval. Owed: a device
-   law reading the float kernel against the fixed-point interval, at the
-   review's float radii (`2^20` and `2^-13` m) among its points.
+2. The spheroid's bake cost. A spheroid lowers to the ellipse revolved at
+   offset zero (`SdfSolidGeometry`), so the bowl's samples each run a root;
+   the lead's window reads the valley sector's bake work before and after
+   that lowering.
+3. A device law for the one ellipse root both interpreters share
+   (`FixedEllipsoidProjection`, `sdfEllipse2D`): it reads the float kernel
+   against the fixed-point interval, at the review's float radii (`2^20` and
+   `2^-13` m) among its points.
 4. The triaxial ellipsoid takes the root, and the gauge is left to exponents
    past 2. Check: `shape-sphere-xyz` and `shape-ellipsoid-xyz` read
    `distance=exact`, and the two interpreters agree over a lattice within
    the law's error.
-5. The capsule follows step 4 through its elongation (built: it lowers to the
-   elongated gauge, `contact=admitted`). Check: `shape-capsule-xz` reads
+5. The capsule, which lowers to the elongated gauge (`contact=admitted`),
+   follows step 4 through its elongation. Check: `shape-capsule-xz` reads
    `distance=exact` once step 4 lands, and the law reads its interior near each
    end's equator.
 6. The cone, then the torus, each with the same law and the same two reads.

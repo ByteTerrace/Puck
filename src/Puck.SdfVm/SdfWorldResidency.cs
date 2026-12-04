@@ -300,7 +300,22 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// has let it go (<see cref="SightLetGo"/>): no rendering view sees its glass or is led to it, so nothing shows it
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
-    public bool OwesPreparation => (!m_parked && !SightLetGo && (MeshesArriving || MeshIrradiance.Settling));
+    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || MeshIrradiance.Settling));
+    /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
+    /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
+    /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
+    /// replacement is packed. Read on the frame thread.</summary>
+    public bool PackRefused { get; private set; }
+    /// <summary>Refuses the frame the tables hold (<see cref="PackedFrame"/>) for a reader that may not draw it while it
+    /// may draw the captured one (<see cref="Frame"/>): the content hold lets go of it, so the next capture composes its
+    /// world afresh rather than answering from it, and the residency owes a preparation (<see cref="OwesPreparation"/>)
+    /// until a pack replaces it, so the replacement reaches the tables while the reader draws nothing. Call on the frame
+    /// thread.</summary>
+    public void RefusePackedFrame() {
+        if (m_packedFrame is null) { return; }
+        PackRefused = true;
+        ForgetContent();
+    }
     /// <summary>Gets whether the latest staging held a draw out of the frame because its mesh had not landed
     /// (<see cref="SdfWorldTables.DrawsAwaitMeshes"/>); <see langword="false"/> before the tables are built.</summary>
     public bool DrawsAwaitMeshes => (m_tables?.DrawsAwaitMeshes ?? false);
@@ -308,6 +323,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/> before the first. The residency writes its frames again at later captures, so a reader keeps
     /// no reference past the frame it read it in.</summary>
     public SdfFrame? Frame => m_frame;
+    /// <summary>Gets the frame the tables last packed, which the views render in place of <see cref="Frame"/> while a
+    /// pipeline a newer frame records with still builds; <see langword="null"/> before the first pack. A reader that must
+    /// know every frame the views may draw this frame reads both. Read on the frame thread.</summary>
+    public SdfFrame? PackedFrame => m_packedFrame;
     /// <summary>Gets the screens the residency binds, or <see langword="null"/> for none.</summary>
     public ISdfScreenSources? ScreenSources => m_screenSources;
 
@@ -969,6 +988,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             using (HostFrameWork.Measure(HostFrameWorkPart.Pack)) { tables.Pack(frame: frame); }
             SignContent(frame: frame, tables: tables);
             m_packedFrame = frame;
+            PackRefused = false;
             LiveVolumes = frame.Volumes.Count;
         } else {
             // The frame stands, but meshes its draws name can have landed since it was packed.
@@ -1633,6 +1653,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // The construction uploaded the frame's program; the frame is packed afresh.
         NoteProgram(program: frame.Program);
         m_packedFrame = null;
+        PackRefused = false;
         m_programPending = false;
         ForgetContent();
         Array.Clear(array: m_renderedSignatures);

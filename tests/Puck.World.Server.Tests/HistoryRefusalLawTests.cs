@@ -9,8 +9,8 @@ namespace Puck.World.Server.Tests;
 /// The history's refusals and the read-once rule behind them. A recorded reload is read once, before anything moves,
 /// and proved against its recorded hash; a live seek, a diff's shadow, and both of a replay-edit's runs re-apply those
 /// verified bytes, so content that changes after the read can neither refuse from inside a step nor reach the world.
-/// A replay-edit refuses a span it cannot re-simulate and an edit it cannot move. A live session at a seek and a
-/// session event recorded in its window are refused each on its own account.
+/// A replay-edit refuses a span it cannot re-simulate and an edit it cannot move. A session event recorded in a seek's
+/// window is refused; a session that is only live is carried across.
 /// </summary>
 public sealed class HistoryRefusalLawTests {
     // Serves one document by path: the recorded bytes until it is armed, then the recorded bytes for the next
@@ -227,11 +227,11 @@ public sealed class HistoryRefusalLawTests {
         ));
         Assert.Contains(actualString: refusal, expectedSubstring: "history does not rewind addon declarations");
     }
-    // A session admitted before the history switched on records no session event at all, so only the live session
-    // itself — whose observer's view the history does not rewind — can stop the history taking a keyframe and refuse
-    // the seek.
+    // A session admitted before the history switched on records no session event, and the keyframe carries it, so a
+    // live session neither stops the history taking a keyframe nor refuses a seek: the restore rewinds the session's
+    // stream, and the session stays admitted across it.
     [Fact]
-    public void ALiveSessionAtTheKeyframeRefusesWithNoSessionEventRecorded() {
+    public void ALiveSessionAtTheKeyframeIsCarriedAcrossASeek() {
         using var harness = new WorldHistoryHarness(on: false, seats: 0);
         var session = Principal.Session(epoch: 1, ordinal: 0);
 
@@ -241,17 +241,12 @@ public sealed class HistoryRefusalLawTests {
         Assert.True(condition: harness.History.TryOn(windowSeconds: WorldHistory.DefaultWindowSeconds, budgetBytes: WorldHistory.DefaultBudgetBytes, refusal: out _));
         harness.Steps(count: 8);
 
-        Assert.Null(@object: harness.History.OldestTick);
-        Assert.Contains(expectedSubstring: "a live session observes this world from another authority", actualString: harness.History.Status().Waiting);
-        Assert.False(condition: harness.History.TrySeek(
-            documentPath: null, refusal: out var refusal, report: out _, target: 1UL
-        ));
-        Assert.Contains(actualString: refusal, expectedSubstring: "a live session observes this world from another authority");
-
-        // The control: once the session ends, the next tick takes the first keyframe.
-        harness.Fixture.Server.ApplyServerEvent(serverEvent: new WorldServerEvent.SessionEnded(RevokedGrants: [], Session: session));
-        harness.Steps(count: 2);
         Assert.NotNull(@object: harness.History.OldestTick);
+        Assert.True(condition: harness.History.TrySeek(
+            documentPath: null, refusal: out var refusal, report: out var report, target: harness.History.OldestTick!.Value
+        ), userMessage: refusal);
+        Assert.True(condition: report.Matches);
+        Assert.True(condition: harness.Fixture.Server.IsLiveSession(principal: session));
     }
     // A session admitted and ended inside the window leaves no live session at the seek, so only the recorded
     // session event can refuse it.

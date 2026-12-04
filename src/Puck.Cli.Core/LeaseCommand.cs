@@ -1,20 +1,25 @@
 using System.CommandLine;
+using Puck.Hosting;
 
 namespace Puck.Cli;
+
+/// <summary>What a settle wait found.</summary>
+/// <param name="Refusal">Why the machine was not idle for the settle period in time, or <see langword="null"/> once it was.</param>
+/// <param name="Baseline">The foreign load over the idle settle period that ended the wait: the background no lease drains
+/// (the desktop, a game client, the agent session), which every reading under the reservation is judged above; unknown
+/// when the wait was refused.</param>
+public readonly record struct LeaseSettled(string? Refusal, ForeignLoad Baseline);
 
 /// <summary>Waits for the machine to be idle and stay idle.</summary>
 /// <param name="settle">How long the machine must stay idle without a break.</param>
 /// <param name="timeout">How long to wait, at most, for that.</param>
 /// <param name="progress">Receives a line naming what the wait is on whenever that changes.</param>
 /// <param name="cancellationToken">Stops the wait.</param>
-/// <returns><see langword="null"/> once the machine has been idle for <paramref name="settle"/>; otherwise why it was not.</returns>
-public delegate Task<string?> LeaseSettle(TimeSpan settle, TimeSpan timeout, TextWriter progress, CancellationToken cancellationToken);
+/// <returns>The baseline load once the machine has been idle for <paramref name="settle"/>; otherwise why it was not.</returns>
+public delegate Task<LeaseSettled> LeaseSettle(TimeSpan settle, TimeSpan timeout, TextWriter progress, CancellationToken cancellationToken);
 
 /// <summary>Runs one command while holding a shared machine-work lease.</summary>
 public static class LeaseCommand {
-    /// <summary>The resources a priority quiet reservation drains and holds, releasing in reverse order.</summary>
-    public static readonly IReadOnlyList<string> QuietOrder = ["heavy", "build", "gpu"];
-
     private static async Task<int> RunAsync(ParseResult parse, string verb, IReadOnlyList<string> names, Option<string> holder, Option<string> lane, Option<int> wait, Option<HostStartKind?>? kind, Argument<string[]> arguments, TimeProvider clock, string? leaseRoot, Option<int>? settle, LeaseSettle? settleWait, HostAdmit? admit, CancellationToken cancellationToken, Option<bool>? exclusive = null, Option<bool>? cold = null) {
         var seconds = parse.GetValue(option: wait);
         var alone = ((exclusive is not null) && parse.GetValue(option: exclusive));
@@ -33,10 +38,12 @@ public static class LeaseCommand {
         var bound = TimeSpan.FromSeconds(seconds: seconds);
         var started = clock.GetTimestamp();
         var held = new List<IDisposable>();
+        CliLease? reservation = null;
 
         try {
             if (settleWait is not null) {
-                held.Add(await CliLease.AcquireQuietAsync(root: directory, holder: parse.GetValue(holder)!, wait: bound, clock: clock, checkout: (RepositoryPaths.FindRoot() ?? Environment.CurrentDirectory), cancellationToken: cancellationToken, ancestor: ProcessInspection.IsAncestor, lane: named).ConfigureAwait(false));
+                reservation = await CliLease.AcquireQuietAsync(root: directory, holder: parse.GetValue(holder)!, wait: bound, clock: clock, checkout: (RepositoryPaths.FindRoot() ?? Environment.CurrentDirectory), cancellationToken: cancellationToken, ancestor: ProcessInspection.IsAncestor, lane: named).ConfigureAwait(false);
+                held.Add(item: reservation);
             }
             // One wait bounds the whole acquisition: each lease gets what the earlier ones left.
             foreach (var name in (settleWait is null ? names : [])) {
@@ -50,10 +57,12 @@ public static class LeaseCommand {
 
             if ((settleWait is not null) && (settled > 0)) {
                 var timeout = (bound + TimeSpan.FromSeconds(seconds: settled));
+                var answer = await settleWait(TimeSpan.FromSeconds(seconds: settled), timeout, Console.Error, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
-                if (await settleWait(TimeSpan.FromSeconds(seconds: settled), timeout, Console.Error, cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is { } why) {
+                if (answer.Refusal is { } why) {
                     return CliExit.Refuse(verb: verb, what: "--settle", why: why);
                 }
+                reservation!.RecordBaseline(baseline: answer.Baseline);
             }
 
             var tokens = parse.GetValue(argument: arguments)!;
@@ -192,7 +201,7 @@ public static class LeaseCommand {
             if (cold is not null) { command.Options.Add(item: cold); }
 
             command.SetAction(action: (parse, cancellationToken) => RunAsync(arguments: arguments, cancellationToken: cancellationToken, clock: clock, holder: holder, kind: kind, lane: lane, leaseRoot: leaseRoot, names: [name], parse: parse, settle: null, settleWait: null, admit: ((name is "heavy" or "gpu") ? admit : null), verb: ("lease " + name), wait: wait, exclusive: exclusive, cold: cold));
-            command.Detail(detail: (("Use: puck lease " + name) + ((name == "heavy") ? " --holder <lane> [--lane <lane>] [--wait <seconds>] [--kind <kind>] [--exclusive]" : (name == "gpu") ? " --holder <lane> [--lane <lane>] [--wait <seconds>] [--kind <kind>] [--cold] [--exclusive]" : " --holder <lane> [--lane <lane>] [--wait <seconds>]") + " -- <executable> <arguments...>\nThe shared main checkout owns .claude/leases/. Waiters take tickets in .claude/leases/<name>.queue and are admitted by rotation between lanes (the first word of --holder, or --lane): the oldest ticket of the lane that held the lease least recently, first come, first served within a lane; a ticket of an exited process is dropped. An exclusive guard per slot proves ownership; stale metadata never prevents acquisition." + ((name is "heavy" or "gpu") ? " The ticket waits without a hold for host headroom, the admission `puck gate` uses (free memory, a commit charge under its share of the commit limit, commit headroom for the start's expected peak plus what every running start and every other admitted hold still has to grow, free disk" + ((name == "gpu") ? ", and GPU headroom: the GPU's busy share under the capacity threshold while another device holder is working" : ", and CPU under the capacity threshold while another heavy holder runs") + "), within what --wait has left, and is refused (exit 2, ticket withdrawn) when it does not return. A fresh nonwaiting reservation under the grant guard parks the same ticket again if headroom changed, without serving its lane; the wait lines go to standard error. The hold records its --kind (and --cold) and whether it opens a device beside its holder, so other processes' admission counts its growth from the grant." : string.Empty) + ((name is "gpu" or "heavy") ? $" {(name == "gpu" ? "Device" : "Heavy")} holders share the lease, up to {CliLease.SharedSlots} at once, while admission covers each new one; --exclusive waits for every other holder to finish and keeps the lease to itself (a timing leg), and a quiet window drains every holder." : string.Empty) + " Child failure preserves its exit code; cancellation kills the child tree and releases the lease."));
+            command.Detail(detail: (("Use: puck lease " + name) + ((name == "heavy") ? " --holder <lane> [--lane <lane>] [--wait <seconds>] [--kind <kind>] [--exclusive]" : (name == "gpu") ? " --holder <lane> [--lane <lane>] [--wait <seconds>] [--kind <kind>] [--cold] [--exclusive]" : " --holder <lane> [--lane <lane>] [--wait <seconds>]") + " -- <executable> <arguments...>\nThe shared main checkout owns .claude/leases/. Waiters take tickets in .claude/leases/<name>.queue and are admitted by rotation between lanes (the first word of --holder, or --lane): the oldest ticket of the lane that held the lease least recently, first come, first served within a lane; a ticket of an exited process is dropped. An exclusive guard per slot proves ownership; stale metadata never prevents acquisition." + ((name is "heavy" or "gpu") ? " The ticket waits without a hold for host headroom, the admission `puck gate` uses (free memory, a commit charge under its share of the commit limit, commit headroom for the start's expected peak plus what every running start and every other admitted hold still has to grow, free disk" + ((name == "gpu") ? ", and GPU headroom: the GPU's busy share under the capacity threshold while another device holder is working" : ", and CPU under the capacity threshold while another heavy holder runs") + "), within what --wait has left, and is refused (exit 2, ticket withdrawn) when it does not return. A fresh nonwaiting reservation under the grant guard parks the same ticket again if headroom changed, without serving its lane; the wait lines go to standard error. The hold records its --kind (and --cold) and whether it opens a device beside its holder, so other processes' admission counts its growth from the grant." : string.Empty) + ((name is "gpu" or "heavy") ? $" {(name == "gpu" ? "Device" : "Heavy")} holders share the lease, up to {LeaseFiles.SharedSlots} at once, while admission covers each new one; --exclusive waits for every other holder to finish and keeps the lease to itself (a timing leg), and a quiet window drains every holder." : string.Empty) + " Child failure preserves its exit code; cancellation kills the child tree and releases the lease."));
             root.Subcommands.Add(item: command);
         }
 
@@ -223,8 +232,8 @@ public static class LeaseCommand {
             var arguments = CliOptions.ForwardedCommand(description: "Executable and arguments after --; no shell expansion is performed.");
             var command = new Command(description: "Hold the heavy, build and gpu leases together, wait for an idle machine, then run the command: a settle window for timing measurements.", name: "quiet") { holder, lane, wait, settle, arguments };
 
-            command.SetAction(action: (parse, cancellationToken) => RunAsync(arguments: arguments, cancellationToken: cancellationToken, clock: clock, holder: holder, kind: null, lane: lane, leaseRoot: leaseRoot, names: QuietOrder, parse: parse, settle: settle, settleWait: settleWait, admit: null, verb: "lease quiet", wait: wait));
-            command.Detail(detail: "Use: puck lease quiet --holder <lane> [--lane <lane>] [--wait <seconds>] [--settle <seconds>] -- <executable> <arguments...>\nQueues a priority measurement reservation before draining heavy (every holder of its shared slots), build and gpu. Once queued, no new grant is issued except to the quiet owner or a validated descendant: current holders finish without being stopped, and other waiters say they are waiting for the measurement window. CliLease.TryAcquire enforces this under admission.guard, the same lock used to register tickets; ordinary work retains lane rotation. --wait bounds acquisition in total, including current holders that do not finish; a timeout releases the reservation and every partial hold. Once all three are held, the `puck host load` sampler waits for --settle idle seconds (no GPU work, no heavy test run and host capacity), bounded by --wait plus --settle after collecting the initial CPU sample window. --wait buys only extra time for load to clear; the full idle settle is available with --wait 0. Then the command runs. Nested sweep, World and build grants run inside the window. Every exit releases resources in reverse before the reservation; failure preserves the child's exit code and cancellation kills its tree.");
+            command.SetAction(action: (parse, cancellationToken) => RunAsync(arguments: arguments, cancellationToken: cancellationToken, clock: clock, holder: holder, kind: null, lane: lane, leaseRoot: leaseRoot, names: QuietReservation.Drained, parse: parse, settle: settle, settleWait: settleWait, admit: null, verb: "lease quiet", wait: wait));
+            command.Detail(detail: "Use: puck lease quiet --holder <lane> [--lane <lane>] [--wait <seconds>] [--settle <seconds>] -- <executable> <arguments...>\nQueues a priority measurement reservation before draining heavy (every holder of its shared slots), build and gpu. Once queued, no new grant is issued except to the quiet owner or a validated descendant: current holders finish without being stopped, and other waiters say they are waiting for the measurement window. CliLease.TryAcquire enforces this under admission.guard, the same lock used to register tickets; ordinary work retains lane rotation. --wait bounds acquisition in total, including current holders that do not finish; a timeout releases the reservation and every partial hold. Once all three are held, the `puck host load` sampler waits for --settle idle seconds (no GPU work, no heavy test run and host capacity), bounded by --wait plus --settle after collecting the initial CPU sample window. --wait buys only extra time for load to clear; the full idle settle is available with --wait 0. The foreign load over that idle settle is recorded beside the reservation as its baseline (`quiet/baseline`), and every timing taken beneath it is judged by load above that baseline (Puck.Hosting.QuietWindow). Then the command runs. Nested sweep, World and build grants run inside the window. Every exit releases resources in reverse before the reservation; failure preserves the child's exit code and cancellation kills its tree.");
             root.Subcommands.Add(item: command);
         }
 

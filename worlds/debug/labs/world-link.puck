@@ -1,0 +1,83 @@
+// The world-link lab (README.md): a world linking another world, the moon package (../../moon/moon.puck), the way any
+// author's world would: by importing the moon's link pieces (../../moon/link.puck) and its sky (../../moon/link-sky.puck),
+// and standing one door onto it. The moon is not this world's: it was built for the debug world, its home, and knows
+// nothing of this one. Its frame sends each traveller back out of the door it came through (the engine's way back, which
+// the traveller carries), so a body that leaves through this door comes back through this door, and one that left the
+// debug world's lawn goes back to the lawn.
+//
+//   debug.go moon-door        stands a body before the door, with the moon hanging in the sky over it
+//   body.place                names the way a body came (`came=`), the doors it would go back through, and the address
+//                             each door's world is reached at when it runs on another host
+//
+// Boot it with `--world worlds/debug/labs/world-link.puck`. The door and the sky start the moon; nothing starts the
+// moon's home, the debug world, which the moon's day, beacon, sky and seam read only while something runs it. Here the
+// moon keeps its own day, its beacon stays dark and the planet is missing from its sky, until a traveller sinks
+// through the moon's seam, which starts the debug world as any arrival does. The moon may run on another host instead:
+// this world is then reached by the address it listens at, and admits the travellers the moon sends back as visitors.
+
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-world-link"
+
+import "../../moon/link-sky"
+import "lab-standard"
+import "../../standard/portal"
+import "../../standard/visitors"
+import "lab-kit"
+import "../../standard/inter"
+import "../../moon/link"
+
+// The namespace this world proves to a moon on another host, which the way back names it by.
+host {
+  authorityNamespace: "lab-world-link"
+}
+
+metadata {
+  title: "World-link lab"
+  description: "One door onto the moon from a world that is not the moon's home: the moon's frame brings each traveller back out of the door it came through."
+}
+
+labFloor(halfX: 12, halfZ: 12)
+interText()
+
+// Where a seat boots: facing the door, with a sign ahead on its left saying what the lab shows.
+labSign(
+  id: "link-sign",
+  title: "WORLD-LINK LAB",
+  note: "A door onto the moon from a world that is not its home. Walk through, then into the moon's frame: you step back out of this door, not the debug world's.",
+  x: -2.8,
+  z: 1.5
+)
+
+// The door: the moon package's gilt frame, wired to the moon for good.
+let linkDoors = [moonDoor(entry: moonEntry(document: "../../moon/moon"), x: 0, z: -4, yaw: 180)]
+
+portalsPlaced(portals: linkDoors)
+
+// The seats boot on the floor facing the door (yaw 0 faces -Z); `moon-door` stands before its glass.
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(linkDoors))
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the world-link lab's places (hero on the floor, moon-door before the door to the moon) and returns the view to the play layout's chase camera."
+  )
+]
+
+let linkSeats = 4
+let linkPlayers = (linkSeats + 8)
+
+// A traveller the moon sends back from another host arrives as a visitor, in the standard visitor pool after the seats.
+bodies {
+  capacity: linkPlayers
+  localSeats: linkSeats
+  networkPlayers: (linkPlayers - linkSeats)
+  arrivals {
+    bodies: visitorBodies(linkSeats, linkPlayers)
+  }
+  seatSpawns [hero]
+}
+
+// Travellers a world on another host sends back come in under the standard visitor row.
+admission [
+  visitorAdmissionRow(domain: "*")
+]

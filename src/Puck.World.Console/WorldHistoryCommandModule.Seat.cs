@@ -1,5 +1,6 @@
 using System.Text;
 using Puck.Commands;
+using Puck.World.Server;
 
 namespace Puck.World;
 
@@ -22,7 +23,7 @@ public sealed partial class WorldHistoryCommandModule {
     private static bool Operates(CommandContext context) => (context.Registry?.IsOperator(context: context) == true);
     // The dispatch-time check: the operator runs every form; anyone reads the row; a seat runs the seat forms when it
     // holds control over history, and no other form.
-    private CommandResult? Admission(WireArgs args, Principal principal, bool operates) {
+    private static CommandResult? Admission(WorldHistory history, WireArgs args, Principal principal, bool operates) {
         if (
             operates ||
             ((args.Count == 1) && args.Is(index: 0, value: "row"))
@@ -36,7 +37,7 @@ public sealed partial class WorldHistoryCommandModule {
             return CommandResult.Error(output: $"[world.history: {form} refused — an operator form; {principal.Describe()} is not the operator]");
         }
 
-        return (m_history.TryAuthorize(principal: principal, refusal: out var denial)
+        return (history.TryAuthorize(principal: principal, refusal: out var denial)
             ? null
             : CommandResult.Error(output: $"[world.history: {form} refused — {denial}]"));
     }
@@ -46,7 +47,9 @@ public sealed partial class WorldHistoryCommandModule {
         if (
             ((context.Origin == CommandOrigin.Binding) && (context.Phase is CommandPhase.Completed or CommandPhase.Canceled)) ||
             (args.Count != 0) ||
-            (m_history.Pointer is not { } pointer) ||
+            !m_authority.TryResolveInstance(context: context, error: out _, instance: out var row, verb: DragCommand) ||
+            (row.History is not { } history) ||
+            (history.Pointer is not { } pointer) ||
             !pointer.TryFraction(fraction: out var fraction, slot: context.Slot)
         ) {
             return CommandResult.None;
@@ -56,32 +59,32 @@ public sealed partial class WorldHistoryCommandModule {
 
         if (
             !operates &&
-            !m_history.TryAuthorize(principal: context.Principal, refusal: out var denial)
+            !history.TryAuthorize(principal: context.Principal, refusal: out var denial)
         ) {
             return CommandResult.Error(output: $"[world.history: drag refused — {denial}]");
         }
 
         if (
-            !m_history.TryTickAt(fraction: fraction, tick: out var tick) ||
-            (m_history.CursorTick == tick)
+            !history.TryTickAt(fraction: fraction, tick: out var tick) ||
+            (history.CursorTick == tick)
         ) {
             return CommandResult.None;
         }
 
-        return Seek(target: tick, verb: "drag", operates: operates);
+        return Seek(history: history, operates: operates, row: row, target: tick, verb: "drag");
     }
-    private CommandResult Row() {
+    private static CommandResult Row(WorldHistory history) {
         Span<ulong> keyframes = stackalloc ulong[WorldHistory.RowKeyframes];
         Span<WorldHistoryRowFork> forks = stackalloc WorldHistoryRowFork[WorldHistory.RowForks];
 
-        if (!m_history.TryReadRow(
+        if (!history.TryReadRow(
             forkCount: out var forkCount,
             forks: forks,
             keyframeCount: out var keyframeCount,
             keyframes: keyframes,
             window: out var window
         )) {
-            return new CommandResult(Output: $"[world.history row: none — {(m_history.Status().Waiting ?? "the history is off")}]");
+            return new CommandResult(Output: $"[world.history row: none — {(history.Status().Waiting ?? "the history is off")}]");
         }
 
         var output = new StringBuilder();
@@ -104,7 +107,7 @@ public sealed partial class WorldHistoryCommandModule {
 
         return new CommandResult(Output: output.Append(value: ']').ToString());
     }
-    private CommandResult Save(WireArgs args, Principal principal) {
+    private static CommandResult Save(WorldHistory history, WireArgs args, Principal principal) {
         if (args.Count != 3) {
             return WorldHistoryForms.Refuse(args: in args);
         }
@@ -112,7 +115,7 @@ public sealed partial class WorldHistoryCommandModule {
         var name = args[1].ToString();
         var tape = args[2].ToString();
 
-        if (!m_history.TrySaveBranch(
+        if (!history.TrySaveBranch(
             recipient: principal,
             name: name,
             path: out var path,
@@ -125,7 +128,7 @@ public sealed partial class WorldHistoryCommandModule {
 
         return new CommandResult(Output: $"[world.history: saved branch '{name}' as tape '{tape}' ({path}) | forked from '{WorldHistory.SavedBranchParent}' | re-drive {verdict.Describe()}]") { IsError = !verdict.Match };
     }
-    private CommandResult Scrub(WireArgs args, bool operates) {
+    private static CommandResult Scrub(WorldInstance row, WorldHistory history, WireArgs args, bool operates) {
         if (
             (args.Count != 2) ||
             !args.TryFloat(index: 1, value: out var fraction) ||
@@ -137,19 +140,19 @@ public sealed partial class WorldHistoryCommandModule {
         }
 
         // With no window there is no tick to name; the seek names why.
-        return (m_history.TryTickAt(fraction: fraction, tick: out var tick)
-            ? Seek(target: tick, verb: "scrub", operates: operates)
-            : Seek(target: 0UL, verb: "scrub", operates: operates));
+        return (history.TryTickAt(fraction: fraction, tick: out var tick)
+            ? Seek(history: history, operates: operates, row: row, target: tick, verb: "scrub")
+            : Seek(history: history, operates: operates, row: row, target: 0UL, verb: "scrub"));
     }
-    private CommandResult Switch(WireArgs args) {
+    private static CommandResult Switch(WorldInstance row, WorldHistory history, WireArgs args) {
         if (args.Count != 2) {
             return WorldHistoryForms.Refuse(args: in args);
         }
 
         var name = args[1].ToString();
 
-        if (!m_history.TrySwitch(
-            documentPath: DocumentPath,
+        if (!history.TrySwitch(
+            documentPath: DocumentPath(row: row),
             name: name,
             refusal: out var refusal,
             report: out var report

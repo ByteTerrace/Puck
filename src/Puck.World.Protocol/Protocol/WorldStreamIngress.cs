@@ -7,7 +7,13 @@ namespace Puck.World.Protocol;
 /// <param name="Generation">The span the reader holds: the generation of the last record it took.</param>
 /// <param name="Ordinal">The ordinal of the last record the reader took.</param>
 /// <param name="Closed">Whether the span closed: the stream ended or can no longer tell the reader of a cut.</param>
-public readonly record struct WorldStreamSpan(ulong Stream, long Generation, long Ordinal, bool Closed);
+public readonly record struct WorldStreamSpan(ulong Stream, long Generation, long Ordinal, bool Closed) {
+    /// <summary>Returns whether the span is open and is the given generation of the given stream.</summary>
+    /// <param name="stream">The stream's identity.</param>
+    /// <param name="generation">The generation.</param>
+    /// <returns><see langword="true"/> when the reader holds that span, open.</returns>
+    public bool Holds(ulong stream, long generation) => (!Closed && (Stream == stream) && (Generation == generation));
+}
 
 /// <summary>A reader's ingress: the one writer of the span it holds, which decides whether a stamped record may move
 /// the reader. A reader takes records from the one spanned stream that bound it, at or past the generation it holds and
@@ -16,15 +22,16 @@ public readonly record struct WorldStreamSpan(ulong Stream, long Generation, lon
 /// cannot bring an earlier generation back. A span that closes (a terminal record, or <see cref="Close"/> when the
 /// transport that carried the stream lost it) unbinds the reader, and no stream that ever closed on it binds it again;
 /// a new stream reaches the reader only as a new admission does, with its own identity. An unspanned record (the
-/// authority's own fan-out, <see cref="WorldStreamStamp.Unspanned"/>) moves only a reader no spanned stream has ever
+/// authority's own fan-out, <see cref="WorldStreamStamp.Own"/>) moves only a reader no spanned stream has ever
 /// bound: once a reader has held a span it takes spanned records alone, so nothing unordered reaches it after a
-/// close.</summary>
+/// close. Such a reader's span is the fan-out's timeline: a record of a later timeline (the authority restored a
+/// checkpoint) moves it as a cut would, and one of an earlier timeline is dropped.</summary>
 /// <remarks>Records of one stream arrive from one thread at a time, in the order that stream sends them; the gate makes
 /// each decision whole against a <see cref="Close"/> raised from another thread. Every stream that closed is
 /// remembered for the reader's life: a reader is bound once per admission, so the set grows by one per admitted
 /// stream.
 /// <para>Invariant: content a reader held under one delivery span never carries a later one. Every move of the span (a
-/// cut, a generation step, a first bind, a close) ends the span the reader held, runs the reader's withdrawal, and only
+/// cut, a generation step, a timeline step, a first bind, a close) ends the span the reader held, runs the reader's withdrawal, and only
 /// then opens the next span, all inside the gate, so a presentation that reads <see cref="DeliverySpan"/> between the
 /// two reads an ended span and shows nothing rather than pairing the old content with the new span.</para></remarks>
 /// <param name="withdraw">Drops everything the reader holds of the span that just ended, or <see langword="null"/> for
@@ -113,9 +120,18 @@ public sealed class WorldStreamIngress(Action? withdraw = null) {
     private bool Take(in WorldStreamStamp stream, out bool stepped) {
         if (!stream.IsSpanned) {
             stepped = false;
-            if (m_span.Stream == 0UL) { return true; }
-            Refuse();
-            return false;
+            // An unspanned record's generation is its authority's timeline: one of a later timeline ends what the
+            // replaced one delivered, and one of an earlier timeline cannot bring it back.
+            if ((m_span.Stream != 0UL) || (stream.Generation < m_span.Generation)) {
+                Refuse();
+                return false;
+            }
+            if (stream.Generation > m_span.Generation) {
+                m_span = m_span with { Generation = stream.Generation };
+                MoveSpan(withdraws: true);
+                stepped = true;
+            }
+            return true;
         }
         if ((m_span.Stream == 0UL) || m_span.Closed) {
             if (m_closed.Contains(item: stream.Stream)) {

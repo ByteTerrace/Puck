@@ -51,12 +51,9 @@ public sealed class VulkanCommandBufferRecorder : IVulkanCommandBufferRecorder {
         ArgumentNullException.ThrowIfNull(swapchain);
         ArgumentNullException.ThrowIfNull(drawCommands);
 
-        if (graphicsPipelines.Count == 0) {
-            throw new InvalidOperationException(message: "Command-buffer recording requires at least one configured graphics pipeline.");
-        }
-
-        if (drawCommands.Count == 0) {
-            throw new InvalidOperationException(message: "Command-buffer recording requires at least one draw command.");
+        // No draw commands record the render pass's clear alone, which needs no pipeline.
+        if ((drawCommands.Count != 0) && (graphicsPipelines.Count == 0)) {
+            throw new InvalidOperationException(message: "Recording draw commands requires at least one configured graphics pipeline.");
         }
 
         if (commandResources.CommandBufferHandles.Count != framebufferSet.FramebufferHandles.Count) {
@@ -74,7 +71,6 @@ public sealed class VulkanCommandBufferRecorder : IVulkanCommandBufferRecorder {
             );
         }
 
-        var primaryPipeline = graphicsPipelines.First();
         var request = new VulkanCommandBufferRecordRequest(
             CommandBufferHandle: commandResources.CommandBufferHandles[imageIndex],
             Device: commandResources.Device,
@@ -117,10 +113,11 @@ public sealed class VulkanCommandBufferRecorder : IVulkanCommandBufferRecorder {
 
         nint currentPipelineHandle = 0;
         nint currentPipelineLayoutHandle = 0;
+        var primaryPipelineId = ((drawCommands.Count == 0) ? default : graphicsPipelines.First().Key);
 
         foreach (var drawCommand in drawCommands) {
             var pipelineId = ((drawCommand.PipelineId == default)
-                ? primaryPipeline.Key
+                ? primaryPipelineId
                 : drawCommand.PipelineId
             );
             var selectedPipeline = SelectPipeline(
