@@ -238,8 +238,9 @@ worktree boot falls back to the committed test cartridges.
   naming the kind, the tick and the place, on a stick held while the body goes nowhere or a step out of its path's
   places ([the plan](../../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
   Run a lab's own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`), for
-  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`; the debug world's `debug`
-  and `seams` routes (`worlds/debug/benchmark-route.puck`) are held.
+  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`. The old debug world's
+  `debug` and `seams` routes are prior art in `experimental/debug-world/benchmark-route.puck`,
+  which nothing runs.
 - **A device profile is data, selected by adapter.** A world's `render.devices` rows (the standard's, in
   `worlds/standard/quality.puck`) each name a device's quality tier, an optional `table` of its own in place of that
   tier's preset (`WorldDeviceProfile.TableIn`), and memory bars. A windowed or offscreen boot selects the row whose

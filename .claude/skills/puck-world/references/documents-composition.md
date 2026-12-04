@@ -103,8 +103,9 @@ subject names them:
   same way: the mirrors' interpolation endpoints, `IWorldStampSource.Carries`
   for the stamp pool's followers, gait drivers and effectors and for the
   catalog avatars, while the chase boom is translation-invariant and turns
-  through `CrossView` for a turning pair. The debug world's Wonderland
-  paintings (`worlds/debug/wonderland.puck`) are the live example.
+  through `CrossView` for a turning pair. The old debug world's Wonderland
+  paintings (prior art in `experimental/debug-world/wonderland.puck`) showed it;
+  no live world carries the example yet.
   A window's session source may author `ripple` (`WorldOpeningRipple`, refused off
   `projection: window`) and `windowAdaptation` (share of the destination's own
   exposure applied before the viewer applies the rest, in `[0, 1]`, neutral `0`,
@@ -299,8 +300,8 @@ A present list is what replaces, empty included: `.puck` lowers a list only wher
 `placements { policy { … } }` leaves `rows` absent and keeps the rows beneath it, and `rows []` clears them.
 A rule's `effects` whose effects all carry `key` is such a keyed list too, so a document that restates a basis rule
 refuses when two of its effects write one key (`claim-expire`'s `boneHolder[0]` and `reporter[0]`, "the basis list
-carries it more than once"). Refine a document over a basis by expanding only the rows that change (the garden's
-`pondFlocks` in `worlds/debug/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
+carries it more than once"). Refine a document over a basis by expanding only the rows that change (the old garden's
+`pondFlocks`, prior art in `experimental/debug-world/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
 drops with `placement "arrival" { $drop: true }`.
 A creation's shapes refine the same way, by `id` or `name`: `shape Box "visor" { scale [...] }` in a document that
 names a basis or imports changes only the scale of the imported creation's `visor`, and an unnamed, unkeyed `shapes`
