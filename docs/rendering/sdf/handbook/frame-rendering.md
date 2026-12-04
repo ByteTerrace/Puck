@@ -1765,7 +1765,11 @@ entry's texel of where the entries last judged it stops there, and each entry
 judges the rest against where it last drew the caster, in its own texels, and
 once it has moved a texel across the plane
 or along the light, owes the rectangles where it was and where it is, merged
-into at most four. The upload clears each rectangle and draws every caster in
+into at most four. A box bounds only a caster that keeps its shape: a record
+that changes its mesh or clip plane (a bake group's tier swap draws another
+surface in nearly the same box, `SdfMeshDraw.Reshapes`) or whose vertices move
+inside a standing box (a displaced draw) owes where it was and where it is
+however little its box moved. The upload clears each rectangle and draws every caster in
 its box again through a viewport of its own, from the camera of that rectangle
 of the plane, so its texels land where the whole entry's camera puts them. A
 still world draws nothing; a swaying blade that moves less than a texel draws
