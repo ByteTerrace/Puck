@@ -296,8 +296,8 @@ ledger) when:
 
 A turn becomes unrewindable when a member writes a row outside the group's
 `rows`, when anything outside the group's pass writes one of its rows, when
-another group's rewind changes one of them, or when a scoped replay restores
-one. That protection means a rewind never
+another group's rewind changes one of them, when a scoped replay restores
+one, or when a full snapshot restore rewrites them all. That protection means a rewind never
 overwrites a newer, unrelated edit.
 
 Since a rewind stops at the newest turn it can't rewind, a turn that becomes

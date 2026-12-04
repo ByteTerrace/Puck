@@ -6,7 +6,8 @@ namespace Puck.State.Tests;
 
 /// <summary>CONTRACT UNDER TEST: retained undo turns span ordinary scopes without leaving one open, restore in
 /// newest-first order, participate in the arena hash and checkpoint, retain only what a rewind can still restore (so
-/// every history a live arena reaches round-trips through its checkpoint), and are cleared by relayout.</summary>
+/// every history a live arena reaches round-trips through its checkpoint), end when a snapshot or scope restore rewrites
+/// their rows, and are cleared by relayout.</summary>
 public sealed class ArenaUndoLawTests {
     [Fact]
     public void AnArenaWithoutUndoReservesNothingAndHashesWithoutAllocation() {
@@ -332,6 +333,53 @@ public sealed class ArenaUndoLawTests {
         arena.RestoreScope(image: start);
         Assert.False(condition: arena.TryRewindGroup(group: "play", reason: out reason));
         Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "newest turn");
+    }
+    // A full snapshot restore rewrites every row from outside any turn, so every group loses the turns it held: a rewind
+    // refuses them, a turn taken after the restore still rewinds, and that history checkpoints into a fresh arena
+    // exactly, the ended turns refusing there too.
+    [Fact]
+    public void ASnapshotRestoreEndsEveryRetainedTurnAndTheHistoryStillRoundTrips() {
+        var section = new StateSection(Rows: [new StateRow(Name: ArenaFixture.Name(value: "score"), Kind: CellKind.Int, Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))])]);
+        var catalog = StateCatalog.Compile(section: section);
+        var arena = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+        var plan = new ArenaUndoPlan(Depth: 4, Name: "play", Rows: [0]);
+        var slot = ArenaFixture.SlotKey(catalog: catalog);
+
+        void Turn(long value) {
+            arena.BeginUndoTurn(group: "play");
+            arena.BeginUndoPass(group: "play");
+            var mark = arena.BeginScope();
+
+            Assert.True(condition: arena.TryWrite(key: slot, operand: value, reason: out var written, rowOrdinal: 0, write: StateWriteKind.Set), userMessage: written);
+            arena.Commit(mark: mark);
+            arena.EndUndoPass(group: "play");
+            arena.CommitUndoTurn(group: "play");
+        }
+
+        arena.ConfigureUndo(plans: [plan]);
+        var image = arena.CaptureSnapshot();
+
+        Turn(value: 9L);
+        Turn(value: 10L);
+        arena.RestoreSnapshot(snapshot: image);
+        Assert.False(condition: arena.TryRewindGroup(group: "play", reason: out var reason));
+        Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "newest turn");
+        Turn(value: 11L);
+
+        var hash = arena.ComputeHash();
+        var undo = arena.ExportUndoSnapshot();
+        var fresh = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+
+        fresh.ConfigureUndo(plans: [plan]);
+        fresh.RestoreSnapshot(snapshot: arena.CaptureSnapshot());
+        Assert.True(condition: fresh.TryImportUndoSnapshot(reason: out reason, snapshot: undo), userMessage: reason);
+        Assert.Equal(expected: hash, actual: fresh.ComputeHash());
+        foreach (var target in (StateArena[])[arena, fresh]) { Assert.True(condition: target.TryRewindGroup(group: "play", reason: out reason), userMessage: reason); }
+        Assert.Equal(expected: arena.ComputeHash(), actual: fresh.ComputeHash());
+        foreach (var target in (StateArena[])[arena, fresh]) {
+            Assert.False(condition: target.TryRewindGroup(group: "play", reason: out reason));
+            Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "newest turn");
+        }
     }
     // A turn grows a keyed row and retains its new positions; then the row changes from outside the group, a scope
     // restore shrinking it back to its starting room or a write outside every pass minting another member, which ends

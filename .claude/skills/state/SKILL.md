@@ -178,7 +178,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
 - **Writes outside a scope cannot be rewound**, and a relayout cannot run
   while a scope is open. Open a scope before any change you may need to take
   back. Every committed change outside a scope (an unscoped write, a turn
-  rewind, a scope restore) passes `StateArena.MarkOutOfScope`, which marks
+  rewind, a scope or snapshot restore) passes `StateArena.MarkOutOfScope`, which marks
   delivery, version, the change window and undo invalidation together;
   publication reads only the delivery mark, so a raw writer that skips the
   door changes state no session receives.
@@ -201,7 +201,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   at a group's newest unrewindable turn, so a turn stops being rewindable only
   through `ArenaUndoGroup.Lose`, which marks every turn the group holds and
   sheds their entries (the ring keeps its count, so rewinds answer as before).
-  A write outside the turn, a scope restore, an abandoned turn that wrote and a
+  A write outside the turn, a scope or snapshot restore, an abandoned turn that wrote and a
   shrink that drops a retained position all reach it. That is what keeps an
   exported history importable: no entry addresses a position or holds a value
   its row can no longer take, and `ValidateUndoSnapshot` refuses one that does.

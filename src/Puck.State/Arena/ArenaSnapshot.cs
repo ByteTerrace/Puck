@@ -34,7 +34,15 @@ public sealed partial class StateArena {
             Text: image.Text, Visibility: image.Visibility, Observations: image.Observations, Vectors: vectors);
     }
 
-    /// <summary>Restores into a separately prepared arena. The caller adopts it only after validation succeeds.</summary>
+    /// <summary>Restores a captured image over every row of this arena, usually one prepared for it, which the caller
+    /// adopts only after validation succeeds.</summary>
+    /// <param name="snapshot">The image <see cref="CaptureSnapshot"/> took of an arena over the same declarations.</param>
+    /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit the arena's declarations,
+    /// its admission or its values' validation; the arena is then left part-restored, for the caller to discard.</exception>
+    /// <remarks>The restore rewrites every row as one committed change outside any scope, through the door every such
+    /// change passes (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as
+    /// opaque, and every undo group loses the turns it holds, since none could be rewound over the replaced state. A
+    /// caller that keeps retained turns imports them after the restore (<see cref="TryImportUndoSnapshot"/>).</remarks>
     public void RestoreSnapshot(ArenaSnapshot snapshot) {
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
         if (SnapshotLayout(capacities: snapshot.Capacities) is { } whole) { InstallReservation(next: whole); }
@@ -76,16 +84,17 @@ public sealed partial class StateArena {
         if (snapshot.Vectors.Length != m_layout.VectorByteCount || Bytes > ArenaCapacity.MaxBytes) { throw new InvalidOperationException(message: "The checkpoint exceeds the admitted arena."); }
         snapshot.Vectors.CopyTo(m_vectors, 0);
         m_vectorNorms = null;
+        var change = BeginOutOfScope();
         for (var row = 0; row < m_layout.RowCount; row++) {
             if (m_layout[row].IsStored) { Reindex(rowOrdinal: row, layout: m_layout[row]); }
-            BumpRowVersion(rowOrdinal: row); BumpRowGeneration(row: row);
+            BumpRowGeneration(row: row);
+            MarkOutOfScope(change: change, restored: null, row: row);
         }
         // Admission at this cold boundary checks values and metadata using the ordinary importer.
         m_poolMutationDepth++;
         try {
             if (!TryValidateLoad(rows: ExportRows(includePoolRows: true), reason: out reason) || !TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
         } finally { m_poolMutationDepth--; }
-        Array.Fill(m_deliveryRows, true);
     }
 
     // The whole layout a full snapshot restores into: every row placed compactly at the snapshot's capacities, or

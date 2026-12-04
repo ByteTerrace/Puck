@@ -732,7 +732,10 @@ The native snapshot is independent of row serialization. A complete checkpoint i
    vector storage and the complete key ledger, including orphan names.
 2. The declarations the layout was compiled from. `RestoreSnapshot` validates
    the image in a separately prepared arena and rebinds stored member keys by
-   name when the catalog's intern order differs. Refusal adopts nothing.
+   name when the catalog's intern order differs. Refusal adopts nothing. The
+   restore is a committed change outside any scope over every row, so it ends
+   every retained undo turn the arena held, as a scope restore ends those over
+   its rows; the checkpoint's own history is imported after it.
 3. The retained undo history (`ExportUndoSnapshot`), when rule groups keep
    one. See [Rule groups and turn undo](rule-groups.md).
 
