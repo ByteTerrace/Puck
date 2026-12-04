@@ -198,8 +198,8 @@ public sealed partial class WorldGrants {
                 disconnected: [],
                 ordered: true,
                 input: true,
-                mintedGrants: BuildAdmissionGrants(
-                    principal: admitted.Identity,
+                mintedGrants: MintGrants(
+                    grantee: admitted.Identity,
                     bodyIndex: admitted.BodyIndex,
                     templates: templates
                 )
@@ -328,8 +328,8 @@ public sealed partial class WorldGrants {
                     disconnected: [],
                     ordered: true,
                     input: true,
-                    mintedGrants: BuildAdmissionGrants(
-                        principal: admitted.Identity,
+                    mintedGrants: MintGrants(
+                        grantee: admitted.Identity,
                         bodyIndex: admitted.BodyIndex,
                         templates: templates
                     )
@@ -374,8 +374,8 @@ public sealed partial class WorldGrants {
             disconnected: [],
             ordered: !authorityTransferred,
             input: !authorityTransferred,
-            mintedGrants: BuildAdmissionGrants(
-                principal: admitted.Identity,
+            mintedGrants: MintGrants(
+                grantee: admitted.Identity,
                 bodyIndex: admitted.BodyIndex,
                 templates: decision.Templates
             )
@@ -457,13 +457,17 @@ public sealed partial class WorldGrants {
         }
     }
 
-    // Builds the concrete minted grant rows for one just-admitted peer from its verified admission templates. A
-    // template can carry neither the Principal nor a body subject — both are unknowable until admission assigns an
-    // index and generation — so those are the only fields this fills in; every other field passes through unchanged.
-    private static List<WorldGrant> BuildAdmissionGrants(Principal principal, int bodyIndex, IReadOnlyList<WorldAdmissionGrant> templates) {
+    // Mints a verdict's templates for one grantee once admission has assigned it a principal and a body
+    // (WorldAdmissionGrant.MintFor fills in only those). A peer takes every template; a session takes only the rows
+    // that name a subject (named: true), and an embodiment only the body-relative rest (named: false).
+    private static List<WorldGrant> MintGrants(Principal grantee, int bodyIndex, IReadOnlyList<WorldAdmissionGrant> templates, bool? named = null) {
         var minted = new List<WorldGrant>(capacity: templates.Count);
 
-        foreach (var template in templates) { minted.Add(item: template.MintFor(grantee: principal, bodyIndex: bodyIndex)); }
+        foreach (var template in templates) {
+            if ((named is not { } wanted) || ((template.Subject is not null) == wanted)) {
+                minted.Add(item: template.MintFor(grantee: grantee, bodyIndex: bodyIndex));
+            }
+        }
 
         return minted;
     }
@@ -522,7 +526,7 @@ public sealed partial class WorldGrants {
                 continue;
             }
             var principal = Host.Population.PeerPrincipal(index: index);
-            var minted = current.Templates.Select(selector: template => template.MintFor(grantee: principal, bodyIndex: index)).ToHashSet();
+            var minted = MintGrants(bodyIndex: index, grantee: principal, templates: current.Templates).ToHashSet();
             var baseline = Host.Population.PeerAdmissionInstalledGrantTemplates(bodyIndex: index)
                 .Select(selector: template => (template.Capability, template.SubjectFor(bodyIndex: index))).ToHashSet();
 

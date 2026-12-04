@@ -28,34 +28,6 @@ public sealed partial class WorldGrants {
         return session;
     }
 
-    // The verdict's rows that name a subject: the grants a session holds with no body.
-    private static List<WorldGrant> BuildSessionGrants(Principal session, IReadOnlyList<WorldAdmissionGrant> templates) {
-        var minted = new List<WorldGrant>(capacity: templates.Count);
-
-        foreach (var template in templates) {
-            if (template.Subject is null) {
-                continue;
-            }
-
-            minted.Add(item: template.MintFor(grantee: session, bodyIndex: 0));
-        }
-
-        return minted;
-    }
-    // The verdict's body-relative rows, minted over the body an embodiment assigns.
-    private static List<WorldGrant> BuildEmbodimentGrants(Principal session, int bodyIndex, IReadOnlyList<WorldAdmissionGrant> templates) {
-        var minted = new List<WorldGrant>(capacity: templates.Count);
-
-        foreach (var template in templates) {
-            if (template.Subject is not null) {
-                continue;
-            }
-
-            minted.Add(item: template.MintFor(grantee: session, bodyIndex: bodyIndex));
-        }
-
-        return minted;
-    }
     // Every admitted session as it stands, in ordinal order: what Restore re-admits.
     private WorldSessionCheckpoint[] CaptureSessions() {
         var sessions = new List<WorldSessionCheckpoint>(capacity: m_sessions.Count);
@@ -199,8 +171,10 @@ public sealed partial class WorldGrants {
             ordered: false,
             input: true,
             serverEvent: new WorldServerEvent.SessionAdmitted(
-                MintedGrants: BuildSessionGrants(
-                    session: session,
+                MintedGrants: MintGrants(
+                    bodyIndex: 0,
+                    grantee: session,
+                    named: true,
                     templates: verdict!.Templates
                 ),
                 Session: session,
@@ -256,9 +230,10 @@ public sealed partial class WorldGrants {
             serverEvent: new WorldServerEvent.SessionEmbodied(
                 BodyGeneration: Host.Population.Generation(index: bodyIndex),
                 BodyIndex: bodyIndex,
-                MintedGrants: BuildEmbodimentGrants(
+                MintedGrants: MintGrants(
                     bodyIndex: bodyIndex,
-                    session: session,
+                    grantee: session,
+                    named: false,
                     templates: entry.Templates
                 ),
                 Session: session
