@@ -260,7 +260,7 @@ built and nothing has stepped. Its tiers, in order:
    not preserve. Custody the image holds (titles abroad, in-doubt transfers,
    forwarding records) is narrated as lost, by incarnation and custodian; the
    custody protocol's recall is the recovery
-   ([recall and release](companion-redesign.md#55-recall-and-release), H14).
+   ([recall and release](companion-redesign.md#9-build-plan), H14).
    The row takes a fresh `LifetimeAuthority` name, since the earlier lifetime's
    incarnations may still be abroad.
 3. **Clean.** Nothing applies; the row runs its source.

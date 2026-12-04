@@ -2,7 +2,7 @@
 
 A critique and attack catalogue of the world model, written for a reader who
 has read [the idea in plain terms](../../architecture/worlds.md#the-idea-in-plain-terms)
-and nothing else. It feeds [the MMO foundations round](../mmo-foundations.md);
+and nothing else. It feeds the MMO foundations round;
 it decides nothing and proposes no final design. Every world is treated as
 possibly hostile, including a peer that is both client and server and two
 player-hosted authorities interacting directly.
@@ -59,7 +59,7 @@ it as the mechanism.
 
 **"Title: whose a thing is."** Title exists for companions only: home mints a
 titled incarnation (`WorldEntityAddress.Titled`), and "Players and other
-untitled travellers cross as before" (`docs/plans/companion-redesign.md:41-48`)
+untitled travellers cross as before" (`docs/plans/companion-redesign.md`)
 **[checked]**. Items have no title because "the engine never learns what an
 item is" (`docs/architecture/worlds.md:390`) **[checked]**. A reader of the
 plain-terms page would take title and custody to cover every owned thing; today
@@ -138,22 +138,22 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
   equal their own key's hash" (`:125-126`) **[checked]**. The fingerprint rule
   is for roots; an authority namespace is a subject under a root.
 - **Epochs "stay monotonic across restarts"** is the question the round asks
-  (`docs/plans/mmo-foundations.md:52-55`). The destination's consumed epochs
+  (the round's brief). The destination's consumed epochs
   (`m_mobilityAdmissions`) and leases are checkpointed in the escrow section
   (`src/Puck.World.Server/WorldTransferEscrowCheckpoint.cs:34-35`)
   **[checked]**, but a desktop host writes no durable image:
   `WorldInstanceHost.DurableImages` is "unassigned anywhere in `src/` today"
-  (`docs/plans/hub-and-saves.md:289-290`; a search for `DurableImages =` finds
+  (`docs/plans/hub-and-saves.md`; a search for `DurableImages =` finds
   no assignment) **[checked]**. On a player host, monotonicity ends at process
   exit.
 - **The custody model's coverage.** The companion protocol is the model the
   round wants to generalise, and its own limits say "the player's own transfer
   beyond the cap and one free slot is not modelled" and "signed tickets are not
-  modelled" (`docs/plans/companion-redesign.md:544-547`); steps 6 to 10
+  modelled" (`docs/plans/companion-redesign.md`); steps 6 to 10
   (separation, shed, recall, release, lifetime) are unbuilt
-  (`docs/plans/companion-redesign.md:549-554`) **[checked]**. The hub plan's I3
+  (`docs/plans/companion-redesign.md`) **[checked]**. The hub plan's I3
   (one seat per identity across hosts) waits on H14 and the protocol's step 7
-  (`docs/plans/hub-and-saves.md:63`, `:1004-1007`) **[checked]**.
+  (`docs/plans/hub-and-saves.md`, `:1004-1007`) **[checked]**.
 
 ### 1.3 Conventions nothing enforces
 
@@ -162,7 +162,7 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
   (`docs/architecture/worlds.md:415-417`). At home the engine does adjudicate:
   every fact a visited world wrote is adopted, and the identity has no policy
   over which world may write which fact; the package-namespace check is H9,
-  unbuilt (`docs/plans/hub-and-saves.md:64`, `:996`) **[checked]**. The
+  unbuilt (`docs/plans/hub-and-saves.md`, `:996`) **[checked]**. The
   convention "a world writes only its own facts" is held by nothing.
 - **Trust at a seam.** The adjacency contact field reads the neighbour's body
   positions, orientations and colliders out of the session mirror into local
@@ -181,7 +181,7 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
   but the authority chooses what it tapes and holds the tape. A tape proves
   something to a third party only when the third party holds the inputs
   independently **[general]**. "Fairness by replay" (the round's hypothesis,
-  `docs/plans/mmo-foundations.md:77`) is a convention until the inputs are
+  the round's brief) is a convention until the inputs are
   held by someone other than the authority.
 
 ## 2. Attacks, ranked by severity at MMO scale
@@ -201,7 +201,7 @@ are grouped; the first in each group carries the citations.
   restore yesterday's copy. Launch. Every world the character enters reads its
   projection (facts and selected records, `docs/architecture/worlds.md:766-770`)
   and gates on it, as the port inventory's first fact-gated door does
-  (`docs/plans/hub-and-saves.md:597-601`).
+  (`docs/plans/hub-and-saves.md`).
 - **Gain:** any fact or record value the identity template declares: gold,
   level, raid clears, inventory. A stake at a table is a fact decremented on
   the identity, so a stake is free. An owner restoring an old copy duplicates
@@ -271,8 +271,8 @@ are grouped; the first in each group carries the citations.
   the facts the player left with and false of the facts earned abroad, which
   are on the projection at the destination **[checked]**. Recovery of the body
   is the custody protocol's recall, which exists for companions on paper
-  (step 7, unbuilt: `docs/plans/companion-redesign.md:563-567`) and for
-  characters at H14 (`docs/plans/hub-and-saves.md:1001`) **[checked]**. A
+  (step 7, unbuilt: `docs/plans/companion-redesign.md`) and for
+  characters at H14 (`docs/plans/hub-and-saves.md`) **[checked]**. A
   durable log the attacker owns would stop the crash case and not the
   dishonest one: the host can delete its own log **[inferred]**.
 - **Severity:** critical. Every player-hosted world is an undo button for its
@@ -316,7 +316,7 @@ are grouped; the first in each group carries the citations.
   answer **[general]**; the attestation library's sequence and audience
   machinery could carry it, and nothing does today.
 - **Severity:** high for tables and loot; critical if stakes ever touch real
-  money (the owner's regulatory line, `docs/plans/mmo-foundations.md:62-64`).
+  money (the owner's regulatory line, the round's brief).
 
 ### High
 
@@ -388,10 +388,10 @@ about, and what invariant 1 implies.
   the home will adopt (A2) and each eligible for a table seat.
 - **Today:** for a companion, home's `Hop` grant and the destination's
   `HopQuery` fence it, but home is the attacker and grants itself
-  (`docs/plans/companion-redesign.md:213-234`) **[checked]**. For a player body
+  (`docs/plans/companion-redesign.md`) **[checked]**. For a player body
   there is no title at all (critique 1.1). The companion model's forger
   faults cover a former or current custodian forging toward home or the other
-  custodian (`docs/plans/companion-redesign.md:460-461`, the law
+  custodian (`docs/plans/companion-redesign.md`, the law
   `AForgedReturnToHomeIsStaleWhileTheCurrentCustodianKeepsCustody` at `:562`),
   not home forging **[checked]**.
 - **Severity:** high. On its own a duplicate body is a curiosity; with A1 and
@@ -460,7 +460,7 @@ about, and what invariant 1 implies.
   reissuing bodies under new generations cannot make the visitor always yield.
   `WorldAdjacencyCorrectionLawTests` witnesses each. Open: a neighbour field's
   sweep refusal can still pin a body, and the remote identity is a claim until
-  attested ([open items](../open-items.md#transfers-federation-and-server)).
+  attested ([open items](../../plans/open-items.md#transfers-federation-and-server)).
 - **Today:** the overlap depth takes the larger of both sides' reaches and the
   sum of both speed ceilings (`src/Puck.World.Schema/WorldAdjacencies.cs:649-657`)
   **[checked]**, so a neighbour can widen the shared strip but never shrink
@@ -496,15 +496,15 @@ about, and what invariant 1 implies.
 - **Attacker:** any admitted peer.
 - **Steps:** arrive claiming an avatar whose creation is enormous; the
   destination bakes the look from the content identity at arrival
-  (`docs/plans/hub-and-saves.md:225-230`, H10 unbuilt) **[checked]**; or hold
+  (`docs/plans/hub-and-saves.md`, H10 unbuilt) **[checked]**; or hold
   a reservation to the lease deadline repeatedly; or open projection streams
   to the backpressure limit (`WorldFederationProjectionSink.PendingDeliveryLimit`,
   `docs/architecture/worlds.md:832-836`) **[checked]**.
 - **Gain:** a host's CPU and memory, on a machine that is also a player's.
 - **Today:** the plan says the destination "measures the creation's cost
-  itself rather than trusting a claimed figure" (`docs/plans/hub-and-saves.md:246-248`);
+  itself rather than trusting a claimed figure" (`docs/plans/hub-and-saves.md`);
   whether the measurement precedes the bake is P2
-  (`docs/plans/hub-and-saves.md:1016-1019`) **[checked]**.
+  (`docs/plans/hub-and-saves.md`) **[checked]**.
 - **Severity:** medium.
 
 #### A13. Generation confusion after a host restart
@@ -535,7 +535,7 @@ about, and what invariant 1 implies.
 
 - A destination gone for good leaves a companion's title pending forever, by
   the fence that forbids recalling it from under a destination that may hold
-  home's confirmation (`docs/plans/companion-redesign.md:322-328`, `:589-594`)
+  home's confirmation (`docs/plans/companion-redesign.md`, `:589-594`)
   **[checked]**. A hostile custodian can therefore hold a player's companion
   hostage by never answering. The owner has left the product call open; the
   cost is one companion per malicious host visited.
@@ -584,10 +584,10 @@ so the round need not re-litigate them. Each names where the guarantee stops.
 - **A companion's title cannot be stripped or forged by a sender.** The title
   mark is part of the incarnation; a stripped address is a different
   incarnation home holds no title of; a titled arrival lands only under a hop
-  home confirms at the commit (`docs/plans/companion-redesign.md:41-48`,
+  home confirms at the commit (`docs/plans/companion-redesign.md`,
   `:238-253`; `src/Puck.World.Server/WorldTransferEscrow.cs:1866-1872`,
   `:1979-1982`) **[checked]**; the model check explores a former or current
-  custodian forging a reservation (`docs/plans/companion-redesign.md:460-461`).
+  custodian forging a reservation (`docs/plans/companion-redesign.md`).
   Stops at home: home is the player's own host (A7).
 - **A destination never saves a visitor into its catalog.** `TryAdopt` refuses
   an identity the catalog does not own
@@ -611,7 +611,7 @@ so the round need not re-litigate them. Each names where the guarantee stops.
 ## 4. Questions for the research lanes
 
 Each question names the attack that raises it and the lane the round assigned
-(`docs/plans/mmo-foundations.md:111-115`).
+(the round's brief).
 
 1. **Which classes of value become issuer-kept records moved by escrow, which
    travel as signed claims with provenance, and which stay unsigned facts?**
@@ -624,7 +624,7 @@ Each question names the attack that raises it and the lane the round assigned
 2. **Should progress earned abroad write through to home as it is earned,
    rather than ride the projection until return?** (A3.) Lane B. The
    companion protocol's `Write(I)` record is a custodian's taped write
-   (`docs/plans/companion-redesign.md:115`); a write-through would make the
+   (`docs/plans/companion-redesign.md`); a write-through would make the
    custodian's write a submission home decides, which is what `WorldOwnedWorlds.Decide`
    already does for durable slots at a tick boundary. The question is latency
    and what a visited world may write.
@@ -669,4 +669,4 @@ Each question names the attack that raises it and the lane the round assigned
 
 ---
 
-[Plans](../README.md) · [MMO foundations](../mmo-foundations.md) · [The world model](../../architecture/worlds.md)
+[Plans](../../plans/README.md) · MMO foundations · [The world model](../../architecture/worlds.md)

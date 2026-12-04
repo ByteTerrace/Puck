@@ -397,7 +397,7 @@ Its windowed check is in the [verification debts](#verification-debts).
 what it is, not with what stood at its selector
 (`SdfMeshPathBake.Predecessors`), and each group's meshes name its own
 materials at one offset (`SdfMeshNumbering`)
-([the bake reference](../../.claude/skills/rendering/references/mesh-bake.md)).
+([the bake reference](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)).
 Still open: an edit that reorders a creation's materials renumbers its groups'
 meshes, which leave the frame until their triangle materials land. The fix is
 meshes numbered by place with a per-draw material map in the draw records,
@@ -946,7 +946,7 @@ engine piece is proven in the lab first.
      `gameStationControls`), tables, terminals and machines; cross-machine
      `gallery-quick` prediction and authority clock lag; cross-world window
      relays once portals route across worlds; and the unbuilt steps of
-     [the design](remote-content.md#the-build-order);
+     [the design](remote-content.md#the-build-order-remaining-work);
    - [a multi-seat client](#a-multi-seat-client): the memo's step 2, a
      member's proof, then one stream per world;
    - [the benchmark](#the-benchmark)'s route against a remote authority and
@@ -1197,7 +1197,7 @@ retired debug world.
 `puck.creation.v1` creation. Delete `CreationFrameMigration`, its registration
 in `PuckMigrations`, `CreationDocument.RetiredSchema`, the refusal
 `CreationCanonicalizer.Validate` gives it, and
-[puck-dsl](../../.claude/skills/puck-dsl/SKILL.md#the-creation-frame-migration)'s
+[puck-dsl](../../.claude/skills/sdf-authoring/SKILL.md#the-creation-frame)'s
 section.
 
 ## Owner decisions
@@ -1286,7 +1286,7 @@ Open calls, each with its sides:
   player may wait for it, or goes on alone and is told
   ([custody protocol](companion-redesign.md#10-owner-calls)).
 - **The Steam Deck's transmission budgets**, with the design's choice first
-  ([the plan's calls](transmission.md#the-owners-calls)). Transmission's looks
+  ([the plan's calls](transmission.md)). Transmission's looks
   are authored values the lead sets and the owner corrects as art lead.
 - **The streaming plan's two questions**, which have defaults and block no
   step: how pressure feels on a turn, and what a character shows at its floor
@@ -1451,7 +1451,7 @@ Owner: federation and presentation (Steam Machine partner on client/server
 play) · high, M1 · Next: windowed verification of the client capture set
 (step 7's remainder), cross-world window relays once portals route across
 worlds, the lease (step 8) and machines shown as pictures (step 9) of
-[the design](remote-content.md#the-build-order).
+[the design](remote-content.md#the-build-order-remaining-work).
 
 - [high, M1] **What a visitor to the official world cannot yet work.**
   Visitors have Control over the toybox decks, the shape displays' consoles
@@ -1711,7 +1711,7 @@ Next: [the CPU frame](#the-cpu-frame)'s item 3 and
 [memory](#memory-on-the-deck-tier)'s owned storage, then the bake stages whose
 arrays no owner claims. [The plan](engine-job-system.md) designs memory
 ownership with scheduling; the account is described in the
-[dotnet-performance reference](../../.claude/skills/dotnet-performance/references/data-and-memory.md#owned-storage-and-byte-admission).
+[dotnet-performance reference](../../.claude/skills/dotnet-performance/SKILL.md).
 
 - [medium] Managed working memory per admitted bake group is not all in its
   peak, so the account cannot pace the collections it causes: the planar
@@ -1721,7 +1721,7 @@ ownership with scheduling; the account is described in the
   or a capture option, comparing two stills against a noise floor measured
   from repeat captures and reporting the regions beyond it, reusing the
   tick-exact motion comparison's tolerance
-  ([procedure](../../.claude/skills/puck-world/references/schedules-and-tests.md#tick-exact-debug-capture)).
+  ([procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)).
 
 #### Other frame-time findings
 
@@ -1766,7 +1766,7 @@ What an arrival and a hand-over cost:
 
 - [high] The arrival rows owe windowed verification:
   [the R1b](arrival-proportional.md#windowed-r1b-verification-request) and
-  [R1c](arrival-proportional.md#windowed-r1c-verification-request) requests
+  [R1c](arrival-proportional.md#open-steps) requests
   (tour and meadow cross-check on both backends, a presented burst across a
   hand-over, delayed picks, the gallery portal's straddle, two Worlds'
   lockstep stills), beside R1a's and R1h's. Clustered trace scenes (S2) are
@@ -1865,7 +1865,7 @@ The frame's GPU side:
   small meshes (`SdfMeshCollapse.Levels` stops early); member draws without a
   host box draw level zero and owe every entry its whole layer when they move
   (`SdfWorldShadows.MovedEverywhere`)
-  ([gpu cost](../../.claude/skills/rendering/references/gpu-cost.md#pucks-open-cases)).
+  ([gpu cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost)).
 - [medium] A shadow rectangle redraws every caster in its column, static ones
   included (about 1.5M triangles a frame on the far entry): weigh narrower
   columns first, then a static layer copied back.
@@ -1936,7 +1936,7 @@ the integration head ([verification debts](#verification-debts)), then
 round trip a stage, ahead of further cuts to the CPU stages. The kernel is a
 few percent of a cold bake's wall time; the rest is the CPU stages, the store
 and the scheduling between dispatches.
-[The bake procedure](../../.claude/skills/rendering/references/mesh-bake.md#reproducing-a-cold-bake)
+[The bake procedure](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
 says how one is reproduced and profiled.
 
 - [medium] The mesh store's codec is a generation behind (`SdfMeshStoreCodec`):
@@ -2011,7 +2011,7 @@ Next: fill the engine gaps first:
    holds the two steps left and the whole-world stored-mesh audit that checks
    it.
 2. **Non-uniform scale bounds (gap 11,**
-   [rendering](rendering.md#true-distance-under-a-non-uniform-scale)). Then
+   [rendering](rendering.md#a-true-distance-under-a-non-uniform-scale)). Then
    the three kinds of triangle the lattice's facing does not judge (below).
 
 - [medium] `SdfMeshLattice.Dims` reports two samples along a million-metre axis
@@ -2041,7 +2041,7 @@ Next: fill the engine gaps first:
   (`puck mesh audit --cpu --prototype <id>`, `SweepMeshAudit`): flipped
   triangles along blend exhibits' rims. Read the exhibits again first. Three
   kinds remain, each a step
-  ([the contour's facing](../../.claude/skills/rendering/references/mesh-bake.md#contouring)):
+  ([the contour's facing](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)):
   - a vertex its crossings' planes put millimetres off the surface where the
     field check refuses to move it (`SdfMeshPathBake.ProjectCrease`), as at
     `shape-groove-union`'s groove ends. A crossing whose gradient blends two
@@ -2130,7 +2130,7 @@ beside it.
 - [high] **Host memory: the large object heap is mostly gaps** held open by a
   few long-lived arrays (4.4 GB managed, 2.8 GB LOH, about 0.2 GB live large
   objects on the 2060's player build). The rule is in
-  [data and memory](../../.claude/skills/dotnet-performance/references/data-and-memory.md):
+  [data and memory](../../.claude/skills/dotnet-performance/SKILL.md):
   reference-free scratch and tables are native (`OwnedBuffer<T>`). Still
   managed:
   - the presentation field's evaluator (`SdfFieldEvaluator` per
@@ -3014,13 +3014,6 @@ The plan owns the feature; these are the defects it does not.
 - [low · unchecked] Whether a state-bound water colour rebuilds the field
   program every frame (`WorldFieldEmitter.Emit`).
 
-### Stars
-
-Owner: a specialist a step · ordinary · Next: [cross-world](cross-world.md)'s
-stars step 1, the light derived per view. The star, its light at every
-distance (`WorldRenderLightSource`, `FixedConicOrbit`) and the ship's seam to
-it are built; cross-world holds the remaining steps.
-
 ### Portals in play
 
 Owner: a specialist a step, the design reviewed · ordinary, ahead of
@@ -3170,12 +3163,12 @@ Federation and transfers:
   re-enters an emitter from silence when its identity changes; no plan owns
   continuity ([audio reference](../reference/audio.md)).
 - [medium] A remote seat's own-body prediction
-  ([remote content](remote-content.md#a-remote-seat-presents-its-own-prediction)):
+  ([remote content](multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)):
   the predictor builds from the client's own copy of a document
   (`WorldPackageDocuments`); an unreferenced world or a differing copy needs the
   document resolved from the client's package by pin (`WorldProjectionContent`).
   The continuation's digest-first form
-  ([replication's decision 7](replication.md#decision-7-the-seats-own-body))
+  ([replication's decision 7](replication.md#the-build-order))
   cuts `WorldOwnBodyStream` to eight bytes while the digest matches. Other
   bodies and a moving solid's motion past the continuation's tick are not
   predicted, so a seat on a moving car is corrected by its travel.
@@ -3943,7 +3936,7 @@ Boot:
   `StrictEnumConverter<T>`, keeping the schema's `enum` lists,
   `JsonStringEnumMemberName`, flags spellings and case rules.
 - [low] Growing the program region waits for the device to go idle
-  ([gpu cost](../../.claude/skills/rendering/references/gpu-cost.md#pucks-open-cases)).
+  ([gpu cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost)).
 - Recheck `WorldCodeWarmer`'s windowed cold-write cost.
 - [unconfirmed] A `--no-incremental` Release build once failed
   `SHADERPKG_OUTPUT` with a package directory holding binaries but no

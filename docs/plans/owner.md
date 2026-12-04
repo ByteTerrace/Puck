@@ -31,7 +31,7 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
   - **The release-shipment branch** lands only with both halves, CI and the host layout. It is now pushed.
   - **Landing windows** are every three hours from 03:00 Central.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is `lane/idle-work`. Kept for now:
+  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch. Kept for now:
     - `lane/dsl-defects`, for the row-kind work;
     - `lane/quiet-readings`, until the verb review decides it;
     - `lane/withdrawal-door` on the remote, until the Steam Machine lands the reset.

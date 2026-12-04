@@ -679,7 +679,7 @@ A window may draw from its destination's own residency only on a frame whose
 latched scene was composed from deliveries inside a range its stream holds a
 proof for. The check is made for the frame actually bound and again when a job
 recorded under it installs, as
-[the rendering plan asks](../rendering-research.md#14-treat-a-nested-view-as-the-same-view-at-another-size).
+the rendering plan asks.
 Its pictures carry both routes. Without a proof (a stream that is filtered at
 all, a table change in flight, a destination in another process) the window
 keeps a residency of its own.
@@ -1142,7 +1142,7 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
   a `lease` member on an admission row, carried to the observer when the
   stream is admitted, holding the closed span showable that long, and closed
   at once when the next session's first record arrives.
-  [The hosted world on a client](../remote-content.md#decision-6-the-lease-after-a-lost-connection)
+  [The hosted world on a client](../remote-content.md#the-build-order-remaining-work)
   designs it and builds it as its last step; it changes when a span closes and
   adds nothing to the span, the label or the frame latch.
 - Whether the scene a mirror hands out can become one type that the proof's
@@ -1155,4 +1155,4 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
 
 ---
 
-[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · [Rendering research](../rendering-research.md)
+[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · Rendering research

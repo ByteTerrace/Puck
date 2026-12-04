@@ -110,7 +110,7 @@ commits on the tick thread only if the `admission` section is the same
 reference). The reservation's commit handler does the same.
 
 **The authored surface.** An `admission` row already says which arrivals it
-admits by kind ([a hosted world on a client](remote-content.md#decision-5-a-remote-seat-plays)).
+admits by kind ([a hosted world on a client](remote-content.md)).
 A federated-authority row gains an authored count of guests it admits per
 arriving client (none unless authored). The standard package's visitor
 template authors none, and a couch-play template authors three, so a signed-in
@@ -144,14 +144,14 @@ world that several of its seats are in, and what each seat may be shown.
   that seat's bit is set. A hand of cards dealt to seat 2 is in the client's
   mirror and is drawn in seat 2's pane alone.
 - *Interest is the group's.* Under
-  [replication](replication.md#decision-6-interest-and-priority-under-a-byte-budget),
+  [replication](replication.md#the-build-order),
   a body's priority for the group is the greatest of its priorities for the
   members, and the group spends one byte budget. A party standing together
   costs about one player's egress; a party spread across a zone costs what
   its union costs.
 - *Answers stay per owner.* `WorldInputAnswer` already names its owner, so the
   client matches each seat's answered sequence on the one stream, which is
-  what [replication](replication.md#decision-7-the-seats-own-body) needs to
+  what [replication](replication.md#the-build-order) needs to
   predict each seat's own body.
 - *Membership follows the routes.* A seat joining or leaving the world adds or
   removes its credential from the group. The stream is cut and re-primed only
@@ -182,7 +182,7 @@ Nothing new is designed here; the rule is stated so the build keeps it.
 
 - A seat submits to the authority its route names, under its own principal,
   once for each tick it has observed and at once when its input changes
-  ([a hosted world on a client](remote-content.md#decision-5-a-remote-seat-plays),
+  ([a hosted world on a client](remote-content.md),
   whose push shortfall is the delay this closes).
 - The client forwards each seat's batches under that seat's route credential.
   The destination admits them through `WorldTick.ApplyFederatedIntents` under
@@ -447,7 +447,7 @@ without the authority giving up its say.
    program (a dash, a glide, a ship's thrust) would need its own copy.
 2. *Run the authority's own body step on the client, from the authority's exact
    continuation.* The strict school of
-   [replication's decision 7](replication.md#decision-7-the-seats-own-body):
+   [replication's decision 7](replication.md#the-build-order):
    the authority sends the body's owner the exact state of its body after a
    tick; the client restores it and steps it again through the input the
    authority had not yet taken.

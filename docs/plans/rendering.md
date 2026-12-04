@@ -28,7 +28,7 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
 
 ### The contour rule for cells the lattice cannot resolve
 
-This is gap 7 of [the engine gaps](rendering-research.md#engine-gaps-filled-first),
+This is gap 7 of the engine gaps,
 and [the bake detail packet](open-items.md#bake-detail) holds the exhibits and
 groups that wait on it.
 
@@ -71,7 +71,7 @@ minimal world reproduces it: a block cut by a stadium pocket, with a stadium
 housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
 axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
 now keeps such a gap manifold and closes it where the lattice catches it on a
-face diagonal ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#contouring)),
+face diagonal ([mesh bake](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)),
 and places a cell's vertex at the line fitted to the two walls that close in
 it (`ClosingPoint`). A gap whose intersection lies beyond the cell gets a
 line on the midplane of the gap. The CPU audit reports crossings covered
@@ -94,7 +94,7 @@ What remains of the case:
   rim captured in motion from failing sides, and cold-bake time reported
   beside each fix. State the audit's blind spot: it samples around the
   output mesh box, so vanished parts are caught only by authored-bounds
-  deviation ([virtual geometry](virtual-geometry.md#the-build-order)).
+  deviation ([virtual geometry](virtual-geometry.md#open-build-order)).
   The fourteen exhibits are not enough because the rule reaches every
   bake: an earlier attempt that narrowed the lattice along one axis was
   worse over the whole world, and an empty or missing patch also lowers

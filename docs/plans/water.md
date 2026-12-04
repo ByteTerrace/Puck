@@ -168,7 +168,7 @@ newest plan as the group's successor until that bake lands (`Promote`,
 The same door can later admit the other inputs the geometry already hashes but
 the bake never revisits: the lanes a lane erosion (`SdfOp.LaneErode`) or a
 morph reads (`SdfMeshGeometryBuilder.AppendLanes`). That would let `erode` show
-state live, which [sdf-authoring](../../.claude/skills/sdf-authoring/SKILL.md#binding-to-state)
+state live, which [sdf-authoring](../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 says it cannot. It is listed as step G6, not built with G1.
 
 **Work proportional to the change: source tiles and reach-clipped keys.** G1
@@ -619,7 +619,7 @@ Deferred to [open items](open-items.md#water) with its mechanism named: a verb t
 ### Order
 
 **Engine gaps first.** Eight of the engine gaps in the
-[rendering plan's list](rendering-research.md#engine-gaps-filled-first) stop
+rendering plan's list stop
 the water reaching its look, and each is filled before the look work that
 would tune around it (the owner's ruling,
 [AGENTS.md](../../AGENTS.md#pucks-purpose)). The remaining gaps below determine which authoring lanes can proceed.
@@ -628,10 +628,10 @@ would tune around it (the owner's ruling,
 |---|---|---|
 | 5. Water's colour and opacity do not follow depth over the bed | The glass medium is a function of the path length along the view ray (`sdfGlassThicknessAt`), with one scatter colour and one coefficient per material, and nothing gives shading the water's depth over its bed. The lake, pool, river and plunge read as one flat colour, with no clear shallows and the stones invisible | This plan, as a mechanism under the water |
 | 15. The falls have no spray or splash | The gap list's L4: the particle pool ([W3](#w3-the-presentation-particle-pool)) is not built | This plan, lane R3 |
-| 8. A moving cutter does not re-carve a baked group | The glacier cannot retreat by a cut and melts by sinking, so lane A2's glacier waits on it | [Moving blends](moving-blends.md#engine-gaps-first) |
-| 1 and 4. Terrain bakes coarser than it declares, and relief cannot be masked | The glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on them | [The terrain pass](terrain-pass.md#order-of-work) |
+| 8. A moving cutter does not re-carve a baked group | The glacier cannot retreat by a cut and melts by sinking, so lane A2's glacier waits on it | [Gap 8, above](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
+| 1 and 4. Terrain bakes coarser than it declares, and relief cannot be masked | The glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on them | [The terrain pass](terrain-pass.md#open-order-of-work) |
 
-The rendering plan’s [first wave](rendering-research.md#the-first-wave) implements outlet flow, transport from a submerged view and simulation-only lattice rows. Gap 5 still calls for a comparison of the same sloping bed from overhead and from a low angle. Record the opaque geometry, the ray’s path through water and the material’s response at each angle. The existing haze grows with path length, so the comparison must isolate why stones disappear before adding a depth input. Gap 15 follows `water`, which changes
+The rendering plan’s first wave implements outlet flow, transport from a submerged view and simulation-only lattice rows. Gap 5 still calls for a comparison of the same sloping bed from overhead and from a low angle. Record the opaque geometry, the ray’s path through water and the material’s response at each angle. The existing haze grows with path length, so the comparison must isolate why stones disappear before adding a depth input. Gap 15 follows `water`, which changes
 the pass the particles draw through. Lane A2
 is built and awaits its look critic; its remaining misses are gaps 1, 4 and
 8, so no further sculpting of the lake or glacier runs until they land. The

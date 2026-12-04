@@ -44,7 +44,7 @@ clocks. So:
   The 4070 table allows 8 GiB in each of its two pools. The
   [device tables](../../worlds/standard/quality.puck) author these limits.
   Each is read from the disjoint physical rows of
-  [the account](#what-adds-and-what-only-names), never by adding observations
+  the account, never by adding observations
   that overlap.
 - **Cold readings come from the lead machine.** The RTX 2060 machine is a
   consumer target: it never builds and never bakes from an empty store, and
@@ -55,7 +55,7 @@ clocks. So:
   ([below](#the-seam-walk)).
 - **A regression is a design problem, never a reason to drop quality.** When a
   look costs too much, the cost moves to where a viewer looks: detail demanded
-  by what a view resolves ([bake demand tiers](bake-demand-tiers.md)), not
+  by what a view resolves (bake demand tiers), not
   detail removed.
 - **Budgets per system.** Each place and system owns a share of the frame, the
   bake and memory, read through `world.budget` and `host.memory`. A change that
@@ -91,7 +91,7 @@ input, audio cut, lighting snap or late surface". Two things follow.
 Three crossings, each a chapter of the prior-art debug world's `seams` route
 ([`experimental/debug-world/benchmark-route.puck`](../../experimental/debug-world/benchmark-route.puck)),
 played by the standard's seat program through the seat's own controls
-([step 0](#step-0-the-walks-instrument)): the body walks from before the
+([step 0](#open-build-order)): the body walks from before the
 crossing's first demand to past it and back again. Only the painting's chapter
 turns straight back at the threshold; an abrupt turn at the other two
 thresholds is not walked yet.
@@ -182,7 +182,7 @@ walk all the same.
 | A painting's fallback or a held image turning into the place; haze standing nearer than authored | Steps 3 and 5 count each; prediction (10) is what makes zero reachable | Nothing: it is this plan's |
 | A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: [the terrain pass](terrain-pass.md). A parent drawn in place of its children: [virtual geometry](virtual-geometry.md) |
 | A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: [GPU robustness](open-items.md#vulkan-regressions-and-gpu-robustness) |
-| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#6-build-order)'s J1 |
+| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#build-order)'s J1 |
 | A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in the [job system packet](open-items.md#engine-job-system) |
 | A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: [edit to running, hot reload and boot](open-items.md#edit-to-running-hot-reload-and-boot) |
 | A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | [Arrival proportional to change](arrival-proportional.md) and the [visibility plan](visibility.md)'s instance split |
@@ -192,7 +192,7 @@ walk all the same.
 | A reserve or commit delay, a body absent or doubled, a snapshot gap, a correction | Nothing: presentation demand stays out of authority | [Seams](../decisions/worlds-and-federation.md#seams) and [transfers](open-items.md#transfers-federation-and-server) |
 | Held movement stopping, a tap or hold edge repeating, focus or target changing | Nothing. A crossing between authorities resets input holds and edges today (`WorldTransferActionContinuity`) | [Transfers](open-items.md#transfers-federation-and-server), through the seat's existing command path, never a second input route |
 | Music, ambience or a voice restarting; a mute gap; the listener jumping | Nothing. An emitter whose identity changes re-enters from silence (`WorldAudioDirector`) | [Transfers](open-items.md#transfers-federation-and-server), with the [audio reference](../reference/audio.md) as the mixer's contract |
-| A first visit waiting on definitions, assets or keys; a peer that cannot supply a floor | A local miss is derived again and counted | Obtaining and pinning a source: [the MMO foundations](mmo-foundations.md) and [hub and saves](hub-and-saves.md) |
+| A first visit waiting on definitions, assets or keys; a peer that cannot supply a floor | A local miss is derived again and counted | Obtaining and pinning a source: [the MMO foundations](../decisions/mmo-foundations/synthesis.md) and [hub and saves](hub-and-saves.md) |
 | An eviction and re-request loop, paging, or the handheld competing with its own shell for memory | Admission before allocation (3), physical release (7, 5), re-admission held off (8), the Deck's readings | Nothing: it is this plan's |
 
 ## The decisions
@@ -200,7 +200,7 @@ walk all the same.
 Each decision names its options, the evidence, what the favoured one closes and
 leaves open, and the strongest case against it. **[opened]** marks code this
 page read; **[reading]** a measurement whose numbers are in a landing commit;
-**[external]** a published source, linked under [sources](#sources);
+**[external]** a published source, linked under sources;
 **[inference]** this page's reasoning.
 
 ### Decision 1: one account, with pools by physical memory
@@ -216,7 +216,7 @@ physical memories and a handheld has one.
 
 **Evidence.** The residency decision already says one reservation "from the job
 system's single physical byte-accounting owner", and the
-[job system memo](engine-job-system.md#4-memory-ownership) names `MemoryAccount`
+[job system memo](engine-job-system.md#per-job-and-per-partition-scratch) names `MemoryAccount`
 as that owner. `GpuRegion` sits in a project below the account's, so it can
 report only through `IAllocationObserver`, which `MemoryAccount.Owner`
 implements **[opened]**; the backends reference only the abstractions, so the
@@ -251,7 +251,7 @@ allocation into a heap that has none. **Leaves open.** A limit is only as good
 as its reading ([decision 2](#decision-2-what-is-read-how-often-and-how-much-is-spent)).
 **Strongest case against.** A count made after an allocation cannot refuse the
 allocation. A pool enforces a budget only where allocations ask first. The ledger
-([step 1](#step-1-as-a-brief)) measures held bytes. Admission (step 3)
+([step 1](#open-build-order)) measures held bytes. Admission (step 3)
 checks requests before an owner commits more.
 
 ### Decision 2: what is read, how often, and how much is spent
@@ -291,7 +291,7 @@ host's memory, and a device allocation obeys its segment's limit as well: host
 bytes are never held under the smaller figure the GPU can reach, and a device
 allocation is never admitted on pool room alone. Which of the two binds on the
 Deck is a reading
-([open questions](#open-questions-and-their-owners)), and it chooses nothing
+([open questions](#open-questions)), and it chooses nothing
 but numbers in this formula. A tenth is a starting value in one place;
 [step 2](#the-build-order)'s readings move it, from the bytes a budget drop
 takes and how fast the selector answers, not from a count of drops.
@@ -337,7 +337,7 @@ Deck]**.
 an `ID3D12Device` or `VkDevice` refusal as the first sign of pressure; one
 scalar standing for heaps with their own limits. **Leaves open.** The Deck's
 real numbers and whether one margin fits both backends
-([open questions](#open-questions-and-their-owners)).
+([open questions](#open-questions)).
 
 ### Decision 3: one reservation across residencies, with floors and classes
 
@@ -379,7 +379,7 @@ fraction nobody granted.
    levels and their trace scene across every residency: what the limit leaves
    after the classes above and the measured rows.
 6. **Caches.** The `Cached` category, in bytes, trimmed first.
-7. **Measured, never admitted.** [The envelope](#what-is-guaranteed-and-where-it-stops)'s
+7. **Measured, never admitted.** The envelope's
    rows.
 
 **How the elastic class is split.** Not by fractions. Each consumer measures a
@@ -448,7 +448,7 @@ cannot (`SdfMeshBakeReport.Failed`).
 budget is unbounded until the first limit is read
 (the bake's region budget, read in `SdfMeshPathBake.ObserveResidency`)
 **[opened]**. The quarter was sized so one region and the copy its growth holds
-fit beside everything else ([the region's budget](bake-demand-tiers.md#the-regions-budget));
+fit beside everything else (the region's budget);
 four residencies each holding that limit void the sizing as soon as a second
 one is large. Shipped practice splits the same way: a floor that must be
 resident and an elastic pool that streams **[external: Microsoft residency]**.
@@ -678,7 +678,7 @@ minimum of the residencies that owe one (`SdfWorldResidency.OwesPreparation`:
 meshes arriving or lighting settling): one residency a frame, the one longest
 without a capture, on a frame that rates views, and every one of them on a
 frame that rates nothing
-([the frame's CPU production](frame-production.md#what-is-built)). The runtime then seals the roots and footprints
+(the frame's CPU production). The runtime then seals the roots and footprints
 (`RenderGraphFrame.Seal`, which `RenderGraphRuntimeNode` uses to rebuild its
 roots after the captures, closing step 2's stale filming-camera list) and
 prepares only what the frame reads (`RenderGraphRuntime.PrepareReaders` over
@@ -745,7 +745,7 @@ reduced mode. After consumer minimums and pixel-share demand are in place:
    window's existing extent steps or give them a band so views do not flip at
    the edge; if a full memory pool refuses the replacement, keep the existing
    graph and quality. Now that the probes answer per pixel where no cascade
-   covers a point ([illumination](illumination.md#direct-light-roles-the-probe-fallback-and-one-cascade-set)),
+   covers a point ([illumination](illumination.md#open-build-steps)),
    add smooth transitions across the thresholds.
 3. **Let still feeds stand.** Diagnose why a named still feed renders today
    despite `RenderGraphRuntime.CollectUnchanged`, fix that cause and count
@@ -877,7 +877,7 @@ option C is not built. Under it:
   inside a group that still meshes is lost at that rung, at the distance where
   the cell is under half a pixel. The remedy is the outward offset the field
   levels experiment aimed its contours with
-  ([virtual geometry's D1](virtual-geometry.md#d1-the-unit-of-detail),
+  ([virtual geometry's D1](virtual-geometry.md#one-error-budget-along-one-chain),
   `SdfMeshPathBake.ContourLevel`), applied only past the floor: a lattice
   that contours the field dilated by half its cell's diagonal cannot step over
   a part. It is the next step of this decision and is judged on a presented
@@ -927,7 +927,7 @@ Floor-first ordering and prediction keep that case out of play.
 coarsens every group uniformly by `SdfMeshTier.Biased`. Measure whether
 coarsening first where a byte removes the least visible error outperforms
 uniform bias once per-tier triangle and byte counters exist
-([virtual geometry's step 1](virtual-geometry.md#the-build-order)); uniform bias
+([virtual geometry's step 1](virtual-geometry.md#open-build-order)); uniform bias
 is fair to every group by design, which is what the alternative must beat. An
 option held as an experiment: a drawn floor or parent reports, over step 8's
 observation channel, that a finer tier would have been used, beside the CPU's
@@ -1005,7 +1005,7 @@ must stay at nothing.
 **Closes.** A second copy of most of what the region holds; the library's
 double load. **Leaves open.** The managed heap is the larger owner: on the
 RTX 2060 machine it held more than the admitted host owners together
-([what the 2060 showed](#what-the-rtx-2060-showed)). Step 2's heap walk
+(what the 2060 showed). Step 2's heap walk
 (`puck host heap`) names its tenants, and each one past a stated size needs an
 owner before anything here claims the Deck or 2060 figure.
 **Strongest case against.** Restores from disk on a turn. The
@@ -1019,7 +1019,7 @@ line), so a release that causes them shows.
 **Evidence.** Demand is computed on the CPU from planned boxes, which works
 for a group that has never landed, and a root camera demands in every
 direction and through walls, so a turn finds its meshes
-([the region's budget](bake-demand-tiers.md#the-regions-budget)). That same
+(the region's budget). That same
 blindness is why the meadow settles half a rung coarse: detail nobody can see
 holds bytes detail in view needs. The occlusion pass already selects every
 draw each frame (`SdfMeshOcclusion`), and its kernel emits a command for each
@@ -1081,7 +1081,7 @@ a prediction forcing bytes resident that nothing uses. **Leaves open.** How a
 fast turn feels when hidden detail has left
 ([the owner's questions](#the-owners-questions)); whether a mark per draw is
 the granularity that pays against one per group or a final-visibility read
-([open questions](#open-questions-and-their-owners)). **Strongest case
+([open questions](#open-questions)). **Strongest case
 against.** Feedback is late. The retier's hold already absorbs a frame-late
 answer, and the floor is what a late answer shows.
 
@@ -1099,7 +1099,7 @@ answer differs for each.
   its destination-issued writable-page lease through completion.
 - **Publication stays whole.** What a frame draws is always a complete mesh of
   one tier, which holds by construction
-  ([what publishes](bake-demand-tiers.md#what-publishes-and-what-the-frame-draws)).
+  (what publishes).
   Shader-visible pages below the mesh would put a page-table read in every vertex
   fetch and buy nothing for publication, because Puck's units are complete
   surfaces already. Where a group is too large to have one tier, the unit
@@ -1228,7 +1228,7 @@ on every prepared frame, seen or not. The trace scene now holds each static
 group's floor where the floor stands for it (below), so a view's retier no
 longer reaches the lighting; a group whose floor is declined, or that arrived
 out of view with no floor, still traces the tier it draws
-([the lighting follows the tier](bake-demand-tiers.md#the-lighting-follows-the-tier)).
+(the lighting follows the tier).
 Its CPU hierarchy also feeds probe placement
 (`SdfMeshIrradianceScene.TryNearestSurface`), depth classification
 (`SdfMeshProbeDepth`) and diagnostics, while the GPU copy feeds the trace, and
@@ -1679,7 +1679,7 @@ relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
 is the fix at the cause, not a larger budget (the terrain pass's report on what
 set a sector's cell). Its core is built (`WorldPlacementStamper.SourceTilesOf`,
-[the terrain pass's step 2](terrain-pass.md#what-the-bake-needs) names what
+[the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
 remains). It needs nothing below. The second is the floor
 (step 5), which needs only step 3, built.
 
@@ -1695,9 +1695,9 @@ in the landing commit.
 
 | Step | Delivers | Needs |
 |---|---|---|
-| [0. The walk's instrument](#step-0-the-walks-instrument) | The seam walk as a run, and today's seams as the baseline. Built; the baseline legs are owed | Nothing |
-| [1. Device readings and pools](#step-1-as-a-brief) | Budgets per segment, placement in the ledger, pools on the account as ledgers. Built; its windowed readings are owed | Nothing |
-| [2. Every gigabyte has an owner](#step-2-every-gigabyte-has-an-owner) | The physical rows, their owners and their residuals. Built; its windowed readings are owed | Beside 1 |
+| [0. The walk's instrument](#open-build-order) | The seam walk as a run, and today's seams as the baseline. Built; the baseline legs are owed | Nothing |
+| [1. Device readings and pools](#open-build-order) | Budgets per segment, placement in the ledger, pools on the account as ledgers. Built; its windowed readings are owed | Nothing |
+| [2. Every gigabyte has an owner](#open-build-order) | The physical rows, their owners and their residuals. Built; its windowed readings are owed | Beside 1 |
 | [3. One reservation](#step-3-one-reservation) | Admission before allocation; growth that stops at the limit; background work serviced on completion. Built; its windowed readings are owed | 1, 2 |
 | [5. The floor and eviction](#step-5-the-floor-and-eviction) | Floors, the order of what gives way, relocation within the device. The selection counters and the coarsest-rung floor for a group arriving in view are built; the coverage check, floors out of view, eviction by priority, the rungs and relocation remain | 3; 7 before it claims relief |
 | [4. Staged by demand](#step-4-staged-by-demand) | Arrival without a render | 3, built |
@@ -1710,21 +1710,21 @@ in the landing commit.
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
-([the rendering plan's gap 3](rendering-research.md#engine-gaps-filled-first)
-and its [decision 9](rendering-research.md#9-give-memory-back-and-never-show-a-hole)).
+(the rendering plan's gap 3
+and its decision 9).
 The RTX 2060 machine shows it on the smallest bar device: with half a
 gigabyte of elastic room the region refused hundreds of meshes even warm
-([what it showed](#what-the-rtx-2060-showed)), and a refused group that keeps
+(what it showed), and a refused group that keeps
 no floor shows a hole until step 5 lands. Step 5 needs only step 3 and claims relief only after
 step 7, so it lands ahead of steps 4 and 7. The rendering plan's decision 8
 counters, which size a floor, are built, and so is the other half of gap 3,
-the distant shadow map of [the terrain pass](terrain-pass.md#order-of-work).
+the distant shadow map of [the terrain pass](terrain-pass.md#open-order-of-work).
 
 Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
 miss looks like; each of those lands with captures. Scheduling is not rebuilt
 here: the bake's pool and the lighting's workers move onto the one pool in the
-[job system](engine-job-system.md#6-build-order)'s J1, and the selector hands
+[job system](engine-job-system.md#build-order)'s J1, and the selector hands
 it comparers, never a second executor. Until J1 lands each step keeps the
 executor it finds.
 
@@ -1808,7 +1808,7 @@ executor it finds.
   host the swap chain paces steps the work at its pumps alone: a job taken at
   a pump reaches the queue with the frame's batch and is answered at the next
   pump, so each round trip costs about a frame. The
-  [control plane's step C0.6](engine-job-system.md#the-steps) owns the Vulkan
+  [control plane's step C0.6](engine-job-system.md#build-order) owns the Vulkan
   half; the reading below says how much is lost until then.
 - *A frame that never waits.* A frame bound by its own CPU or GPU work past
   its period has no pacer wait, and steps the work at its two pumps.
@@ -1819,7 +1819,7 @@ executor it finds.
   storage until they reserve: never refused, and outside the elastic budget.
   They outlive a job, so they are a holder's reservation, not a job's. On the
   RTX 2060 machine they are about 0.65 GB of a 4.83 GB device pool
-  ([what it showed](#what-the-rtx-2060-showed)), where elastic detail had
+  (what it showed), where elastic detail had
   about half a gigabyte.
 - *Retired bytes by segment.* A holder states them and names a pool.
 - *Priority across residencies.* The background budget weighs each

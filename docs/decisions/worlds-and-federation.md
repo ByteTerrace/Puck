@@ -396,8 +396,8 @@ record form independent of the lane makes the answer reversible. The third
 point is the disclosure guarantee applied to the wire: a recipient's delivery
 count and sizes are functions of its own view.
 
-**Evidence.** [Replication and the wire, decision 3](../plans/replication.md#decision-3-the-transport-lane)
-and [decision 4](../plans/replication.md#decision-4-what-a-delta-is-a-difference-against),
+**Evidence.** [Replication and the wire, decision 3](../plans/replication.md#the-build-order)
+and [decision 4](../plans/replication.md#the-build-order),
 with the sources read for them; [disclosure, decision 5](../plans/disclosure.md#5-a-delta-is-a-difference-of-views-owned-by-the-stream).
 
 ## Reading and acting across worlds
@@ -454,7 +454,7 @@ invariants that one authority simulates a body and that foreign state enters at
 one boundary.
 
 **Evidence.** [Cross-world interaction](../plans/cross-world.md);
-[portals in play, section 4](../plans/portals-in-play.md#4-a-door-onto-another-world-opened-in-play);
+[portals in play, section 4](../plans/portals-in-play.md#build-order);
 `worlds/debug/follows-tests.puck`; the old debug world's moon doors,
 `experimental/debug-world/moon-door-tests.puck` (prior art).
 
@@ -482,7 +482,7 @@ follows, delivered late, and reduced before it touches a body:
   author's rules write, so leaving the rails and rejoining them is the
   author's policy. A body rejoining closes on the orbit at an authored speed;
   rejoining on a conic fitted to where a perturbed body then is, is the
-  [plan's first open item](../plans/cross-world.md#left-open).
+  [plan's first open item](../plans/cross-world.md#open-cross-world-interactions).
 - **A seam between two pulls is derived.** Where two worlds' pulls balance
   follows from their masses and separation; the author computes it in the
   document, so a seam moves when a mass is edited.
@@ -543,7 +543,7 @@ gravity flip and a sun going out are rules over these mechanisms); brute force
 is a defect when mathematics answers directly (a tide per world, a closed-form
 orbit).
 
-**Evidence.** [Cross-world interaction, physics across worlds](../plans/cross-world.md#physics-across-worlds).
+**Evidence.** [Cross-world interaction, physics across worlds](../plans/cross-world.md#physics--celestial-worlds-open-items).
 
 ## Simulation follows attention
 
