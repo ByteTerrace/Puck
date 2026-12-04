@@ -122,7 +122,7 @@ rewinding replay marks, while staging and I/O failures retain resumable work.
 release after rollback. Launch attempts, proofs of health and the current version
 live in one release record that only `InstallTransaction` writes, with the durable
 `AtomicFile.WriteAllBytesDurably` replacement
-([the updater policy plan](../plans/updater-policy.md)).
+([the install record](../reference/install-record.md)).
 `SelfUpdateHealthGateHostedService` awaits startup and retries transient health
 recording until selection is decided or the host stops. `UpdateRecoveryHardeningTests`
 exercises install-lease contention and an invalid record. Power-loss ordering has

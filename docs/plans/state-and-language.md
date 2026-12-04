@@ -149,7 +149,7 @@ distinct instantiation. What remains:
   pressing a channel. The operands exist: an expectation reads a body's
   position and facts as a rule does (`bodyPosition(body, 0, x)`,
   `fact(body, 0, Grounded)`), which is how
-  [the walkthrough](walkthrough.md)'s routes state arrival
+  the walkthrough's route segments state arrival
   (the prior-art `experimental/debug-world/walkthrough-tests.puck`). What is missing is the shorter
   spelling over them (a step that says "at this stop" or "walk to" in place of
   six comparisons), a surface gap and not an engine one.
@@ -614,7 +614,7 @@ ticked; the [open items](open-items.md#next) rank the work packets drawn from it
 
 - C1: the charged-operation, failed-work, and report inventory above feeds
   [S10 step 7](#s10--the-state-review).
-- [Remaining rule-fault work](rule-faults.md): queued body-target generations,
+- [Remaining rule-fault work](open-items.md#rule-faults): queued body-target generations,
   proposal-owned host scratch, the source-read timing choice and measurements.
 - Per-key versions for keyed sweeps
   ([the state-of-the-art audit](state-of-the-art/audit.md#14-rule-scheduling-re-judges-every-key)).

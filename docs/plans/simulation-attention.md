@@ -155,15 +155,14 @@ Each step names the check that shows it worked.
 
 Timing is taken only in the lead's quiet window; none is reported here.
 
-- **Shed ticks on the debug route**, on the RTX 4070 and the RTX 2060, against
-  the clean window's figures
-  ([the 4070's report](measurements/2026-11-25-window.md)). What decides it:
+- **Shed ticks on a benchmark route**, on the RTX 4070 and the RTX 2060, before
+  and after a world lapses, in one quiet window each. What decides it:
   the route's shed count per chapter and the per-world step time in the run
   report's `frameThread.worlds`.
-- **The standalone city's tick**, with a player in it, against the same
-  report's city section.
-- **The authority's tick rate on the debug route against a remote authority**,
+- **The city's tick**, with a player in it and with none, once the city stands
+  as a live world of its own ([the city](city.md)).
+- **The authority's tick rate on the gallery route against a remote authority**,
   on the RTX 2060, before and after the toybox's decks follow attention. What
-  decides it: the ticks the authority completes a second through the "city
-  painting" chapter, and each toybox deck's `segments` and `busyMs` over it
+  decides it: the ticks the authority completes a second through a chapter that
+  leaves the toybox, and each toybox deck's `segments` and `busyMs` over it
   (`machine.state`).

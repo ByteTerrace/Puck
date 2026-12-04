@@ -781,7 +781,7 @@ it with a durable rename, and a directory the write created is flushed too. A
 crash at any point leaves the previous image or the new one, never a torn one,
 and an image the host has acknowledged is on the disk. A bare `File.Move` is
 not that: it omits the write-through the rename needs
-([the launcher's durable publication](updater-policy.md#durable-publication-u04-u05)
+([the launcher's durable publication](../reference/install-record.md#durable-publication-u04-u05)
 gives the ordering and the reason), so the image store builds no second file
 publication. Each directory also holds at most one `image.refused`, the last
 image a restore set aside, kept as evidence and overwritten by the next

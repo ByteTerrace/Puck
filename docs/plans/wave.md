@@ -19,6 +19,6 @@ on `lead/winter`. The lead sets the times when the wave starts.
 | One admission-facts record across tapes and checkpoints | RTX 2060 | nothing | running; lands at the first window after it is pushed |
 | Menu rules refused every tick: per-player rows reserve room at layout, and growing one row stops relocating every column ([hand-off](open-items.md#start-here), step 4) | lead | a talk with the owner | not started |
 | The moon as its own package, linked by the worlds that show it ([hand-off](open-items.md#start-here), step 4) | lead | a talk with the owner | not started |
-| Plans coherence pass over `docs/plans/` | lead | nothing | not started |
+| Plans coherence pass over `docs/plans/` | lead | nothing | done on a lane branch; lands at the next window |
 | `puck` verb review | lead, with the owner | nothing | not started |
 | Azure validation run on `lead/winter`, then `main` | lead | the dedup items above | held |

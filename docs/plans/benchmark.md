@@ -1200,7 +1200,7 @@ stage 7, before the fold deletes the tour that inspects it today.
 | Lockstep, `world.at` and the settled `world.screenshot` | Kept as engine mechanisms. `puck motion --reproduce` is the one tool that compares stills exactly, for a change that claims to change nothing (rule 4). It is not part of the benchmark and no landing waits on it |
 | `puck sweep`'s headless leg and scenarios | Unchanged |
 | `puck bench startup` and `puck bench world` | Unchanged; they measure a boot and an idle tick, which are not a route |
-| [The walkthrough plan](walkthrough.md) | Folded into this one at stage 0. Its open steps (coverage from the document, captures from the program's rests, a segment per row, the inspection pass, more defects made mechanical) are stage 7 |
+| The walkthrough plan | Folded into this one. Its open steps are [the exhibits route's steps](#the-exhibits-routes-steps), stage 7 |
 
 ## Options weighed
 
@@ -1247,11 +1247,47 @@ closes it:
 | 4. The route in the document | World and language; headless | [Places, navigation, goal chapters played by an authored seat program, and their failures](#the-route-is-places-played-by-an-authored-seat-program-stage-4), in that order; then the `routes` section's chapter and capture identity, waypoint coverage and the numeric pose samples, the per-tick accepted-input and state hash sequence, the seat-started bindable run, and a recorded walkthrough reduced to goals | Each step's check in that section; a denied seat action, a seat 2 chapter and a step at a portal boundary each give the same accepted input sequence headless and live; a chapter that arrives after a shortcut or after looking away is a changed workload, and an intentional content edit that keeps its waypoints is comparable |
 | 5. The results panel | UI | The published table and retained series on the UI overhaul's runtime collections | An imported panel shows a newly authored route's chapter names and a variable number of rows with no C# change |
 | 6. Motion and presentation samples | World client | A recording sink on `WorldSeatMotionTrace`; `WorldPresentationProbe` under display pacing with numeric samples | A hitch older than 240 frames is in the report; a smooth authored dash and a rest are not called stalls or jumps; a run at twice and at half the tick rate both read complete coverage |
-| 7. The exhibits route | Debug world authoring and CLI | The walkthrough plan's open steps: coverage derived from the document's exhibits, a rest per exhibit, a presented series judged against the plaque, the inspection pass over every creation, plaque fit and floor light patches made mechanical | Adding an exhibit to the row it is derived from turns coverage amber with its name until a chapter rests at it; each mechanical check lights at a defect the owner flagged by hand |
+| 7. The exhibits route | Debug world authoring and CLI | [The exhibits route's steps](#the-exhibits-routes-steps): coverage derived from the document's exhibits, a rest per exhibit, a presented series judged against the plaque, the inspection pass over every creation, plaque fit and floor light patches made mechanical | Adding an exhibit to the row it is derived from turns coverage amber with its name until a chapter rests at it; each mechanical check lights at a defect the owner flagged by hand |
 | 8. Displayed time and presentation admission | Platform and backends | [Per-present-attempt record, input-to-display latency, unified swap-chain admission on both backends, and Linux/Steam Deck display timing](#presentation-timing-and-admission-stage-8) | On a captured Windows run the attempt record agrees with PresentMon by present and interval, with production avoided, submits accepted and display drops kept apart and old-chain answers closed as unknown on Vulkan recreation; admission renders no frame without a slot without increasing input-to-display latency while keeping ticks, input and shutdown alive; where a host gives no display-first-pixel signal the column is absent and named as a capability |
 | 9. Artifacts in motion | Rendering and capture; a GPU leg | The watched pass's ring and triggers; the capture pass; the bounded capture store; the four detectors | Each detector stays quiet on the clean moving and animated controls and flags exactly its own injected defect at its index and tile; a late surface seen only on a cold first crossing is in the watched run's evidence when a warm rerun does not show it; a full capture store refuses and counts, and a timed run's iterations are unchanged by it |
 | 10. The fold | CLI | The deletions of [the table above](#what-the-existing-instruments-become), after stages 3, 4, 7 and 9 | Every tour stop and inspection maps to a chapter, a rest or a recorded decision that it no longer pulls its weight; the boot span is read over the first rendered iterations and a missing reading shows unmeasured; `puck search` for `SweepRoute` and for the retired `sweep --tour` and `bench frames --window` forms finds nothing |
 | 11. A reference metric, if needed | Rendering | FLIP or CGVQM of a mark's presented series against a matched reference | Decided by stage 9's controls and known positives: built when the detectors miss a known artifact or more than half of a route's top candidates are judged false |
+
+### The exhibits route's steps
+
+Stage 7 replaces the sweep's walkthrough route stops (`SweepRoute`,
+`puck sweep --tour`; [the CLI reference](../reference/cli.md#puck-sweepa-worlds-sweep)),
+whose segments are `test` blocks played through seat 1's own bindings in first
+person, each judged by its `expect` lines' arrival box. What they carried, and
+what the route must still do:
+
+1. **Coverage from the document.** The exhibits are the spawn points named
+   after the gallery's catalog entries (`gallerySpawns` in
+   `worlds/gallery/shapes.puck`) and the world's places. The report names
+   every exhibit no chapter rested at, as amber per unvisited exhibit.
+2. **Rests from the program.** A capture falls at the last tick of every rest
+   the seat program holds (the stick back at zero for a settle's ticks),
+   framed on the nearest exhibit, so retiming a chapter moves its captures
+   with it. The old tour chose tick offsets by hand and reported a walker that
+   missed its exhibit as `off course`.
+3. **One chapter a display or a place, chained by spawn points**: each
+   display from its console through its list, then the stairs and the lift as
+   chapters that cross levels by walking, then each outdoor place. Check:
+   every chapter arrives headless under `puck test --reproduce`, and coverage
+   is clean.
+4. **The inspection pass over every creation**: each prototype with a rig or
+   an `inhabit` stood, idle then walking, and each static creation in its own
+   framing; coverage counts creations as well as places.
+5. **More defects made mechanical.** A plaque line fits its pane: lay each
+   exhibit's copy out as the surface text does (`WorldSurfaceTexts`) and report
+   one whose paint's `fit` shrinks it below a readable em or past
+   `SdfSurfaceTextLayout.MaxGlyphs`. Light patches on a floor: compare the
+   indirect debug view of the floor in front of neighbouring exhibits and flag
+   a patch brighter than its neighbours by more than a set ratio. The mesh
+   audit's topology defects (a flipped triangle, an open or non-manifold edge,
+   an uncovered crossing red; a fold amber) stay beside each exhibit's capture,
+   as the tour's audit rules had them. Check: each lights at the stills the
+   owner flagged by hand and goes out when the defect is fixed.
 
 ## Open questions and their owners
 
@@ -1411,4 +1447,4 @@ the time a frame was displayed; `host.frames` reads only the first, and stage
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#the-benchmark) · [The walkthrough](walkthrough.md) · [Streaming and memory](streaming-and-memory.md#the-seam-walk) · [Decisions](../decisions/engine-design.md#the-scripted-walkthrough)
+[Plans](README.md) · [Open items](open-items.md#the-benchmark) · [Streaming and memory](streaming-and-memory.md#the-seam-walk) · [Decisions](../decisions/engine-design.md#the-scripted-walkthrough)

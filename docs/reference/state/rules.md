@@ -554,7 +554,7 @@ that firing. Each arm's captured host binding is restored for preflight and
 delivery, and `EffectFiring.Values` carries the same outcomes at both calls.
 The arm evaluates no expression at delivery. A source fault rewinds the whole
 firing before commit; an absent source is a value the arm handles. The
-[remaining rule-fault work](../../plans/rule-faults.md) records the unresolved
+[remaining rule-fault work](../../plans/open-items.md#rule-faults) records the unresolved
 choice between this timing and reading sources at the arm's authored position.
 
 The following sequence shows one firing that queued arms:

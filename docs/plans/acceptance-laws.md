@@ -1,12 +1,13 @@
-# Milestone 1 acceptance laws
+# The pipeline foundation's acceptance laws
 
 A unit law checks one system against its own contract. An acceptance law checks
 that several systems agree when one user-visible event passes through all of
 them: a world is rewound while someone watches it, a traveller crosses to
 another authority and the trip is replayed, a machine is restored under the
 bindings that read it. Each system can pass its own laws while the composition
-still fails. These six laws are the proof that Milestone 1, the pipeline
-foundation, holds together on the integration head, and they are written to
+still fails. These six laws are the proof that the pipeline foundation (an
+earlier milestone, not the hosted-world M1 of
+[open items](open-items.md#next)) holds together on the integration head, and they are written to
 fail if any one system drifts from the others.
 
 This page specifies the laws whose variants or arrangements are still unbuilt:

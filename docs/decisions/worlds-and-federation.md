@@ -693,8 +693,10 @@ defect.
 
 **Evidence.** [Simulation follows attention](../plans/simulation-attention.md);
 `worlds/debug/attention-tests.puck`; `worlds/debug/machine-attention-tests.puck`;
-the clean measurement window's tick
-findings ([the RTX 4070's report](../plans/measurements/2026-11-25-window.md)).
+and a clean measurement window on the RTX 4070 in which unseen worlds ticked at
+full rate: the city's instance spent several milliseconds of step a frame while
+the player walked the hall (that machine's readings belong to the commit that
+filed them, per AGENTS.md rule 9).
 
 ## The tables
 
@@ -1028,9 +1030,21 @@ with `WorldFederationRefusal.SessionEnded`
 (`WorldInstanceHost.ReturnSeatHome`). Its ordinary join then enters as a first
 entry.
 
-**Evidence.** [The design note](../plans/closed-group-players.md), which
-answers its review finding by finding;
-`WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`.
+**Evidence.**
+`WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`
+boots a two-row silo with `ClosedGroupRewind` and an issuer and a client that
+joins over QUIC on loopback, and walks the design end to end: the seat lands
+in the client's session; every shape a guest may not take (a companion, a
+non-seat member, a producer's source, another session's incarnation, an
+unvouched session, a caller named after a world of the group) is refused by
+name or as outside, adding no ledger row; a capture with the player present is
+a baseline; the restored rows hold no guest; and the client's seat comes home
+once and joins again. Beside it, `GuestLedgerReplayLawTests` finds a
+boundary-less replay's ledger equal to the live world's on every tick,
+`ForwardedRouteRecoveryLawTests` drops a route to a traveler a neighbour retired
+after a restore, and `FederationTravelerWordLawTests` carries absence and
+retirement across a socket. What the design leaves unbuilt or unshown is in
+[a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
 
 ## The owner's deferred calls
 

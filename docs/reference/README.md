@@ -17,6 +17,7 @@ For an introduction, start with the [engine overview](../overview.md) or the
 | [Extensions](extensions.md) | The one extension contract, keyed contributions, discovery and load contexts, and how every host composes and refuses them. |
 | [Wire framing and substrate](networking.md) | Dialect-agnostic length-prefixed framing and local token authentication. |
 | [Offline attestation](attestation.md) | Signed claims, key bindings, deterministic CBOR envelopes, and trust pinning. |
+| [The install record](install-record.md) | The one durable record the updater, the launcher stub, process registration and the pruner consult: rejection, revocation, rollback and its failure schedules. |
 | [Capture and recording](recording.md) | Matroska/WebM muxing, Opus audio lanes, frame observers, and overlays. |
 | [Scripting and addon ABI](scripting.md) | Deterministic WebAssembly host, 32-byte cell ring ABI, and zero ambient authority. |
 | [Content addressing and assets](assets.md) | Content-addressed storage, LRU caching, PNG/APNG, QR, automatic sequences, and the shared chunk container. |

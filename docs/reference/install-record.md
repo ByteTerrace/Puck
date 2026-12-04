@@ -1,6 +1,6 @@
-# Updater policy: one durable install record for the updater, the stub, registration and the pruner
+# The install record: one durable record for the updater, the stub, registration and the pruner
 
-This memo specifies the one durable mechanism that `Puck.Launcher`'s updater,
+This page specifies the one durable mechanism that `Puck.Launcher`'s updater,
 `Puck.Launcher.Stub`, every installed entry point's registration and
 `InstallPruner` consult, so that:
 
@@ -22,19 +22,18 @@ identity provider type ([AGENTS.md](../../AGENTS.md)).
 The mechanism is built (`InstallTransaction`, `InstallRecord` and
 `AtomicFile.WriteAllBytesDurably` in `Puck.Confinement`; the updater, the stub,
 registration and the pruner call it), and the laws in
-`tests/Puck.Launcher.Tests/Release` exercise the failure schedules below. This
-page is its specification until the launcher's reference takes it over. Every
+`tests/Puck.Launcher.Tests/Release` exercise the failure schedules below. Every
 piece of selection state (the current pointer, the startup-attempt counts and
 the proofs of health) lives in the one record, so each transition is one
 durable replacement of one file, and process registration is the launch-policy
 door every installed entry point passes. The ids U01 to U11 and R01 to R10 in the text
 name the two reviews' findings each passage closes. One thing is open: the
 power-cut qualification of the durable publication on NTFS, which
-[the security packet](open-items.md#security-review) holds.
+[the security packet](../plans/open-items.md#security-review) holds.
 
 ## The two confirmed findings this design closes
 
-From [open items](open-items.md#security-review):
+From the security review:
 
 1. **Rejected payload selection (verified finding 2.1).** The stub's rollback
    to its `last-good` pointer recorded no durable rejection of the failed
@@ -282,8 +281,8 @@ flush calls above are honoured: ext4, XFS and Btrfs on Linux, and NTFS on
 Windows. That a newly created payload file's directory entry is durable on NTFS
 once its data is flushed and a later write-through move commits rests on NTFS
 journalling its metadata in order; that is an inference, not verified on a
-power-cut rig. A power-cut reproduction is out of this lane's reach and is
-recorded under [open items](open-items.md#security-review).
+power-cut rig. The power-cut reproduction is open in
+[the security packet](../plans/open-items.md#security-review).
 
 With every selection fact in one file, a transition is one durable
 replacement: before it returns nothing has changed, after it everything has.

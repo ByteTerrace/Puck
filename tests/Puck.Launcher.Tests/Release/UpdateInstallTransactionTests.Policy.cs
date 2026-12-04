@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Puck.Launcher.Tests.Release;
 
-/// <summary>The release record's failure schedules (<c>docs/plans/updater-policy.md</c>), with real signatures, replay
+/// <summary>The release record's failure schedules (<c>docs/reference/install-record.md</c>), with real signatures, replay
 /// marks, staging and stub selection over one install root.</summary>
 public sealed partial class UpdateInstallTransactionTests {
     private static readonly byte[] Rebuilt = [7, 7, 7];

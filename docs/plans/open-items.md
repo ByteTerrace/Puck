@@ -132,16 +132,12 @@ lead checks it against this list. The newest report doesn't set the order.
      in `worlds/gallery/moon-frame.puck`), linked as a destination by the worlds
      that show it. The gallery stays isolated until world linking, so its sky
      entry waits or moves.
-5. Make the plans coherent: go through `docs/plans/`, delete what is closed,
-   fold what overlaps, and leave `open-items.md` and `wave.md` as the live plan.
-   Several open items still name `gallery-root`, which is now
-   `worlds/gallery/gallery.puck`.
-6. Go through the `puck` verbs with the owner: keep what the team uses
+5. Go through the `puck` verbs with the owner: keep what the team uses
    (`test --reproduce`, `compile --validate`, `docs links`, `lease`), and
    delete what does not pull its weight with its docs and tests. `puck
    measure`'s queue held only failed, withdrawn or old answers, and `puck
    landing handback` went unused.
-7. `main` is held until the dedup branches land and an Azure validation run
+6. `main` is held until the dedup branches land and an Azure validation run
    on `lead/winter` is green; none has been green yet. The host release ships
    only the official package ([the release](#the-release)). Then start
    [Next](#next) from the top, judging changes in motion with the
@@ -285,19 +281,19 @@ the full text):
   openings change (level-3 painting openings feed the irradiance volume)
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
-- **Steam Machine:** client/server play. `--authority-namespace` is merged.
-  `lane/wire-records` (generated wire codecs for every checkpoint section, a
-  domain cap on every list, and the seat's own body sent as its difference
-  from the continuation the owner holds) waits to
-  merge; its verification runs (a headless gallery-root boot, a checkpoint
-  round-trip state hash, own-body prediction over a remote seat) are the
-  lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
-  driving moves the remote body almost nowhere (both the RTX 2060's, on
-  `p2060/remote-join`), the client draws no gallery geometry, and a plain
-  `--connect` without the namespace is refused. The client draws the gallery
-  once its routed scene has baked; what kept it from settling was its own boot
-  world's residency, which no seat read but which kept baking and holding
-  memory until the host residency parked like any other (`steam/host-residency`).
+- **Steam Machine:** client/server play. `--authority-namespace` is merged,
+  and so is the wire-records lane (generated wire codecs for every checkpoint
+  section, a domain cap on every list, and the seat's own body sent as its
+  difference from the continuation the owner holds); its verification runs (a
+  headless boot of the gallery root, `worlds/gallery/gallery.puck`, a
+  checkpoint round-trip state hash, own-body prediction over a remote seat)
+  are the lead's. A loopback join of the gallery root showed four red steps.
+  Two have merged fixes that no live join has confirmed yet: a remote human
+  now arrives at the world's seat spawns rather than its origin, and the
+  client draws the gallery once its routed scene has baked, now that its own
+  boot world's residency parks like any other. Driving still moved the remote
+  body almost nowhere, and a plain `--connect` without the namespace was
+  refused.
   The self-admit work is merged; the workarounds it left (filtered mesh runs
   composing before admission, and a `lease quiet` that cannot hold an
   MCP-started World) are proper-fix work.
@@ -736,8 +732,9 @@ one says so:
 
 - **M1: the hosted world is served on Azure and the RTX 2060 plays in it as a
   consumer.** It is met when a release installed through the launcher joins
-  the hosted authority, shows the served world (`gallery-root` and its
-  composition) there, and meets the 2060's own bars.
+  the hosted authority, shows the served world (the official world,
+  `worlds/official`, which composes the gallery package) there, and meets the
+  2060's own bars.
 - **M2: four-player split screen on the RTX 4070, all four seats joined to
   one remote host.** It is met when one client process carries four seats,
   each admitted to the same remote authority under its own identity, and the
@@ -1194,7 +1191,7 @@ measured.**
 26. [high, before the hosted world admits players] [Security review](#security-review):
     the write door's remaining leaks, then
     [disclosure](disclosure.md#the-build-order)'s next steps and what
-    [rule faults](rule-faults.md) lists as not built.
+    [rule faults](#rule-faults) lists as not built.
 27. [high] [Edit to running](#edit-to-running-hot-reload-and-boot):
     [the authoring loop](iteration/authoring-loop.md#build-order)'s step 5.
 28. [high] [Residency and streaming](#residency-and-streaming):
@@ -1633,8 +1630,8 @@ parity across machines, and the unbuilt steps above.
   rental handheld's screen. The portals' panels join
   the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
-  On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
-  authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
+  On a Steam Machine seat playing `gallery-quick` against an authority serving
+  the gallery root (`worlds/gallery/gallery.puck`) on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
   correction lands in the carriers, every restore is inexact, and the
   authority's clock falls behind the seat's. Fix client prediction and
   authority/client clock sync until prediction and correction counters hold on
@@ -1642,8 +1639,8 @@ parity across machines, and the unbuilt steps above.
 
 - [high, M1] **A player's seat in the hosted world, seen on the deployment.** A
   closed rewind group admits a signed-in player's party as a guest
-  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests),
-  [design note](closed-group-players.md)), and a law boots a silo, its issuer and
+  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests)),
+  and a law boots a silo, its issuer and
   a client in one process to show the join, a capture with the player present,
   the restore and the client's rejoin
   (`WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`).
@@ -1652,8 +1649,11 @@ parity across machines, and the unbuilt steps above.
   and its seat's body arrives in the hosted world. That deploy resets the
   hosted store, since the checkpoint layout and the federation wire key both
   moved.
-- [medium] What the guest design leaves unbuilt, each named in
-  [the design note](closed-group-players.md#where-the-guarantee-stops):
+- [medium] What the guest design leaves unbuilt. Where its guarantee stops by
+  design: a player is who the issuer's sign-in says; what a group's rules gave
+  a guest ends with its body; a client offline past the reconnect grace comes
+  back to a new body at the spawn; a restore taken mid-hop inside the group is
+  refused at capture; and code inside the silo is trusted. Unbuilt:
   - A client whose issuer replaces its root mid-run is told its session ended
     and must be started again (`IssuedKeySigningOracle`). Carrying the running
     client over to a session under the new root needs the boot authority to
@@ -2497,8 +2497,7 @@ Remaining detailed findings and smaller cuts in this area:
   (`SdfMeshPathBake`'s `Keeps` and `Place`), and the landing stage may judge
   its error in clamped units, several times more lenient than the field's.
 - [medium] The bake closure reaches code that decides no content, so editing it
-  moves the store identity: `CameraSnapshot` and `SweptBox`,
-  `CodeDerivedTable`, and a group's `Outcome` text literals, which only the
+  moves the store identity: `CameraSnapshot`, `CodeDerivedTable`, and a group's `Outcome` text literals, which only the
   done line reads. A field the bake's code only writes (a counter set in the
   constructor) still moves the constructor's IL. Make them stop types or
   values the report words (`SdfMeshBakeReport`), with a scratch-edit check
@@ -3431,7 +3430,7 @@ frame and the pixel-pass gap at locked clocks.
 - [medium · unconfirmed] The World descriptor set is one per ring slot,
   rewritten in place when the binding revision moves
   (`SdfWorldTables.WorldSet`), on the argument that no revision changes
-  mid-frame; `ScreenContent` bumps the revision in two places not shown to run
+  mid-frame; `SdfWorldTables.ScreenContent.cs` bumps the revision in two places not shown to run
   only between frames. Prove it or move the bump to the frame boundary.
 - [medium · unconfirmed] Vulkan's GI trace fell behind on a running debug
   World (`[sdf.mesh-gi] behind`, relit far under needed) and printed no `done`
@@ -3642,7 +3641,7 @@ item 1).
   luma steps, along depth and ink edges, through glass and beside it; every
   pixel near glass holds a complete glass window there
   ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)).
-  Recipe: gallery-root,
+  Recipe: the gallery root (`worlds/gallery/gallery.puck`),
   `view.override camera look 52 10.65 18.4 59.7 8 27 74`, day held,
   temporal on, simulation paused, a 17-frame presented burst, whose range
   line and map count it. Judge the still region alone: a capture's changed-pixel
@@ -3661,6 +3660,15 @@ item 1).
   lift held open at level 3. No far-shadow, GI or screen refresh is proved
   responsible. Re-measure it with the display on at a quiet cadence, refresh
   holds active, on both backends.
+- [medium] Five changes [the temporal stability study](rendering/temporal-study.md#the-ranked-changes)
+  ranked, none built, each with its check there: a shadow ray per screen cell
+  for traced ranged lights (the probe-sized orange floor patches with
+  sawtooth edges; a cheaper first step stores a fractional light share per
+  probe); brightness-weighted taps in the moving resolve only; restarting a
+  still pixel's window when a light that reaches it moves while its draw does
+  not (confirm the defect first); naming the views limiter by a GPU capture
+  before cutting its live registers; and ramping a probe's relight, only if a
+  day-cycle burst shows the pulses.
 
 ### Standing passes
 
@@ -4912,11 +4920,50 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   The sheet also proves a firing closes its own gate in two shapes only
   (`RuleResponse.ClosesItself`); a transition written another way is priced as
   firing every tick.
-- [medium] **Expose constraint solving and stream/sketch primitives in the rules
-  and state language.** `Puck.Maths` already provides `BooleanSatisfiability`
-  and `BottomKSketch`. Constraint solving is designed and exposed with the
-  first puzzle-style table; event-stream patterns and set sketches wait for a
-  live consumer.
+- [medium] **Finite solves past the three built plans.** `solveFinite`
+  compiles to compatibility, assignment and knapsack plans
+  ([decision](../decisions/state-and-language.md#finite-solves-keep-the-structure-that-makes-them-cheap)).
+  Open:
+  - Read repair against a cold solve on target hardware, in the lead's quiet
+    window: the formation lab's dense 16-by-64 case, with unchanged inputs,
+    one occupied target closed, broad closures, infeasibility and exhaustion,
+    reporting p50, p95 and p99, missed tick deadlines, allocations and the
+    solver counters. On the headless fixture repair spent 145 solver
+    operations against 2,584 but its p95 was worse, so repair is not promoted
+    on its median or its work count. A cold or warm choice made from local
+    timing must never change which optimum is published.
+  - The compatibility model has no objective: unary costs per value would turn
+    its search into branch and bound over the same propagation. Decide it with
+    an author who has the problem.
+  - A typed constraint model shared across the three waits for a second
+    independent workload; it keeps the kinds, objective order and dependencies,
+    and comes with a compiler explanation and a law that turns a qualifying
+    model into a non-qualifying one. It keeps `allDifferent`, reachability and
+    arithmetic bounds as distinct operations rather than opaque predicates, and
+    a lexicographic objective ("most cover, then least movement") as an exact
+    tuple, never a packed difference. Models maintained in a chain link in
+    dependency order: `ArenaSearch.ResolveStampRows` drops installed jobs'
+    output rows from the stamps, so copying it unchanged would lose a
+    downstream model's read of an upstream one's output. Asynchronous solving,
+    if it comes, binds each proposal to the versions of every input it read
+    and rechecks them before publishing.
+  - `Puck.Maths`' `BooleanSatisfiability` and `BottomKSketch` are not exposed:
+    event-stream patterns and set sketches wait for a live consumer.
+- [medium] **A misspelled member read is silent.** Reading a member a
+  compile-time object lacks yields nothing (`DocumentLowering.ReadIndex`
+  returns the absent member as null), and a dotted name whose head resolves
+  to nothing lowers to its own text (the `MemberAccessExpressionNode` arm's
+  last `return`), so `look.fil` or `lookStaton.aim` fails late or not at all.
+  CUE, Nickel, Pkl and KCL all refuse a field their schema lacks. Make the
+  read refuse with the nearest names (`DocumentNearestNames` already ranks
+  them), mark an intended optional read with `??` (`look.fill ?? 1`), and
+  sweep `worlds/` for reads that rely on absence (`puck migrate` can rewrite
+  them and prove the document unchanged). A declared shape (`type Look =
+  { aim: Point, halfHeight: m, fill: number = 1 }`, compile-time only, lowered
+  to nothing) is the second step, reusing the binder annotation grammar the
+  template and function parameters now share. Check: a misspelled member read
+  of a `let` object refuses with the right name suggested, and every world
+  under `worlds/` compiles to the same document after the sweep.
 - [low] `puck registry --check` reported two unclassified document members at
   its last reading, `navigation.areaTypes` and `navigation.profiles[].exclude`.
 - [medium] The syntax tree's walks are generated from one description of a
@@ -4948,12 +4995,55 @@ what they leave open:
   classifies fields by name and holds no compound dimension, so a speed or an
   angular rate field (`moveSpeed`, a sky layer's `spin`) admits no unit. Deriving
   each field's dimension from the model (`WorldModelShape`) rather than its name
-  would let a field declare `m/s` and close the name heuristics.
+  would let a field declare `m/s` and close the name heuristics. The same
+  table can carry a local length: an anchored offset is in a creation's local
+  unit `u` and a placement's scale in `m/u`, so a station camera that scales an
+  already scaled offset is a dimension error (PUCK025) rather than a view that
+  sits in the wrong place.
 - [medium] An ambient audio bed (`WorldSpeaker.Bed`) is a sphere with its own
   centre and radius, so it cannot name a place's box as a navigation domain does
   (`region`). A bed that names a placement's region needs a box envelope (the
   listener's distance to the box) in the mixer; no residency region exists yet,
   and one takes the same reference when it is built.
+
+### Rule faults
+
+Owner: state lane · medium · Next: the queued arm's body generation.
+
+What the [rule-fault design](../decisions/state-and-language.md#rule-faults)
+leaves unbuilt, differing or unmeasured. The reference owns
+[outcomes and absence](../reference/state/expressions.md#constant-folding-and-faults),
+[journaled firings](../reference/state/rules.md#make-a-firing-atomic) and
+[the install boundary](../reference/state/hosting.md#the-install-boundary).
+
+- [medium] A queued arm keeps its source outcomes and host bindings but not a
+  body target's population generation, so a body index reused by an install
+  can silently retarget the arm. `WorldRuleHost.ProposedPairLive`'s
+  generation check does not cover queued arms. Carry the identity and check it
+  at delivery. Check: a queued body delivery across an install that retires
+  and replaces its target.
+- [medium] Host preflight scratch stays on `WorldRuleHost`, outside the
+  evaluator's proposal, and relies on serial host reuse. Move per-firing
+  scratch into the proposal. Check: after a nested firing and after a refused
+  preflight, no proposed unit or binding survives into the next firing.
+- [medium] When a queued arm reads its sources differs from the design.
+  `RuleEvaluator.ProposeEffects` reads `IRuleEffect.Sources` in the preflight
+  loop after every reversible effect and the continuation, so
+  `emitCue(key: x); x = 5` reads 5; the design read each source just before
+  its arm's authored position. Choose the author contract and make the
+  evaluator, the reference (which describes the late read) and the
+  spelling-equivalence examples agree. Either timing keeps one source read
+  reused at delivery.
+- [low] Unmeasured: `WorldRuleHost.ProposedPairLive` materializes the arena
+  when common effects queue a document row and the option has a neighbour
+  candidate, and every option with a candidate walks placements for the
+  cell-driven forecast. Count allocations and decision work on an
+  effects-heavy headless run to decide whether it needs work. Measure
+  `StateExpressionKernels` on `Literal`, `Direct` and `ComputedKey` for
+  `DependentChain` and `IndependentEvaluations`, with successful, absent,
+  faulted and short-circuited variants, allocations and the return
+  convention's disassembly, on Windows and Linux; timings go to the lead's
+  quiet window.
 
 ### Maths
 
@@ -5627,7 +5717,7 @@ that stops compiling.
   `SdfKernelHeaderReadLawTests`, `SdfLightAndSkyLayoutLawTests`,
   `SdfPassBindingLawTests`; SignedDistance `SdfEncodingProbeLawTests`; Shaders
   `ShaderRegisterBindingLawTests`, `ShaderFrameBlockLawTests`), and the
-  classes verbs run by name (`EntraWorldAuthenticatorTests`,
+  classes verbs run by name (`EntraSignInTests`,
   `WorldSiloDefinitionLawTests`, `WorldSiloLifecycleLawTests`).
 - Find what removed live run directories during one concurrent CPU run:
   `Puck.World.Tests` and `Puck.World.Silo.Tests` crashed at exit because their
@@ -5876,9 +5966,8 @@ validation that makes the skill suites believable.
   `hub-and-saves.md`'s M1 narrative; `acceptance-laws.md`'s implemented
   fixtures; `machines-and-cartridges.md`'s "In place:" status;
   `editor.md`'s red-leg law tests; and reference moves owed:
-  `records-and-pools.md` sections 1 to 4 to `docs/reference/state`,
-  `updater-policy.md`, editor E5 and E9, the demand tiers' invariants, and
-  water's "as built" sections.
+  `records-and-pools.md` sections 1 to 4 to `docs/reference/state`, editor E5
+  and E9, the demand tiers' invariants, and water's "as built" sections.
 - [low] The hazard detectors' follow-ups: mark the next replaceable family (a
   GPU device lost and recreated is the likely one); triage `puck scan --only
   clones` below its heaviest thirty clusters; a C# and HLSL formula pair has
@@ -5949,12 +6038,9 @@ their lane order; this packet keeps the single duplicates and leads.
   (`PuckPrinter.Writer.TestGivenItems`, `TestWhenItems`, `TestExpectItems`), a trivia case and an expansion
   (`WorldDocumentEmitter.GivenLines`, `WhenLines`, `ExpectLines`). One generic loop node over the block's item type,
   with one parser and one expansion, replaces the three.
-- Operand source syntax has two printers: `ExpressionSpelling.PrintSyntax` (atoms printed by a callback, a nesting
-  check) and `PrintSourceNode`, the `SyntaxNode.Print` path for source nodes, so every new source node (`SourceList`,
-  `SourceLet`) is printed twice. One printer with the atom callback serves both. The other walks already ride
-  `MapSourceChildren`/`SourceChildren`; `PuckSyntaxRewriter.RewriteOperandSyntax` and
-  `PuckLinter.CollectOperandReferences` still switch over every node because each child's form differs, which a
-  form-aware child walk would fold in too.
+- Operand source syntax prints through one printer (`ExpressionSpelling.PrintSource`), but two walks still switch
+  over every source node because each child's form differs: `PuckSyntaxRewriter.RewriteOperandSyntax` and
+  `PuckLinter.CollectOperandReferences`. A form-aware child walk would fold both in.
 - `DocumentScope.TryLowerBindingAt` answers a let placed at a position as a `DeepClone` of its memo, outside the
   budget's copy door (`DocumentEvaluationBudget.Take`), so the copy is charged only by the caller's `Adopt` and drops
   the `NoteWrittenBeside` records the door carries. Answering the memo borrowed and letting `LowerValue` take it would
