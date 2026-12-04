@@ -66,6 +66,7 @@ The owner's priorities, in order, are velocity, code quality and feature expansi
 
 ### How code is written
 
+- **Performance and code health are always the top focus, and creativity means abstraction.** The creative work in Puck is thinking outside the box as the core engine code is written: finding the general mechanism a problem is one instance of, abstracting it properly, and shaping it for how the machine runs it. It is not content. The aim is for every lane to avoid duplication and sprawl as it writes, so that sweeps become unnecessary: each lane searches by technique before writing, puts a general technique in its shared home, runs the duplicate scan, and checks the generated assembly of a hot method it changes ([how to read it](.claude/skills/dotnet-performance/SKILL.md#read-a-hot-methods-assembly)). Until the lanes manage that, each wave ends with a deduplication and cleanup sweep of the areas it touched, as a backstop. Every duplicate a sweep finds is a lapse in a lane's process: the lead finds why that lane missed it (a search it didn't run, a brief that named no shared home, a scan that can't see that shape) and fixes the cause in the brief, the skill or the scan. When sweeps come back empty, they stop.
 - **One implementation of everything.** Watch for duplicates in what you read or touch and refactor them to one, fixing every caller. Search before writing a mechanism, by technique as well as name (its formula, constant, or BCL call), and look in the shared home first (`Puck.Maths` for numerics and hashing). A private helper implementing a general technique (a hash, a pool, a retry, a cache) goes in its shared home when first written.
 - **"Pre-existing" excuses nothing.** A defect you meet is fixed in your change when within reach, else handed back with its file, line and failing case, and the lead routes it the same session.
 - **Optimizations are fixed as found**, handed to a lane at once rather than filed.
@@ -118,6 +119,7 @@ Choose what is best for Puck in the long term and keep the build pleasant; where
 - Change tracked files with the edit tool, never shell writes (`sed -i`, redirects): auto mode holds those for approval.
 - Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified, and [orchestration](.claude/skills/orchestration/SKILL.md) for branches, delegation and long runs.
 - Preserve unrelated work; stage explicit paths and inspect the index. No `Co-Authored-By` trailer. Merge, never rebase.
+- Every worktree, a lead's, a partner's or a Codex or Antigravity lane's, lives under the checkout's git-ignored `.claude/worktrees/<name>`, never beside the checkout or at a drive root (owner).
 - The lead deletes remote branches whose work has landed (owner).
 - The Azure subscription ID may appear in committed configuration; credentials, keys and tokens never do (owner).
 - Maintained repository automation is a `puck` verb, never a script ([CI](docs/development/ci.md#repository-automation)); harness hooks are the exception.
