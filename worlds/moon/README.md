@@ -44,7 +44,11 @@ door to light the beacon on the pad, which the door's glass shows.
 
 From the world-link lab (`--world worlds/debug/labs/world-link.puck`),
 `debug.go moon-door` stands a body before the lab's door; the moon's frame
-brings it back to the lab.
+brings it back to the lab. The lab and the moon may run on two hosts: the way
+back records the address the lab listens at, and the frame returns the body
+there through the same reservation a door to another host takes. A lab that no
+longer answers, or refuses the body, sends it through the frame's fallback to
+the planet.
 
 The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from
@@ -71,7 +75,5 @@ seam, which starts the planet as any arrival does.
   seam read the debug world whichever world a traveller came from, and only the
   way back is each traveller's own. Reached from the world-link lab, the moon
   keeps its own day, since the lab is no planet of its system.
-- The way back reaches a world running in the same host. A traveller whose
-  origin runs on another machine takes the frame's fallback.
 - The frame's glass is the mirror rather than a window onto each viewer's own
   way back, which one shared window cannot show.
