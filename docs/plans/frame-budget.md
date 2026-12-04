@@ -62,7 +62,7 @@ record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
 
 **Steps and their checks.**
 
-1. *The decision and the quarter bins* (built). Check: `world.counters gpu
+1. *Read the decision and the quarter bins.* Check: `world.counters gpu
    pass sdf.world$views-bins` reads nonzero `no-program-quarter` or
    `program-quarter` tiles at the gallery spawn with `high`, and none after
    `world.lever render views-rate 1 0 0 0`; captures of a still view from

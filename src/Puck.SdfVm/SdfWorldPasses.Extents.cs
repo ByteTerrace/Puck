@@ -158,9 +158,20 @@ public sealed partial class SdfWorldPasses {
         // frame's picture the reflection pass reads.
         private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings.Reflections is { } reflections)) ? (uint)reflections.Cell : 0u);
 
-        public RenderGraphPackageFragment Fragment => Fielded(fragment: Glassed(fragment: Rated(fragment: Binned(fragment: (RequestsTemporal
-            ? Reflected(fragment: SdfWorldPackage.TemporalFragment)
-            : (Snapshot.Reconstructs ? SdfWorldPackage.Fragment : SdfWorldPackage.NativeFragment))))));
+        // The view's base fragment with each stage it requests added in order: the bins, the rate the bins' filter decides,
+        // the glass after both, and the field last.
+        public RenderGraphPackageFragment Fragment {
+            get {
+                var fragment = (RequestsTemporal
+                    ? Reflected(fragment: SdfWorldPackage.TemporalFragment)
+                    : (Snapshot.Reconstructs ? SdfWorldPackage.Fragment : SdfWorldPackage.NativeFragment));
+
+                fragment = Derived(derive: SdfWorldPackage.WithBins, fragment: fragment, requested: RequestsBins, table: BinnedFragments);
+                fragment = Derived(derive: SdfWorldPackage.WithRate, fragment: fragment, requested: RequestsViewsRate, table: RatedFragments);
+                fragment = Derived(derive: SdfWorldPackage.WithGlass, fragment: fragment, requested: RequestsGlass, table: GlassFragments);
+                return Derived(derive: SdfWorldPackage.WithField, fragment: fragment, requested: RequestsField, table: FieldFragments);
+            }
+        }
 
         // The low bits distinguish temporal reconstruction, the glass passes, the binned views passes, the views rate, the
         // reflection cell and the field pass. Render ceilings are quantized fractions from zero through one (RenderGraphExtent.Quantize):
@@ -186,14 +197,11 @@ public sealed partial class SdfWorldPasses {
             }
             return fragment;
         }
-        private RenderGraphPackageFragment Binned(RenderGraphPackageFragment fragment) =>
-            (RequestsBins ? BinnedFragments.GetValue(derive: SdfWorldPackage.WithBins, key: fragment) : fragment);
-        private RenderGraphPackageFragment Rated(RenderGraphPackageFragment fragment) =>
-            (RequestsViewsRate ? RatedFragments.GetValue(derive: SdfWorldPackage.WithRate, key: fragment) : fragment);
-        private RenderGraphPackageFragment Glassed(RenderGraphPackageFragment fragment) =>
-            (RequestsGlass ? GlassFragments.GetValue(derive: SdfWorldPackage.WithGlass, key: fragment) : fragment);
-        private RenderGraphPackageFragment Fielded(RenderGraphPackageFragment fragment) =>
-            (RequestsField ? FieldFragments.GetValue(derive: SdfWorldPackage.WithField, key: fragment) : fragment);
+        // The fragment with one stage added, made once per fragment in the stage's table, or the fragment itself where the
+        // view does not request the stage.
+        private static RenderGraphPackageFragment Derived(bool requested, Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> table,
+            Func<RenderGraphPackageFragment, RenderGraphPackageFragment> derive, RenderGraphPackageFragment fragment) =>
+            (requested ? table.GetValue(derive: derive, key: fragment) : fragment);
 
         double IShaderPipelineRenderExtent.Grid => CurrentScale;
 
