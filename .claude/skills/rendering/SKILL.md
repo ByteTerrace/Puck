@@ -41,6 +41,7 @@ Driver hazards every kernel edit respects:
 - A fragment stage addresses per-pixel storage only under `!IsHelperLane()`. Check `sdfScreenSurfaceShades` before a screen-table read. Read a hit through `sdfMeshResolveHit`. An out-of-range read returns zero on D3D12 and loses the Vulkan device.
 - Include shared headers as `Shared/<name>.hlsli`, never `../`.
 - Keep control flow uniform around barriers and groupshared gathers.
+- Visit the distinct values of a wave's lanes with a loop every lane stays in, exiting on a wave-uniform value (`puckCountDetail`, `sampleScreenSource`). DXC's `-O3` deletes the waterfall form, `if (WaveReadLaneFirst(x) == x) { …; break; }`, where only the matching lanes leave, so every lane runs the body as one; SPIR-V keeps it, so only D3D12 misbehaves.
 
 The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V defects](../../../docs/upstream/nvidia-vulkan-spirv-defects.md).
 
