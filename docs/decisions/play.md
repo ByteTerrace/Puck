@@ -90,8 +90,8 @@ stops at a platform overlay that takes the button before Puck sees it, at a
 passthrough source holding the keyboard (its Escape is the source's until the
 reserved Control+Alt+Escape of `SourceFocus` returns the keyboard), at a world
 that rebinds every source that opens the menu, and at readability: a world's
-skin styles these entries with the rest of its menu. [The hub
-plan](../plans/hub-and-saves.md#12-the-menu) builds the entries (step H5);
+skin styles these entries with the rest of its menu.
+[The hub plan](../plans/hub-and-saves.md#build-order) builds the entries (step H5);
 nothing enforces them yet.
 
 **Pause is a world policy (the owner's ruling).** The owner: "when in

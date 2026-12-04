@@ -4,26 +4,442 @@ Remaining rendering packages, colour-conversion remainders, sky vocabulary, wall
 
 ## The RTX 2060's frame
 
-Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060`, both backends, local and hosted authority) over the gallery benchmark route, reading `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`, `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace. Then attribute and cut the passes the reading names:
+Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060`, both backends, local and hosted authority) over the gallery benchmark route, reading `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`, `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace. Check: the reading names the device, size, backend, topology and the table it ran, and the Direct3D 12 boot shades through its prepared kernels with no shader compiler on the machine (`PreparedShaderBindings`), not through the interpreter. Then attribute and cut the passes the reading names:
 
 1. **Views pass:** capture register count, spills, occupancy and light walk alongside `surface` on the 2060; only re-enable `viewsRate.maxRate > 1` once tile rate selection reads the filter pass's edge distances.
-2. **Resolve pass:** capture before changing; only build a compact render-resolution views-epilogue record (read via a 12×12 shared tile) if the capture shows live registers / per-output-pixel memory ops as the limiter rather than bandwidth.
-3. **Shadows:** verify `world.residency` shadow GPU time stays under 2 ms/frame and `shadow-<entry>.static`/`.live` redraw only on light turn, cell cross or motion.
+2. **Resolve pass:** capture before changing; only build a compact render-resolution views-epilogue record (read via a 12×12 shared tile) if the capture shows live registers / per-output-pixel memory ops as the limiter rather than bandwidth. Check: the capture names the limiter; then the same route reads fewer loads for each output pixel and the resolve pass is no slower, with the history identity and motion vectors unchanged.
+3. **Shadows:** verify `world.residency` shadow GPU time stays under 2 ms/frame and `shadow-<entry>.static`/`.live` redraw only on light turn, cell cross or motion. Check, on the 4070 then the 2060: whole redraws (`shadow-<entry>.static`) come only at the light's turn tolerance, cell crossings and static changes, and rectangle redraws (`.live`) only while something moves; a body walking under the far entry casts a shadow that keeps up at the authored rate; a sliced redraw shows no partly drawn layer in motion; secondary views draw no shadow pass.
 
 ## Open packages
 
-- **P14 — SDF pass package:** keep read-only package mesh caches separate from per-version writable install caches; fix scaled-primitive true-distance evaluation so non-uniformly scaled cutters do not fray surfaces ([decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance)); complete remaining bake quality, glass and routed-world checks in [open items](open-items.md#bake-detail).
+- **P14 — SDF pass package:** keep read-only package mesh caches separate from per-version writable install caches; fix scaled-primitive true-distance evaluation so non-uniformly scaled cutters do not fray surfaces ([decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance); [the design](#a-true-distance-under-a-non-uniform-scale) below); cells the lattice cannot resolve follow [the contour rule](#the-contour-rule-for-cells-the-lattice-cannot-resolve); complete remaining bake quality, glass and routed-world checks in [open items](open-items.md#bake-detail).
 - **Colour conversion remainder:**
-  - *Incident exposure meter:* carry arriving light (`sdfLocalAdaptationGain`'s `incoming`) from views to an authored incident-metering mode (image metering stays neutral default) so snow and rock under the same sun settle within 0.1 EV.
-  - *Enforce image-encoding joins:* add nits scale and applied exposure to `ImageColorEncoding` and refuse mismatched joins between linear-light windows and working-image consumers by name.
+  - *Incident exposure meter:* carry arriving light (`sdfLocalAdaptationGain`'s `incoming`) from views to an authored incident-metering mode (image metering stays neutral default) so snow and rock under the same sun settle within 0.1 EV. Check: a view filled with the glacier's snow and one filled with the wall's rock under the same sun settle on one EV within a tenth of a stop, and the snow reads above sRGB 230 in both while the rock keeps its own value.
+  - *Enforce image-encoding joins:* add nits scale and applied exposure to `ImageColorEncoding` and refuse mismatched joins between linear-light windows and working-image consumers by name. Check: a document whose display screen films a `Window`-projection session is refused.
   - *Decode remaining constants:* decode working-image sky `disc`/`panorama` sources and display-referred constants (editor grid, unbound screen glass, curvature ink in `passes/sdf-light-stage.hlsli`).
   - *Verify across all view paths:* 18% grey card reads 118 ±3 codes across single, split, filmed screen, pane, bloomed and window views.
-- **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8; emit an ink lock bit from views so moving ink lines hold width without crawl ([ink](ink.md)); pair with [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker).
+- **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8 (check: at 0.75 a pan across thin geometry shows no more shimmer than at full scale, and the history weight a pixel saturates at follows the period); emit an ink lock bit from views ([ink](ink.md); check: a moving ink line holds its width without crawl); pair with [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker).
 - **P18 — Sky and atmosphere:**
-  - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `worldSunDirection`, `SdfSunDirection`, `DefaultSunDirection`) once migrated.
+  - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `worldSunDirection`, `SdfSunDirection`, `DefaultSunDirection`) once migrated. Check: two moving bodies light one another and their named lights cast the expected cascade shadows in the debug world, with stable identities through a reorder.
   - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
-- **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams.
+- **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
 - **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
+## P14: bake quality
+
+### The contour rule for cells the lattice cannot resolve
+
+This is gap 7 of [the engine gaps](rendering-research.md#engine-gaps-filled-first),
+and [the bake detail packet](open-items.md#bake-detail) holds the exhibits and
+groups that wait on it.
+
+**A feature thinner than a bake
+cell is lost or faceted.** The count is in: `puck mesh audit --cpu` prints
+each failing shape's defect class (vertex off the surface at a crease,
+sliver beside a crease, face narrower than the cell, or thin tip stopping
+short) and whether its cell was flagged for finer sampling
+(`SdfSampledLattice.Refine`). The failing cells of the blend exhibits and
+nearly all of the Moth's were flagged and measured, so the fix is the
+contour rule, not a trigger. Built: a near-crease row takes the crease's
+vertices, and so does the crowd where creases meet (`SdfContour.Weld`, in
+`SdfContour.Finished`); a material boundary beside a crease vertex lies at
+the vertex (`SdfMeshMaterialCut.Boundary`), which closed most of the hard
+blends' rim folds; the audit counts a fold the field's own crease explains
+apart (a carve's rim meets a face at up to 125 degrees); and a lattice at its
+tier's floor still refines the cells it cannot resolve at all
+(`SdfMeshPathBake.FactorOf`), so the swallow's streamer tips are no longer
+lost. A broad sheet can also take an extra split when the ordinary
+refinement would still leave a coarse cell (`SdfMeshPathBake.ThinSplit`), and
+so do the measured cells beside it (`SdfSampledLattice.Refine`), which closed
+the range windows' flips, folds and off-surface vertices.
+Still open, each read in the exhibit's own vertices: the junction
+where a groove's lips meet a box edge (`shape-groove-union`) and where a
+rounded rim fades into a sharp edge (`shape-smooth-subtraction`), where the
+field check moves solved vertices up to half a cell or refuses a kinked one;
+the Moth's shin blades; and closed thin sheets (the lawn's blades,
+the swallow's streamers), whose rims fold against a field the closing
+deliberately thickens. A crossing whose gradient blends two faces
+contributing no plane, and a sub-cell face closing to one crease, are the
+steps left for those.
+
+The Moth's boots are the worst case of the second: two faces that meet at a
+shallow angle, so the air between them thins below the fine cell along a line.
+The heel housing sits in the clearance pocket off the pocket's axis
+(`bootJetClearance` and `heelHousing` in `legs-c.puck` share the nozzle's 14°
+turn but are placed apart in creation Z, which puts their axes 2.9 mm apart),
+so the 2 mm clearance closes to nothing round each end of the stadium. A
+minimal world reproduces it: a block cut by a stadium pocket, with a stadium
+housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
+axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
+now keeps such a gap manifold and closes it where the lattice catches it on a
+face diagonal ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#contouring)),
+and places a cell's vertex at the line fitted to the two walls that close in
+it (`ClosingPoint`). A gap whose intersection lies beyond the cell gets a
+line on the midplane of the gap. The CPU audit reports crossings covered
+only by the discarded air surface as `closed`.
+What remains of the case:
+- The remaining reversals are measured on both the unturned and turned wedge
+  and on the boots. The weld holds the closing-line vertices as it holds the
+  vertices of a crease.
+- Closing in the lattice, as `SdfSampledLattice.CloseSheets` closes a thin
+  sheet, was measured and does not help: the closing line still contours as
+  teeth, because the crossings beside it keep the field's planes, and a ball
+  on a slab regresses to uncovered crossings and non-manifold edges.
+- *Whole-world stored-mesh audit check:* audit every stored mesh of the
+  world at the tier each group was stored at on both backends (fixing the
+  tier-0 audit gap the packet records). Count groups the audit cannot judge
+  (glyphs and sampled regions) and unsampled groups apart from passed
+  groups. Require no defect class worse than before, zero wrongly facing
+  triangles on the fourteen blend exhibits, every audited group non-empty,
+  `open` and `uncovered` no higher than before, blend seams and the Moth's
+  rim captured in motion from failing sides, and cold-bake time reported
+  beside each fix. State the audit's blind spot: it samples around the
+  output mesh box, so vanished parts are caught only by authored-bounds
+  deviation ([virtual geometry](virtual-geometry.md#the-build-order)).
+  The fourteen exhibits are not enough because the rule reaches every
+  bake: an earlier attempt that narrowed the lattice along one axis was
+  worse over the whole world, and an empty or missing patch also lowers
+  the wrongly-facing count. Whether the rule holds where a surface folds
+  or a feature disappears is evidence Puck produces itself: no source
+  covers those, or two creases in one cell (Ju and others chose their
+  singular-value cut-off by experiment, which says nothing for or against
+  dropping a blended gradient's plane; Schaefer and others note a manifold
+  criterion "may still contain intersecting polygons"). Not checked: that
+  the refinement takes the finest split that fits and is never skipped
+  silently (a reviewer's reading).
+
+### A true distance under a non-uniform scale
+
+This is the design for gap 11, revised after its adversarial review: what the
+gap is in the code, the two exhibits and the reading each fails, the contract
+a solve answers to, the solve for each primitive, why its interval holds the
+distance, where it stops, the build order with a check for each step, and
+where each of the review's findings is closed.
+
+**What the gap is.** `SdfSolidGeometry.AppendScaledPrimitive` spells a scale
+into a primitive's own dimensions wherever a closed form exists. A cone or
+torus whose X and Z scales differ, and a round cone under any uneven scale,
+have none and fall to its last arm, a `Scale` instruction over the unit
+shape. A capsule whose X and Z scales differ elongates the exponent-2 gauge of
+`SdfSolidGeometry.CapsuleRadii` along its segment
+([the decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance)). That instruction evaluates `f(p / s) * min(s)`
+(`SdfProgramBuilder.Scale`): zero on the authored surface, and between
+`min(s) / max(s)` and one times the distance everywhere else
+(`SdfProgram.InstanceDistanceGain`). The fixed-point evaluator refuses it for
+contact.
+
+A stretched sphere or ellipsoid is in the same position. It lowers to the
+exponent-2 superellipsoid gauge, `(|p / r| - 1) * min(r)`, which is a bound
+with the same gain: the gallery's `shape-ellipsoid-xyz` reads
+`distance=bound gain=0.366`. The lake's bowl is one (`terrainBasin`, radii 46,
+17 and 46 m, so a gain of 0.37). The ellipsoid is therefore the first solve
+here, and the capsule and the round cone are built from it.
+
+**The two effects, measured.** Two exhibits end the gallery's stretched row.
+Each presses a capsule, a cone and a torus, scaled apart in X and Z, half way
+into a slab's face. `puck creation shape` reads the three as bounds with gains
+0.313, 0.25 and 0.471.
+
+| Effect | Exhibit | Reading that fails | The same reading with exact cutters |
+|---|---|---|---|
+| The distances a smooth blend reads away from the surface | `shape-stretch-smooth`, cut at a 0.04 m radius | The fillet bends the slab's face out to 96 to 128 mm from the capsule's rim, 104 to 160 mm from the cone's and 40 to 85 mm from the torus's, where the author wrote 40 mm all round. `puck mesh audit --cpu` reads `field slope deficit` over the threshold on 4177 of 76778 triangles, with 10 folds and 3 flipped triangles | Deficit over the threshold on none, no fold, no flip |
+| Defects in a hard cut's contour | `shape-stretch-cut` | `puck mesh audit --cpu` reads 6 folds, 1 flipped triangle and 1263 of 45817 faces flagged for turning from the field's gradient, its worst clusters all along the three rims, and the deficit over the threshold on 8358 triangles | No fold, no flip, 300 of 19476 faces flagged |
+
+The fillet's reach is the true distance from the rim at which the cutter's
+field reads the blend radius, computed from the kernel's formulas and a
+brute-force closest point in double precision. The control column is the same
+exhibit with each cutter's X and Z made equal, so every cutter takes an exact
+lowering: its rims are other curves, so it shows what an exact cutter leaves,
+not what these cutters will read. In both, 99 in 100 of the hard cut's
+vertices lie within half a millimetre of the field's surface, which is why
+the two effects are apart: a bound keeps a hard cut's surface and frays only
+its rim, and moves a smooth cut's surface itself.
+
+**What exists.** One closest-point solve serves both interpreters: the root
+specified below, `FixedEllipsoidProjection` in fixed point (a side, an
+interval and a scalar read from it) and `sdfEllipse2D` in
+`field/sdf-ellipse.hlsli` in float, with the ellipse as its two-term caller.
+`EllipseDistanceLawTests` and `EllipsoidProjectionLawTests` hold it to
+double-precision references for two and three terms. It is what makes an
+elliptic cylinder, a torus stretched in Y alone, a revolved ellipse and a
+spheroid exact, the spheroid's contact lowering included, and
+`SdfProgramBuilder.Ellipse` keeps both radii as authored. The fixed-point
+root solves lengths up to 2^31 raws (32,768 m) directly and a larger shape
+or point scaled down by a power of two, its interval widened by that move.
+
+The sweep searches its curve by samples and golden-section rounds with no
+bound on what it missed. The reach certificates behind the cull tables
+(`SdfFieldEvaluator`) admit a `Scale` only when it is uniform. The bake
+searches each crossing along its lattice edge and reads a value as a distance
+only over the gradient's length (`SdfSampledLattice.PassesBetween`), which is
+why a hard cut survives a bound as well as it does. Nothing projects onto a
+triaxial ellipsoid, a cone or a torus.
+
+**Options weighed.**
+
+| Option | What it gives | Why it is or is not taken |
+|---|---|---|
+| Reduce each primitive to bracketed roots of one variable, each answering an interval | The distance on both sides, with an interval that holds whatever the search did | Taken. The ellipsoid's reduction is published; the cone's and the torus's are derived below and checked against brute force and the review's counterexamples |
+| Newton on the surface's two parameters, with a bound afterwards | A nearby surface point quickly | The point is only an upper bound. Outside a convex shape a lower bound exists (claim 1), inside none does, so it cannot answer a cutter's inside |
+| A union of exact pieces (an elliptic cylinder and two ellipsoids for the capsule) | The distance outside | Inside a union the field is the depth in one piece, which is a bound again, and a cutter is read inside |
+| Divide the bound by its gradient's length | The distance to first order at the surface | It has no bound away from the surface, where a blend reads it. The bake already does this where it helps |
+| Resample the shape into a sampled region | A distance as fine as its cell | Memory for each stretched shape, and exact nowhere |
+
+Refusing such scales or changing the surface is ruled out by
+[the decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance).
+
+**The contract.** A solve answers three things about the point it was asked,
+and consumers rely on these, not on a scalar being the distance.
+
+- *A side.* Outside, inside or on the surface, from the shape's own implicit
+  test at the query point (for an ellipsoid, `sum((p_i / e_i)^2)` against
+  one). The root search never decides it. In fixed point the test is rounded
+  both ways, and a test rounding cannot decide answers "on the surface".
+- *An interval.* `lower <= |distance| <= upper`. The upper end is always the
+  distance to a point the solve put on the surface. The lower end comes from
+  the bracket (below) and is zero when the side is undecided. With several
+  candidates of intervals `[L_i, U_i]` the interval is
+  `[min L_i, min U_i]`. The interval is valid at every stop, including a
+  stop that made no progress.
+- *A scalar, with its error.* `side * upper`, and `upper - lower` as its
+  error: it reads no nearer than the surface is and no farther than the
+  error. It is zero only where the side is "on the surface". Two points `a`
+  and `b` read scalars no more than `|a - b|` plus both errors apart. The
+  scalar is not claimed 1-Lipschitz, and no proof may use it as if it were.
+
+Who reads what:
+
+| Consumer | Reads | Stops |
+|---|---|---|
+| The box rule (`TryDistanceBounds`), the certified sweep and line of sight, the cull's reach | The signed interval at the box's centre, widened by the box's half diagonal. Never the scalar | As soon as its own decision is made |
+| The point walk feeding blends, offsets and the audit; the bake's kernel | The scalar. The fixed-point walk also carries the error, and the kernel does not | When the search can go no further in its format |
+| `SdfProgram`'s Lipschitz and gain analyses | Nothing from the solve: the shape is charged a gain of one, and the evaluator's box rule adds the scalar's error where it bounds point answers | |
+
+The kernel claims no certificate. It runs the same search in float to the
+format's resolution, takes no early stop, and answers the `Scale` bound's
+value when its arithmetic is not finite. Its agreement with the fixed-point
+interval is measured by a law, which reads an error at its points and proves
+nothing between them.
+
+**The root.** For semi-axes `e` and a point with no negative coordinate, let
+`m` be a least axis, `gap_i = (e_i - e_m) * (e_i + e_m)`, and
+`w_i(u) = e_i * p_i / (u + gap_i)`. `F(u) = sum(w_i^2) - 1` falls strictly
+for `u > 0`, the foot at `u` is `q_i = e_i * w_i`, and each `q_i` falls as
+`u` rises. `u` is the multiplier measured from the least axis's pole, so no
+step subtracts two like quantities.
+
+- *Scaling.* In float every length is first multiplied by one power of two
+  that puts the largest of `e` and `p` below two; fixed point keeps its
+  raws. In both, the sign of `F` is read without
+  squaring anything above one: a `w_i` at or above one makes it positive,
+  and otherwise every square is below one.
+- *The bracket.* Its lower end is `e_m * p_m`, the largest over tied least
+  axes, where that `w` is one. Its upper end is `|e * p|` outside and
+  `e_m^2` inside. It is halved geometrically while its ends differ by more
+  than two to one and arithmetically after, so the count of halvings is
+  bounded by the format's mantissa plus a few steps for its exponent range.
+- *The pole.* When every least axis's coordinate is zero the lower end is
+  `u = 0`. If the other terms' squares there sum to one or less, the root
+  is the pole: the other coordinates come from `q_i` at `u = 0`, and
+  `e_m * sqrt(1 - sum)` goes to one least axis. That is zero at equality
+  (the evolute's cusp) and `e_m` at the centre. Otherwise the search starts
+  from zero, where `F` is positive.
+- *Certified signs.* The fixed-point search rounds each `w_i` down and up
+  and takes a sign only when both agree. A sign it cannot take ends the
+  search.
+- *The interval from a bracket.* The true foot lies in the box between the
+  feet at the bracket's two ends. `lower` is the distance from `p` to that
+  box. `upper` is the distance to the foot at the bracket's middle after it
+  is scaled back onto the surface, plus what rounding can leave that point
+  off the surface. Outside, `lower` is also at least
+  `n . (p - q)` for that surface point `q` and its outward normal `n`
+  (claim 1).
+- *The carrier.* At the root a foot coordinate moves at most `1 / p_i` per
+  unit of `u`, and a nonzero coordinate is at least one raw, so `u` needs
+  34 fractional bits to hold the foot to a quarter raw. The fixed-point
+  search therefore runs `u` with 48 fractional bits in 128-bit integers and
+  each ratio `w_i` with 62, from two exact 31-bit quotient steps, for lengths
+  below 2^31 raws; a larger shape or point is solved scaled down by a power of
+  two and its interval widened by the move (claim 9, and radii moved by at
+  most `d` move the surface by at most `d`). In 16 the review's point `(0.5, 2^-16, 0)` of the
+  ellipsoid `(2, 1, 3)` stalls at `[0.527, 1.014]`; in 48 it closes on
+  `0.957412082`.
+- *A faster step.* A Newton or secant step may replace a halving only in a
+  bracket that holds one root with both end signs taken, and only when it
+  lands inside. Two proposals in a row that do not halve the bracket are
+  followed by a halving.
+- *The stop.* The search ends when the bracket has no middle in its format,
+  when a sign cannot be taken, or when a bound consumer has its answer. It
+  returns the interval it holds. An interval wider than a consumer can use
+  is still the answer: the `Scale` bound's own interval, `[g, g / gain]`
+  for its value `g`, is intersected with it, so no stop is worse than
+  today's field.
+
+The exact lowering is taken for scales whose axis ratio the root's law covers
+and whose interval the law finds no wider than a raw; a shape past that keeps
+its `Scale` and `puck creation shape` keeps printing `bound`. The ratio starts
+from 1024 to 1. The spheroid's ellipse takes no ratio limit: its interval
+holds the distance at every stop, so an extreme ratio can widen it but never
+make it wrong (the law reads it at 100 to 1).
+
+**Why the interval holds the distance.** Each claim is used where a solve
+names a region, drops a candidate or bounds a piece.
+
+1. *A convex shape, outside.* For a convex solid `K`, a point `p` outside
+   it, any point `q` of its surface and the outward unit normal `n` of a
+   plane that supports `K` at `q`, `n . (p - q) <= distance <= |p - q|`.
+   `q` is the nearest point exactly when `p - q` is `n` times a multiplier
+   that is zero or more. A foot whose normal points the other way is a
+   point of the surface and no more: for the nappe that is `k < 0`, a point
+   inside the solid nappe. The lower end converges with the foot only at a
+   smooth foot; at the cone's rim and apex the answers are closed forms and
+   take no support plane. The capsule, the cone, the round cone and the
+   ellipsoid are convex. So is the torus's hull, whose flat faces are
+   ellipses' disks, so outside it with
+   `(p.x / sx)^2 + (p.z / sz)^2 >= 1` the hull's nearest point is on the
+   torus's outer half.
+2. *An intersection, inside.* A ball about `p` lies in an intersection of
+   sets when it lies in each, so the depth in the intersection is the least
+   of the depths. The cone is its base's half-space cut by the solid nappe.
+3. *The octant.* A shape symmetric in a coordinate has a nearest point whose
+   coordinate has the point's sign or is zero: reflecting a point of the
+   surface to that side brings it no farther. A foot on the wrong side of a
+   coordinate the point is strictly off is therefore never the nearest,
+   which is why a negative `A` or `B` is inadmissible. Where the point's
+   coordinate is zero, its nearest latitude is a limit of such feet (the
+   distance is continuous in the point), so it has `A` and `B` zero or
+   more.
+4. *One root, where the search looks.* Each term of `F` falls strictly in
+   `u`, so `F` has one root over `u > 0`, and the pole branch covers the
+   case where it has none. `G` and `H` fall strictly over their intervals
+   by the same argument on their terms. Eberly's "Distance from a Point to
+   an Ellipse, an Ellipsoid, or a Hyperellipsoid" gives the ellipsoid's
+   root, bracket and zero branches, and Hart's "Distance to an Ellipsoid"
+   (Graphics Gems IV) the same equation; neither was fetched for this
+   design, and the engine's ellipse follows the first. The nappe's `G` and
+   `H` and their poles are derived here.
+5. *The capsule's regions.* Outside and under `y = 0`, the nearest point
+   cannot lie on the cylinder, whose normals are level, nor on the upper
+   cap, whose normals rise, so it is on the lower cap, where it is the
+   ellipsoid's own nearest point by claim 3. Inside and under `y = 0`, a
+   segment to the cylinder or to the upper cap leaves the ellipsoid first,
+   and the ellipsoid's nearest point is on the lower cap. Between the planes
+   and outside, the caps' normals point away, so the foot is on the
+   cylinder at the point's own height.
+6. *The far foot.* Between the planes and inside, the nearest point of a cap
+   is on its equator, which the cylinder's depth already covers, or at a
+   local minimum on its open half. Those are roots of `F` over `0 < v < V`,
+   an interval that is empty unless `sy` is under `sx` and `sz`. `F` is
+   convex there. With one root, it rises through it in `t` and is the
+   minimum. With two, a root is a local minimum exactly where `F` rises in
+   `t` (the bordered Hessian's determinant is the product of the three
+   denominators' signs times the derivative), which is the root nearer
+   `v = 0`; from the other, a saddle, the distance falls to the equator.
+   Only that two-root case uses the saddle, and a search that cannot tell
+   it from none uses the candidate's lower bound instead.
+7. *The torus, outside.* The normal at a surface point is the unit torus's
+   normal through the inverse scale, so a foot's point is
+   `S u + m * S^-1 v` for the unit point `u` and its unit normal `v`, which
+   gives `m`, `A` and `B`. The derivative of `A` in `c = cos a` is
+   `r * (sx^2 - sy^2) / sx + sy * p.y / (sx * (1 - c^2)^1.5)`. Where `m`
+   is not negative its second term is at least `sy^2 * r / sx`, so the
+   derivative is at least `r * sx`, and `B` likewise. `1 / A^2` falls as
+   `A` rises only while `A` is positive, so `G` falls strictly in `c` on
+   the part of the feasible arc where `A` and `B` are positive, which is an
+   interval running from the outer end, and claim 3 leaves no foot beyond
+   it. The squared equation has roots beyond it, which are not feet in the
+   point's octant.
+8. *The torus, inside.* Every foot whose coordinates keep the point's signs
+   is at a latitude in a piece the enumeration keeps: the derivative above
+   is even in `c` and rises with its size, so it changes sign at most once
+   on each half, the pieces are monotone, and bounds that become unbounded
+   across a zero of `A` or `B` discard nothing that holds a root or such a
+   zero. The nearest point's latitude is therefore in some piece left, and
+   over a piece of width `w` the distance to any latitude in it is within
+   `2 * r * max(s) * w` of `D` at its middle. Nothing here counts the
+   feet: five occur, the nearest need not be first or last, and a foot may
+   touch zero without crossing it.
+9. *A nearby point.* The distance is 1-Lipschitz in the point. An
+   implementation that evaluates at `p'` in place of `p` widens its
+   interval by `|p' - p|`, the Euclidean length of the whole move, and
+   keeps the side of `p`. This is not used to reach a zero branch.
+
+**Steps, each with its check.** The invariant is that a primitive
+`SdfSolidGeometry.AppendScaledPrimitive` lowers to an exact shape answers,
+in both interpreters, a side from its own implicit test and an interval that
+holds the distance to its authored surface. Two things enforce it. That
+method is the one door a scaled primitive is lowered through
+(`ShapeEmission.Emit` is its one caller for creations), and after step 8 no
+arm of it reaches a `Scale` with unequal components inside the admitted
+ratios. And the fixed-point solve returns the interval as its only result
+type, so a consumer cannot read a scalar without its error. The guarantee
+stops at the kernel, whose float answer has a measured error and no proof;
+at what is not a scaled primitive (a superellipsoid past exponent 2 stays a
+gauge, warps, flares and field ops stay bounds, a sweep and a path certify
+no gain); at scales past the admitted ratios; and at a C# caller that writes
+`SdfProgramBuilder.Scale` itself.
+
+1. The record is corrected, and the exhibits and this design exist.
+2. Built: a spheroid lowers to the ellipse revolved at offset zero, whose
+   radii the builder keeps as authored. Owed: the lead's window reads the
+   valley sector's bake work before and after, since the bowl's samples now
+   each run a root.
+3. Built: one root for both interpreters (`FixedEllipsoidProjection`,
+   `sdfEllipse2D`), the ellipse its two-term caller and the spheroid's
+   contact lowering on it; the box rule reads its interval. Owed: a device
+   law reading the float kernel against the fixed-point interval, at the
+   review's float radii (`2^20` and `2^-13` m) among its points.
+4. The triaxial ellipsoid takes the root, and the gauge is left to exponents
+   past 2. Check: `shape-sphere-xyz` and `shape-ellipsoid-xyz` read
+   `distance=exact`, and the two interpreters agree over a lattice within
+   the law's error.
+5. The capsule follows step 4 through its elongation (built: it lowers to the
+   elongated gauge, `contact=admitted`). Check: `shape-capsule-xz` reads
+   `distance=exact` once step 4 lands, and the law reads its interior near each
+   end's equator.
+6. The cone, then the torus, each with the same law and the same two reads.
+   The cone's law covers points under the base, at the apex's height and
+   on its planes. The torus's covers `sy` above `sx` or `sz`, `p.y` at
+   zero and one raw from it, points on its planes, and the review's
+   five-foot and touching-foot points.
+7. The round cone. Its first task is the inside: the capsule's claims 5 and
+   6 with each cap ending at its tangent plane instead of its equator,
+   proved and run against brute force and against points on its axis.
+   Until then it keeps its bound and `puck creation shape` says so.
+8. `AppendScaledPrimitive` loses its `Scale` arm for unequal components
+   inside the admitted ratios, and `SdfSolidGeometry.DilationGain` its
+   stretched case. Check: `puck creation shape` over the stretched row
+   prints `bound` for `shape-superellipsoid-xyz` alone.
+9. The exhibits and the cost. `puck mesh audit --cpu` reads no triangle over
+   the slope deficit's threshold, no fold and no flip on
+   `shape-stretch-cut` and `shape-stretch-smooth`, and the smooth cut's
+   fillet reaches 40 mm from each rim. Then, in the lead's window: the same
+   audit over the stored bakes on both backends, captures of both exhibits
+   and of the lake's bowl, and the field work on the bake's `done` line
+   before and after. That work decides whether a program of hard unions
+   alone may keep a bound, which would need its own proof that nothing in
+   it reads a distance.
+
+Each new shape is an instruction-set change with every partner in one change
+([the checklist](../../.claude/skills/rendering/SKILL.md#changing-the-instruction-set)):
+the kernel, the fixed-point evaluator with its bounds and reach rules, the
+shading cost row beside the ellipse's (`SdfShadeCost`), and the contact
+lowering, which reads the same shape.
+
+**What a second review should attack.**
+
+- The contract's table: whether any consumer of a point answer in
+  `SdfFieldEvaluator` or the bake treats it as 1-Lipschitz in a way the
+  scalar's error breaks.
+- The root's carrier: the `1 / p_i` bound away from the root, and the count
+  of fractional bits under the admitted ratios.
+- Claim 8's cuts in the tangent parameter and their padding, and the bound
+  `2 * r * max(s)` on `D`.
+- The cone's regions at their seams: the nappe at the base's rim, and a
+  point on the nappe below the base.
+- The round cone's rule for choosing a cap, which is argued from convexity
+  and checked at one point.
+- The far foot's candidate lower bound when its search stalls.
+
 
 ## Deferred to the end
 
