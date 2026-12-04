@@ -37,7 +37,9 @@ public sealed partial class WorldScreenBinder {
             transforms: source.MovedTransforms,
             work: residency.Work
         );
-        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: ((feed.SourceFar is null)
+            ? $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]"
+            : $"[world.view: {name} draws '{feed.InstanceName}' from its far product: its glass spans under {feed.FarBelow} pixels]"));
 
         return new ViewResidency(
             Residency: residency,

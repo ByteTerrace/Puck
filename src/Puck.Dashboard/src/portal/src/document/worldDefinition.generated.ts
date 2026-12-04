@@ -16261,6 +16261,10 @@ export type WorldScreenSourceSession = {
    * The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.
    */
   windowAdaptation?: number;
+  /**
+   * The display pixels, finite and positive, under which the glass draws its destination's far product (the destination's render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer's eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.
+   */
+  farProductBelow?: number | null;
 };
 
 /**

@@ -3955,6 +3955,14 @@
           "description": "The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer\u0027s exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.",
           "type": "number",
           "default": 0
+        },
+        "farProductBelow": {
+          "description": "The display pixels, finite and positive, under which the glass draws its destination\u0027s far product (the destination\u0027s render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer\u0027s eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [

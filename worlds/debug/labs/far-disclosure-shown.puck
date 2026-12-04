@@ -1,0 +1,18 @@
+// The world the far-disclosure lab's right sky view shows (far-disclosure.puck): the watched columns (shown-columns.puck),
+// admitting any world's session at the `Presentation` disclosure, less than what a whole reader is handed. A session
+// observing it is not proven handed its whole scene, so a view through one draws it as the session delivers it, never
+// its far product.
+
+schema: "puck.world.definition.v1"
+basis: "../../gallery/set"
+documentId: "lab-far-disclosure-shown"
+
+import "shown-columns"
+import "../../standard/visitors"
+
+metadata {
+  title: "Far-disclosure lab: the world shown in part"
+  description: "Three coloured columns under a held midday, which admit a session at less than their whole scene."
+}
+
+admission [sessionAdmissionRow(disclosure: Presentation)]

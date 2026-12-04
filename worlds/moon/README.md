@@ -27,7 +27,7 @@ from that one relation.
 | Link | The planet's side | The moon's side |
 |---|---|---|
 | Seeing | A sky `view` layer of the moon's far product (`moonView`), anchored where the moon's origin stands | A sky `view` layer of the planet's far product, so the valley rises over the horizon as a traveller walks south |
-| Crossing by door | The `moon-door` portal on the west lawn, wired to the moon's `arrival/glass` | The `arrival` frame on the pad, which sends each traveller back out of the door it came through, and one that came by none to the planet's `moon-door/glass`; its glass is a mirror |
+| Crossing by door | The `moon-door` portal on the west lawn, wired to the moon's `arrival/glass`; while its glass stands under `moonDoorFarBelow` pixels on the display it shows the moon's far product and holds no residency of the moon | The `arrival` frame on the pad, which sends each traveller back out of the door it came through, and one that came by none to the planet's `moon-door/glass`; its glass is a mirror |
 | Crossing by seam | The `sky` adjacency, level with the point where the two pulls balance | The `sky` adjacency seen from above |
 | One clock | The planet owns `day` | The moon's `day` follows it, so the moon's lit side is the side the planet's sun is on |
 | Acting | The `moonBeacon` switch beside the door | `moonBeacon` follows it, and the moon's own rule lights the pad's beacon |
@@ -48,7 +48,10 @@ brings it back to the lab. The lab and the moon may run on two hosts: the way
 back records the address the lab listens at, and the frame returns the body
 there through the same reservation a door to another host takes. A lab that no
 longer answers, or refuses the body, sends it through the frame's fallback to
-the planet.
+the planet. On two hosts the lab's door glass and sky show nothing of the moon,
+since a window or sky view observes only a world its own host runs; the moon's
+host relaying them is open work
+([remote content](../../docs/plans/remote-content.md), step 7).
 
 The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from

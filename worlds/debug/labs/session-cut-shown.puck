@@ -1,15 +1,12 @@
-// The world the session cut lab's screen shows (session-cut.puck, session-cut.md): three coloured columns on a floor
-// under a held midday, framed by its one camera, `shown`, and an admission that lets any world observe it whole through
-// a session (the standard's `sessionAdmissionRow`, ../../standard/visitors.puck). The lab starts it as its destination
-// `shown`. It seats nobody: it is only ever watched.
+// The world the session cut lab's screen shows (session-cut.puck, session-cut.md): the watched columns
+// (shown-columns.puck), with an admission that lets any world observe it whole through a session (the standard's
+// `sessionAdmissionRow`, ../../standard/visitors.puck). The lab starts it as its destination `shown`.
 
 schema: "puck.world.definition.v1"
 basis: "../../gallery/set"
 documentId: "lab-session-cut-shown"
 
-import "../still-noon"
-import "lab-kit"
-import "../../standard/camera"
+import "shown-columns"
 import "../../standard/visitors"
 
 metadata {
@@ -18,49 +15,3 @@ metadata {
 }
 
 admission [sessionAdmissionRow()]
-
-labFloor(halfX: 8, halfZ: 8)
-
-// The columns: bold, matte and far apart in hue, so the picture they make casts a light whose colour is plain on the
-// lab's walls, and its loss plainer.
-let shownColumns = [
-  { id: "red", x: -2.4, color: "#C8322B" }
-  { id: "yellow", x: 0, color: "#E8B820" }
-  { id: "blue", x: 2.4, color: "#2B5FC8" }
-]
-
-prototypes {
-  for column in shownColumns {
-    prototype $"shown-{column.id}" {
-      document {
-        name: $"shown-{column.id}"
-        schema: "puck.creation.v2"
-        palette [{ color: column.color, roughness: 0.75, specular: 0.04 }]
-        shape Box "column" {
-          material: 0
-          position [0, 1.5, 0]
-          scale [0.7, 1.5, 0.7]
-        }
-      }
-    }
-  }
-}
-
-placements {
-  for column in shownColumns {
-    placement $"shown-{column.id}" {
-      prototype: $"shown-{column.id}"
-      position [column.x, 0, 0]
-      solid
-    }
-  }
-}
-
-// The camera a session screen names to show this world: the columns square on from 9 m, with the sky above them.
-cameras [lookCamera("shown", [0, 2.2, 9], [0, 1.6, 0], 0.8, focusDistance: 9, width: 480, height: 270)]
-
-// Nobody stands in it: a session observes it without a body, so it holds none and seats nobody.
-bodies {
-  capacity: 0
-  localSeats: 0
-}
