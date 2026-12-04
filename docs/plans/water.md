@@ -117,34 +117,11 @@ now, so a bake of the group is a correct bake of the carved surface. An operand
 is not a skin member: no vertex rides it, and the group's mesh is drawn rigid
 in the group's own frame. Every vertex of the cut face lies on the surface's
 owner, so the cut face stays still while the cutter moves; only a new bake
-moves it. As built (G1):
-
-- `CreationMotion.OperandShapes` classifies an owner as an operand owner when
-  every shape it carries cuts (`SdfBoundAlgebra.Carves`); the creation root
-  never is. An operand owner still gets a slot. Its pairs neither skin nor
-  crease (`CreationMovingBlend.Operand`), and PUCK122 reports the cutter as an
-  operand. It is emitted inside the group that holds the surface, on its own
-  slot; in a partitioned group every partition takes it there
-  (`CreationMotionPlan.Borrows`), and an authored group left holding operands
-  alone emits nothing (`CreationMotionPlan.HoldsSurface`). Relief still
-  refuses it: that is G2.
-- A group an operand cuts carries no skin. It bakes in the slot of its one
-  surface owner (`CreationMotionPlan.TryCutSlot`), and a group holding more
-  than one owner's surfaces beside an operand is partitioned by owner
-  (`CreationMotion.SharedOperandGroups`), so a smooth seam there creases.
-  `SdfMeshBakeGroup.Seal` refuses a group that reads an operand beside a skin
-  member, the one door every planned group passes.
-- The emitter declares each operand on the instance
-  (`SdfInstanceRange.Operands`, one `SdfInstancePart` an operand shape: its box
-  in its slot's frame), which needs no kernel change, since the bake kernel
-  already samples any slot through the group's pose rows.
-- `SdfMeshGeometryBuilder` is the one door. It hashes an operand slot's offset
-  as each instruction is appended, and once the group's tier is known
-  (`SdfMeshGeometryBuilder.AppendOperands`, called by the seal) its pose,
-  relative to the group's own frame and snapped to the group's step, in the
-  geometry and its form alike. It keeps that snapped pose with the poses the
-  bake samples through. A rest-skin group (`RestPoseSkin`) freezes its member
-  slots at the identity but never an operand slot.
+moves it. This step, G1, is built and described in
+[the frame-rendering handbook](../rendering/sdf/handbook/frame-rendering.md)
+(`CreationMotion.OperandShapes`, `SdfInstanceRange.Operands`,
+`SdfMeshGeometryBuilder.AppendOperands`); relief still refuses an operand,
+which is G2.
 
 The invariant: **a group's mesh is a function of its geometry, and an operand's
 snapped pose is part of that geometry.** It is enforced in two places that

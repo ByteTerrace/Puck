@@ -1,6 +1,6 @@
 # Illumination
 
-Direct light admission by contribution, role-indexed shadow cascades (`SdfLights.RoleSlot`, `SdfMeshShadowCascades`), probe fallback past cascades (`sdfShadowRoleAnswer`), GPU probe tracing and relighting (`SdfMeshProbeGpuWork` on `SdfGpuWork`), and static-floor tracing (`SdfMeshDraw.Trace`, `SdfMeshTraceJudge`) are built. Decisions live in [rendering decisions](../decisions/rendering.md#global-illumination).
+Direct light admission by contribution, role-indexed shadow cascades (`SdfLights.RoleSlot`, `SdfMeshShadowCascades`), probe fallback past cascades (`sdfShadowRoleCoverage`), GPU probe tracing and relighting (`SdfMeshProbeGpuWork` on `SdfGpuWork`), and static-floor tracing (`SdfMeshDraw.Trace`, `SdfMeshTraceJudge`) are built. Decisions live in [rendering decisions](../decisions/rendering.md#global-illumination).
 
 ## Open build steps
 

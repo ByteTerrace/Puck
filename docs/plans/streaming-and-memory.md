@@ -669,27 +669,11 @@ staging and capture to demand in this order:
     with at least one real skip in a still scene; a record silenced on purpose
     is caught.
 
-**As built.** The frame runs in this order (`RenderGraphRuntime.ProduceFrame`):
-`SdfWorldPasses.BeginFrame` serves every held residency's upkeep
-(`SdfWorldResidency.Upkeep`: background completions and submissions, upload
-polling, retirements and a requested trim), starts every residency's frame,
-captures the host residency, which places the cameras, and then serves the
-minimum of the residencies that owe one (`SdfWorldResidency.OwesPreparation`:
-meshes arriving or lighting settling): one residency a frame, the one longest
-without a capture, on a frame that rates views, and every one of them on a
-frame that rates nothing
-(the frame's CPU production). The runtime then seals the roots and footprints
-(`RenderGraphFrame.Seal`, which `RenderGraphRuntimeNode` uses to rebuild its
-roots after the captures, closing step 2's stale filming-camera list) and
-prepares only what the frame reads (`RenderGraphRuntime.PrepareReaders` over
-`RenderGraphScheduler.ReadersInto`, then `IRenderGraphPackageFactory.PrepareRead`),
-in rounds until a round prepares nothing new; the freshness question
-(`RenderGraphRuntime.CollectUnchanged`) is asked only of instances read. A residency
-read again after frames nothing read advances its source by those frames
-(`SdfWorldResidency.BeginFrame`'s carried interval, step 7's time-keyed part).
-Exposure readings carry the slot's generation, which moves when another view
-(`SdfViewSnapshot.Source`) or cut takes the slot (`SdfViewExposures.GenerationOf`,
-step 8's exposure part). `world.counters sdf.captures` reads residencies held
+Built: the frame prepares only the residencies it reads, in rounds
+(`RenderGraphRuntime.ProduceFrame`, `RenderGraphRuntime.PrepareReaders`), serves
+the residencies that owe a capture one a frame (`SdfWorldResidency.OwesPreparation`),
+advances a residency read again by the frames nothing read, and keys exposure
+by the slot's generation; `world.counters sdf.captures` reads residencies held
 against captures run. Still open: the hidden arrival render
 (`WorldViewGraphHost.ReserveArrivals`) is not yet replaced by staging by demand
 (step 6), so a minimum prepares but only a render stages; standalone session

@@ -3215,7 +3215,7 @@ Federation and transfers:
   re-enters an emitter from silence when its identity changes; no plan owns
   continuity ([audio reference](../reference/audio.md)).
 - [medium] A remote seat's own-body prediction
-  ([remote content](multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)):
+  ([the register](../decisions/worlds-and-federation.md#a-remote-seat-predicts-its-own-body)):
   the predictor builds from the client's own copy of a document
   (`WorldPackageDocuments`); an unreferenced world or a differing copy needs the
   document resolved from the client's package by pin (`WorldProjectionContent`).

@@ -373,7 +373,8 @@ which sends the stream through its document door and a new primer.
 
 A seat whose authority runs in another process steps its own body ahead of the
 last delivery with the authority's own body step, never a second motion model
-([the memo](../plans/multi-seat-client.md#decision-9-a-remote-seat-predicts-its-own-body)).
+(an extrapolation walks through walls and needs a copy per kit; the open
+follow-ups are [the multi-seat plan's](../plans/multi-seat-client.md#open-steps)).
 After each tick the authority captures each remote human's population entry and
 the world's attached solid poses and delivers them to that body's owner alone
 (`WorldOwnBody`, owner-scoped like `WorldInputAnswer`). The client restores the
@@ -385,7 +386,14 @@ divergence. The prediction stops at what lies outside the body after the
 continuation's tick (other bodies, a moving solid's later motion, a rule's
 register write), which the next delivery corrects; a body riding another is not
 predicted. The authority stays authoritative: nothing a prediction does reaches
-it.
+it. The client project cannot name the step, so the only prediction runs
+behind `IWorldSeatPrediction` in the composition root, from the client's own
+copy of the document (the presentation tier withholds the step's content), and
+stops before any step through a portal door. Each seat's predicted body is kept
+as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
+and replayed from a continuation only when a part or a taken batch differs;
+`world.prediction check on` replays every continued prediction and counts the
+tips that differ.
 
 ### The wire's transport lane
 
@@ -1121,6 +1129,49 @@ tick image's digest periodically (`WorldSnapshot.Check`), counted in
 `WorldDeliveryWork`. A seat riding another body, or standing on a car a rule
 moves, is not predicted exactly: the rules that move the car run only on the
 authority, over state the client is not disclosed.
+
+**A route's seat is judged by its authority's state.** A loaded host and a
+wide-area link look the same to a client: deliveries arrive late, in bursts
+and with gaps, so a seat driver that reads wall time or an unanswered input
+as the authority's state fails. The benchmark's seat driver reads the body
+only through `WorldSeatSenses`, which reads the delivered mirror and the
+authority's input answers, steers from the predicted body while the
+authority's last answer missed it by less than `WorldSeatSenses.ConfirmedMetres`,
+and judges walls, the corridor and its chapter clock (`WorldSeatDriver.ChargedTicks`,
+counted in delivered authority ticks) from the delivery. The client writes its
+cumulative acknowledgement from its own task so a stalled write never stops
+reads; a remote `body.pose spawn:<id>` is resolved by the authority that
+declares the spawn (`WorldCommand.PoseSpawn`); a stick asks for an absolute
+speed whose approach converges at any lag. The pair's seeded delivery schedule
+(`PeerDeliverySchedule`, `--peer-jitter-ms`, `--peer-jitter-seed`, and
+`puck benchmark --remote --jitter-ms`) reproduces a failure under jitter.
+
+## A client's federation identity is per run, and its travellers lapse on the authority's tick
+
+A listening world keeps its exact `host.authorityNamespace`. A non-listening
+client mints one 128-bit session id at process boot, signs `challenge ||
+session` under its key, and authenticates as `<domain>/<subject>/<session>`
+(`WorldAttestedAuthenticator`), the domain being the direct key's or the
+issuer root's fingerprint, so sequential rejoins and concurrent clients
+sharing a document namespace or key never collide on a transfer key, a source
+floor or an entity address, and a disposable install needs no durable crossing
+log. Transport reconnects within a run keep the identity. When every traveller
+stream of a transferred human closes, `WorldPeerHost` parks the peer; a stream
+re-attached before `bodies.reconnectGraceSeconds` unparks it and re-mints its
+`Visitor` grants, and expiry on the simulation tick (`ReclaimExpiredParks`)
+retires the body and its escrow admission. **Invariants:** a connection
+authenticates as a session only if the domain's key signed the exact bytes
+issued on that connection, and every later leaf on it carries that exact
+`sourceAuthority` (checked at every frame door); whether a disconnected
+traveller is embodied at tick `T` is a pure function of the tick-thread
+lifecycle events and the compiled grace (`ApplyPeerDisconnected` stamps the
+deadline, `ReclaimExpiredParks` sweeps by tick), never wall-clock time on a
+socket thread. Another client cannot squat a namespace or fence visitors out,
+a key holder cannot claim another key's domain or forge a session, and a
+crashed client holds its `networkPlayers` slot at most for the authored grace.
+Rejected: a durable per-client identity backed by a client crossing log, which
+still collides across two windows holding one credential, loses its counter on
+a fresh install, and treats a client's boot launchpad as a federated world.
 
 ## The owner's deferred calls
 
