@@ -752,9 +752,10 @@ template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = 
           position: sizeTunnelMouthAt(m, [(sign * (m.width / 2)), 0, 0])
           yawDegrees: m.yaw
           solid
+          // Both leaves read the door's one turn, mirrored by their rates, so they cannot disagree.
           turn {
-            clock: 0
-            phase: $"state.{row}.{(sign < 0) ? "left" : "right"}"
+            clock: $"state.{row}.turn"
+            rate: (0 - sign)
           }
         }
       }
@@ -779,7 +780,7 @@ template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = 
 
   // The false wall's state: a seconds clock, and the door's cells: the clock time it stays open until (`due`), whether it
   // is opening (`target`, 1) or closing, the clock time and openness (`mark`, `from`) its present swing started from,
-  // and each leaf's turn (`left`, `right`, in turns, which the leaves' turn facets read).
+  // and the door's turn (`turn`, in turns: the left leaf opens by it, the right by its mirror).
   if length(exits) > 0 {
     state {
       world {
@@ -789,8 +790,7 @@ template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = 
           target = 0.0
           mark = 0.0
           from = 0.0
-          left = 0.0
-          right = 0.0
+          turn = 0.0
         }
       }
     }
@@ -807,7 +807,7 @@ template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = 
       local was = $"{row}".target
       local open = clamp(($"{row}".from + ((((was * 2) - 1) * (now - $"{row}".mark)) / door.swing)), 0, 1)
       local turned = ((open * open) * (3 - (2 * open))) * (door.angle / 360)
-      when target != was or $"{row}".left != turned or $"{row}".due != due
+      when target != was or $"{row}".turn != turned or $"{row}".due != due
       mode: Level
       if target != was {
         $"{row}".from = open
@@ -817,8 +817,7 @@ template sizeTunnel(name, junction, branches, sizes, body, look, parent, bore = 
       if $"{row}".due != due {
         $"{row}".due = due
       }
-      $"{row}".left = turned
-      $"{row}".right = 0 - turned
+      $"{row}".turn = turned
     }
   }
 }

@@ -10,7 +10,7 @@ public sealed partial class WorldReplaySnapshot {
     // (the body, its generation and the body-relative rows), 18 ended (the revoked rows). Each opens with the session
     // principal, which must be a session.
     private static WorldReplayEntry ReadSessionEntry(ref WireReader reader, byte kind) {
-        var session = WorldWireCodec.ReadPrincipal(reader: ref reader);
+        var session = WorldGrantWire.ReadPrincipal(reader: ref reader);
 
         if (
             !reader.Failed &&
@@ -25,7 +25,7 @@ public sealed partial class WorldReplaySnapshot {
                 Session: session,
                 Templates: ReadTapeArray(
                     minimumBytesEach: 6,
-                    readItem: static (ref WireReader r) => WorldAuthorityCheckpointCodec.ReadAdmissionGrant(reader: ref r),
+                    readItem: static (ref WireReader r) => WorldAdmissionGrant.Read(reader: ref r),
                     reader: ref reader,
                     what: "session template"
                 ),
@@ -47,8 +47,8 @@ public sealed partial class WorldReplaySnapshot {
     }
     // A minted and a revoked row share the grant leaf's layout.
     private static WorldGrant[] ReadSessionGrants(ref WireReader reader) => ReadTapeArray(
-        minimumBytesEach: WorldSubmissionCodec.GrantLeafMinimumBytes,
-        readItem: static (ref WireReader r) => WorldSubmissionCodec.ReadGrantLeaf(reader: ref r),
+        minimumBytesEach: WorldGrant.MinimumBytes,
+        readItem: static (ref WireReader r) => WorldGrant.Read(reader: ref r),
         reader: ref reader,
         what: "session grant"
     );
@@ -63,7 +63,7 @@ public sealed partial class WorldReplaySnapshot {
                 writer.WriteByte(value: ((byte)admitted.Tier));
                 writer.WriteArray(
                     items: admitted.Templates,
-                    writeItem: WorldAuthorityCheckpointCodec.WriteAdmissionGrant
+                    writeItem: static (w, template) => WorldAdmissionGrant.Write(value: template, writer: w)
                 );
                 WriteSessionGrants(
                     grants: admitted.MintedGrants,

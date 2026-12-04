@@ -19,6 +19,15 @@ public sealed partial class WorldMachineHost : IWorldMachineCheckpointHost {
             var instance = pair.Value;
 
             rows.Add(item: instance.Lease switch {
+                MachineLease.Running { Kind: WorldMachineCheckpointKind.Empty } empty => (new(
+                    pair.Key,
+                    instance.Declaration.Engine,
+                    WorldMachineCheckpointKind.Empty,
+                    empty.Generation,
+                    0L,
+                    [],
+                    instance.ContentSelection
+                ), null),
                 MachineLease.Running { Runtime: IMachineCheckpointRuntime runtime } running => (new(
                     pair.Key,
                     instance.Declaration.Engine,
@@ -231,16 +240,19 @@ public sealed partial class WorldMachineHost : IWorldMachineCheckpointHost {
             );
         }
 
-        // A row recorded while its machine was refused carries no runtime image. When this host now prepares that
-        // machine, the restore keeps the runtime at its power-on image, as a world booting it would, so content that
-        // was missing when the checkpoint was taken never refuses the whole recovery. Only a runtime that has neither
-        // stepped nor queued a step is at that image; one that ran on is refused as any other mismatch. A running row
-        // on a host that now refuses the machine refuses the restore, so its image is never discarded silently.
+        // A row recorded while its machine was refused or held no content carries no runtime image. When this host now
+        // prepares that machine otherwise, the restore keeps it as a world booting it would: a refused machine stays
+        // refused, an empty one empty, and a runtime with content at its power-on image, so content that was missing
+        // when the checkpoint was taken never refuses the whole recovery. Only a runtime that has neither stepped nor
+        // queued a step is at that image; one that ran on is refused as any other mismatch. A running row on a host
+        // that now refuses the machine or holds no content for it refuses the restore, so its image is never discarded
+        // silently.
         private static bool AdoptsPowerOn(MachineLease lease, WorldMachineCheckpoint row) =>
-            ((row.Kind == WorldMachineCheckpointKind.Refused) &&
-            (lease is MachineLease.Running running) &&
-            (((running.Runtime as IQueuedMachineRuntime)?.CompletedSteps ?? running.CompletedSteps) == 0) &&
-            (((running.Runtime as IQueuedMachineRuntime)?.PendingSteps ?? 0) == 0));
+            ((row.Kind != WorldMachineCheckpointKind.Running) &&
+            ((lease is MachineLease.Refused) || (
+                (lease is MachineLease.Running running) &&
+                (((running.Runtime as IQueuedMachineRuntime)?.CompletedSteps ?? running.CompletedSteps) == 0) &&
+                (((running.Runtime as IQueuedMachineRuntime)?.PendingSteps ?? 0) == 0))));
 
         public void Apply() {
             foreach (var (lease, row) in m_rows) {

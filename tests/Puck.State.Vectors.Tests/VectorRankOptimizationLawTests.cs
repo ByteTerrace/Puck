@@ -44,7 +44,7 @@ public sealed class VectorRankOptimizationLawTests {
         var north = VectorArenaFixture.Unit(axis: 0);
         var east = VectorArenaFixture.Unit(axis: 1);
         var candidates = Enumerable.Range(start: 0, count: 40).Reverse().Select(selector: i =>
-            new NearestCandidate(
+            (
                 Key: CellName.Parse(candidate: $"k{i:D2}"),
                 Components: (i % 2 == 0 ? north.Memory : east.Memory),
                 Admitted: i != 9
@@ -61,10 +61,13 @@ public sealed class VectorRankOptimizationLawTests {
             .ToArray();
         var actual = new VectorTransforms.NearestMatch[20];
 
-        var count = VectorTransforms.SelectNearest(
-            candidates: candidates, query: north.Components, isFixedScore: true, k: actual.Length,
-            threshold: null, excludeKey: null, farthest: farthest, results: actual
-        );
+        var selection = new VectorTransforms.NearestSelection(query: north.Components, results: actual, isFixedScore: true, farthest: farthest, threshold: null);
+
+        foreach (var candidate in candidates.Where(predicate: static c => c.Admitted)) {
+            selection.Consider(key: candidate.Key, vector: candidate.Components.Span);
+        }
+
+        var count = selection.Finish();
 
         Assert.Equal(expected: expected.Length, actual: count);
         Assert.Equal(expected: expected, actual: actual);

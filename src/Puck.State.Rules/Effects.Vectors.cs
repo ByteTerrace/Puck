@@ -111,6 +111,54 @@ public sealed class VectorMixEffect : VectorEffect {
     /// <inheritdoc/>
     public override long Doors(IRuleCostContext context) => 1L;
 }
+/// <summary>Writes a position into a vector cell of a euclidean space: one Fixed expression per dimension, evaluated
+/// when the effect fires and quantized by the space's scale.</summary>
+public sealed class VectorPointEffect : VectorEffect {
+    private readonly CompiledProgram[] m_components;
+
+    /// <summary>Initializes the effect.</summary>
+    /// <param name="rowOrdinal">The destination row's catalog ordinal.</param>
+    /// <param name="key">The destination cell key, or the invalid default.</param>
+    /// <param name="keyFrom">The live key indirection, or <see langword="null"/>.</param>
+    /// <param name="components">The Fixed programs, one per dimension, in order.</param>
+    /// <param name="dimensions">The space's dimension count.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="components"/> is <see langword="null"/>.</exception>
+    public VectorPointEffect(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CompiledProgram[] components, int dimensions, string describe) : base(
+        describe: describe,
+        dimensions: dimensions,
+        key: key,
+        keyFrom: keyFrom,
+        rowOrdinal: rowOrdinal
+    ) {
+        ArgumentNullException.ThrowIfNull(argument: components);
+
+        m_components = components;
+    }
+
+    /// <summary>Gets the component programs, one per dimension, in order.</summary>
+    public IReadOnlyList<CompiledProgram> Components => m_components;
+
+    /// <inheritdoc/>
+    public override void CollectReads(List<CellAccess> into) {
+        base.CollectReads(into: into);
+        foreach (var component in m_components) {
+            RuleDataflow.CollectExpression(into: into, tokens: component);
+        }
+    }
+    /// <inheritdoc/>
+    public override RuleWork Cost(IRuleCostContext context) {
+        var cost = (RuleWorkBudget.DoorUnits + Dimensions) + DisclosureCost;
+
+        foreach (var component in m_components) {
+            cost += RuleWorkBudget.ExpressionCost(context: context, kind: CellKind.Fixed, tokens: component);
+        }
+
+        return cost;
+    }
+    /// <inheritdoc/>
+    public override long Doors(IRuleCostContext context) => 1L;
+}
 /// <summary>Writes the mean of a keyed vector table's admitted rows into a vector cell.</summary>
 public sealed class VectorMeanEffect : VectorEffect {
     /// <summary>Initializes the effect.</summary>

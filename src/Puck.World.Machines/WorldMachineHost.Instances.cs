@@ -1187,7 +1187,10 @@ public sealed partial class WorldMachineHost {
             public override IReadOnlyDictionary<string, PreparedMachineAsset> Assets { get; } = assets;
 
             public override string? Fault => (Runtime as IQueuedMachineRuntime)?.QueueFault;
-            public override WorldMachineCheckpointKind Kind => WorldMachineCheckpointKind.Running;
+            // A runtime holding no content has no image to capture and never advances.
+            public override WorldMachineCheckpointKind Kind => ((Runtime.Status == MachineRuntimeStatus.Empty)
+                ? WorldMachineCheckpointKind.Empty
+                : WorldMachineCheckpointKind.Running);
 
             // The configuration's content fields whose files were absent when the runtime was created, so it runs
             // without them.

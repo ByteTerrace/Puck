@@ -115,6 +115,7 @@ public sealed partial class ArenaLayout {
     private readonly int[] m_rowOfLaneSlot;
     private readonly int[] m_rowOfMaskWord;
     private readonly ArenaRowLayout[] m_rows;
+    private readonly StateSpace?[] m_spaces;
     private readonly int[] m_laneRosterBase;
 
     private ArenaLayout(
@@ -135,9 +136,11 @@ public sealed partial class ArenaLayout {
         int maskWordCount,
         int poolCount,
         int poolWordCount,
+        StateSpace?[] spaces,
         ArenaOptions options
     ) {
         m_codeDependents = codeDependents;
+        m_spaces = spaces;
         m_columnRows = columnRows;
         m_columns = columns;
         m_dependents = dependents;
@@ -221,9 +224,15 @@ public sealed partial class ArenaLayout {
     /// <returns>The row's layout.</returns>
     public ref readonly ArenaRowLayout this[int ordinal] => ref m_rows[ordinal];
 
-    private static int Dimensions(IStateSection? section, StateRow row) {
+    /// <summary>Gets the space a vector row's cells belong to, which says how they are admitted, compared and
+    /// combined (<see cref="StateSpace.Metric"/>).</summary>
+    /// <param name="ordinal">The row's catalog ordinal.</param>
+    /// <returns>The row's space, or <see langword="null"/> for a row that is not a document vector row.</returns>
+    public StateSpace? SpaceOf(int ordinal) => (((uint)ordinal < (uint)m_spaces.Length) ? m_spaces[ordinal] : null);
+
+    private static StateSpace? SpaceOf(IStateSection? section, StateRow row) {
         if (row.Kind != CellKind.Vector) {
-            return 0;
+            return null;
         }
 
         var name = row.Space;
@@ -233,7 +242,7 @@ public sealed partial class ArenaLayout {
         // compiler read a row by.
         if (string.IsNullOrEmpty(value: name)) {
             return (((spaces.Count == 1) && (spaces[0] is { } only))
-                ? only.Identity.Dimensions
+                ? only
                 : throw new InvalidOperationException(message: $"State row '{row.Name.Value}' is a vector row naming no space, and the section declares {spaces.Count}; a row may leave its space out only when there is exactly one.")
             );
         }
@@ -247,7 +256,7 @@ public sealed partial class ArenaLayout {
                 comparisonType: StringComparison.Ordinal
             )
             ) {
-                return space.Identity.Dimensions;
+                return space;
             }
         }
 
@@ -445,6 +454,7 @@ public sealed partial class ArenaLayout {
         var built = (options ?? ArenaOptions.Default);
         var rows = StateCatalog.ExpandRows(section: section);
         var layouts = new ArenaRowLayout[catalog.Count];
+        var spaces = new StateSpace?[catalog.Count];
         var rowColumns = new ulong[catalog.Count];
         var declaredPositions = new long[ArenaColumns.All.Length];
         var columnArrayBytes = 0L;
@@ -544,10 +554,13 @@ public sealed partial class ArenaLayout {
                                     topology: topology
                                 )
                             );
-                            var dimensions = Dimensions(
+                            var space = SpaceOf(
                                 row: row,
                                 section: section
                             );
+                            var dimensions = (space?.Identity.Dimensions ?? 0);
+
+                            spaces[ordinal] = space;
                             var maskCount = 0;
                             var maskStart = -1;
 
@@ -803,6 +816,7 @@ public sealed partial class ArenaLayout {
             rowOfMaskWord: rowOfMaskWord,
             rows: layouts,
             rowColumns: rowColumns,
+            spaces: spaces,
             vectorByteCount: vectorBytes
         );
     }

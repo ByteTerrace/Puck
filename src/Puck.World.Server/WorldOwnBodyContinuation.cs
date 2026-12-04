@@ -72,10 +72,7 @@ public sealed class WorldOwnBodyContinuation : MemoryManager<byte> {
             return true;
         }
 
-        var reader = new WireReader(bytes: entry.Span);
-        var image = WorldOwnBodyImage.Read(reader: ref reader);
-
-        if (!reader.TryFinish(failure: out var failure)) {
+        if (!WireRecordSupport.TryDecode(bytes: entry.Span, value: out WorldOwnBodyImage image, failure: out var failure)) {
             continuation = null!;
             reason = $"own body: {failure}";
             return false;
@@ -109,10 +106,7 @@ public sealed class WorldOwnBodyContinuation : MemoryManager<byte> {
     internal static bool TryApply(ReadOnlySpan<byte> payload, WorldOwnBodyContinuation? held, out WorldOwnBodyContinuation continuation, out string reason) {
         continuation = null!;
 
-        var outer = new WireReader(bytes: payload);
-        var record = WorldOwnBodyPayload.Read(reader: ref outer);
-
-        if (!outer.TryFinish(failure: out var failure)) {
+        if (!WireRecordSupport.TryDecode(bytes: payload, value: out WorldOwnBodyPayload record, failure: out var failure)) {
             reason = $"own body payload: {failure}";
             return false;
         }
