@@ -1062,6 +1062,66 @@ after a restore, and `FederationTravelerWordLawTests` carries absence and
 retirement across a socket. What the design leaves unbuilt or unshown is in
 [a hosted world on a client](../plans/open-items.md#a-hosted-world-on-a-client).
 
+## A remote seat plays as it plays locally
+
+A seat joined to an authority in another process plays as it plays locally,
+and each defect the headless pair showed is fixed at its cause.
+
+**Input arrives without a backlog, is re-timed at the door and is never
+dropped silently** (`WorldTick.ApplyFederatedIntents`, the one place a remote
+batch enters the tick). The client writes each batch as it is made and waits
+for no acknowledgement, since the answer returns in deliveries
+(`WorldInputAnswer`); batches are never merged or replaced, because one can
+carry a pointer's movement or a return to neutral with no event to mark it.
+The authority decides when a remote input happened: a claimed capture time
+inside the world's lateness allowance
+(`WorldInputHistory.MaximumLatenessSeconds`) in an interval it still holds is
+kept, and any other is moved to the tick that applies it, at or after the
+stream's last event, so events stay in order. A world that wants remote timing
+honoured more exactly authors a larger allowance and accepts that a player may
+act on what it let them see. A batch naming an epoch the authority has left is
+dropped; a current-epoch batch refused for any reason but permission resets
+that input owner into a new epoch the client continues from. **Invariant:**
+every event a remote seat sends in the current epoch is applied once, in order,
+or its stream restarts and says so; the door is the only caller of the
+admission for a remote batch, and its refusal branch has no path past the
+reset. A seat submits once per delivery; the authority repeats the held image
+on each tick, so a world stepping several times per delivery loses no input.
+
+**Admission says what kind of arrival it admits.** An admission row
+(`WorldAdmissionEntry`) names the kinds it admits, windows, visitors or both,
+and a row that names none admits both; the validator's rule that rows differ
+gains the kind. The standard package's visitor row grants an exclusive `Drive`
+and an `Observe` over the body the admission assigns, and no engine default
+admits anyone. The remote authority's name stays pinned by the client's own
+document: a name read from the handshake would let any authority under a
+shared root answer for the world the player meant to join.
+
+**A client simulates only what it presents.** A host that does not listen
+pauses its boot world while no seat stands in it, nothing it presents shows
+it, and no transfer, custody or unsettled crossing refers to it
+(`WorldInstanceHost.ReapIfEmpty`'s conditions); a paused world still drains its
+administrative work and resumes when a seat returns.
+
+**A remote seat presents its own prediction.** Each frame draws a joined seat's
+body routed to another process at its prediction (`WorldSeatPrediction`),
+interpolated between its last two ticks, in one place
+(`WorldClient.PresentPredictedSeats`), so the chase camera, rig and anchors
+follow it with no second path. A replaced path is a correction the player sees
+only where it holds another pose for the tick last presented; it reaches the
+frame as a numbered `WorldPredictionCorrection`, eased out over the seat's lead
+by the delivered bodies' render-error easer, and snaps past the world's
+`motion.maxSmoothError`. The lead is measured, not mapped: the least of the
+recent answers' authority tick less the seat-clock tick the batch was sent at.
+`world.prediction` and each benchmark chapter count the presented corrections.
+A presentation-tier stream seals each delivery with a digest of what its
+recipient must hold (`WorldProjectionProvenance.Check`, `WorldProjectionDigest`,
+checked by `WorldProjectionHold.Audit`), and a snapshot record carries its whole
+tick image's digest periodically (`WorldSnapshot.Check`), counted in
+`WorldDeliveryWork`. A seat riding another body, or standing on a car a rule
+moves, is not predicted exactly: the rules that move the car run only on the
+authority, over state the client is not disclosed.
+
 ## The owner's deferred calls
 
 Three questions stay the owner's, deferred until the systems they depend on
