@@ -136,7 +136,7 @@ evaluation, and an operand resolving its own address. Holding declared addresses
 `OutcomeDiscardAllowlist` names the host bool entries; the analyzer cannot prove a stored bool is read or an explicit
 fault arm is correct. See [the outcome and host contract](../../../docs/reference/state/hosting.md#outcomes-analyzer)
 and [the behavior examples](../../../docs/reference/state/rules.md#rule-fault-examples). The
-[remaining work](../../../docs/plans/rule-faults.md) includes body-target generations, proposal-owned host scratch
+[remaining work](../../../docs/plans/open-items.md#rule-faults) includes body-target generations, proposal-owned host scratch
 and the source-read timing choice; these are not guarantees the current implementation makes.
 
 Action and shaping gates use the same `GateToken` programs, `RuleCompiler.CompileGate` Boolean
