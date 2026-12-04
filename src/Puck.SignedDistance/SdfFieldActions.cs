@@ -142,12 +142,18 @@ internal enum SdfCertificateAction {
 // The fixed-point point reader: the entry's generated formula, or a hand-written escape.
 internal enum SdfShapePointAction : byte {
     Formula,
+    PolygonStar,
     ConvexPolygon,
     Path,
+    Glyph,
+    SampledRegion,
     Unsupported,
 }
 
 internal enum SdfShapeIntervalAction : byte {
+    PolygonStar,
+    Glyph,
+    SampledRegion,
     Sphere,
     Box,
     Torus,

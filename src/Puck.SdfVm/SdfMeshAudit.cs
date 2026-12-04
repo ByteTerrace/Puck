@@ -317,12 +317,12 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: group);
 
-        return FieldOf(group: group, indices: group.InstructionIndices(program: program), poses: poses, program: program);
+        return FieldOf(group: group, indices: group.InstructionIndices(program: program), poses: poses, program: program, sampled: group.Geometry.Sampled);
     }
     // The field of the group's instructions at `indices` of `program`: the planned program's own indices, or every
     // instruction of a skin source's copy of them (SdfMeshSkinSource).
-    internal static SdfProgram FieldOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, DynamicTransform>? poses) =>
-        program.Excerpt(indices: indices, rewrite: (_, instruction) => Posed(group: group, instruction: instruction, poses: poses));
+    internal static SdfProgram FieldOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, DynamicTransform>? poses, IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null) =>
+        program.Excerpt(indices: indices, rewrite: (_, instruction) => Posed(group: group, instruction: instruction, poses: poses), sampled: sampled);
     /// <summary>Returns each shape of a bake group alone: for every shape instruction, the point transforms of its chain
     /// since the chain's reset, posed as <see cref="Field"/> poses them, then the shape as a union and the field edits that
     /// follow it, so its field is that shape's own surface in the group's frame.</summary>
@@ -361,7 +361,7 @@ public static class SdfMeshAudit {
             }
             shapes.Add(item: (index, program.Excerpt(indices: own, rewrite: (source, instruction) => ((source == index)
                 ? [instruction with { Blend = ((uint)SdfBlendOp.Union), Detail = false }]
-                : Posed(group: group, instruction: instruction)))));
+                : Posed(group: group, instruction: instruction)), sampled: group.Geometry.Sampled)));
         }
 
         return shapes;
@@ -383,20 +383,20 @@ public static class SdfMeshAudit {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: group);
 
-        return MemberFieldsOf(group: group, indices: group.InstructionIndices(program: program), program: program);
+        return MemberFieldsOf(group: group, indices: group.InstructionIndices(program: program), program: program, sampled: group.Geometry.Sampled);
     }
-    internal static IReadOnlyList<(int Slot, SdfProgram Field)> MemberFieldsOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group) {
+    internal static IReadOnlyList<(int Slot, SdfProgram Field)> MemberFieldsOf(SdfProgram program, IReadOnlyList<int> indices, SdfMeshBakeGroup group, IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled = null) {
         var instructions = program.Instructions;
         var slotOf = SlotWalk(group: group, indices: indices, instructions: instructions);
         // A slot whose shapes only carve has no surface of its own and is no part; its carves stay in every part.
         var slots = slotOf.Where(predicate: entry => !SdfBoundAlgebra.Carves(blend: ((SdfBlendOp)instructions[entry.Key].Blend))).Select(selector: static entry => entry.Value).Distinct().OrderBy(keySelector: other => ((other == group.Slot) ? int.MinValue : other)).ToArray();
 
-        if (slots.Length < 2) { return [(group.Slot, FieldOf(group: group, indices: indices, poses: null, program: program))]; }
+        if (slots.Length < 2) { return [(group.Slot, FieldOf(group: group, indices: indices, poses: null, program: program, sampled: sampled))]; }
 
         return [.. slots.Select(selector: member => {
             var (kept, first) = OwnPart(indices: indices, instructions: instructions, member: member, slotOf: slotOf);
 
-            return (member, program.Excerpt(indices: kept, rewrite: (source, instruction) => Posed(group: group, instruction: (first.Contains(item: source) ? (instruction with { Blend = ((uint)SdfBlendOp.Union) }) : instruction))));
+            return (member, program.Excerpt(indices: kept, rewrite: (source, instruction) => Posed(group: group, instruction: (first.Contains(item: source) ? (instruction with { Blend = ((uint)SdfBlendOp.Union) }) : instruction)), sampled: sampled));
         })];
     }
     // The slot each shape instruction at `indices` rides, by instruction index, in stream order: the slot its chain's
@@ -530,8 +530,8 @@ public static class SdfMeshAudit {
             faceNormals[triangle] = FaceNormal(a: a, b: b, c: c);
             centroids[triangle] = centroid;
             centroidErrors[triangle] = MathF.Abs(x: Distance(field: field, point: centroid));
-            var slope = field.TryExactGradient(position: Fixed(centroid), gradient: out var exact)
-                ? exact.ToVector3()
+            var slope = field.TryGradient(position: Fixed(centroid), gradient: out var walked, localSpacing: FixedQ4816.FromDouble(value: step))
+                ? walked.ToVector3()
                 : Slope(field: field, point: centroid, step: step);
             var steepness = slope.Length();
 
@@ -687,13 +687,15 @@ public static class SdfMeshAudit {
     /// <param name="program">The field (<see cref="Field"/>, <see cref="ShapeFields"/>).</param>
     /// <param name="field">The evaluator, when this returns <see langword="true"/>.</param>
     /// <param name="refusal">Why no evaluator reads the field, when this returns <see langword="false"/>.</param>
+    /// <param name="glyphAtlas">The atlas bound for glyphs in the program.</param>
+    /// <param name="glyphCell">The bake's minimum cell for lettering in metres.</param>
     /// <returns><see langword="true"/> when the evaluator reads the field.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
-    public static bool TryEvaluator(SdfProgram program, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfFieldEvaluator? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: false)] out string? refusal) {
+    public static bool TryEvaluator(SdfProgram program, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfFieldEvaluator? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: false)] out string? refusal, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) {
         ArgumentNullException.ThrowIfNull(argument: program);
 
         try {
-            field = RenderEvaluator(program);
+            field = RenderEvaluator(program: program, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
             refusal = null;
 
             return true;
@@ -719,8 +721,8 @@ public static class SdfMeshAudit {
     }
 
     // A short tape costs less to walk directly than to index and look up a region.
-    internal static SdfFieldEvaluator RenderEvaluator(SdfProgram program) =>
-        new(program: program, reading: SdfFieldReading.Render, regional: program.Instructions.Count > 32);
+    internal static SdfFieldEvaluator RenderEvaluator(SdfProgram program, Puck.Text.FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f) =>
+        new(program: program, reading: SdfFieldReading.Render, regional: program.Instructions.Count > 32, glyphAtlas: glyphAtlas, glyphCell: glyphCell);
 
     // A dynamic transform as the translation and rotation the group posed its slot at; a shape as itself, detail or not.
     private static IEnumerable<SdfInstruction> Posed(SdfMeshBakeGroup group, SdfInstruction instruction, IReadOnlyDictionary<int, DynamicTransform>? poses = null) {

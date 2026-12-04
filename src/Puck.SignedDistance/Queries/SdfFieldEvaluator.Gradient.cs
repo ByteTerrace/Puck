@@ -12,9 +12,9 @@ namespace Puck.SignedDistance.Queries;
 // point walk does, so a crease answers the face the point reads rather than a blend of the two faces a stencil straddles.
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
-// A walk that meets an op or a formula node the reader has no dual of (a fold that strides materials, a lane erosion, a
-// shape whose reader is hand-written, a varying exponent, the cell noise) answers nothing, and TryFieldGradient takes its
-// six taps.
+// Hand-written primitives can read their own tetrahedral stencil and compose its slope with the point's Jacobian.
+// A walk that meets an op it cannot differentiate, such as a fold that strides materials, leaves the caller to sample
+// the whole field.
 public sealed partial class SdfFieldEvaluator {
     // Set by the dispatch's fallback when the walk reached a formula without a fixed-point dual.
     [ThreadStatic]
@@ -27,6 +27,22 @@ public sealed partial class SdfFieldEvaluator {
     private static FixedGradient3 DualUncoveredPoint() {
         DualMissed = true;
         return default;
+    }
+
+    private static FixedGradient EvaluateShapeEscape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing) {
+        if (instruction.ShapePointAction is SdfShapePointAction.Formula or SdfShapePointAction.Unsupported) { return DualUncovered(); }
+
+        var point = p.Value;
+        var center = EvaluateShapeEscape(instruction: in instruction, p: point);
+        var sum = FixedVector3.Zero;
+
+        foreach (var offset in TetrahedralStencil.FixedOffsets) {
+            var value = EvaluateShapeEscape(instruction: in instruction, p: (point + (offset * spacing)));
+            sum += (offset * (value - center));
+        }
+
+        var slope = (sum / (spacing + spacing + spacing + spacing));
+        return new(Value: center, Gradient: FixedGradients.Dot(a: p, b: slope).Gradient);
     }
 
     // The superellipsoid's |p| · min(r) / r (SuperellipsoidScaledRatio), whose slope is the constant min(r) / r; the
@@ -56,7 +72,7 @@ public sealed partial class SdfFieldEvaluator {
 
     // The point walk's MaskProduct over a dual point: the masks' weight with its slope, each region's distance the winning
     // region's dual and each band's weight the shared formula's dual, so a masked relief's gradient is exact.
-    private static FixedGradient MaskProduct(ReliefMaskFixed[] masks, FixedGradient3 q, ref PowerWork powerWork) {
+    private static FixedGradient MaskProduct(ReliefMaskFixed[] masks, FixedGradient3 q, FixedQ4816 spacing, ref PowerWork powerWork) {
         var weight = (FixedGradient)FixedQ4816.One;
 
         foreach (var mask in masks) {
@@ -69,7 +85,7 @@ public sealed partial class SdfFieldEvaluator {
                     u = FixedGradients.RotateInverse(p: u, q: region.Rotation);
                 }
 
-                distance = FixedGradients.Min(a: distance, b: EvaluateShape(instruction: region.Primitive, p: u, powerWork: ref powerWork));
+                distance = FixedGradients.Min(a: distance, b: EvaluateShape(instruction: region.Primitive, p: u, spacing: spacing, powerWork: ref powerWork));
 
                 if (distance.Value <= mask.Start) { break; }
             }
@@ -84,7 +100,7 @@ public sealed partial class SdfFieldEvaluator {
 
     // Walks a tape at one point in forward mode and answers the distance with its gradient, or refuses a tape that holds an
     // op or formula the reader has no dual of.
-    private bool TryWalkGradient(ReadOnlySpan<int> tape, FixedVector3 world, ReadOnlySpan<FixedQ4816> reaches, out FixedGradient distance) {
+    private bool TryWalkGradient(ReadOnlySpan<int> tape, FixedVector3 world, ReadOnlySpan<FixedQ4816> reaches, FixedQ4816 spacing, out FixedGradient distance) {
         var instructions = m_instructions;
         var cullBounds = m_cullBounds;
         var cullIndex = (reaches.IsEmpty ? cullBounds.Length : 0);
@@ -145,7 +161,7 @@ public sealed partial class SdfFieldEvaluator {
                                 distance: result,
                                 instruction: in instruction,
                                 p: local,
-                                weight: ((instruction.ReliefMasks is { } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: local) : FixedQ4816.One)
+                                weight: ((instruction.ReliefMasks is { } masks) ? MaskProduct(masks: masks, powerWork: ref powerWork, q: local, spacing: spacing) : FixedQ4816.One)
                             );
                             break;
                         }
@@ -172,7 +188,7 @@ public sealed partial class SdfFieldEvaluator {
                                 break;
                             }
 
-                            var candidate = FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, powerWork: ref powerWork), b: distanceScale);
+                            var candidate = FixedGradients.Multiply(a: EvaluateShape(instruction: in instruction, p: local, spacing: spacing, powerWork: ref powerWork), b: distanceScale);
 
                             if (instruction.ScopeScale > 0L) { candidate = ScaleScope(candidate: candidate, scale: instruction.ScopeScale); }
                             // A union is the point walk's strict less-than: an equal candidate leaves the running answer.
@@ -195,19 +211,14 @@ public sealed partial class SdfFieldEvaluator {
         return true;
     }
 
-    /// <summary>Reads the field's gradient at a point by one forward-mode walk (the field formulas' fixed-point dual
-    /// lowering): the slope of the very field <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> answers,
-    /// to the carrier's rounding, in field units per world unit and not normalized, so a loose field's slope reads below
-    /// one. It takes no stencil and no step: where the walk answers, nothing about it depends on a spacing or on how
-    /// finely the carrier resolves positions. At a hard minimum or a clamp it takes the branch the values choose, so a
-    /// crease reads the face the point reads.</summary>
+    /// <summary>Reads the field's unnormalized gradient in one forward-mode walk, in field units per world unit.
+    /// At a hard minimum or clamp it carries the branch chosen by the distance. Primitives without an analytic gradient
+    /// use four taps of their own distance in local coordinates.</summary>
     /// <param name="position">The world-space point to evaluate.</param>
     /// <param name="gradient">The gradient on success; zero on failure.</param>
-    /// <returns><see langword="false"/> when the program declares no shape, the point leaves the frame, or the walk meets
-    /// an op or a formula the dual reader has none of (a fold that strides materials, a primitive whose
-    /// reader is hand-written, a formula node without a fixed-point dual); a caller that must answer there takes a
-    /// stencil.</returns>
-    public bool TryExactGradient(FixedPosition position, out FixedVector3 gradient) {
+    /// <param name="localSpacing">The spacing of a primitive's local taps, or zero for the default of one millimetre.</param>
+    /// <returns><see langword="false"/> when the point leaves the frame or the walk meets an operation it cannot differentiate.</returns>
+    public bool TryGradient(FixedPosition position, out FixedVector3 gradient, FixedQ4816 localSpacing = default) {
         gradient = FixedVector3.Zero;
 
         if (!TryWorldPoint(position: position, worldPosition: out var world)) {
@@ -215,16 +226,19 @@ public sealed partial class SdfFieldEvaluator {
         }
 
         FixedGradient distance;
+        var spacing = (localSpacing > FixedQ4816.Zero) ? localSpacing : DefaultLocalSpacing;
 
         if ((m_regions is not null) && TryRegionTape(point: world, tape: out var tape)) {
-            if (!TryWalkGradient(distance: out distance, reaches: [], tape: tape, world: world)) { return false; }
+            if (!TryWalkGradient(distance: out distance, reaches: [], spacing: spacing, tape: tape, world: world)) { return false; }
         } else {
             _ = FillPointReaches(margin: 0L, reaches: out var reaches, worldPosition: world);
 
-            if (!TryWalkGradient(distance: out distance, reaches: reaches, tape: [0, m_instructions.Length], world: world)) { return false; }
+            if (!TryWalkGradient(distance: out distance, reaches: reaches, spacing: spacing, tape: [0, m_instructions.Length], world: world)) { return false; }
         }
         SdfQueryWork.ProcessWork.Count(kind: SdfQueryWork.GradientWalks);
         gradient = distance.Gradient;
         return true;
     }
+
+    private static readonly FixedQ4816 DefaultLocalSpacing = FixedQ4816.FromDouble(value: 0.001);
 }

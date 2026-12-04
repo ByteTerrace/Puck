@@ -13,11 +13,10 @@ SdfDual3 sdfScalePoint(SdfDual3 p, float3 scale) {
 
 SdfDual3 sdfRotatePlanePoint(SdfDual3 p, uint u, uint v, float rate, uint driver, float offset) {
     SdfDual angle = sdfdMultiply(rate, sdfdSubtract(sdfdComponent(p, driver), offset));
-    SdfDual c = sdfdCos(angle);
-    SdfDual s = sdfdSin(angle);
+    SdfDual2 sinCos = sdfdSinCos(angle);
     SdfDual pu = sdfdComponent(p, u);
     SdfDual pv = sdfdComponent(p, v);
-    return sdfdWithComponent(sdfdWithComponent(p, u, sdfdAdd(sdfdMultiply(c, pu), sdfdMultiply(s, pv))), v, sdfdSubtract(sdfdMultiply(c, pv), sdfdMultiply(s, pu)));
+    return sdfdWithComponent(sdfdWithComponent(p, u, sdfdAdd(sdfdMultiply(sdfdY(sinCos), pu), sdfdMultiply(sdfdX(sinCos), pv))), v, sdfdSubtract(sdfdMultiply(sdfdY(sinCos), pv), sdfdMultiply(sdfdX(sinCos), pu)));
 }
 
 SdfDual3 sdfElongatePoint(SdfDual3 p, float3 extents) {
