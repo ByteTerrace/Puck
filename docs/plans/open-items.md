@@ -261,6 +261,8 @@ cannot see the text of the owner's permission prompts.
 
 **How every partner session works** (the owner's rulings; AGENTS.md holds
 the full text):
+- **Claude lanes only.** The partner machines use neither Codex nor
+  Antigravity at present; only the lead machine does.
 - **Proper fixes only, with no rush.** A partner takes no workaround,
   stopgap, scratch copy of the tree, by-hand substitute for a refused tool,
   or loosened test. When the proper mechanism is missing, the partner builds

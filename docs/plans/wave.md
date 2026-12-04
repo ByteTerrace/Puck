@@ -48,8 +48,8 @@ and reports at the first landing window. Only the lead merges into
 ## Landing
 
 Whatever has reached `origin` at a landing time lands together in one batch
-on `lead/winter`. The lead names the times in its first message of the wave
-and writes them here.
+on `lead/winter`. Windows open every three hours on US Central time, starting at
+03:00 (03:00, 06:00, 09:00 and so on).
 
 ## Items
 
