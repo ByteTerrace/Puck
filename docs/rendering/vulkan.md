@@ -494,6 +494,20 @@ command buffers begun for resubmission while pending. `VulkanImportedWritableIma
 two barriers. The Direct3D 11 reader opens the texture and the fence by their handles and waits for
 the value on its own device.
 
+Off Windows there is no Direct3D device to share with, and a camera view exported to a probe and the
+probe's own output ring are images of the Vulkan render device alone, read and written by a kernel
+on that device (`GpuDeviceProbeKernelHost`) on the same queue. Nothing is imported or exported and no
+external-memory or external-semaphore extension is involved: a slot is published only after the
+submission that wrote it was handed to the submitter, the kernel's submission follows it, and the
+kernel's pipeline barriers order its reads after those writes, since a barrier's first
+synchronization scope holds every command earlier in the queue's submission order ([Vulkan
+specification, "Synchronization and Cache Control": submission order and pipeline
+barriers](https://docs.vulkan.org/spec/latest/chapters/synchronization.html); [Arntzen, "Yet another
+blog explaining Vulkan synchronization"](https://themaister.net/blog/2019/08/14/yet-another-blog-explaining-vulkan-synchronization/),
+which states the same: a barrier waits on every command submitted to the queue before it). The
+reader holds the slot until its own fence has signalled, so the producer's next write is not
+recorded under the read.
+
 ---
 
 ## Pipeline cache

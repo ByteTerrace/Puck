@@ -592,6 +592,7 @@ public sealed partial class ShaderCompiler {
             Stage: stage,
             Steps: StepsOf(
                 entryPoint: stage.EntryPoint,
+                probeKernel: stage.ProbeKernel,
                 spirvOptimization: SpirvOptimization,
                 stage: stage.Stage,
                 tier: tier
@@ -737,7 +738,7 @@ public sealed partial class ShaderCompiler {
     private static string SerializeDescriptor(ShaderCompilationRequest descriptor) =>
         string.Join(
             separator: "\n",
-            values: descriptor.Stages.Select(selector: static stage => $"{stage.Stage}|{stage.Path}|{stage.EntryPoint}|{stage.Source}")
+            values: descriptor.Stages.Select(selector: static stage => $"{stage.Stage}|{stage.Path}|{stage.EntryPoint}|{stage.ProbeKernel}|{stage.Source}")
         );
     private static string FirstPath(ShaderCompilationRequest descriptor) => descriptor.Stages[0].Path;
     private static string StageName(ShaderStage stage) => stage switch { ShaderStage.Vertex => "vert", ShaderStage.Fragment => "frag", _ => "comp" };

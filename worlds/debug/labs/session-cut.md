@@ -73,7 +73,10 @@ lighting converged, `world.exposure` steady).
    without the last picture's colour; judge it only beside the readout.
 3. **The probe.** `probe.status screen-meter` reads a run with readings before
    the cut. After the cut it reports the run ended with "view export withheld",
-   and after the return a new run.
+   and after the return a new run. The check runs on every host: on Windows the
+   kernel runs on a Direct3D 11 device of its own, reading the camera's export
+   as a shared texture, and on Linux it runs on the Vulkan render device itself,
+   reading the export as one of that device's images.
 4. **The comparison.** `world.compare hold` before the cut. After it,
    `world.compare diff` is refused, and a hold taken after the return is
    accepted.

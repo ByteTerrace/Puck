@@ -100,7 +100,9 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     public WorldImageProducers Producers => m_producers;
 
     // Whether the host exports shared Direct3D 12 surfaces, on either backend (a Direct3D 12 host samples them directly, a
-    // Vulkan host imports them), on a platform that has them. A capture rides the GPU transport only where this holds.
+    // Vulkan host imports them), on a platform that has them. A capture rides the GPU transport only where this holds, and
+    // a probe kernel runs on a device of its own only where this holds; otherwise on the render device.
+    [System.Runtime.Versioning.SupportedOSPlatformGuard("windows10.0.10240")]
     private readonly bool m_exportsSurfaces;
     // The backend-neutral surface-transfer factory — the Vulkan host's camera GPU tier imports its shared camera
     // targets through it (the D3D12 host samples its own resources directly and never calls it for the camera).

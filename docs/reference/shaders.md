@@ -1741,23 +1741,38 @@ root is what an SDR display shows.
 ## Probe kinds (`puck.probe.manifest.v1`)
 
 A probe kind is data: one `<id>.puck.probe.json` manifest, found by `ProbeKindCatalog.Scan` under a deploy's `Assets/Probes`
-tree. A KERNEL-class kind also ships an HLSL source beside it. The build
-compiles each entry point the kernel block names to Direct3D 11 compute
-bytecode (`cs_5_0`), written beside the source as `<stem>.<entry>.dxbc`
-(`ProbeKindManifest.KernelBytecodePath`) by the shared recipe's
-`CompileDirect3D11Kernels` target for every `Direct3D11KernelSource` item, and a kernel
-host creates the kernel from that bytecode on its own Direct3D 11 device, so
-nothing compiles there. The compile is handed no include handler, so the build
-task expands each quoted `#include` alone on its line (the probe kernels share
-`probe-accumulate.hlsli`) before it compiles, and a kernel's bytecode is stale
-when its source or any file it includes is newer. The host is the camera graph a camera trigger names, or,
+tree. A KERNEL-class kind also ships an HLSL source beside it, declared as one
+`ProbeKernelSource` item per entry point (its `Entry` metadata). The build
+compiles each entry point to the bytecode each kernel host runs, written beside
+the source and named by `ProbeKindManifest.KernelBytecodePath` from the host's
+`IProbeKernelHost.BytecodeExtension`, and a kernel host creates the kernel from
+that bytecode, so nothing compiles there:
+
+- **Direct3D 11 compute bytecode** (`cs_5_0`) as `<stem>.<entry>.dxbc`, on
+  Windows only, by the shared recipe's `CompileDirect3D11Kernels` target, for a
+  camera graph's kernel and for the Windows rendered host on its own Direct3D 11
+  device. The compile is handed no include handler, so the build task expands
+  each quoted `#include` alone on its line (the probe kernels share
+  `probe-accumulate.hlsli`) before it compiles, and a kernel's bytecode is stale
+  when its source or any file it includes is newer.
+- **SPIR-V** as `<stem>.<entry>.spv`, wherever the build compiles SPIR-V, by the
+  shared shader build (a `PuckShaderOutput` carrying the entry point as
+  `KernelEntry`), for the rendered host on a Vulkan render device
+  (`GpuDeviceProbeKernelHost`). It compiles under `ProbeKernelBindings`, which
+  places the kernel's `bN`, `tN` and `uN` registers at bindings `N`, `16 + N` and
+  `32 + N` of descriptor set 0 and leaves its storage image's format unknown, so
+  the R8G8B8A8 output ring is written without a format qualifier (the device's
+  `shaderStorageImageWriteWithoutFormat` feature).
+
+The host is the camera graph a camera trigger names, or,
 for a kernel whose trigger socket reads a view or another probe and that binds
-no camera, the render adapter's own host, which cycles the kernel whenever its
-trigger publishes a frame. The camera frame converter's YUY2, NV12 and L8
+no camera, the rendered host, which cycles the kernel whenever its trigger
+publishes a frame. The camera frame converter's YUY2, NV12 and L8
 conversion kernels (`camera-conversion.hlsl` in `Puck.Platform.Windows`) are
 `Direct3D11KernelSource` items too, and read the stream's colorimetry from a
 constant buffer rather than from generated source. Direct3D 11 exists only on
-Windows, so a build elsewhere writes no kernel bytecode. `Puck.World`'s probes document rows (`probes.
+Windows, so a build elsewhere writes only the SPIR-V, and a camera-triggered
+kernel has no host there. `Puck.World`'s probes document rows (`probes.
 probes[].kind`) select a kind by id; the document never states where it
 runs, only the kind's own `class`.
 

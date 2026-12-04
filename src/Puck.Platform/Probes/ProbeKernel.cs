@@ -32,19 +32,26 @@ public abstract record ProbeKernelInput {
     /// lit frame then the unlit frame.</summary>
     /// <param name="Kind">The strobing sensor.</param>
     public sealed record StrobePair(CameraSensor Kind) : ProbeKernelInput;
-    /// <summary>An external shared ring the kernel's host opens read-only on its own device — one register, bound to the
-    /// ring's latest published slot each cycle, or a null SRV on a cycle with no published slot yet. A slot published
-    /// with a nonzero fence value is read only once the ring's shared fence reaches it: the host queues that wait on its
-    /// own device ahead of the cycle's dispatch.</summary>
+    /// <summary>A rendered ring the kernel reads — one register, bound to the ring's latest published slot each cycle,
+    /// or no image on a cycle with no published slot yet. A host on its own device opens the ring's shared textures
+    /// read-only; a slot published with a nonzero fence value is read only once the ring's shared fence reaches it, a
+    /// wait the host queues on its own device ahead of the cycle's dispatch. A host on the render device reads
+    /// <paramref name="Images"/> directly, after the writes its queue already holds.</summary>
     /// <param name="Width">The ring's width in pixels.</param>
     /// <param name="Height">The ring's height in pixels.</param>
     /// <param name="Format">The ring's pixel format.</param>
     /// <param name="SharedTargetHandles">The ring's shared textures (opaque NT handles on Windows): one for a view
-    /// export, two or more for a probe output.</param>
+    /// export, two or more for a probe output; zeros for a ring that is not shared.</param>
     /// <param name="Slots">The publication the host acquires the latest completed slot from.</param>
     /// <param name="SharedFenceHandle">The shared fence the ring's producer signals after each write, whose value each
-    /// publication names, or zero when every write has finished before it is published.</param>
-    public sealed record Ring(int Width, int Height, GpuPixelFormat Format, IReadOnlyList<nint> SharedTargetHandles, ISharedSlotRing Slots, nint SharedFenceHandle) : ProbeKernelInput;
+    /// publication names, or zero when every write has finished before it is published, or is queued ahead on the
+    /// reader's own queue.</param>
+    /// <param name="Images">The ring's images on the render device in slot order, which a host on that device binds, or
+    /// <see langword="null"/> for a ring made on another device.</param>
+    /// <param name="ImageLayout">The layout <paramref name="Images"/> rest in between writes, which a host on the render
+    /// device moves a slot from to read it and back after: <see cref="GpuImageLayout.External"/> for a view export,
+    /// <see cref="GpuImageLayout.ShaderReadOnly"/> for a probe output.</param>
+    public sealed record Ring(int Width, int Height, GpuPixelFormat Format, IReadOnlyList<nint> SharedTargetHandles, ISharedSlotRing Slots, nint SharedFenceHandle, IReadOnlyList<IGpuImage>? Images = null, GpuImageLayout ImageLayout = GpuImageLayout.ShaderReadOnly) : ProbeKernelInput;
     /// <summary>An optional socket left unbound — one register, always a null SRV.</summary>
     public sealed record Unbound() : ProbeKernelInput;
 }
@@ -62,21 +69,25 @@ public static class ProbeKernelInputLimits {
 /// <param name="Width">The ring's width in pixels.</param>
 /// <param name="Height">The ring's height in pixels.</param>
 /// <param name="TargetFormat">The ring's pixel format.</param>
-/// <param name="SharedTargetHandles">The ring's shared textures (opaque NT handles on Windows), two or more.</param>
+/// <param name="SharedTargetHandles">The ring's shared textures (opaque NT handles on Windows), two or more; zeros for a
+/// ring that is not shared.</param>
 /// <param name="Slots">The publication the consumer acquires completed slots from; configured for the ring's size.</param>
 /// <param name="SharedFenceHandle">The consumer's shared fence the kernel signals after each write, or zero to keep the
-/// CPU wait.</param>
-public readonly record struct ProbeKernelOutput(int Width, int Height, GpuPixelFormat TargetFormat, IReadOnlyList<nint> SharedTargetHandles, LatestSlotPublication Slots, nint SharedFenceHandle);
+/// CPU wait, or when the kernel writes on the consumer's own queue.</param>
+/// <param name="Images">The ring's images on the render device in slot order, which a host on that device writes and
+/// leaves in <see cref="GpuImageLayout.ShaderReadOnly"/>, or <see langword="null"/> for a ring made on another
+/// device.</param>
+public readonly record struct ProbeKernelOutput(int Width, int Height, GpuPixelFormat TargetFormat, IReadOnlyList<nint> SharedTargetHandles, LatestSlotPublication Slots, nint SharedFenceHandle, IReadOnlyList<IGpuImage>? Images = null);
 /// <summary>One kernel-class probe's request: the kernel's precompiled entry points, the packed constant-buffer bytes
 /// bound from the kind's config, its declared sockets, which socket's new frame triggers a cycle, and its optional
-/// texture output. The kernel runs on its host's own device and worker thread, which creates it from the bytecode and
-/// compiles nothing.</summary>
+/// texture output. The kernel runs on its host's device, which creates it from the bytecode and compiles nothing.</summary>
 /// <param name="AccumulateEntry">The name of the per-pixel entry point, dispatched over the output extent when an
 /// output is declared, else over the trigger input's extent.</param>
-/// <param name="AccumulateBytecode">The per-pixel entry point's Direct3D 11 compute bytecode (<c>cs_5_0</c>), as the
-/// build compiles it.</param>
+/// <param name="AccumulateBytecode">The per-pixel entry point's bytecode, as the build compiles it for the host
+/// (<see cref="IProbeKernelHost.BytecodeExtension"/>).</param>
 /// <param name="FinalizeEntry">The name of the single-dispatch entry point that writes the reading's channels.</param>
-/// <param name="FinalizeBytecode">The single-dispatch entry point's Direct3D 11 compute bytecode.</param>
+/// <param name="FinalizeBytecode">The single-dispatch entry point's bytecode, as the build compiles it for the
+/// host.</param>
 /// <param name="Constants">The packed constant-buffer bytes, in the kind manifest's declared field order.</param>
 /// <param name="ChannelCount">The number of channels the kind declares.</param>
 /// <param name="RateHz">The cycle ceiling; trigger frames arriving faster are skipped.</param>
@@ -113,11 +124,17 @@ public readonly record struct ProbeKernelRequest(
         ? (Inputs[Trigger] as ProbeKernelInput.Ring)
         : null);
 }
-/// <summary>A device that hosts kernel-class probes on its own worker: a kernel is attached once, runs after each of
-/// its trigger socket's new frames with every declared input bound, and publishes readings (and its output slot) before
-/// the worker moves on. A camera graph hosts the kernels its sensors trigger; the render adapter's own host
-/// (<see cref="IRenderedProbeKernelHost"/>) hosts the kernels a rendered source triggers.</summary>
+/// <summary>A device that hosts kernel-class probes: a kernel is attached once, runs after each of its trigger socket's
+/// new frames with every declared input bound, and publishes readings and its output slot. A camera graph hosts the
+/// kernels its sensors trigger; a rendered host (<see cref="IRenderedProbeKernelHost"/>) hosts the kernels a rendered
+/// source triggers.</summary>
 public interface IProbeKernelHost {
+    /// <summary>Gets the extension, with its dot, of the kernel bytecode the host's device runs, which names the file the
+    /// build writes for each entry point: <c>.dxbc</c> (Direct3D 11 <c>cs_5_0</c>) or <c>.spv</c> (SPIR-V placed by
+    /// <see cref="ProbeKernelBindings"/>).</summary>
+    string BytecodeExtension { get; }
+
+
     /// <summary>Tries to attach a kernel. Its shaders are created on the worker; a refusal after attachment surfaces as
     /// the run's <see cref="IProbeKernelRun.Fault"/> with <see cref="IProbeKernelRun.IsEnded"/> set.</summary>
     /// <param name="request">The kernel request.</param>
@@ -127,17 +144,19 @@ public interface IProbeKernelHost {
     /// <returns><see langword="true"/> if the request was accepted by this host.</returns>
     bool TryAttachKernel(in ProbeKernelRequest request, PublishBuffer<ProbeReading> ring, [NotNullWhen(true)] out IProbeKernelRun? run, out string fault);
 }
-/// <summary>The kernel host on the render adapter's own device, for kernels whose trigger socket reads a rendered source
-/// (a view export or another probe's output) and whose sockets bind no camera. Its worker wakes on
-/// <see cref="Signal"/> and runs every attached kernel whose trigger ring published since that kernel last ran.
-/// Disposing it ends every run and releases the device on the worker.</summary>
+/// <summary>The kernel host for kernels whose trigger socket reads a rendered source (a view export or another probe's
+/// output) and whose sockets bind no camera: a device of its own on the render adapter, whose worker
+/// <see cref="Signal"/> wakes (<see cref="IProbeKernelHostService"/>), or the render device itself, whose submission
+/// thread <see cref="Signal"/> runs on (<see cref="GpuDeviceProbeKernelHost"/>). Each signal runs every attached kernel
+/// whose trigger ring published since that kernel last ran. Disposing it ends every run and releases what the runs
+/// hold.</summary>
 public interface IRenderedProbeKernelHost : IProbeKernelHost, IDisposable {
-    /// <summary>Wakes the worker to run every kernel whose trigger ring has published since it last ran. The render thread
-    /// calls it once a frame; it never blocks.</summary>
+    /// <summary>Runs, or wakes the worker to run, every kernel whose trigger ring has published since it last ran. The
+    /// render thread calls it once a frame; it never blocks.</summary>
     void Signal();
 }
 /// <summary>Opens the render adapter's kernel host (<see cref="IRenderedProbeKernelHost"/>) on a platform whose kernels
-/// run on a device of their own.</summary>
+/// run on a device of their own beside the render device, reading rings the render device shares with it.</summary>
 public interface IProbeKernelHostService {
     /// <summary>Tries to open a kernel host on the adapter the render device runs on.</summary>
     /// <param name="adapterLuid">The render adapter's LUID.</param>
@@ -146,7 +165,8 @@ public interface IProbeKernelHostService {
     /// <returns>Whether the host opened.</returns>
     bool TryOpen(long adapterLuid, [NotNullWhen(true)] out IRenderedProbeKernelHost? host, out string fault);
 }
-/// <summary>The kernel host service of a platform with no kernel device: every open is refused by name.</summary>
+/// <summary>The kernel host service of a platform with no kernel device beside the render device: every open is refused
+/// by name, and a rendered kernel runs on the render device (<see cref="GpuDeviceProbeKernelHost"/>).</summary>
 public sealed class NullProbeKernelHostService : IProbeKernelHostService {
     /// <inheritdoc/>
     public bool TryOpen(long adapterLuid, [NotNullWhen(true)] out IRenderedProbeKernelHost? host, out string fault) {
