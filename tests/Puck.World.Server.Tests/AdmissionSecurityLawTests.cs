@@ -753,6 +753,81 @@ public sealed class AdmissionSecurityLawTests {
             identity.Key.Dispose();
         }
     }
+    /// <summary>A remote peer that joins over the wire, drops its connection and parks, then reconnects under the same
+    /// verified identity and resumes its parked body, is recorded on one tape that replays bit-identically: the join, the
+    /// park and the resume each reach the tape as the ordered event the live tick applied, and the resumed generation's
+    /// re-minted Drive row authorizes a peer-principal SnapPose on both sides.</summary>
+    [Fact]
+    public async Task RecordedRemoteJoinParkAndResume_ReplaysBitIdentically() {
+        using var stateDirectory = new TemporaryDirectory(prefix: "puck-replay-");
+
+        var identity = GenerateIdentity(subject: "replay-park-peer");
+        var name = $"admission-park-{Guid.NewGuid():N}";
+
+        try {
+            var drive = new WorldAdmissionGrant(Capability: WorldCapability.Drive, Subject: GrantSubject.Body(index: PeerBodyIndex), Budget: 100);
+            var document = BuildAdmissionDocument(entry: BuildEntry(grants: [drive], identity: identity));
+
+            document = (document with { PopulationRaw = (document.Population with { ReconnectGraceSeconds = 60.0f }) });
+
+            using var fixture = Fixtures.FreshServer(definition: document);
+            var transport = new LoopbackTransport(server: fixture.Server);
+            var tape = new WorldReplayTape(
+                stateRoot: new WorldStateRoot(path: stateDirectory.RootPath),
+                liveServer: fixture.Server,
+                profiles: fixture.Server.Profiles,
+                transport: transport,
+                engines: [],
+                machineHostFactory: Fixtures.MachineHostFactory,
+                addonHostFactory: static (_, _) => new NullAddonHost()
+            );
+
+            Assert.True(condition: tape.TryBeginRecording(name: name, refusal: out var refusal), userMessage: refusal);
+
+            using var host = StartHost(clock: out _, server: fixture.Server);
+            var joined = await AdmitAsync(fixture: fixture, host: host, identity: identity, tape: tape);
+
+            // The drop reaches the tick thread as host work; drain and step it here, as the pump would, until it parks.
+            joined.Client.Dispose();
+            while (!fixture.Server.Population.IsParked(index: PeerBodyIndex)) {
+                await host.WaitForPendingWorkAsync(cancellationToken: TestToken);
+                host.DrainPending();
+                fixture.Step();
+                tape.NoteTick();
+            }
+
+            var resumed = await AdmitAsync(fixture: fixture, host: host, identity: identity, tape: tape);
+
+            using (resumed.Client) {
+                Assert.Equal(expected: joined.PeerIndex, actual: resumed.PeerIndex);
+                Assert.Equal(expected: joined.Generation, actual: resumed.Generation);
+                Assert.False(condition: fixture.Server.Population.IsParked(index: PeerBodyIndex));
+
+                transport.SubmitCommand(command: new WorldCommand.SnapPose(
+                    Principal: Principal.Peer(index: resumed.PeerIndex, generation: resumed.Generation),
+                    EntityIndex: PeerBodyIndex,
+                    Position: new Vector3(x: 5f, y: 2f, z: -3f),
+                    YawRadians: 0.5f,
+                    PitchRadians: 0f,
+                    RollRadians: 0f,
+                    Mode: SnapPoseMode.Pose
+                ));
+                fixture.Step();
+                tape.NoteTick();
+
+                var result = tape.StopRecording();
+                var events = tape.Read(name: name).Ticks.SelectMany(selector: static tick => tick.Authority).Select(selector: static entry => entry.GetType().Name).ToList();
+
+                Assert.Equal(expected: 2, actual: events.Count(predicate: static kind => (kind == "PeerAdmitted")));
+                Assert.Equal(expected: 1, actual: events.Count(predicate: static kind => (kind == "PeerDisconnected")));
+                Assert.Null(@object: result.VerifyFault);
+                Assert.True(condition: result.Verdict!.Primary.Match, userMessage: result.Verdict.Primary.Describe());
+                Assert.Equal(expected: -1, actual: result.Verdict.Primary.DivergedAt);
+            }
+        } finally {
+            identity.Key.Dispose();
+        }
+    }
     /// <summary>Finding 3 (P1): a connection that completes the Hello version door but then withholds its identity
     /// frame entirely must be closed by the server's OWN handshake deadline — never held open indefinitely. The
     /// control, run first against the SAME host, is an ordinary connection that completes the whole handshake
