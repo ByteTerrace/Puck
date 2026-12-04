@@ -65,7 +65,7 @@ public sealed class DocumentSymbols {
                 case CallExpressionNode call:
                     Call(name: call.Name, source: source, span: span, statement: (parent is ExpressionStatementNode));
                     break;
-                case OperandExpressionNode { Syntax: { } syntax, Form: not DocumentValueForm.Key }:
+                case OperandExpressionNode { Syntax: { } syntax }:
                     WalkOperand(hidden: [], node: syntax, source: source, span: span);
                     break;
                 case ExportNode export:

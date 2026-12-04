@@ -176,5 +176,5 @@ The same discipline applies whenever you compare `world.counters gpu` counts by 
   them: [SDF frame rendering](frame-rendering.md).
 - The shading terms these levers isolate:
   [Lighting and shading](lighting-and-shading.md).
-- The live levers, cost sheet, and verification procedure for kernel work:
-  [the rendering skill](../../../../.claude/skills/rendering/SKILL.md).
+- The live levers and cost readings for kernel work:
+  [performance and cost](../../../../.claude/skills/rendering/SKILL.md#performance-and-cost).

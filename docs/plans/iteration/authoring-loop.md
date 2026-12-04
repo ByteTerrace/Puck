@@ -4,9 +4,9 @@ An author changes one value in a `.puck` file and waits to see it. This memo
 follows that wait from the keystroke to the frame and back to the file, says
 where the time and memory go as the code stands, and designs the loop Puck
 should have. It is the design behind step 3 of
-[the iteration plan](../iteration.md#order-of-work). It stops at the World-side
+[the iteration plan](../iteration.md#open-work). It stops at the World-side
 door a small edit enters by, which that plan's
-[live edit path](../iteration.md#the-live-edit-path-step-3) describes, and at
+[live edit path](../iteration.md#open-work) describes, and at
 the bake's keys.
 
 ## Summary
@@ -361,7 +361,7 @@ Its limits are these:
   (`PuckWorldLoader.TryBootComposition`). A hosted world's origin is a store.
   World Studio's is browser storage.
 
-[The modeling plan](../modeling-authoring.md#decision-4-what-the-running-world-contributes)
+[The modeling plan](../modeling-authoring.md#the-decisions)
 already settled the principle the fix rests on: a lowering keeps a per-field
 inverse, or the save refuses it by name.
 
@@ -604,7 +604,7 @@ and a large one for shipping.
 discard what the session changed.
 
 **The seam with the iteration plan.** Its
-[live edit path](../iteration.md#the-door-the-authoring-loop-asks-for) owns
+[live edit path](../iteration.md#open-work) owns
 the door: how a small change is admitted, classified and shown. The door takes
 a keyed delta with the revision it was made against (`WorldRebuildRequest`
 carrying a `WorldReloadDelta`), which is all this memo needs; where the two
@@ -633,7 +633,7 @@ session.
    - a default or a literal inside a template body, which every expansion
      shares;
    - a computed value, editable only where its lowering declares an inverse
-     ([the modeling plan's rule](../modeling-authoring.md#decision-4-what-the-running-world-contributes));
+     ([the modeling plan's rule](../modeling-authoring.md#the-decisions), decision 4);
    - a generated value with no author-facing site.
 3. **How far the edit reaches.** Before writing, the session applies the
    candidate source edit and takes the delta it produces. If that delta is
@@ -645,7 +645,7 @@ session.
 4. **What cannot be placed** is refused by name with the generator's
    location, as today. The JSON delta over the source as its basis stays the
    fallback the refusal offers, never the default
-   ([the editor plan's decision](../editor.md#decisions)).
+   ([the editor plan's decision](../editor.md)).
 5. **A new row** made by duplicating a generated one is written as its
    generator's call with the new id, not as a printed row.
 6. **Text.** Only the chosen spans change, as now. The statements the save
@@ -859,7 +859,7 @@ stage order is in [the duplicates](#duplicates-to-remove).
    `WorldDocument.ReloadInstallKindOf`), which validates the rows it moves
    once; no intermediate replay document is validated. The session's arena,
    deals and draws carry over. The
-   [live edit path](../iteration.md#the-live-edit-path-step-3) describes the
+   [live edit path](../iteration.md#open-work) describes the
    mechanisms and counters. Section-scoped admission for remote authors stays
    with the [published-world decision](#what-the-owner-settled). *Check:* a
    one-colour save in the debug world reads one row per delivery
@@ -955,7 +955,7 @@ stage order is in [the duplicates](#duplicates-to-remove).
   bakes, `builds=0`, and a relight of the whole window, since the materials
   key moves. It gives step 4 its first seconds for a saved look edit, and says
   how much of what remains is the lighting work in
-  [the iteration plan](../iteration.md#order-of-work).
+  [the iteration plan](../iteration.md#open-work).
 - **World Studio on the debug world.** Run the studio's island check on the
   debug world as it stands. The native compile peaks above 2 GB, which is
   near what a browser allows a 32-bit WebAssembly module (4 GB at most), and

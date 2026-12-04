@@ -740,7 +740,7 @@ its missing entry points would read. `AdapterTelemetryRecorder` reads on its own
 timer so a frame thread never waits on the driver, and `AdapterTelemetrySummary`
 judges a span: the adapter's graphics clock held below its ceiling while loaded, with
 no power or thermal clock event to explain it, is what a profiler's clock lock looks
-like. The benchmark's conditions use it ([the verdict](../plans/benchmark.md#comparing-runs)).
+like. The benchmark's conditions use it ([the benchmark plan](../plans/benchmark.md)).
 
 Extension discovery and its load contexts (`PuckExtensionDiscovery`,
 `PuckExtensionLoadContext`) and the `HostedControl` contribution also live in

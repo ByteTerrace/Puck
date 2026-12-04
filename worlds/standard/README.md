@@ -244,8 +244,7 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `climbAction` takes a holdable wall by walking or falling into it, spends `stamina` while moving on the face, leaps
   on the jump channel, lets go on the context button (`interact`, which also leaves a terminal), climbs faster while
   `run` is held, as it walks and flies faster, swings round outside corners and mantles over the top; it restores
-  stamina on the ground and fall rows through `restore`. [The climbing plan](../../docs/plans/climbing.md) holds the
-  design and the open work.
+  stamina on the ground and fall rows through `restore` ([play decisions](../../docs/decisions/play.md)).
 - `jetpackAction` is flight mode on the `flight` press: thrust, hover and boost, spending `flightFuel`.
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
@@ -541,7 +540,7 @@ the camera never changes which push climbs.
 
 `motion.puck` supplies `walkMotion()` and `easedTimedMove`. Use the latter
 in a kit action to specify its travel, signed yaw and duration with a smooth
-start and end. [Timed moves](../../.claude/skills/puck-world/references/documents-motion.md#timed-moves)
+start and end. [Timed moves](../../docs/reference/physics.md#the-motion-program-core-motion)
 
 The standard's controls are a minimal base ([the decision](../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
 the keyboard binds the console key, WASD, Left Shift and Space, the pad binds its neutral page, and every page held on a
@@ -612,4 +611,4 @@ To replace a keyed list, begin it with `{ $replace: true }`; to remove a row,
 declare its id with `$drop: true`. Imports that disagree on the same field need
 an explicit override in the importing document. An author can also import only
 `controls` or `skin`, or omit this package and author a complete replacement.
-See [document composition](../../.claude/skills/puck-world/references/documents-composition.md#document-composition-basis-and-imports).
+See [document composition](../../docs/authoring/README.md#using-a-module-more-than-once).

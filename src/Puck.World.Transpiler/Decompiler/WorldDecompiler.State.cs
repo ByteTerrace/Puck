@@ -71,22 +71,14 @@ public static partial class WorldDecompiler {
             );
             foreach (var spaceNode in spaces!) {
                 if (spaceNode is JsonObject spaceObj) {
-                    var spaceName = (spaceObj["name"]?.ToString() ?? "default");
-                    var model = (spaceObj["model"]?.ToString() ?? "");
-                    var revision = (spaceObj["revision"]?.ToString() ?? "");
-                    // A document read from text backs its numbers with JsonElement, one the emitter just produced
-                    // backs them with the boxed CLR type, so the read must name the widest integral form.
-                    var dims = ((
-                        (spaceObj["dimensions"] is JsonValue dimensionsValue) &&
-                        dimensionsValue.TryGetValue<long>(value: out var dimensions)
-                    )
-                        ? ((int)dimensions)
-                        : 0
-                    );
-
-                    sb.AppendLine(
-                        CultureInfo.InvariantCulture,
-                        $"{indent}        space {spaceName} {{ model: {PuckStrings.Write(value: model)}  revision: {PuckStrings.Write(value: revision)}  dimensions: {dims} }}"
+                    DecompileNamedBlock(
+                        sb,
+                        "space",
+                        spaceObj["name"]?.ToString() ?? "default",
+                        spaceObj,
+                        indentLevel: (indentLevel + 2),
+                        excludedKeys: ["name"],
+                        holder: typeof(Puck.State.StateSpace)
                     );
                 }
             }
@@ -502,7 +494,7 @@ public static partial class WorldDecompiler {
         var rowSpace = row["space"]?.ToString();
 
         if (isTable) {
-            var header = new StringBuilder(value: $"{indent}table {name}{EnumAnnotation(row: row)}");
+            var header = new StringBuilder(value: $"{indent}table {name}{RowAnnotation(row: row, kind: kind)}");
 
             if (!string.IsNullOrEmpty(value: embedsPair.VectorRowName)) {
                 if ((spaceCount > 1) && !string.IsNullOrEmpty(value: embedsPair.SpaceName)) {
@@ -569,7 +561,7 @@ public static partial class WorldDecompiler {
                 $"{indent}}}"
             );
         } else {
-            var header = new StringBuilder(value: $"{indent}slot {name}{EnumAnnotation(row: row)}");
+            var header = new StringBuilder(value: $"{indent}slot {name}{RowAnnotation(row: row, kind: kind)}");
 
             if (row["value"] is { } valueNode) {
                 header.Append(value: $" = {(enums?.Spell(enumName: row["enum"]?.ToString(), value: valueNode) ?? FormatStateScalarLiteral(
@@ -668,13 +660,7 @@ public static partial class WorldDecompiler {
                 }
                 return $"vector({PuckStrings.Write(value: vecStr)})";
             case "Fixed":
-                // Already a decimal-text JSON string (see the emitter's LowerStateFixedValue). A whole-number
-                // value's exact expansion carries no point (FixedPointText.TryFormatRaw skips a zero fraction), so a
-                // point is added when the text lacks one — the kind is inferred from a literal's own shape, and a
-                // bare "0" reads as Int.
-                var fixedText = node.ToString();
-
-                return (fixedText.Contains(value: '.') ? fixedText : $"{fixedText}.0");
+                return node.ToString();
             case "Text":
                 return PuckStrings.Write(value: node.ToString());
             case "Bool":
@@ -857,9 +843,9 @@ public static partial class WorldDecompiler {
         enumValue.TryGetValue<string>(value: out var enumName) &&
         IdentifierSpelling.IsName(text: enumName)
     ));
-    private static string EnumAnnotation(JsonObject row) => ((row["enum"] is { } name)
+    private static string RowAnnotation(JsonObject row, string kind) => ((row["enum"] is { } name)
         ? $": {name}"
-        : string.Empty);
+        : (kind == "Int" ? string.Empty : $": {kind}"));
     private static bool CanSugarStateRow(JsonObject row, out bool isTable) {
         isTable = false;
 
@@ -882,12 +868,6 @@ public static partial class WorldDecompiler {
         var hasCapacity = row.ContainsKey(propertyName: "capacity");
         var hasCells = (row["cells"] is JsonArray);
         var hasValue = row.ContainsKey(propertyName: "value");
-
-        // An omitted-kind declaration has no source signal for an empty non-Int row. Keep the explicit row form so
-        // an empty Bool/Text/Fixed/Vector table or slot does not silently re-infer as Int.
-        if (!hasCells && !hasValue && (kind != "Int")) {
-            return false;
-        }
 
         if (hasValue && hasCells) {
             return false;
@@ -1391,7 +1371,7 @@ public static partial class WorldDecompiler {
         );
         var name = (row["name"]!.ToString());
         var kind = (row["kind"]!.ToString());
-        var header = new StringBuilder(value: $"{indent}grid {name}{EnumAnnotation(row: row)} dimensions(width: {topology["width"]}, depth: {topology["depth"]})");
+        var header = new StringBuilder(value: $"{indent}grid {name}{RowAnnotation(row: row, kind: kind)} dimensions(width: {topology["width"]}, depth: {topology["depth"]})");
 
         if (topology["wrap"] is { } wrapNode) {
             header.Append(value: $" wrap({wrapNode})");

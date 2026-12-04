@@ -132,9 +132,9 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
           }
         }
       }
-      table timeFieldY capacity(fields) {
+      table timeFieldY: Fixed capacity(fields) {
         for k in slots {
-          [k] = toFixed(timeFieldPark)
+          [k] = timeFieldPark
         }
       }
       // A player's cell is written at its first cast.
@@ -155,9 +155,9 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
           }
         }
       }
-      table timeResist capacity(targetCapacity) {
+      table timeResist: Fixed capacity(targetCapacity) {
         for t in targets {
-          [t.name] = toFixed(t.resist)
+          [t.name] = t.resist
         }
       }
       table timeBit capacity(targetCapacity) {

@@ -409,6 +409,12 @@ fold members, and call arguments stay live, as do folds themselves. A subtree
 longer than `RuleWorkBudget.MaxFoldSteps` (65,536 tokens) isn't folded; the work
 sheet prices it instead.
 
+An operation by its identity element leaves its live operand: `x + 0`, `0 + x`,
+`x - 0`, `x * 1`, `1 * x`, `x / 1`, `x | 0`, `x ^ 0` and a shift or rotation by
+0, where one is the raw value the operation's carrier encodes 1 as. Each of these
+is exact on every value, so dropping it changes no result and keeps every fault
+the operand has, and `x << 0` costs what `x` does.
+
 A constant subexpression that fails keeps its failure. Conditional expressions
 are eager, so an invalid expression still fails at run time even inside the
 unselected arm: `a != 0 ? 1 / a : 0` faults when `a` is zero. The linter warns

@@ -74,7 +74,7 @@ custody, and attestation are the engine's answers to that. When a companion
 follows its player into a zone that someone else runs, the companion's home keeps
 its title and the zone holds custody under a numbered epoch, so nothing a host
 merely asserts moves it
-([the custody protocol](../plans/companion-redesign.md#1-vocabulary)). A crash
+([the custody protocol](../plans/companion-redesign.md)). A crash
 or a lost connection cannot duplicate or lose it where the authority keeps a
 durable crossing log, as a silo does; a desktop process keeps its crossings only
 while it runs.
@@ -111,9 +111,7 @@ designing across worlds:
 
 Which kinds of value use which form, and how these gaps close, are settled in
 [the decision register](../decisions/worlds-and-federation.md), which the
-[MMO foundations](../plans/mmo-foundations.md) round produced; its
-[attack catalogue](../plans/mmo-foundations/attacks.md) lists the ways the model
-can be broken today.
+MMO foundations design round produced.
 
 | A single-operator game | Puck |
 |---|---|

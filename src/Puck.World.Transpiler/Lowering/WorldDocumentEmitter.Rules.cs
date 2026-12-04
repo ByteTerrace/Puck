@@ -615,10 +615,7 @@ public static partial class WorldDocumentEmitter {
             }
             return kept switch { [] => (null, !decides), [var only] => (only, false), _ => (rebuild(kept), false) };
         }
-        static ExpressionSpelling.SyntaxNode? Unwrap(ExpressionSpelling.SyntaxNode? node) {
-            while (node is ExpressionSpelling.SourceGroup group) { node = group.Value; }
-            return node;
-        }
+        static ExpressionSpelling.SyntaxNode? Unwrap(ExpressionSpelling.SyntaxNode? node) => ((node is null) ? null : ExpressionSpelling.Ungrouped(node: node));
         static bool IsGateSyntax(ExpressionSpelling.SyntaxNode? node) => node switch {
             ExpressionSpelling.Binary { Operator: "==" or "!=" or "<" or "<=" or ">" or ">=" or "and" or "or" } => true,
             ExpressionSpelling.Unary { Operator: "not" } => true,
@@ -1341,9 +1338,7 @@ public static partial class WorldDocumentEmitter {
         }
     }
     private static string? CompileTimeText(OperandExpressionNode operand, DocumentScope scope) {
-        var syntax = operand.Syntax;
-
-        while (syntax is ExpressionSpelling.SourceGroup group) { syntax = group.Value; }
+        var syntax = ((operand.Syntax is { } written) ? ExpressionSpelling.Ungrouped(node: written) : null);
         var value = syntax switch {
             ExpressionSpelling.SourceAtom atom => DocumentLowering.LowerValue(operand.Atoms[atom.Index].Value, scope),
             ExpressionSpelling.SourceName { Quoted: false } name when (!GetPoolBindings(scope: scope).Contains(item: name.Name) &&

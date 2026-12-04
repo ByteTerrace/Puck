@@ -436,7 +436,7 @@ function strafeAction(shaping = []) = noAction with {
 template staminaGauge(staminaMax = 10, x = 0.44, y = 0.86, width = 0.12, height = 0.022) {
   state {
     world {
-      slot staminaShown = toFixed(staminaMax) bounds(0..staminaMax)
+      slot staminaShown: Fixed = staminaMax bounds(0..staminaMax)
     }
   }
 

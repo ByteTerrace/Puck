@@ -382,19 +382,13 @@ declaration's duplicate-topology check (PUCK066) only sees `state.lattices` entr
 point in the document, and appends its own topology there.
 
 `Kind` — `Int`, `Fixed`, `Bool`, or `Text` for `table`/`slot`; `grid` admits only `Int`/`Bool` (a board's own
-`StateRow.Kind` ceiling); `pile` carries no `Kind` at all (a pile is always `Bool`, presence-in-pile) — is never
-authored: `Lowering/WorldDocumentEmitter.KindInference.cs` reads it from every value a `table`/`slot`/`grid`
-declaration spells, together (a quoted string is `Text`; `true`/`false` is `Bool`; among numbers a fraction or a unit
-makes the row `Fixed`, in any cell, where whole numbers alone leave it `Int`; a name bound by `let` reads as the value
-it is bound to; a `toFixed(...)` call is `Fixed` whatever it evaluates to, so a cell computed from a caller's data,
-`[i] = toFixed(points[i].x)`, keeps its row `Fixed` when the caller writes whole numbers; a fraction or `toFixed(...)`
-cell in a loop over an empty list counts too, so a row with no cells keeps its kind), from a `space(...)` modifier's presence (`Vector`, the one signal the value shape alone cannot
-carry), or, absent every value, from a fractional `bounds`/`advance` literal; with none of those, `Int`. A `local`
+`StateRow.Kind` ceiling). A pile always has `Bool` cells. See [row declarations](../../docs/reference/dsl.md#row-declarations-tableslotpilegrid)
+for annotations and inference. `StateRowKinds.Canonical` gives direct cell conversions and header annotations one
+spelling. The emitter checks each cell against the resolved row kind. A `local`
 spells no kind either and the document carries none: the rule compiler takes the kind its expression compiles under,
 which the rows it reads decide (`Int` for an expression over `Int` rows, a fractional literal compared against one
-included; `Fixed` over `Fixed` rows; `Fixed` for constants alone that hold a fraction). A source that still spells `table`/`slot`/
-`grid name : Int`/`Fixed`/`Bool`/`Text`/`Vector`, or `local name : Int`/`Fixed`, is PUCK107/PUCK108, naming the
-annotation as retired. Any other word after the `:` names the enum the row's cells are drawn from, as a record
+included; `Fixed` over `Fixed` rows; `Fixed` for constants alone that hold a fraction); `local name : Int`/`Fixed` is
+PUCK108. A type name other than a cell kind names the enum the row's cells are drawn from, as a record
 field's type does (`slot left: Element = Air`): the row is `Int`, carries `enum`, and the enum reaches
 `state.enums` through the same `MaterializeRuntimeEnum` a record field and an explicit `row { enum: Element }`
 use, and a world document carries every enum it declares there (`MaterializeDeclaredEnums`). A document
@@ -411,8 +405,8 @@ could reuse the same grammar for its own row-shaped declarations without touchin
 
 **Computed names and cells.** A declaration's name is a bare identifier or an interpolation (`table $"judgeGrade{s}"`),
 family brackets included, and inside a template a bare name that is one of the template's text bindings takes its
-value, as a block's name does (`template seatCells(name) { table name … }`; a quoted literal is never looked up, and
-only a statement directly in the template body is renamed). A cell body admits `let`, `for` and `if` around its
+value, as a block's name does (`template seatCells(name) { table name … }`). Quoted names are literal at any depth.
+A cell body admits `let`, `for` and `if` around its
 entries and a computed key (`$"{station.id}-card{k}" = k`, or `[expression] = value` by the one bracket rule), so
 `table pick { for s in stations { [s.id] = 0 } }` writes the cells a hand-built row's `cells: map(…)` wrote.
 `DocumentLowering.ResolveDeclarationName` settles a computed name and `DocumentLowering.ExpandCellBody` flattens a

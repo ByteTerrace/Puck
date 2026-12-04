@@ -178,15 +178,13 @@ public static partial class WorldDocumentEmitter {
         var fields = new JsonArray();
 
         foreach (var field in definition.Fields) {
-            var kind = ((field.TypeName is "Bool" or "Fixed" or "Text" or "Vector")
-                ? field.TypeName
-                : "Int");
+            var (kind, fieldEnum) = AnnotatedKind(annotation: field.TypeName);
             var fieldObj = new JsonObject {
                 ["name"] = field.Name,
                 ["kind"] = kind,
             };
 
-            if (field.TypeName is not ("Int" or "Bool" or "Fixed" or "Text" or "Vector")) {
+            if (fieldEnum is not null) {
                 fieldObj["enum"] = field.TypeName;
                 MaterializeRuntimeEnum(name: field.TypeName, state: state, scope: scope);
                 if (pointer is not null) {
@@ -273,7 +271,7 @@ public static partial class WorldDocumentEmitter {
 
         if (GetOrCreateRecords(scope: scope).ContainsKey(key: name)) {
             scope.Diagnostics.ReportError(
-                code: PuckDiagnosticCodes.StateDeclarationKindAnnotated,
+                code: PuckDiagnosticCodes.StateDeclarationNamesRecord,
                 message: $"state row '{rowName}' names record '{name}', and a row's cells are drawn from an enum; instantiate the record with 'pool {rowName} of {name} capacity(...)' instead",
                 span: span
             );
@@ -381,7 +379,7 @@ public static partial class WorldDocumentEmitter {
                         values.Add(item: new JsonObject {
                             ["field"] = field,
                             ["value"] = TaggedCellValue(
-                                kind: ((recordField?.TypeName is "Bool" or "Fixed" or "Text" or "Vector") ? recordField.TypeName : "Int"),
+                                kind: ((recordField is null) ? "Int" : AnnotatedKind(annotation: recordField.TypeName).Kind),
                                 value: (value?.DeepClone() ?? JsonValue.Create(0L)!)
                             ),
                         });

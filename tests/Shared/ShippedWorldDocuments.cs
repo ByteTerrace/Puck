@@ -79,6 +79,80 @@ internal static class ShippedWorldDocuments {
             visited: new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase)
         );
     }
+    /// <summary>Determines whether the file at <paramref name="path"/> is one automated verification proves: a file
+    /// in the live world packages, or a debug source rooted in the fresh debug world, a lab, or a gallery source.
+    /// The corpus includes their imports and test worlds whose basis chains reach those roots.</summary>
+    /// <param name="path">The file path to inspect.</param>
+    /// <returns><see langword="true"/> when the file is proven.</returns>
+    public static bool IsProven(string path) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
+
+        var full = Path.GetFullPath(path: path);
+
+        if ((RepositoryPaths.FindRootAbove(start: (Path.GetDirectoryName(path: full) ?? full)) is not { } root)) {
+            return true;
+        }
+
+        var worlds = Path.Combine(path1: root, path2: WorldDirectory);
+        var package = Path.Combine(path1: worlds, path2: "debug");
+
+        return (IsUnder(full, worlds) && (!IsUnder(full, package) ||
+            ProvenFiles.GetOrAdd(key: worlds, valueFactory: static directory => new Lazy<IReadOnlySet<string>>(valueFactory: () => Proven(worlds: directory))).Value.Contains(item: full)));
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<IReadOnlySet<string>>> ProvenFiles = new(comparer: StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsUnder(string file, string directory) =>
+        file.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: (directory + Path.DirectorySeparatorChar));
+
+    private static IReadOnlySet<string> Proven(string worlds) {
+        var indices = new Dictionary<string, WorldDirectoryClaims>(comparer: StringComparer.OrdinalIgnoreCase);
+        var sources = Directory.EnumerateFiles(path: worlds, searchOption: SearchOption.AllDirectories, searchPattern: "*.puck")
+            .Where(predicate: WorldDocumentName.IsSourceFile)
+            .Select(selector: Path.GetFullPath)
+            .ToArray();
+        var debug = Path.Combine(path1: worlds, path2: "debug");
+        var fresh = Path.Combine(path1: debug, path2: "debug.puck");
+        var labs = Path.Combine(path1: debug, path2: "labs");
+        var roots = new HashSet<string>(
+            collection: sources.Where(predicate: source => (!IsUnder(source, debug) || IsUnder(source, labs) ||
+                string.Equals(a: source, b: fresh, comparisonType: StringComparison.OrdinalIgnoreCase))),
+            comparer: StringComparer.OrdinalIgnoreCase
+        );
+
+        // A test world based on a root, at any depth of its basis chain, is proven with it.
+        foreach (var source in sources) {
+            var chain = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+
+            for (var current = source; (current is not null) && IsUnder(current, worlds) && chain.Add(item: current);) {
+                if (roots.Contains(item: current)) {
+                    roots.UnionWith(other: chain);
+                    break;
+                }
+
+                current = ((References(path: current).Basis is { } basis) ? TryResolveImportedPath(indices: indices, reference: basis, referrer: current) : null);
+            }
+        }
+
+        var proven = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>(collection: roots);
+
+        while (queue.TryDequeue(result: out var current)) {
+            if (!proven.Add(item: current)) {
+                continue;
+            }
+
+            var (basis, imports) = References(path: current);
+
+            foreach (var reference in ((basis is null) ? imports : imports.Prepend(element: basis))) {
+                if (TryResolveImportedPath(indices: indices, reference: reference, referrer: current) is { } target && IsUnder(target, worlds)) {
+                    queue.Enqueue(item: target);
+                }
+            }
+        }
+
+        return proven;
+    }
     /// <summary>Walks syntactic <c>import</c> declarations starting from the documents under
     /// <paramref name="directory"/> that <see cref="Files"/> leaves out (<see cref="ReachesQuarantined"/>), and
     /// recursively through imported fragments, without compiling any quarantined file, returning the resolved full file

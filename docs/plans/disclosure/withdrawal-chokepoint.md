@@ -661,8 +661,7 @@ deliveries it was composed from: the span of the stream that fed the mirror
 and the ticks from the one its program's content was read at to the one its
 dress read last. The check is made against that name for every frame the
 residency may draw (the one it captured this frame and the one its tables
-hold), as
-[the rendering plan asks](../rendering-research.md#14-treat-a-nested-view-as-the-same-view-at-another-size).
+hold).
 Its pictures carry both routes. Without a proof (a stream that is filtered at
 all, a table change in flight, a destination in another process) the window
 keeps a residency of its own.
@@ -1191,7 +1190,7 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
   a `lease` member on an admission row, carried to the observer when the
   stream is admitted, holding the closed span showable that long, and closed
   at once when the next session's first record arrives.
-  [The hosted world on a client](../remote-content.md#decision-6-the-lease-after-a-lost-connection)
+  [The hosted world on a client](../remote-content.md#the-design)
   designs it and builds it as its last step; it changes when a span closes and
   adds nothing to the span, the label or the frame latch.
 - Whether the scene a mirror hands out can become one type that the proof's
@@ -1204,4 +1203,4 @@ as `WorldDeliveryCursor.Generation` and `WorldStreamIngress`.
 
 ---
 
-[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · [Rendering research](../rendering-research.md)
+[Disclosure](../disclosure.md#presentation-and-derived-product-disclosure) · [Plans](../README.md) · [Open items](../open-items.md#security-review) · [Rendering decisions](../../decisions/rendering.md)

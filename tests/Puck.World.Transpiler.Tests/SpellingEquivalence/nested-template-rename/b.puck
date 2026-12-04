@@ -1,0 +1,14 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot hits = 0
+  }
+}
+
+state {
+  world {
+    slot misses = 0
+  }
+}

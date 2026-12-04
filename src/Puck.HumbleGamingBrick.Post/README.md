@@ -377,7 +377,7 @@ not independent proof that their code ran.
 
 The trace is a stream of conceptual events, not raw internal state—raw
 fetcher-step equality would flag the documented object-fetcher oracle skew
-([hardware and oracles](../../.claude/skills/gaming-bricks/references/hardware-and-oracles.md), section 4) as a false divergence. Each event carries the
+([hardware and oracles](../../.claude/skills/gaming-bricks/SKILL.md#contracts-that-bite)) as a false divergence. Each event carries the
 master T-cycle count since reset and one of:
 
 - **cpu**: an instruction boundary—PC and every register, sampled before the
