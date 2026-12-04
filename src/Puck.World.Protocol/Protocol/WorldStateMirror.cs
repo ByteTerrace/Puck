@@ -119,6 +119,9 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
     private ulong m_tick;
     private bool m_ticked;
+    // Set only while a refresh at the tick already held reads its slots (Refresh): a slot read then keeps its previous
+    // endpoint, so the interval under way goes on toward the fresh value.
+    private bool m_holdingInterval;
 
     /// <summary>Initializes a new instance of the <see cref="WorldStateMirror"/> class.</summary>
     /// <param name="view">The state view every slot reads through.</param>
@@ -375,19 +378,30 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             m_manifest = manifest;
         }
 
-        RefreshSlots(everything: true, moved: default);
+        RefreshSlots(everything: true, moved: default, startsInterval: true);
         Delivered?.Invoke();
     }
     /// <summary>Refreshes the slots a state delivery moved, at the tick boundary: the slots bound to a row the stamp
     /// names, and every slot whose trait-bearing cell has not come to rest.</summary>
     /// <param name="stamp">The delivery's stamp.</param>
     /// <param name="notifyDelivery">Whether this refresh completes the delivery; a client receiving field cells in the following snapshot defers it.</param>
+    /// <remarks>A delivery at the tick already held (a paused world's edit) starts no interval
+    /// (<see cref="WorldSessionMirror.StartsInterval"/>, the rule every per-image endpoint reads): the engine ticks a
+    /// frame presents between stay where they were, and every slot moving or read keeps its previous endpoint and takes
+    /// the fresh value as its current one, so neither the presented values nor <see cref="Presented"/> snap.</remarks>
     public void Refresh(in WorldStateStamp stamp, bool notifyDelivery = true) {
+        var startsInterval = WorldSessionMirror.StartsInterval(
+            heldInterval: (m_ticked ? (m_engineTick - m_previousEngineTick) : 0UL),
+            heldTick: m_tick,
+            tick: stamp.Tick
+        );
+
         m_tick = stamp.Tick;
-        MoveEngineTick(engineTick: stamp.EngineTick);
+        if (startsInterval) { MoveEngineTick(engineTick: stamp.EngineTick); }
         RefreshSlots(
             everything: (stamp.Everything && !stamp.ArenaValues),
-            moved: (stamp.ArenaValues ? default : stamp.MovedRows.Span)
+            moved: (stamp.ArenaValues ? default : stamp.MovedRows.Span),
+            startsInterval: startsInterval
         );
         if (notifyDelivery) { Delivered?.Invoke(); }
     }
@@ -431,7 +445,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
         m_tick = tick;
         MoveEngineTick(engineTick: engineTick);
-        RefreshSlots(everything: false, moved: default);
+        RefreshSlots(everything: false, moved: default, startsInterval: true);
         Delivered?.Invoke();
     }
     /// <summary>Presents every moving slot at the frame's position between the previous tick and the current one.</summary>
@@ -1197,19 +1211,31 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         };
         m_free[m_freeCount++] = slot;
     }
-    private void RefreshSlots(bool everything, ReadOnlySpan<int> moved) {
+    private void RefreshSlots(bool everything, ReadOnlySpan<int> moved, bool startsInterval) {
         m_refreshSerial++;
 
-        // A slot that moved last tick and is not read again this one has come to rest on its current sample.
-        for (var index = 0; (index < m_movingCount); index++) {
-            ref var slot = ref m_slots[m_moving[index]];
+        if (startsInterval) {
+            // A slot that moved last tick and is not read again this one has come to rest on its current sample.
+            for (var index = 0; (index < m_movingCount); index++) {
+                ref var slot = ref m_slots[m_moving[index]];
 
-            slot.Previous = slot.Current;
-            slot.PreviousValue = slot.Sample.Value;
-            slot.Presented = slot.Current;
+                slot.Previous = slot.Current;
+                slot.PreviousValue = slot.Sample.Value;
+                slot.Presented = slot.Current;
+            }
+
+            m_movingCount = 0;
+        } else {
+            // At the tick already held the interval under way goes on: every slot moving through it stays in the list,
+            // read again in place (once this refresh, as Touch reads), keeping its previous endpoint.
+            m_holdingInterval = true;
+            for (var index = 0; (index < m_movingCount); index++) {
+                var slot = m_moving[index];
+
+                m_slots[slot].ReadSerial = m_refreshSerial;
+                Read(slot: slot);
+            }
         }
-
-        m_movingCount = 0;
 
         if (everything) {
             for (var slot = 0; (slot < m_slotCount); slot++) {
@@ -1265,6 +1291,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         m_movingCount = moving;
         (m_restless, m_restlessNext) = (m_restlessNext, m_restless);
         m_restlessCount = restless;
+        m_holdingInterval = false;
     }
     // Reads a slot once per refresh, and queues it for the restless and moving passes that follow.
     private void Touch(int slot) {
@@ -1299,8 +1326,11 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         var hadNumber = entry.HasNumber;
         var previousMotion = entry.Sample.Motion;
         var previousValue = entry.Sample.Value;
+        // At the tick already held, the previous endpoint and value stay those of the interval under way.
+        var holding = (m_holdingInterval && hadNumber);
+        var interpolated = entry.Interpolates;
 
-        entry.Previous = entry.Current;
+        if (!holding) { entry.Previous = entry.Current; }
 
         if (
             (entry.Ordinal < 0) ||
@@ -1318,7 +1348,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
         m_reads.IncrementShared();
         entry.Sample = sample;
-        entry.PreviousValue = (hadNumber ? previousValue : sample.Value);
+        if (!holding) { entry.PreviousValue = (hadNumber ? previousValue : sample.Value); }
         entry.HasNumber = WorldStateReader.TryNumber(
             number: out var number,
             value: sample.Value
@@ -1332,6 +1362,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         }
 
         entry.Interpolates = (
+            (holding && interpolated) ||
             (sample.Motion is WorldStateMotion.Easing or WorldStateMotion.Advancing) ||
             (previousMotion is WorldStateMotion.Easing or WorldStateMotion.Advancing)
         );

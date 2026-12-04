@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Maths;
 using Puck.World.Client;
 using Puck.World.Protocol;
@@ -38,5 +39,32 @@ public sealed class PeerPresentationClockLawTests {
         Assert.Equal(expected: ordinal, actual: mirror.Revision);
         Assert.Equal(expected: 61UL, actual: mirror.Tick);
         Assert.Equal(expected: (engineTick, interval, arrival), actual: (mirror.EngineTick, mirror.StepTicks, mirror.SnapshotArrivalTimestamp));
+    }
+    [Fact]
+    public void ASameTickImageKeepsThePreviousPoseAndMovesTheCurrentInPlace() {
+        var width = FixedTickConversion.PerRate(ratePerSecond: 60U);
+        var mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed);
+        var ordinal = 0L;
+        void Deliver(ulong tick, ulong stepTicks, float x) => mirror.DeliverSnapshot(
+            snapshot: new WorldSnapshot(Tick: tick, Revision: 0, StepTicks: stepTicks, Authority: "leader", EngineTick: (tick * width),
+                Entries: new[] { new EntitySnapshot(Active: true, BodyColor: Vector3.One, Continuity: EntityContinuity.Continuous, Index: 0, Kit: 0, Look: 0,
+                    Orientation: Quaternion.Identity, Position: new Vector3(x: x, y: 0f, z: 0f)) }),
+            stream: new WorldStreamStamp(Generation: 0L, Ordinal: ++ordinal, Stream: 5UL));
+
+        mirror.DeliverDefinition(definition: Fixtures.BuildDocumentAtRate(rateHz: 60), stream: new WorldStreamStamp(Generation: 0L, Ordinal: ++ordinal, Stream: 5UL), version: default);
+        Deliver(tick: 1UL, stepTicks: width, x: 0f);
+        Deliver(tick: 2UL, stepTicks: width, x: 1f);
+        Assert.Equal(expected: (Vector3.Zero, Vector3.UnitX), actual: (mirror.PreviousPosition(index: 0), mirror.CurrentPosition(index: 0)));
+
+        // A paused edit at the held tick, carrying no step and carrying the step it held alike, moves the current
+        // endpoint alone, so the interpolation under way goes on from where it was.
+        Deliver(tick: 2UL, stepTicks: 0UL, x: 3f);
+        Assert.Equal(expected: (Vector3.Zero, new Vector3(x: 3f, y: 0f, z: 0f)), actual: (mirror.PreviousPosition(index: 0), mirror.CurrentPosition(index: 0)));
+        Deliver(tick: 2UL, stepTicks: width, x: 5f);
+        Assert.Equal(expected: (Vector3.Zero, new Vector3(x: 5f, y: 0f, z: 0f)), actual: (mirror.PreviousPosition(index: 0), mirror.CurrentPosition(index: 0)));
+
+        // The next tick starts an interval from the pose the edit left.
+        Deliver(tick: 3UL, stepTicks: width, x: 6f);
+        Assert.Equal(expected: (new Vector3(x: 5f, y: 0f, z: 0f), new Vector3(x: 6f, y: 0f, z: 0f)), actual: (mirror.PreviousPosition(index: 0), mirror.CurrentPosition(index: 0)));
     }
 }

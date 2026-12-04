@@ -18,7 +18,7 @@ public sealed class WorldNetMirrorLawTests {
         var offsets = new[] { new Vector3(x: 0.0123457f, y: -0.0345679f, z: 0.0071234f), new Vector3(x: -0.0267891f, y: 0.0489123f, z: 0.0156789f) };
 
         for (var tick = 0; (tick < 2); tick++) {
-            mirror.Deliver(nodes: [Node(node: 0, offset: offsets[0]), Node(node: 1, offset: offsets[1])]);
+            mirror.Deliver(nodes: [Node(node: 0, offset: offsets[0]), Node(node: 1, offset: offsets[1])], startsInterval: true);
         }
 
         var first = new Vector3[2];
@@ -34,8 +34,8 @@ public sealed class WorldNetMirrorLawTests {
     public void ANodeThatMovedBetweenTicksIsReadBetweenItsOffsets() {
         var mirror = new WorldNetMirror();
 
-        mirror.Deliver(nodes: [Node(node: 0, offset: Vector3.Zero)]);
-        mirror.Deliver(nodes: [Node(node: 0, offset: new Vector3(x: 0.5f, y: 0f, z: 0f))]);
+        mirror.Deliver(nodes: [Node(node: 0, offset: Vector3.Zero)], startsInterval: true);
+        mirror.Deliver(nodes: [Node(node: 0, offset: new Vector3(x: 0.5f, y: 0f, z: 0f))], startsInterval: true);
 
         var read = new Vector3[1];
 

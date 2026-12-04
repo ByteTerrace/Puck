@@ -1521,9 +1521,13 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
         m_solidScaleAlpha = 1f;
-        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span);
-        m_nets.Deliver(nodes: snapshot.Nets.Span);
-        m_poses.Begin();
+        // The one decision every per-image endpoint of this delivery reads: the poses, the sampled sizes, the nets, the
+        // easers' decay, the interval and its arrival.
+        var elapsed = WorldSessionMirror.StartsInterval(heldTick: m_tick, heldInterval: StepTicks, tick: snapshot.Tick);
+
+        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span, startsInterval: elapsed);
+        m_nets.Deliver(nodes: snapshot.Nets.Span, startsInterval: elapsed);
+        m_poses.Begin(startsInterval: elapsed);
 
         // Field and document row cells are state the snapshot carries beside the document; the mirror re-reads the
         // rows they moved.
@@ -1632,7 +1636,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
 
         var peers = 0;
-        var elapsed = WorldSessionMirror.StartsInterval(heldTick: m_tick, heldInterval: StepTicks, tick: snapshot.Tick);
         var stepSeconds = (elapsed ? ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)) : 0f);
 
         m_poses.Complete();

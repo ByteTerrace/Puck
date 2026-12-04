@@ -907,7 +907,11 @@ An observation feed provides:
 - the destination presentation clock, read from each image's engine tick and the interval since the image before
   it, which a sampled stream delivers as the whole sampled interval rather than one tick's width
   (`WorldSessionMirror.PresentationSeconds`); an image at the tick already held, such as a paused world's edit, starts
-  no interval and leaves the clock where it was.
+  no interval and leaves the clock where it was. One rule decides that (`WorldSessionMirror.StartsInterval`), and every
+  per-image endpoint reads it: such an image replaces the current pose, sampled size, net node and bound state value in
+  place and keeps the previous one, so a paused edit mid-interpolation moves a body by the edit alone. The local view's
+  frame clock stands at the same time as the poses (`WorldSessionMirror.PresentationTicksAt`), so a local view and a
+  session view of one world read one clock.
 
 The in-process output hub delivers synchronously on the tick thread. Its snapshots borrow reused storage,
 so each sink consumes or copies them before returning. The federation projection sink copies encoded records
