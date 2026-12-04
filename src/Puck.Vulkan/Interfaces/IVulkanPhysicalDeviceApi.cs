@@ -78,6 +78,13 @@ public interface IVulkanPhysicalDeviceApi {
     /// <param name="physicalDeviceHandle">The native <c>VkPhysicalDevice</c> handle.</param>
     /// <returns>The packed adapter LUID (<c>HighPart &lt;&lt; 32 | LowPart</c>), or zero if the device reports no valid LUID.</returns>
     long GetDeviceLuid(VulkanInstanceCommands instance, nint physicalDeviceHandle);
+    /// <summary>Gets a physical device's subgroup support, from <c>VkPhysicalDeviceSubgroupProperties</c>.</summary>
+    /// <param name="instance">The command table of the instance.</param>
+    /// <param name="physicalDeviceHandle">The native <c>VkPhysicalDevice</c> handle.</param>
+    /// <returns>The <c>VkShaderStageFlags</c> of the stages that may run subgroup operations and the
+    /// <c>VkSubgroupFeatureFlags</c> of the operations they may run; both zero when the instance has no
+    /// <c>vkGetPhysicalDeviceProperties2</c>.</returns>
+    (uint Stages, uint Operations) GetSubgroupSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle);
     /// <summary>Determines whether a physical device supports a given device extension.</summary>
     /// <param name="instance">The command table of the instance.</param>
     /// <param name="physicalDeviceHandle">The native <c>VkPhysicalDevice</c> handle.</param>

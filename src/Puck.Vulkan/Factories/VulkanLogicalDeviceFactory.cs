@@ -153,6 +153,18 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         (ShaderInt64FeatureIndex, "shaderInt64", "the SDF glass raster keys its layer list in 64-bit words"),
     ];
 
+    // The subgroup support every device is created with, each with its name and what needs it, a device reporting any
+    // absent is refused naming it. Vulkan 1.1 guarantees only basic operations in compute; the SPIR-V GroupNonUniform*
+    // capabilities a module declares are valid only where VkPhysicalDeviceSubgroupProperties reports their operation class
+    // and the module's stage (the Vulkan specification's SPIR-V capabilities appendix). VkShaderStageFlagBits and
+    // VkSubgroupFeatureFlagBits values from vulkan_core.h.
+    private static readonly (uint Stages, uint Operations, string Name, string Need)[] RequiredSubgroupSupport = [
+        (0x30u, 0x1u, "basic subgroup operations in compute and fragment stages", "the kernels and the shadow glass fragment run basic subgroup operations"),
+        (0x20u, 0x2u, "subgroup votes in compute stages", "the glass and views-filter kernels vote across a subgroup"),
+        (0x30u, 0x4u, "subgroup arithmetic in compute and fragment stages", "the kernels and the mesh, glass, film-grain and overlay fragments sum across a subgroup"),
+        (0x30u, 0x8u, "subgroup ballots in compute and fragment stages", "the kernels and the mesh, glass, film-grain and overlay fragments ballot across a subgroup"),
+    ];
+
     // 0-based VkPhysicalDeviceFeatures flag indices enabled only when the device reports them: storage-image reads
     // without a shader format qualifier (shaderStorageImageReadWithoutFormat), and dynamic indexing of storage-image
     // arrays; no shader declares the capabilities they enable (VulkanShaderCapabilities.Enabled lists none of them).
@@ -552,6 +564,24 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
             throw VulkanResultExtensions.Unavailable(reason: $"The Vulkan device cannot bind Puck's grouped binding contract: {string.Join(separator: "; ", values: missing)}.");
         }
     }
+    /// <summary>Refuses a device whose subgroup support lacks an operation class, or a stage for it, that a shipped module's
+    /// <c>GroupNonUniform*</c> capability needs (<see cref="VulkanShaderCapabilities.Enabled"/>).</summary>
+    /// <param name="stages">The device's <c>subgroupSupportedStages</c>, as <c>VkShaderStageFlags</c>.</param>
+    /// <param name="operations">The device's <c>subgroupSupportedOperations</c>, as <c>VkSubgroupFeatureFlags</c>.</param>
+    /// <exception cref="GpuDeviceUnavailableException">An operation class or stage is missing; the message names
+    /// each.</exception>
+    public static void RequireSubgroupSupport(uint stages, uint operations) {
+        var missing = new List<string>();
+
+        foreach (var (requiredStages, requiredOperations, name, need) in RequiredSubgroupSupport) {
+            if (((stages & requiredStages) != requiredStages) || ((operations & requiredOperations) != requiredOperations)) {
+                missing.Add(item: $"{name}, which {need}");
+            }
+        }
+        if (missing.Count != 0) {
+            throw VulkanResultExtensions.Unavailable(reason: $"The Vulkan device does not report {string.Join(separator: "; ", values: missing)}.");
+        }
+    }
     /// <inheritdoc/>
     public VulkanLogicalDevice Create(
         VulkanInstance instance,
@@ -579,6 +609,13 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         );
 
         RequireGroupedBinding(capabilities: capabilities);
+
+        var (subgroupStages, subgroupOperations) = m_physicalDeviceApi.GetSubgroupSupport(
+            instance: instance.Commands,
+            physicalDeviceHandle: physicalDevice.Handle
+        );
+
+        RequireSubgroupSupport(operations: subgroupOperations, stages: subgroupStages);
 
         var support = m_physicalDeviceApi.GetFeatureSupport(
             instance: instance.Commands,

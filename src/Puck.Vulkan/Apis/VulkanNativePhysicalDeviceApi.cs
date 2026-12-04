@@ -58,6 +58,7 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
     private const uint StructureTypePhysicalDeviceProperties2 = 1000059001;
     private const uint StructureTypePhysicalDeviceMemoryProperties2 = 1000059006;
     private const uint StructureTypePhysicalDeviceMemoryBudgetProperties = 1000237000;
+    private const uint StructureTypePhysicalDeviceSubgroupProperties = 1000094000;
 
     private readonly IAllocator m_allocator;
 
@@ -333,6 +334,34 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
         // The 8-byte LUID is laid out exactly as a Win32 LUID (LowPart then HighPart), matching
         // GpuAdapterLuid.Pack, so reading it as a little-endian long yields a value directly comparable to a DXGI adapter LUID.
         return *((long*)idProperties.DeviceLuid);
+    }
+    /// <inheritdoc/>
+    public (uint Stages, uint Operations) GetSubgroupSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) {
+        ValidatePhysicalDeviceInputs(
+            instance: instance,
+            physicalDeviceHandle: physicalDeviceHandle
+        );
+
+        var getPhysicalDeviceProperties2 = instance.GetPhysicalDeviceProperties2;
+
+        if (getPhysicalDeviceProperties2 is null) {
+            return (0U, 0U);
+        }
+
+        var subgroupProperties = new VkPhysicalDeviceSubgroupProperties {
+            SType = StructureTypePhysicalDeviceSubgroupProperties,
+        };
+        var properties2 = new VkPhysicalDeviceProperties2 {
+            PNext = ((nint)(&subgroupProperties)),
+            SType = StructureTypePhysicalDeviceProperties2,
+        };
+
+        getPhysicalDeviceProperties2(
+            physicalDeviceHandle,
+            ((nint)(&properties2))
+        );
+
+        return (subgroupProperties.SupportedStages, subgroupProperties.SupportedOperations);
     }
     /// <inheritdoc/>
     public GpuMemoryProfile GetMemoryProfile(VulkanInstanceCommands instance, nint physicalDeviceHandle) {
