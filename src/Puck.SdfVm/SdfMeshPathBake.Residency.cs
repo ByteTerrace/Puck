@@ -195,7 +195,7 @@ public sealed partial class SdfMeshPathBake {
                 m_holeEpoch++;
                 Volatile.Write(location: ref m_owedGroups, value: 0);
                 Volatile.Write(location: ref m_unshown, value: 0);
-                m_finishedOnce = true;
+                Volatile.Write(location: ref m_finishedOnce, value: true);
                 EndAwaited();
                 return;
             }

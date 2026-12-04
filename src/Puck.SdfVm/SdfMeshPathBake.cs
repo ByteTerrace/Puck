@@ -594,11 +594,12 @@ public sealed partial class SdfMeshPathBake {
     private bool m_finishedOnce;
     private int m_awaiting;
 
-    /// <summary>Gets whether the work the bake owes the frame is work an author awaits: an edit or a reload replaced the
-    /// program after the bake had once finished, and the groups it owes the views since (the changed forms drawing nothing
-    /// of their own, and their first details) have not all landed. A boot's arrival and ordinary streaming are not. Read
-    /// from any thread.</summary>
-    public bool Awaited => ((Volatile.Read(location: ref m_awaiting) != 0) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
+    /// <summary>Gets whether the work the bake owes the frame is work an author awaits: the boot's own arrival, before the
+    /// bake has once finished, or an edit or a reload that replaced the program after it had, while the groups it owes the
+    /// views (the forms drawing nothing of their own, and their first details) have not all landed. A cold bake's world is
+    /// holes until it lands, so the author and the player wait on it as on an edit; ordinary streaming in play is not
+    /// awaited. Read from any thread.</summary>
+    public bool Awaited => (((Volatile.Read(location: ref m_awaiting) != 0) || !Volatile.Read(location: ref m_finishedOnce)) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
     // A claim on the program the bake meshes, for pool work that reads it outside the gate, while its field is still the
     // one the work was queued for; null once the bake adopted another field or was retired. The caller releases it.
     private SdfProgram? ClaimProgram(long field) {
