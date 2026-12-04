@@ -21,6 +21,7 @@ public sealed record StateSpace(
     /// <summary>Gets how the space's vectors are admitted, compared and combined; <see cref="VectorMetric.Cosine"/>
     /// unless the document names another.</summary>
     [DocumentText("cosine (meanings: unit vectors an embedding model produced) or euclidean (positions in the author's units, quantized by scale)")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public VectorMetric Metric { get; init; }
 
     /// <summary>Gets the size of one component step of a <see cref="VectorMetric.Euclidean"/> space, in the author's
@@ -28,6 +29,7 @@ public sealed record StateSpace(
     /// positive for a Euclidean space; absent for a cosine one. Typed <see cref="decimal"/> so a document number reads
     /// exactly; the engine computes with <see cref="ScaleRaw"/>.</summary>
     [DocumentText("the size of one component step, in the author's units; a coordinate spans ±127 × scale")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public decimal? Scale { get; init; }
 
     /// <summary>Gets <see cref="Scale"/> as raw Q48.16 bits, as <see cref="Puck.Maths.FixedQ4816"/> parses its decimal
