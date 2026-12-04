@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SdfVm;
@@ -201,7 +202,16 @@ public static class MeshCommand {
         var evaluations = new Dictionary<int, long>();
         var taps = new Dictionary<int, MeshCpuTaps>();
         var refinements = new ConcurrentDictionary<int, SdfRefinementMap>();
+        var work = new StringBuilder();
+        var window = new WorkCounterWindow();
+
+        window.Open(sources: MeshCpuBake.WorkSources);
         var baked = (request.Cpu ? MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, refinements: refinements, scene: scene, taps: taps, tier: tier) : null);
+
+        if (request.Cpu) {
+            MeshCpuBake.AppendWork(heading: "cpu bake", output: work, window: window);
+            window.Open(sources: MeshCpuBake.WorkSources);
+        }
         // A CPU bake can share one geometry between several selectors. Its closure evidence is in that geometry's frame.
         var byGeometry = new Dictionary<SdfMeshGeometry, SdfRefinementMap>();
 
@@ -219,6 +229,7 @@ public static class MeshCommand {
             if (!selected.Contains(value: group)) { return; }
             results[ordinal] = Audit(baked: baked, group: group, options: options, owner: scene.Owner(group: group), poses: MemberPoses(group: group), refinement: RefinementOf(group: group), scene: scene, store: store, identity: identity) with { Operands = Operands(group: group) };
         });
+        MeshCpuBake.AppendWork(heading: "audit", output: work, window: window);
 
         var audited = results.Count(predicate: static result => (result?.Report is not null));
         var stored = results.Count(predicate: static result => (result is { Stored: true }));
@@ -237,6 +248,7 @@ public static class MeshCommand {
         output.Append(value: (request.Cpu
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  baked offline on the CPU through the field evaluator; levels: {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Runs)} run, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Kept)} kept, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Passes)} passes, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Priced)} places priced, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Quiet)} left out quiet, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Tried)} collapses tried, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Taken)} taken,{SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Listed)} samples listed, {SdfMeshCollapse.ProcessWork.Read(kind: SdfMeshCollapse.Measured)} measured\n")
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
+        output.Append(value: work);
         WriteProgramCoverage(output: output, scene: scene);
 
         var ordered = Enumerable.Range(start: 0, count: groups.Count)
