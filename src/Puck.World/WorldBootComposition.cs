@@ -1012,6 +1012,11 @@ public static class WorldBootComposition {
                 )
             ) {
                 ConsoleLink = sp.GetRequiredService<WorldConsoleServerLink>(),
+                // The boot row's door is the process's one peer endpoint, which WorldPeerListenerService binds to the
+                // resolved listen (--listen over host.listen): world.peers and a transfer's source endpoint read the
+                // live listener through it.
+                Door = sp.GetRequiredService<WorldPeerHost>(),
+                ListenEndpoint = sp.GetRequiredService<WorldHostSettings>().Listen,
                 Tape = sp.GetRequiredService<WorldReplayTape>(),
                 History = sp.GetRequiredService<WorldHistory>(),
             };
