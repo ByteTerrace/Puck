@@ -585,6 +585,17 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             Console.Error.WriteLine(value: $"[silo.persistence: {error.Message}]");
         }
     }
+    // Starts one persistence operation the drain waits for, or starts nothing and answers null once the silo retires.
+    private Task<T>? TryTrackPersistence<T>(Func<Task<T>> start) {
+        lock (m_drainLock) {
+            if (m_drainTask is not null) { return null; }
+            ObserveCompleted(operations: m_persistenceOperations);
+            var operation = start();
+
+            m_persistenceOperations.Add(item: operation);
+            return operation;
+        }
+    }
     private static void ObserveCompleted(List<Task> operations) {
         operations.RemoveAll(match: static task => {
             if (!task.IsCompleted) { return false; }
@@ -681,20 +692,9 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     /// <param name="composed">The composed definition.</param>
     /// <param name="ct">A token to observe.</param>
     /// <returns>The write outcome.</returns>
-    public Task<WorldAuthorityStoreOutcome> PublishDefinitionAsync(WorldAuthorityIdentity identity, WorldDefinition composed, CancellationToken ct) {
-        lock (m_drainLock) {
-            if (m_drainTask is not null) { return Task.FromResult(result: WorldAuthorityStoreOutcome.Failed(detail: "The silo is retiring.")); }
-            ObserveCompleted(operations: m_persistenceOperations);
-            var operation = PublishDefinitionCoreAsync(
-                composed: composed,
-                ct: ct,
-                identity: identity
-            );
-
-            m_persistenceOperations.Add(item: operation);
-            return operation;
-        }
-    }
+    public Task<WorldAuthorityStoreOutcome> PublishDefinitionAsync(WorldAuthorityIdentity identity, WorldDefinition composed, CancellationToken ct) =>
+        (TryTrackPersistence(start: () => PublishDefinitionCoreAsync(composed: composed, ct: ct, identity: identity)) ??
+            Task.FromResult(result: WorldAuthorityStoreOutcome.Failed(detail: "The silo is retiring.")));
 
     private static string RowKey(WorldAuthorityIdentity identity) => $"owner/{identity.Owner:D}/{identity.World}";
     private bool AllAdjacenciesPrimed(WorldInstance row) {
@@ -855,19 +855,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
 
 
     /// <inheritdoc/>
-    public Task<bool> ActivateAsync(WorldAuthorityIdentity identity, CancellationToken ct) {
-        lock (m_drainLock) {
-            if (m_drainTask is not null) { return Task.FromResult(result: false); }
-            ObserveCompleted(operations: m_persistenceOperations);
-            var operation = ActivateSerializedAsync(
-                ct: ct,
-                identity: identity
-            );
-
-            m_persistenceOperations.Add(item: operation);
-            return operation;
-        }
-    }
+    public Task<bool> ActivateAsync(WorldAuthorityIdentity identity, CancellationToken ct) =>
+        (TryTrackPersistence(start: () => ActivateSerializedAsync(ct: ct, identity: identity)) ?? Task.FromResult(result: false));
 
     private async Task<bool> ActivateSerializedAsync(WorldAuthorityIdentity identity, CancellationToken ct) {
         if (FindWorldRow(identity: identity) is null) { return false; }
@@ -1575,21 +1564,10 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     /// <param name="identity">The row to checkpoint.</param>
     /// <param name="ct">A token to observe.</param>
     /// <returns><see langword="true"/> when the checkpoint captured and wrote successfully.</returns>
-    public Task<bool> CheckpointNowAsync(WorldAuthorityIdentity identity, CancellationToken ct) {
-        lock (m_drainLock) {
-            if (m_drainTask is not null) { return Task.FromResult(result: false); }
-            ObserveCompleted(operations: m_persistenceOperations);
-            var operation = Landed(checkpoint: CheckpointNowCoreAsync(
-                ct: ct,
-                identity: identity
-            ));
+    public Task<bool> CheckpointNowAsync(WorldAuthorityIdentity identity, CancellationToken ct) =>
+        (TryTrackPersistence(start: () => Landed(checkpoint: CheckpointNowCoreAsync(ct: ct, identity: identity))) ?? Task.FromResult(result: false));
 
-            m_persistenceOperations.Add(item: operation);
-            return operation;
-        }
-
-        static async Task<bool> Landed(Task<WorldAuthorityStoreOutcome> checkpoint) => (await checkpoint.ConfigureAwait(continueOnCapturedContext: false)).Ok;
-    }
+    private static async Task<bool> Landed(Task<WorldAuthorityStoreOutcome> checkpoint) => (await checkpoint.ConfigureAwait(continueOnCapturedContext: false)).Ok;
 
     // Captures and publishes one row's checkpoint now. The outcome names why nothing landed: the row is not admitted,
     // the capture was refused (its reason), or the store refused the write (its detail).
