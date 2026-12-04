@@ -701,10 +701,13 @@ public sealed class McpInteropTests {
                 errors: errors,
                 process: process
             );
-        } catch {
+        } catch (Exception error) {
             process.Kill(entireProcessTree: true);
+            // The adapter's standard error says where its start stood, which the client's timeout alone does not.
+            var stderr = await errors.ConfigureAwait(continueOnCapturedContext: false);
+
             process.Dispose();
-            throw;
+            throw new InvalidOperationException(message: $"The adapter did not connect; the end of its standard error:{Environment.NewLine}{stderr[Math.Max(val1: 0, val2: (stderr.Length - 4000))..]}", innerException: error);
         }
     }
 
