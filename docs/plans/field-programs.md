@@ -65,8 +65,8 @@ That bound is four times the smooth field's error estimate. The factor is what a
 **Still dense.** These measure work in proportion to volume, and each is a candidate for the same test:
 
 - **Thin and patch cells** keep their dense grids, and so do bound regions (a glyph's).
-- **More rounds and the coarse level.** A cell at split eight could take three rounds, a quarter, a half and the whole, by the same test. The test also applies to the coarse samples themselves: most region cells lie within half a diagonal of the surface without the surface crossing them, and the test could decide at plan time that such a cell needs no refinement at all.
-- **The plan's count and the split it buys.** `Plan` counts every cell's whole split, so a lattice whose dense count passed `MaxFineSamples` at a finer split still takes the coarser one, though two rounds would measure the finer within budget. Choosing by what two rounds measure needs a bound that holds before the first round is answered.
+- **The coarse level.** The sub-cell test also applies to the coarse samples themselves: most region cells lie within half a diagonal of the surface without the surface crossing them, and the test could decide at plan time that such a cell needs no refinement at all.
+- **The split a plan buys.** `Plan` takes one split for the whole lattice and drops a region it cannot serve whole at that split, so the gallery tree, whose detail asks eight, takes four: at eight its dense count is five times `MaxFineSamples`. Counting what two rounds measure would not change that. The near-surface band a second round measures grows with the surface's area at the finer split, and a third round (a quarter, a half and the whole) would still measure that band at the whole split. A graded plan would refine past four: every region served at the split the budget allows for all of them, as now, then what is left of the budget spent raising the regions that ask more (gap regions first) toward the split they ask, so no region is dropped.
 - **The slot index.** Every measured cell holds a block of (split + 1)³ slots, and `RefinePlanned` walks each place of it, whatever the rounds measure.
 
 ---
