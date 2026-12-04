@@ -35,7 +35,7 @@ public static class DocsLinksCommand {
         options: RegexOptions.Compiled,
         pattern: @"\[[^\]]*\]\(([^)\s]+)\)"
     );
-    private static readonly Regex Backticked = new(
+    internal static readonly Regex Backticked = new(
         options: RegexOptions.Compiled,
         pattern: "`([^`]+)`"
     );
@@ -53,7 +53,7 @@ public static class DocsLinksCommand {
     );
     // CommonMark's ATX heading: up to three spaces of indent, one to six '#', then a space or the end of the line;
     // an optional closing run of '#' after a space is not part of the text.
-    private static readonly Regex AtxHeading = new(
+    internal static readonly Regex AtxHeading = new(
         options: RegexOptions.Compiled,
         pattern: @"^ {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$"
     );
@@ -70,7 +70,7 @@ public static class DocsLinksCommand {
         pattern: @"</?[A-Za-z][^>]*>"
     );
     // Emphasis delimiters render as no text; an underscore inside a word (snake_case) is literal and survives.
-    private static readonly Regex EmphasisDelimiter = new(
+    internal static readonly Regex EmphasisDelimiter = new(
         options: RegexOptions.Compiled,
         pattern: @"\*+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])"
     );
@@ -345,6 +345,7 @@ public static class DocsLinksCommand {
         var advisories = new List<string>();
         var checkedCount = 0;
         var codeCitations = new DocsCodeCitations(repositoryRoot: repositoryRoot);
+        var duplicates = new DocsRot.DuplicateBlocks();
 
         foreach (var document in documents) {
             var documentPath = Path.Combine(
@@ -368,9 +369,23 @@ public static class DocsLinksCommand {
                 value: "tests/"
             ));
             var durable = DocsCorpus.IsDurable(relativePath: relative);
+            var plan = DocsCorpus.IsPlan(relativePath: relative);
             var corpus = DocsCorpus.IsDocument(relativePath: relative);
             var lines = File.ReadAllLines(path: documentPath);
             var fence = new MarkdownFence();
+
+            if (DocsCorpus.IsDuplicateScope(relativePath: relative)) {
+                duplicates.AddDocument(
+                    document: document,
+                    lines: lines
+                );
+            }
+
+            if (corpus && plan) {
+                foreach (var (lineNumber, category, message) in DocsRot.PlanLines(lines: lines)) {
+                    failures.Add(item: (category, $"{document}:{lineNumber}: {message}"));
+                }
+            }
 
             var locations = codeCitations.Check(document: document, lines: lines);
 
@@ -400,6 +415,20 @@ public static class DocsLinksCommand {
                     failures.Add(item: (category, $"{document}:{lineNumber}: {message}"));
                 }
 
+                HashSet<string>? reportedBranches = null;
+
+                if (corpus && plan) {
+                    foreach (var (branchName, branchMessage) in rot.PlanBranches(
+                        code: code,
+                        line: line
+                    )) {
+                        reportedBranches ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                        if (reportedBranches.Add(item: branchName)) {
+                            failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchMessage}"));
+                        }
+                    }
+                }
+
                 // A fenced block is an example or a transcript; neither its spans nor its links are citations.
                 if (code) { continue; }
                 foreach (Match span in Backticked.Matches(input: line)) {
@@ -423,7 +452,10 @@ public static class DocsLinksCommand {
                     }
 
                     if (corpus && (rot.Branch(span: content) is { } branchMessage)) {
-                        failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchMessage}"));
+                        reportedBranches ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                        if (reportedBranches.Add(item: content)) {
+                            failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchMessage}"));
+                        }
                     }
                 }
 
@@ -511,6 +543,10 @@ public static class DocsLinksCommand {
             }
         }
 
+        foreach (var (category, message) in duplicates.Findings()) {
+            failures.Add(item: (category, message));
+        }
+
         var elapsed = Stopwatch.GetElapsedTime(startingTimestamp: started);
         var byCategory = failures.GroupBy(keySelector: static failure => failure.Category)
             .OrderBy(
@@ -580,8 +616,13 @@ public static class DocsLinksCommand {
             the code spells in a string literal under src/ (a protocol revision); a commit SHA, a
             run of 7 to 40 hex characters on a line that speaks of commits, merges or tips; a path
             to a concrete entry under .claude/scratch/, a jobs/ directory or AppData/Local/Temp; a
-            code span naming a branch (shaped like an existing one, or called a branch) that exists
-            neither locally nor on a remote. These policy checks apply only to corpus pages.
+            code span naming a branch (shaped like an existing one, or a lane/... or p2060/...
+            branch in docs/plans/) that exists neither locally nor on a remote; done work left in
+            docs/plans/ (a status word marking an item done in a heading, list item or table cell,
+            or a Status/State table column); and any paragraph or list item of at least 25 words
+            duplicated across two or more files under docs/ (excluding docs/api/), .claude/skills/
+            and AGENTS.md (whitespace and emphasis normalized in memory; generated blocks skipped).
+            These policy checks apply only to corpus pages.
             A line citation in a durable corpus page is advisory: cite a symbol instead.
             Nothing is recorded: every check reads the current tree and refs.
             Branch names are not checked when no remote-tracking branch exists.

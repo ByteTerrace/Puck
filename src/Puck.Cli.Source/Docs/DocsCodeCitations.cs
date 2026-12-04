@@ -14,7 +14,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
     [GeneratedRegex(@"\[(?<label>[^\]]*)\]\((?<target>[^)]+)\)")]
     private static partial Regex Link();
     [GeneratedRegex(@"^(?<indent>\s*)(?:[-+*]|\d+[.)])\s+")]
-    private static partial Regex Bullet();
+    internal static partial Regex Bullet();
     [GeneratedRegex(@"(?<![\w/#]):(?<start>\d+)(?:[-–](?<end>\d+))?(?!\d)")]
     private static partial Regex Continuation();
     [GeneratedRegex(@"\b[a-z][a-z0-9+.-]*://[^\s`)>]+", RegexOptions.IgnoreCase)]

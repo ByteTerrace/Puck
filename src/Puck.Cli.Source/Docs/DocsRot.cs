@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+
+using Puck.Maths;
 
 namespace Puck.Cli.Docs;
 
@@ -36,6 +39,45 @@ internal sealed partial class DocsRot {
     private static partial Regex ScratchPath();
     [GeneratedRegex(pattern: @"^[A-Za-z0-9][A-Za-z0-9._\-]*(?:/[A-Za-z0-9._\-]+)*$")]
     private static partial Regex BranchShape();
+    // A lane/... or p2060/... branch reference (optionally remote-qualified) inside a plan document.
+    [GeneratedRegex(pattern: @"(?<![A-Za-z0-9_/\-])(?<name>(?:origin/)?(?<ns>lane|p2060)/(?<slug>[A-Za-z0-9][A-Za-z0-9._\-]*))(?![A-Za-z0-9_./\-*<])")]
+    private static partial Regex PlanBranchToken();
+    // Markdown table separator row: at least one dashed column bounded by pipes.
+    [GeneratedRegex(pattern: @"^\s*(?:\|(?:\s*:?-{3,}:?\s*\|)+|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+)\s*$")]
+    private static partial Regex TableSeparator();
+    [GeneratedRegex(pattern: @"^\s*(?:[-*_]\s*){3,}$")]
+    private static partial Regex HorizontalRule();
+    [GeneratedRegex(pattern: @"^\s*[-+*]\s+\[[xX]\]\s+")]
+    private static partial Regex CheckedBox();
+    [GeneratedRegex(pattern: @"^\[[ xX]\]\s+")]
+    private static partial Regex CheckboxPrefix();
+    [GeneratedRegex(pattern: @"^\s*>\s?(?<text>.*)$")]
+    private static partial Regex BlockquoteLine();
+    [GeneratedRegex(pattern: @"^\[![A-Z]+\]\s*$")]
+    private static partial Regex AlertMarker();
+    [GeneratedRegex(pattern: @"^\s*<!--\s*GENERATED\b", options: RegexOptions.IgnoreCase)]
+    private static partial Regex GeneratedSectionOpen();
+    [GeneratedRegex(pattern: @"<!--\s*/GENERATED\s*-->", options: RegexOptions.IgnoreCase)]
+    private static partial Regex GeneratedSectionClose();
+    [GeneratedRegex(pattern: @"""[^""]*""")]
+    private static partial Regex DoubleQuoted();
+    [GeneratedRegex(pattern: @"\]\([^)]*\)")]
+    private static partial Regex LinkTarget();
+    // Open-work state descriptions in plan cells (wave.md's "not started", "owed", "queued", "waits", "started", etc.).
+    [GeneratedRegex(pattern: @"\b(?:not started|not yet|not built|still open|owed|queued|waits|waiting|started|unbuilt|remaining|remains|to build|in progress|pending)\b", options: RegexOptions.IgnoreCase)]
+    private static partial Regex OpenWorkState();
+    [GeneratedRegex(pattern: @"(?:^\s*(?<word>done|landed|merged|shipped|complete|fixed)\s*$|(?:\(|\[)\s*(?<word>done|landed|merged|shipped|complete|fixed)\s*(?:\)|\]|[,;:—–])|(?:[—–:]\s*|,\s*)(?<word>done|landed|merged|shipped|complete|fixed)\s*$)", options: RegexOptions.IgnoreCase)]
+    private static partial Regex HeadingDone();
+    [GeneratedRegex(pattern: @"(?:^|\(|\[|[,;—–:]\s*)(?<word>done|landed|merged|shipped|complete|fixed)(?:$|\)|\]|[,;.:—–])", options: RegexOptions.IgnoreCase)]
+    private static partial Regex TableCellDone();
+    [GeneratedRegex(pattern: @"^\s*(?:(?<word>done|landed|merged|shipped|complete|fixed)(?:$|[.,;:—–]|\s+(?:in|on|during)\b)|(?<word>landed|merged|shipped)\s+by\b)", options: RegexOptions.IgnoreCase)]
+    private static partial Regex ListOpeningDone();
+    [GeneratedRegex(pattern: @"(?:(?:\(|\[)\s*(?<word>done|landed|merged|shipped|complete|fixed)\s*(?:\)|\]|[,;:—–])|(?:[—–]\s*|:\s+)(?<word>done|landed|merged|shipped|complete|fixed)(?:$|[.,;:—–]|\s+(?:in|on|during)\b))", options: RegexOptions.IgnoreCase)]
+    private static partial Regex ListInlineDone();
+
+    private static readonly HashSet<string> PlanStatusColumnHeaders = new(comparer: StringComparer.OrdinalIgnoreCase) {
+        "status", "state", "step", "stage", "phase", "progress", "result", "outcome", "resolution", "disposition", "check", "verdict", "finding", "bug", "defect", "issue",
+    };
 
     private readonly IReadOnlySet<string> m_literalDates;
     private readonly IReadOnlySet<string> m_pinnedHashes;
@@ -156,6 +198,316 @@ internal sealed partial class DocsRot {
         (((m_branches is not null) && BranchShape().IsMatch(input: span) && m_branches.IsShaped(name: span) && !m_branches.Exists(name: span))
             ? $"branch '{span}' exists neither locally nor on a remote"
             : null);
+    /// <summary>Returns dead <c>lane/...</c> or <c>p2060/...</c> branch references on a plan line, including inside
+    /// fenced command blocks and multi-token code spans. Outside code, a bare <c>lane/&lt;word&gt;</c> without a hyphen
+    /// or digit (such as English <c>lane/lead</c>) is left alone.</summary>
+    /// <param name="line">The line.</param>
+    /// <param name="code">Whether the line belongs to a fenced block.</param>
+    /// <returns>Each missing branch name and its finding message.</returns>
+    public IEnumerable<(string BranchName, string Message)> PlanBranches(string line, bool code) {
+        if (m_branches is null) {
+            yield break;
+        }
+
+        var text = Address().Replace(
+            input: line,
+            replacement: " "
+        );
+
+        if (code) {
+            foreach (Match match in PlanBranchToken().Matches(input: text)) {
+                var name = match.Groups["name"].Value;
+
+                if (!m_branches.Exists(name: name)) {
+                    yield return (name, $"branch '{name}' exists neither locally nor on a remote");
+                }
+            }
+
+            yield break;
+        }
+
+        var segments = text.Split(separator: '`');
+
+        for (var index = 0; (index < segments.Length); index++) {
+            var inBackticks = ((index % 2) == 1);
+
+            foreach (Match match in PlanBranchToken().Matches(input: segments[index])) {
+                var name = match.Groups["name"].Value;
+                var ns = match.Groups["ns"].Value;
+                var slug = match.Groups["slug"].Value;
+
+                // Unbackticked English slash phrases (`lane/lead`) are not branch names; concrete lane slugs carry a
+                // hyphen or digit, while `p2060/...` and code-span tokens are always branch references.
+                if (!inBackticks && (ns == "lane") && !slug.Contains(value: '-') && !slug.Any(predicate: char.IsAsciiDigit)) {
+                    continue;
+                }
+
+                if (!m_branches.Exists(name: name)) {
+                    yield return (name, $"branch '{name}' exists neither locally nor on a remote");
+                }
+            }
+        }
+    }
+    /// <summary>Scans a plan under <c>docs/plans/</c> for done work left in place: a table column headed <c>Status</c>
+    /// or <c>State</c>, and done-status words (<c>done</c>, <c>landed</c>, <c>merged</c>, <c>shipped</c>,
+    /// <c>complete</c>, <c>fixed</c>, or a checked task box) in a heading, table cell or list item. States describing
+    /// open work (<c>not started</c>, <c>owed</c>, <c>queued</c>, <c>waits</c>, <c>started</c>) are not reported.</summary>
+    /// <param name="lines">The plan document's lines.</param>
+    /// <returns>Findings as one-based line number, category and message.</returns>
+    public static IEnumerable<(int Line, string Category, string Message)> PlanLines(IReadOnlyList<string> lines) {
+        var fence = new MarkdownFence();
+        var inFrontmatter = false;
+        string[]? tableHeaders = null;
+        var inList = false;
+
+        for (var index = 0; (index < lines.Count); index++) {
+            var line = lines[index];
+            var lineNumber = (index + 1);
+
+            if ((index == 0) && (line.Trim() == "---")) {
+                inFrontmatter = true;
+
+                continue;
+            }
+
+            if (inFrontmatter) {
+                if (line.Trim() == "---") {
+                    inFrontmatter = false;
+                }
+
+                continue;
+            }
+
+            if (fence.InCode(line: line)) {
+                tableHeaders = null;
+                inList = false;
+
+                continue;
+            }
+
+            var heading = DocsLinksCommand.AtxHeading.Match(input: line);
+
+            if (heading.Success) {
+                tableHeaders = null;
+                inList = false;
+
+                var cleanedHeading = CleanProse(text: heading.Groups[1].Value);
+                var doneHeading = HeadingDone().Match(input: cleanedHeading);
+
+                if (doneHeading.Success) {
+                    var word = doneHeading.Groups["word"].Value;
+
+                    yield return (lineNumber, "plan-done", $"plan heading marks work '{word}'; delete completed items instead of marking them done");
+                }
+
+                continue;
+            }
+
+            if (line.Contains(value: '|') && ((index + 1) < lines.Count) && TableSeparator().IsMatch(input: lines[(index + 1)])) {
+                inList = false;
+                tableHeaders = SplitTableRow(line: line);
+
+                for (var column = 0; (column < tableHeaders.Length); column++) {
+                    var header = StripEmphasis(text: tableHeaders[column]).Trim(' ', '\t', '`');
+
+                    if (
+                        string.Equals(
+                            a: header,
+                            b: "Status",
+                            comparisonType: StringComparison.OrdinalIgnoreCase
+                        ) ||
+                        ((column > 0) && string.Equals(
+                            a: header,
+                            b: "State",
+                            comparisonType: StringComparison.OrdinalIgnoreCase
+                        ))
+                    ) {
+                        yield return (lineNumber, "plan-status", $"plan table has a '{header}' column; plans hold only open work without status columns");
+                    }
+                }
+
+                index++;
+
+                continue;
+            }
+
+            if ((tableHeaders is not null) && line.Contains(value: '|')) {
+                var cells = SplitTableRow(line: line);
+
+                for (var column = 0; (column < cells.Length); column++) {
+                    var cleanedCell = CleanProse(text: cells[column]);
+
+                    if ((cleanedCell.Length == 0) || OpenWorkState().IsMatch(input: cleanedCell)) {
+                        continue;
+                    }
+
+                    var cellMatch = TableCellDone().Match(input: cleanedCell);
+
+                    if (!cellMatch.Success) {
+                        continue;
+                    }
+
+                    var word = cellMatch.Groups["word"].Value;
+                    var header = ((column < tableHeaders.Length)
+                        ? StripEmphasis(text: tableHeaders[column]).Trim(' ', '\t', '`')
+                        : string.Empty);
+
+                    // Bare "Fixed" under a non-status technical column (such as "Lighting composition") is a property,
+                    // not a defect marked fixed.
+                    if (
+                        string.Equals(
+                            a: cleanedCell,
+                            b: "fixed",
+                            comparisonType: StringComparison.OrdinalIgnoreCase
+                        ) &&
+                        !PlanStatusColumnHeaders.Contains(item: header)
+                    ) {
+                        continue;
+                    }
+
+                    yield return (lineNumber, "plan-done", $"plan table cell marks work '{word}'; delete completed items instead of marking them done");
+                }
+
+                continue;
+            }
+
+            tableHeaders = null;
+
+            if (DocsCodeCitations.Bullet().Match(input: line) is { Success: true } bullet) {
+                inList = true;
+
+                if (CheckedBox().IsMatch(input: line)) {
+                    yield return (lineNumber, "plan-done", "plan list item is checked done ('[x]'); delete completed items instead of ticking them");
+
+                    continue;
+                }
+
+                var body = CleanProse(text: line[bullet.Length..]);
+                var listMatch = ListOpeningDone().Match(input: body);
+
+                if (!listMatch.Success) {
+                    listMatch = ListInlineDone().Match(input: body);
+                }
+
+                if (listMatch.Success) {
+                    var word = listMatch.Groups["word"].Value;
+
+                    yield return (lineNumber, "plan-done", $"plan list item marks work '{word}'; delete completed items instead of marking them done");
+                }
+
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(value: line) || !char.IsWhiteSpace(c: line[0]) || HorizontalRule().IsMatch(input: line)) {
+                inList = false;
+
+                continue;
+            }
+
+            if (inList) {
+                var body = CleanProse(text: line);
+                var continuationMatch = ListInlineDone().Match(input: body);
+
+                if (continuationMatch.Success) {
+                    var word = continuationMatch.Groups["word"].Value;
+
+                    yield return (lineNumber, "plan-done", $"plan list item marks work '{word}'; delete completed items instead of marking them done");
+                }
+            }
+        }
+    }
+    // Removes Markdown emphasis delimiters outside inline code spans so `*word*`, `**word**` and `_word_` compare equal
+    // to `word` while backticked identifiers stay literal.
+    private static string StripEmphasis(string text) {
+        if ((text.IndexOf(value: '*') < 0) && (text.IndexOf(value: '_') < 0)) {
+            return text;
+        }
+
+        var segments = text.Split(separator: '`');
+        var builder = new StringBuilder(capacity: text.Length);
+
+        for (var index = 0; (index < segments.Length); index++) {
+            if (index > 0) {
+                _ = builder.Append(value: '`');
+            }
+
+            var segment = segments[index];
+
+            _ = builder.Append(value: (((index % 2) == 0)
+                ? DocsLinksCommand.EmphasisDelimiter.Replace(
+                    input: segment,
+                    replacement: string.Empty
+                )
+                : segment));
+        }
+
+        return builder.ToString();
+    }
+    private static string CleanProse(string text) {
+        var cleaned = DocsLinksCommand.Backticked.Replace(
+            input: text,
+            replacement: " "
+        );
+
+        cleaned = DoubleQuoted().Replace(
+            input: cleaned,
+            replacement: " "
+        );
+        cleaned = LinkTarget().Replace(
+            input: cleaned,
+            replacement: "]()"
+        );
+        cleaned = DocsLinksCommand.EmphasisDelimiter.Replace(
+            input: cleaned,
+            replacement: string.Empty
+        );
+
+        return cleaned.Trim();
+    }
+    private static string[] SplitTableRow(string line) {
+        var trimmed = line.Trim();
+
+        if (trimmed.StartsWith(value: '|')) {
+            trimmed = trimmed[1..];
+        }
+
+        if (trimmed.EndsWith(value: '|') && !trimmed.EndsWith(
+            comparisonType: StringComparison.Ordinal,
+            value: @"\|"
+        )) {
+            trimmed = trimmed[..^1];
+        }
+
+        var cells = new List<string>();
+        var current = new StringBuilder();
+        var inCode = false;
+
+        for (var index = 0; (index < trimmed.Length); index++) {
+            var character = trimmed[index];
+
+            if ((character == '\\') && !inCode && ((index + 1) < trimmed.Length) && (trimmed[(index + 1)] == '|')) {
+                _ = current.Append(value: '|');
+                index++;
+
+                continue;
+            }
+
+            if (character == '`') {
+                inCode = !inCode;
+            } else if ((character == '|') && !inCode) {
+                cells.Add(item: current.ToString().Trim());
+                _ = current.Clear();
+
+                continue;
+            }
+
+            _ = current.Append(value: character);
+        }
+
+        cells.Add(item: current.ToString().Trim());
+
+        return [.. cells];
+    }
     /// <summary>Reads the hex runs a file carries, for the provenance pins of the third-party notices.</summary>
     /// <param name="path">The file, which need not exist.</param>
     /// <returns>The hex runs; none when the file is absent.</returns>
@@ -257,7 +609,7 @@ internal sealed partial class DocsRot {
         /// <returns><see langword="true"/> when it exists.</returns>
         public bool Exists(string name) => m_names.Contains(item: name);
         /// <summary>Returns whether a name is shaped like this repository's branches: it opens with a remote or a
-        /// namespace an existing branch uses (<c>lane/</c>), or extends a family of existing names
+        /// namespace an existing branch uses (<c>lane/</c>, <c>p2060/</c>), or extends a family of existing names
         /// (<c>worktree-agent-…</c>).</summary>
         /// <param name="name">The name.</param>
         /// <returns><see langword="true"/> when the name is branch-shaped.</returns>
@@ -267,10 +619,250 @@ internal sealed partial class DocsRot {
             if (slash > 0) {
                 var head = name[..slash];
 
-                return (m_remotes.Contains(item: head) || m_namespaces.Contains(item: head));
+                return ((head is "lane" or "p2060") || m_remotes.Contains(item: head) || m_namespaces.Contains(item: head));
             }
 
             return ((Family(name: name) is { } family) && m_families.Contains(item: family));
         }
+    }
+
+    /// <summary>In-memory detector for paragraphs and list items of at least <see cref="MinWords"/> words duplicated
+    /// across two or more corpus files. Blocks are normalized for whitespace and Markdown emphasis and indexed in
+    /// memory by <see cref="ProbeHash.Compute(ReadOnlySpan{char})"/>; nothing is recorded.</summary>
+    internal sealed class DuplicateBlocks {
+        /// <summary>Minimum word count of a block checked for cross-document duplication.</summary>
+        public const int MinWords = 25;
+
+        private readonly Dictionary<ulong, List<BlockBucket>> m_buckets = [];
+
+        /// <summary>Extracts paragraphs and list items from one document, ignoring YAML frontmatter, fenced blocks
+        /// (including generated blocks such as <c>docs/project-map.md</c>'s layering fence), generated sections,
+        /// headings, tables and horizontal rules.</summary>
+        /// <param name="document">The document's reported path.</param>
+        /// <param name="lines">The document's lines.</param>
+        public void AddDocument(string document, IReadOnlyList<string> lines) {
+            if (DocsCorpus.IsGenerated(lines: lines)) {
+                return;
+            }
+
+            var fence = new MarkdownFence();
+            var inFrontmatter = false;
+            var inGenerated = false;
+            var current = new List<string>();
+            var startLine = 0;
+
+            void Flush() {
+                if (current.Count == 0) {
+                    return;
+                }
+
+                var (normalized, wordCount) = NormalizeBlock(lines: current);
+
+                current.Clear();
+
+                if (wordCount < MinWords) {
+                    return;
+                }
+
+                var digest = ProbeHash.Compute(values: normalized.AsSpan());
+
+                if (!m_buckets.TryGetValue(
+                    key: digest,
+                    value: out var group
+                )) {
+                    group = [];
+                    m_buckets[digest] = group;
+                }
+
+                var bucket = group.FirstOrDefault(predicate: candidate => string.Equals(
+                    a: candidate.Normalized,
+                    b: normalized,
+                    comparisonType: StringComparison.Ordinal
+                ));
+
+                if (bucket is null) {
+                    bucket = new BlockBucket(
+                        Locations: [],
+                        Normalized: normalized,
+                        WordCount: wordCount
+                    );
+                    group.Add(item: bucket);
+                }
+
+                bucket.Locations.Add(item: (document, startLine));
+            }
+
+            for (var index = 0; (index < lines.Count); index++) {
+                var line = lines[index];
+                var lineNumber = (index + 1);
+
+                if ((index == 0) && (line.Trim() == "---")) {
+                    inFrontmatter = true;
+
+                    continue;
+                }
+
+                if (inFrontmatter) {
+                    if (line.Trim() == "---") {
+                        inFrontmatter = false;
+                    }
+
+                    continue;
+                }
+
+                if (GeneratedSectionOpen().IsMatch(input: line)) {
+                    Flush();
+                    inGenerated = true;
+
+                    continue;
+                }
+
+                if (inGenerated) {
+                    if (GeneratedSectionClose().IsMatch(input: line)) {
+                        inGenerated = false;
+                    }
+
+                    continue;
+                }
+
+                if (fence.InCode(line: line)) {
+                    Flush();
+
+                    continue;
+                }
+
+                var trimmed = line.Trim();
+
+                if (
+                    (trimmed.Length == 0) ||
+                    DocsLinksCommand.AtxHeading.IsMatch(input: line) ||
+                    trimmed.StartsWith(value: '|') ||
+                    HorizontalRule().IsMatch(input: line) ||
+                    trimmed.StartsWith(
+                        comparisonType: StringComparison.Ordinal,
+                        value: "<!--"
+                    )
+                ) {
+                    Flush();
+
+                    continue;
+                }
+
+                if (DocsCodeCitations.Bullet().Match(input: line) is { Success: true } bullet) {
+                    Flush();
+                    startLine = lineNumber;
+                    current.Add(item: CheckboxPrefix().Replace(
+                        input: line[bullet.Length..],
+                        replacement: string.Empty
+                    ).Trim());
+
+                    continue;
+                }
+
+                if (BlockquoteLine().Match(input: line) is { Success: true } quote) {
+                    var inner = quote.Groups["text"].Value.Trim();
+
+                    if ((inner.Length == 0) || AlertMarker().IsMatch(input: inner)) {
+                        Flush();
+                    } else {
+                        if (current.Count == 0) {
+                            startLine = lineNumber;
+                        }
+
+                        current.Add(item: inner);
+                    }
+
+                    continue;
+                }
+
+                if (current.Count == 0) {
+                    startLine = lineNumber;
+                }
+
+                current.Add(item: trimmed);
+            }
+
+            Flush();
+        }
+        /// <summary>Returns a finding for every location of every block appearing in two or more distinct files.</summary>
+        /// <returns>Findings as category and formatted message.</returns>
+        public IEnumerable<(string Category, string Message)> Findings() {
+            var duplicates = m_buckets.Values
+                .SelectMany(selector: static group => group)
+                .Where(predicate: static bucket => (bucket.Locations.Select(selector: static location => location.Document).Distinct(comparer: StringComparer.Ordinal).Count() >= 2))
+                .ToList();
+
+            foreach (var bucket in duplicates) {
+                bucket.Locations.Sort(comparison: static (left, right) => {
+                    var byDocument = string.CompareOrdinal(
+                        strA: left.Document,
+                        strB: right.Document
+                    );
+
+                    return ((byDocument != 0)
+                        ? byDocument
+                        : left.Line.CompareTo(value: right.Line));
+                });
+            }
+
+            duplicates.Sort(comparison: static (left, right) => {
+                var byDocument = string.CompareOrdinal(
+                    strA: left.Locations[0].Document,
+                    strB: right.Locations[0].Document
+                );
+
+                return ((byDocument != 0)
+                    ? byDocument
+                    : left.Locations[0].Line.CompareTo(value: right.Locations[0].Line));
+            });
+
+            foreach (var bucket in duplicates) {
+                var excerpt = ((bucket.Normalized.Length <= 72)
+                    ? bucket.Normalized
+                    : (bucket.Normalized[..72].TrimEnd() + "..."));
+
+                for (var index = 0; (index < bucket.Locations.Count); index++) {
+                    var location = bucket.Locations[index];
+                    var others = string.Join(
+                        separator: ", ",
+                        values: bucket.Locations
+                            .Where(predicate: (_, otherIndex) => (otherIndex != index))
+                            .Select(selector: static other => $"{other.Document}:{other.Line}")
+                    );
+
+                    yield return ("duplicate", $"{location.Document}:{location.Line}: {bucket.WordCount}-word block also appears at {others} (\"{excerpt}\")");
+                }
+            }
+        }
+
+        private static (string Normalized, int WordCount) NormalizeBlock(List<string> lines) {
+            var raw = StripEmphasis(text: string.Join(
+                separator: ' ',
+                values: lines
+            ));
+            var builder = new StringBuilder(capacity: raw.Length);
+            var pendingSpace = false;
+            var spaces = 0;
+
+            foreach (var character in raw) {
+                if (char.IsWhiteSpace(c: character)) {
+                    pendingSpace = (builder.Length != 0);
+                } else {
+                    if (pendingSpace) {
+                        _ = builder.Append(value: ' ');
+                        spaces++;
+                        pendingSpace = false;
+                    }
+
+                    _ = builder.Append(value: character);
+                }
+            }
+
+            return ((builder.Length == 0)
+                ? (string.Empty, 0)
+                : (builder.ToString(), (spaces + 1)));
+        }
+
+        private sealed record BlockBucket(string Normalized, int WordCount, List<(string Document, int Line)> Locations);
     }
 }
