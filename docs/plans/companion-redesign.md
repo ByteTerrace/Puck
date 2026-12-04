@@ -4,9 +4,12 @@ Per-authority crossing-log state machine (`WorldCrossingRecord.cs`) checked by t
 
 Steps 1–5 (titled incarnations, durable hop authorization/verification/commit/settlement, held slot reservation, basic crossing refinement) are built; durable record kinds for later steps already exist in `WorldCrossingRecord.cs`.
 
-The protocol's full statement (sections 2 to 7: per-authority state, durable
-records, messages, transitions, trust derivation and the held slot) is carried
-by the model's code; the section numbers below name its transitions.
+The protocol as built (per-authority state, durable records, messages,
+transitions, trust derivation and the held slot, sections 2 to 7 of the
+specification) is recorded in [the companions register](../decisions/companions.md#the-custody-protocol)
+and stated in full by the model's code; section numbers below (5.1 onward
+hop, 5.3 resolving a pending hop, 5.4 stranding and shed, 5.5 recall and
+release) name its transitions.
 
 ## 1. Vocabulary
 
