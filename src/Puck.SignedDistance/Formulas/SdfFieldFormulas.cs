@@ -659,7 +659,7 @@ internal static partial class SdfFieldFormulas {
                 return ((One - weight) * x) + (weight * y);
             },
             Radius = SdfSeamRadius.None, Lipschitz = SdfBlendLipschitzAction.Maximum, Operand = SdfBlendOperand.Weight, Winner = SdfSeamWinner.Weight,
-            Lower = new(Depth: 0, Run: 0), Allowance = (2, 0),
+            Lower = new(Depth: 0, Run: 0), KeepsSubject = false, Allowance = (2, 0),
         },
     ];
 

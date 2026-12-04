@@ -14,7 +14,8 @@ public sealed class BlendCellLawTests {
     /// <returns>One case per <see cref="SdfBlendOp"/> value.</returns>
     public static TheoryData<SdfBlendOp> Blends() => [.. Enum.GetValues<SdfBlendOp>()];
 
-    /// <summary>Wherever a blend's guard holds it answers its subject to the raw, with the subject's material and slope;
+    /// <summary>A blend a bound can mask answers its subject once its candidate is far, and wherever its guard holds it
+    /// answers its subject to the raw, with the subject's material and slope;
     /// wherever a union join's symmetric reach holds it answers its candidate, with the candidate's material; it never
     /// reads below its lower bound by more than its rounding allowance; its solid lies within its growth; moving its
     /// operands moves it no more than its slope class allows; and the interval reader encloses the point reader over
@@ -47,6 +48,14 @@ public sealed class BlendCellLawTests {
             foreach (var reading in Enum.GetValues<SdfFieldReading>()) {
                 var field = new SdfFieldEvaluator(program: program, reading: reading);
                 var points = 0;
+
+                // A blend a bound can mask answers its subject once its candidate is far: 4096 units past its surface.
+                if (!SdfFieldBlends.ReadsAccumulatorOf(value: blend)) {
+                    foreach (var a in (ReadOnlySpan<long>)[-(40L * r) - 7L, -1L, 0L, 5L, (5L * r) + 11L]) {
+                        Assert.True(condition: field.TryDistance(distance: out var far, material: out _, position: At(a: a, b: (1L << 28))));
+                        Assert.True(condition: (far.Value == a), userMessage: $"{context} {reading}: with its candidate 4096 units away it reads {far.Value}, not its subject {a}");
+                    }
+                }
 
                 foreach (var (a, b) in Points(blend: blend, r: r)) {
                     var at = $"{context} {reading} at a={a}, b={b} raws";

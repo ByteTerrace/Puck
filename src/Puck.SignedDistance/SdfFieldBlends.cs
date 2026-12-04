@@ -165,10 +165,14 @@ public static partial class SdfFieldBlends {
 
         return ((cell.Role == SdfBlendRole.Intersection) ? 0f : ((float)cell.Profile.Halo));
     }
-    // Whether the blend reads the accumulator away from its candidate's influence: an intersection, which a far candidate
-    // answers, or a composition that keeps no subject (the tube). Such a blend at an instance's top level leaves it
-    // unmaskable (SdfProgram.HasUnmaskableInfluence).
-    internal static bool ReadsAccumulatorOf(SdfBlendOp value) {
+    /// <summary>Returns whether a blend changes the running field away from its candidate's influence: an
+    /// intersection, which a far candidate answers, or a composition that keeps no subject (the tube, the morph). Such
+    /// a blend at an instance's top level leaves the instance unmaskable; every other blend answers its subject once
+    /// its candidate is far enough.</summary>
+    /// <param name="value">The blend; a defined <see cref="SdfBlendOp"/>.</param>
+    /// <returns><see langword="true"/> for a blend no finite bound on its candidate can mask.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> names no blend.</exception>
+    public static bool ReadsAccumulatorOf(SdfBlendOp value) {
         var cell = CellOf(value: value);
 
         return ((cell.Role == SdfBlendRole.Intersection) || !cell.Profile.KeepsSubject);

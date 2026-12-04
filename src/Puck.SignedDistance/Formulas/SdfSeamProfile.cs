@@ -127,7 +127,8 @@ internal sealed record SdfSeamProfile {
     internal double Depth { get; init; }
     // How far past the candidate's surface, in radii, the composed solid can differ from the hard role's.
     internal double Halo { get; init; }
-    // Whether the form keeps the subject away from the candidate; the tube does not, so it reads the whole accumulator.
+    // Whether the form keeps the subject away from the candidate. The tube and the morph do not: far from its candidate
+    // the tube keeps nothing and the morph reads the weighted mean, so each reads the whole accumulator.
     internal bool KeepsSubject { get; init; } = true;
     // The rounding allowance of the fixed-point form against the exact one, in raws: Raws plus the radius's raws shifted
     // right by Shift (no radius term at zero).
