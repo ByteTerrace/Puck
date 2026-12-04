@@ -65,7 +65,7 @@ record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
 1. *Read the decision and the quarter bins.* Check: `world.counters gpu
    pass sdf.world$views-bins` reads nonzero `no-program-quarter` or
    `program-quarter` tiles at the gallery spawn with `high`, and none after
-   `world.lever render views-rate 1 0 0 0`; captures of a still view from
+   `world.views-rate 1`; captures of a still view from
    both sides at the spawn and in the painting room show no blockiness, crawl
    or lost glint.
 2. *The reading.* `world.gpu-timing` before and after at the gallery spawn and
@@ -206,7 +206,7 @@ tile's sampled pixel is the one views shades: one function
    sdf.world$views-filter` row `rate-tiles` reads the tiles that decided as
    steps and those whose own survey qualified as texels; `views-bins` quarter
    rows read those that also passed their neighbours, and none after
-   `world.lever render views-rate 1 0 0 0`. RADV kernel statistics for
+   `world.views-rate 1`. RADV kernel statistics for
    `sdf-world-views-filter` and `sdf-world-surface` before and after.
 2. *The reading.* `world.gpu-timing` at the gallery spawn on RADV and D3D12.
    Check: `views-filter` falls by about the quarter share of the edge search
