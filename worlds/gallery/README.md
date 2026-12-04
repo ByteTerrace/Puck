@@ -149,7 +149,7 @@ of headroom over every tread.
 | Level | South of the nave | The nave | North of the nave |
 |---|---|---|---|
 | 0 | The south-west stair; the west hall and its lobby inside the entrance (in the debug world, the desktop and the typesetter's bench); the painting wing from x 30; the south-east stair and the south lift's landing | The showcase: twelve displays, a pair across the nave in each odd arcade bay, the central tree at its centre, and the climbing wall on the east wall between the lifts | The north aisle between the north-west and north-east stairs, with a bench or planter in each bay of its north wall; the north lift's landing |
-| 1 | The toybox: a lounge beside the south-west stair; its game stations; the south-east rental stall; the south lift's landing | void | The toybox's other game stations, facing the south ones across the void; the north lift's landing |
+| 1 | The toybox: a lounge beside the south-west stair; its game stations; the south-east rental stall; the south lift's landing | void | The toybox's other game stations, facing the south ones across the void; the north-west rental stall; the north lift's landing |
 | 2 | The board game room, the south gallery from x 12.8 and the projecting wing, its stations in two rows | void | the north lift's landing (every display is on level 0) |
 | 3 | The terrace, with the south-west stair's head; the south gallery, its outer wall the six south portals' ([the portals](#the-portals)) | void | The north gallery, open, its outer wall the six north portals' |
 
@@ -574,11 +574,13 @@ is switched on and 0 while off. `body.where` shows the body; `world.state
 rentalKeyLit` reads every key.
 
 **The rentals.** [gallery/rentals.puck](building/rentals.puck) stands an
-L-shaped kiosk round the open corner of each spiral stair (south-east and
-north-west), so the plan reads the same turned half round: a cobalt counter
-under a sunflower lip, each device standing in its own lit cubby with a number
-plate below it, a lit header naming the arm over a candy-pink canopy, and a
-blade sign at the corner over the returns tray. Each counter lends
+L-shaped kiosk in the arcade bay beside each spiral stair's bay (south-east and
+north-west), its advanced-brick arm along the arcade's pier row between two
+piers' feet and its brick arm reaching back into the aisle, so the plan reads
+the same turned half round: a cobalt counter under a sunflower lip, each device
+standing in its own lit cubby with a number plate below it, a lit header naming
+the arm over a candy-pink canopy, and a blade sign at the corner over the
+returns tray. Each counter lends
 12 Humble Gaming Bricks on one arm and 12 Advanced Gaming Bricks on the other,
 one colourway each, 48 devices in the world. The context button before a
 device rents it: the device leaves the counter and rides the renter's hip. The
