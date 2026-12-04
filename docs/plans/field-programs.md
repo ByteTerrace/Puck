@@ -67,7 +67,65 @@ That bound is four times the smooth field's error estimate. The factor is what a
 - **Thin and patch cells** keep their dense grids, and so do bound regions (a glyph's).
 - **The coarse level.** The sub-cell test also applies to the coarse samples themselves: most region cells lie within half a diagonal of the surface without the surface crossing them, and the test could decide at plan time that such a cell needs no refinement at all.
 - **The split a plan buys.** `Plan` takes one split for the whole lattice and drops a region it cannot serve whole at that split, so the gallery tree, whose detail asks eight, takes four: at eight its dense count is five times `MaxFineSamples`. Counting what two rounds measure would not change that. The near-surface band a second round measures grows with the surface's area at the finer split, and a third round (a quarter, a half and the whole) would still measure that band at the whole split. A graded plan would refine past four: every region served at the split the budget allows for all of them, as now, then what is left of the budget spent raising the regions that ask more (gap regions first) toward the split they ask, so no region is dropped.
-- **The slot index.** Every measured cell holds a block of (split + 1)³ slots, whatever the rounds measure. The rounds walk only the places they measure (`NumberPlace`), but the block is filled and held whole.
+- **The slot index.** Every measured cell holds a block of (split + 1)³ slots, whatever the rounds measure. The rounds walk only the places they measure (`NumberPlace`), but the block is filled and held whole. [Per-axis splits and a sparse slot index](#per-axis-splits-and-a-sparse-slot-index) plans its replacement.
+
+## Per-axis splits and a sparse slot index
+
+The next step of the sparse final lattice. Two measurements on `mesh audit --cpu` drive it:
+
+- **A slab's thin axis splits for nothing.** A final lattice fitted to a slab's box has cells far shorter across the slab than along it, and the plan's split divides every axis alike. The light lab's stained glass (`light-stained`) is a lattice of cells 56 mm square and about 2.4 mm deep, split eight times, so its fine cells are 7.0 × 7.0 × 0.3 mm; the gallery bay's glass contours at 15.7 × 15.8 × 0.3 mm and the balustrade's (`gallery-rail-50800-01`) at 10.8 × 10.1 × 0.6 mm. Their short axis was already finer than the spacing the split aims for. The three glass meshes hold 31,607, 17,871 and 2,715 slivers, 1,803, 380 and 61 folds, and 4,682, 1,463 and 323 flipped faces.
+- **The slot index holds every measured cell whole.** At a split of 32 every measured cell holds 35,937 slots whatever its rounds measure, so the gap caps refuse such a plan past 445 measured cells (`MaxGapBlockSlots`) or 1,953 cells contoured fine (`MaxGapContourCells`, which counts each at 32³ fine cells): the tree's plan fails at a split of 32 with 264,281 fine samples counted. At the split of four it takes, the tree holds 18.6 MB of slots for its 1,940,670 fine samples.
+
+### The rule: a split keeps its spacing along the axis that asked for it
+
+Every reason a cell refines names a split s along one axis of the coarse cell, its reference axis r, and so a fine spacing c_r / s, where c_a is the coarse cell's side along axis a. Each axis a takes the fewest splits that reach that spacing, and never more than s:
+
+> n_a = min(s, ⌈s × c_a / c_r⌉)
+
+The law: along its reference axis, a reason's fine spacing is what it is now; along every other axis, its fine cell is no shorter than along the reference axis, to within the rounding of a whole split. An axis the coarse lattice already samples finer than the reason asks is split no further than it needs. For a cubic lattice every side is equal, so n_a = s on every axis and nothing changes (the gallery tree contours at 72.4 × 72.1 × 72.7 mm). In the light lab's glass, c_z / c_r is 2.4 / 56, so a reason measured along a long axis asks one split along z.
+
+| Reason a cell refines | Its reference axis |
+|---|---|
+| A region's detail (`SdfLatticeRegion.Factor`, which `RegionFactor` measures against the coarse cell's longest side) | The longest axis |
+| The plan's factor, which a cell two patches cross takes, where the lattice has regions (`FactorOf` takes their largest) | The longest axis |
+| The plan's factor where the lattice has no region (`FactorOf`'s FineCell rule, measured against the shortest side) | The shortest axis, so every axis keeps that split |
+| A thin sheet or gap the coarse samples caught (`Plan` marks it along the axis of the line that caught it, which `m_thin` is to keep per axis) | That line's axis |
+| A gap region (`SdfLatticeRegion.Gap`, which is to carry the axis `AddGapRegions` found the gap along) | Each lattice axis the gap's normal leans on |
+
+`Plan` is to take its factor with the axis it was measured along, since only the caller knows it; a thin split is read along the sheet's own axis.
+
+### Per-axis factors and strides
+
+- **The lattice's factor along each axis.** The plan still searches one split F against the budget. The lattice's factor along axis a, F_a, is the fewest of F's chain (F halved while it stays whole) that holds every measured cell's need along a at the finest level: n_a times the cell's stride. A cubic lattice keeps F_a = F, and the light lab's glass takes F_z = 1, its fine z coordinates the coarse ones. Fine keys, `FineCell`, `CoarseIndex`, `HoldersOf`, `PlaceIn`, `CrossingKey` (whose coarse edge along axis a is F_a long) and the contour's `Refinement` take F_a per axis.
+- **A cell's strides.** A measured cell keeps one stride σ, a power of two chosen from its reasons as `SplitOf` chooses it now. Along axis a its stride is σ_a = min(σ, the largest power of two dividing F_a), and its split F_a / σ_a reaches its need along a. Two cells' strides are therefore ordered alike on every axis: σ ≤ σ′ gives σ_a ≤ σ′_a. The finest holder of a place on a shared face is the finest along each axis, every other holder's grid on that face is part of its grid, and `StrideHolder`'s argument holds as it stands. `m_strides` keeps σ_a per axis, as three base-two logarithms in one word.
+- **The two-round shape.** `NearShape.Of` takes F_a and σ_a per axis. A two-round cell halves each axis whose split is even and at least four and keeps the rest whole (Step_a is 2σ_a or σ_a, Count_a the split over two or the split), and it measures in two rounds only when some axis halves. A sub-cell is measured or interpolated whole, so the cell interpolates a place at its σ on every axis or at its Step on every axis, and both stay ordered alike with every neighbour's (a cell of a smaller σ has a Step no wider than a coarser neighbour's σ).
+- **Stride cells are boxes.** `StrideCorners` takes the holder's stride along each axis, `CoarsestStride` returns a triple, `ForgetSigns` reaches the widest stride along each axis, and `SignBlockSide` sizes the sign blocks along each axis, a whole number of the widest stride along it.
+- **The contour.** `ISdfRefinedContourLattice.Refinement` and `Stride` return triples. `ExtractRefined` contours a whole coarse cell as F_x × F_y × F_z fine cells, a merge block (`OwnerOf`, `Block`) is σ_x × σ_y × σ_z fine cells, and `Place`, `TopologyAt`, `MaskAt`, `Crossing` and `GatherNeighbourCrossings` take a stride per axis: one for a fine cell, F_a for a whole coarse cell.
+
+**What it leaves for later.** A cell whose reason is measured along a short axis, in a lattice whose other cells ask little along it (a film thinner than the glass's 2.4 mm cell, beside glass split only across), lifts F_a for the whole lattice, since its need at the finest level is its split times its stride. Strides chosen per cell and per axis would keep that local, but two neighbours' strides need no longer be ordered alike on their shared face, and a place on that face could interpolate past a sample the other measured. That step needs one pass at the end of the plan that narrows such a pair on their face's axes, in cell order until nothing changes, and the invariant that every holder's grid on a face is part of the finest holder's. Per-axis curvature (`CurvedSplit` already measures each axis's bend) belongs to the same step.
+
+### The sparse slot index
+
+A block holds slots for its own grid, not for every place of its closed box:
+
+- **A one-round block** holds a slot per place of its stride grid, the product over the axes of (split_a + 1), in x, y, z order.
+- **A two-round block** holds its first round's grid, the product of (Count_a + 1), and a table per sub-cell its second round measures, over the places of that sub-cell's closed box off the first round's grid, the tables in the order of the mask's set bits. A place shared by measured sub-cells lives in the first of them in bit order, which `NearShape.Holding` and the mask find, and a sub-cell's table is found by the rank of its bit in the mask (`m_nearWords`), counted from a prefix kept per mask word.
+- **A place a neighbour measured off the block's grid** (a finer neighbour's sample on their shared face) stays in that neighbour's block, and `FineSlot` finds it through the holders, as it finds an unmeasured cell's places now.
+
+The numbering does not change. `NumberPlace` asks `FineSlot` whether any holder numbered a face place before numbering it, the answer the dense block gave, so the fine samples, their order and the answers stay as they are. The index's bytes follow the samples it holds, a copy per holder block whose grid holds a sample (at most four, on a coarse edge), so the admission charges them per fine sample and `MaxGapBlockSlots` and `PlannedGapSlotBytes` go with the dense blocks. `MaxGapContourCells` stays: it bounds the transition ring's fine walk, not the slots, and its count takes the product of the F_a. The hot lookup is `FineSlot` under `FineValue` and `FineInside`: `m_cellBlocks`, the block's header (its kind, first slot, strides and grid sides), then the slot, and for a second-round place the mask word and its prefix too.
+
+### Invariants
+
+1. **The numbering is deterministic and the same in every CPU pass.** It is a function of the plan and the first round's answers alone: cells in index order (z, then y, then x), each cell's places along each axis's stride in z, y, x order, the second round in cell order and each cell's sub-cells in mask-bit order, and a place's holders in `HoldersOf`'s z, y, x order. Per-axis splits change which places are numbered, alike on every machine; the index changes where a slot is kept, never which place is numbered. `NumberPlace` is the one door that numbers a place and `FineSlot` the one that answers it.
+2. **Neighbours' strides are ordered alike on every axis.** Every cell's per-axis strides derive from its one stride and the lattice's per-axis factors (σ_a = min(σ, the largest power of two dividing F_a)), so no pass can break it. The per-cell step above must enforce it with its pass instead.
+3. **Every reason keeps its spacing along its reference axis.** One formula (n_a above) gives each reason's need per axis, read by `SplitOf` per axis.
+
+### Steps, each with its check
+
+1. **Per-axis coordinates, every axis equal.** Fine coordinates, keys, strides, `NearShape`, the stride cells, the sign blocks and the contour take triples, with every F_a = F. Check: the tree's and both rails' (`gallery-rail-53667-11`, `gallery-rail-52083-11`) meshes are identical on `mesh audit --cpu`, the one kind of change equality judges.
+2. **The rule.** Per-axis needs, F_a and σ_a. Check: the tree is identical (its lattice is cubic); the three glass meshes' triangles, folds, flips and slivers, and their fine samples by cause (`FineCauses`), on `mesh audit --cpu` with thin-glass's planar merge (`SdfMeshPlanarMerge`) applied in a scratch tree.
+3. **The sparse index.** Check: every mesh identical to step 2's; the index's bytes against the dense blocks'; the generated assembly of `FineSlot` and `FineValue`, and the lead's timing of the tree's crossings and contour stages.
+4. **The caps.** Delete `MaxGapBlockSlots` and `PlannedGapSlotBytes`. Check: the largest gap split the tree's plan now takes, the fine samples it counts, and which cap refuses the splits above it. Where `MaxGapContourCells` does, the transition ring's fine walk is what to make proportional next.
 
 ---
 
