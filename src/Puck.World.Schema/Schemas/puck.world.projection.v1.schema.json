@@ -1022,7 +1022,7 @@
                     "type": "integer"
                   },
                   "growth": {
-                    "description": "Picoseconds per arena growth unit (ReservationWork): copying and reindexing a changed reservation, or taking it back.",
+                    "description": "Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back.",
                     "type": "integer"
                   },
                   "build": {

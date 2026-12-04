@@ -3659,7 +3659,7 @@ export type RuleCostCalibration = {
    */
   host: number;
   /**
-   * Picoseconds per arena growth unit (ReservationWork): copying and reindexing a changed reservation, or taking it back.
+   * Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row's cells, or taking the change back.
    */
   growth: number;
   /**
