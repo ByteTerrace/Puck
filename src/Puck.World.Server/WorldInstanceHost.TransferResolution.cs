@@ -1170,6 +1170,8 @@ public sealed partial class WorldInstanceHost {
                 m_remoteAuthorities[name] = remote;
                 RegisterRemoteCustodyPeer(remote: remote);
             }
+            // A resolved generation held as another host's authority answers here from now on.
+            m_resolver.NoteRunning(instanceName: name);
 
             authority = new WorldPeerCall(
                 Local: null,
@@ -1188,11 +1190,11 @@ public sealed partial class WorldInstanceHost {
     // a held remote authority answers it, else an unambiguous running instance of its document, read under its own name.
     // The invariant is that a passive read only looks up identities that already exist: it mints no generation, adopts
     // nothing into the resolver and asks no document's admission, so starting one world never starts every world its links
-    // reach and the generation counter moves only when something activates a destination. This is its one door, which both
+    // reach and the generation counter moves only when an instance comes to run. This is its one door, which both
     // observed resolutions take for a passive read before anything else; an activation (a door's or a screen's window, a
     // traveller's arrival, a read whose row starts) takes TryResolveSession instead. A running instance no generation names
-    // is read under generation zero, which never collides with a generation the resolver minted: every minted name is a
-    // netstring the resolver composed (WorldSessionResolver.MintInstanceName), and no other instance is named that way. A
+    // is read under generation zero, which the resolver never mints, and which an activation that adopts the instance
+    // keeps (WorldSessionResolver.TryAdopt), so a follower or a seam holding it sees no new identity when one does. A
     // wait it answers holds until an instance starts or stops, so a follower or a seam whose destination nothing runs costs
     // a lookup a boundary, not a scan of the host's instances.
     private bool TryLookUpStandingRead(WorldDestination destination, string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
@@ -1293,11 +1295,12 @@ public sealed partial class WorldInstanceHost {
     }
     // The session a destination's activation reaches (an arrival, a window, a standing read whose row starts for reads),
     // every activation's one path to it: an unambiguous running instance of a persisted destination's document is adopted
-    // under `scopeKey` before the resolver can mint a parallel generation, an ambiguous one is refused by name, and the
-    // resolver then reuses or mints the generation for `cohort`. A passive standing read never comes here
-    // (TryLookUpStandingRead). `scopeKey` is the key the cohort resolves under (the global key for an observation), or null
-    // when it does not derive, which skips the adoption and leaves the resolver to refuse by name. On success the
-    // generation may name no running instance yet, which the caller starts or connects. Adoption is for persisted
+    // under `scopeKey`, keeping the generation it runs under, before the resolver can install a parallel candidate, an
+    // ambiguous one is refused by name, and the resolver then reuses the generation or installs a candidate for `cohort`. A
+    // passive standing read never comes here (TryLookUpStandingRead). `scopeKey` is the key the cohort resolves under (the
+    // global key for an observation), or null when it does not derive, which skips the adoption and leaves the resolver to
+    // refuse by name. On success the generation may name no running instance yet, which the caller starts or connects,
+    // and which is minted only once it runs (WorldSessionResolver.NoteRunning). Adoption is for persisted
     // destinations only: an ephemeral destination's generations are the resolver's to mint, and adopting a running
     // instance of the same document would hand a traveller someone else's session.
     private bool TryResolveSession(WorldInstance source, WorldDestination destination, string referencedDocument, string? scopeKey, IReadOnlyList<WorldSessionResolver.CohortMember> cohort, out WorldSessionResolver.Resolved resolved, out string reason) {
@@ -1496,6 +1499,11 @@ public sealed partial class WorldInstanceHost {
             resolved: out var resolvedPath
         )) {
             reason = $"no referenced world document at '{referencedDocument}'";
+            // A candidate this read installed and can never start is cleared, as a window's is; one another consumer
+            // installed is that consumer's to clear.
+            if (resolved.IsNewGeneration) {
+                m_resolver.AbortGeneration(instanceName: instanceName);
+            }
             return false;
         }
 
@@ -1510,29 +1518,20 @@ public sealed partial class WorldInstanceHost {
         var loaded = admission!.Definition;
 
         if (loaded.Host.Authority is { Length: > 0 } endpoint) {
-            try {
-                var remote = new WorldRemoteAuthority(
-                    expectedAuthority: (loaded.Host.AuthorityNamespace ?? throw new InvalidOperationException(message: "remote destination requires host.authorityNamespace")),
-                    endpoint: endpoint,
-                    placeholder: loaded,
-                    security: source.Federation.Authenticator,
-                    network: source.Federation.Network,
-                    observerAuthority: source.Federation.Subject,
-                    applicationStopping: m_applicationStopping,
-                    narrationHub: m_narration,
-                    boundary: m_linkBoundary
-                );
-
-                m_remoteAuthorities[instanceName] = remote;
-                RegisterRemoteCustodyPeer(remote: remote);
-                definition = loaded;
-                attach = remote.AttachSink;
-                reason = string.Empty;
-                return true;
-            } catch (Exception exception) when ((exception is FormatException or InvalidOperationException)) {
-                reason = exception.Message;
+            if (!TryOpenRemoteAuthority(
+                authority: out var remote,
+                authorityNamespace: loaded.Host.AuthorityNamespace,
+                endpoint: endpoint,
+                name: instanceName,
+                placeholder: loaded,
+                reason: out reason,
+                source: source
+            )) {
                 return false;
             }
+            definition = loaded;
+            attach = remote.Remote!.AttachSink;
+            return true;
         }
 
         if (

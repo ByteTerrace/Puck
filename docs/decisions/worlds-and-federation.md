@@ -636,10 +636,10 @@ across it is felt inside it.
   follower first observed it, and delivers values in the leader's order. The
   one place that holds it is the follow adoption at the host boundary
   (`WorldAdjacencyFields`' follow adoption); every other writer of a followed
-  row is already refused. It stops at a restart: the delay line is not
-  checkpointed, so a restored follower keeps its last adopted value and delays
-  again from its first new observation, which can only be later than the
-  physics allows, never earlier.
+  row is already refused. It holds across a restart: the delay line, with the
+  leader it was measured against, is part of the follower's host row
+  checkpoint, so a restored follower adopts each line at the tick it was due.
+  A restore that finds another leader answering measures afresh.
 - A tide moves no body's frame: the uniform term is never added. The tensor is
   built in one function and applied in the gravity fold, so no caller can add a
   far source's whole pull.

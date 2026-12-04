@@ -1,4 +1,5 @@
 using Puck.Commands;
+using Puck.Networking;
 using System.Globalization;
 
 namespace Puck.World;
@@ -23,11 +24,23 @@ namespace Puck.World;
 /// <para><b>Idempotent by construction.</b> Resolving the same (destination, durability, scope key, referenced
 /// document) while a generation is still active returns the identical generation id and instance name — never a
 /// fresh mint — so two travelers crossing the same scoped door in the same tick, or a later display/entry consumer
-/// resolving the same door again, land on one generation (docs/architecture/worlds.md "Idempotent resolution"). A
-/// generation is minted exactly once, from <see cref="m_nextGenerationId"/> — an ordered counter this resolver
-/// alone owns, advancing only when a caller actually asks (the same "moves only when asked, never with time" shape
-/// <c>Puck.World.Server.WorldHandleTable.m_nextGeneration</c> already follows) — and the mint is recorded in
-/// <see cref="m_active"/> before the caller ever sees it. The key carries two components beyond destination name
+/// resolving the same door again, land on one generation (docs/architecture/worlds.md "Idempotent resolution").</para>
+/// <para><b>A generation is minted only when its instance comes to run.</b> The invariant: the counter
+/// (<see cref="NextGenerationId"/>) stands one past the highest generation an instance of this host has run under, and
+/// moves at one door, <see cref="NoteRunning"/>, which the host calls where a name comes to answer (a row admitted, a
+/// remote authority opened). A first resolution installs a candidate in <see cref="m_active"/> under the counter's
+/// current value without moving it, so a start that fails (<see cref="AbortGeneration"/>), an adoption
+/// (<see cref="TryAdopt"/>, which keeps the generation the running instance already has) and a passive read
+/// (<c>Puck.World.WorldInstanceHost.TryLookUpStandingRead</c>, which reads the active table only) leave the next
+/// created instance's generation unchanged. Two candidates of different keys pending at once may share a value: every
+/// identity compares (instance name, generation) together, and a candidate passes over a value that would give it a name
+/// another pending candidate holds. Every later candidate of a key
+/// stands past each generation of that key that ran, so no name is reused across a retirement. The counter and the
+/// generations a row answers to ride the row's checkpoint slice (<see cref="NextGenerationId"/>,
+/// <see cref="DescribeRunning"/>, <see cref="Restore"/>), so a restored host resolves and numbers exactly as the run it
+/// was captured from. Generation zero names an instance no generation of this resolver issued (the boot instance, one
+/// started by name), which a passive read and an adoption read alike.</para>
+/// <para>The key carries two components beyond destination name
 /// and scope key: <c>referencedDocument</c>, the destination row's own resolved canonical referenced document
 /// identity (the caller canonicalizes; this resolver stays I/O-free), and <c>durability</c> — because a destination
 /// name is document-local (two different documents can author a row spelled identically that names two entirely
@@ -67,12 +80,10 @@ public sealed class WorldSessionResolver {
     // The kind half of a group-scoped key, "group:<id>".
     private const string GroupScopeKind = "group";
 
-    // A PURE function of resolution order — never wall-clock, RNG, or tick-of-entry (docs/architecture/worlds.md "Resolution
-    // and transfer are ordered authority events"). Advances by exactly one per NEW generation minted, mirroring
-    // WorldInstanceHost.m_freshCounters' own determinism shape one level up: within one process run, the Nth
-    // generation minted for a given (destination, scope key) is always the SAME generation, because this resolver
-    // and its caller are both driven off the SAME single fixed-step thread.
-    private ulong m_nextGenerationId;
+    // One past the highest generation an instance ran under, moved only by NoteRunning and Restore: a function of the
+    // order in which instances came to run, never of wall clock, randomness, a failed start or a read. Zero is no
+    // generation, so the first is one.
+    private ulong m_nextGenerationId = 1UL;
 
     // (destination name, durability, scope key, RESOLVED REFERENCED DOCUMENT) -> the generation currently active for
     // that key. A Dictionary rather than a per-destination list: lookups are the hot path (every crossing
@@ -100,12 +111,12 @@ public sealed class WorldSessionResolver {
     /// <param name="ScopeKey">The resolved scope key — <c>user:&lt;id&gt;</c>, <c>group:&lt;id&gt;</c>, or
     /// <see cref="GlobalScopeKey"/>.</param>
     /// <param name="GenerationId">The target-issued generation id — stable across every resolution that reuses this
-    /// generation, advancing only when a NEW one is minted.</param>
+    /// generation; zero for an adopted instance no generation names.</param>
     /// <param name="InstanceName">The process-local <c>Puck.World.WorldInstanceHost</c> instance name this
     /// generation resolves to — safe to pass straight to
     /// <c>Puck.World.WorldInstanceHost.TransferDestination.Resolved</c>.</param>
-    /// <param name="IsNewGeneration">Whether THIS call minted <paramref name="GenerationId"/> — <see langword="false"/>
-    /// when an already-active generation was reused.</param>
+    /// <param name="IsNewGeneration">Whether this call installed <paramref name="GenerationId"/> as a candidate no instance
+    /// runs under yet — <see langword="false"/> when an already-active generation was reused.</param>
     public readonly record struct Resolved(string DestinationName, string ScopeKey, ulong GenerationId, string InstanceName, bool IsNewGeneration);
     /// <summary>One cohort member <see cref="TryResolve"/> resolves a scope key across — the entering seat's own
     /// principal (for group-membership checks) alongside its currently-seated identity id, if any (for user-scope
@@ -182,8 +193,9 @@ public sealed class WorldSessionResolver {
     // Ephemeral carries the generation ordinal as its own trailing ScopedSegment — appended directly, since the
     // segment's own decimal length prefix keeps it unambiguous against whatever precedes it. Successive generations
     // at one (destination, scope key) are never live at the same time (the cache entry for the old one is gone
-    // before a new one mints — see NotifyInstanceRetired), but the ordinal keeps every name this resolver ever
-    // minted distinct for the lifetime of the process, which is what makes a stale echo or log line unambiguous.
+    // before a new one mints — see NotifyInstanceRetired), but the ordinal keeps every name an instance ran under
+    // distinct, which is what makes a stale echo, log line or held (name, generation) identity unambiguous. A candidate
+    // whose start failed ran under nothing, so the next candidate of its key may take its name again.
     // Persisted carries none: a persisted destination's identity is the (destination, scope key) pair itself,
     // durable for as long as the row is authored, so its name never needs to change generations at all.
     //
@@ -429,6 +441,104 @@ public sealed class WorldSessionResolver {
     /// <param name="instanceName">The instance name a resolve minted, whose transfer then failed to ever start or
     /// reuse it.</param>
     public void AbortGeneration(string instanceName) => NotifyInstanceRetired(instanceName: instanceName);
+    /// <summary>Gets the generation the next instance to come to run takes: one past the highest generation an instance
+    /// ran under, and one before any has. Zero is never a generation.</summary>
+    public ulong NextGenerationId => m_nextGenerationId;
+    /// <summary>Notes that the instance named <paramref name="instanceName"/> now runs: the one door the generation
+    /// counter moves through, past the generation each key of this resolver gives that name. The host calls it wherever
+    /// a name comes to answer (a row admitted, a remote authority opened); a name no key gives (the boot instance, an
+    /// instance started by name, a hosted activation) moves nothing.</summary>
+    /// <param name="instanceName">The instance or remote authority name that now answers.</param>
+    public void NoteRunning(string instanceName) {
+        var generation = RunningGeneration(instanceName: instanceName);
+
+        if (generation >= m_nextGenerationId) {
+            m_nextGenerationId = (generation + 1UL);
+        }
+    }
+    /// <summary>Returns every key this resolver gives the instance named <paramref name="instanceName"/>, with its
+    /// generation, ordinal by destination, scope key and document: what the instance's checkpoint slice carries so a
+    /// restored host resolves those keys to it again (<see cref="Restore"/>).</summary>
+    /// <param name="instanceName">The running instance's name.</param>
+    /// <returns>The keys and generations, empty for an instance no key names.</returns>
+    public IReadOnlyList<WorldSessionGeneration> DescribeRunning(string instanceName) {
+        if (!m_byInstanceName.TryGetValue(key: instanceName, value: out var keys)) {
+            return [];
+        }
+
+        var rows = new List<WorldSessionGeneration>(capacity: keys.Count);
+
+        foreach (var key in keys) {
+            rows.Add(item: new WorldSessionGeneration(
+                Destination: key.Destination,
+                Durability: key.Durability,
+                GenerationId: m_active[key].GenerationId,
+                ReferencedDocument: key.ReferencedDocument,
+                ScopeKey: key.ScopeKey
+            ));
+        }
+        rows.Sort(comparison: static (a, b) => {
+            var order = string.CompareOrdinal(strA: a.Destination, strB: b.Destination);
+
+            if (order == 0) { order = ((int)a.Durability - (int)b.Durability); }
+            if (order == 0) { order = string.CompareOrdinal(strA: a.ScopeKey, strB: b.ScopeKey); }
+            return ((order == 0)
+                ? string.CompareOrdinal(strA: a.ReferencedDocument, strB: b.ReferencedDocument)
+                : order);
+        });
+        return rows;
+    }
+    /// <summary>Restores what a checkpoint slice of one running instance carried: the keys this resolver gave it, and the
+    /// counter as it stood, which only climbs, so restoring several rows' slices leaves it past every generation any of
+    /// them ran under. Every key is checked before any is installed.</summary>
+    /// <param name="instanceName">The restored instance's name, already admitted.</param>
+    /// <param name="generations">The keys and generations <see cref="DescribeRunning"/> captured for it.</param>
+    /// <param name="nextGenerationId">The counter <see cref="NextGenerationId"/> captured beside them.</param>
+    /// <exception cref="ArgumentException">A key already resolves to another instance, a key repeats, or a generation
+    /// stands at or past <paramref name="nextGenerationId"/>, which no running instance's can. Nothing is
+    /// installed.</exception>
+    public void Restore(string instanceName, IReadOnlyList<WorldSessionGeneration> generations, ulong nextGenerationId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: instanceName);
+        ArgumentNullException.ThrowIfNull(argument: generations);
+
+        var seen = new HashSet<(string Destination, WorldDestinationDurability Durability, string ScopeKey, string ReferencedDocument)>();
+
+        foreach (var row in generations) {
+            var key = (row.Destination, row.Durability, row.ScopeKey, row.ReferencedDocument);
+
+            if (
+                !seen.Add(item: key) ||
+                (row.GenerationId >= nextGenerationId) ||
+                (m_active.TryGetValue(key: key, value: out var held) && !string.Equals(a: held.InstanceName, b: instanceName, comparisonType: StringComparison.Ordinal))
+            ) {
+                throw new ArgumentException(
+                    message: $"'{instanceName}' cannot restore destination '{row.Destination}' scope '{row.ScopeKey}' generation {row.GenerationId}: the key repeats, already resolves to another instance, or stands past the restored counter {nextGenerationId}",
+                    paramName: nameof(generations)
+                );
+            }
+        }
+        foreach (var row in generations) {
+            InstallGeneration(
+                generation: new Generation(GenerationId: row.GenerationId, InstanceName: instanceName),
+                key: (row.Destination, row.Durability, row.ScopeKey, row.ReferencedDocument)
+            );
+        }
+        if (nextGenerationId > m_nextGenerationId) {
+            m_nextGenerationId = nextGenerationId;
+        }
+    }
+    // The generation a running instance answers under: the highest a key of this resolver gives its name, or zero for an
+    // instance no key names.
+    private ulong RunningGeneration(string instanceName) {
+        var generation = 0UL;
+
+        if (m_byInstanceName.TryGetValue(key: instanceName, value: out var keys)) {
+            foreach (var key in keys) {
+                generation = Math.Max(val1: generation, val2: m_active[key].GenerationId);
+            }
+        }
+        return generation;
+    }
     /// <summary>Every currently active generation resolved for one destination row — <c>world.destinations</c>'s
     /// read-back of resolution state (docs/architecture/worlds.md, "a decision nothing can echo can only be asserted").
     /// Ordinal by scope key so the echo is stable across calls.</summary>
@@ -489,7 +599,8 @@ public sealed class WorldSessionResolver {
         }
     }
     /// <summary>Installs <paramref name="instanceName"/> as the active generation for (<paramref name="destination"/>,
-    /// <paramref name="scopeKey"/>) without minting a fresh instance or starting anything — the "return means home"
+    /// <paramref name="scopeKey"/>) under the generation that instance already runs under, without minting a generation
+    /// or starting anything — the "return means home"
     /// half of docs/architecture/worlds.md's destination/session model: a destination whose resolved document is the same
     /// document a running instance was already started from must resolve to that instance, never mint a second one.
     /// This resolver carries no notion of "running instances" or "boot" at all (it is transport-neutral — see this
@@ -551,11 +662,9 @@ public sealed class WorldSessionResolver {
             return false;
         }
 
-        // A fresh ordered id, exactly like TryResolve's own mint branch — an adoption is a resolution event like any
-        // other (docs/architecture/worlds.md "Resolution and transfer are ordered authority events"), so it consumes the
-        // same counter rather than reusing generation 0 (which would collide with a genuinely-minted first
-        // generation for some other pair).
-        var generationId = m_nextGenerationId++;
+        // An adopted instance keeps the generation it already runs under: the one a key of this resolver gave it, or
+        // zero for one no generation names, which is what a passive read of it reads too. Nothing is minted.
+        var generationId = RunningGeneration(instanceName: instanceName);
         var generation = new Generation(
             GenerationId: generationId,
             InstanceName: instanceName
@@ -736,13 +845,27 @@ public sealed class WorldSessionResolver {
             return true;
         }
 
-        var generationId = m_nextGenerationId++;
+        // A candidate: the generation the instance runs under once it starts (NoteRunning), which moves no counter now.
+        // An ephemeral name is told from another key's only by its ordinal when the two keys share a destination name and
+        // scope (two documents authoring one name), so a candidate passes over an ordinal whose name another pending
+        // candidate holds. A persisted name carries no ordinal and is shared on purpose: the host's name fence refuses
+        // the second document.
+        var generationId = m_nextGenerationId;
         var instanceName = MintInstanceName(
             destinationName: destination.Name.Value,
             scopeKey: scopeKey,
             generationId: generationId,
             durability: destination.Durability
         );
+
+        while ((destination.Durability == WorldDestinationDurability.Ephemeral) && m_byInstanceName.ContainsKey(key: instanceName)) {
+            instanceName = MintInstanceName(
+                destinationName: destination.Name.Value,
+                scopeKey: scopeKey,
+                generationId: ++generationId,
+                durability: destination.Durability
+            );
+        }
 
         // Defensive, not load-bearing: every component MintInstanceName composed from is ALREADY SafeName-typed
         // or a fixed literal (see that method's own remarks), so this can never actually fire. Refused by name on the
@@ -780,3 +903,21 @@ public sealed class WorldSessionResolver {
         return true;
     }
 }
+
+/// <summary>One key a <see cref="WorldSessionResolver"/> gives a running instance, with the generation it runs under,
+/// as the instance's checkpoint slice carries it (<see cref="WorldSessionResolver.DescribeRunning"/>,
+/// <see cref="WorldSessionResolver.Restore"/>).</summary>
+/// <param name="Destination">The destination row's name.</param>
+/// <param name="Durability">The destination row's durability.</param>
+/// <param name="ScopeKey">The resolved scope key.</param>
+/// <param name="ReferencedDocument">The destination's canonical referenced document identity.</param>
+/// <param name="GenerationId">The generation the instance runs under for this key: zero for an adopted instance no
+/// generation of the resolver names.</param>
+[WireRecord]
+public sealed partial record WorldSessionGeneration(
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Destination,
+    [WireSent] WorldDestinationDurability Durability,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string ScopeKey,
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string ReferencedDocument,
+    [WireSent] ulong GenerationId
+);

@@ -25,6 +25,17 @@ public sealed partial class WorldServer {
     /// (<see cref="WorldAdjacencyFields.ResolveNeighbours"/>).</summary>
     public void ResolveAdjacencyNeighbours() => m_adjacencyFields?.ResolveNeighbours();
 
+    // Where each followed row stands against its leader, for the row's checkpoint slice: empty for a world whose
+    // adjacencies no host fields serve.
+    internal IReadOnlyList<WorldFollowCheckpoint> CaptureFollows() => (m_adjacencyFields?.CaptureFollows() ?? []);
+    // Checks a slice's follow states against this world and returns what installs them (WorldAdjacencyFields.PrepareFollows).
+    internal Action PrepareFollows(IReadOnlyList<WorldFollowCheckpoint> rows) =>
+        ((m_adjacencyFields is { } fields)
+            ? fields.PrepareFollows(definition: Configuration, rows: rows)
+            : ((rows.Count == 0)
+                ? static () => { }
+                : throw new ArgumentException(message: "a world no host adjacency fields serve cannot restore followed rows", paramName: nameof(rows))));
+
     // A followed row's one writer: the leader's line, written as the world's own program through the taped door, so the
     // next drain applies it and a drive re-applies it from the tape.
     internal void AdoptFollowed(WorldMutation mutation) => m_document.EnqueueTapedMutation(mutation: mutation, actor: Principal.World);
