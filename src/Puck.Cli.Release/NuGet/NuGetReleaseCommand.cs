@@ -158,11 +158,6 @@ internal static class NuGetReleaseCommand {
             workingDirectory: root
         );
         await CliProcess.RunCheckedAsync(
-            arguments: ["nuget", "version"],
-            fileName: executable,
-            workingDirectory: root
-        );
-        await CliProcess.RunCheckedAsync(
             arguments: ["search", "PackAsTool", project, "-M", "0"],
             fileName: executable,
             workingDirectory: root
