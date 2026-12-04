@@ -100,29 +100,16 @@ internal static class NullPatternPhase {
 
         return written;
     }
-    internal static int Report(SemanticOutcome outcome, string configuration, int fileCount, bool check) {
-        if (outcome.Ungrouped > 0) {
-            Console.Error.WriteLine(value: $"null-pattern: {outcome.Ungrouped} file(s) are compiled by no project the run found — skipped");
-        }
-
-        foreach (var (project, reason) in outcome.RefusedProjects) {
-            Console.Error.WriteLine(value: $"null-pattern: {project}: {reason} — its source was skipped. Build it in {configuration} before formatting.");
-        }
-
-        return Math.Max(
-            val1: (((outcome.Ungrouped > 0) || (outcome.RefusedProjects.Count > 0))
-            ? 1
-            : 0),
-            val2: RewriteIo.Report(
-                label: "null-pattern",
-                fileCount: fileCount,
-                drifted: outcome.Drifted,
-                check: check,
-                problems: [
+    internal static int Report(SemanticOutcome outcome, int fileCount, int skippedCount, bool check) =>
+        RewriteIo.Report(
+            check: check,
+            drifted: outcome.Drifted,
+            fileCount: fileCount,
+            label: "null-pattern",
+            problems: [
                 ("have syntax errors before or after rewriting — SKIPPED", outcome.Corrupted),
                 ("do not converge — SKIPPED", outcome.NonConvergent),
-            ]
-            )
+            ],
+            skippedCount: skippedCount
         );
-    }
 }

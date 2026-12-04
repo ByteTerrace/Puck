@@ -1,6 +1,6 @@
 # Acknowledgments
 
-Puck is written from scratch, but very little of it was invented here. This file credits the research, techniques, fonts, and tools the engine is built on.
+Puck is written from scratch, but very little of it was invented here. This file credits the research, techniques, and tools the engine is built on.
 
 ## Techniques and Research
 
@@ -45,10 +45,6 @@ evidence-first hardware citations and mathematical theorem citations, see
 - **jsmolka** — the [gba-tests](https://github.com/jsmolka/gba-tests) ARM/Thumb/memory/save conformance ROMs.
 - **DenSinH** — the [FuzzARM](https://github.com/DenSinH/FuzzARM) randomized ARM/Thumb corpus and the AGSTests aging-cartridge decompilation.
 - **pret/pokegold**, **pokemon-speedrunning/symfiles**, and **Bulbapedia** — the disassembly symbol maps and save-offset references behind the crafted trade-cart saves in the link-trade Post battery.
-
-## Fonts
-
-- **Caskaydia Mono Nerd Font** — [Cascadia Code](https://github.com/microsoft/cascadia-code) by Microsoft, licensed under the SIL Open Font License 1.1, with glyphs patched in by the [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) project (patched fonts remain OFL 1.1).
 
 ## Tools and Specifications
 
