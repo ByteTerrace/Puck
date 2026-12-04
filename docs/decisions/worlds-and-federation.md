@@ -454,6 +454,17 @@ leads back to it. A door that stands shut holds no session onto the far world:
 its owner's observation through the glass closes with the door and opens with
 it, so a shut door costs its registration alone.
 
+A followed row reads its leader's value at every tick, between adoptions as at
+them, whatever rate the follower's document authored: an adoption carries the
+leader's whole line (its advance and envelope into the row's declaration, and
+its base and epoch moved onto the follower's engine ticks,
+`StateAdvance.TryCarry`), so a moving value such as a day is adopted once and
+then read alike on both sides until the leader writes it or changes its rate.
+Following exactly is the engine's neutral default and the only mode. A world
+that wants its own pace on another world's clock follows the clock and nests a
+clock of its own on the followed row (`advance { by: ... }`), which runs at any
+rate, or any shape of rate, the author gives it over the leader's turn.
+
 **Options weighed.**
 
 | Option | What it is | What it closes | What it leaves open |

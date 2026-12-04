@@ -480,10 +480,14 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
                     : "?"
                 );
                 var arrivalToken = WorldDestinationTokens.ArrivalToken(arrival: portal.Arrival);
-                var counterpartText = ((portal.Arrival == WorldPortalArrival.Mapped)
-                    ? $" counterpart={portal.Counterpart}"
-                    : ""
-                );
+                // An origin door's counterpart is each traveller's own; it names the fallback a traveller with no way
+                // back takes.
+                var counterpartText = (portal.ReturnsToOrigin
+                    ? $" counterpart=origin fallback={((portal.Fallback is { } fallback) ? $"{fallback.Destination}/{fallback.Counterpart}" : "refused")}"
+                    : ((portal.Arrival == WorldPortalArrival.Mapped)
+                        ? $" counterpart={portal.Counterpart}"
+                        : ""
+                    ));
                 var capacityText = ((portal.Capacity is { } capacity)
                     ? capacity.ToString(provider: CultureInfo.InvariantCulture)
                     : "population"

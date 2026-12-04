@@ -310,10 +310,26 @@ public sealed class ArenaJournal {
         return (m_scopes == 0);
     }
 
-    // Shortens the record, clearing the discarded entries so a closed scope keeps no reference to the text,
-    // visibility or observation it once recorded; the buffer itself stays for reuse.
-    internal void RemapLayout(ArenaLayout previous, ArenaLayout next, int count) {
-        for (var index = 0; (index < count); index++) { m_entries[index] = previous.Remap(entry: m_entries[index], next: next); }
+    // Re-addresses the first count entries for a change of placement; a rewind in progress names the entries below
+    // the one it is restoring. Inside a scope a row's room only grows, and a rewind shrinks it back only after every
+    // entry recorded since the growth was rewound, so no change of room drops a position the journal still holds.
+    internal void Remap<TMap>(TMap map, int count) where TMap : struct, IArenaEntryMap {
+        for (var index = 0; (index < count); index++) {
+            if (!map.TryMap(entry: m_entries[index], mapped: out m_entries[index])) {
+                throw new InvalidOperationException(message: "A change of room dropped a position the open journal still holds.");
+            }
+        }
+    }
+    /// <summary>Records one row's change of room: the capacity it held, and its placement, which a rewind puts back
+    /// exactly.</summary>
+    internal void RecordPlacement(ArenaRowPlacement previous) {
+        m_referenceBytes += RetainedBytes(reference: previous);
+        Append(entry: new ArenaJournalEntry(
+            Column: ArenaColumn.CellCapacity,
+            Index: previous.Row,
+            Number: previous.CellCapacity,
+            Reference: previous
+        ));
     }
 
     private void Discard(int from) {

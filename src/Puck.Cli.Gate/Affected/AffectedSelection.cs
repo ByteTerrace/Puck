@@ -13,21 +13,18 @@ public sealed record AffectedProject(string Directory, string Name, IReadOnlyLis
 /// <param name="Directory">The canary's directory, repository-relative with forward slashes.</param>
 /// <param name="Files">The worlds, scripts and fixtures its legs name, repository-relative with forward slashes.</param>
 /// <param name="Id">The canary's id.</param>
-/// <param name="RequiresGpu">Whether the canary renders on a GPU, which makes it a reason to run parity.</param>
-public sealed record AffectedCanary(string Directory, IReadOnlyList<string> Files, string Id, bool RequiresGpu);
+public sealed record AffectedCanary(string Directory, IReadOnlyList<string> Files, string Id);
 /// <summary>What a change needs run.</summary>
 /// <param name="Baselines">The committed baseline artifacts, in ordinal name order, checked by the gate.</param>
 /// <param name="Canaries">The canary ids, ordinal order.</param>
 /// <param name="CanaryChecks">The canary ids whose manifests need strict loading and listing, ordinal order.</param>
 /// <param name="Everything">Whether build infrastructure changed, which reaches every suite.</param>
-/// <param name="Parity">Whether <c>puck parity</c> must run: a chosen canary renders on a GPU, so the change reaches
-/// the render path parity compares across backends.</param>
 /// <param name="Suites">The test suites, ordinal order.</param>
 /// <param name="Worlds">Changed <c>.puck</c> sources that declare <c>test</c> blocks, for <c>puck test</c>; ordinal
 /// order.</param>
 /// <param name="DocsLinks">Whether <c>puck docs links</c> must run: a change touched a page of the documentation corpus
 /// (<see cref="DocsCorpus"/>), a C# source whose declarations a page may cite, or deleted a file a page may link.</param>
-public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, bool Parity, IReadOnlyList<string> Suites, IReadOnlyList<string> Worlds, bool DocsLinks = false);
+public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Worlds, bool DocsLinks = false);
 /// <summary>
 /// Chooses the suites and canaries a set of changed files needs, and nothing wider. Suites follow the project graph:
 /// a changed project and every project that references it, transitively. Canaries follow the files their manifests name
@@ -224,7 +221,6 @@ public static class AffectedSelection {
             selected.UnionWith(other: canaries.Select(selector: static canary => canary.Id));
         }
 
-        var parity = canaries.Any(predicate: canary => (canary.RequiresGpu && selected.Contains(item: canary.Id)));
         IEnumerable<AffectedProject> reached = projects;
 
         if (!everything) {
@@ -271,7 +267,6 @@ public static class AffectedSelection {
             Canaries: [.. selected],
             CanaryChecks: [.. checks],
             Everything: everything,
-            Parity: parity,
             Suites: [.. reached.Where(predicate: static project => project.IsSuite).Select(selector: static project => project.Name).Order(comparer: StringComparer.Ordinal)],
             Worlds: [.. worlds],
             DocsLinks: docsLinks

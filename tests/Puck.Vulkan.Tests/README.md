@@ -19,8 +19,8 @@ their stage flags and the push range, and a failed set layout leaves nothing
 alive. The swapchain format selector chooses only formats `GpuPixelFormat`
 names, in its own preference order rather than the surface's, and refuses a
 surface that offers none of them by naming the formats it does offer. It creates
-no real Vulkan instance or device, so it says nothing about driver behavior;
-cross-backend rendering is checked by `puck parity`.
+no real Vulkan instance or device, so it says nothing about driver behavior,
+and no automated check compares rendering across backends.
 
 ## Verification
 

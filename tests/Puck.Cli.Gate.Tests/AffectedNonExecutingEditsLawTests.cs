@@ -17,7 +17,7 @@ public abstract class AffectedEditLaws {
         return AffectedSelection.Select(
             changed: changed,
             projects: [new(Directory: "src/World", IsSuite: false, Name: "World", References: []), new(Directory: "tests/World.Tests", IsSuite: true, Name: "World.Tests", References: ["World"])],
-            canaries: [new(Directory: "tests/Puck.World.Canaries/example", Files: [], Id: "example", RequiresGpu: true)],
+            canaries: [new(Directory: "tests/Puck.World.Canaries/example", Files: [], Id: "example")],
             consumersOf: _ => ["World"], worldClosure: new HashSet<string>(collection: ["World"]), declaresTests: _ => false,
             canariesReaching: _ => new HashSet<string>(collection: ["example"]), worldInput: _ => true,
             triviaOnly: path => AffectedCSharpTrivia.IsUnchanged(after: after, before: before, path: path),
@@ -46,7 +46,6 @@ public sealed class AffectedNonExecutingEditsLawTests : AffectedEditLaws {
         Assert.Empty(collection: plan.CanaryChecks);
         Assert.Empty(collection: plan.Baselines);
         Assert.Empty(collection: plan.Worlds);
-        Assert.False(condition: plan.Parity);
         Assert.False(condition: plan.Everything);
     }
     [Fact]
@@ -78,7 +77,6 @@ public sealed class AffectedNonExecutingEditsLawTests : AffectedEditLaws {
 
         Assert.Equal(expected: ["World.Tests"], actual: plan.Suites);
         Assert.Equal(expected: ["example"], actual: plan.Canaries);
-        Assert.True(condition: plan.Parity);
     }
     [InlineData("#if SYMBOL\nclass Value { int Read() => 1; }\n#endif", "#if SYMBOL\nclass Value { int Read() => 2; }\n#endif")]
     [InlineData("#if SYMBOL\nclass Value {}\n#endif", "// comment\n#if SYMBOL\nclass Value {}\n#endif")]
@@ -122,7 +120,6 @@ public sealed class AffectedManifestEditsLawTests : AffectedEditLaws {
         Assert.Empty(collection: plan.Canaries);
         Assert.Empty(collection: plan.Suites);
         Assert.Empty(collection: plan.Baselines);
-        Assert.False(condition: plan.Parity);
     }
     [InlineData("\"timeoutSeconds\":10", "\"timeoutSeconds\":20")]
     [InlineData("\"bootShape\":\"headless\"", "\"bootShape\":\"windowed\"")]

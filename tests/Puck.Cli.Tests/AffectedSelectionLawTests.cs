@@ -17,8 +17,8 @@ public sealed class AffectedSelectionLawTests {
         new(Directory: "tests/Maths.Tests", IsSuite: true, Name: "Maths.Tests", References: ["Maths"]),
     ];
     private static readonly AffectedCanary[] Canaries = [
-        new(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json", "src/World/Assets/ink.hlsl"], Id: "ink", RequiresGpu: true),
-        new(Directory: "tests/Canaries/doors", Files: ["tests/Canaries/doors/fixture.world.json"], Id: "doors", RequiresGpu: false),
+        new(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json", "src/World/Assets/ink.hlsl"], Id: "ink"),
+        new(Directory: "tests/Canaries/doors", Files: ["tests/Canaries/doors/fixture.world.json"], Id: "doors"),
     ];
     private static readonly HashSet<string> WorldClosure = new(collection: ["World", "Core"], comparer: StringComparer.OrdinalIgnoreCase);
 
@@ -52,7 +52,6 @@ public sealed class AffectedSelectionLawTests {
 
         Assert.Equal(actual: plan.Canaries, expected: ["doors", "ink"]);
         Assert.Equal(actual: plan.Suites, expected: ["Cli.Tests", "World.Tests"]);
-        Assert.True(condition: plan.Parity);
     }
     [Fact]
     public void AChangedPuckSourceWithTestBlocksIsRunByPuckTest() {
@@ -77,7 +76,6 @@ public sealed class AffectedSelectionLawTests {
 
         Assert.Equal(expected: ["Cli.Tests", "World.Tests"], actual: plan.Suites);
         Assert.Empty(collection: plan.Canaries);
-        Assert.False(condition: plan.Parity);
     }
     [Fact]
     public void AnUnchangedCompiledValueStillRunsChangedTestBlocks() {
@@ -85,11 +83,6 @@ public sealed class AffectedSelectionLawTests {
         var plan = Select(changed: [Path], compiledUnchanged: static path => (path == Path));
 
         Assert.Equal(expected: [Path], actual: plan.Worlds);
-    }
-    [Fact]
-    public void ParityRunsWhenAChosenCanaryRendersOnAGpu() {
-        Assert.True(condition: Select(changed: ["src/World/Assets/ink.hlsl"]).Parity);
-        Assert.False(condition: Select(changed: ["tests/Canaries/doors/positive.script.txt"]).Parity);
     }
     [Fact]
     public void AWorldBuildSourceChoosesEveryCanaryUnlessDocumentsReachIt() {
@@ -132,7 +125,6 @@ public sealed class AffectedSelectionLawTests {
 
         Assert.Equal(actual: world.Canaries, expected: ["doors", "ink"]);
         Assert.Empty(collection: world.Suites);
-        Assert.True(condition: world.Parity);
     }
     [Fact]
     public void BuildInfrastructureReachesTheCanariesOnlyThroughTheWorldBuild() {
@@ -141,7 +133,6 @@ public sealed class AffectedSelectionLawTests {
         Assert.True(condition: outside.Everything);
         Assert.Equal(actual: outside.Suites, expected: ["Cli.Tests", "Maths.Tests", "World.Tests"]);
         Assert.Empty(collection: outside.Canaries);
-        Assert.False(condition: outside.Parity);
 
         foreach (var path in ((string[])["Directory.Build.props", "Directory.Build.targets", "global.json"])) {
             var inside = Select(changed: [path]);
@@ -172,11 +163,10 @@ public sealed class AffectedSelectionLawTests {
         Assert.NotEmpty(collection: plan.Suites);
         Assert.NotEmpty(collection: plan.Worlds);
         Assert.NotEmpty(collection: plan.Canaries);
-        Assert.True(condition: plan.Parity);
 
         var commands = lines.Select(selector: PuckArguments).OfType<string[]>().ToArray();
 
-        Assert.Equal(expected: ((plan.Worlds.Count + plan.Canaries.Count) + 1), actual: commands.Length);
+        Assert.Equal(expected: (plan.Worlds.Count + plan.Canaries.Count), actual: commands.Length);
 
         foreach (var args in commands) {
             var parsed = PuckRootCommand.Create(clock: TimeProvider.System).Parse(args: args);
@@ -192,7 +182,7 @@ public sealed class AffectedSelectionLawTests {
         }
 
         return ((line.StartsWith(comparisonType: StringComparison.Ordinal, value: "test ") ||
-            line.StartsWith(comparisonType: StringComparison.Ordinal, value: "canary ") || (line == "parity"))
+            line.StartsWith(comparisonType: StringComparison.Ordinal, value: "canary "))
             ? [.. CommandLineParser.SplitCommandLine(commandLine: line)]
             : null);
     }

@@ -351,7 +351,7 @@ public sealed class HostFrameTimeline {
 
         var described = window.Describe(now: Time.GetTimestamp(), shed: ShedSteps);
 
-        described["provenance"] = (m_tickReading ?? ReadingWindow.AtStart()).Close(state: m_measurement?.Invoke()).ToJson();
+        described["provenance"] = (m_tickReading ?? ReadingWindow.AtStart()).Close(state: m_measurement?.Invoke(), timing: true).ToJson();
         m_tickReading = null;
 
         return described;
@@ -543,10 +543,14 @@ public sealed class HostFrameTimeline {
         }
 
         var builder = new StringBuilder();
+        // The provenance covers the described iterations (their intervals end now), opened no earlier than the last reset,
+        // and its quiet stamp heads the reading.
+        var spanned = Stopwatch.GetTimestamp() - ((long)((total / 1000.0) * Stopwatch.Frequency));
+        var provenance = m_window.Close(from: spanned, state: m_measurement?.Invoke(), timing: true);
 
         builder.Append(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[host.frames: {count} iterations, {MeasurementState.Stamp(state: m_measurement?.Invoke())} | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | serviced in the wait at most {mostServiced:0.00} ms, {missedServiced:0.00} in a missed refresh{((overran > TimeSpan.Zero) ? $", a service ran {overran.TotalMilliseconds:0.00} ms past its deadline ({overranReason})" : "")} | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
+            handler: $"[host.frames: {count} iterations, {MeasurementState.Stamp(state: m_measurement?.Invoke())}, {provenance.Quiet!.Stamp} | avg={(total / count):0.00} p50={OrderStatistics.Quantile(ascending: sorted, fraction: 0.5):0.00} p99={OrderStatistics.Quantile(ascending: sorted, fraction: 0.99):0.00} max={sorted[^1]:0.00} ms | over {period:0.00} ms: {intervalsOver} intervals past {(period + tolerance):0.00} ms, {over} of work, {missed} missed refreshes (intervals of two or more periods) | busiest {busiest:0.00} ms of work | pacer late at most {latest:0.00} ms | serviced in the wait at most {mostServiced:0.00} ms, {missedServiced:0.00} in a missed refresh{((overran > TimeSpan.Zero) ? $", a service ran {overran.TotalMilliseconds:0.00} ms past its deadline ({overranReason})" : "")} | {collections} collections pausing {TimeSpan.FromTicks(value: pause).TotalMilliseconds:0.00} ms]"
         );
 
         // The frame thread's own work per iteration: produce and simulate, the two phases a frame's cost lives in.
@@ -607,10 +611,7 @@ public sealed class HostFrameTimeline {
         }
         builder.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  produced beside a step: {beside} of {count} iterations");
         builder.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  steps.shed={ShedSteps}");
-        // The provenance covers the described iterations (their intervals end now), opened no earlier than the last reset.
-        var spanned = Stopwatch.GetTimestamp() - ((long)((total / 1000.0) * Stopwatch.Frequency));
-
-        builder.Append(value: "\n  provenance: ").Append(value: m_window.Close(from: spanned, state: m_measurement?.Invoke()).ToString());
+        builder.Append(value: "\n  provenance: ").Append(value: provenance.ToString());
         return builder.ToString();
     }
 

@@ -770,7 +770,7 @@ public sealed class ArenaSerializationLawTests {
             name: ArenaFixture.Name(value: "minted"),
             reason: out reason,
             rowOrdinal: ArenaFixture.Hand,
-            value: CellValue.Int(value: 3L)
+            value: CellValue.Bool(value: true)
         ), userMessage: reason);
         Assert.True(condition: arena.TryWriteDrawCursor(
             cursor: 5L,

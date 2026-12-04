@@ -1727,6 +1727,19 @@ reports once; it cannot create another body or stop unrelated worlds.
 Non-atomic parties split before reservation, so a parent lease cannot block its
 own children. Each child has its own capacity verdict.
 
+The mobility identity carries the traveler's way back
+(`WorldMobilityIdentity.Origins`, a `WorldTravelOrigins`): the doors it came
+through, each the authenticated source authority and the reservation's border.
+Only the destination's landing changes it (`WorldTravelOrigins.Arrive`, in the
+escrow's one landing, from the commit member's `CrossedDoor`), so the source
+sends it as held and its detach comparison is unaffected. A door whose route
+leads to `$origin` reads the record in the portal scan's resolution
+(`TryResolveOrigin`): the last door's authority, else the first's, as a running
+instance of this host, enqueued as a mapped transfer to that existing instance
+out of the recorded face; with neither, the door's `fallback` or a named
+refusal. A recorded authority is a lifetime-qualified identity, so a world
+stopped and started again is not the world a traveler left.
+
 A queued transfer is bound to the instance lifetime that queued it
 (`PendingTransfer.Source`) and to its members' mobility incarnations as queued;
 the drain refuses by name one whose lifetime stopped or whose member slot now

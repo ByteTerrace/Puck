@@ -154,8 +154,23 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
 
     // Prints the line of a loop that settled while another held the latest and became the latest again.
     private void Report(WorldIterationLoop? resumed) {
-        if ((resumed is not null) && (m_probe is { } probe)) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: resumed, probe: probe)}"); }
+        if ((resumed is not null) && (m_probe is { } probe)) { Print(loop: resumed, probe: probe); }
     }
+    // Prints a loop's line on stderr. The line is read on the calling thread, which owns the loop; its quiet stamp reads the
+    // lease directory and, when it refuses, walks the process list, so the stamp is taken and the line written off it.
+    private void Print(WorldIterationLoop loop, WorldRenderProbe probe) {
+        if (EngineDiagnostics.For(source: "Puck.World.Presentation") is not { } output) { return; }
+        var body = Line(loop: loop, probe: probe);
+        var (number, name, from, to) = (loop.Number, loop.Name, loop.Started, loop.Lit);
+
+        _ = Task.Run(action: () => output.WriteLine(value: $"[world.iteration] {Headed(body: body, from: from, name: name, number: number, to: to)}"));
+    }
+    // A loop's line headed by its number, name and the quiet stamp of its window, from the edit to the settled frame (to
+    // now while it runs): a stage's seconds are a verdict only when that window was quiet.
+    private static string Headed(long number, string name, long from, long? to, string body) =>
+        string.Create(provider: CultureInfo.InvariantCulture, handler: $"#{number} {name} timing=[{Puck.Hosting.QuietWindow.Since(from: from, to: to).Stamp}]{body}");
+    private string Headed(WorldIterationLoop loop, WorldRenderProbe probe) =>
+        Headed(body: Line(loop: loop, probe: probe), from: loop.Started, name: loop.Name, number: loop.Number, to: loop.Lit);
 
     // The residency the first seat's view renders through, the world's own when no other answers.
     private SdfWorldResidency? Presented() => (m_presented?.Invoke() ?? m_probe?.Residency);
@@ -246,7 +261,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (!Lit(loop: loop, volume: residency.MeshIrradiance)) { return; }
         loop.Lit = now;
         loop.WorkAtLit = ReadWork();
-        if (report) { EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.iteration] {Line(loop: loop, probe: probe)}"); }
+        if (report) { Print(loop: loop, probe: probe); }
     }
 
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
@@ -281,7 +296,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     public bool IsSettledSince(long mark) => ((Chain.Latest ?? m_boot) is { } latest) && (latest.Number >= mark) && (latest.Lit is not null);
 
     /// <inheritdoc/>
-    public string? Describe() => (((Chain.Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Line(loop: latest, probe: probe) : null;
+    public string? Describe() => (((Chain.Latest ?? m_boot) is { } latest) && (m_probe is { } probe)) ? Headed(loop: latest, probe: probe) : null;
 
     /// <summary>Returns the report <c>world.iteration</c> answers: one line for the boot loop and one for each kept loop,
     /// oldest first.</summary>
@@ -294,20 +309,19 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         var text = new StringBuilder();
 
         foreach (var loop in ((m_boot is { } boot) ? Chain.All.Prepend(element: boot) : Chain.All)) {
-            _ = text.Append(value: (text.Length == 0) ? string.Empty : "\n").Append(value: "[world.iteration: ").Append(value: Line(loop: loop, probe: probe)).Append(value: ']');
+            _ = text.Append(value: (text.Length == 0) ? string.Empty : "\n").Append(value: "[world.iteration: ").Append(value: Headed(loop: loop, probe: probe)).Append(value: ']');
         }
         return ((text.Length == 0) ? "[world.iteration: no loop has begun]" : text.ToString());
     }
 
-    // A loop's line: its number and name, then each stage's seconds from the edit, the first stage still open naming
-    // what it waits on, then the frames presented and programs built since the edit, and the source work counted from
-    // the edit to the settled frame (to now, while the loop is open), which a loop running beside it also counts.
+    // A loop's figures after its head: each stage's seconds from the edit, the first stage still open naming what it waits
+    // on, then the frames presented and programs built since the edit, and the source work counted from the edit to the
+    // settled frame (to now, while the loop is open), which a loop running beside it also counts.
     private string Line(WorldIterationLoop loop, WorldRenderProbe probe) {
         var culture = CultureInfo.InvariantCulture;
         var text = new StringBuilder();
         var waiting = false;
 
-        _ = text.Append(culture, $"#{loop.Number} {loop.Name}");
         Stage(name: "first", at: loop.First, why: static () => "no frame has been produced since the loop began");
         Stage(name: "frame", at: loop.Frame, why: () => FrameWaits(loop: loop, probe: probe));
         Stage(name: "shaded", at: loop.Shaded, why: static () => "a shading program draws as a material with no program while the specialization that holds it compiles");

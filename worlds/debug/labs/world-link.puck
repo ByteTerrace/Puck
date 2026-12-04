@@ -1,0 +1,61 @@
+// The world-link lab (README.md): a world linking another world, the moon package (../../moon/moon.puck), the way any
+// author's world would: by importing the moon's link pieces (../../moon/link.puck) and its sky (../../moon/link-sky.puck),
+// and standing one door onto it. The moon is not this world's: it was built for the debug world, its home, and knows
+// nothing of this one. Its frame sends each traveller back out of the door it came through (the engine's way back, which
+// the traveller carries), so a body that leaves through this door comes back through this door, and one that left the
+// debug world's lawn goes back to the lawn.
+//
+//   debug.go moon-door        stands a body before the door, with the moon hanging in the sky over it
+//   body.place                names the way a body came (`came=`), the doors it would go back through
+//
+// Boot it with `--world worlds/debug/labs/world-link.puck`. Starting the moon also starts the debug world beside it,
+// since the moon's day, beacon and sky follow its home.
+
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-world-link"
+
+import "../../moon/link-sky"
+import "lab-standard"
+import "../../standard/portal"
+import "lab-kit"
+import "../../standard/inter"
+import "../../moon/link"
+
+metadata {
+  title: "World-link lab"
+  description: "One door onto the moon from a world that is not the moon's home: the moon's frame brings each traveller back out of the door it came through."
+}
+
+labFloor(halfX: 12, halfZ: 12)
+interText()
+
+// Where a seat boots: facing the door, with a sign ahead on its left saying what the lab shows.
+labSign(
+  id: "link-sign",
+  title: "WORLD-LINK LAB",
+  note: "A door onto the moon from a world that is not its home. Walk through, then into the moon's frame: you step back out of this door, not the debug world's.",
+  x: -2.8,
+  z: 1.5
+)
+
+// The door: the moon package's gilt frame, wired to the moon for good.
+let linkDoors = [moonDoor(entry: moonEntry(document: "../../moon/moon"), x: 0, z: -4, yaw: 180)]
+
+portalsPlaced(portals: linkDoors)
+
+// The seats boot on the floor facing the door (yaw 0 faces -Z); `moon-door` stands before its glass.
+spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(linkDoors))
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the world-link lab's places (hero on the floor, moon-door before the door to the moon) and returns the view to the play layout's chase camera."
+  )
+]
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}

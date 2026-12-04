@@ -3087,8 +3087,7 @@ validation message fails it. Its discriminating leg arms the seventh image,
 which the edit never reaches. The suite also compiles every canary
 document; the broken edit fails in its middle pass. A missing GPU or compiler
 is reported as unsupported, not passed. CPU tests alone do not establish GPU
-correctness. `puck parity` checks its authored
-rendering cases; it is not blanket coverage of arbitrary graph documents.
+correctness, and no automated check compares rendering across backends.
 
 `ShaderPackageLawTests` hold the source closure and packages over the fixtures
 in `tests/Puck.Shaders.Tests/Assets/ShaderPackages`. They check that a

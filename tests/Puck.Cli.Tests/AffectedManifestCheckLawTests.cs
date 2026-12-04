@@ -20,7 +20,7 @@ public sealed class AffectedManifestCheckLawTests {
         return AffectedSelection.Select(
             changed: changed,
             projects: [new(Directory: "src/World", IsSuite: false, Name: "World", References: []), new(Directory: "tests/World.Tests", IsSuite: true, Name: "World.Tests", References: ["World"])],
-            canaries: [new(Directory: "tests/Puck.World.Canaries/example", Files: [], Id: "example", RequiresGpu: true)],
+            canaries: [new(Directory: "tests/Puck.World.Canaries/example", Files: [], Id: "example")],
             consumersOf: _ => ["World"], worldClosure: new HashSet<string>(collection: ["World"]), declaresTests: _ => false,
             canariesReaching: _ => new HashSet<string>(collection: ["example"]), worldInput: _ => true,
             triviaOnly: path => AffectedCSharpTrivia.IsUnchanged(after: after, before: before, path: path),

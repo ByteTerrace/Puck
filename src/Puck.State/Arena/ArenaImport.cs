@@ -44,7 +44,7 @@ public sealed partial class StateArena {
             return false;
         }
 
-        if (reservation is not null) { ApplyReservation(next: reservation); }
+        if (reservation is not null) { ApplyReservation(reservation: reservation); }
 
         // The rows nested on a row this load replaces read its line from their own epochs, so they settle on its old line
         // before the load moves it; a nested row the load replaces too takes the clock the load stores.
@@ -114,7 +114,7 @@ public sealed partial class StateArena {
         visibilityBytes: out _
     );
 
-    private bool TryValidateLoad(IReadOnlyList<StateRow>? rows, out List<(int RowOrdinal, StateRow Row)> admitted, out ArenaLayout? reservation, out long visibilityBytes, out string reason) {
+    private bool TryValidateLoad(IReadOnlyList<StateRow>? rows, out List<(int RowOrdinal, StateRow Row)> admitted, out ArenaReservation? reservation, out long visibilityBytes, out string reason) {
         reservation = null;
         admitted = m_importRows;
         admitted.Clear();
@@ -151,15 +151,16 @@ public sealed partial class StateArena {
             admitted.Add(item: (rowOrdinal, row!));
         }
 
-        var proposed = m_layout;
+        ArenaReservation proposed;
         try {
+            var changes = new List<(int Row, int Capacity)>();
             foreach (var (ordinal, imported) in admitted) {
                 var required = Math.Max(val1: imported.Cells?.Count ?? 0, val2: imported.ReservedCapacity ?? 0);
-                if (proposed.HasColumn(row: ordinal, column: ArenaColumn.CellCapacity) && (required > proposed[ordinal].CellCapacity)) {
-                    var capacity = imported.ReservedCapacity ?? GrowthCapacity(rowOrdinal: ordinal, required: required);
-                    proposed = proposed.WithCellCapacity(rowOrdinal: ordinal, capacity: capacity);
+                if (m_layout.HasColumn(row: ordinal, column: ArenaColumn.CellCapacity) && (required > m_layout[ordinal].CellCapacity)) {
+                    changes.Add(item: (ordinal, imported.ReservedCapacity ?? GrowthCapacity(rowOrdinal: ordinal, required: required)));
                 }
             }
+            proposed = PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
         } catch (InvalidOperationException exception) { reason = exception.Message; return false; }
         var keyBytes = m_keys.Bytes;
 
@@ -171,8 +172,8 @@ public sealed partial class StateArena {
             return false;
         }
 
-        if (!ReferenceEquals(objA: proposed, objB: m_layout)) {
-            if (!AdmitReservation(next: proposed, additionalBytes: (keyBytes - m_keys.Bytes) + (visibilityBytes - m_visibilityBytes), reason: out reason)) { return false; }
+        if (!proposed.Steps.IsEmpty) {
+            if (!AdmitReservation(reservation: proposed, additionalBytes: (keyBytes - m_keys.Bytes) + (visibilityBytes - m_visibilityBytes), reason: out reason)) { return false; }
             reservation = proposed;
         }
         reason = string.Empty;

@@ -1661,8 +1661,8 @@ source tile ([the source tile](#the-source-tile-and-its-seam-rule), part of
 step 10): the valley's north-west wall cannot reach the 1.56 m spacing its
 relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
-is the fix at the cause, not a larger budget (the terrain pass's report on what
-set a sector's cell). Its core is built (`WorldPlacementStamper.SourceTilesOf`,
+is the fix at the cause, not a larger budget (the terrain pass's report on
+[what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). Its core is built (`WorldPlacementStamper.SourceTilesOf`,
 [the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
 remains). It needs nothing below. The second is the floor
 (step 5), which needs only step 3, built.
@@ -1677,6 +1677,16 @@ readings are the lead machine's; the RTX 2060 machine is read warm from the
 player channel's build. A windowed reading is a verification request to the
 lead; a lane's own finish line is the build and a headless run. Evidence goes
 in the landing commit.
+
+The campaign's research reports ([Puck today](streaming-and-memory/puck-today.md),
+[device budgets](streaming-and-memory/device-budgets.md),
+[GPU streaming](streaming-and-memory/gpu-streaming.md) and
+[MMO streaming](streaming-and-memory/mmo-streaming.md)) number steps by the
+campaign outline as it stood when the round ran: 2 one byte authority, 3
+attribution, 4 duplicate-copy removal, 5 priority eviction, 6 mapped portal
+demand, 7 shared lighting demand, 8 areas, terrain and moons, 9 managed churn.
+This plan builds the same work as its steps 1 and 3, 2, 6, 5, 4, 9, 10 and 11,
+in that order.
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
@@ -2326,24 +2336,11 @@ that [the hazards](../development/hazards.md#silent-invariants) requires.
 
 ##### Implementation sequence and open readings
 
-**Built: pieces 1 to 3.** The store, arena, growth and carry and the shader
-word door stay single. `GpuQueueTimeline` has one native completion object per
-device generation (`DirectXQueueTimeline`, `VulkanQueueTimeline`), and
-`GpuRetirementQueue` releases only the completed prefix of what it holds, with
-`SdfWorldTables.ServiceMemoryTrim` polling it even for a hidden residency.
-`GpuBufferPages` alone issues the writable-page leases every write, landing
-slice and `MeshStands` check carries, so a stale proof restages rather than
-publishes. `GpuMemoryPool.Trim` frees empty blocks under pressure and marks
-live ones for release at their last return, reached through
-`IGpuMemoryOwners.TrimRequested`. Vulkan enables sparse buffers only with a
-binding queue, and the queue's door issues each bind `VulkanLogicalDevice.QueueSparse`
-queued between two signals of the device timeline. Direct3D 12's reserved destination
-(`DirectXGpuMappedBuffer`) maps and unmaps chunks through the queue door and
-returns a chunk's tiles only after its own fence passes the unmapping; the
-mesh region and the probe scene use it. The laws behind these use modeled
-buffers and native-call recording: they prove call ordering, not driver
-execution or physical-page lifetime, which the hardware windows below
-qualify.
+Pieces 1 to 3 stand in the code, and
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+describes them. The laws behind them use modeled buffers and native-call
+recording: they prove call ordering, not driver execution or physical-page
+lifetime, which the hardware windows below qualify.
 
 **Vulkan's sparse destination draws on the RTX 4070 and is otherwise unqualified.**
 `VulkanGpuMappedBuffer` owns the sparse resource behind `IGpuMappedBuffer`.
@@ -2474,117 +2471,12 @@ whose meshes are not stored shows the last complete scene or the fallback image
 until the place's floors and lighting stand, and the same holds when a mesh
 cannot be derived at all.
 
-**As built, and what remains.** The selection counters come
-first: every eighth stage of a raster pass marks the draws it selects with the
-level each draws, read back with the portal sight verdicts
-(`SdfWorldTables.ObserveSelectionMarks`), and `world.residency`'s selection
-line prints the triangles each pass draws by level and by tier and the placed
-mesh bytes no pass selected. The floor is the coarsest rung: a group arriving
-in view with nothing to draw plans it first, starts its demanded tier once it
-lands, keeps it while detail draws (named ahead so its words stay), and falls
-back to it at once when the region refuses its detail (`SdfMeshPathBake.Floor.cs`).
-A group arriving out of view plans its demanded tier at once and keeps no
-floor (`SdfMeshPathBake.Tiers.cs`): the cold-boot work cut that, since a floor
-there is about a quarter more work before its detail and no view waits on it,
-so a refusal there falls back through coarser tiers instead. The floor line
-prints floors shown, pending, empty and kept, groups with none, evictions and
-their bytes, holes in reach and the frames that had any, and floor bytes by
-class, in logical words.
-
-The ladder now runs past the floor
-([decision 5](#decision-5-the-unit-is-a-tier-and-the-coarsest-tier-is-the-floor)):
-a group whose demand asks a rung past its floor bakes a lattice of that rung's
-cell and keeps no floor beside it, and a rung there that meshes nothing steps
-down toward the floor. The bias does not reach those rungs: at a fresh boot at
-the lead machine's full size the fixed classes left detail so little that the
-bias stood at its ceiling, and a bias past the floor then drew the painting
-room's plaques as bars, so `SdfMeshTier.Demanded` holds it to the floor and
-the room has to come from the fixed classes. Two
-smaller pieces went with it. A scene shown through windows alone is weighed
-and lit by its largest window (`WorldRoutedScene`'s frame takes its windows'
-`WorldRoutedWindow.DisplayShare` and `WorldRoutedWindow.IndirectLevels`),
-where it used to count as filling the display. And a world's shadows give
-every layer back once no upload decides them and no pass binds them for
-`SdfWorldShadows.UnseenSeconds`, served from the residency's upkeep, so a
-world no view shows stops holding them; before, only an upload answered a
-trim, and an unseen world submits none. An anchor no view has read for
-`SdfWorldShadows.AnchorKeptUploads` uploads gives its layers back, pressure or
-not: that period lies past the slowest rate a view renders at below the
-display, so an anchor a rated view reads every few uploads stays, and device
-room is no reason to keep more, since a device allocation is charged to the
-process's commit as host memory is.
-
-A world is resident once however many residencies draw it. Four mechanisms
-make it so, each closing a way the same mesh was held twice:
-
-- **One region.** Every residency on a device names its meshes in one mesh
-  region (`SdfMeshRegionStore`,
-  [decision 3](#decision-3-one-reservation-across-residencies-with-floors-and-classes)'s
-  option C) and keeps only its draw records, so a mesh several of them name
-  is placed, landed and held once.
-- **One demand and one tier for one world.** A second scene of the world the
-  presentation's own frame draws (the debug world's own sessions are handed
-  a scene that differs from a whole reader's by one row a card game
-  withholds, `WorldSessionRoute`) carries that frame's views as demand points
-  (`SdfFrameContent.DemandViews`) and draws each group at the tier the
-  presentation's own residency draws it at (`SdfMeshLibrary.TiersOf`, by the
-  group's shape and where it stands), with no hold and whatever its own
-  budget says: the mesh is already placed, and a tier of its own choosing
-  would be placed beside it.
-- **A renumbered mesh is its materials.** A mesh taken into a program that
-  numbers its materials otherwise shares the first mesh's geometry
-  (`SdfMesh.GeometrySource`) and is placed as its triangle materials alone
-  (`SdfMeshRegion.PlacedWordsOf`); its draws read the first mesh's vertices
-  and indices.
-- **The library knows what it let go of.** The library's budget bounds what
-  it keeps alive, never what it knows: a take of a geometry its cache let go
-  of finds the mesh a residency still holds (`SdfMeshLibrary.Revived`)
-  instead of decoding the store's entry into a second one.
-
-What is placed once is placed small. A vertex in the region is three words
-(`SdfMeshVertexGrid`): each position a 21-bit code an axis of its whole mesh's
-box and its normal a 16:16 octahedral word, where it was six floats. The store
-keeps the same codes and the published mesh's own planes are conformed to them
-(`SdfMesh.NativeCopy`), so the region, the store and every host reader hold one
-form, and the probe trace's bottom levels read the codes' high halves in place
-(`R16G16B16A16_SNORM` through the section's header). For a closed mesh of `T`
-triangles (about `T/2` vertices) whose levels halve the triangles at each
-doubling of the error (about `2T` levelled triangles, an index word a corner
-and a material word each), the vertices take `1.5T` words of the `3T` they
-took, so the mesh's region words fall from about `11T` to `9.5T`, a seventh,
-and every landing's upload bytes with them. The indices and materials hold the
-rest; the reading belongs beside `world.residency`'s `region-named` before and
-after.
-
-Detail is also given back by time and by a backlog, where it used to wait for
-pressure and then for its last spare tier. A group keeps a tier finer than its
-demand asks for `SdfMeshTier.SpareKeptFrames` while the budget has room and is
-then planned at the tier its demand asks, so what a viewer walked away from
-stops standing in the region. Under pressure the spare tiers hold the bias
-only while giving them all back could bring the draws under the budget
-(`SdfMeshPathBake`'s tier decision): a backlog that could not no longer keeps
-the pool over a lowered limit for as long as its bakes take.
-
-What gives way in the mesh region is decided in one order, in one place
-(`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
-that falls back finds its floor standing; then the meshes the draws newly name,
-highest priority first whenever their words pass the room the limit leaves
-(`SdfMeshPriorityOrder`, counted as `priority-plans` on the mesh-store line);
-then the products named ahead. A draw's mesh that finds no free run takes the
-placed products' words, largest first, before it is refused (`displaced`), and
-a floor is never taken. A plan gives a placement only through the arena's one
-placing door (`TryPlace`). The priority is the store's one measure
-(`SdfMeshRegionStore.MeasureUse`), which the landing order ranks by too: each
-residency measures its own rows in its own staging, every mesh its staging
-newly names before that staging's plan ranks anything, so no mesh is ranked
-unmeasured, and a plan outside a staging (a bake naming meshes ahead) ranks by
-what each residency last measured. A body's dormant looks (a form no look names)
-wait in the library and the store rather than the region; the form a body's
-look names while the body still draws another is named ahead, lands, and
-takes the draws once it stands (`SdfMeshPathBake.Forms.cs`), and bodies
-wearing one look share one bake of it. The forms line prints the dormant forms'
-bytes held outside the region (`forms-dormant-bytes`) and the held forms' bytes
-named ahead (`forms-held-bytes`).
+**What remains.** The floor, the ladder past it, the one placement per world
+and the region's order of giving way are built, and
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
+describes them. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
+region words by about a seventh on paper; its reading belongs beside
+`world.residency`'s `region-named` before and after.
 
 Still to build, in order:
 
@@ -2639,25 +2531,6 @@ Still to build, in order:
   landing line), but the rows it sheds are the tail of the list, not the
   farthest;
 - relocation by a copy within the device.
-
-The irradiance volume stores the levels its frame measures alone
-(`SdfFrame.IndirectLevels`): a world behind a glass that reads its far level
-holds a quarter of the medium tier's slots, in its volume, its device tables and
-its hit cache. A residency parked for `SdfResidencyParking.ForgetLightingSeconds`
-gives its measured volume back too (its probe cache, volume words and trace
-scene, all host memory), and a wake after that lights the world from nothing.
-A bake group's admission promises what its sampled lattice and its refinement's
-plan hold, and only while the room left still holds its lattice's share of its
-refinement and a readback window; the plan counts the fine samples the
-refinement will measure (`SdfSampledLattice.Plan`), the group narrows to what it
-holds, and its refinement waits in one queue for every bake in the process,
-holding its lattice and no worker, and takes the lattice and that count only as
-the queue's door starts it (`SdfMeshPathBake.Refinement`), narrowing to the fine
-samples it measured once it has them. Admissions stop while a refinement waits
-for room, and no bake worker waits on the account
-(`MemoryAccount.NeverWaitOnThisThread`): a store read it has no room for is
-read again later. A bake's readback is promised as its lattices are taken,
-not whole.
 
 The readings above are owed to a GPU leg, and they decide most on the RTX
 2060 machine, where the region refuses detail even warm.

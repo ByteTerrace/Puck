@@ -118,7 +118,7 @@ public static partial class SweepSignals {
         return metrics;
     }
 
-    // [host.frames: 4 iterations | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.67 ms: 4 intervals past
+    // [host.frames: 4 iterations, settled, quiet | avg=707.92 p50=591.47 p99=2023.74 max=2023.74 ms | over 16.67 ms: 4 intervals past
     // 18.33 ms, 3 of work, 4 missed refreshes (…) | ...] (`over` reads the intervals, `missed` the missed refreshes), then one
     // "  <phase>: avg=… p50=… p99=… max=… ms" line per phase.
     private static void ReadFrames(SortedDictionary<string, string> metrics, string output) {
@@ -128,6 +128,7 @@ public static partial class SweepSignals {
         if (header.Success) {
             metrics["iterations"] = header.Groups["iterations"].Value;
             if (header.Groups["settled"].Success) { metrics["settled"] = header.Groups["settled"].Value; }
+            if (header.Groups["quiet"].Success) { metrics["quiet"] = header.Groups["quiet"].Value; }
             metrics["avg"] = header.Groups["avg"].Value;
             metrics["p50"] = header.Groups["p50"].Value;
             metrics["p99"] = header.Groups["p99"].Value;
@@ -212,7 +213,7 @@ public static partial class SweepSignals {
     private static partial Regex CounterPattern();
     [GeneratedRegex(pattern: @"(?<![\w.-])(?<key>[A-Za-z][\w.-]*)[=:](?<value>-?\d+(\.\d+)?)(?![\w.])", options: RegexOptions.CultureInvariant)]
     private static partial Regex PairPattern();
-    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations(?:, (?<settled>[^|]+?))? \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)(?: intervals past [\d.]+ ms, \d+ of work, (?<missed>\d+) missed refreshes)?", options: RegexOptions.CultureInvariant)]
+    [GeneratedRegex(pattern: @"(?<iterations>\d+) iterations(?:, (?<settled>[^|]+?)(?:, (?<quiet>quiet|no verdict: [^|]+?))?)? \| avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms \| over [\d.]+ ms: (?<over>\d+)(?: intervals past [\d.]+ ms, \d+ of work, (?<missed>\d+) missed refreshes)?", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesHeaderPattern();
     [GeneratedRegex(pattern: @"^\s+(?<phase>[a-z+-]+): avg=(?<avg>[\d.]+) p50=(?<p50>[\d.]+) p99=(?<p99>[\d.]+) max=(?<max>[\d.]+) ms", options: RegexOptions.CultureInvariant)]
     private static partial Regex FramesPhasePattern();

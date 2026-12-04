@@ -20,19 +20,19 @@ public static class WorldIconCapacity {
     /// silently truncates every third character at the composer.</remarks>
     public const int MaxLabelChars = 2;
 }
-/// <summary>The committed fixed-UI font ids an icon <see cref="WorldIconGlyphRef"/> is spelled with. Only
-/// <see cref="JetBrainsMonoRegular"/> is admitted: the icon bake draws every glyph cell from that one MTSDF atlas
-/// (<c>Puck.Overlays.OverlayGlyphAtlasSet.MonoFont</c>), so the validator refuses any other face by name rather than
+/// <summary>The overlay font ids an icon <see cref="WorldIconGlyphRef"/> is spelled with. Only
+/// <see cref="JetBrainsMonoRegular"/> is admitted: the icon bake draws every glyph cell from that one font
+/// (<c>Puck.Overlays.OverlayGlyphAtlasSet</c>), so the validator refuses any other face by name rather than
 /// admit a field the bake ignores. An icon glyph is never a document-shipped font file.</summary>
 public static class WorldIconFontCatalog {
-    /// <summary>The Inter Regular face — a committed proportional face the icon bake does NOT draw from, named by
+    /// <summary>The Inter Regular face — a proportional face the icon bake does NOT draw from, named by
     /// the refusal law that proves a non-mono face is rejected.</summary>
     public const string InterRegular = "inter-regular";
     /// <summary>The JetBrains Mono Regular face — the overlay's own text/badge font, and the only face an icon glyph
     /// may name.</summary>
     public const string JetBrainsMonoRegular = "jetbrains-mono-regular";
 }
-/// <summary>A single glyph reference into a world-shipped (committed fixed-UI) font: a font id
+/// <summary>A single glyph reference into an overlay font: a font id
 /// (<see cref="WorldIconFontCatalog"/>) plus one Unicode scalar, spelled either as the literal character or as a
 /// <c>U+XXXX</c> escape (1-6 hex digits) for a glyph with no convenient literal spelling.</summary>
 /// <param name="Font">The font id (<see cref="WorldIconFontCatalog"/>).</param>

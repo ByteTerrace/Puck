@@ -36,9 +36,10 @@ Every reading names its window and whether the world was settled. This section o
 
 `WorldMeasurementState` computes these and stamps readings `settled` or `partial(<what is still moving>)`. Timing, capture and memory readings are never compared across windows or settled states. A deterministic count may be compared across builds when both sides were taken at the same settled state with the same endpoints.
 
-Every reading carries a `Puck.Hosting.ReadingProvenance` stamp: the commit and whether its inputs were dirty, the distance behind the integration tip, the machine and profile, the foreign load, and settledness ([where it prints](../../../docs/reference/cli.md#reading-provenance)). Read the stamp before the number:
+Every reading carries a `Puck.Hosting.ReadingProvenance` stamp: the commit and whether its inputs were dirty, the distance behind the integration tip, the machine and profile, the foreign load, and settledness; a timing also carries a quiet stamp, `quiet` or `no verdict: shared machine (...)` ([where it prints](../../../docs/reference/cli.md#reading-provenance)). Read the stamp before the number:
 
-- `PARTIAL (not a verdict)` is no evidence; take it again settled and quiet.
+- `PARTIAL, no verdict:` and `no verdict:` are no evidence; take it again settled and quiet.
+- A timing is quiet only under the machine's quiet reservation: run it under `puck lease quiet`, through `puck measure run`, or in a World started with `puck_world_start`'s `measure: true`, which holds the reservation (and holds back every lane's heavy, build and GPU work) until the World stops.
 - A wall time is compared only by `puck measure` ([timing requests](references/timing-requests.md)): alternating paired runs under the quiet lease, partial pairs excluded, two sides refused when their stamps differ in anything but the build, and the spread reported over at least two usable pairs. A single run, or two set side by side, is never a verdict; `puck benchmark compare` and `--against` compare counts only.
 - A binary built from another tree is refused (`binaries built at X, tree at Y`, exit 86). Rebuild and rerun; never work around it.
 - Two instruments that observe one quantity and disagree are an instrument error, never a reading.
@@ -110,7 +111,7 @@ The [lease reference](../../../docs/reference/cli.md#puck-leaseshared-machine-wo
 - Heavy `puck` verbs (`gate`, `affected`, multi-world `test`, `mesh audit`, `mesh preview`, `mesh scene`) admit themselves, wait boundedly and refuse with exit 2; never wrap them in `puck lease heavy`.
 - `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is for a command that is not a `puck` verb (a hand build, a CPU-heavy suite), once per run; `--exclusive` for a timing leg. A focused GPU law takes `puck lease gpu --kind Step`.
 - Without `--wait` a held lease refuses at once; read the exit code and first lines.
-- Timing is the lead's, under `puck lease quiet`.
+- Timing is the lead's, under `puck lease quiet` or a World started for measurement.
 
 The full procedure is in [leases and leaks](references/leases-and-leaks.md#leases-and-admission).
 

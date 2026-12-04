@@ -3,7 +3,7 @@ namespace Puck.Cli;
 /// <summary>The host admission (<c>HostAdmission</c>, in this harness) that <c>puck gate</c>,
 /// <c>puck affected</c> and <c>puck lease heavy|gpu</c> wait on, as the World starts reach it. The harness installs it by default; <see cref="Install"/> can replace it for a test. A World process passes it inside <see cref="WorldLaunch.Admit"/> before every process a verb
 /// starts (each replica of <c>puck test --reproduce</c> and <c>--workers</c>, a sweep's legs, a canary's boots); a World
-/// booted inside this process (<c>puck bench</c>, <c>puck determinism</c>) passes it through <see cref="WaitInProcess"/>,
+/// booted inside this process (<c>puck bench</c>) passes it through <see cref="WaitInProcess"/>,
 /// and a heavy verb working in its own process (<c>mesh audit</c>, <c>mesh preview</c>, <c>mesh scene</c>) through
 /// <see cref="HoldHeavy"/>.
 /// The wait is the admission's own bounded, heartbeat-printing wait on the host's timer, never a spin, and the waiting

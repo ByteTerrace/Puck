@@ -158,7 +158,7 @@ public sealed class WorldReleaseQualificationRunner(string fixture, string outpu
 
         config["stateDir"] = Path.Combine(path1: destination, path2: "state");
         config["store"]!["settings"]!["path"] = Path.Combine(path1: destination, path2: "store");
-        if (engine is not null) { config["documentDirectory"] = Path.Combine(path1: engine, path2: WorldHostLayout.WorldsDirectory); }
+        if (engine is not null) { config["documentDirectory"] = Path.Combine(path1: engine, path2: WorldHostLayout.OfficialDocumentDirectory); }
         foreach (var row in config["worlds"]!.AsArray()) { row!["federation"]!["keyFile"] = Path.Combine(path1: destination, path2: "keys", path3: $"{row["owner"]}-{row["world"]}.pk8"); }
         File.WriteAllText(
             Path.Combine(

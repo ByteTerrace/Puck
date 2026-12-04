@@ -18,7 +18,7 @@ public static partial class AzureCommand {
     public const string HostedWorldName = "official";
 
     /// <summary>Gets this checkout's copy of the asset layout a host release ships at
-    /// <see cref="WorldHostLayout.WorldsDirectory"/>, which the release copies from <see cref="CliPaths.OfficialWorld"/>: the directory a
+    /// <see cref="WorldHostLayout.OfficialDocumentDirectory"/>, which the release copies from <see cref="CliPaths.OfficialWorld"/>: the directory a
     /// step on this machine validates the composed documents beside, so their relative assets resolve against the files
     /// the deployed silo resolves them against. Resolved against the checkout the process runs within.</summary>
     public static string LocalWorldsDirectory => Puck.Abstractions.PuckPaths.Normalize(path: RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld));
@@ -300,7 +300,7 @@ public static partial class AzureCommand {
         };
         // Key files are credential names: the machine's bootstrap resolves them into the silo unit's credentials.
         var silo = SiloDocument(
-            documentDirectory: WorldHostLayout.WorldsDirectory,
+            documentDirectory: WorldHostLayout.OfficialDocumentDirectory,
             keyFile: "federation.pk8",
             lifecycle: lifecycle,
             owner: owner,

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The benchmark verbs (`puck bench`): the Puck.Maths and State kernels, startup, the World lane and State evidence. -->
+    <!-- The benchmark verbs (`puck bench`): the Puck.Maths and State kernels, startup, the edit loops, frames, the World lane and rule costs. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Bench</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>

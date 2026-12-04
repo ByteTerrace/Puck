@@ -40,14 +40,14 @@ public sealed class TransformWorkLawTests(ITestOutputHelper output) {
     );
     private static StateRow Pile(string name, bool full) => new(
         Name: Name(value: name),
-        Kind: CellKind.Int,
+        Kind: CellKind.Bool,
         Capacity: Members,
         Domain: new StateDomain.KeysOf(
             Ordered: true,
             Row: Name(value: "tokens")
         ),
         Cells: (full
-            ? [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => Cell(key: $"t{token}", value: token))]
+            ? [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => TransformFixture.Member(key: $"t{token}"))]
             : null)
     );
     private static StateRow Slot(string name, long value) => new(

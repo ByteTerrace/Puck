@@ -635,7 +635,7 @@ would tune around it (the owner's ruling,
 | 8. A moving cutter does not re-carve a baked group | The glacier cannot retreat by a cut and melts by sinking, so lane A2's glacier waits on it | [Gap 8, above](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 1 and 4. Terrain bakes coarser than it declares, and relief cannot be masked | The glacier's trough and moraines stair-step and relief buries the lake's bowl, so lane A2's lake and glacier wait on them | [The terrain pass](terrain-pass.md#open-order-of-work) |
 
-The rendering plan’s first wave implements outlet flow, transport from a submerged view and simulation-only lattice rows. Gap 5 still calls for a comparison of the same sloping bed from overhead and from a low angle. Record the opaque geometry, the ray’s path through water and the material’s response at each angle. The existing haze grows with path length, so the comparison must isolate why stones disappear before adding a depth input. Gap 15 follows `water`, which changes
+Gap 5 still calls for a comparison of the same sloping bed from overhead and from a low angle. Record the opaque geometry, the ray’s path through water and the material’s response at each angle. The existing haze grows with path length, so the comparison must isolate why stones disappear before adding a depth input. Gap 15 follows `water`, which changes
 the pass the particles draw through. Lane A2
 is built and awaits its look critic; its remaining misses are gaps 1, 4 and
 8, so no further sculpting of the lake or glacier runs until they land. The

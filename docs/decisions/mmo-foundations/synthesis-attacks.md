@@ -1,8 +1,7 @@
 # MMO foundations: attacks on the synthesis
 
-This page is a record of a research round, kept as evidence and not
-maintained; what the round settled is stated in
-[the worlds and federation register](../worlds-and-federation.md).
+This second attack pass belongs to [the MMO foundations record](synthesis.md),
+which says how the round's pages are kept and where its rulings now live.
 
 The second attack pass of the MMO foundations round.
 [The first pass](attacks.md) attacked the world model as the code builds it;

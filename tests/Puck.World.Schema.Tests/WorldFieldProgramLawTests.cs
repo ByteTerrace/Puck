@@ -154,10 +154,6 @@ public sealed class WorldFieldProgramLawTests {
         foreach (var domain in new StateDomain[] {
             StateDomain.Keys.Instance,
             new StateDomain.KeysOf(Row: tokens.Name),
-            new StateDomain.KeysOf(
-                Row: tokens.Name,
-                Ordered: true
-            ),
             new StateDomain.CellsOf(Topology: "board"),
             new StateDomain.Ring(Capacity: 8),
         }) {

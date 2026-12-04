@@ -50,7 +50,7 @@ public sealed class TransformFiringLawTests {
                     name: "hand"
                 )
             ),
-            expected: "a=1"
+            expected: "a"
         );
         Assert.Empty(collection: evaluator.Diagnostics());
     }

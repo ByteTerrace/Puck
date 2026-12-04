@@ -1826,8 +1826,7 @@ soon as a screen shows or a HUD frame names an external source, before any
 capture is armed, and no fill converts while none does, since the gate then
 resolves nothing to one. The gate
 covers screen slots, camera views filming those screens, and HUD `Frame`
-elements. An offscreen host, which serves scheduled captures and `puck parity`,
-fills every frame. A windowed host fills while a capture is armed on the
+elements. An offscreen host, which serves scheduled captures, fills every frame. A windowed host fills while a capture is armed on the
 render graph and not yet served. An image resolved outside a fill is tainted,
 and so is every render-graph instance whose latest output read one: a frame
 produced while a capture is armed renders every tainted instance the capture

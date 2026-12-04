@@ -1,8 +1,7 @@
 # Attacks on the world model
 
-This page is a record of a research round, kept as evidence and not
-maintained; what the round settled is stated in
-[the worlds and federation register](../worlds-and-federation.md).
+This catalogue belongs to [the MMO foundations record](synthesis.md), which
+says how the round's pages are kept and where its rulings now live.
 
 A critique and attack catalogue of the world model, written for a reader who
 has read [the idea in plain terms](../../architecture/worlds.md#the-idea-in-plain-terms)

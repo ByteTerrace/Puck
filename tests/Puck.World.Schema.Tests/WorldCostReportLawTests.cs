@@ -36,8 +36,6 @@ public sealed class WorldCostReportLawTests {
         Assert.Same(compilation.WorkContributors, report.Contributors);
         Assert.Equal(compilation.WorkBudget, report.WorkBudget);
         Assert.Equal(WorldRuleWorkBudget.Measure(definition: definition), report.WorkBudget);
-        Assert.Equal(CostModel.Default.EvidenceDigest, report.EvidenceDigest);
-        Assert.False(condition: string.IsNullOrWhiteSpace(value: report.EvidenceDigest));
         Assert.True(condition: report.EditBurstBound.IsUnmodeled);
         Assert.Null(@object: report.Resources.MeasurementIssue);
         Assert.NotNull(value: report.Resources.ArenaFootprintBytes);

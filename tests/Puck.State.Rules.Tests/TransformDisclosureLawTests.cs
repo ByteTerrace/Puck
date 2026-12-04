@@ -82,7 +82,7 @@ public sealed class TransformDisclosureLawTests {
         var evaluator = new RuleEvaluator(host: host);
         _ = evaluator.Evaluate(latch: new RuleLatch(), rules: rules, stepTicks: 1UL);
         Assert.Contains(evaluator.Diagnostics(), diagnostic => diagnostic.ToString()!.Contains("TransformWidensAudience", StringComparison.Ordinal));
-        Assert.Equal("a=1,b=2,c=3", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
+        Assert.Equal("a,b,c", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
     }
 
     [Theory]
@@ -109,7 +109,7 @@ public sealed class TransformDisclosureLawTests {
 
         Assert.Contains(evaluator.Diagnostics(), diagnostic => diagnostic.ToString()!.Contains("TransformWidensAudience", StringComparison.Ordinal));
         Assert.Equal(before, arena.Read(rowOrdinal: mask, key: slot));
-        Assert.Equal("a=1,b=2,c=3", TransformFixture.Listing(arena: arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
+        Assert.Equal("a,b,c", TransformFixture.Listing(arena: arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
         Assert.Equal("", TransformFixture.Listing(arena: arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "hand")));
         Assert.Equal("0,0,0,0", TransformFixture.BoardListing(arena: arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "target")));
     }
@@ -134,7 +134,7 @@ public sealed class TransformDisclosureLawTests {
         Assert.Equal(confined, applied);
         Assert.Equal(confined, moved);
         if (confined) {
-            Assert.Equal("b=2,c=3,a=1", TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
+            Assert.Equal("b,c,a", TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
         } else {
             Assert.Contains("TransformWidensAudience", refusal.Reason);
             Assert.Equal(before, TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
@@ -167,7 +167,7 @@ public sealed class TransformDisclosureLawTests {
         var evaluator = new RuleEvaluator(host: host);
         _ = evaluator.Evaluate(latch: new RuleLatch(), rules: rules, stepTicks: 1UL);
         Assert.Contains(evaluator.Diagnostics(), diagnostic => diagnostic.ToString()!.Contains("TransformWidensAudience", StringComparison.Ordinal));
-        Assert.Equal("a=1,b=2,c=3", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
+        Assert.Equal("a,b,c", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public sealed class TransformDisclosureLawTests {
     public void AZoneRedeclaredPrivateUnderAReusedCatalogWithholdsItsTokensFromAPublicTransfer() {
         var fixture = TransformFixture.Section();
         var hand = fixture.Rows!.Single(row => row.Name.Value == "hand");
-        var rows = fixture.Rows!.Select(row => (row == hand) ? row with { Cells = [TransformFixture.Cell(key: "a", value: 1L)] } : row)
+        var rows = fixture.Rows!.Select(row => (row == hand) ? row with { Cells = [TransformFixture.Member(key: "a")] } : row)
             .Append(hand with { Name = TransformFixture.Name(value: "discard") }).ToArray();
         var declared = fixture with { Rows = rows };
         var redeclared = declared with { Rows = rows.Select(row => (row.Name.Value == "hand") ? row with { Visibility = Private } : row).ToArray() };
@@ -240,7 +240,7 @@ public sealed class TransformDisclosureLawTests {
         Assert.False(applied);
         Assert.False(moved);
         Assert.Contains("TransformWidensAudience", refusal.Reason);
-        Assert.Equal("a=1,b=2,c=3", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
+        Assert.Equal("a,b,c", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "deck")));
         Assert.Equal("", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "discard")));
     }
 
@@ -250,9 +250,9 @@ public sealed class TransformDisclosureLawTests {
     [Fact]
     public void AGateOnAFamilyMemberTheBindingDidNotSelectCannotChooseAPublicTransfer() {
         static StateRow Pile(string name, bool cellPolicies, params string[] tokens) => new(
-            Name: TransformFixture.Name(value: name), Kind: CellKind.Int, Capacity: 4, CellVisibility: cellPolicies,
+            Name: TransformFixture.Name(value: name), Kind: CellKind.Bool, Capacity: 4, CellVisibility: cellPolicies,
             Domain: new StateDomain.KeysOf(Ordered: true, Row: TransformFixture.Name(value: "tokens")),
-            Cells: [.. tokens.Select(token => TransformFixture.Cell(key: token, value: 0L))]);
+            Cells: [.. tokens.Select(token => TransformFixture.Member(key: token))]);
         var section = new StateSection(
             Families: [new StateFamily(Name: TransformFixture.Name(value: "pile"), Size: 2)],
             Rows: [
@@ -282,7 +282,7 @@ public sealed class TransformDisclosureLawTests {
         _ = evaluator.Evaluate(latch: new RuleLatch(), rules: rules, stepTicks: 1UL);
 
         Assert.Contains(evaluator.Diagnostics(), diagnostic => diagnostic.ToString()!.Contains("TransformWidensAudience", StringComparison.Ordinal));
-        Assert.Equal("0=0", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "pile0")));
+        Assert.Equal("0", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "pile0")));
         Assert.Equal("", TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: "discard")));
     }
 

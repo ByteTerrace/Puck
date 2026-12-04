@@ -119,44 +119,28 @@ over but this repository:
    each machine's first moves, which every lead starts without waiting to be
    briefed. Name the landing times in your first message to the partners,
    and land in fixed windows with one combined check.
-3. Three lane branches stopped mid-work at an owner's reset, each ending in a
-   WIP commit; none was rejected:
+3. Two lane branches stopped mid-work at an owner's reset, each ending in a
+   WIP commit; neither was rejected:
    - `lane/withdrawal-door`: its finished first commit (a scene proof stands
      only in the generation it was issued under) has landed; the withdrawal
      reset in its second is started but unbuilt, and the hosted world admits
      no one until it is done.
-   - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
-     reads, tied to `puck measure`, so the verb review (step 5) decides it.
-   - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
-     fix. It conflicts with the tip on a row's kind annotation, which the
-     owner settled: both `table x: Fixed` and `toFixed(...)` are accepted and
-     lower to one form, and only a contradiction is refused. Land its fixes on
-     that rule, dropping any the transpiler work since already covers.
+   - `lane/quiet-readings`: delete the branch, whose work the `puck` verb
+     review carried.
 4. Fix the defect the last windowed boots of the gallery found, which the
    owner agreed after talking it through:
-   - **The menu rules are refused every tick** (`world.rule.failures` counts
-     thousands of `MutationRejected` within minutes). Per-player rows mint a
-     player's cell on its first write, and growing a row re-lays out the whole
-     arena: `StateArena.ReservationWork` prices that at about 1.6 million units
-     in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
-     growth is refused, and the rule retries every tick. The fix at the cause
-     makes growth cost what it adds: growing one row touches only that row,
-     never relocating every column. Reserving room for the player ceiling at
-     layout can then be an authored option, not the fix. Then check that a
-     `row[$each]` text row mints per body in the live gallery.
-   - **The moon world is its own package** (the owner's direction), owned by
-     neither the gallery nor the debug world: the moon world, rebuilt from its
-     prior art in `experimental/debug-world/`, and the shared frame now in
-     `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
-     destination. The gallery's own moon view was removed (the owner agreed),
-     since the gallery links no other world until world linking.
-5. An agent goes through the `puck` verbs: keep what the team uses (`test
-   --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
-   what does not pull its weight with its docs and tests, fixing AGENTS.md
-   and orchestration wherever they rely on a deleted verb. `puck measure`'s
-   queue held only failed, withdrawn or old answers, and `puck landing
-   handback` went unused.
-6. Read the Azure release run started on the final tip, fix what is red, and
+   - **Confirm the menu rules land in the live gallery.** Growing a row now
+     moves only that row (`StateArena.PlaceRow`), and its price
+     (`ArenaReservation.Work`) is what the row adds, so a player's first write
+     to a per-player row is no longer refused for re-laying out the arena. Boot
+     `worlds/gallery/gallery.puck` with two seats, `world.wait bakes`, and read
+     that `world.rule.failures` counts no `MutationRejected` from the menu
+     rules and that a `row[$each]` text row holds one cell per body.
+   - **The moon** is its own package (`worlds/moon`), linked by the fresh
+     debug world and the world-link lab; its open work is in
+     [valley and moons](valley-and-moons.md). The gallery keeps its own
+     moon-frame until the owner says how the gallery moves onto the package.
+5. Read the Azure release run started on the final tip, fix what is red, and
    push to `main` when it is green. The host release ships only the official
    package ([the release](#the-release)). Then work [Next](#next) inside the
    focus, judging changes in motion with the
@@ -226,7 +210,9 @@ Older readings that still frame the bars:
   and not continuously: the valley's exposure blew out above about 1,500 m,
   the valley dropped out of view below at the seam, and the crossing stalled
   ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)). The
-  moon package (the wave's goal 3) rebuilds it.
+  moon package (`worlds/moon`) now stands, and the fresh debug world links it
+  by sky, door, day, beacon and seam; the ship and its route are not rebuilt,
+  so no live world has flown the trip.
 - **The last release on Azure** predates every change of this campaign. The
   player channel is held with no mesh cache set ([the release](#the-release)).
 
@@ -444,15 +430,6 @@ hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from
 whatever its predecessor left
 ([CI](../development/ci.md#world-maintenance-and-recovery)).
-
-The host release ships only the official package. `world host build`
-(`WorldHostCommand`) copies `worlds/official` into a flat `worlds/`, so every
-official machine, which names its cartridge under `../gallery/cartridges/`, is
-hosted with no cartridge (the silo now checkpoints such a machine as empty
-rather than refusing). The fix plans the host release from `WorldShipment.Of`,
-as `world player` does: every package the composition reads, laid out under
-`worlds/<package>/`, with the silo's document directory and the Azure layout
-following it.
 
 To run a release:
 
@@ -840,7 +817,8 @@ port from and are never booted.
   element (snow, rain, water, ice), each meeting the visual bar in motion by
   day and night, in a concept pack an agent artist writes (`docs/game/art/`,
   Codex as primary artist), every look value authored in the standard. It
-  fills [water](#water)'s engine gaps 5, 6 and 9 where the scene needs them.
+  fills [water](#water)'s engine gap 5, and the eye-inside-a-medium check in
+  [water](water.md#eye-inside-a-medium), where the scene needs them.
   Stage 2 is the loop, ported from `experimental/debug-world/water*.puck`:
   melt feeds the fall, the fall feeds evaporation, evaporation the weather.
 - **See-through lens** (`worlds/debug/labs/lens.puck`): a view a player keeps
@@ -1096,7 +1074,7 @@ measured.**
     blotches. The gallery's visual pass waits on the current focus.
 23. [high] [The visual bar](#the-visual-bar)'s engine gaps, each ahead of any
     look lane that would sculpt around it, in this order (the lead's
-    decision): the water's gaps 5, 6 and 9 ([water](#water)), the terrain
+    decision): the water's gap 5 ([water](#water)), the terrain
     pass's steps ([the valley's terrain](#the-valleys-terrain)), the contour
     rule and the moving cutter ([bake detail](#bake-detail)).
 24. [high] [Temporal](#temporal-shimmer-and-cadence-flicker): a still view
@@ -2752,8 +2730,8 @@ Next: the research round, once the frame bar is known.
 Owner: geometry and bake lane (sdf-authoring, rendering, physics) · medium ·
 Next: box and ellipsoid bodies, then clearance close to a slope. Relief
 colliders and the field provider read one certified solve
-(`FixedFieldColliderContact.Solve`); [the terrain pass](terrain-pass.md)'s
-step 5 is this packet.
+(`FixedFieldColliderContact.Solve`); [the terrain pass](terrain-pass.md#open-order-of-work)'s
+step 7 is this packet.
 
 - [medium] Box and ellipsoid bodies solve from their centre
   (`FixedFieldColliderContact.SolveVolume`): cover the volume with core spheres
@@ -2888,8 +2866,7 @@ then terrain programs and far shadows (steps 6 and 7); step 2 and the sets
 Owner: look lanes (sdf-authoring, rendering) with a separate critic, the lead
 scheduling · high · Next: the engine gaps behind these misses, ahead of any
 look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
-steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5, 6, 8 and
-9; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
+steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
 The bar and its judging are in
 [the art README](../game/art/README.md#the-visual-bar).
@@ -2908,25 +2885,20 @@ many places and exhibits each blocks.
 | Gap | What it blocks | Its first step | Resumes when it lands | Owning plan |
 |---|---|---|---|---|
 | 1. Large terrain bakes coarser than it declares | All eight wall sectors of the valley, the glacier's trough and moraines, and any stone placed in a wall | Report one sector's bound, the spacing it asked for and the cell it got, then fix what sets the cell | The valley's walls and the glacier's trough | [The terrain pass](terrain-pass.md#open-order-of-work) |
-| 2. Terrain has no authored treatment by slope, altitude and band | The same eight sectors and the rim | The terrain template with its masks; it waits for the colour conversion | The north-west wall against the direction's layered strata | [The terrain pass](terrain-pass.md#the-design), with [author shaders](author-shaders.md) |
-| 3. A distant surface has no useful shadow and no stand-in mesh | Every view of the valley from a distance: the rim, the far walls, the ridges | The floor, a coarse mesh kept resident on its own; then the far shadow map, which waits for shadow maps given by role | `valley-rim`: far walls with ridge shadows, and no hole on arrival | [Streaming and memory](streaming-and-memory.md#step-5-the-floor-and-eviction) for the floor, [the terrain pass](terrain-pass.md#open-order-of-work) for the far shadow map |
+| 2. Terrain has no authored treatment by slope, altitude and band | The same eight sectors and the rim | The frame-bar cost of a terrain program on every wall, then band detail relief (the terrain template and its masks stand in `worlds/standard/terrain.puck`) | The north-west wall against the direction's layered strata | [The terrain pass](terrain-pass.md#the-design), with [author shaders](author-shaders.md) |
+| 3. A distant surface has no useful shadow and no stand-in mesh | Every view of the valley from a distance: the rim, the far walls, the ridges | The floor's remaining work (a coarse mesh kept resident on its own stands), and the distant shadow map's reading on a GPU leg (`SdfMeshShadowCascades.DistantEntry` stands) | `valley-rim`: far walls with ridge shadows, and no hole on arrival | [Streaming and memory](streaming-and-memory.md#step-5-the-floor-and-eviction) for the floor, [the terrain pass](terrain-pass.md#open-order-of-work) for the far shadow map |
 | 4. Relief noise cannot be masked or flattened | Anything set into terrain: the lake's bowl, the pool, the river's channel, the glacier's cradle | The mask's remaining steps | The lake's bowl in the north-west wall | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 5. Water does not read as shallow or deep over its bed | The lake, the pool, the river and the plunge | View one known sloping bed from overhead and from a low angle, and record its geometry, the water's thickness along the ray and what the material returned | The lake over its bowl and stones | [Water](water.md#open-engine-gaps-before-look-sculpting) |
 | 7. Thin and creased features bake wrongly | Six of the fourteen blend exhibits, the Moth's shin rims and the swallow's streamers | For each failing shape, name which of four defects it is and whether its cell was ever flagged for finer sampling | The blend exhibits' mesh audit | [Bake detail](#bake-detail), [rendering](rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve) |
-| 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets; it waits for the colour conversion | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
+| 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Its first step is built (the cutter is an operand of the group it cuts) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
-| 6. A flow layer carries one velocity | The lake's outlet sill, the river's winding course and the falls | A velocity that varies over the surface | The lake's sill, where the water should speed up and nowhere else | [Water](water.md) |
-| 9. A camera inside water sees a flat wash | The four water places, whenever the player swims | A case for an eye inside a medium | A dive in the pool | [Water](water.md) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
 | 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays; the lake's bowl is one | The spheroid's exact lowering, which needs no solver | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
-| 14. A field row that only the simulation needs is drawn | No place: it costs two baked height fields nobody sees | A way to mark a row as simulation only | The hidden chain under the valley | [Water](water.md) |
 | 12. A frame's light table holds at most 128 lights | No place today | Research on many lights, when a place authors more than the table holds | None yet | [Illumination](illumination.md) |
 
 Gap 10, a paint following a blended seam between parts that move, is built;
 the lead's presented striped-neck check is listed under
-[the bake's open items](#bake-detail). Three more gaps block every place: the
-missing colour conversion, the shadow maps held by an unlit light, and nested
-views with no shadows.
+[the bake's open items](#bake-detail).
 
 - [high] Materials switch hard across a smooth blend: a baked mesh carries one
   material a triangle (`SdfMeshMaterialCut` cuts where
@@ -3089,17 +3061,15 @@ frames. Nothing of the plan is built.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
   lane first writes the failing scenario.
-- [high] The way home travels with the traveller
-  ([decision](../decisions/play.md#portals-and-their-panels), designed, not
-  built). Today an `arrival` frame names one counterpart, so a traveller can
-  come home only out of that face. Build the carried origin record (a bounded
-  stack on the mobility identity, in custody and checkpoints), a `$origin`
-  route and a `portal.return [all]` verb beside `$self`, a transfer to an
-  existing named instance with no destinations row, and a fallback to the home
-  arrival when the origin is gone; then make the labs' way-back frames origin
-  routes. Check: a crossing from the portal lab into the shape lab and back
-  lands before the lab's portal in the lab's instance; with the lab stopped,
-  at the traveller's home arrival.
+- [medium] The rest of the way home
+  ([decision](../decisions/play.md#portals-and-their-panels)): the carried way
+  back and the `$origin` door are built, and the moon's frame is one. Left: a
+  `portal.return [all]` verb over the same record, a way back to an origin on
+  another machine (the record names the authority, not a reference that
+  reaches it), and the labs' way-back frames as origin routes once the gallery
+  routes its portals to the labs. Check: a crossing from the world-link lab to
+  the moon and back lands before the lab's door; one from the debug world's
+  lawn lands on the lawn.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.
@@ -3854,10 +3824,9 @@ retirement.
 - [low] Outside the launcher's confinement: `ContentAddressedUpdateStager`
   deletes a corrupt cached object by path and `ContentAddressedStore` writes by
   path, both under `update.lock`.
-- CI's steady state: one serial producer, then four shards; packing,
-  publishing and the determinism record could overlap, and a shard could
-  restore only its own assemblies' outputs
-  ([CI](../development/ci.md#build-and-validate)).
+- CI's steady state: one serial producer, then four shards; packing and
+  publishing could overlap, and a shard could restore only its own assemblies'
+  outputs ([CI](../development/ci.md#build-and-validate)).
 - Finish the shared shader cache ([freshness](../reference/shaders.md#freshness)):
   no run has shown the restored Windows build, host release build and a
   repeated `shader-bytecode` job compiling nothing; a local cache evicts only on
@@ -4097,10 +4066,10 @@ CLI maturity remainders, each [low]:
   overrides skipping fixture validation; backslash paths in several verbs; no
   `--json` on `lint`, `compile`, `embed --check`; late refusals in `docs build
   --site` and `laws prove`; copied helpers in the mesh and creation verbs;
-  `setup-puck` repeating `nuget smoke` in bash; stale pinned digests in `bench
-  state-evidence`.
-- Generate `docs/reference/cli.md`'s verbs index and a synopsis per verb from
-  `PuckRootCommand`'s tree, written and `--check`ed by a docs verb.
+  `setup-puck` repeating `nuget smoke` in bash.
+- Cut the hand-typed option fences and defaults in `docs/reference/cli.md`'s
+  verb sections to what `--help` cannot say (how a verb judges, what it
+  writes), since `puck <verb> --help` is the one source of its options.
 
 ### MCP and the operator attachment
 
@@ -5253,10 +5222,16 @@ when qualification is called.
   `tests/Puck.World.Canaries/self-update`. When the rest return, a companion
   authority still receives a pre-picked UDP port and the stub-manifest branch
   builds `Puck.Launcher.Stub` in place.
-- Cross-backend parity (`puck parity`): author captures and a contract against
-  the gallery and labs, record them on the RTX 4070, after lighting and body
-  scale land.
-- Cross-host determinism (`puck determinism`).
+- Cross-backend parity: the verb is deleted, since no world authors `captures`
+  rows or a contract; the World still writes `puck.parity.manifest.v1` for its
+  `captures` rows. On the call, author captures and a contract against the
+  gallery and labs after lighting and body scale land, and restore the
+  comparison from Git history (`src/Puck.Cli.Runs/Parity/`) or rebuild it on
+  `WorldOffscreenLeg`.
+- Cross-host determinism: the verb is deleted with its manifest quarantined;
+  `puck test --reproduce` shows two runs agree on one host. On the call,
+  restore its recorder from Git history (`src/Puck.Cli.Runs/Determinism/`)
+  over a live manifest.
 - Counted render work (`puck counters`): the floor, Nexus, courtyard and sky
   workloads; the default shadow and seated-avatar workloads stay live.
 - Release qualification's functional canaries and island and ink-pipeline

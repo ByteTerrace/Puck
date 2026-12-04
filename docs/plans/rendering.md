@@ -501,21 +501,20 @@ no gain); at scales past the admitted ratios; and at a C# caller that writes
 `SdfProgramBuilder.Scale` itself.
 
 1. The record is corrected, and the exhibits and this design exist.
-2. Built: a spheroid lowers to the ellipse revolved at offset zero, whose
-   radii the builder keeps as authored. Owed: the lead's window reads the
-   valley sector's bake work before and after, since the bowl's samples now
-   each run a root.
-3. Built: one root for both interpreters (`FixedEllipsoidProjection`,
-   `sdfEllipse2D`), the ellipse its two-term caller and the spheroid's
-   contact lowering on it; the box rule reads its interval. Owed: a device
-   law reading the float kernel against the fixed-point interval, at the
-   review's float radii (`2^20` and `2^-13` m) among its points.
+2. The spheroid's bake cost. A spheroid lowers to the ellipse revolved at
+   offset zero (`SdfSolidGeometry`), so the bowl's samples each run a root;
+   the lead's window reads the valley sector's bake work before and after
+   that lowering.
+3. A device law for the one ellipse root both interpreters share
+   (`FixedEllipsoidProjection`, `sdfEllipse2D`): it reads the float kernel
+   against the fixed-point interval, at the review's float radii (`2^20` and
+   `2^-13` m) among its points.
 4. The triaxial ellipsoid takes the root, and the gauge is left to exponents
    past 2. Check: `shape-sphere-xyz` and `shape-ellipsoid-xyz` read
    `distance=exact`, and the two interpreters agree over a lattice within
    the law's error.
-5. The capsule follows step 4 through its elongation (built: it lowers to the
-   elongated gauge, `contact=admitted`). Check: `shape-capsule-xz` reads
+5. The capsule, which lowers to the elongated gauge (`contact=admitted`),
+   follows step 4 through its elongation. Check: `shape-capsule-xz` reads
    `distance=exact` once step 4 lands, and the law reads its interior near each
    end's equator.
 6. The cone, then the torus, each with the same law and the same two reads.

@@ -16,10 +16,10 @@ pool whose records carry an `hp` field. The document describes those rows. The
 arena stores their values.
 
 A **state arena** is a columnar store: instead of keeping one object per row, it
-keeps one contiguous column for every combination of lane, row shape, and cell
-kind, and gives each row a run of **cell slots** inside the column that matches
-it. `coins` sits in the Int slot column, `pieceCell` in the Int keyed column,
-`hand` in the Int ordered column, and `board` in the Int lattice column. Beside
+keeps one column for every combination of lane, row shape, and cell kind, and
+gives each row a run of **cell slots** inside the column that matches it. A
+freshly built arena lays each column out as one contiguous run. `coins` sits in the Int slot column, `pieceCell` in the Int keyed column,
+`hand` in the Bool ordered column, and `board` in the Int lattice column. Beside
 those value columns, the arena keeps a column for every piece of runtime state a
 cell can carry: a presence bit, the key that occupies a slot, clock epochs,
 a visibility restriction, and so on. `ArenaColumn` names each of
@@ -79,16 +79,34 @@ The initial layout is a function of the catalog and the authored rows. Optional 
 reserve storage only on rows declaring their trait, including traits on seed
 cells. A metadata write cannot introduce a trait that the row does not hold;
 changing that declaration requires a relayout. Two hosts that
-load the same document lay it out identically, which is what lets a hash folded
-in layout order compare across machines.
+load the same document lay it out identically. The state hash folds each row by
+its logical positions, never by where its slots stand, so it compares across
+machines whatever growth has moved.
 
 A keyed row without an explicit capacity reserves its seed count, including zero.
 When a mint needs more room, the arena proposes twice the current room (one from
 zero), up to the row's cell ceiling. Memory, retained-journal storage, and the
 tick's work allowance must all admit the proposal before a key or cell changes.
-Vector byte ceilings apply to the reserved room, both at load and on growth. The
-work charge is the copy and a possible rollback, against what the ceiling
-leaves after the world's work sheet; the sheet already prices the row at the
+Vector byte ceilings apply to the reserved room, both at load and on growth.
+
+Growing a row moves only that row (`StateArena.PlaceRow`, the one door a row's
+placement changes through). The row grows in place when its slots end where the
+arena's cell section ends, and otherwise moves to the end, leaving a gap no row
+owns; every other row keeps its slots and its generation. The journal, the
+change window and the undo groups re-address only the moved row's entries,
+through one rule (`IArenaEntryMap`). A shrink, which a scope restore or a
+rewind makes, drops the positions past the row's new capacity: the change
+window reports the row opaque, an undo group holding one loses its turns
+([rule groups](rule-groups.md#rewind-a-turn)), and the journal never holds one. A
+checkpoint carries the compact placement a fresh build would give the same
+capacities, and restoring one reclaims the gaps. The arena's backing storage
+grows by doubling, so a resize is paid ahead by the growth that makes it due
+(`StateArena.BackingCopiesPerSlot`).
+
+The work charge (`ArenaReservation.Work`) is what the changed row copies, clears
+and re-addresses, and a possible rollback, never the size of the whole arena,
+against what the ceiling leaves after the world's work sheet; the sheet already
+prices the row at the
 ceiling it may grow to ([prices read declarations](analysis.md#prices-read-declarations)),
 so a growth never reprices it. `forEach` and reductions walk the admitted room.
 Reservation changes are journaled,
@@ -712,9 +730,14 @@ The native snapshot is independent of row serialization. A complete checkpoint i
 
 1. `CaptureSnapshot`: admitted capacities, numeric and reference columns,
    vector storage and the complete key ledger, including orphan names.
-2. The declarations the layout was compiled from. `RestoreSnapshot` validates
-   the image in a separately prepared arena and rebinds stored member keys by
-   name when the catalog's intern order differs. Refusal adopts nothing.
+2. The declarations the layout was compiled from. `RestoreSnapshot` restores
+   the image into a detached twin of the arena first, and judges it there by the
+   load validation and the relation check a seeded arena passes at creation; it
+   rebinds stored member keys by name when the catalog's intern order differs.
+   Refusal leaves the arena as it was. The
+   restore is a committed change outside any scope over every row, so it ends
+   every retained undo turn the arena held, as a scope restore ends those over
+   its rows; the checkpoint's own history is imported after it.
 3. The retained undo history (`ExportUndoSnapshot`), when rule groups keep
    one. See [Rule groups and turn undo](rule-groups.md).
 
@@ -731,7 +754,8 @@ undo history's row admission.
 
 `CaptureScope` retains selected plain document rows, their reservations, ring and
 draw cursors, and stored cell metadata. `RestoreScope` restores their captured
-reservations through the full snapshot's admitted relayout path. An empty keyed
+reservations through the same admitted change of room a growth takes, so rows
+outside the scope keep their slots. An empty keyed
 row without an explicit capacity can grow from zero to one cell and rewind to
 empty; growth in an unrelated row stays live. Selected keys keep their arena-local
 identities and newly interned names remain available to unrelated live state.
@@ -763,6 +787,12 @@ the two side by side.
   row for its layout record, counters, and key map;
 - vector components;
 - a text for every slot of a `Text` row at its 1,024-character ceiling.
+
+It counts each row's reserved capacity. The gaps a moved row leaves and the
+slack of the doubling backing storage are not counted. Because a row's earlier
+rooms sum to less than its current one, the cell and vector sections span at
+most about twice what the rows reserve, and the backing storage at most twice
+the sections, until a checkpoint restore compacts the arena.
 
 `StateArena.Bytes` adds what the arena retains beyond the layout:
 

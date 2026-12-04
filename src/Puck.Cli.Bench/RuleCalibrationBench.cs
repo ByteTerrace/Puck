@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-using Puck.Cli.Determinism;
 using Puck.Hosting;
 using Puck.Maths;
 using Puck.State.Rules;
@@ -30,7 +29,7 @@ internal static class RuleCalibrationBench {
     private const int SweepCells = 4096;
     private const int LongFiringEffects = 16;
     private const int GrowthArenas = 32;
-    // Both rows sit at the arena's per-row ceiling: the fixed row full, the growable row doubling up to it.
+    // Every row reaches the arena's per-row ceiling: the fixed row full, the growable rows doubling up to it.
     private const int GrowthFixedCells = Puck.State.StateCapacity.MaxCellsPerRow;
     private static readonly int GrowthDoublings = System.Numerics.BitOperations.Log2(value: (uint)Puck.State.StateCapacity.MaxCellsPerRow);
 
@@ -74,8 +73,10 @@ internal static class RuleCalibrationBench {
             Each figure is solved from the medians of the measured rounds against the evaluator's own spent counts
             (world.budget.rules --spent's units, the doors counted apart), so it is picoseconds per unit exactly as
             the sheet counts units.
-            Arena growth is timed apart, over arenas whose growable row doubles to the per-row cell ceiling beside a full
-            fixed row, against StateArena.ReservationWork. The host unit (a decision perception's freeze and
+            Arena growth is timed apart, over arenas whose two growable rows take turns doubling to the per-row cell
+            ceiling beside a full fixed row, so growth in place and a row's move to the end of the arena are both
+            measured, against the units StateArena charges each change of room (ArenaReservation.Work). The fixed row
+            is never copied: a change of room costs what the changed row adds. The host unit (a decision perception's freeze and
             neighbourhood rebuild units) is not measured yet and takes the check figure, which the build note says;
             flock affinities run on the rule evaluator and are priced at the binding and check figures.
 
@@ -225,8 +226,9 @@ internal static class RuleCalibrationBench {
         }
     }
 
-    // What one growth unit costs: arenas whose growable row doubles beside a fixed row, each growth timed against the
-    // units StateArena charges it, and the median arena's ratio taken.
+    // What one growth unit costs: arenas whose two growable rows take turns doubling beside a fixed row, so each growth
+    // after the first moves a row that no longer ends the arena while the other grew in place before it, each timed
+    // against the units StateArena charges it, and the median arena's ratio taken.
     private static double GrowthPicosecondsPerUnit() {
         var fixedCells = new StateCell[GrowthFixedCells];
 
@@ -237,12 +239,15 @@ internal static class RuleCalibrationBench {
         var section = new StateSection(Rows: [
             new StateRow(Name: CellName.Parse(candidate: "fixed"), Kind: CellKind.Int, Capacity: GrowthFixedCells, Cells: fixedCells),
             new StateRow(Name: CellName.Parse(candidate: "growing"), Kind: CellKind.Int, Cells: [new StateCell(Key: CellName.Parse(candidate: "g0"), Value: CellValue.Int(value: 0L))]),
+            new StateRow(Name: CellName.Parse(candidate: "second"), Kind: CellKind.Int, Cells: [new StateCell(Key: CellName.Parse(candidate: "s0"), Value: CellValue.Int(value: 0L))]),
         ]);
         var catalog = StateCatalog.Compile(section: section);
 
-        if (!catalog.TryResolve(handle: out var growing, lane: StateLane.Document, name: "growing")) {
-            throw new InvalidOperationException(message: "The growth arena does not declare its growable row.");
+        if (!catalog.TryResolve(handle: out var growing, lane: StateLane.Document, name: "growing") ||
+            !catalog.TryResolve(handle: out var second, lane: StateLane.Document, name: "second")) {
+            throw new InvalidOperationException(message: "The growth arena does not declare its growable rows.");
         }
+        ReadOnlySpan<int> rows = [growing.Ordinal, second.Ordinal];
 
         var ratios = new double[GrowthArenas];
 
@@ -252,12 +257,14 @@ internal static class RuleCalibrationBench {
             var elapsed = 0L;
 
             for (var doubling = 1; (doubling <= GrowthDoublings); doubling++) {
-                var start = Stopwatch.GetTimestamp();
+                foreach (var row in rows) {
+                    var start = Stopwatch.GetTimestamp();
 
-                if (!arena.TryReserveCells(reason: out var reason, required: (1 << doubling), rowOrdinal: growing.Ordinal)) {
-                    throw new InvalidOperationException(message: $"The growth arena refused a reservation of {1 << doubling} cells: {reason}");
+                    if (!arena.TryReserveCells(reason: out var reason, required: (1 << doubling), rowOrdinal: row)) {
+                        throw new InvalidOperationException(message: $"The growth arena refused a reservation of {1 << doubling} cells: {reason}");
+                    }
+                    elapsed += (Stopwatch.GetTimestamp() - start);
                 }
-                elapsed += (Stopwatch.GetTimestamp() - start);
             }
 
             // The first arena warms the growth path and is not counted.

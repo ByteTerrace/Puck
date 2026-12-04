@@ -470,13 +470,9 @@ its source or its sidecar. The shader build is `build/Shaders.targets`, and the
 The host-side law suites, `tests/Puck.SignedDistance.Tests` (ISA packing,
 Lipschitz analysis, parts, rigid leaves) and
 `tests/Puck.SdfVm.Tests` (the kernel set, camera programs, environment
-packing), run with `dotnet test`. `puck parity` boots the authored parity
-world offscreen on both backends and checks scheduled captures for content,
-exact state hashes, and per-tile pixel differences. The path-profile fixture
-is booted by hand on each backend and compared with `puck parity compare`;
-the [parity README](../../experimental/tests/Puck.Parity/README.md) has the recipe. GPU
-kernel behavior outside the parity stations is not verified by any machine
-check.
+packing), run with `dotnet test`. GPU kernel behavior is not verified by any
+machine check: a kernel change is judged by running `Puck.World` on both
+backends.
 The kernels read the instruction set from
 `Assets/Shaders/Sdf/isa/sdf-isa.hlsli`, which `SdfIsaHlsl` (in
 `Puck.SdfVm.Model`) generates from `Puck.SignedDistance`: every opcode, shape,

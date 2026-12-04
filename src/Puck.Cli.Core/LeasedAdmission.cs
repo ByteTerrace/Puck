@@ -1,3 +1,5 @@
+using Puck.Hosting;
+
 namespace Puck.Cli;
 
 /// <summary>Queues leased work through the lease's ticket-preserving admission door.</summary>

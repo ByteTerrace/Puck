@@ -26,11 +26,6 @@ public sealed class TransformLiveReadLawTests {
         Key: Name(value: key),
         Value: CellValue.Int(value: value)
     );
-    // An ordered zone holds its members as true membership cells.
-    private static StateCell Member(string key) => new(
-        Key: Name(value: key),
-        Value: CellValue.Bool(value: true)
-    );
     private static StateAdvance PerSecond(long numerator, long denominator) => new(
         PerSecondDenominator: denominator,
         PerSecondNumerator: numerator
@@ -98,7 +93,7 @@ public sealed class TransformLiveReadLawTests {
                     Ordered: true,
                     Row: Name(value: "tokens")
                 ),
-                Cells: [Member(key: "a"), Member(key: "b"), Member(key: "c")]
+                Cells: [TransformFixture.Member(key: "a"), TransformFixture.Member(key: "b"), TransformFixture.Member(key: "c")]
             ),
             OverTokens("rank", Cell(key: "a", value: 3L), Cell(advance: OnePerSecond, key: "b", value: 1L), Cell(key: "c", value: 2L)),
             new StateRow(
@@ -209,11 +204,11 @@ public sealed class TransformLiveReadLawTests {
 
     public static TheoryData<string, string, string> Orderings => new() {
         // The attribute b advanced from 1 to 5, so it sorts last rather than first.
-        { "sort by a zone's attribute", "deck", "c=1,a=1,b=1" },
+        { "sort by a zone's attribute", "deck", "c,a,b" },
         // The row's own y advanced from 2 to 6, so it sorts between x and z rather than first.
         { "sort a keyed row by itself", "scores", "x=5,y=2,z=9" },
         // Rank 4 of three tokens is the permutation (2, 0, 1); the stored rank 0 would leave the deck as it is.
-        { "arrange by an advancing rank", "deck", "c=1,a=1,b=1" },
+        { "arrange by an advancing rank", "deck", "c,a,b" },
     };
 
     [MemberData(nameof(Orderings))]
