@@ -146,6 +146,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         return new JsonObject {
             ["state"] = !Available ? "absent" : measured ? "present" : "unmeasured",
             ["settled"] = MeasurementState.Stamp(state: measurement?.Invoke()),
+            ["quiet"] = QuietStamp(),
             ["coverage"] = "the render graph's latest frames, a frame a pass did not render counting as zero",
             ["window"] = Puck.Shaders.ShaderPipelineRenderNode.TimingWindow,
             ["nodes"] = nodes,
@@ -199,6 +200,14 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         });
     }
 
+    // The quiet stamp of the window a readout's milliseconds cover, the latest `frames` render graph frames. With no frame
+    // stamped the window opens now, which no load sample covers, so it is no verdict.
+    private string QuietStamp(int frames) {
+        var from = ((probe?.Root?.Runtime is { } runtime) ? WindowStart(runtime: runtime, frames: frames) : 0L);
+
+        return Puck.Hosting.QuietWindow.Since(from: ((from == 0L) ? Stopwatch.GetTimestamp() : from)).Stamp;
+    }
+    private string QuietStamp() => QuietStamp(frames: ((probe?.Root?.Runtime is { } runtime) ? WindowFrames(runtime: runtime) : 1));
     // The first stamp of any frame in the latest `frames`, or zero when none was seen.
     private long WindowStart(RenderGraphRuntime runtime, int frames) {
         if (runtime.Latest is not { } latest) { return 0L; }
@@ -288,7 +297,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Describes the latest completed queue spans.</summary>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeTimeline() {
-        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState} {MeasurementState.Stamp(state: measurement?.Invoke())}");
+        var text = new StringBuilder(value: $"[world.gpu-timing timeline: {DemandState} {MeasurementState.Stamp(state: measurement?.Invoke())}, {QuietStamp(frames: 1)}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var spans = new List<(string Name, double Start, double End, double Sum)>();
@@ -341,7 +350,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// (<see cref="IdleFold"/>) and not listed.</param>
     /// <returns>The diagnostic readout.</returns>
     public string Describe(bool all = false) {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}, {QuietStamp()}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var fold = (all ? null : new IdleFold());
@@ -471,7 +480,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <param name="all">Whether to list every node, those that measured nothing and those at zero included.</param>
     /// <returns>The diagnostic readout.</returns>
     public string DescribeSummary(bool all = false) {
-        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}");
+        var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}, {QuietStamp()}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();

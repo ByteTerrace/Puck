@@ -1,3 +1,4 @@
+using Puck.Hosting;
 using Xunit;
 
 namespace Puck.Cli.Gate.Tests;

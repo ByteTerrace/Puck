@@ -188,7 +188,7 @@ precise float sdfGlyphQuad(float3 p, float4 data0, float4 data1) {
 }
 
 #ifdef SDF_GLYPH_ATLAS
-// Alpha holds single-channel boundary-distance samples from `puck font-atlas` or a compatible imported atlas.
+// Alpha holds single-channel boundary-distance samples from the managed font atlas generator or a compatible imported atlas.
 // RGB median is coverage-only: channel conflicts need not define a conservative march field.
 // Edge-clamped; SampleLevel(…, 0) because
 // implicit-derivative filtering is undefined in a compute kernel's non-uniform control flow.

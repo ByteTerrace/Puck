@@ -182,14 +182,8 @@ public static class CliGit {
     /// <param name="repository">Any worktree of the repository.</param>
     /// <param name="mainCheckout">The main checkout's absolute path, or empty when git cannot name it.</param>
     /// <returns><see langword="true"/> when resolved.</returns>
-    public static bool TryResolveMainCheckout(string repository, out string mainCheckout) {
-        var common = CommonDirectoryAsync(repository: repository).GetAwaiter().GetResult();
-
-        mainCheckout = ((common is not null)
-            ? (Path.GetDirectoryName(path: Path.TrimEndingDirectorySeparator(path: common)) ?? string.Empty)
-            : string.Empty);
-        return (mainCheckout.Length != 0);
-    }
+    public static bool TryResolveMainCheckout(string repository, out string mainCheckout) =>
+        SourceTreeStamp.TryResolveMainCheckout(checkout: repository, main: out mainCheckout);
     /// <summary>Resolves the integration branch: the branch the main checkout holds, which by the repository's
     /// convention tracks the integration branch while lanes work in linked worktrees.</summary>
     /// <param name="repository">Any worktree of the repository.</param>

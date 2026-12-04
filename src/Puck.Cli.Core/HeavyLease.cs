@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Puck.Hosting;
 
 namespace Puck.Cli;
 

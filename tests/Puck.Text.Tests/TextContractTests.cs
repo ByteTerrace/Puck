@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Puck.Assets;
-using Puck.Testing;
 
 namespace Puck.Text.Tests;
 
@@ -82,65 +81,6 @@ public sealed class TextContractTests {
         width: 1
     );
 
-    [Fact]
-    public void ArtifactWriterRoundTripsGeneratedAtlas() {
-        var fontBytes = File.ReadAllBytes(path: Path.Combine(
-            path1: AppContext.BaseDirectory,
-            path2: "Fonts",
-            path3: "JetBrainsMono-Regular.ttf"
-        ));
-        var atlas = new ManagedFontAtlasGenerator().Generate(request: new FontAtlasGenerationRequest {
-            FontBytes = fontBytes,
-            FontIdentifier = "test://artifact-roundtrip",
-            Options = new FontAtlasGenerationOptions {
-                AllowedCodePointRanges = ["U+0041"],
-                Columns = 1,
-                MaxAtlasDimension = 128,
-                MaxAtlasPixels = (128 * 128),
-            },
-        });
-        using var directory = new TemporaryDirectory(prefix: "puck-font-atlas-");
-
-        var jsonPath = directory.PathOf(name: "atlas.json");
-
-        FontAtlasArtifactWriter.Write(
-            atlas: atlas,
-            jsonPath: jsonPath
-        );
-
-        var imagePath = Path.ChangeExtension(
-            extension: ".png",
-            path: jsonPath
-        );
-        var imageData = new FontAtlasImageDataLoader().Load(
-            imageIdentifier: imagePath,
-            pngBytes: File.ReadAllBytes(path: imagePath)
-        );
-        var loaded = new FontAtlasLoader().Load(
-            atlasIdentifier: jsonPath,
-            imageIdentifier: imagePath,
-            imageData: imageData,
-            jsonContent: File.ReadAllBytes(path: jsonPath)
-        );
-
-        Assert.True(condition: loaded.TryGetGlyph(
-            glyph: out var glyph,
-            unicode: 'A'
-        ));
-        Assert.NotNull(value: glyph.AtlasBounds);
-        Assert.True(condition: loaded.TryGetGlyphById(
-            glyphId: glyph.GlyphId,
-            glyph: out var byId
-        ));
-        Assert.Same(
-            actual: byId,
-            expected: glyph
-        );
-        Assert.Equal(
-            atlas.ImageData!.RgbaPixels,
-            loaded.ImageData!.RgbaPixels
-        );
-    }
     [Fact]
     public void AtlasRetainsGlyphIdOnlyRowsForFutureShapingResults() {
         var glyph = new FontAtlasGlyph(

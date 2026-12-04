@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Puck.Cli.Host;
+using Puck.Hosting;
 using Xunit;
 
 namespace Puck.Cli.Gate.Tests;

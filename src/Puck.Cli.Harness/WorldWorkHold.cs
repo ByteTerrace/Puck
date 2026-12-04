@@ -1,3 +1,5 @@
+using Puck.Hosting;
+
 namespace Puck.Cli;
 
 /// <summary>

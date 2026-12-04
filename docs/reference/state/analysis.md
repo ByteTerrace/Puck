@@ -620,9 +620,9 @@ and a memory-service profile.
 
 Admission runs on heuristic units. The trailing line of `world.budget.rules`
 shows the reference model, its evidence digest, the cycle bound, and whether
-that bound is certified. To replay or recapture the instruction evidence, use
-[`puck bench state-evidence`](../cli.md#puck-bench-state-evidence). The evidence
-still needed before admission can move to reference cycles is described in
+that bound is certified. No tool replays or recaptures the instruction
+evidence; `puck bench rules` measures what the heuristic units cost on a
+device instead. The evidence still needed before admission can move to reference cycles is described in
 [the costing decision](../../decisions/state-and-language.md#costing).
 
 ## Skip rules whose inputs haven't changed

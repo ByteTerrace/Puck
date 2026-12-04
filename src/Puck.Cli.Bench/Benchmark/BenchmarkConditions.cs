@@ -33,16 +33,23 @@ internal static class BenchmarkConditions {
             reasons.Add(item: held);
         }
 
-        // The World stamped the run from inside (its build, device and whether it settled at both ends); the verb's
-        // competition reads the load from outside the measured tree, so it replaces the World's own reading of it.
+        // The World stamped the run from inside (its build, device, whether it settled at both ends and whether a quiet
+        // reservation covered its window); the verb's competition reads the load from outside the measured tree, so it
+        // replaces the World's own reading of it, in the quiet stamp too.
         var provenance = ReadingProvenance.FromJson(json: run["provenance"]);
 
         if ((provenance is not null) && (competition is not null)) {
-            provenance = (provenance with { Load = competition.Load });
+            provenance = (provenance with { Load = competition.Load, Quiet = (provenance.Quiet is { } window) ? (window with { Competitors = competition.Top, Load = competition.Load }) : null });
         }
         if (provenance is null) {
             reasons.Add(item: "the run carries no provenance");
         } else {
+            // The competition names a load past its limit itself; what the quiet stamp adds is a window no reservation covered.
+            if (provenance.Quiet is null) {
+                reasons.Add(item: $"{QuietWindow.NoVerdict}: the run's provenance carries no quiet stamp");
+            } else if (provenance.Quiet is { Reserved: false } unreserved) {
+                reasons.Add(item: $"{QuietWindow.NoVerdict}: {unreserved.SharedReason}");
+            }
             foreach (var reason in provenance.UnsettledReasons) {
                 reasons.Add(item: reason);
             }
@@ -65,8 +72,9 @@ internal static class BenchmarkConditions {
         ["othersCores"] = report.Load.OthersCores,
         ["ownCpuSeconds"] = report.OwnCpuSeconds,
         ["attributedSeconds"] = report.AttributedSeconds,
-        ["disturbedAboveShare"] = ForeignLoad.DisturbedShare,
-        ["disturbedAboveCores"] = ForeignLoad.DisturbedCores,
+        ["baselineCores"] = report.Load.BaselineCores,
+        ["excessCores"] = report.Load.ExcessCores,
+        ["disturbedAboveCores"] = report.Load.LimitCores,
         ["top"] = new JsonArray([.. report.Top.Select(selector: static competitor => (JsonNode)new JsonObject { ["name"] = competitor.Name, ["processes"] = competitor.Processes, ["cpuSeconds"] = competitor.CpuSeconds })]),
         ["worlds"] = new JsonArray([.. report.Worlds.Select(selector: static world => (JsonNode)world)]),
         ["leaseHolders"] = new JsonArray([.. report.LeaseHolders.Select(selector: static holder => (JsonNode)holder)]),

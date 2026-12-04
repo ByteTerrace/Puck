@@ -125,8 +125,8 @@ over but this repository:
      only in the generation it was issued under) has landed; the withdrawal
      reset in its second is started but unbuilt, and the hosted world admits
      no one until it is done.
-   - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
-     reads, tied to `puck measure`, so the verb review (step 5) decides it.
+   - `lane/quiet-readings`: its work is ported, finished, onto the `puck`
+     verb review's branch; delete the branch once that lands.
    - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
      fix. It conflicts with the tip on a row's kind annotation, which the
      owner settled: both `table x: Fixed` and `toFixed(...)` are accepted and
@@ -150,13 +150,7 @@ over but this repository:
      `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
      destination. The gallery's own moon view was removed (the owner agreed),
      since the gallery links no other world until world linking.
-5. An agent goes through the `puck` verbs: keep what the team uses (`test
-   --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
-   what does not pull its weight with its docs and tests, fixing AGENTS.md
-   and orchestration wherever they rely on a deleted verb. `puck measure`'s
-   queue held only failed, withdrawn or old answers, and `puck landing
-   handback` went unused.
-6. Read the Azure release run started on the final tip, fix what is red, and
+5. Read the Azure release run started on the final tip, fix what is red, and
    push to `main` when it is green. The host release ships only the official
    package ([the release](#the-release)). Then work [Next](#next) inside the
    focus, judging changes in motion with the
@@ -3854,10 +3848,9 @@ retirement.
 - [low] Outside the launcher's confinement: `ContentAddressedUpdateStager`
   deletes a corrupt cached object by path and `ContentAddressedStore` writes by
   path, both under `update.lock`.
-- CI's steady state: one serial producer, then four shards; packing,
-  publishing and the determinism record could overlap, and a shard could
-  restore only its own assemblies' outputs
-  ([CI](../development/ci.md#build-and-validate)).
+- CI's steady state: one serial producer, then four shards; packing and
+  publishing could overlap, and a shard could restore only its own assemblies'
+  outputs ([CI](../development/ci.md#build-and-validate)).
 - Finish the shared shader cache ([freshness](../reference/shaders.md#freshness)):
   no run has shown the restored Windows build, host release build and a
   repeated `shader-bytecode` job compiling nothing; a local cache evicts only on
@@ -4097,10 +4090,10 @@ CLI maturity remainders, each [low]:
   overrides skipping fixture validation; backslash paths in several verbs; no
   `--json` on `lint`, `compile`, `embed --check`; late refusals in `docs build
   --site` and `laws prove`; copied helpers in the mesh and creation verbs;
-  `setup-puck` repeating `nuget smoke` in bash; stale pinned digests in `bench
-  state-evidence`.
-- Generate `docs/reference/cli.md`'s verbs index and a synopsis per verb from
-  `PuckRootCommand`'s tree, written and `--check`ed by a docs verb.
+  `setup-puck` repeating `nuget smoke` in bash.
+- Cut the hand-typed option fences and defaults in `docs/reference/cli.md`'s
+  verb sections to what `--help` cannot say (how a verb judges, what it
+  writes), since `puck <verb> --help` is the one source of its options.
 
 ### MCP and the operator attachment
 
@@ -5253,10 +5246,16 @@ when qualification is called.
   `tests/Puck.World.Canaries/self-update`. When the rest return, a companion
   authority still receives a pre-picked UDP port and the stub-manifest branch
   builds `Puck.Launcher.Stub` in place.
-- Cross-backend parity (`puck parity`): author captures and a contract against
-  the gallery and labs, record them on the RTX 4070, after lighting and body
-  scale land.
-- Cross-host determinism (`puck determinism`).
+- Cross-backend parity: the verb is deleted, since no world authors `captures`
+  rows or a contract; the World still writes `puck.parity.manifest.v1` for its
+  `captures` rows. On the call, author captures and a contract against the
+  gallery and labs after lighting and body scale land, and restore the
+  comparison from Git history (`src/Puck.Cli.Runs/Parity/`) or rebuild it on
+  `WorldOffscreenLeg`.
+- Cross-host determinism: the verb is deleted with its manifest quarantined;
+  `puck test --reproduce` shows two runs agree on one host. On the call,
+  restore its recorder from Git history (`src/Puck.Cli.Runs/Determinism/`)
+  over a live manifest.
 - Counted render work (`puck counters`): the floor, Nexus, courtyard and sky
   workloads; the default shadow and seated-avatar workloads stay live.
 - Release qualification's functional canaries and island and ink-pipeline

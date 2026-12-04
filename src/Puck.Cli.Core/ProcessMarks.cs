@@ -1,4 +1,5 @@
 using Puck.Confinement;
+using Puck.Hosting;
 using System.Globalization;
 
 namespace Puck.Cli;

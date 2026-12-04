@@ -38,8 +38,8 @@ public enum WorldCaptureRefusal : byte {
 /// <param name="Station">The capture row's station name.</param>
 /// <param name="Tick">The simulation tick the capture was armed for.</param>
 /// <param name="RegionTick">The simulation tick of the state the image that served the capture was rendered from, which
-/// <c>puck parity</c> holds to <paramref name="Tick"/>, or <see langword="null"/> when refused or when the serving node
-/// names none.</param>
+/// equals <paramref name="Tick"/> for a frame composed at the armed tick, or <see langword="null"/> when refused or when
+/// the serving node names none.</param>
 /// <param name="Frame">The PNG file name inside the capture directory, or <see langword="null"/> when refused.</param>
 /// <param name="StateHash">The capture-scope state hash at <paramref name="Tick"/>, as 16 lower-case hex digits.</param>
 /// <param name="Census">The per-material pixel census of the frame, or <see langword="null"/> when refused.</param>

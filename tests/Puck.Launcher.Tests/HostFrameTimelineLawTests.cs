@@ -34,7 +34,9 @@ public sealed class HostFrameTimelineLawTests {
         var reading = registry.Submit(line: "host.frames 3 16.7 1");
 
         Assert.False(condition: reading.IsError);
-        Assert.Contains(expectedSubstring: "3 iterations, settled=unknown | avg=20.90 p50=21.00 p99=24.92 max=25.00 ms | over 16.70 ms: 2 intervals past 18.37 ms, 1 of work, 0 missed refreshes (intervals of two or more periods) | busiest 20.00 ms of work | pacer late at most 3.00 ms", actualString: reading.Output);
+        // A test host holds no quiet reservation, so the window's stamp is no verdict, whatever else the machine runs.
+        Assert.Contains(expectedSubstring: "3 iterations, settled=unknown, no verdict: shared machine (", actualString: reading.Output);
+        Assert.Contains(expectedSubstring: " | avg=20.90 p50=21.00 p99=24.92 max=25.00 ms | over 16.70 ms: 2 intervals past 18.37 ms, 1 of work, 0 missed refreshes (intervals of two or more periods) | busiest 20.00 ms of work | pacer late at most 3.00 ms", actualString: reading.Output);
         Assert.Contains(expectedSubstring: "\n  produce: avg=11.67 p50=10.00 p99=19.80 max=20.00 ms\n  produce-work: avg=11.67 p50=10.00 p99=19.80 max=20.00 ms\n  produce-work parts mean [ms] pump 0 ", actualString: reading.Output);
         // No part was measured, so produce's whole mean is unnamed, and the tick's parts are the two stepped iterations'.
         Assert.Contains(expectedSubstring: " flush 0 other 11.667\n  tick parts mean [ms] over 2 stepped iterations ingress 0 ", actualString: reading.Output);
