@@ -2,7 +2,8 @@
 // metres in radius about this world's origin, small enough to walk round, whose pull points at its centre inside
 // `moonReach` and is nothing beyond it. Its home planet (frame.puck, today the debug world) shows this world in its sky,
 // stands a door onto the arrival frame on the pole's pad here, and hands a body that climbs through the sky seam across
-// to it; README.md beside this file says how to get here and what to look at.
+// to it. Any other world may link it the same way (link.puck), and the frame sends each traveller back to the world it
+// came from; README.md beside this file says how to get here and what to look at.
 //
 // The two worlds share one frame up to a shift: a point at `p` here stands at `p + moonCentre` in the planet's world
 // (frame.puck), so the planet lies below the moon's south side and the pole's sky looks away from it. Walk south from
@@ -10,8 +11,8 @@
 // nothing of it and holds none of its bodies.
 //
 // It composes the standard and the gallery's modules by import, as any author's world does: the gallery set's bodies,
-// controls and pacing, and the Moth, so a traveller wears here what she wore at home. Reach it from the debug world, or
-// boot it with `--world worlds/moon`, which starts its planet beside it.
+// controls and pacing, and the Moth, so a traveller wears here what she wore at home. Reach it from the debug world or
+// the world-link lab, or boot it with `--world worlds/moon`, which starts its planet beside it.
 
 schema: "puck.world.definition.v1"
 documentId: "moon"
@@ -37,9 +38,9 @@ host {
   authorityNamespace: "moon"
 }
 
-// The planet this moon circles: where the way home leads, whose `day` and beacon switch this world follows, and what
-// its sky shows below. A door's library entry (../standard/portal.puck), so the way home writes the reference and the
-// destination every other row here names.
+// The planet this moon circles: whose `day` and beacon switch this world follows, what its sky shows below, and where
+// the way back sends a traveller with no door to return through. A door's library entry (../standard/portal.puck), so
+// the way back writes the reference and the destination every other row here names.
 let home = portalEntry(
   destination: "planet",
   document: "../debug/debug",
@@ -125,7 +126,9 @@ gravity {
 // Every surface of the moon is ground a hold can take, so a ship's touchdown hold settles it anywhere it is brought down.
 collision: bodyCollision with { defaultHold: true, bodyContacts: rigidSettling, events: overlapSensing }
 
-// The way home: the pole's frame, its glass a window onto the planet's moon door and a door back out of it.
+// The way back: the pole's frame, a door that sets each traveller back out of the door it came through, in whichever
+// world linked it here, and its glass the mirror, since each traveller's way back is its own. One that came by no door
+// (a seat that booted here, or a body that climbed through the sky seam) takes the way to the planet.
 let moonPortals = [
   portalOf(
     id: "arrival",
@@ -139,7 +142,7 @@ let moonPortals = [
       specular: moonStoneRow.specular,
       post: 0.12
     ),
-    to: home
+    to: portalOrigin(otherwise: home)
   )
 ]
 portalsPlaced(portals: moonPortals)

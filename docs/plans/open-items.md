@@ -3085,17 +3085,15 @@ frames. Nothing of the plan is built.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
   lane first writes the failing scenario.
-- [high] The way home travels with the traveller
-  ([decision](../decisions/play.md#portals-and-their-panels), designed, not
-  built). Today an `arrival` frame names one counterpart, so a traveller can
-  come home only out of that face. Build the carried origin record (a bounded
-  stack on the mobility identity, in custody and checkpoints), a `$origin`
-  route and a `portal.return [all]` verb beside `$self`, a transfer to an
-  existing named instance with no destinations row, and a fallback to the home
-  arrival when the origin is gone; then make the labs' way-back frames origin
-  routes. Check: a crossing from the portal lab into the shape lab and back
-  lands before the lab's portal in the lab's instance; with the lab stopped,
-  at the traveller's home arrival.
+- [medium] The rest of the way home
+  ([decision](../decisions/play.md#portals-and-their-panels)): the carried way
+  back and the `$origin` door are built, and the moon's frame is one. Left: a
+  `portal.return [all]` verb over the same record, a way back to an origin on
+  another machine (the record names the authority, not a reference that
+  reaches it), and the labs' way-back frames as origin routes once the gallery
+  routes its portals to the labs. Check: a crossing from the world-link lab to
+  the moon and back lands before the lab's door; one from the debug world's
+  lawn lands on the lawn.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.

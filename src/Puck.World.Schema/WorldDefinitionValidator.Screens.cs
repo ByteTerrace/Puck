@@ -1425,13 +1425,21 @@ public static partial class WorldDefinitionValidator {
     // Camera, when present, is validated only as non-empty here — the destination's own definition is not joined at
     // boot, so an unknown camera name is a loud bind-time refusal (WorldScreenBinder), never a boot refusal.
     private static void ValidateSessionSource(WorldScreenSource.Session session, HashSet<string> destinationNames, WorldPlacementPortal? portal, string path, List<string> errors) {
-        RequireDeclaredListing(
-            declaredSet: destinationNames,
-            errors: errors,
-            rowNoun: "destinations row",
-            subject: $"{path}.session.destination '{session.Destination}'",
-            value: session.Destination
-        );
+        // A mirror observes the world the face stands in, which no row names. A session onto each traveller's origin would
+        // be one image per viewer, which a face's one window cannot show: an origin door's glass is the mirror.
+        var mirror = string.Equals(a: session.Destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal);
+
+        if (string.Equals(a: session.Destination, b: WorldFaceRoutes.OriginDestination, comparisonType: StringComparison.Ordinal)) {
+            errors.Add(item: $"{path}.session.destination '{WorldFaceRoutes.OriginDestination}' names each traveller's own way back, which one window cannot show to every viewer; an origin door's glass observes '{WorldFaceRoutes.SelfDestination}', the mirror.");
+        } else if (!mirror) {
+            RequireDeclaredListing(
+                declaredSet: destinationNames,
+                errors: errors,
+                rowNoun: "destinations row",
+                subject: $"{path}.session.destination '{session.Destination}'",
+                value: session.Destination
+            );
+        }
 
         if (
             (session.CameraName is { } camera) &&
@@ -1458,7 +1466,8 @@ public static partial class WorldDefinitionValidator {
         // no destination-space frame to fit an off-axis frustum against. A top-level screens row or magazine entry
         // passes portal:null unconditionally (see the two call sites) and is refused here for the identical reason.
         if (session.Projection == WorldScreenProjection.Window) {
-            if (portal is not { Arrival: WorldPortalArrival.Mapped, Counterpart: not null }) {
+            // A mirror's window fits the face against itself, so its door needs no counterpart.
+            if (mirror ? (portal is not { Arrival: WorldPortalArrival.Mapped }) : (portal is not { Arrival: WorldPortalArrival.Mapped, Counterpart: not null })) {
                 errors.Add(item: $"{path}.session.projection 'window' requires THIS SAME face's portal facet to author arrival 'mapped' with a counterpart — a window has no destination-space aperture to fit a frustum against without a mapped border pair.");
             }
 
