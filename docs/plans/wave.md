@@ -21,11 +21,7 @@ By its end:
    admission safe because the withdrawal reset is built.
 3. **The moon is a world of its own** (cross-world composition). A moon
    package exists, and a world other than the gallery links it and shows it.
-4. **A row's kind reads as authors write it** (the language). `table x:
-   Fixed` and `toFixed(...)` both lower to one form, with only a
-   contradiction refused, and `lane/dsl-defects`' other fixes land on that
-   rule.
-5. **Each machine lands a leap** (general health), a structural change on a
+4. **Each machine lands a leap** (general health), a structural change on a
    fundamental with its figure read before and after in a quiet window
    ([orchestration](../../.claude/skills/orchestration/SKILL.md#work-as-one-team)):
    - **Lead machine: the cold bake.** The fresh debug world, moon included,
@@ -67,10 +63,11 @@ The baseline so far, before the benchmark legs:
   On both, the views pass (about 7 ms) and resolve (2–3 ms) lead.
 
 The restart runs in this order (owner):
-1. **The benchmark instrument settles honestly, then every machine takes the
-   benchmark legs.** `steam/bench-warmup` is the fix in flight. It warms up at
-   the route's first pose, keeps one settledness test with the clock in it, and
-   runs a leg the device itself cannot settle stamped partial with the reason.
+1. **Every machine takes the benchmark legs.** The instrument now warms up at
+   the route's first pose, keeps one settledness test with the clock in it,
+   holds owed work within its age bound under motion as steady, and runs a leg
+   the device itself cannot settle stamped partial with the reason. The Steam
+   Machine's legs are taken.
 2. **Two tracks in parallel:**
    - the partners take the GPU frame leap (views and resolve, with lighting
      headroom for the relight), keeping headroom for construction's load;
@@ -114,9 +111,9 @@ the owner column names the branch where work has begun.
 | 3 | The moon, landed as its own package: the lead's windowed boots of the fresh debug world on both backends (moon lit over the door, the glass shows the pad, crossings land on the named faces, `day` and `moonBeacon` follow, the moon's sky holds no full residency), then the world-link lab's return-route and standing-read checks | lead | nothing |
 | 3 | A traveller returns to an origin on another host, proven across two hosts and then across machines | RTX 2060 | nothing |
 | health | The arena-growth fix's verification: a two-seat gallery boot reading `world.rule.failures`, and `puck bench rules` in a quiet window to recalibrate the growth price | lead | a quiet window for the bench |
-| 5 | The cold-bake leap: the fresh debug world from an empty store in about a minute per backend on the RTX 4070. Before, with the thrash fix, on a shared machine (no verdict): the world's 1,460 groups land in roughly five to six minutes, with the GPU dispatching about 4 s of the first 265 s, the authoring room at 0 (649 refusals, 332 forced jobs) and a quarter GPU share; the linked moon's 518 groups are baked by two residencies (`routed` and `sky`) and form the tail past six minutes. Quiet-window readings before and after each step. Landed: two-round region and gap cells. After, at the tip with every landed step, on D3D12 from an empty store (shared machine, no verdict): the world's 1,460 groups all land at 111 s (the bake's own line reads 102 s, with 194 s of admission waits summed across its jobs), and the moon draws from its far tier with no full residency. Next: per-axis splits and a sparse slot index, designed in [field programs](field-programs.md), whose thin-glass checks also take the 2060's planar merge (`p2060/thin-glass`, with `p2060/card-scale`'s copy-scale budget stacked on it) | lead, `lane/bake-leap-axes` | nothing |
-| 5 | The far-tier leap: a sky or window view of another world holds no full residency | RTX 2060, `p2060-sky-far-tier` | nothing |
-| 5 | The Steam Machine's leap: the gallery's GPU frame on the Steam Machine (Vulkan on RADV, 1920×1080, highest quality, in-process authority) under 16.7 ms, aiming at 13. Before, at the gallery spawn, settled, no timing verdict: `host.frames` 22.2 ms average and 28.6 ms p99, GPU-bound at 19.2 ms of queue busy, views 7.9 ms, views-filter 2.3, resolve 2.2, surface 2.0. The plan is a coarse shading rate decided per tile in the filter pass ([frame budget](frame-budget.md#the-views-pass-shades-still-tiles-at-quarter-rate)), then motion in the sample record. Landed through the quarter gate. On the RTX 4070 (Direct3D 12, 2560×1440, gallery spawn, quiet), quarter rate against full: `views` 8.38 → 6.71 ms, `views-filter` flat, `surface` +0.31 ms, a net 1.36 ms. Next: `steam/frame-leap-5` (the survey's cost, and the light lists' sub-tile form for four tiles a group) | Steam Machine, `steam/frame-leap-5` | the lead's readings of frame-leap-5 |
+| 4 | The cold-bake leap: the fresh debug world from an empty store in about a minute per backend on the RTX 4070. Before, with the thrash fix, on a shared machine (no verdict): the world's 1,460 groups land in roughly five to six minutes, with the GPU dispatching about 4 s of the first 265 s, the authoring room at 0 (649 refusals, 332 forced jobs) and a quarter GPU share; the linked moon's 518 groups are baked by two residencies (`routed` and `sky`) and form the tail past six minutes. Quiet-window readings before and after each step. Landed: two-round region and gap cells. After, at the tip with every landed step, on D3D12 from an empty store (shared machine, no verdict): the world's 1,460 groups all land at 111 s (the bake's own line reads 102 s, with 194 s of admission waits summed across its jobs), and the moon draws from its far tier with no full residency. Next: per-axis splits and a sparse slot index, designed in [field programs](field-programs.md), whose thin-glass checks also take the 2060's planar merge (`p2060/thin-glass`, with `p2060/card-scale`'s copy-scale budget stacked on it) | lead, `lane/bake-leap-axes` | nothing |
+| 4 | The far-tier leap: a sky or window view of another world holds no full residency | RTX 2060, `p2060-sky-far-tier` | nothing |
+| 4 | The Steam Machine's leap: the gallery's GPU frame on the Steam Machine (Vulkan on RADV, 1920×1080, highest quality, in-process authority) under 16.7 ms, aiming at 13. Before, at the gallery spawn, settled, no timing verdict: `host.frames` 22.2 ms average and 28.6 ms p99, GPU-bound at 19.2 ms of queue busy, views 7.9 ms, views-filter 2.3, resolve 2.2, surface 2.0. The plan is a coarse shading rate decided per tile in the filter pass ([frame budget](frame-budget.md#the-views-pass-shades-still-tiles-at-quarter-rate)), then motion in the sample record. Landed through the quarter gate. On the RTX 4070 (Direct3D 12, 2560×1440, gallery spawn, quiet), quarter rate against full: `views` 8.38 → 6.71 ms, `views-filter` flat, `surface` +0.31 ms, a net 1.36 ms. Next: `steam/frame-leap-5` (the survey's cost, and the light lists' sub-tile form for four tiles a group) | Steam Machine, `steam/frame-leap-5` | the lead's readings of frame-leap-5 |
 | health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window |
 | health | End-of-wave backstop sweep: deduplication and cleanup over the areas the wave touched. For each duplicate found, the lead fixes why its lane missed it (brief, skill or `puck scan`), so the sweeps can stop | a Codex or Claude lane on the lead machine | the wave's last landing |
 | health | The tree-wide `puck format` sweep: thousands of C# files drift (member spacing, whitespace, named arguments). It runs once, after a Release build of the whole solution so no project goes unchecked, in a window when no lane on any machine is editing, and every machine merges it at once | lead | the wave's last landing |
