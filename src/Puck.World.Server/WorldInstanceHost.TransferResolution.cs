@@ -1129,6 +1129,76 @@ public sealed partial class WorldInstanceHost {
     // running, and why.
     private readonly Dictionary<(string Destination, string Document), (long Revision, string Reason)> m_standingWaits = [];
 
+    // The session an observation of a global destination reads, both observed resolutions' one path to it: the
+    // destination row and its reference, an unambiguous running instance of the document adopted before the resolver can
+    // mint a parallel generation (the boot authority reached on a quilt's closing edge, or a world a traveller started,
+    // so terrain, ghosts, a followed value and a later transfer converge on one identity), and, for a standing read, the
+    // wait in place of a start (StandingReadWaits). On success the generation may name no running instance yet, which the
+    // caller starts or connects.
+    private bool TryResolveObservedSession(WorldInstance source, string destinationName, bool standing, out WorldDestination destination, out string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
+        resolved = default;
+        referencedDocument = string.Empty;
+        waiting = false;
+
+        if (WorldDefinitionRows.FindDestination(destinations: source.Server.Definition.Destinations, name: destinationName) is not { } found) {
+            destination = null!;
+            reason = $"destination '{destinationName}' names no destinations row";
+            return false;
+        }
+        destination = found;
+        if (destination.Scope != WorldDestinationScope.Global) {
+            reason = $"destination '{destinationName}' is not global: an observation shared by every viewer reads one global destination";
+            return false;
+        }
+        if (WorldDefinitionRows.FindReference(references: source.Server.Definition.References, name: destination.Reference) is not { } reference) {
+            reason = $"destination '{destinationName}' names references row '{destination.Reference}', which does not exist";
+            return false;
+        }
+
+        referencedDocument = ResolveReferenceDocument(neighbourKey: reference.NeighbourKey, source: source);
+        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
+
+        if (standing && StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
+            waiting = true;
+            return false;
+        }
+        if ((destination.Durability == WorldDestinationDurability.Persisted) && !m_resolver.TryGetActive(
+            destinationName: destination.Name.Value,
+            durability: destination.Durability,
+            referencedDocument: canonicalDocument,
+            resolved: out _,
+            scopeKey: WorldSessionResolver.GlobalScopeKey
+        )) {
+            if (TryFindRunningInstanceByOrigin(ambiguous: out var ambiguousNames, documentPath: referencedDocument, matchedName: out var matchedName)) {
+                if (!m_resolver.TryAdopt(
+                    destination: destination,
+                    instanceName: matchedName,
+                    reason: out reason,
+                    referencedDocument: canonicalDocument,
+                    resolved: out _,
+                    scopeKey: WorldSessionResolver.GlobalScopeKey
+                )) {
+                    return false;
+                }
+            } else if (ambiguousNames is { Count: > 1 }) {
+                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching {ambiguousNames.Count} running instances [{string.Join(separator: ",", values: ambiguousNames)}] by origin — ambiguous, refused rather than adopting one arbitrarily";
+                return false;
+            }
+        }
+        if (standing && StandingReadWaits(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
+            waiting = true;
+            return false;
+        }
+        return m_resolver.TryResolve(
+            cohort: [],
+            destination: destination,
+            reason: out reason,
+            referencedDocument: canonicalDocument,
+            resolved: out resolved,
+            sourceDefinition: source.Server.Definition
+        );
+    }
+
     /// <summary>Resolves a shared presentation consumer from one running source instance through the same scoped
     /// session identity portal entry uses. Presentation currently has no viewer identity, so only global
     /// destinations are admissible. Persisted destinations adopt an unambiguous running instance with the same
@@ -1153,92 +1223,17 @@ public sealed partial class WorldInstanceHost {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: destinationName);
 
         target = null;
-        resolved = default;
         pending = false;
-        waiting = false;
 
-        if (WorldDefinitionRows.FindDestination(
-            destinations: source.Server.Definition.Destinations,
-            name: destinationName
-        ) is not { } destination) {
-            reason = $"destination '{destinationName}' names no destinations row";
-
-            return false;
-        }
-
-        if (destination.Scope != WorldDestinationScope.Global) {
-            reason = "viewer-scoped destination on a shared screen surface awaits per-viewport binding work";
-
-            return false;
-        }
-
-        if (WorldDefinitionRows.FindReference(
-            references: source.Server.Definition.References,
-            name: destination.Reference
-        ) is not { } reference) {
-            reason = $"destination '{destinationName}' names references row '{destination.Reference}', which does not exist";
-
-            return false;
-        }
-
-        var referencedDocument = ResolveReferenceDocument(
-            source: source,
-            neighbourKey: reference.NeighbourKey
-        );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
-
-        if (standing && StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            waiting = true;
-            return false;
-        }
-
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            !m_resolver.TryGetActive(
-            destinationName: destination.Name.Value,
-            durability: destination.Durability,
-            scopeKey: WorldSessionResolver.GlobalScopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                if (!m_resolver.TryAdopt(
-                    destination: destination,
-                    instanceName: matchedName,
-                    reason: out reason,
-                    referencedDocument: canonicalDocument,
-                    resolved: out _,
-                    scopeKey: WorldSessionResolver.GlobalScopeKey
-                )) {
-                    return false;
-                }
-            } else if (ambiguousNames is { Count: > 1 }) {
-                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching {ambiguousNames.Count} running instances [{string.Join(
-                    separator: ",",
-                    values: ambiguousNames
-                )}] by origin — ambiguous, refused rather than adopting one arbitrarily";
-
-                return false;
-            }
-        }
-
-        if (standing && StandingReadWaits(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            waiting = true;
-            return false;
-        }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            referencedDocument: canonicalDocument,
-            cohort: [],
+        if (!TryResolveObservedSession(
+            destination: out var destination,
+            destinationName: destinationName,
+            reason: out reason,
+            referencedDocument: out var referencedDocument,
             resolved: out resolved,
-            reason: out reason
+            source: source,
+            standing: standing,
+            waiting: out waiting
         )) {
             return false;
         }
@@ -1305,84 +1300,15 @@ public sealed partial class WorldInstanceHost {
         attach = null;
         pending = false;
 
-        if (
-            (WorldDefinitionRows.FindDestination(
-            destinations: source.Server.Definition.Destinations,
-            name: destinationName
-        ) is not { } destination) ||
-            (destination.Scope != WorldDestinationScope.Global) ||
-            (WorldDefinitionRows.FindReference(
-            references: source.Server.Definition.References,
-            name: destination.Reference
-        ) is not { } reference)
-        ) {
-            reason = $"destination '{destinationName}' is absent, non-global, or names no reference";
-            return false;
-        }
-
-        var referencedDocument = ResolveReferenceDocument(
-            source: source,
-            neighbourKey: reference.NeighbourKey
-        );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
-
-        if (StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            return false;
-        }
-
-        // Observation is a first caller of the same persisted global session handoff uses. Adopt a matching
-        // already-running authority BEFORE TryResolve can mint a parallel generation—especially the boot authority
-        // reached on a quilt's closing edge. Terrain, ghosts, and later transfer must all converge on one identity.
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            cohort: [],
-            scopeKey: out var scopeKey,
-            reason: out _
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: destination.Name.Value,
-            durability: destination.Durability,
-            scopeKey: scopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: destination,
-                    instanceName: matchedName,
-                    reason: out _,
-                    referencedDocument: canonicalDocument,
-                    resolved: out _,
-                    scopeKey: scopeKey
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching several running authorities [{string.Join(
-                    separator: ",",
-                    values: ambiguousNames
-                )}]";
-                return false;
-            }
-        }
-
-        if (StandingReadWaits(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            return false;
-        }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            referencedDocument: canonicalDocument,
-            cohort: [],
+        if (!TryResolveObservedSession(
+            destination: out var destination,
+            destinationName: destinationName,
+            reason: out reason,
+            referencedDocument: out var referencedDocument,
             resolved: out var resolved,
-            reason: out reason
+            source: source,
+            standing: true,
+            waiting: out _
         )) {
             return false;
         }
