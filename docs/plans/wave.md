@@ -31,7 +31,12 @@ By its end:
    - **Lead machine: the cold bake.** The fresh debug world, moon included,
      baked from an empty store on the RTX 4070 in about a minute per backend,
      from roughly half an hour today, with the World's own memory inside its
-     bar and no mesh released only to be restored.
+     bar and no mesh released only to be restored. The minute is a forcing
+     figure for the debug world, not a law for every scene. A bigger scene
+     such as the gallery can earn its time (owner). A bake is judged by its
+     cost per unit of content (seconds per group, per million fine samples,
+     per triangle landed) and by its waste: time spent waiting on admission,
+     an idle GPU, work done twice. Content justifies time; waiting never does.
    - **RTX 2060: a far world costs a far tier.** A world seen only in the sky
      or through a window holds no full residency; its far product builds from
      the coarsest bake levels.
@@ -42,6 +47,11 @@ A finding that serves none of these is fixed at its cause if it is a flaw
 (general health), or goes to [open items](open-items.md).
 
 ## Each machine's first moves
+
+At the restart, every machine first takes a quiet reading on its own
+hardware (owner): the same worlds, the same route, the same window, after
+the defects that could skew a reading are fixed (the tip crash first). Those
+readings are the baseline every leap is judged against.
 
 Every lead starts these from the rows below without waiting to be briefed,
 and reports at the first landing window. Only the lead merges into
