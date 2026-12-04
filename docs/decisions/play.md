@@ -866,6 +866,18 @@ ceilings at a few dozen players.
 ordinals are checked against the live catalog; the bridge's affordance reads
 stay advisory; app-only MCP callers get no separate mode.
 
+**Compiled rigs and owning-seat pose guesses.** `CreationRig` compiles every
+shape writer (swings, slides, pose clips, effectors) once so skinning, motion
+bounds, delivery and wake checks read one list through `WorldRigReads`. A
+seat's early input guess (`WorldSeatInput.TryLead`) packs into a view-local
+pose overlay read only by the owning seat's own view and never enters cameras,
+anchors or simulation state.
+
+**Climbability resolves at contact by precedence.** World default
+(`collision.defaultHold`), overridden by material or surface class, overridden
+by placement (`grip { holdable }`), at constant per-contact cost regardless of
+whether one wall or a whole world is climbable.
+
 ---
 
 [Decisions](README.md) · [The programme](../plans/play.md)

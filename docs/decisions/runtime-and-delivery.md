@@ -826,6 +826,13 @@ them twice. The facades are `WorldDocument`, `WorldTick`, `WorldRuleHost`,
 `WorldExtensions`, `WorldGrants` and `WorldPersistence`, and `WorldServer`
 keeps its public API, constructor and phase order.
 
+**Live authoring uses journaled deltas and file-driven reloads.** Granted
+authors may live-edit a published world through ordinary grant-checked journal
+deltas, and a release refuses to overwrite a conflicting live row. Locally,
+saved `.puck` files drive a running World first (`world.watch` on by default
+for local source-tree boots), and World Studio stays a browser sandbox rather
+than the live-World editor.
+
 ## The presentation view
 
 **Presentation code receives a presentation view, never the authority's

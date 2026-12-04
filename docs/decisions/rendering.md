@@ -1573,6 +1573,14 @@ unified-memory devices included.
 fields, and baked distant content may each fit a scene, and no broad shadow or
 ambient-occlusion speedup is assumed without a scene and fidelity comparison.
 
+**The in-process authority steps on its own thread (`WorldStepThread`) while the
+frame thread presents the last collected tick.** `HostLoop` produces frames
+beside an in-flight tick outside lockstep, and `Puck.World.Presentation` has no
+compile-time reference to `Puck.World.Server`, reading only published tick
+snapshots and deliveries collected at `WorldLinkBoundary`. Background authoring
+reclaims (`MemoryAccount.ReclaimForAuthoring`) run as background collections so
+play never blocks for authoring.
+
 ## How worlds reach the GPU
 
 **A world is runtime data, so no shader binary depends on a world.** A world is

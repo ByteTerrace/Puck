@@ -530,6 +530,10 @@ across it is felt inside it.
   so a checkpoint, a replay and a world that skipped ticks all read the same
   position. A body off its orbit closes on it by a rule that reads only where
   the body and the orbit stand that tick.
+- A star is a world of its own on closed-form orbits (`FixedConicOrbit`). Other
+  worlds in its system follow its clock and derive their directional light and
+  disc from the viewer's position (`WorldRenderLightSource`) with no per-tick
+  position replication.
 
 **Attacks it closes.** A hostile leader can lie only about its own rows: an
 absurd mass is input the follower's own gravity section scales and its rules
