@@ -609,7 +609,7 @@ version spellings.
 
 Publishing is explicit: bumping the version or merging to `main` does not upload
 packages, and publishing a package is the owner's action
-([AGENTS.md](../../AGENTS.md#the-owners-velocity-rulings)). After merging the
+([AGENTS.md](../../AGENTS.md#how-the-team-works)). After merging the
 intended version and source changes, open Actions → **Release NuGet packages** →
 **Run workflow** on `main`. Set `packages` to `all`, a full package ID, or
 comma-separated full IDs. `publish` defaults to false: the run validates and
