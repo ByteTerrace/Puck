@@ -245,8 +245,7 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `climbAction` takes a holdable wall by walking or falling into it, spends `stamina` while moving on the face, leaps
   on the jump channel, lets go on the context button (`interact`, which also leaves a terminal), climbs faster while
   `run` is held, as it walks and flies faster, swings round outside corners and mantles over the top; it restores
-  stamina on the ground and fall rows through `restore`. [The climbing plan](../../docs/plans/climbing.md) holds the
-  design and the open work.
+  stamina on the ground and fall rows through `restore` ([play decisions](../../docs/decisions/play.md)).
 - `jetpackAction` is flight mode on the `flight` press: thrust, hover and boost, spending `flightFuel`.
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).

@@ -16,14 +16,14 @@ For the main character's visual implementation, use the
 chunky anime armor direction into proposed art defaults, staged work, and rendered
 acceptance evidence; it does not change the campaign's world model.
 
-For the cooperative group-finder work, use the [play programme](../plans/play.md#the-finders-foundation).
+For the cooperative group-finder work, use the [play programme](../plans/play.md).
 It plans portable membership, recoverable group operations and the complete in-world finder over
 the existing authority, storage and transfer systems. This is requested work, not shipped behavior;
 engine prerequisites precede the cooperative experience, with other activity types sharing its foundation.
 
 For readable player interaction (telegraphs that are the true future of an
-authored motion, answered in space and time), use the
-[readable interaction plan](../plans/readable-interaction.md).
+authored motion, answered in space and time), see the
+[play programme](../plans/play.md).
 
 ## Design decisions
 
