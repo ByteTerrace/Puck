@@ -1342,7 +1342,9 @@ public abstract record WorldRenderSkyLayer {
     /// draws its <paramref name="Fallback"/> colour.</summary>
     /// <param name="Name">The layer's name, required: the instance is <c>sky$name</c> and its counted rows carry the name, so
     /// it is one part free of <c>$</c> and <c>~</c>, unique among the layers.</param>
-    /// <param name="Destination">The destination world, by the name a session screen's destination takes. Required.</param>
+    /// <param name="Destination">The destination world, by the name a session screen's destination takes. Required. The
+    /// view is a standing read: it shows the destination while something runs it and starts it only when its
+    /// destinations row starts for reads (<see cref="WorldDestination.Starts"/>), drawing its fallback meanwhile.</param>
     /// <param name="Anchor">The point in the destination the camera sits at, whatever the viewer does; with
     /// <paramref name="Follow"/>, the point of the destination this world's origin stands at. Absent is its
     /// origin.</param>

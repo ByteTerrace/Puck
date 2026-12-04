@@ -10,6 +10,8 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 - **`origin/lane/quiet-readings`.** The verb review ported and finished its work (quiet stamps on every timing reading) rather than merging it, so the remote branch still holds commits `lead/winter` lacks, mostly work in progress that the port superseded. Deleting a remote branch with unmerged work is yours: delete it, or keep it.
 
+- **Whether a screen or door window obeys `starts`.** A followed row, a sky view and a seam now start nothing by themselves: they read their destination only while something else runs it, unless the author sets `starts` (the RTX 2060's ruling in [worlds and federation](../decisions/worlds-and-federation.md)). A screen or a door's glass still starts its destination whatever `starts` says. Making windows obey it too would change how the gallery's windows behave, so it waits for you.
+
 ## Review
 
 - **How your rulings are now kept** (AGENTS.md, the paragraph under the title).

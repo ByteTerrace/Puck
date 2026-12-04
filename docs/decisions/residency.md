@@ -162,6 +162,15 @@ demand and priority rather than creating executors.
   (`MemoryAccount.SetDeviceBar`), as the host's does, so storage admitted
   past the limit still lands under the bar while the elastic owners give
   its room back.
+- **Authoring's refusals never trim play.** A bake the machine's room refuses
+  makes the process give back its own garbage (`MemoryAccount.Reclaims`) and
+  waits, or runs as the forced job; it marks no pressure, since play's caches
+  during a bake hold the bake's own output, which the next read restores. Only
+  play refused under its bar, storage past a limit, a pool's growing excess, the
+  system's low-memory signal and a device refusal mark pressure, each counted
+  (`MemoryAdmissionReading.PressureMarks`). A trim never shortens a published
+  mesh's idle window (`SdfMesh.IdleSeconds`): the reads that follow a landing
+  would restore planes let go before it.
 - **Fixed storage steps down before it reads over the limit.** Fixed storage
   that can be made coarser states its sizes as a ladder, finest first and its
   floor last, and reserves through one door

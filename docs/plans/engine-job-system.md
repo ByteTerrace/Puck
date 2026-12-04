@@ -1,6 +1,6 @@
 # The engine job system
 
-One scheduler for frame-critical work, the deterministic parallel tick, background bake and GI, and bounded waits. Built: the scheduling stage (`PresentationRate.Holds`, `PresentationPhases`), the wait door and `WAIT001` (`Puck.Abstractions`, C0.1–C0.5), `MemoryAccount`, native movers 1–2, worker-count harness (`--workers`), snapshot partitions (T1), GPU culling in indirect paths (R2), `JobPool` foreground classes (`Frame`/`Tick`) and `WorldCreationInstances.PackTransforms` fork, and the step thread (`WorldStepThread`, `HostLoop`, `WorldLinkBoundary`).
+One scheduler for frame-critical work, the deterministic parallel tick, background bake and GI, and bounded waits (`PresentationRate`, `JobPool`, `WorldStepThread`, `HostWaits`).
 
 ## Frame-thread measurements owed
 
@@ -163,7 +163,7 @@ whatever the worker count.
 
 ## Per-job and per-partition scratch
 
-Built: `Puck.Abstractions.Memory.ScratchContext`. One context holds, for each
+`Puck.Abstractions.Memory.ScratchContext` holds, for each
 element type, a stack of buffers by nesting depth. A borrow takes the next
 depth's buffer, grown when too small and kept afterwards, so a warm context
 allocates nothing. Two borrow forms exist:

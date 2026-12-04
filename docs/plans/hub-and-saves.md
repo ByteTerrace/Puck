@@ -2,8 +2,6 @@
 
 A player launches into a release's entry hub world, creates/picks characters backed by `owned-worlds`, opens one standard-authored menu (with engine-composed Exit to hub and Exit to desktop), and keeps world images and machine battery RAM across restarts and source edits.
 
-Built: H1 (identity template, shared `WorldOwnedWorlds` per process, read-only second process, checkpoints omitting owned documents), H4 (`menuPlay` resting-page bindings and hold rule), H9 core (`WorldIdentityWriter`, package-namespaced identity pools/facts, `IdentityRecordOperand`), H10 core (`WorldIdentity.Avatar`, `seatDefaults.avatars`/`admit`, `WorldAvatarInstall`, `identity.avatar`, `worlds/debug/labs/avatars.puck`), and H16 in-process durable award commits (`identity$awards`, `WorldWriteDurability`, `AtomicFile.WriteAllBytesDurably`).
-
 ## Invariants
 
 Each invariant names the one place that enforces it and where its guarantee

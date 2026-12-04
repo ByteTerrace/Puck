@@ -12,7 +12,8 @@
 //
 // It composes the standard and the gallery's modules by import, as any author's world does: the gallery set's bodies,
 // controls and pacing, and the Moth, so a traveller wears here what she wore at home. Reach it from the debug world or
-// the world-link lab, or boot it with `--world worlds/moon`, which starts its planet beside it.
+// the world-link lab, or boot it with `--world worlds/moon`. Its planet is read, never started: the moon's day, beacon,
+// sky and seam reach the planet while something runs it, and hold their own values meanwhile.
 
 schema: "puck.world.definition.v1"
 documentId: "moon"
@@ -40,7 +41,9 @@ host {
 
 // The planet this moon circles: whose `day` and beacon switch this world follows, what its sky shows below, and where
 // the way back sends a traveller with no door to return through. A door's library entry (../standard/portal.puck), so
-// the way back writes the reference and the destination every other row here names.
+// the way back writes the reference and the destination every other row here names. It is the moon's one home,
+// whichever world linked the moon: a value has one leader, and the seam joins one planet. It does not start for the
+// moon's reads of it: a traveller sent home starts it, and the moon reads it while anything runs it.
 let home = portalEntry(
   destination: "planet",
   document: "../debug/debug",
@@ -76,7 +79,7 @@ views {
 }
 
 // The seam under the moon, the planet's `sky` seam seen from above: a body that sinks through it is the planet's again,
-// at the same point of the frame the two share.
+// at the same point of the frame the two share, and starts the planet if nothing runs it, as any arrival does.
 adjacencies [
   {
     name: "sky"
@@ -260,7 +263,8 @@ prototypes {
 // The day: the planet's own `day`, which this row follows. The planet owns the hour; this authority adopts it from the
 // planet's delivery whenever the two read apart, so writing `day` there moves the moon's sun too, and writing it here
 // is refused. An adoption carries the planet's rate with its hour, so the two read alike every tick; the advance below
-// moves the row only until the moon first hears the planet.
+// moves the row only until the moon first hears the planet. While no planet runs (the moon reached from another world,
+// or booted alone), the row keeps the line it last adopted, or this one: the system's day from its authored start.
 timeline {
   clocks [{ name: day, state: day, spanSeconds: 24h }]
 }
@@ -333,7 +337,8 @@ render {
       // The planet below: its world seen from where the viewer stands in the frame the two share, so the valley a
       // traveller climbed out of lies under the seam she crossed and shrinks as she nears the moon. It draws the
       // planet's far product (its render.farProduct), never a residency of that world, and only its geometry inside
-      // the bound round the valley, so the void and the stars show round it.
+      // the bound round the valley, so the void and the stars show round it. It shows the planet the seam joins, for
+      // every viewer, while something runs it; while nothing does, the sky below is clear.
       {
         $type: "view"
         name: "planet"

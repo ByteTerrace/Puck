@@ -960,8 +960,8 @@ public static partial class CanaryCommand {
             // Each side gets its OWN ECDSA identity, pinned into the OTHER side's admission rows —
             // WorldAttestedAuthenticator verifies a signed claim against the reading world's own trust list, never a
             // shared bearer secret one process could sign the other's namespace with.
-            var clientIdentity = GenerateFederationIdentity();
-            var authorityIdentity = GenerateFederationIdentity();
+            var clientIdentity = FederationIdentity.Generate();
+            var authorityIdentity = FederationIdentity.Generate();
 
             federationEndpoint = $"127.0.0.1:{GetFreeLoopbackPort()}";
             (executionWorld, authorityExecutionWorld) = PrepareFederatedWorlds(

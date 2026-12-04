@@ -83,37 +83,22 @@ internal static class NamedArgsPhase {
             }
         }
     }
-    internal static int Report(SemanticOutcome outcome, string configuration, int fileCount, bool check) {
-        // A file with no owning project is counted and fails the run, so a clean report never covers source
-        // the pass did not examine.
-        if (outcome.Ungrouped > 0) {
-            Console.Error.WriteLine(value: $"named-args: {outcome.Ungrouped} file(s) are compiled by no project the run found — skipped");
-        }
-
-        foreach (var (project, reason) in outcome.RefusedProjects) {
-            Console.Error.WriteLine(value: $"named-args: {project}: {reason} — its files were left alone. Build it in {configuration} and run again.");
-        }
-
+    internal static int Report(SemanticOutcome outcome, int fileCount, int skippedCount, bool check) {
         // Only files that were fully analysed reach this count, so it cannot point at a refused project for
         // its explanation: a call left positional in a bound project is a reference the closure missed.
         if (outcome.Unresolved > 0) {
             Console.Error.WriteLine(value: $"named-args: {outcome.Unresolved} call(s) could not be resolved and were left positional (their types come from a source the compilation does not carry).");
         }
 
-        return Math.Max(
-            val1: ((outcome.Ungrouped > 0)
-            ? 1
-            : 0),
-            val2: RewriteIo.Report(
-                label: "named-args",
-                fileCount: fileCount,
-                drifted: outcome.Drifted,
-                check: check,
-                problems: [
+        return RewriteIo.Report(
+            check: check,
+            drifted: outcome.Drifted,
+            fileCount: fileCount,
+            label: "named-args",
+            problems: [
                 ("have syntax errors before or after rewriting — SKIPPED", outcome.Corrupted),
-                ($"belong to a project whose {configuration} compile closure is not trustworthy — SKIPPED", outcome.RefusedFiles),
-            ]
-            )
+            ],
+            skippedCount: skippedCount
         );
     }
 }

@@ -1,15 +1,13 @@
 # A hosted world on a client
 
-Remote client play against a separate authority: input streams, pin-resolved content, manifest document delivery, remote machines, relayed session windows and disconnect leases.
-
-Built: `puck_world_start` pair options (step 1), non-blocking remote seat input with epoch restart (step 2), `ContentResolver` / `WorldContentIndex` pin resolution and bounded fetches for fonts, prototypes, audio rows and voice sample sets (step 3 partial), root-member document manifests (step 4 partial), `WorldAdmissionEntry.Admits` visitor/session split and idle boot-world pause (step 5), `WorldMachineTape` / `WorldMachineReplica` input-replayed remote machines with `machines[].remote` (step 6 partial), and `$self` painting mirror relays (`WorldSessionRelay`, step 7 partial).
+Remote client play against a separate authority: input streams, pin-resolved content (`ContentResolver`, `WorldContentIndex`), manifest document delivery, remote machines (`WorldMachineTape`, `WorldMachineReplica`), relayed session windows (`WorldSessionRelay`) and disconnect leases.
 
 ## The design
 
 The remote seat's input, admission by kind, the paused boot world and the
-seat's presented prediction are built, and recorded in
-[the register](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally).
-One stream across a traveller's authorities is built and described in
+seat's presented prediction are recorded in
+[the register](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally),
+and one stream across a traveller's authorities in
 [the world model](../architecture/worlds.md). The decisions below are what the
 remaining steps build.
 

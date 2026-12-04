@@ -356,7 +356,6 @@ internal static class WorldCompiler {
         var directory = (Path.GetDirectoryName(path: Path.GetFullPath(path: sourcePath)) ?? ".");
         var ownId = (((test.Json["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _)) ? documentId : test.Name);
         var roots = new List<(JsonObject World, string Path)>();
-        var known = new List<string>();
 
         foreach (var (name, world) in ((IEnumerable<(string, JsonObject)>)[(ownId, test.Json), .. test.Siblings.Select(selector: static sibling => (sibling.Name, sibling.Json))])) {
             var path = Path.Combine(path1: directory, path2: WorldDocumentName.DocumentFile(name: name));
@@ -366,11 +365,10 @@ internal static class WorldCompiler {
                 : world;
 
             roots.Add(item: (composed, path));
-            known.Add(item: name);
         }
         var unreached = new HashSet<string>(collection: test.Foreign.Select(selector: static expectation => expectation.Document), comparer: StringComparer.Ordinal);
 
-        foreach (var (name, _, _, _) in session.ReachDocuments(known: known, roots: roots)) {
+        foreach (var (name, _, _, _) in session.ReachDocuments(roots: roots)) {
             if (unreached.Remove(item: name) && (unreached.Count == 0)) {
                 return;
             }

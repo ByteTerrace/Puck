@@ -10,10 +10,11 @@ Note: interactions proven on the old debug world (`experimental/debug-world/`) m
 2. **Crossing pre-start.** Hold a seam neighbour's routed residency warm while a seat is inside the adjacency approach band using `SdfFrameContent.DemandViews` (handing the neighbour endpoint to the presenter before crossing and letting `WorldScreenBinder` step a demand-only scene). *Check:* `world.residency` shows the moon's routed residency planned ahead of crossing with zero residency creation on the crossing frame.
 3. **Pooled moving doors & remote door leases.** Static `portal.open` / `portal.gate` / followed-row agreements exist; pooled moving doors on bodies and two-process kill-mid-lease scenarios live in [portals in play](portals-in-play.md#build-order).
 4. **Addressed cross-world actions.** Followed rows handle unattributed state changes (day, beacon switch); actions carrying who acted (attacks, gifts) wait for cross-authority interaction settlement.
+5. **A seam's neighbour started by approach.** A seam is a standing read and starts nothing ([decision](../decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)), so the moon reached from the world-link lab sees no planet across its seam until a body crosses and starts it. Item 2's approach band is where a seam should start its neighbour: a seat inside the band is about to arrive. *Check:* on the moon booted from the world-link lab, a seat descending toward the seam sees the planet appear before it crosses, and `world.instance.status` shows the debug world started by the approach, not by the moon's boot.
+6. **A remote leader read without a link.** A standing read of a destination a remote authority serves reads it only once something here has connected to that authority, since learning that a document is remote needs its admission. Carry the remote endpoint where a standing read can see it without admitting the document (the reference row, or an admission kept for reads), so a follower reads a remote leader that runs whether or not anyone travelled there. *Check:* a follower whose leader runs in another process adopts its value with no door or traveller between them.
 
 ## Physics & celestial worlds (open items)
 
-Built: gravity area forms, blending/state-bound areas, `timedMove` launches, `FixedConicOrbit` rails, delayed `follows`, `GravityTide`, and `WorldRenderLightSource` stars as worlds. Open:
 1. **Leave rails with velocity & fit new orbit.** Wire `FixedConicOrbit.TryFit` / `TryScalePeriod` on rejoin, store fitted orbit elements in a taped state row (so checkpoints/replays preserve them), and add a body velocity door so leaving rails preserves orbital velocity.
 2. **Valley sun dimming & eclipses.** Allow the valley's two-track key light (`day` × `altitude`) to multiply by followed `sunLight` so `sun.switch 0` dims the valley after light-travel delay; author planetary eclipse attenuation from orbital phases.
 3. **Checkpoint in-flight delayed follows.** Persist pending delayed-follow queues in authority checkpoints so a restore delivers values at the exact tick an unrestored run does.
@@ -44,9 +45,7 @@ The valley's sun dimming with the switch is item 2 of the physics list above.
 
 ## Simulation follows attention
 
-Built: `WorldAttention`, `WorldTick.Lapse`, `WorldMachineAttention` and
-`WorldAutonomyFar` ([decision](../decisions/worlds-and-federation.md#simulation-follows-attention)).
-Each step names the check that shows it worked:
+Attention-driven simulation runs through `WorldAttention`, `WorldTick.Lapse`, `WorldMachineAttention` and `WorldAutonomyFar` ([decision](../decisions/worlds-and-federation.md#simulation-follows-attention)). Each step below names the check that shows it worked:
 
 1. **Worlds joined by an adjacency lapse together.** The moon and the debug
    world share the `sky` seam, so neither lapses as an instance; lapse the pair
