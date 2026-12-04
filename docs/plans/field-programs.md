@@ -25,6 +25,49 @@ The owner wants the whole campaign, built to the highest performance and quality
    - A fractional limit is refused.
 4. **The standard uses the folds.** The chess crown's eight unrolled spheres and the unrolled copies in `architecture.puck` become one shape and a fold. A canonicalizer pass that lowers evenly spaced copies under a union to a fold follows if it can be proved.
 
+### Step 1's design: role × seam profile
+
+A blend joins the running field `a` and the candidate `b`. It is a **role**, which says how the two solids join, and a **seam profile**, which says what happens where their surfaces meet.
+
+**Roles.** A role is a pair of signs (σa, σb): union (+, +), intersection (−, −), subtraction (−, +). It reads its profile in the polarity frame `x = σa·a`, `y = σb·b` and answers `f = σa·H(x, y)`. Union is the profile's own form; subtraction is `−H(−a, b)`, the union taken through the subject's complement.
+
+**The profile contract.** A profile supplies `H(x, y)` over its radius `r` (and the stairs' step count), the union in the polarity frame, written once in `SdfFieldFormulas`; every cell's formula is a one-line polarity of it, lowered to every reader. There are three kinds:
+- A **join** joins both solids and fills the polarity frame's concave corner, `H ≤ min(x, y)`: hard, smooth (quadratic), cubic, circular, chamfer, round and stairs. Union fills the corner; intersection and subtraction round the edge they cut.
+- A **seam feature** is the role's hard join with a round channel cut (groove) or bead laid (pipe) along the seam, the circle `|(a, b)| = r`. It does what its name says in every role, so its polarity-frame form takes the role's outer sign: cutting the composed solid is adding in the frame of its complement.
+- A **guide** reads the candidate only as a guide surface: a square or 45° section of size `r` along it is raised on the subject by the union role and cut into it by the subtraction role. It reads `|b|`, so its intersection would repeat its subtraction and is not a cell.
+- Xor and the tube (the seam's round section alone, `|(a, b)| − r`) have one role each; morph stays a scope pop with its own operand.
+
+`SdfBlendOp` is every cell the profiles admit, generated from the profile table; each name is its profile then its role (`RoundUnion`, `StairsIntersection`, `VeeSubtraction`), a one-role profile its own name, and `Union` is the default.
+
+**What a profile declares**, in the polarity frame and as multiples of `r`. Each is a property of `H` that a law checks against the formula through its own fixed-point and dual readers:
+- its **slope class**, bounding `(∂H/∂x, ∂H/∂y)`: a convex pair (`Maximum`), a unit vector (`RoundSeam`: round, groove, pipe, tube) or the chamfer's diagonal (`Chamfer`: chamfer, vee);
+- its **reach**: `H(x, y) = x` to the raw wherever `y ≥ max(x + α·r, γ·r, β·r − x)`, or nowhere;
+- its **lower envelope**: `H ≥ min(x, y) − D` and `H ≥ min(min(x, y), max(x, y) − R)`, or none;
+- its **upper envelope**: `H ≤ x` to the raw, or `H ≤ max(x, R′ − y)`, or none;
+- its **outward depth** `G`, the most `min(x, y) − H` reaches where `H ≥ 0`, and its **halo**, how far past the candidate's surface the composed solid can differ from the hard role's;
+- whether it is **monotone** (rising with `x` and `y`), with its rounding allowance;
+- its material rule, its operand and its radius floor.
+A seam feature declares its reach and envelopes for each outer sign.
+
+**Derived facets**, in one function over the profile and the role:
+- **Winner**: `σb·b < σa·a` (nearer, farther, cut) for joins and features, the section term for a guide, always for the tube, the weight for morph. Only a union winner hands its frame slot on.
+- **Lipschitz**: the slope class. A role flips signs, never magnitudes.
+- **Cull guard** (a chain skip): the union role skips a candidate at least `answer + α·r`, `γ·r` and `β·r − answer`; subtraction swaps α and β; intersection never skips, since a far candidate is its answer.
+- **Cull bound** (inside an instance's scope): a union role with a lower envelope is a lowering member, slack the sum of its `D` or its widest `R`; another role with `H ≤ x` is local; one with `R′` lowers by `R′`; otherwise the instance is not cullable.
+- **Distance gain**: the same envelopes give union (sag `D` or `R`), subject, smaller or uncertified.
+- **Growth** is `G` for a union and `R′` for a lowering role. **Halo**, **pop admission**, **scope-only** (a profile that reads an operand only a pop carries), **hard** (no radius) and the **zero-radius form** (a join collapses to its hard role) follow from the declaration.
+- **Interval rule**: the cell formula lowered to intervals, every step rounded outward, which also proves no step leaves the carrier; a monotone profile's answer is intersected with its two corners, read by the point reader and widened by its allowance.
+
+**Invariants and what enforces each.**
+- *A cull skip leaves the answer bitwise identical* (`SdfFieldEvaluator.Cull.cs`). The guard's margins and the bound's slacks are exactly the reach and envelopes. A law sweeps every cell on the fixed-point reader: wherever the reach says neutral the answer is the subject's to the raw, and the envelopes hold within the allowance.
+- *An interval encloses the point reader.* The interval reader is generated from the cell's formula; the corner rule rests on the monotone claim and the allowance, which the bounds sweep checks over every cell in both readings.
+- *The Lipschitz class bounds the slope.* A law reads each profile's partials through its fixed dual reader over a sweep and checks the class.
+- *No cell is written by hand.* The generator emits the enum, every reader's dispatch and the shader arms from the profile table, and one function derives every facet, so a facet has no per-cell line to forget.
+
+**The gap-form smooth minimum.** `min(a, b) − k·w(h)` with `h = 1 − min(|a − b|, k)/k`, over the quadratic `w = h²/4`, the cubic `h³/6` and the circular `½(1 + h − √(1 + 2h − h²))`, whose depths are `k/4`, `k/6` and `k(1 − √½) ≈ 0.293k`. Out of the band `h` is zero and the answer is `min(a, b)` to the raw, so the endpoint branches, the lerp's hull and the widened identity margin go; the quotient cannot overflow, even against the far seed. Every kernel's weights `(1 − w′, w′)` are a convex pair (`w′ ≤ ½`), so each is `Maximum`, and at a tie both duals read `½(a′ + b′)`. The subtracted term is a product of non-negative factors, each rounded to nearest and none above its exact cap, so the blend never reads above `min(a, b)`.
+
+**Risks.** A `RoundSeam` profile composes its operands' Lipschitz bounds by `hypot`, so N chained round seams in one scope charge `√(N + 1)` to its step; scope each joint so the pop's `1/L` rescale stays local. Chamfer, round and vee sag without bound deep inside both operands, so a scope holding one in its union role is not instance-cullable, as chamfers are today.
+
 ## Build order
 
 1. **Device verification of built work (GPU leg):** run `SdfFieldDeviceLawTests` (including shape formulas, morph/stairs scopes, and superellipsoid infinities) and Vulkan `[pipeline-statistics]` for `sdf-mesh-bake` (confirming <=96 registers, 0 B local and 0 B shared), plus `puck mesh audit` on glacier, north valley sector, and stretch exhibits.
