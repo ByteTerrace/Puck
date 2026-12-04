@@ -1,0 +1,125 @@
+// The session cut lab (session-cut.md): a closed room on the stage lit only by a screen that shows another world through
+// a session. The world on the screen (session-cut-shown.puck, the destination `shown`) admits the screen's session and
+// decides what it may see; when it stops letting the session see, everything this world drew from what the session was
+// shown goes with it: the screen's picture, the light the picture cast on the walls, a camera's view of the screen that
+// a probe reads, and a frame comparison held while the screen showed it. session-cut.md is the console recipe for each.
+//
+// Boot it with `--world worlds/debug/labs/session-cut.puck`; the seat boots inside, facing the screen.
+
+schema: "puck.world.definition.v1"
+basis: "stage"
+documentId: "lab-session-cut"
+
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+import "../../standard/inter"
+import "../../standard/bounds"
+import "../../standard/displays"
+import "../../standard/camera"
+
+metadata {
+  title: "Session cut lab"
+  description: "A closed room lit only by a screen showing another world through a session, for what a viewer loses when that world stops letting it see."
+}
+
+interText()
+
+references [
+  { document: "session-cut-shown", name: "shown" }
+]
+
+destinations [
+  { durability: persisted, name: "shown", reference: "shown", scope: global }
+]
+
+// The room's inside, its walls and height. It has no door: no daylight reaches in, so the screen is its only light.
+let cutRoom = { x0: -4.5, x1: 4.5, z0: -7, z1: 4 }
+let cutWall = 0.3
+let cutHeight = 3.4
+
+// The screen, on the north wall's inside facing +Z: 3.2 m by 1.8 m, its middle at eye height.
+let cutScreen = { at [0, 1.6, (cutRoom.z0 + 0.01)], half [1.6, 0.9] }
+
+prototypes {
+  prototype "cut-room" {
+    document {
+      name: "cut-room"
+      schema: "puck.creation.v2"
+      // Pale, matte walls and ceiling, which show the colour of the light the screen casts.
+      palette [
+        { color: "#D9D4CA", roughness: 0.85, specular: 0.04 }
+        { color: "#BDB7AC", roughness: 0.9, specular: 0.02 }
+      ]
+      roomShell(
+        x0: cutRoom.x0,
+        x1: cutRoom.x1,
+        z0: cutRoom.z0,
+        z1: cutRoom.z1,
+        height: cutHeight,
+        wall: cutWall
+      )
+    }
+  }
+}
+
+placements {
+  placement "cut-room" {
+    prototype: "cut-room"
+    position [0, 0, 0]
+    solid
+  }
+}
+
+// The screen: the destination's own camera `shown`, its picture at a monitor's brightness casting its light into the
+// room, nobody's to engage.
+screens [
+  fixedDisplay(
+    index: 0,
+    origin: cutScreen.at,
+    half: cutScreen.half,
+    source: { $type: "session", destination: "shown", camera: "shown", resolution [480, 270] },
+    adaptation: displayAdaptation
+  )
+]
+
+// A camera filming the screen from the room's east side, so the seat never stands in its shot, and the probe that reads
+// it: the standard `average` kind, the mean colour of what the camera sees. Its frames come from a view that shows the
+// session, so they carry that session's right to be seen.
+cameras [lookCamera("screen-eye", [3.2, 1.8, -2], [0, 1.6, cutRoom.z0], 0.7, focusDistance: 6, width: 256, height: 144)]
+
+probes [
+  {
+    id: "screen-meter"
+    kind: "average"
+    rateHz: 30
+    inputs {
+      frame: view(cameraName: `screen-eye`)
+    }
+  }
+]
+
+labSign(
+  id: "cut-sign",
+  title: "SESSION CUT LAB",
+  note: "The screen shows another world, which lets this one watch it. When that world stops letting it, the picture, the light it casts on these walls and every copy of it go. session-cut.md has the console lines.",
+  x: (cutRoom.x0 + 1),
+  z: 1,
+  yaw: 90
+)
+
+// The seat boots in the room's middle, 6 m from the screen and facing it (yaw 0 faces -Z).
+spawnPoints [{ id: "hero", position [0, 0, -1], yawDegrees: 0 }]
+
+commands [
+  goCommand(
+    help: "Poses a body at the session cut lab's one place (hero, in the room facing the screen) and returns the view to the play layout's chase camera."
+  )
+]
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}

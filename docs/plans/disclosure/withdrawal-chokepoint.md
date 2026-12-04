@@ -1063,7 +1063,11 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    before it is read; it clears every cadence signature, so a held pass
    records; the checkpoint's generation stamp makes a late restore reset; and
    the slot results' generation stamp sends a late readback to abandon.
-   The three offscreen checks are open.
+   The three offscreen checks are open. The
+   [session cut lab](../../../worlds/debug/labs/session-cut.md) stages them,
+   cutting and restoring the session from the console with `world.revoke` and
+   `world.grant` addressed `instance:<name>`, since the session's rows live in
+   the observed world.
 4. **The mirror per span and the holder per route, switched together, one route
    kind at a time.** First session screens, then infinity layers and their
    children. For each kind the mirror's scene, its new pose table and the

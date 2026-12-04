@@ -75,6 +75,21 @@ public readonly ref struct WireArgs {
         : m_line[m_ranges[index]]
     );
 
+    /// <summary>Returns the first <paramref name="count"/> tokens as an argument list of their own, with the same
+    /// <see cref="Echo"/>: the form a verb hands its grammar after taking a trailing token (an <c>instance:&lt;name&gt;</c>)
+    /// off the end. A span-mode list slices without allocating.</summary>
+    /// <param name="count">The number of leading tokens to keep, in <c>[0, <see cref="Count"/>]</c>.</param>
+    /// <returns>The leading tokens.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or greater than
+    /// <see cref="Count"/>.</exception>
+    public WireArgs Head(int count) {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, Count);
+
+        return ((m_array is { } array)
+            ? new WireArgs(array: array[..count], echo: Echo)
+            : new WireArgs(echo: Echo, line: m_line, ranges: m_ranges[..count]));
+    }
     /// <summary>Whether the token at <paramref name="index"/> equals <paramref name="value"/> case-insensitively — the
     /// allocation-free replacement for the <c>args[i].ToUpperInvariant() switch</c> idiom. An out-of-range index is
     /// <see langword="false"/>, so a caller can test an optional token without first checking <see cref="Count"/>.</summary>
