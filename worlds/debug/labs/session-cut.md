@@ -73,14 +73,7 @@ world.revoke session:0:1 observe all instance:<instance>
 world.grant session:0:1 observe all budget:64 instance:<instance>
 ```
 
-`world.grant` and `world.revoke` do not take `instance:<name>` yet: they
-address the boot world only, which holds no row for this session. Until they
-do, stopping the `shown` instance ends the session, which ends its right to be
-seen in the same way, though nothing brings it back short of booting the lab
-again:
-
-```text
-world.instance.stop <instance>
-```
-
-Checks 1, 3 and 4 and the falling half of check 2 read the same after either.
+The trailing `instance:<name>` addresses the `shown` world's table, because
+the boot world holds no row for this session. `world.grants instance:<instance>`
+lists that table. Stopping the instance (`world.instance.stop <instance>`) is a
+terminal cut: it ends the session for good, so nothing returns.
