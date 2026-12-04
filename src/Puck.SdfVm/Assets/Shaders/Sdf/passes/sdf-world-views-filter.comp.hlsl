@@ -5,7 +5,7 @@
 // writes the tile's bin and light lists into the shade bins and counts the bin there (sdf-views-filter.hlsli,
 // sdf-views-lights.hlsli). A tile whose rate qualifies filters only the pixels its quarter bin shades
 // (sdfShadeQuarterSample), searches no edges, since no edge reaches it, and lists the lights of those pixels alone.
-// A tile no pixel of which has a program is a plain bin's; every other tile is a shading selection's bin; a tile whose
+// A tile no shaded pixel of which has a program is a plain bin's; every other tile is a shading selection's bin; a tile whose
 // rate qualifies takes the quarter twin of its bin. It dispatches over the extent as views does, jobs of whole groups in
 // raster order, and binds the shading selection's binding rules (sdfShadeBinding) without running a program.
 #define SDF_VIEWS_FILTER_PASS
@@ -84,7 +84,8 @@ void sdfViewsFilterStage(SdfPixel p) {
             sdfWorkTexels = 1u;
         }
     }
-    if (hit) {
+    // The tile's programs are those of the pixels its bin shades, a quarter tile's sampled pixels alone.
+    if (stores) {
         SdfShadeBinding binding = sdfShadeBinding(s.material);
         if (sdfShadeBound(binding)) {
             uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
