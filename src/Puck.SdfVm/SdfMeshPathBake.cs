@@ -471,6 +471,11 @@ public sealed partial class SdfMeshPathBake {
     // The fewest samples along any axis of a fitted text group's final lattice: one through the middle of its slab.
     private const int TextMinimum = 3;
     private const int MaxRefinements = 5;
+    // The groups a bake holds admitted past the account's room at most (TryTake's forced admissions). An admission holds
+    // only its final lattice's samples and plan (AdmissionPeakOf, a few megabytes), and its slabs take frames of GPU
+    // round trips, so while one group refines at the door (Refinement), the next few sample their slabs beside it rather
+    // than starting only once it is done: one admitted group at a time left the door idle for each group's slabs.
+    private const int ForcedAdmissions = 4;
 
     /// <summary>The finest spacing, in metres, of a final lattice along its longest axis: a part smaller than the lattice
     /// would resolve bakes at this spacing unless an instance declares a finer detail (<see cref="SdfInstanceRange.Detail"/>).
@@ -589,11 +594,12 @@ public sealed partial class SdfMeshPathBake {
     private bool m_finishedOnce;
     private int m_awaiting;
 
-    /// <summary>Gets whether the work the bake owes the frame is work an author awaits: an edit or a reload replaced the
-    /// program after the bake had once finished, and the groups it owes the views since (the changed forms drawing nothing
-    /// of their own, and their first details) have not all landed. A boot's arrival and ordinary streaming are not. Read
-    /// from any thread.</summary>
-    public bool Awaited => ((Volatile.Read(location: ref m_awaiting) != 0) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
+    /// <summary>Gets whether the work the bake owes the frame is work an author awaits: the boot's own arrival, before the
+    /// bake has once finished, or an edit or a reload that replaced the program after it had, while the groups it owes the
+    /// views (the forms drawing nothing of their own, and their first details) have not all landed. A cold bake's world is
+    /// holes until it lands, so the author and the player wait on it as on an edit; ordinary streaming in play is not
+    /// awaited. Read from any thread.</summary>
+    public bool Awaited => (((Volatile.Read(location: ref m_awaiting) != 0) || !Volatile.Read(location: ref m_finishedOnce)) && ((OwedGroups > 0) || (Volatile.Read(location: ref m_firstDetailsOwed) > 0)));
     // A claim on the program the bake meshes, for pool work that reads it outside the gate, while its field is still the
     // one the work was queued for; null once the bake adopted another field or was retired. The caller releases it.
     private SdfProgram? ClaimProgram(long field) {
@@ -1502,23 +1508,37 @@ public sealed partial class SdfMeshPathBake {
                     // to finish past its admission, at least its lattice's share of its refinement (its fine samples are
                     // not known until it is planned), and a readback window, so the groups in flight never hold the
                     // room their own refinements and answers need (FinishSpareOf).
-                    if (!group.Memory.TryReserve(peak: peak, spare: FinishSpareOf(final: group.Final!))) {
-                        // With nothing of the bake admitted, the group is admitted whatever the pool holds, as the
-                        // process's one forced job, so the bake always progresses; while another bake holds that
-                        // allowance this one waits for it, as it waits for room. The library's cache stays: the
-                        // groups following a leader take its mesh from there rather than baking it again.
-                        if ((admitted > 0) || !group.Memory.TryReserveForced(peak: peak)) {
-                            if (!group.DeferredReported) { SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: peak, residency: Residency, selector: group.Selector); group.DeferredReported = true; }
+                    // While a heavier residency's bake waits for room, this one takes none of it (HeavierWantsRoom).
+                    if (HeavierWantsRoom() || !group.Memory.TryReserve(peak: peak, spare: FinishSpareOf(final: group.Final!))) {
+                        // With fewer than ForcedAdmissions of the bake admitted, the group is admitted whatever the pool
+                        // holds, as the process's forced job, held to the machine's floor, so the bake always progresses
+                        // and keeps the refinement door fed while one group refines; while another bake holds that
+                        // allowance, or a heavier residency's bake wants room (WantsRoom), this one waits for it, as it
+                        // waits for room. The library's cache stays: the groups following a leader take its mesh from
+                        // there rather than baking it again.
+                        if (!WantsRoom() || (admitted >= ForcedAdmissions) || !group.Memory.TryReserveForced(peak: peak)) {
+                            if (!group.DeferredReported) {
+                                SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: peak, residency: Residency, selector: group.Selector);
+                                group.DeferredReported = true;
+                                group.DeferredAt = Stopwatch.GetTimestamp();
+                                m_accounts.Deferrals++;
+                            }
                             admissionWaits = true;
                             continue;
                         }
                         // The admission holds all its slabs need, so the allowance passes on at once, whatever the passed
                         // total holds: a group sampling its slabs never keeps a refinement, which finishes an admitted
-                        // group, from being forced, and the bake holds one such admission at a time (admitted is zero).
-                        // The refinement queue's door runs once the take leaves the gate (forcedPassed).
+                        // group, from being forced, and the bake holds at most ForcedAdmissions such admissions, so what
+                        // they stand past the room is bounded by their count. The refinement queue's door runs once the
+                        // take leaves the gate (forcedPassed).
                         group.Memory.PassForced(finishes: true);
                         forcedPassed = true;
+                        m_accounts.ForcedAdmissions++;
                         if (!group.DeferredReported) { SdfMeshBakeReport.AdmittedAlone(account: HostAccount, peak: peak, residency: Residency, selector: group.Selector); }
+                    }
+                    if (group.DeferredAt != 0L) {
+                        m_accounts.AdmissionWaitTicks += (Stopwatch.GetTimestamp() - group.DeferredAt);
+                        group.DeferredAt = 0L;
                     }
                     group.DeferredReported = false;
                     group.Admitted = true;
@@ -1853,6 +1873,22 @@ public sealed partial class SdfMeshPathBake {
             Refine(dispatched: request.Samples, group: group, request: in request, values: values);
         }
         Account(since: answered, stage: BakeStage.Answer);
+    }
+
+    /// <summary>Describes where the bake's work and waits go while it runs, as its done line counts them: its weight against
+    /// other residencies' bakes, its groups admitted, on their way, in flight, on the workers and holding a lattice, the
+    /// shared pool's and refinement door's depth, then its stages' thread seconds, what ended each take, the host
+    /// account's refusals with the groups deferred and admitted past the room and the time the deferred groups waited for
+    /// room, the kernels' GPU time and the bounds' walks and instructions.</summary>
+    /// <returns>One line, beginning <c>bake-work</c>.</returns>
+    public string DescribeWork() {
+        int queued, answers, running, idle;
+
+        lock (WorkGate) { (queued, answers, running, idle) = (WorkQueue.Count, AnswerQueue.Count, RunningItems, IdleWorkers); }
+
+        var (flying, working, admitted, awaiting, offering) = m_tally.Read();
+
+        return $"bake-work weight={Weight:0.000} admitted={admitted} awaiting={awaiting} flying={flying} working={working} offering={offering} pool=[queued:{queued},answers:{answers},running:{running},idle:{idle}/{Workers}] refinements=[waiting:{Refinement.Waiting},refining:{Refinement.Refining}]{m_accounts.Describe(dispatches: null)}";
     }
 
     /// <summary>Describes the bake: its groups, the work it dispatched, and its meshes' triangles, vertices and bytes,
@@ -2872,7 +2908,15 @@ public sealed partial class SdfMeshPathBake {
 
         if (refusal is null) {
             try {
-                if (final.PlannedFine > 0L) { points = final.Sampled!.RefinePlanned(); }
+                if (final.PlannedFine > 0L) {
+                    points = final.Sampled!.RefinePlanned();
+
+                    var (thin, patches, region) = final.Sampled.FineCauses;
+
+                    _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: thin);
+                    _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: patches);
+                    _ = Interlocked.Add(location1: ref m_accounts.FineRegion, value: region);
+                }
                 if (points.Length == 0) {
                     points = ChooseSurfaceRows(final: final);
                 } else {
@@ -4090,6 +4134,9 @@ public sealed partial class SdfMeshPathBake {
         // The affine walks the group's bounds took across its lattices and the boxes they settled past the interval
         // reading (Classify), which decide whether its next lattice asks the affine reading at all.
         public (long Walks, long Settled) AffineTrial { get; set; }
+        // Whether a lattice of the group stopped its bounds' walks for not paying (Classify), after which its later
+        // lattices are sampled whole (QueueBounds). Under the gate.
+        public bool BoundsPricedOut { get; set; }
         // The final lattice's contour, its material cut, the points the cut's round samples, and their answers so far.
         private RentedScope? m_contourProducts;
         private RentedScope? m_meshProducts;
@@ -4187,6 +4234,8 @@ public sealed partial class SdfMeshPathBake {
             Settle();
         }
         public bool DeferredReported { get; set; }
+        // When the account first deferred the group's admission (a Stopwatch timestamp), zero once admitted; under the gate.
+        public long DeferredAt { get; set; }
         // The least peak the group's admission reserves, raised each time the account refused one of its stages
         // (Readmit) to what it held then and the bytes refused; zero for a group never refused.
         public long PeakFloor { get; set; }

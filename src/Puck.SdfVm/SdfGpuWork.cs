@@ -70,8 +70,8 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// volume's jobs while it owes the views their first light (<see cref="SdfMeshIrradiance.OwesFirstLight"/>). False by
     /// default; a client owed only some of its work answers false and takes that work in its own owed take.</summary>
     bool OwesAll => false;
-    /// <summary>Gets whether the work the client owes the frame now is work an author awaits: an edit's or a reload's
-    /// bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
+    /// <summary>Gets whether the work the client owes the frame now is work an author awaits: a cold boot's, an edit's or a
+    /// reload's bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
     /// (<see cref="SdfGpuWork.AwaitedShare"/>). False by default.</summary>
     bool Awaited => false;
     /// <summary>Returns whether a taken job is convergence work of a holder standing on its floor rung (such as probe

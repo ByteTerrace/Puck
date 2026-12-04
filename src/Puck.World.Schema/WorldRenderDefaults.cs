@@ -244,10 +244,10 @@ public sealed record WorldRenderLane(
 /// sky view asking for it draws. Declared, the boot world builds it from the start; absent, a product is built with the
 /// defaults only once a sky view asks for it, and a world nothing views from afar builds none.</param>
 /// <param name="AwaitedWorkShare">The share of the frame's idle GPU time (what its own work leaves of the display's
-/// period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the
-/// views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to
-/// its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and
-/// streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance.
+/// period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a
+/// reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed
+/// allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period;
+/// streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance.
 /// Read off the live definition every frame.</param>
 /// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
 /// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
