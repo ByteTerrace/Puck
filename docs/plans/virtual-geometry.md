@@ -1,6 +1,6 @@
 # Virtual geometry
 
-Unifies demand tiers (`SdfMeshTier`) and collapse levels (`SdfMeshCollapse`) into one error-budgeted chain of rungs per shape, adds tight bounds for skinned draws, and introduces far-field parents and per-draw clusters. Built: selection-mark triangle counters (`SdfWorldTables.ObserveSelectionMarks`), within-tier collapse rungs (`SdfMeshCollapse.CellShares`), and view-side mesh clusters (G9 views).
+Unifies demand tiers (`SdfMeshTier`) and collapse levels (`SdfMeshCollapse`, `SdfMeshCollapse.CellShares`) into one error-budgeted chain of rungs per shape, adds tight bounds for skinned draws, and introduces far-field parents and per-draw clusters (`SdfWorldTables.ObserveSelectionMarks`).
 
 ## One error budget along one chain
 

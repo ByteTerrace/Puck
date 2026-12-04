@@ -33,8 +33,9 @@ public static class FormatSelection {
         }
         return paths;
     }
-    public static int Run(string root, string configuration, string manifest, HashSet<string> selected, bool check) =>
+    public static int Run(string root, string configuration, string manifest, HashSet<string> selected, bool check, bool allowUnchecked = false) =>
         Run(
+            allowUnchecked: allowUnchecked,
             check: check,
             configuration: configuration,
             root: root,
@@ -50,8 +51,16 @@ public static class FormatSelection {
     // its directives. A source outside every project directory needs no project for whitespace and the syntactic
     // passes; for a semantic pass it joins the project that compiles it, and one no project compiles goes through a
     // disposable project too.
-    internal static int Run(string root, string configuration, string[] targets, HashSet<string> selected, bool check) {
+    internal static int Run(string root, string configuration, string[] targets, HashSet<string> selected, bool check, bool allowUnchecked = false) {
+        var optOutCache = new Dictionary<string, bool>(comparer: StringComparer.OrdinalIgnoreCase);
+
+        targets = [.. targets.Where(predicate: target => !FormatSources.IsOptedOut(
+            cache: optOutCache,
+            path: target
+        ))];
+
         var closures = new CompileClosures();
+        var uncheckedSummary = new SemanticUnchecked();
         var standalone = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         var orphans = new List<string>();
         // C# sources are formatted, phase 0 included, only when the selection names a C# pass.
@@ -85,12 +94,14 @@ public static class FormatSelection {
         var result = ((ordinary.Length == 0)
             ? CliExit.Success
             : FormatCommand.RunPhases(
+                allowUnchecked: allowUnchecked,
                 check: check,
                 closures: closures,
                 configuration: configuration,
                 root: root,
                 selected: selected,
-                targets: ordinary
+                targets: ordinary,
+                uncheckedSummary: uncheckedSummary
             )
         );
 
@@ -130,6 +141,25 @@ public static class FormatSelection {
                 )
             );
         }
+
+        if (uncheckedSummary.HasAny) {
+            var parts = new List<string>();
+
+            if (uncheckedSummary.Projects.Count > 0) {
+                parts.Add(item: $"{uncheckedSummary.Projects.Count} project(s) not checked");
+            }
+
+            if (uncheckedSummary.UngroupedFiles > 0) {
+                parts.Add(item: $"{uncheckedSummary.UngroupedFiles} ungrouped file(s) not checked");
+            }
+
+            var resolution = (allowUnchecked
+                ? "allowed by --allow-unchecked"
+                : $"build them in {configuration} or pass --allow-unchecked");
+
+            Console.Error.WriteLine(value: $"format: incomplete — {string.Join(separator: ", ", values: parts)} ({uncheckedSummary.SkippedFiles} file(s) total); {resolution}.");
+        }
+
         return result;
     }
 }

@@ -8,7 +8,16 @@ namespace Puck.Cli.Format;
 // the semantic `null-pattern` and `named-args` passes run as one disk phase that parses, evaluates and compiles each
 // owning project once for both. The exit code is the worst of the phases.
 public static class FormatCommand {
-    internal static int RunPhases(CompileClosures closures, string root, string configuration, HashSet<string> selected, string[] targets, bool check) {
+    internal static int RunPhases(
+        CompileClosures closures,
+        string root,
+        string configuration,
+        HashSet<string> selected,
+        string[] targets,
+        bool check,
+        bool allowUnchecked = false,
+        SemanticUnchecked? uncheckedSummary = null
+    ) {
 
         // Phase 0: the SDK whitespace formatter establishes the .editorconfig baseline (spacing,
         // alignment, newlines) the custom passes then layer bespoke conventions onto. Disjoint concerns —
@@ -36,18 +45,20 @@ public static class FormatCommand {
         return Math.Max(
             val1: result,
             val2: SemanticPhases.Run(
+                allowUnchecked: allowUnchecked,
                 check: check,
                 closures: closures,
                 configuration: configuration,
                 namedArgs: selected.Contains(item: "named-args"),
                 nullPattern: selected.Contains(item: "null-pattern"),
                 rootArgument: root,
-                targets: targets
+                targets: targets,
+                uncheckedSummary: uncheckedSummary
             )
         );
     }
 
-    private static int Run(string configuration, string? fileList, string? only, string root, bool check) {
+    private static int Run(string configuration, string? fileList, string? only, string root, bool check, bool allowUnchecked) {
         var selected = Selection(only: only);
 
         try {
@@ -60,6 +71,7 @@ public static class FormatCommand {
                 return ((listed.Length == 0)
                     ? CliExit.Empty(verb: "format", selection: $"--file-list {CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: fileList))}", why: "lists no source")
                     : FormatSelection.Run(
+                        allowUnchecked: allowUnchecked,
                         check: check,
                         configuration: configuration,
                         root: Directory.GetCurrentDirectory(),
@@ -81,6 +93,7 @@ public static class FormatCommand {
             var full = Path.GetFullPath(path: root);
 
             return FormatSelection.Run(
+                allowUnchecked: allowUnchecked,
                 check: check,
                 configuration: configuration,
                 root: (Directory.Exists(path: full)
@@ -111,7 +124,8 @@ public static class FormatCommand {
     );
 
     public static Command Create() {
-        var check = CliOptions.Check(description: "Write nothing; exit 1 on any drift, and on a rewrite that would introduce syntax errors or a pass that is not a fixed point.");
+        var allowUnchecked = new Option<bool>(name: "--allow-unchecked") { Description = "Allow skipped (not checked) projects or ungrouped files in semantic passes without failing the run." };
+        var check = CliOptions.Check(description: "Write nothing; exit 1 on any drift, on a rewrite that would introduce syntax errors or a pass that is not a fixed point, or on unchecked semantic inputs unless --allow-unchecked is passed.");
         var configuration = CliOptions.Configuration(description: "The build configuration the semantic passes resolve symbols against; its build must already exist.");
         var fileList = CliOptions.FileList(description: "Format only the sources listed in this JSON array of paths; the file and its entries resolve against the working directory.");
         var onlyOption = new Option<string>(name: "--only") { Description = "Run only these comma-separated passes instead of the default set." };
@@ -119,7 +133,7 @@ public static class FormatCommand {
         var command = new Command(
             description: "Format the C# and .puck sources under a tree to Puck's conventions.",
             name: "format"
-        ) { rootArgument, check, configuration, fileList, onlyOption };
+        ) { rootArgument, allowUnchecked, check, configuration, fileList, onlyOption };
 
         command.Detail(detail: $"""
             A .puck source is parsed and printed back in the one layout the language server's
@@ -130,22 +144,24 @@ public static class FormatCommand {
             each project's compile closure as MSBuild reports it for --configuration. Closure
             queries use one MSBuild node; a two-minute deadline stops a stalled query and refuses
             the run without retrying each project from the batch. A project
-            not built in that configuration has its files skipped and named in every mode. A
+            not built in that configuration is reported as not checked by name in every mode,
+            marks the summary incomplete, and exits 1 unless --allow-unchecked is passed. A
             pass whose input has syntax errors, or whose output would add them, is dropped and
             reported, never written. Without --check the run writes: run --check first on a
             tree nobody has swept.
 
-            The tree walk skips generated and vendored directories (bin, obj, artifacts, ...)
-            and the quarantined experimental trees. --file-list replaces <root>; the two do
-            not combine.
+            The tree walk skips generated and vendored directories (bin, obj, artifacts, ...),
+            the quarantined experimental trees, and any subtree carrying a {FormatSources.NoFormatMarker} marker file.
+            --file-list replaces <root>; the two do not combine.
 
             Passes, in the order they run:
               {FormatPasses.Names}
             The default set omits member-groups and the vertical line-wrappers
             logical-lines, arg-lines and ternary-lines.
 
-            Exit codes: 0 clean or written; 1 drift under --check, or a skipped rewrite;
-            2 a missing root, an unreadable or unparseable source, or a tool failure.
+            Exit codes: 0 clean or written; 1 drift under --check, a skipped rewrite, or
+            unchecked semantic inputs without --allow-unchecked; 2 a missing root, an
+            unreadable or unparseable source, or a tool failure.
             """);
         command.Validators.Add(item: result => {
             if (
@@ -180,6 +196,7 @@ public static class FormatCommand {
             }
         });
         command.SetAction(action: parseResult => Run(
+            allowUnchecked: parseResult.GetValue(option: allowUnchecked),
             check: parseResult.GetValue(option: check),
             configuration: parseResult.GetRequiredValue(option: configuration),
             fileList: parseResult.GetValue(option: fileList),

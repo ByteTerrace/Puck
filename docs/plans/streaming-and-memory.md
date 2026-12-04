@@ -1,6 +1,6 @@
 # Streaming and memory
 
-Residency and memory accounting operate as one system under `MemoryAccount`, `GpuDeviceMemoryWork`, `SdfMeshDemand` and `SdfMeshTier`. Steps 0–3 (the `seams` route instrument, per-segment device readings and `MemoryAccount.ReadPools`, disjoint physical-row accounting, and one reservation across residencies) and the core of source tiles (`WorldPlacementStamper.SourceTilesOf`) and mapped sparse regions are built. Settled rules live in [residency decisions](../decisions/residency.md).
+Residency and memory accounting operate as one system under `MemoryAccount`, `GpuDeviceMemoryWork`, `SdfMeshDemand` and `SdfMeshTier` (`WorldPlacementStamper.SourceTilesOf`). Settled rules live in [residency decisions](../decisions/residency.md).
 
 ## How the bars are read
 
@@ -669,12 +669,12 @@ staging and capture to demand in this order:
     with at least one real skip in a still scene; a record silenced on purpose
     is caught.
 
-Built: the frame prepares only the residencies it reads, in rounds
-(`RenderGraphRuntime.ProduceFrame`, `RenderGraphRuntime.PrepareReaders`), serves
-the residencies that owe a capture one a frame (`SdfWorldResidency.OwesPreparation`),
-advances a residency read again by the frames nothing read, and keys exposure
-by the slot's generation; `world.counters sdf.captures` reads residencies held
-against captures run. Still open: the hidden arrival render
+`RenderGraphRuntime.ProduceFrame` and `RenderGraphRuntime.PrepareReaders`
+prepare only the residencies a frame reads, in rounds, and serve the residencies
+that owe a capture one a frame (`SdfWorldResidency.OwesPreparation`). A
+residency read again advances by the frames nothing read, and exposure is keyed
+by the slot's generation. `world.counters sdf.captures` reads the residencies
+held (`sdf.captures.held`) against the captures run (`sdf.captures.run`). Still open: the hidden arrival render
 (`WorldViewGraphHost.ReserveArrivals`) is not yet replaced by staging by demand
 (step 6), so a minimum prepares but only a render stages; standalone session
 screens and boot-world sessions are still filmed in the host's capture
@@ -717,8 +717,7 @@ reduced mode. After consumer minimums and pixel-share demand are in place:
    multi-viewer sharing (one covering image or separate ones), picking and next
    frame's reprojection all agree, including when the window crosses the near
    plane.
-2. **An authored table for what a nested view gives up.** The first half is
-   built: the two engine constants are deleted, and `render.nested`
+2. **An authored table for what a nested view gives up.** `render.nested`
    (`WorldNestedViewQuality` rows by presented share of the display height,
    read by `WorldRenderSettings.NestedRestriction`) says what a nested view
    gives up, with a neutral default that restricts nothing and two rows
@@ -854,10 +853,9 @@ option C is not built. Under it:
   the group's inputs like any identity, and both products come from the one
   contouring path: there is no second mesher for floors.
 - **A rung past the floor keeps what the contour can find, and no more.**
-  Built: the lattice's sheet refinement still runs there, held to a share of
-  the tier's cell, and a rung that meshes nothing owes the rung below it down
-  to the floor (`SdfMeshPathBake`'s tier decision), so a whole group never
-  vanishes because its cells grew. Not built: a part thinner than a cell
+  `SdfMeshPathBake`'s tier decision keeps sheet refinement at a share of the
+  tier's cell and falls back toward the floor when a rung meshes nothing. Not
+  built: a part thinner than a cell
   inside a group that still meshes is lost at that rung, at the distance where
   the cell is under half a pixel. The remedy is the outward offset the field
   levels experiment aimed its contours with
@@ -1662,10 +1660,11 @@ step 10): the valley's north-west wall cannot reach the 1.56 m spacing its
 relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
 is the fix at the cause, not a larger budget (the terrain pass's report on
-[what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). Its core is built (`WorldPlacementStamper.SourceTilesOf`,
+[what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). The
+source-tile core stands (`WorldPlacementStamper.SourceTilesOf`;
 [the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
-remains). It needs nothing below. The second is the floor
-(step 5), which needs only step 3, built.
+remains) and needs nothing below. The second is the floor (step 5), which is
+unblocked.
 
 A step's number is its name, which other pages cite, and it stays when the
 order changes. The rows of [the open build order](#open-build-order) are in
@@ -1696,8 +1695,8 @@ gigabyte of elastic room the region refused hundreds of meshes even warm, and
 a refused group that keeps
 no floor shows a hole until step 5 lands. Step 5 needs only step 3 and claims relief only after
 step 7, so it lands ahead of steps 4 and 7. The selection counters
-(`SdfWorldTables.ObserveSelectionMarks`), which size a floor, are built, and so is the other half of gap 3,
-the distant shadow map of [the terrain pass](terrain-pass.md#open-order-of-work).
+(`SdfWorldTables.ObserveSelectionMarks`) size a floor, and the other half of gap 3,
+the distant shadow map, is [the terrain pass](terrain-pass.md#open-order-of-work)'s.
 
 Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
@@ -1950,40 +1949,20 @@ distinguish a hole in a buffer, a returned page and actual physical release.
 
 #### Sparse backing design for review
 
-**Status and scope.** Built: the contiguous fallback, one device retirement
-timeline and destination page generation proofs (pieces 1 and 2 below), the
-native pool's pressure trim and Vulkan's ordered binding door (piece 3), and
-the device's one retirement for released residencies (`GpuDeviceRetirement`,
-on `GpuRetirementQueue`). Direct3D 12 has a mapped destination
-(`IGpuMappedBuffer`, `DirectXGpuMappedBuffer`, created through
-`IGpuBufferFactory.TryCreateMapped` at reserved resources tier 2 or above): one
-reserved buffer of the region's `GpuRegion.MostBytes` whose 1 MiB chunks map to tile runs
-of the heap arena's tile-only heaps (`DirectXHeapArena.PlaceTiles`), each run
-admitted and counted like any heap range. A `GpuRegion` created `mapped` grows
-by mapping chunks and shrinks by unmapping them, with no carry and no
-replacement; the mesh region fits its chunks to its placements
-(`SdfMeshRegionStore.Cover`), so a forgotten mesh's chunk leaves the pool
-wherever it lay, and the probe scene grows in place. The page authority has one
-page a chunk. Reservation credit still counts the whole tile heap a new run
-opens (M2's page-only credit is not built), and nothing compacts physical
-pages. On Vulkan a device with a sparse-capable queue enables both sparse
-buffer features (`VulkanLogicalDeviceFactory.FeatureIndicesOf`), and its
-mapped destination is a sparse buffer (`VulkanGpuMappedBuffer`) whose 1 MiB
-chunks bind page runs of the arena's page blocks
-(`VulkanMemoryArena.PlacePages`) through `VulkanLogicalDevice.QueueSparse`,
-which the queue's door issues before anything it hands over; a chunk's pages and
-the buffer itself are released only through the arena's sparse retirement
-(`VulkanMemoryArena.RetireSparse`), behind the device timeline's value for the
-bind that let them go. Every region is held to the storage view a kernel can
-size (`GpuRegion.MostBytes`, from `IGpuBindings.MaxStorageBufferBytes`): on the
-RTX 4070 NVIDIA's Vulkan driver reports a `maxStorageBufferRange` of 2^32 - 1
-but answers `GetDimensions` with zero past 2 GiB, so the first windowed boot,
-whose region reserved just under 4 GiB, drew nothing; held under 2 GiB it
-draws. `--withhold-gpu mapped-buffers` runs the contiguous path on the same
-device for the comparison. The 4070 readings
-support this direction; the Deck column is driver-source evidence, and the
-2060's is owed from the player build. Absence of
-pageable device-local memory does not disqualify sparse buffers: Puck must
+**Scope and remaining work.** Mapped destinations (`DirectXGpuMappedBuffer`,
+`VulkanGpuMappedBuffer`), `GpuBufferPages` leases, `GpuMemoryPool.Trim` and
+`GpuDeviceRetirement` live in
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing).
+Reservation credit still counts the whole tile heap a new run opens (M2's
+page-only credit is not built), and nothing compacts physical pages. Every
+region is held to the storage view a kernel can size (`GpuRegion.MostBytes`,
+from `IGpuBindings.MaxStorageBufferBytes`): on the RTX 4070 NVIDIA's Vulkan
+driver reports a `maxStorageBufferRange` of 2^32 - 1 but answers
+`GetDimensions` with zero past 2 GiB, so a region is held under 2 GiB.
+`--withhold-gpu mapped-buffers` runs the contiguous path on the same device
+for comparison. The 4070 readings support this direction; the Deck column is
+driver-source evidence, and the 2060's is owed from the player build. Absence
+of pageable device-local memory does not disqualify sparse buffers: Puck must
 unbind and free its allocations, rather than rely on overcommit.
 
 **The choice.** Preserve `SdfMeshRegionArena` as the one mesh placement store,
@@ -2315,10 +2294,10 @@ across worlds; those remain explicit costs of the chosen shader path.
 
 ##### Invariants and their enforcement
 
-The page leases, the device timeline's release proof, the pool's trim, the
-binding door and both backends' mapped destinations are built; page-only
-reservation and physical compaction are still **proposed**, and no row is
-qualified on hardware yet. The reviewer checks the state machine
+Page-only reservation and physical compaction are still **proposed** (mapped
+destinations and the retirement timeline live in
+[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)),
+and no row is qualified on hardware yet. The reviewer checks the state machine
 before each remaining piece, and the implementation gets the GPU-lifetime review
 that [the hazards](../development/hazards.md#silent-invariants) requires.
 
@@ -2370,9 +2349,7 @@ exact coverage for an external region's disjoint writes before sparse
 external targets are used, and revision-aware lease checks before sparse
 churn is enabled.
 
-**The design review's rows still to build.** The rows for leases, the
-retirement timeline, absent moved meshes, the Vulkan timeline and the tier-2
-floor are built (above).
+**The design review's rows still to build.**
 
 | Finding | Answer and enforcement to build |
 |---|---|
@@ -2471,10 +2448,10 @@ whose meshes are not stored shows the last complete scene or the fallback image
 until the place's floors and lighting stand, and the same holds when a mesh
 cannot be derived at all.
 
-**What remains.** The floor, the ladder past it, the one placement per world
-and the region's order of giving way are built, and
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
-describes them. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
+**What remains.**
+[The handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
+describes the floor, the ladder past it, the one placement per world and the
+region's order of giving way. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
 region words by about a seventh on paper; its reading belongs beside
 `world.residency`'s `region-named` before and after.
 

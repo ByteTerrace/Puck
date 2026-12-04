@@ -1,10 +1,9 @@
 # Replication and the wire
 
-One generated wire definition (`WireRecordGenerator`, `[WireRecord]`) for codecs, exact quantized deltas, digests, and interest-budgeted streams. Steps 1–2 (generator + checkpoint codec conversion, leaving only the envelope hand-written) and `WorldOwnBodyStream` / `WorldOwnBodyReceiver` are built.
+One generated wire definition (`WireRecordGenerator`, `[WireRecord]`, `WorldOwnBodyStream`, `WorldOwnBodyReceiver`) for codecs, exact quantized deltas, digests, and interest-budgeted streams.
 
 ## The decisions
 
-Decision 1, one definition generates every codec, is built (`WireRecordGenerator`).
 Decisions 2 to 9 are the design the open steps build.
 
 ### Decision 2: the wire form of a value

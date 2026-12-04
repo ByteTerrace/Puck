@@ -1,6 +1,6 @@
 # A multi-seat client
 
-Four local seats on one `--connect` client joined to remote authorities under per-seat identities, sharing one world replica per distinct world. Built: step 1 (`TransferScope.Party` boot join and per-seat input routing on `WorldSeatAuthorityRouter`), per-run session-qualified client authority identities (`<domain>/<subject>/<session>`), deterministic stream-liveness reconnect-grace retirement (`ReclaimExpiredParks`), jittered peer delivery schedule (`--peer-jitter-ms`/`--peer-jitter-seed`), authority-state remote seat judging (`WorldSeatSenses`, `PoseSpawn`), and first-pass own-body prediction (`WorldSeatPrediction`, `WorldOwnBodyStream`).
+Four local seats on one `--connect` client joined to remote authorities under per-seat identities, sharing one world replica per distinct world (`WorldSeatAuthorityRouter`, `WorldSeatPrediction`, `WorldOwnBodyStream`).
 
 This memo's decisions owe a cross-family review, which runs beside the build because [decision 2](#decision-2-a-member-proves-its-own-identity) is a trust boundary.
 
@@ -231,15 +231,6 @@ overrides.
 | Unproven co-seats are admitted | The guest count on the federated-authority admission row |
 | A secret is kept from co-seats | The cap on members per client on the row that admits to the secret's world |
 
-## Built: decisions 7 to 9
-
-A client's per-run federation identity and its travellers' lapse on the
-authority's tick (decision 7), a remote seat judged by its authority's state
-(decision 8), and a remote seat predicting its own body with the authority's
-own step (decision 9) are built, and recorded in
-[the worlds and federation register](../decisions/worlds-and-federation.md#a-clients-federation-identity-is-per-run-and-its-travellers-lapse-on-the-authoritys-tick).
-Their follow-ups are step 6 below.
-
 ## Decision 10: a route authors its party
 
 **What must be decided.** How a route written for one body is played by four
@@ -281,7 +272,7 @@ the check.
 3. **Step 3 — One stream and mirror per world.** Extend `WorldFederationRequest.ObserveTraveler` to a set of route credentials per client per world; compose a union `WorldRecipientView` tagging each disclosed row with a seat visibility mask; share one client mirror, residency, mesh store and group byte budget (`WorldInterestFrame`) across co-located seats; withdraw rows whose mask empties on departure. *Check:* 4 co-located seats open 1 observation and 1 mirror with near-1-seat delivery bytes; private row carries only its entitled seat's bit.
 4. **Step 4 — Onward handoff of one seat.** When one seat crosses from host A to host B, leave the other three seats' stream untouched without re-priming; host B admits the seat as A's guest until the seat answers B's challenge on the new routed lane. *Check:* 2 streams open, 0 re-primes on host A, leaving seat upgrades to its own grants on host B.
 5. **Step 5 — Seat-masked presentation & authored caps.** Filter presentation panes by seat visibility masks, add per-client member caps on admission rows (for worlds requiring secrecy between co-seats), and ship standard templates. *Check:* windowed leg shows private row only in its entitled pane; capped world refuses second co-seat by name.
-6. **Own-body prediction follow-ups (decision 9):**
+6. **Own-body prediction follow-ups (decisions 7 to 9, in [the worlds and federation register](../decisions/worlds-and-federation.md#a-clients-federation-identity-is-per-run-and-its-travellers-lapse-on-the-authoritys-tick)):**
    - Resolve non-boot crossed worlds (garden, city, moon) from the package by content pin so `WorldSeatPrediction` predicts across crossings, not just the boot world.
    - Move `WorldOwnBody` to digest-first answers ([replication](replication.md#decision-7-the-seats-own-body), its step 6) and confirm `puck benchmark --route debug --remote local --headless --jitter-ms 250 --seats 4` arrives on every chapter across seeds, the city painting in about its quiet tick count.
 ## Open questions and their owners

@@ -3063,13 +3063,13 @@ frames. Nothing of the plan is built.
   lane first writes the failing scenario.
 - [medium] The rest of the way home
   ([decision](../decisions/play.md#portals-and-their-panels)): the carried way
-  back, the `$origin` door and its return to another host are built, and the
-  moon's frame is one. Left: a `portal.return [all]` verb over the same record,
-  which needs a standing arrival out of the answered origin face for a
-  traveller at no door, and the labs' way-back frames as origin routes once the
-  gallery routes its portals to the labs. Check: a crossing from the world-link
-  lab to the moon and back lands before the lab's door, with the two on one
-  host and on two; one from the debug world's lawn lands on the lawn.
+  back and the `$origin` door are built, and the moon's frame is one. Left: a
+  `portal.return [all]` verb over the same record, a way back to an origin on
+  another machine (the record names the authority, not a reference that
+  reaches it), and the labs' way-back frames as origin routes once the gallery
+  routes its portals to the labs. Check: a crossing from the world-link lab to
+  the moon and back lands before the lab's door; one from the debug world's
+  lawn lands on the lawn.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.
@@ -3389,10 +3389,10 @@ decision 3a. Then the researcher brief's priorities
   restricted row from the authority's whole replica) and designs one door: the
   authority decides a cut from what a stream was delivered and can no longer
   read, the cut reaches the viewer in order with the content, and content
-  travels with the right to show it as one value. Steps 1, 2 and 6 are built
-  (all but the lease after a lost connection, which the lane that next works
-  remote observation builds; `WorldSceneProof`'s offscreen checks not yet run).
-  Next: step 3.
+  travels with the right to show it as one value. Steps 1, 2, 3 and 6 are
+  built (all but the lease after a lost connection, which the lane that next
+  works remote observation builds); step 3's and step 6's offscreen checks
+  are not yet run, and the session cut lab stages them. Next: step 4.
 - [medium] The authority's population revision crosses to recipients whose
   view hides bodies (`WorldSessionSink`, `WorldPeerHost` stamp
   `Population.Revision`), leaking a bit per hidden change; a recipient is shown

@@ -15,7 +15,6 @@ Note: interactions proven on the old debug world (`experimental/debug-world/`) m
 
 ## Physics & celestial worlds (open items)
 
-Built: gravity area forms, blending/state-bound areas, `timedMove` launches, `FixedConicOrbit` rails, delayed `follows`, `GravityTide`, and `WorldRenderLightSource` stars as worlds. Open:
 1. **Leave rails with velocity & fit new orbit.** Wire `FixedConicOrbit.TryFit` / `TryScalePeriod` on rejoin, store fitted orbit elements in a taped state row (so checkpoints/replays preserve them), and add a body velocity door so leaving rails preserves orbital velocity.
 2. **Valley sun dimming & eclipses.** Allow the valley's two-track key light (`day` × `altitude`) to multiply by followed `sunLight` so `sun.switch 0` dims the valley after light-travel delay; author planetary eclipse attenuation from orbital phases.
 3. **Checkpoint in-flight delayed follows.** Persist pending delayed-follow queues in authority checkpoints so a restore delivers values at the exact tick an unrestored run does.
@@ -46,9 +45,7 @@ The valley's sun dimming with the switch is item 2 of the physics list above.
 
 ## Simulation follows attention
 
-Built: `WorldAttention`, `WorldTick.Lapse`, `WorldMachineAttention` and
-`WorldAutonomyFar` ([decision](../decisions/worlds-and-federation.md#simulation-follows-attention)).
-Each step names the check that shows it worked:
+Attention-driven simulation runs through `WorldAttention`, `WorldTick.Lapse`, `WorldMachineAttention` and `WorldAutonomyFar` ([decision](../decisions/worlds-and-federation.md#simulation-follows-attention)). Each step below names the check that shows it worked:
 
 1. **Worlds joined by an adjacency lapse together.** The moon and the debug
    world share the `sky` seam, so neither lapses as an instance; lapse the pair

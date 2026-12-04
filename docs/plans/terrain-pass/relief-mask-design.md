@@ -10,8 +10,7 @@ This memo reads the instruction as built, says why patching it does not
 converge, and designs the form that replaces it. A design review of the
 memo's first draft found six flaws in that design before it was cut short;
 this revision closes each at its cause and
-[answers them one by one](#the-design-reviews-findings-answered). Steps 1
-and 2, which fix defects that exist without any mask, are built; the construct
+[answers them one by one](#the-design-reviews-findings-answered). The construct
 itself (step 3 onward) is a design, parked for a step-back.
 
 A second design review then found seven more flaws in this revision.
@@ -49,8 +48,8 @@ two differ, the step back is the current recommendation.
   in the wrong units under a scaled stamp. A later shape in the same chain can
   take the charge. And the program's raw door trusts lanes the builder
   computes, such as a scale's distance correction and the noise's
-  normalization. All three hit unmasked reliefs too, and the first two
-  migration steps, now built, fixed them before the construct changes.
+  normalization. All three hit unmasked reliefs too, and the lane contract and
+  the relief point-factor charging closed them before the construct changes.
 - **One ruling this rests on.** The lead ruled that an unmasked noise relief
   after a fold is refused, as cellular relief already is, because no step
   bound covers the jump at a fold's seam. A `puck.sdf.v1` document can write
@@ -242,9 +241,9 @@ every stamp of a document, compiled once.
 
 ### How a mask travels with its relief
 
-`SdfProgramBuilder.NoiseDisplace` takes the relief's masks as an argument.
-`TerrainRelief`, the plan's successor to `NoiseDisplace`, takes the same
-argument.
+`SdfProgramBuilder.NoiseDisplace` takes the relief's masks as an argument. It
+stays the only noise relief op: [the terrain pass](../terrain-pass.md#one-relief-three-consumers)
+extends `SdfOp.NoiseDisplace` and adds no separate terrain relief op.
 
 A program holds four kinds of data beside its instructions today: a convex
 polygon's vertices, a sweep's curve, a path's edges and a sampled binding.
@@ -406,8 +405,9 @@ Three rules make the analysis compute this.
   compiles read that value. The door refuses an instruction whose packed
   normalization is not the derived one. Cellular relief already has such a
   value (`SdfCellDisplacement`).
-  [Step 1](#1-the-program-door-derives-every-lane-the-builder-computes) makes
-  the same rule general.
+  `SdfProgram.LaneContractOf`
+  ([the Lipschitz reference](../../rendering/sdf/reference/lipschitz-and-field-correctness.md))
+  makes the same rule general.
 
 What the refusal turns away is narrow. A creation emits its noise relief after
 the stamp's prefix and its sine relief after a reset, a translation and a
@@ -649,46 +649,11 @@ Steps 4 and 6 own those.
 ## Migration steps
 
 Each step is one change that leaves the tree working, with the check that
-shows it did. Steps 1 to 3 fix defects that exist without any mask.
-
-### 1. The program door derives every lane the builder computes
-
-Built. Every operation and shape type has one row in the lane contract
-(`SdfProgram.LaneContractOf`, `SdfLaneContract`), written as switches with no
-row that admits by default. A row classes each lane as authored (checked
-against the builder's domain), derived (recomputed by the function the builder
-calls, `SdfDerivedLanes`, and compared bit for bit), unit (within
-`SdfProgram.UnitLengthTolerance`, which admits the fixed-point encoding
-boundary's 2⁻¹⁶ normalization), zero, or written by the program itself (a side
-table's place, a scope's baked scale, which `AnalyzeLipschitz` now writes
-whatever the caller supplied, and a mask's band words). The noise relief is
-decoded at the door into `SdfNoiseDisplacement`, which derives its
-normalization and validates its domains; the analysis reads its slope from
-that value, and the CPU evaluator's compile reads the lane the door compared.
-`SdfLaneContractLawTests` holds the two reviews' streams as laws and nudges
-every derived, zero and unit lane of every instruction `SdfEncodingProbe`
-emits, each refused.
-
-What the contract cannot derive: a glyph's sampling correction comes from its
-atlas's pixels, which a program names only by hash, so the door checks its
-range alone.
-
-### 2. A relief is charged at its own instruction, through its chain's point factor
-
-Built. `SdfProgram.AnalyzeReliefPointFactors` gives the point factor of every
-relief (cellular, noise and sine), and `AnalyzeLipschitz` adds each one's slope
-times that factor at its own instruction in every chain; the chain product for
-`NoiseDisplace` and `Displace` and its shape-free test are gone. A relief after
-an operation the analysis cannot bound is refused by name, naming that
-operation. `SdfDocumentDecoder` refuses a `puck.sdf.v1` relief that follows a
-`cellJitter` with no `reset` between them at decode (`SdfRefusal.ReliefAfterFold`),
-naming both ops. The mask slopes the noise relief adds are still the built
-table's, per field unit, until step 4. `SdfLaneContractLawTests` holds the
-three gradient witnesses and the fold refusals, and
-`ReliefStepBoundLawTests` holds the stamped scope's bound equal to
-`CreationNoiseDocument.StepFactor` at scales 1, 64 and 1/64, masked and not.
-A relief after a fold stays refused, and what would admit it is recorded in
-[the register](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
+shows it did. The program lane contract (`SdfProgram.LaneContractOf`,
+`SdfDerivedLanes`, `SdfNoiseDisplacement`) and relief point-factor charging
+(`SdfProgram.AnalyzeReliefPointFactors`, `SdfRefusal.ReliefAfterFold`) live in
+[the Lipschitz reference](../../rendering/sdf/reference/lipschitz-and-field-correctness.md)
+and [the register](../../decisions/engine-design.md#a-reliefs-mask-scales-its-displacement-and-adds-no-surface).
 
 ### 3. An instruction and its operand travel as one value
 
@@ -747,7 +712,7 @@ alongside):
 - A mask edit changes the group's geometry key, and an excerpt that copies a
   masked relief twice reads the same weight under both copies.
 - The debug world boots headless, and the north-west sector's recorded scope
-  bound is what it was after step 2.
+  bound is what it is under the relief point-factor charging.
   `puck mesh audit --cpu --world worlds/debug --prototype valley-north-west`
   shows no new open edges or slivers.
 
@@ -860,7 +825,7 @@ window as step 6.
   compiled instructions and rounded outward, which is what the design
   review's thin ellipsoid needs.
 - **The encoding probe** (`SdfEncodingProbe`) and the packed-contract law
-  (`SdfPackedContractLawTests`): reused to show the lane contract of step 1
+  (`SdfPackedContractLawTests`): reused to show [the lane contract](../../rendering/sdf/reference/lipschitz-and-field-correctness.md)
   covers every lane an emitter packs.
 - **The lattice's bound regions** (`SdfLatticeRegion.Bound`): reused for the
   band's bake part.
@@ -874,7 +839,7 @@ window as step 6.
 
 ## Found beside the mask
 
-Steps 1 and 2 closed the sine relief's stolen charge, the raw door's trust in
+The lane contract and the relief point-factor charging closed the sine relief's stolen charge, the raw door's trust in
 derived lanes and the scale's smallest axis spelled in several places
 (`SdfDerivedLanes.ScaleCorrection` is now the one place).
 
@@ -886,9 +851,9 @@ derived lanes and the scale's smallest axis spelled in several places
   step 5, whose check reports the shortfall if there is one.
 - **What would let a relief follow a fold again?** A marcher and a bake that
   handle a seam's jump explicitly, with the relief charged inside each cell
-  through the prefix's scale. Nothing designs that. *Owner:* step 2, which
-  lands the refusal and records this in the terrain plan as open work, with
-  the `puck.sdf.v1` document it turns away.
+  through the prefix's scale. Nothing designs that. *Owner:* the refusal
+  (`SdfRefusal.ReliefAfterFold`), which turns away the `puck.sdf.v1` document
+  that places a relief after a fold; this stays open work.
 - **What did the second design review find?** Seven more flaws in this
   revision, five of them high. *Owner:* [the step back](#the-step-back), which
   answers each and changes the form.
@@ -900,8 +865,8 @@ scope, then the rounds on this design, the last of which found seven more
 flaws (D1 to D7) in the revision above. This section steps back from the
 construct to the need. It asks what the lake and the gallery want from a mask,
 whether that takes a general construct, and what smaller form would hold its
-invariants by structure. It recommends one; the lead chose it, and step A is
-built ([as built](#step-a-as-built-and-the-step-back-reviews-findings)). Nothing
+invariants by structure. It recommends one; the lead chose it
+([step A's row-form choices](#step-a-as-built-and-the-step-back-reviews-findings)). Nothing
 here was measured on a GPU.
 
 ### The recommendation in brief
@@ -927,7 +892,8 @@ here was measured on a GPU.
   carrier and no bake part.
 - **What it keeps from the design above.** The band and its grid, the
   weight's formula, evaluation in the relief's own frame, the step bound, and
-  migration steps 1 and 2, which fix defects that exist without any mask.
+  the lane contract and the relief point-factor charging, which fix defects
+  that exist without any mask.
 - **What it drops.** Migration steps 3 and 7, step 5's bake part and flag,
   both skip certificates, and the closing and renaming of the paint's
   captured shape.
@@ -1080,7 +1046,7 @@ needs more regions is the lattice's case.
   monotone in the distance. The relief's interval rule already takes a weight
   interval.
 - The step bound reads the bands of the relief's own run, at the relief's own
-  charge (step 2), through the one formula
+  charge (the point-factor charging), through the one formula
   (`SdfProgram.NoiseDisplaceStepFactor`).
 
 Every other reader may ignore the rows and stays sound, because a weight only
@@ -1094,7 +1060,7 @@ closed by a relief; a relief whose count is not its run's length; a run that
 is not bands each followed by one or more pose and primitive pairs; a run and
 its relief in different instances; more than 8 masks or 32 shapes; a primitive
 type off the list; a turn that is not of unit length; and primitive lanes that
-fail the lane contract step 1 gives that shape type. The builder has no method
+fail the [lane contract](../../rendering/sdf/reference/lipschitz-and-field-correctness.md) row of that shape type. The builder has no method
 that emits a row alone. `SdfProgram.Excerpt` carries a relief's run with the
 relief and refuses a row named by itself.
 
@@ -1114,9 +1080,9 @@ spacing.
 |---|---|---|
 | The weight lies in [0, 1], so a masked relief reaches no farther than its amplitude | The band's constructor, which the program door also decodes every band row through | Nowhere |
 | A reader that ignores a mask stays sound | The first invariant: a weight only shrinks the relief | The step bound, which must add the bands' slopes |
-| A region is never a surface and composes nothing | Structure: a row is its own op, and no arm for it writes the field, moves the point or takes an owner | Each stream walker needs the do-nothing arm. Where this lane read a walker with no arm for an op, it refuses or turns conservative: the point walk throws, the kernel returns its error hit, `SdfProgram.AnalyzeReliefPointFactors` refuses the cellular relief that follows (the rule step 2 gives every relief), and `SdfProgram.AnalyzeBounds` stops bounding the chain. The twin check of step A finds a missing arm |
+| A region is never a surface and composes nothing | Structure: a row is its own op, and no arm for it writes the field, moves the point or takes an owner | Each stream walker needs the do-nothing arm. Where this lane read a walker with no arm for an op, it refuses or turns conservative: the point walk throws, the kernel returns its error hit, `SdfProgram.AnalyzeReliefPointFactors` refuses the cellular relief that follows (the rule the point-factor charging gives every relief), and `SdfProgram.AnalyzeBounds` stops bounding the chain. The twin check of step A finds a missing arm |
 | No weight passes between instructions | Structure: the relief's arm computes the weight from its own rows and uses it | Nowhere |
-| The weight is continuous, its slope is at most the band's in the relief's frame, and the step bound includes that slope in the right units | A region is a listed primitive at a rigid pose, made only by its constructor and decoded only at the door; the relief's chain passes step 2's point-factor rule or the program is refused; one formula reads the bands | Each listed primitive's 1-Lipschitz property is its own, held by `SdfPrimitiveLipschitzLawTests` |
+| The weight is continuous, its slope is at most the band's in the relief's frame, and the step bound includes that slope in the right units | A region is a listed primitive at a rigid pose, made only by its constructor and decoded only at the door; the relief's chain passes the point-factor rule or the program is refused; one formula reads the bands | Each listed primitive's 1-Lipschitz property is its own, held by `SdfPrimitiveLipschitzLawTests` |
 | A mask is part of its relief's identity | Rows are instructions, so the geometry key, a retained emission, capacity and upload carry them with no rule of their own; the door requires the run to be adjacent and counted; `Excerpt` carries it | A rewrite that separates a run from its relief is refused when the program is built. No type makes it impossible |
 | The canonicalizer and the emitter agree on what a mask may hold | One typed door, which both call | Nowhere |
 | CPU and GPU read the same field | The same rows; band values both carriers hold exactly; the same primitive functions the surface's shapes use | Convention, as for every instruction. Review-only, with step C's agreement leg as its check |
@@ -1139,11 +1105,11 @@ never reads a region as geometry.
 | Finding | Does it hold against the design above? | Under the row form |
 |---|---|---|
 | The kernel's skip sphere skips points inside a region when the band ends at or below zero, and assumes bounding spheres the program does not have for a superellipsoid, a non-uniform scale or an elongation (D1) | Yes | There is no skip. A band may end anywhere on the grid |
-| Step 1's four lane classes do not fit a glyph, a regular polygon, a star, a pop or a mirror (D2) | Yes. It is not a mask finding | Unchanged: it is a finding against step 1. The row form asks step 1 for the contract of four shape types, none of which the finding names |
+| The lane contract's lane classes do not fit a glyph, a regular polygon, a star, a pop or a mirror (D2) | Yes. It is not a mask finding | Unchanged: it is a finding against the lane contract. The row form asks it for the contract of four shape types, none of which the finding names |
 | The pair carrier breaks a sampled region's key and binding, drops operands across retained emissions, and leaves mask words out of the layout, the capacity measure and inspection (D3) | Yes | There is no carrier change. Rows are instructions, which each of those paths already carries, and a region has no side table |
 | The band's bake part and contact step are wrong under a scaled stamp, for a plane, for a gauge that reads less than distance, for the group's coarse lattice, in the part's key, and for a mask of equal weights (D4) | Yes, all six | There is no part and no flag. The band's width is in creation units and is scaled where the wavelength is. A plane needs no box. A gauge that reads less than distance makes the band wider, never finer. A mask of equal weights is omitted |
 | The contact compile refuses a residual non-uniform scale; the frame search needs bounds no skip has removed; the region's constructor validates no primitive; and the memo misquotes the built validator (D5) | Yes | No region has a residual scale, and there is no skip. The constructor lowers through the native arms, which refuse a primitive they cannot emit. The list has no prism, so no profile rule is needed. The sentence above that says the built validator refuses a path profile is wrong: it refuses a regular polygon profile |
-| After step 2 an unscoped relief no longer binds the program's step scale, and the document decoder lacks the cellular relief's fold refusal (D6) | Yes. It is not a mask finding | Unchanged: it belongs to step 2 |
+| Under the point-factor charging an unscoped relief no longer binds the program's step scale, and the document decoder lacks the cellular relief's fold refusal (D6) | Yes. It is not a mask finding | Unchanged: it belongs to the point-factor charging |
 | One packed block for paints, shading and masks conflicts with the sweeps, revolves and box culls paints carry; the kernel's band needs `precise` and a clamp (D7) | Yes | Step 7 leaves the mask's path, and paints are not touched. The band's rule is `precise` and clamped |
 
 ### The earlier findings under the row form
@@ -1153,14 +1119,14 @@ design review, each listed once.
 
 | Findings | What closes them |
 |---|---|
-| A mask inherits a fold, or jumps at a repeat's seam (R1, M6) | A region has a pose and nothing else, and the relief's chain passes step 2's rule |
-| A relief's step-bound charge is absorbed or taken by another shape (R2, M1) | Step 2, with the slopes read from the relief's own run |
+| A mask inherits a fold, or jumps at a repeat's seam (R1, M6) | A region has a pose and nothing else, and the relief's chain passes the point-factor rule |
+| A relief's step-bound charge is absorbed or taken by another shape (R2, M1) | The point-factor charging, with the slopes read from the relief's own run |
 | A band collapses, its reciprocal rounds to zero, or its end leaves the grid (R3, M8, F1) | The band's grid, unchanged |
 | A sampled region is admitted (R4) | The list of four |
-| A hand-packed scale lane steepens a region (R5) | A row has no scale lane, and its primitive lanes pass step 1's contract |
+| A hand-packed scale lane steepens a region (R5) | A row has no scale lane, and its primitive lanes pass the lane contract |
 | Skinning takes an owner at each mask shape (R6) | A row is not a shape instruction, so the influence walk takes no owner for it |
 | A mask's pop changes or lowers the saved field (R7, M3) | There is no scope and no pop |
-| A scaled creation's relief is charged in the wrong units, and the fallback keeps the error (R8, F2) | Step 2 |
+| A scaled creation's relief is charged in the wrong units, and the fallback keeps the error (R8, F2) | The point-factor charging |
 | A plane passes one validator and fails the other; classifiers count mask shapes (R9, M11) | One typed door; a plane is on the list; classifiers read shape instructions |
 | Bake and contact miss a narrow band (R10, M9) | The band as a wavelength |
 | A seed cuts the band short (M2) | There is no seed |
@@ -1169,14 +1135,14 @@ design review, each listed once.
 | A detail shape makes the two masks disagree (M7) | A row has no detail flag: `SdfProgram.ValidatePackedContract` already refuses the flag on anything but a shape instruction |
 | An audit excerpt loses point transforms a mask left behind (M10) | A row moves no point |
 | One skip certificate is wrong for the other reader (F3) | There is no skip |
-| A capture accepts forged and mutable payloads (F4) | There is no capture. A region is lowered by its own constructor, a hand-packed plane's normal fails step 1's unit-length check, and no side table exists to change |
+| A capture accepts forged and mutable payloads (F4) | There is no capture. A region is lowered by its own constructor, a hand-packed plane's normal fails the lane contract's unit-length check, and no side table exists to change |
 | A rewrite loses or misplaces an operand (F5) | Nothing is looked up by index. A relief copied without its rows is refused, and a row holds no packed place |
-| A packed normalization exceeds the amplitude (F6) | Step 1 |
+| A packed normalization exceeds the amplitude (F6) | The lane contract derives the normalization and compares it |
 
 ### Migration and checks
 
-Steps 1 and 2 stand as written above, and D2 and D6 are theirs to answer.
-Three steps replace steps 3 to 7.
+The lane contract and the point-factor charging stand, and D2 and D6 are
+theirs to answer. Three steps replace steps 3 to 7.
 
 #### A. The row form
 
@@ -1233,8 +1199,7 @@ One change, since no half of it stands alone:
 
 #### Step A as built, and the step-back review's findings
 
-Step A is built as the row form describes, with these choices made while
-building it.
+Step A follows the row form, with these choices made on the way.
 
 - **The row's lanes.** The Blend lane names the kind (`SdfReliefRowKind`).
   Every lane of every kind is classed by the lane contract
@@ -1355,7 +1320,7 @@ its mask slope, the law's two properties and both authored masks.
   and the primitive functions behind `evaluateShape`. Reused, so a region is
   evaluated as an ordinary shape and no second vocabulary exists.
 - **The decode-once typed value** (`SdfCellDisplacement`, and the relief's own
-  in step 1). The pattern the door's typed masks follow.
+  in `SdfNoiseDisplacement`). The pattern the door's typed masks follow.
 - **Paints and the captured shape** (`SdfPaintShape`). Not used: a capture
   holds a residual scale and a side table, which a listed primitive never has.
 - **Morph scopes** (`SdfProgramBuilder.PushFieldMorph`). A blend of two fields
@@ -1370,12 +1335,11 @@ its mask slope, the law's two properties and both authored masks.
 
 ### Open questions of the step back, and their owners
 
-- **Is the narrowing acceptable?** The lead accepted it, and step A is built
-  with it. A type that an author needs joins the list as one case.
+- **Is the narrowing acceptable?** The lead accepted it. A type that an author needs joins the list as one case.
 - **What does a row cost the kernel?** *Owner:* step C.
 - **Does the lattice's budget reach a band of a few millimetres?** *Owner:*
   step B, whose check reports the shortfall.
-- **Does step 1's lane contract cover the four listed types?** Yes: a
+- **Does the lane contract cover the four listed types?** Yes: a
   primitive row runs its type's shape row, and step A added the rows' own
   contract beside it, and the capsule's finite squared length.
 - **Should the carrier change and the shared paint reader be done anyway?**

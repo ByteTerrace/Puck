@@ -1,6 +1,6 @@
 # The GPU frame's budget
 
-Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside the 16.7 ms frame bar and under 1,000 MiB of per-pixel screen storage. Coarser 4×4 probe lookup (`sdf-world-views-probes.comp.hlsl`), shadow-block classification (`sdf-shadow-blocks.comp.hlsl`), half-rate reflection rays (`views-reflections`), split temporal history (`HistorySurfaceWords`, `HistoryWindowWords`), four-seat placement and the tiled glass pool (`SdfGlassPool`, `frame/sdf-glass.hlsli`) are built.
+Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside the 16.7 ms frame bar and under 1,000 MiB of per-pixel screen storage.
 
 ## Open steps
 

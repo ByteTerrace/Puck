@@ -208,6 +208,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult JoinHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "player.join"
@@ -339,6 +340,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult LeaveHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "player.leave"

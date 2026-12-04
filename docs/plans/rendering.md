@@ -39,18 +39,9 @@ sliver beside a crease, face narrower than the cell, or thin tip stopping
 short) and whether its cell was flagged for finer sampling
 (`SdfSampledLattice.Refine`). The failing cells of the blend exhibits and
 nearly all of the Moth's were flagged and measured, so the fix is the
-contour rule, not a trigger. Built: a near-crease row takes the crease's
-vertices, and so does the crowd where creases meet (`SdfContour.Weld`, in
-`SdfContour.Finished`); a material boundary beside a crease vertex lies at
-the vertex (`SdfMeshMaterialCut.Boundary`), which closed most of the hard
-blends' rim folds; the audit counts a fold the field's own crease explains
-apart (a carve's rim meets a face at up to 125 degrees); and a lattice at its
-tier's floor still refines the cells it cannot resolve at all
-(`SdfMeshPathBake.FactorOf`), so the swallow's streamer tips are no longer
-lost. A broad sheet can also take an extra split when the ordinary
-refinement would still leave a coarse cell (`SdfMeshPathBake.ThinSplit`), and
-so do the measured cells beside it (`SdfSampledLattice.Refine`), which closed
-the range windows' flips, folds and off-surface vertices.
+contour rule, not a trigger (`SdfContour.Weld`, `SdfMeshMaterialCut.Boundary`,
+`SdfMeshPathBake.FactorOf` and `SdfMeshPathBake.ThinSplit` handle near-crease
+welding, crease material boundaries, floor refinement and broad thin sheets).
 Still open, each read in the exhibit's own vertices: the junction
 where a groove's lips meet a box edge (`shape-groove-union`) and where a
 rounded rim fades into a sharp edge (`shape-smooth-subtraction`), where the

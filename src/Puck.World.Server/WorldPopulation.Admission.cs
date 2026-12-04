@@ -288,7 +288,6 @@ public sealed partial class WorldPopulation {
         return new WorldPeerEventEntry(
             BodyIndex: index,
             Source: (entry.Body?.Source ?? m_defaultPeerSource),
-            Identity: Principal.Peer(index: index, generation: entry.Admission.Generation),
             Admission: entry.Admission
         );
     }
@@ -967,7 +966,7 @@ public sealed partial class WorldPopulation {
             }
         }
         if (expiry == WorldReconnectExpiry.Remove) {
-            var retiredPeer = ((index >= LocalSeatCount) ? Principal.Peer(index: index, generation: entry.Admission.Generation) : (Principal?)null);
+            var retiredPeer = ((index >= LocalSeatCount) ? PeerPrincipal(index: index) : (Principal?)null);
 
             entry.Retire(clearAdmission: entry.Admission.RemoteHuman);
             if (retiredPeer is { } departed) { onPeerRetired?.Invoke(obj: departed); }

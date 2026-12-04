@@ -437,15 +437,16 @@ completed submission alone makes no device write visible to the host;
 The logical-device factory refuses a device, naming the feature, unless it reports
 `fragmentStoresAndAtomics` (the mesh pass's fragments count the texels they write),
 `shaderSampledImageArrayDynamicIndexing` (the SDF screen shading indexes its sources and samplers),
-and `shaderStorageImageExtendedFormats` (incoming shadow visibility writes use R8 or R8G8 storage
-images). It likewise requires `shaderClipDistance` (the portal clip), `shaderDrawParameters`
+`shaderStorageImageExtendedFormats` (incoming shadow visibility writes use R8 or R8G8 storage
+images) and `shaderStorageImageWriteWithoutFormat` (a probe kernel writes its output storage image
+with no format qualifier). It likewise requires `shaderClipDistance` (the portal clip), `shaderDrawParameters`
 (indirect mesh identities through `DrawIndex`) and `shaderDemoteToHelperInvocation` (the view-local
 character fade's `discard`, which DXC compiles to `OpDemoteToHelperInvocation`). Before a shader
 module is created, `VulkanShaderCapabilities` reads the SPIR-V capabilities it declares and refuses,
 naming the module and the capability, any capability outside `VulkanShaderCapabilities.Enabled`:
 Vulkan core's `Shader`, `ImageQuery` and subgroup capabilities, and the capabilities a required
 feature grants, including `StorageImageExtendedFormats` for those incoming-visibility formats,
-`ClipDistance`, `DrawParameters` and `DemoteToHelperInvocation`.
+`StorageImageWriteWithoutFormat` for the probe kernels' output, `ClipDistance`, `DrawParameters` and `DemoteToHelperInvocation`.
 A kernel that needs a new feature-gated capability therefore fails at startup until the factory
 requires its feature and the list names it, and `VulkanShaderCapabilitiesLawTests` holds every
 module the World ships to that list.
@@ -457,8 +458,8 @@ callers still re-probe before relying on a path, and fall back otherwise:
 
 - **Pipeline executable properties**—`VK_KHR_pipeline_executable_properties` for diagnostics
   (compiled register counts, etc.); nothing reads them back yet.
-- **Storage-image-without-format**—`shaderStorageImage{Read,Write}WithoutFormat`, needed to
-  write image views whose format (commonly BGRA8) has no storage-image format qualifier.
+- **Storage-image reads without a format**—`shaderStorageImageReadWithoutFormat`; no shader
+  declares the capability it grants yet.
 - **Shader capability floor**—half-precision arithmetic, 16-bit storage and
   subgroup-size control, enabled on a device that reports them for kernels that adopt them.
 - **External semaphores and timeline semaphores**—`VK_KHR_external_semaphore_win32` and the
@@ -493,6 +494,20 @@ that writes it. Both barriers keep the image in `VK_IMAGE_LAYOUT_GENERAL` and ar
 command buffers begun for resubmission while pending. `VulkanImportedWritableImageLawTests` pins the
 two barriers. The Direct3D 11 reader opens the texture and the fence by their handles and waits for
 the value on its own device.
+
+Off Windows there is no Direct3D device to share with, and a camera view exported to a probe and the
+probe's own output ring are images of the Vulkan render device alone, read and written by a kernel
+on that device (`GpuDeviceProbeKernelHost`) on the same queue. Nothing is imported or exported and no
+external-memory or external-semaphore extension is involved: a slot is published only after the
+submission that wrote it was handed to the submitter, the kernel's submission follows it, and the
+kernel's pipeline barriers order its reads after those writes, since a barrier's first
+synchronization scope holds every command earlier in the queue's submission order ([Vulkan
+specification, "Synchronization and Cache Control": submission order and pipeline
+barriers](https://docs.vulkan.org/spec/latest/chapters/synchronization.html); [Arntzen, "Yet another
+blog explaining Vulkan synchronization"](https://themaister.net/blog/2019/08/14/yet-another-blog-explaining-vulkan-synchronization/),
+which states the same: a barrier waits on every command submitted to the queue before it). The
+reader holds the slot until its own fence has signalled, so the producer's next write is not
+recorded under the read.
 
 ---
 

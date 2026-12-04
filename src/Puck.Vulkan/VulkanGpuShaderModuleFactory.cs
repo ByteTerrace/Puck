@@ -20,7 +20,8 @@ public sealed class VulkanGpuShaderModuleFactory(IVulkanDeviceContext deviceCont
     };
 
     /// <inheritdoc/>
-    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) {
+    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name = "") {
+        ArgumentNullException.ThrowIfNull(argument: name);
         ShaderBytecode.ValidateFormat(bytecode: bytecode.Span);
 
         var logicalDevice = deviceContext.LogicalDevice;
@@ -28,7 +29,7 @@ public sealed class VulkanGpuShaderModuleFactory(IVulkanDeviceContext deviceCont
             ByteLength: bytecode.Length,
             Content: bytecode,
             ContentHash: default,
-            Path: string.Empty,
+            Path: name,
             Stage: ToShaderStage(stageFlags: stage)
         );
 

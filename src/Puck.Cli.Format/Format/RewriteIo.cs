@@ -21,13 +21,46 @@ public static class RewriteIo {
     public static bool HasSyntaxErrors(string original, string rewritten) =>
         ((ErrorCount(text: original) > 0) || (ErrorCount(text: rewritten) > 0));
     // The shared drift/normalize summary plus any number of labelled problem buckets (corruption,
-    // non-convergence, ...). Exit code is 1 on any problem or, with --check, on drift; else 0.
-    public static int Report(string label, int fileCount, IReadOnlyList<string> drifted, bool check, params ReadOnlySpan<(string Reason, IReadOnlyList<string> Files)> problems) {
-        Console.Error.WriteLine(value: (check
-            ? ((drifted.Count == 0)
-                ? $"{label}: consistent across {fileCount} files."
-                : $"{label}: {drifted.Count} file(s) drifted from the convention:")
-            : $"{label}: normalized {drifted.Count} of {fileCount} files."));
+    // non-convergence, ...). When any file was skipped or landed in a problem bucket, the summary
+    // marks the pass incomplete instead of claiming consistency across all files. Exit code is 1 on
+    // any problem or, with --check, on drift; else 0.
+    public static int Report(string label, int fileCount, IReadOnlyList<string> drifted, bool check, params ReadOnlySpan<(string Reason, IReadOnlyList<string> Files)> problems) =>
+        Report(
+            check: check,
+            drifted: drifted,
+            fileCount: fileCount,
+            label: label,
+            problems: problems,
+            skippedCount: 0
+        );
+    // Overload carrying `skippedCount` for passes whose inputs can be skipped before analysis (such as
+    // unbuilt projects in semantic passes).
+    public static int Report(string label, int fileCount, IReadOnlyList<string> drifted, bool check, int skippedCount, params ReadOnlySpan<(string Reason, IReadOnlyList<string> Files)> problems) {
+        var problemCount = 0;
+
+        foreach (var (_, files) in problems) {
+            problemCount += files.Count;
+        }
+
+        var uncheckedTotal = (skippedCount + problemCount);
+        var checkedCount = Math.Max(
+            val1: 0,
+            val2: (fileCount - uncheckedTotal)
+        );
+
+        if (uncheckedTotal > 0) {
+            Console.Error.WriteLine(value: (check
+                ? ((drifted.Count == 0)
+                    ? $"{label}: incomplete — {checkedCount} of {fileCount} file(s) checked (0 drifted), {uncheckedTotal} not checked."
+                    : $"{label}: incomplete — {drifted.Count} of {checkedCount} checked file(s) drifted ({uncheckedTotal} of {fileCount} not checked):")
+                : $"{label}: incomplete — normalized {drifted.Count} of {checkedCount} checked file(s) ({uncheckedTotal} of {fileCount} not checked)."));
+        } else {
+            Console.Error.WriteLine(value: (check
+                ? ((drifted.Count == 0)
+                    ? $"{label}: consistent across {fileCount} files."
+                    : $"{label}: {drifted.Count} file(s) drifted from the convention:")
+                : $"{label}: normalized {drifted.Count} of {fileCount} files."));
+        }
 
         foreach (var path in drifted) {
             Console.Error.WriteLine(value: $"  {path}");
