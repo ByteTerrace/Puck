@@ -17,6 +17,19 @@ namespace Puck.World.Server;
 /// session is disclosed exactly what the stream is, so the stream's own picture is the session's.</param>
 public readonly record struct WorldRelayedSession(int Screen, bool Self, WorldDisclosureTier Tier, string? Withheld);
 
+/// <summary>One table of what a world's screens observe, as a stream presenting the world relayed it, with the stamp it
+/// came under: it stands only in the span of the stream it was relayed in, whose mirror a presentation checks it
+/// against before it lets a screen draw from the stream's picture.</summary>
+/// <param name="Stamp">The stamp the table's record carried.</param>
+/// <param name="Sessions">The table.</param>
+public sealed record WorldRelayedSessionTable(WorldStreamStamp Stamp, IReadOnlyList<WorldRelayedSession> Sessions) {
+    /// <summary>Returns whether the table was relayed in the span a reader holds of its stream, open.</summary>
+    /// <param name="span">The span the reader holds.</param>
+    /// <returns><see langword="true"/> when the table's stream and generation are the span's and the span is
+    /// open.</returns>
+    public bool Holds(in WorldStreamSpan span) => span.Holds(generation: Stamp.Generation, stream: Stamp.Stream);
+}
+
 /// <summary>Composes, encodes and decodes the table of what a world's screens observe, which a stream presenting the
 /// world relays as <see cref="WorldFederationResponse.Sessions"/>.</summary>
 public static class WorldSessionRelay {

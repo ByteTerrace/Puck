@@ -1040,9 +1040,10 @@ and otherwise its image) with an operator's, and requires an observer disclosure
 A row no scene reads, such as a sealed inbox, never refuses sharing; a row the scene does read, such
 as the card row the shedding table deals its faces from, does. The proof covers a range of the
 authority's deliveries and closes at the first delivery that differs or when the session stops
-observing. The window joins the scene the presentation keeps for the destination's endpoint only on
-a frame whose endpoint mirror took a delivery the proof covers (`WorldInstanceHost.TryWindowEndpoint`),
-and leaves it otherwise; disclosure is never traded for the memory the shared residency saves, and
+observing, at a cut or when a checkpoint is restored. The window joins the scene the presentation keeps for
+the destination's endpoint while the proof holds (`WorldInstanceHost.ShareOf`), and draws from it only on a
+frame whose own stamp of the deliveries it was composed from the proof covers
+(`WorldScreenBinder.FramesShared`), being paused otherwise; disclosure is never traded for the memory the shared residency saves, and
 the window's input stays on the session either way.
 
 A world's authority owns the sessions its screens and named infinity layers observe through.
@@ -1238,7 +1239,7 @@ same endpoint share one residency, with a view each. A window attached to that w
 seats' views, at its own quality; the scene stays while a seat is presented there or a window is
 attached. The presenter latches membership each frame: attachments enter at the next latch, and
 disposal reserves the window's slot through the current frame. A session screen whose session
-shares its world's whole scene (`WorldSceneProof.SharesAuthority`) joins its destination's scene this
+shares its world's whole scene (`WorldSceneShare.SharesAuthority`) joins its destination's scene this
 way (`WorldSessionRoute`), so every seat and every such session presenting one endpoint share exactly
 one residency, and its GPU node (`sdf:routed$<endpoint>`) reports that row: residencies made and
 released, and the bytes its tables hold by memory. A session of the boot world that does joins no
@@ -1251,8 +1252,8 @@ every depth: a destination shown at two depths, or by a window and a seat, share
 each session's proof allows it.
 A session's access (none, what it discloses, or everything) is settled once a frame before any view of it
 is bound (`WorldViewerAccess`). When it narrows, the screen shows nothing it was shown before: every picture
-its view published, and every picture rendered over one, is withdrawn from the render graph
-(`IRenderGraphInstances.Withdraw`), and its own residency, if built from content delivered under the wider
+its view published, and every picture rendered over one, is reset at the next frame's latch with everything
+it stored (the withdrawal reset, `ShaderPipelineRenderNode.Generation`), and its own residency, if built from content delivered under the wider
 access, goes with every background job it submitted. A view its viewer may not see resolves to no residency
 at all. Another session showing the same world keeps its picture.
 Each view of a shared residency binds the screens of the level it renders, so one world seen at two

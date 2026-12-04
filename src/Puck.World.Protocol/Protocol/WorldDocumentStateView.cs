@@ -212,6 +212,17 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     public bool TryReadIndex(int ordinal, ulong index, bool target, ulong tick, ulong engineTick, out WorldStateSample sample) =>
         Read(engineTick: engineTick, index: index, indexed: true, key: default, ordinal: ordinal, sample: out sample, target: target, tick: tick);
 
+    /// <summary>Reads a document row's slot as the line it moves along, as the delivered arena holds it
+    /// (<see cref="StateArena.TryClockCell"/>): its row, stored base, clock epoch and advance. A reader carries the line
+    /// elsewhere (<see cref="StateAdvance.TryCarry"/>) rather than sampling its value.</summary>
+    /// <param name="row">The row's name.</param>
+    /// <param name="cell">The slot, or <see langword="default"/>.</param>
+    /// <returns><see langword="true"/> when the delivered arena holds a Fixed or Int slot of that row.</returns>
+    public bool TryClockCell(string row, out StateClockCell cell) {
+        _ = Shape();
+
+        return m_arena.TryClockCell(cell: out cell, row: row);
+    }
     // An element a key addresses in a row the view stores by index (a body's state, a field): the index itself, or the
     // characters' unsigned decimal value; -1 for neither.
     private static int Element(ReadOnlySpan<char> key, ulong index, bool indexed) => (indexed

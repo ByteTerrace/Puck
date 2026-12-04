@@ -57,7 +57,8 @@ public sealed class ArenaScopeSnapshotTests {
         var capacity = (arena.Layout[0].CellCapacity + 1);
 
         Assert.True(condition: arena.TryReserveCells(reason: out var reason, required: capacity, rowOrdinal: 0), userMessage: reason);
-        Assert.NotEqual(start, arena.Layout[1].CellStart);
+        // Growing one row leaves every other row's slots where they stand.
+        Assert.Equal(start, arena.Layout[1].CellStart);
         Assert.True(condition: arena.TryWrite(key: key, operand: 9, reason: out _, rowOrdinal: 1, write: StateWriteKind.Set));
         arena.RestoreScope(image: image);
         Assert.Equal(initial, Hash(arena, 1));

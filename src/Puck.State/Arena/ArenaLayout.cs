@@ -67,27 +67,32 @@ public readonly record struct ArenaRowLayout(
     /// <param name="column">The column.</param>
     public bool HasColumn(ArenaColumn column) => !ArenaLayout.IsOptional(column: column) || ((OptionalColumns & (1UL << (int)column)) != 0UL);
 }
-/// <summary>One column of a <see cref="StateArena"/>: the contiguous run of cell slots every row sharing a lane, a
-/// shape, and a cell kind occupies.</summary>
+/// <summary>One column of a <see cref="StateArena"/>: the rows sharing a lane, a shape, and a cell kind, in the order a
+/// fold visits them. A freshly built layout places them as one contiguous run of cell slots; a row that grows past its
+/// room later moves to the end of the cell section (<see cref="ArenaLayout"/>), so a column names rows, not a slot
+/// range.</summary>
 /// <param name="Lane">The lane the column's rows belong to.</param>
 /// <param name="Shape">The shape the column's rows share.</param>
 /// <param name="Kind">The cell kind the column's rows share.</param>
 /// <param name="FirstRow">The column's first entry in <see cref="ArenaLayout.ColumnRows"/>.</param>
 /// <param name="RowCount">How many rows the column carries.</param>
-/// <param name="FirstCell">The column's first cell slot.</param>
-/// <param name="CellCount">How many cell slots the column spans.</param>
-public readonly record struct ArenaColumnRange(StateLane Lane, RowShape Shape, CellKind Kind, int FirstRow, int RowCount, int FirstCell, int CellCount);
+public readonly record struct ArenaColumnRange(StateLane Lane, RowShape Shape, CellKind Kind, int FirstRow, int RowCount);
 /// <summary>
-/// The column plan every <see cref="StateArena"/> over one catalog shares: one contiguous column per cell kind per
-/// shape per lane, a cell-slot offset for every key a row declares, ring and history cursors, ordered-row
-/// membership, the derived boards each token and code row feeds, vector strides, and a column for every
-/// runtime-state field a row or cell carries.
+/// The column plan of one <see cref="StateArena"/>: one column per cell kind per shape per lane, a cell-slot offset
+/// for every key a row declares, ring and history cursors, ordered-row membership, the derived boards each token and
+/// code row feeds, vector strides, and a column for every runtime-state field a row or cell carries.
 /// </summary>
 /// <remarks>
 /// A host-owned row (<see cref="StateRowShape.HostOwned"/>) is laid out with a descriptor and no cell slots: the arena
 /// answers nothing for it, and its owning facet does.
-/// <para>Offsets are a function of the catalog and the authored rows alone, so two runs of the same document lay
-/// out identically and a hash folded in layout order compares across hosts.</para>
+/// <para>A built layout places each column's rows as one contiguous run, a function of the catalog and the authored
+/// rows alone. The arena that owns the layout then changes one row's placement at a time as the row's room changes:
+/// a row grows in place into its own room or at the end of the cell section, and otherwise moves to the end, leaving
+/// a gap no row owns. Every other row keeps its slots. A gap is reclaimed when a layout is built whole again
+/// (<see cref="StateArena.RestoreSnapshot"/>). Offsets are therefore a function of the document and the growth that
+/// committed, and nothing outside the arena's storage reads them: hashes, checkpoints and retained turns carry
+/// logical positions.</para>
+/// <para>A layout an arena stores belongs to that arena alone; a second arena given the same instance refuses it.</para>
 /// </remarks>
 public sealed partial class ArenaLayout {
     // A settle keeps one eight-byte stamp and one flag for every position a journal entry can name.
@@ -111,12 +116,24 @@ public sealed partial class ArenaLayout {
     private readonly Dictionary<int, int[]> m_codeDependents;
     private readonly Dictionary<int, int[]> m_dependents;
     private readonly ReadOnlyCollection<ArenaColumnRange> m_readOnlyColumns;
-    private readonly int[] m_rowOfCellSlot;
+    // The row owning each cell slot, -1 for a slot no row's live range [CellStart, CellStart + CellCapacity) covers.
+    // At least CellSlotCount long; a placement change grows it by doubling.
+    private int[] m_rowOfCellSlot;
     private readonly int[] m_rowOfLaneSlot;
     private readonly int[] m_rowOfMaskWord;
     private readonly ArenaRowLayout[] m_rows;
+    // Each stored row's room: the slots it holds from CellStart, at least its CellCapacity. A shrink keeps the room,
+    // so the row grows back into it in place.
+    private readonly int[] m_extents;
     private readonly StateSpace?[] m_spaces;
     private readonly int[] m_laneRosterBase;
+    // What Bytes measures, kept so a placement change re-measures in work independent of the row count.
+    private readonly long[] m_declaredPositions;
+    private readonly long m_columnArrayBytes;
+    private long m_textSlots;
+    private long m_reservedCells;
+    private long m_reservedVectorBytes;
+    private object? m_owner;
 
     private ArenaLayout(
         ArenaRowLayout[] rows,
@@ -160,47 +177,35 @@ public sealed partial class ArenaLayout {
         MaskWordCount = maskWordCount;
         Options = options;
         VectorByteCount = vectorByteCount;
-
-        var textSlots = 0L;
+        m_extents = new int[rows.Length];
+        m_declaredPositions = new long[ArenaColumns.All.Length];
 
         foreach (var row in rows) {
+            Grows |= (row.IsStored && HasColumn(row: row.Ordinal, column: ArenaColumn.CellCapacity));
+            m_extents[row.Ordinal] = row.CellCapacity;
+            m_reservedCells += (row.IsStored ? row.CellCapacity : 0);
+            m_reservedVectorBytes += ((long)row.CellCapacity * row.Dimensions);
             if (row.Kind == CellKind.Text) {
-                textSlots += row.CellCapacity;
+                m_textSlots += row.CellCapacity;
             }
-        }
-
-        var declaredPositions = new long[ArenaColumns.All.Length];
-        var columnArrayBytes = 0L;
-        foreach (var row in rows) {
             foreach (var column in ArenaColumns.All) {
                 if (IsOptional(column: column) && HasColumn(row: row.Ordinal, column: column)) {
-                    columnArrayBytes += (3L * ArrayOverheadBytes);
-                    declaredPositions[(int)column] += ((ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) ? row.CellCapacity : 1);
+                    m_columnArrayBytes += (3L * ArrayOverheadBytes);
+                    m_declaredPositions[(int)column] += ((ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) ? row.CellCapacity : 1);
                 }
             }
         }
-        Bytes = Measure(
-            declaredPositions: declaredPositions,
-            columnArrayBytes: columnArrayBytes,
-            cellSlots: cellSlotCount,
-            laneRoster: laneRosterCount,
-            laneSlots: laneSlotCount,
-            maskWords: maskWordCount,
-            poolCount: poolCount,
-            poolWords: poolWordCount,
-            rowCount: rows.Length,
-            textSlots: textSlots,
-            vectorBytes: vectorByteCount
-        );
-
+        Bytes = Measure(cellSlots: m_reservedCells, declaredPositions: m_declaredPositions, textSlots: m_textSlots, vectorBytes: m_reservedVectorBytes);
+        IsCompact = true;
     }
 
     /// <summary>Gets the bytes an arena over this layout reserves for its columns, indexes, and fixed-ceiling text
-    /// payloads. <see cref="StateArena.Bytes"/> adds the bounded visibility payload and retained
-    /// key storage currently in use.</summary>
-    public long Bytes { get; }
-    /// <summary>Gets how many cell slots the layout reserves across every column.</summary>
-    public int CellSlotCount { get; }
+    /// payloads, measured over each row's <see cref="ArenaRowLayout.CellCapacity"/>. <see cref="StateArena.Bytes"/>
+    /// adds the bounded visibility payload and retained key storage currently in use.</summary>
+    public long Bytes { get; private set; }
+    /// <summary>Gets how many cell slots the cell section spans: every row's slots, and the gaps a row that moved
+    /// left behind.</summary>
+    public int CellSlotCount { get; private set; }
     /// <summary>Gets the columns in layout order.</summary>
     public IReadOnlyList<ArenaColumnRange> Columns => m_readOnlyColumns;
     /// <summary>Gets the row ordinals the columns carry, each column's run starting at its
@@ -216,8 +221,9 @@ public sealed partial class ArenaLayout {
     public ArenaOptions Options { get; }
     /// <summary>Gets how many rows the layout covers.</summary>
     public int RowCount => m_rows.Length;
-    /// <summary>Gets how many component bytes the vector rows reserve.</summary>
-    public int VectorByteCount { get; }
+    /// <summary>Gets how many component bytes the vector section spans: every vector row's components, and the gaps a
+    /// vector row that moved left behind.</summary>
+    public int VectorByteCount { get; private set; }
 
     /// <summary>Gets one row's place in the arena.</summary>
     /// <param name="ordinal">The row's catalog ordinal.</param>
@@ -374,6 +380,19 @@ public sealed partial class ArenaLayout {
     /// <param name="column">The column.</param>
     public bool HasColumn(int row, ArenaColumn column) => (((uint)row) < ((uint)m_rows.Length)) && (!IsOptional(column: column) || ((m_rowColumns[row] & (1UL << (int)column)) != 0UL));
 
+    private long Measure(long cellSlots, long[] declaredPositions, long textSlots, long vectorBytes) => Measure(
+        cellSlots: cellSlots,
+        columnArrayBytes: m_columnArrayBytes,
+        declaredPositions: declaredPositions,
+        laneRoster: LaneRosterCount,
+        laneSlots: LaneSlotCount,
+        maskWords: MaskWordCount,
+        poolCount: m_poolCount,
+        poolWords: m_poolWordCount,
+        rowCount: m_rows.Length,
+        textSlots: textSlots,
+        vectorBytes: vectorBytes
+    );
     private static long Measure(long[] declaredPositions, long columnArrayBytes, long cellSlots, long textSlots, long rowCount, long maskWords, long laneSlots, long laneRoster, long poolCount, long poolWords, long vectorBytes) {
         var bytes = (vectorBytes + columnArrayBytes);
 
@@ -425,6 +444,9 @@ public sealed partial class ArenaLayout {
             vectorBytes: vectorBytes
         );
 
+        RequireFits(bytes: bytes, what: what);
+    }
+    private static void RequireFits(long bytes, string what) {
         if (bytes > ArenaCapacity.MaxBytes) {
             throw new InvalidOperationException(message: $"{what} brings the arena to {bytes} bytes, past the {ArenaCapacity.MaxBytes}-byte ceiling; lower a row's capacity, lay a board over a smaller topology, or drop a row.");
         }
@@ -523,7 +545,6 @@ public sealed partial class ArenaLayout {
             foreach (var shape in Enum.GetValues<RowShape>()) {
                 foreach (var kind in Enum.GetValues<CellKind>()) {
                     var firstRow = columnRows.Count;
-                    var firstCell = cellSlots;
                     var column = columns.Count;
 
                     for (var ordinal = 0; (ordinal < catalog.Count); ordinal++) {
@@ -720,8 +741,6 @@ public sealed partial class ArenaLayout {
 
                     if (columnRows.Count > firstRow) {
                         columns.Add(item: new ArenaColumnRange(
-                            CellCount: (cellSlots - firstCell),
-                            FirstCell: firstCell,
                             FirstRow: firstRow,
                             Kind: kind,
                             Lane: lane,

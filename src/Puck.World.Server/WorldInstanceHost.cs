@@ -182,7 +182,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// pump.</summary>
     /// <param name="into">Receives each world whose authority has relayed a table.</param>
     /// <exception cref="ArgumentNullException"><paramref name="into"/> is <see langword="null"/>.</exception>
-    public void RemoteSessions(List<(WorldAuthorityEndpoint Endpoint, IReadOnlyList<WorldRelayedSession> Sessions)> into) {
+    public void RemoteSessions(List<(WorldAuthorityEndpoint Endpoint, WorldRelayedSessionTable Sessions)> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
         m_remoteSessionEndpoints.Clear();
         AddRemoteSeatEndpoints(endpoints: m_remoteSessionEndpoints);
@@ -914,39 +914,35 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
 
         return false;
     }
-    /// <summary>Looks up the endpoint a portal window may render in place of its session: the endpoint of the local
-    /// instance its session observes, while the instance's proof says the session is handed the scene inputs a whole
-    /// reader is handed (<see cref="WorldSceneProof.SharesAuthority"/>) and covers the delivery the endpoint's mirror last
-    /// took, so the frame bound draws nothing the session's own stream would not show it; or while it proves the session
-    /// shares a whole reader's scene but the placements its disclosure varies (<see cref="WorldSceneProof.SharesContent"/>)
-    /// over a run covering that delivery, when the caller must draw those placements from the session's own delivery
-    /// (the proof's <see cref="WorldSceneProof.SharesAuthority"/> tells which). An instance running under the
+    /// <summary>Looks up the authority's current proof about a session's stream (<see cref="WorldSessionObservation.SceneProof"/>)
+    /// while the local instance running under a name issued it and the session observes that instance, and the endpoint
+    /// a window of the session may render in place of its own stream while the proof says the session is handed a whole
+    /// reader's scene, or all of it but the placements its disclosure varies, which the caller then draws from the
+    /// session's own delivery (<see cref="WorldSceneShare.SharesAuthority"/> tells which). An instance running under the
     /// name that the session does not observe (a replacement started under a stopped instance's name) yields none, since
-    /// the session was never admitted to it and its endpoint's mirror is that instance's whole replica.</summary>
-    /// <param name="observation">The window's session.</param>
-    /// <param name="name">The instance the window's screen resolved.</param>
-    /// <param name="endpoint">The endpoint, when this returns <see langword="true"/>.</param>
-    /// <returns>Whether the window may render the endpoint's mirror now.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="observation"/> is <see langword="null"/>.</exception>
-    public bool TryWindowEndpoint(WorldSessionObservation observation, string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldAuthorityEndpoint? endpoint) {
+    /// the session was never admitted to it and its endpoint's mirror is that instance's whole replica. The proof says
+    /// which deliveries it covers; a frame drawn from the endpoint is checked against it as it is bound
+    /// (<see cref="WorldSceneShare.CoversWhole"/>).</summary>
+    /// <param name="observation">The session.</param>
+    /// <param name="name">The instance the session's screen resolved.</param>
+    /// <param name="window">The endpoint a window of the session may render, or <see langword="null"/> when the proof
+    /// shares less than a whole reader's content or none holds.</param>
+    /// <returns>The proof as a viewer carries it, or <see langword="null"/> when none holds.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="observation"/> or <paramref name="name"/> is
+    /// <see langword="null"/>.</exception>
+    public WorldSceneShare? ShareOf(WorldSessionObservation observation, string name, out WorldAuthorityEndpoint? window) {
         ArgumentNullException.ThrowIfNull(argument: observation);
+        ArgumentNullException.ThrowIfNull(argument: name);
 
-        endpoint = null;
+        window = null;
+        if (!m_instances.TryGetValue(key: name, value: out var instance) || !observation.Observes(server: instance.Server) ||
+            (observation.SceneProof is not { } proof) || !proof.IssuedBy(server: instance.Server)) {
+            return null;
+        }
+        var share = proof.Share;
 
-        return (
-            m_instances.TryGetValue(
-                key: name,
-                value: out var instance
-            ) &&
-            observation.Observes(server: instance.Server) &&
-            (observation.SceneProof is { SharesContent: true } proof) &&
-            proof.IssuedBy(server: instance.Server) &&
-            TryEndpoint(
-                endpoint: out endpoint,
-                name: name
-            ) &&
-            (proof.SharesAuthority ? proof.Covers(tick: endpoint.Mirror.Tick) : proof.CoversContent(tick: endpoint.Mirror.Tick))
-        );
+        if (share.SharesContent && TryEndpoint(endpoint: out var endpoint, name: name)) { window = endpoint; }
+        return share;
     }
     /// <summary>Looks up a running instance by name.</summary>
     /// <param name="name">The console-facing instance name.</param>

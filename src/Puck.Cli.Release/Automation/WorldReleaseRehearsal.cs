@@ -106,7 +106,7 @@ public static class WorldReleaseRehearsal {
         if (Directory.Exists(path: outputDirectory) || File.Exists(path: outputDirectory)) { throw new IOException(message: "a rehearsal requires a fresh output directory"); }
         var (version, engine) = (WorldHostEngine.Current(installRoot: installRoot) ?? throw new InvalidDataException(message: $"{installRoot} holds no installed host release"));
         var executable = Path.Combine(path1: version, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: WorldHostLayout.Executable));
-        var worlds = Path.Combine(path1: version, path2: WorldHostLayout.WorldsDirectory);
+        var worlds = Path.Combine(path1: version, path2: WorldHostLayout.OfficialDocumentDirectory);
 
         Console.WriteLine(value: $"Rehearsing through the installed engine {engine} ({version}).");
         Directory.CreateDirectory(path: outputDirectory);

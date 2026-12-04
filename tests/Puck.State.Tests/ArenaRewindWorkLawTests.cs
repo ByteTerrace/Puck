@@ -29,10 +29,10 @@ public sealed class ArenaRewindWorkLawTests(ITestOutputHelper output) {
             ),
             new StateRow(
                 Name: Name(value: "pile"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: Members,
                 Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens")),
-                Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => new StateCell(Key: Name(value: $"t{token}"), Value: CellValue.Int(value: token)))]
+                Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => new StateCell(Key: Name(value: $"t{token}"), Value: CellValue.Bool(value: true)))]
             ),
             new StateRow(Name: Name(value: "board"), Kind: CellKind.Int, Domain: new StateDomain.CellsOf(Topology: "board")),
         ]

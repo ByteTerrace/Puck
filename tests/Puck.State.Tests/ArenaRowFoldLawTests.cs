@@ -98,13 +98,6 @@ public sealed class ArenaRowFoldLawTests {
         static StateArena Dealt(string toHand) {
             var (catalog, arena) = ArenaFixture.Build();
 
-            Assert.True(condition: arena.TryWrite(
-                key: catalog.Keys.Intern(name: ArenaFixture.Name(value: "b")),
-                operand: 11L,
-                reason: out _,
-                rowOrdinal: ArenaFixture.Deck,
-                write: StateWriteKind.Set
-            ));
             Assert.True(condition: arena.TryTransfer(
                 fromOrdinal: ArenaFixture.Deck,
                 insertFirst: false,

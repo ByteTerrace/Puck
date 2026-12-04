@@ -18,6 +18,13 @@ public static class TransformFixture {
         Key: Name(value: key),
         Value: CellValue.Int(value: value)
     );
+    /// <summary>Builds one ordered-zone member: a true membership cell.</summary>
+    /// <param name="key">The cell key.</param>
+    /// <returns>The cell.</returns>
+    public static StateCell Member(string key) => new(
+        Key: Name(value: key),
+        Value: CellValue.Bool(value: true)
+    );
     /// <summary>Builds the fixture's section.</summary>
     /// <returns>The section.</returns>
     public static StateSection Section() => new(
@@ -73,20 +80,7 @@ public static class TransformFixture {
                 ]
             ),
             Pile(
-                cells: [
-                    Cell(
-                        key: "a",
-                        value: 1L
-                    ),
-                    Cell(
-                        key: "b",
-                        value: 2L
-                    ),
-                    Cell(
-                        key: "c",
-                        value: 3L
-                    ),
-                ],
+                cells: [Member(key: "a"), Member(key: "b"), Member(key: "c")],
                 name: "deck"
             ),
             Pile(name: "hand"),
@@ -294,7 +288,7 @@ public static class TransformFixture {
         context: context,
         name: name
     );
-    /// <summary>Returns a row's cells as a comma-joined <c>key=value</c> list, in the row's own order.</summary>
+    /// <summary>Returns a row's cells as a comma-joined <c>key=value</c> list, in the row's own order; a Bool row lists its keys alone.</summary>
     /// <param name="arena">The arena.</param>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The listing.</returns>
@@ -318,10 +312,13 @@ public static class TransformFixture {
                 _ = text.Append(value: ',');
             }
 
-            _ = text
-                .Append(value: arena.Catalog.Keys[key].Value)
-                .Append(value: '=')
-                .Append(value: raw.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+            _ = text.Append(value: arena.Catalog.Keys[key].Value);
+            // A Bool row (an ordered zone) holds membership alone, so its key is the whole entry.
+            if (arena.Layout[rowOrdinal].Kind != CellKind.Bool) {
+                _ = text
+                    .Append(value: '=')
+                    .Append(value: raw.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         return text.ToString();
@@ -382,7 +379,7 @@ public static class TransformFixture {
     );
     private static StateRow Pile(string name, IReadOnlyList<StateCell>? cells = null) => new(
         Name: Name(value: name),
-        Kind: CellKind.Int,
+        Kind: CellKind.Bool,
         Capacity: 4,
         Domain: new StateDomain.KeysOf(
             Ordered: true,

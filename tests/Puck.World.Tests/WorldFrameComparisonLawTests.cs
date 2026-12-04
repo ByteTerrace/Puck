@@ -26,8 +26,8 @@ public sealed class WorldFrameComparisonLawTests {
         Assert.Same(actual: set, expected: initial);
         Assert.Same(actual: graphs, expected: originalGraphs);
         Assert.Equal(actual: root, expected: "live");
-        comparison.Hold(slot: 1, frame: Frame(), view: View, tick: 1);
-        comparison.Hold(slot: 3, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 1, frame: Frame(), view: View, tick: 1, label: Public);
+        comparison.Hold(slot: 3, frame: Frame(), view: View, tick: 1, label: Public);
         comparison.SetMode(slot: 1, mode: WorldCompareMode.Wipe);
         comparison.SetMode(slot: 3, mode: WorldCompareMode.Split);
         WorldComparisonGraph.Append(comparison: comparison, graphs: ref graphs, root: ref root, set: ref set);
@@ -92,7 +92,7 @@ public sealed class WorldFrameComparisonLawTests {
 
         Assert.Equal(expected: (WorldRootGraph.OverlayInstance, WorldViewGraphs.MainInstance, 256), actual: Composed());
         Assert.Equal(expected: WorldViewGraphs.MainInstance, actual: host.ComparisonLiveRoot);
-        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1, label: Public);
         comparison.SetMode(slot: 0, mode: WorldCompareMode.Diff);
         Assert.Equal(expected: (WorldRootGraph.OverlayInstance, WorldComparisonGraph.Root, 256), actual: Composed());
         Assert.Equal(expected: WorldViewGraphs.MainInstance, actual: host.ComparisonLiveRoot);
@@ -110,7 +110,8 @@ public sealed class WorldFrameComparisonLawTests {
     private static PngImage Frame() => new(RgbaPixels: Enumerable.Range(count: (7 * 3), start: 0)
         .SelectMany(selector: static pixel => new byte[] { ((byte)pixel), 40, 80, 255 }).ToArray(), Width: 7, Height: 3);
 
-    private static WorldSeatView View => new(Present: true, Region: new NormalizedRect(Height: (2f / 3f), Width: 0.6f, X: 0.2f, Y: (1f / 3f)),
+    private static DeliveryLabel Public => DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
+    private static WorldSeatView View =>new(Present: true, Region: new NormalizedRect(Height: (2f / 3f), Width: 0.6f, X: 0.2f, Y: (1f / 3f)),
         Camera: default, Width: 7, Height: 3);
 
     [Fact]
@@ -118,7 +119,7 @@ public sealed class WorldFrameComparisonLawTests {
         var comparison = new WorldFrameComparison();
         var frame = Frame();
 
-        comparison.Hold(slot: 1, frame: frame, view: View, tick: 17);
+        comparison.Hold(slot: 1, frame: frame, view: View, tick: 17, label: Public);
         var held = Assert.IsType<WorldCompareSnapshot>(@object: comparison.Seat(slot: 1));
 
         Assert.Equal(expected: (5, 2, 17UL), actual: (held.Image.Width, held.Image.Height, held.Tick));
@@ -139,7 +140,7 @@ public sealed class WorldFrameComparisonLawTests {
         var comparison = new WorldFrameComparison();
 
         Assert.Throws<InvalidOperationException>(testCode: () => comparison.SetMode(slot: 0, mode: WorldCompareMode.Split));
-        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1, label: Public);
         Assert.False(condition: comparison.Active);
         var revision = comparison.Revision;
 
@@ -159,7 +160,7 @@ public sealed class WorldFrameComparisonLawTests {
     public void ChangedPixelsCountOnlyTheSeatAndRefuseADifferentViewportExtent() {
         var comparison = new WorldFrameComparison();
 
-        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1, label: Public);
         var after = Frame();
 
         after.RgbaPixels[0] += 9;
@@ -167,11 +168,11 @@ public sealed class WorldFrameComparisonLawTests {
         after.RgbaPixels[(9 * 4)] += 2;
         after.RgbaPixels[((10 * 4) + 3)] = 0;
         Assert.Equal(expected: new RgbaFrameDifference(ChangedPixels: 1, MaxDelta: 2),
-            actual: comparison.Measure(slot: 0, frame: after, view: View));
+            actual: comparison.Measure(slot: 0, frame: after, view: View, label: Public));
         Assert.Throws<InvalidOperationException>(testCode: () => comparison.Measure(slot: 0, frame: after,
-            view: View with { Region = new NormalizedRect(Height: 1, Width: 1, X: 0, Y: 0) }));
+            view: View with { Region = new NormalizedRect(Height: 1, Width: 1, X: 0, Y: 0) }, label: Public));
         Assert.Throws<InvalidOperationException>(testCode: () => comparison.Hold(slot: 0, frame: after,
-            view: View with { Present = false }, tick: 2));
+            view: View with { Present = false }, tick: 2, label: Public));
         Assert.Equal(expected: 1UL, actual: comparison.Seat(slot: 0)!.Tick);
     }
     [Fact]
@@ -193,7 +194,7 @@ public sealed class WorldFrameComparisonLawTests {
     public void ABoundWipeUsesTheSharedAxisContractWithoutCapturingOrRebuilding() {
         var comparison = new WorldFrameComparison();
 
-        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1, label: Public);
         using var capture = new WorldCompareCapture(comparison: comparison);
         var registry = new CommandRegistry(modules: [new WorldCompareCommandModule(capture: capture, comparison: comparison)]);
         var binding = new WipeBinding();
@@ -229,7 +230,7 @@ public sealed class WorldFrameComparisonLawTests {
     public void ARefusedComparisonCommandLeavesTheModeAndWipeUnchanged() {
         var comparison = new WorldFrameComparison();
 
-        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1);
+        comparison.Hold(slot: 0, frame: Frame(), view: View, tick: 1, label: Public);
         var viewports = new WorldSeatViewports();
 
         viewports.Publish(slot: 0, region: View.Region, camera: default, width: 7, height: 3);
@@ -274,7 +275,7 @@ public sealed class WorldFrameComparisonLawTests {
         Assert.Null(@object: comparison.Seat(slot: 0));
         var frame = Frame();
 
-        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: frame.RgbaPixels, width: frame.Width, height: frame.Height), tick: 23, frame: 1);
+        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: frame.RgbaPixels, width: frame.Width, height: frame.Height), tick: 23, frame: 1, label: Public);
         capture.Poll();
         Assert.True(condition: result.Settlement.IsSettled);
         Assert.Equal(expected: 23UL, actual: comparison.Seat(slot: 0)!.Tick);
@@ -306,7 +307,7 @@ public sealed class WorldFrameComparisonLawTests {
         var result = capture.Request(hold: true, slot: 0);
         var frame = Frame();
 
-        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: frame.RgbaPixels, width: frame.Width, height: frame.Height), tick: 1, frame: 1);
+        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: frame.RgbaPixels, width: frame.Width, height: frame.Height), tick: 1, frame: 1, label: Public);
         capture.Poll();
         Assert.True(condition: result.Settlement!.IsSettled);
         Assert.Equal(expected: (5, 2), actual: (comparison.Seat(slot: 0)!.Image.Width, comparison.Seat(slot: 0)!.Image.Height));
@@ -340,7 +341,7 @@ public sealed class WorldFrameComparisonLawTests {
         }
         var image = Frame();
 
-        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: image.RgbaPixels, width: image.Width, height: image.Height), tick: 1, frame: 1);
+        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: image.RgbaPixels, width: image.Width, height: image.Height), tick: 1, frame: 1, label: Public);
         capture.Poll();
         Assert.False(condition: Assert.Single(collection: reports).IsError, userMessage: reports[0].Output);
         Assert.Equal(expected: (5, 2, 8), actual: (comparison.Seat(slot: 0)!.Image.Width, comparison.Seat(slot: 0)!.Image.Height, comparison.Seat(slot: 0)!.Image.RgbaPixels[0]));
@@ -351,7 +352,7 @@ public sealed class WorldFrameComparisonLawTests {
             capture.RecordPreparedFrame();
             completed++;
         }
-        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: image.RgbaPixels, width: image.Width, height: image.Height), tick: 2, frame: 4);
+        _ = target.Request!.Write(writer: path => PngEncoder.Write(path: path, rgba: image.RgbaPixels, width: image.Width, height: image.Height), tick: 2, frame: 4, label: Public);
         capture.Poll();
         Assert.True(condition: reports[^1].IsError);
         Assert.Contains(expectedSubstring: "older than the 8 frames", actualString: reports[^1].Output);

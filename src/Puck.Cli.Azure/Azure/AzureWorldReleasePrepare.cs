@@ -38,7 +38,7 @@ public static partial class AzureCommand {
     /// <param name="sourceDirectory">The directory <c>puck world prepare</c> wrote the composed documents into.</param>
     /// <param name="assetDirectory">The local copy of the asset layout the host release ships the documents into
     /// (<see cref="LocalWorldsDirectory"/>): every document validates beside it, as the deployed silo resolves its
-    /// relative paths beside <see cref="WorldHostLayout.WorldsDirectory"/>. Never packaged; the engine's release retains it.</param>
+    /// relative paths beside <see cref="WorldHostLayout.OfficialDocumentDirectory"/>. Never packaged; the engine's release retains it.</param>
     /// <param name="outputDirectory">The release package directory written.</param>
     /// <exception cref="InvalidDataException">The revision or engine is not a full pin, the inventory lacks the configured
     /// primary world, or a document does not validate beside <paramref name="assetDirectory"/>.</exception>

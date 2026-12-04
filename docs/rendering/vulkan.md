@@ -158,7 +158,13 @@ with its memory before the failure propagates, and so is an imported writable im
 (`VulkanImportedWritableImage`), whose imported semaphore is destroyed too. A `VulkanGpuRenderPass` is a `VkRenderPass` over the colors and the
 optional depth attachment of a `GpuRenderPassDescription`: an attachment that loads
 begins in its attachment layout, one that clears or discards begins undefined, and a
-color attachment ends in its declared final layout. `VulkanGpuFramebuffer` binds one to
+color attachment ends in its declared final layout. An attachment that begins undefined
+loses its whole image, not only the render area, so a pass with a clearing attachment
+keeps a compatible twin whose clearing attachments begin in their attachment layout, and
+the recorder begins the twin whenever the area is less than the framebuffer
+(`VulkanGpuRenderPass.Begun`): a clear then covers the area alone, as `ClearDepthStencilView`
+with a rectangle does on Direct3D 12, and a shadow entry's rectangle redraw keeps the rest
+of its layer. `VulkanGpuFramebuffer` binds one to
 its images' views, and the recorder begins it with one clear value per attachment:
 opaque black for a color, the declared `GpuDepthAttachment.ClearDepth` for the depth.
 A transition into or out of the depth-attachment layout covers the image's depth aspect.

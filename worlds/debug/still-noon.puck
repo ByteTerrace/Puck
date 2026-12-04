@@ -1,7 +1,7 @@
 // A clear, neutral midday for a world that stands one place alone (the shape, climbing and light labs under labs/): the
 // standard's day cycle (skies.puck) at the sun's noon height with a day a hundred times the debug world's length, so the light a change is
 // judged under does not move while it is iterated on. It owns no clock beyond the cycle's `day`, and no moon, planet or
-// companion: day.puck is the debug world's whole sky, and day-alone.puck its sky for a root that keeps those.
+// companion: the debug world's sky, with its moon, is moon-link.puck.
 // A document fragment of its own, since the cycle's template authors `render` and an array-form `state.world`, which a
 // document that declares `world { }` blocks cannot share.
 

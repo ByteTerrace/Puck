@@ -117,21 +117,21 @@ public sealed class WorldViewGraphAccessLawTests : IDisposable {
         Assert.Equal(expected: 0, actual: fake.NodeOfLookups);
         Assert.Equal(expected: 0, actual: scenes.AccessOfLookups);
         Assert.True(condition: (scenes.ReadAccessCalls > 0));
-        Assert.Empty(collection: fake.Withdrawn);
 
-        // Epoch change on one view withdraws only that view; marking another unavailable pauses its node.
-        var withdrawnName = "pane-0";
+        // A route change on one view reaches only that view's instance; marking another unavailable pauses its node.
+        var routedName = "pane-0";
         var pausedName = "pane-1";
-        var withdrawnOrdinal = fake.Instances.IndexOf(name: withdrawnName);
+        var routedOrdinal = fake.Instances.IndexOf(name: routedName);
         var pausedOrdinal = fake.Instances.IndexOf(name: pausedName);
+        var route = Puck.Abstractions.Presentation.DeliveryLabel.Of(span: new Puck.Abstractions.Presentation.DeliverySpanSource().Span);
 
-        scenes.Set(index: withdrawnOrdinal, access: WorldViewAccess.Open with { Epoch = 2L });
+        scenes.Set(index: routedOrdinal, access: WorldViewAccess.Open with { Route = route });
         scenes.Set(index: pausedOrdinal, access: WorldViewAccess.Open with { Available = false });
         host.BeginFrame(views: views);
 
-        Assert.Equal(expected: [withdrawnName], actual: fake.Withdrawn);
+        Assert.Equal(expected: route, actual: fake.Routes[routedName]);
         Assert.True(condition: fake.Nodes[pausedOrdinal]!.Paused);
-        Assert.False(condition: fake.Nodes[withdrawnOrdinal]!.Paused);
+        Assert.False(condition: fake.Nodes[routedOrdinal]!.Paused);
     }
 
     private sealed class CountingViewScenes : IWorldViewScenes {

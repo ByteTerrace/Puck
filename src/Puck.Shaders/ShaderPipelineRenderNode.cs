@@ -1954,10 +1954,9 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         if (m_disposed) {
             return default;
         }
-        if (m_publishedLabel.IsClassified && !m_publishedLabel.Allows(latch: in m_frameLatch)) {
-            Unpublish();
-            m_publicationLost = true;
-        }
+        // A node no runtime drives decides its own withdrawal here; under a runtime, its generation pass at the same latch
+        // already did (RenderGraphRuntime.ApplyGenerations), and this finds nothing ended.
+        _ = WithdrawIfRetainedEnded(latch: in m_frameLatch);
         // Publishes the newest finished submission's counts, paused or not, so a held frame still completes them.
         PollReadbacks();
         // A node with nothing published (never rendered, or reset) owes an initialization frame. That frame is its own
@@ -2179,6 +2178,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         PublishBuffers(slot: slotIndex);
         _ = PublishSelectedOutput(selected: job.Selected, slot: slotIndex);
         m_publishedLabel = job.BindingLabel;
+        Retain(label: job.BindingLabel);
         m_publishedStateTick = Frame.StateTick;
         m_publishedAtRequestedExtent = !RendersAnotherExtent;
         m_outputRefreshRequested = false;
@@ -2189,7 +2189,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         SubmitTiming(fence: slot.Fence!, slot: slotIndex);
         if (exported is not null) {
             if (DefersExportCompletion) {
-                OweExportCompletion(image: exported);
+                OweExportCompletion(image: exported, label: job.BindingLabel);
             } else {
                 exportValue = exported.CompleteWrite();
                 exportWritten = true;
@@ -2216,20 +2216,6 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
             PendingCapturePath
         );
         CaptureArmed?.Invoke();
-    }
-    /// <summary>Withdraws the node's published image and buffers, as a device loss does, without releasing its graph:
-    /// it publishes nothing until it renders again, a paused node presents nothing and owes no initialization frame, a
-    /// selected output is not presented again from the graph's images, and a capture served without rendering reports
-    /// that no completed output exists. The runtime calls it when a host withdraws what the instance published
-    /// (<see cref="IRenderGraphInstances.Withdraw"/>).</summary>
-    /// <exception cref="ObjectDisposedException">The node is disposed.</exception>
-    public void WithdrawPublication() {
-        ObjectDisposedException.ThrowIf(
-            condition: m_disposed,
-            instance: this
-        );
-        Unpublish();
-        m_publicationLost = true;
     }
     // Publishes no image and no buffer, the state a reset and a withdrawal both leave the publication in.
     private void Unpublish() {

@@ -387,6 +387,37 @@ public sealed partial class StateArena {
         return true;
     }
 
+    /// <summary>Attempts to set an advancing cell's whole line: its base and the engine tick its accumulation is
+    /// measured from, which may stand before the write. It is a set
+    /// (<see cref="TryWriteLive(int, CellKey, long, StateWriteKind, in ArenaTime, out string)"/>) whose clock then
+    /// stands at <paramref name="epochEngineTick"/> instead of <paramref name="time"/>, so the cell reads the line a
+    /// caller carried from elsewhere (<see cref="StateAdvance.TryCarry"/>) rather than one restarted at the write; the
+    /// rows nested on it settle at <paramref name="time"/> as they do for any write.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <param name="key">The cell key, resolved by this arena's key table.</param>
+    /// <param name="baseValue">The line's raw base.</param>
+    /// <param name="epochEngineTick">The engine tick the base stands at; never after <paramref name="time"/>'s.</param>
+    /// <param name="time">The clocks the write applies at.</param>
+    /// <param name="reason">Why the write was refused, or empty on success.</param>
+    /// <returns><see langword="true"/> when the line was stored; <see langword="false"/> for a cell under no advance,
+    /// an epoch after the write, or a base the row refuses.</returns>
+    public bool TryWriteLine(int rowOrdinal, CellKey key, long baseValue, ulong epochEngineTick, in ArenaTime time, out string reason) {
+        if (epochEngineTick > time.EngineTick) {
+            reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' line epoch {epochEngineTick} stands after the write's engine tick {time.EngineTick}";
+            return false;
+        }
+        if ((LiveBehavior(key: key, rowOrdinal: rowOrdinal).Advance is not { IsNested: false }) ||
+            !TryWritableSlot(key: key, reason: out reason, rowOrdinal: rowOrdinal, slot: out var slot)) {
+            reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' holds no cell under an advance of its own to stand a line on";
+            return false;
+        }
+        if (!TryWriteLive(key: key, operand: baseValue, reason: out reason, rowOrdinal: rowOrdinal, time: in time, write: StateWriteKind.Set)) {
+            return false;
+        }
+        WriteClockAt(epochEngineTick: unchecked((long)epochEngineTick), epochTick: unchecked((long)time.Tick), slot: slot, substepTicks: 0L, v0: 0L, y0: 0L);
+
+        return true;
+    }
     private EffectiveBehavior BehaviorAt(int rowOrdinal, CellName name, int slot) => m_catalog.Behavior(
         rowOrdinal: rowOrdinal,
         key: name,

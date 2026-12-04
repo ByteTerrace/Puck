@@ -20,10 +20,13 @@ internal sealed class ArenaColumnBuffer<T>(ArenaLayout layout, ArenaColumn colum
 
     public void ChangeLayout(ArenaLayout next) {
         layout = next;
-        for (var row = 0; row < next.RowCount; row++) {
-            if ((m_rows[row] is { } values) && (ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) && (values.Length != next[row].CellCapacity)) {
-                Array.Resize(array: ref m_rows[row], newSize: next[row].CellCapacity);
-            }
+        for (var row = 0; row < next.RowCount; row++) { ChangeRow(row: row); }
+    }
+    // One row's room changed in the layout this buffer reads: a cell column's values for the row follow its capacity,
+    // and every other row's stay as they are, since they are indexed from the row's own start.
+    public void ChangeRow(int row) {
+        if ((m_rows[row] is { } values) && (ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) && (values.Length != layout[row].CellCapacity)) {
+            Array.Resize(array: ref m_rows[row], newSize: layout[row].CellCapacity);
         }
     }
 

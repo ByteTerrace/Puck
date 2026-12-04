@@ -74,6 +74,8 @@ public sealed partial class SdfWorldTables : IDisposable {
     // The bytes of the dummy buffer a pass binds at a member whose storage it does not touch: one element of the widest
     // member.
     private const ulong DummyBufferBytes = (sizeof(uint) * 4);
+    // The largest shared lighting buffer's size; the coefficient table is smaller than either.
+    private const int NeutralLightingBytes = ((SdfSkyEnvironment.MapBytes >= SdfScreenEmission.Bytes) ? SdfSkyEnvironment.MapBytes : SdfScreenEmission.Bytes);
 
     /// <summary>The upload ring's depth: how many uploads' regions are resident at once. Each region keeps one buffer per
     /// slot, the frame's passes read the slot its upload wrote, and an upload waits the previous upload's fence before it
@@ -109,6 +111,9 @@ public sealed partial class SdfWorldTables : IDisposable {
     // What a pass binds at a member whose storage it does not touch: a tiny buffer, a 1x1 storage image resting General,
     // and a 1x1 sampled image resting shader-readable, which also stands for an unset glyph atlas.
     private readonly IGpuBuffer m_dummyBuffer;
+    // Zeros a view binds in place of a shared lighting publication that does not stand (LightingBuffer): as large as the
+    // largest of them, so every slot, texel and coefficient a kernel reads is in range and reads as no light.
+    private readonly IGpuBuffer m_neutralLighting;
     private readonly IGpuImage m_storageFiller;
     private readonly IGpuImage m_sampledFiller;
 
@@ -342,6 +347,11 @@ public sealed partial class SdfWorldTables : IDisposable {
             sizeBytes: DummyBufferBytes,
             usage: GpuBufferUsage.Storage
         ));
+        m_neutralLighting = scope.Own(created: gpu.BufferFactory.CreateHostVisible(
+            data: new byte[NeutralLightingBytes],
+            name: NameOf(part: "neutral-lighting"),
+            usage: GpuBufferUsage.Storage
+        ));
 
         // The program region holds the live program and the default shade program packed after it, not the options'
         // reserve: a probed worst case can run to hundreds of megabytes, which a ring holds once per slot. A larger program
@@ -540,6 +550,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_bindings.DestroyPool(poolHandle: m_pool);
 
         m_dummyBuffer.Dispose();
+        m_neutralLighting.Dispose();
         m_storageFiller.Dispose();
         m_sampledFiller.Dispose();
         m_glyphAtlasUpload?.DisposeCompleted();

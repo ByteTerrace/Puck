@@ -8,8 +8,9 @@ namespace Puck.World.Server;
 /// deliveries, and the adoptions those comparisons wrote (<see cref="WorldStateFollow"/>).
 /// </summary>
 /// <remarks>Each count is a monotonic total over the host's life; a reader takes a window by reading twice and
-/// subtracting. None is simulation state. A steady world that follows a day adopts once and then compares every tick
-/// without writing: adoptions that grow while no leader is written name rows whose traits disagree.</remarks>
+/// subtracting. None is simulation state. A steady world that follows a day adopts its line once and then compares
+/// every tick without writing: adoptions that grow while no leader is written name a leader moved by a trait a
+/// followed row cannot carry (a cycle, an easing, a nested clock), adopted at each tick it moves.</remarks>
 public static class WorldFederationWork {
     /// <summary>The name a counters report heads this source's section with.</summary>
     public const string SourceName = "world.federation";

@@ -90,18 +90,20 @@ public sealed partial class WorldDocument {
         // takes the subscription's own route, so a sink the outbox defers is primed in the same order as everything
         // after it.
         try {
-            route.DeliverDefinition(definition: m_definition, version: Host.DocumentVersion, stream: WorldStreamStamp.Unspanned);
+            var stream = Host.Output.OwnStamp;
+
+            route.DeliverDefinition(definition: m_definition, version: Host.DocumentVersion, stream: in stream);
 
             if (route.DetachReason is null) {
                 var primer = BuildPrimerSnapshot();
 
                 if (disclosure.IsFull) {
-                    route.DeliverSnapshot(snapshot: in primer, stream: WorldStreamStamp.Unspanned);
+                    route.DeliverSnapshot(snapshot: in primer, stream: in stream);
                 } else {
                     var frame = WorldInterestFrame.ForPrimer(primer);
                     var redacted = primer with { Entries = frame.Project(disclosure), Inputs = default, InputAnswers = default, OwnBodies = default };
 
-                    route.DeliverSnapshot(snapshot: in redacted, stream: WorldStreamStamp.Unspanned);
+                    route.DeliverSnapshot(snapshot: in redacted, stream: in stream);
                 }
             }
 

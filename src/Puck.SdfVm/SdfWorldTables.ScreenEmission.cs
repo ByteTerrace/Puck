@@ -29,7 +29,10 @@ public sealed partial class SdfWorldTables {
     internal UInt128 ScreenEmissionScreens => m_screenEmission.Screens;
 
     internal ulong? ScreenEmissionSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) =>
-        m_screenEmission.Observe(latch: in latch, reads: reads, residency: residency, view: view);
+        ((m_screenEmission.Observe(latch: in latch, reads: reads, residency: residency, view: view) is { } signature) ? BindingSignature(bound: m_screenEmissionBound, signature: signature) : null);
+    // The label of what the reduction the screens' recorder is recording read into the openings' slots, which the copy of
+    // its means back to the host carries (SdfSkyEnvironmentRecorder, ReadScreenMeans).
+    internal DeliveryLabel ScreenEmissionOpeningLabel => m_screenEmission.OpeningLabel;
     internal long SubmitScreenEmission() => m_screenEmission.Publish();
     // Records the reduction this frame's recording draws, which a view recorded after it reads (EnvironmentPublication).
     internal void RecordScreenEmission(long frame) => m_screenEmission.Publication.Record(frame: frame, tainted: m_screenEmission.Tainted);
@@ -91,6 +94,8 @@ public sealed partial class SdfWorldTables {
         public EnvironmentPublication Publication { get; }
         // Whether the latest observation read a source with unfilled external content.
         public bool Tainted => m_watch.Tainted;
+        // The label of what the latest observation read into the openings' slots.
+        public DeliveryLabel OpeningLabel => m_watch.OpeningLabel;
 
         public ulong? Observe(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
             m_watch.Clear();
@@ -108,7 +113,7 @@ public sealed partial class SdfWorldTables {
                     // is out of view, is missing: it writes a zero record rather than holding every other screen's.
                     if (!input.TryRead(latch: in latch, read: out var resolved) || (resolved.ImageViewHandle == 0) || !resolved.Publication.IsPublished()) { continue; }
                     m_watch.Read(screen: slot);
-                    m_watch.Observe(publication: resolved.Publication, screen: slot, tainted: input.Label.External);
+                    m_watch.Observe(label: input.Label, publication: resolved.Publication, screen: slot, tainted: input.Label.External);
                 }
             }
             // An emitter face reduces its material's paints and surface text, which change with the program and the text
@@ -119,7 +124,7 @@ public sealed partial class SdfWorldTables {
 
                 foreach (var slot in BitWords.Members(mask: m_tables.m_screenEmitters)) {
                     m_watch.Read(screen: slot);
-                    m_watch.Observe(publication: reading, screen: slot, tainted: false);
+                    m_watch.Observe(label: DeliveryLabel.ForSource(source: DeliveryPublicSource.Host), publication: reading, screen: slot, tainted: false);
                 }
             }
             Owes = ((Publication.Submitted is null) || (m_watch.ChangedScreens() != UInt128.Zero) || Forced);
@@ -133,7 +138,7 @@ public sealed partial class SdfWorldTables {
             m_watch.Commit();
             Owes = false;
             Forced = false;
-            var sequence = Publication.Publish(tainted: m_watch.Tainted);
+            var sequence = Publication.Publish(label: m_watch.Label, tainted: m_watch.Tainted);
 
             m_tables.NoteEmission(screens: screens);
             return sequence;

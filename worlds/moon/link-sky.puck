@@ -1,0 +1,24 @@
+// The sky of a world that links the moon (link.puck): the standard's day cycle (../standard/skies.puck) under the moon
+// system's sun on a nearly still day (frame.puck's `systemDay*`), with the moon hanging in it where frame.puck's
+// `moonCentre` puts it, drawn from the moon's own world (`moonView`: a sky view of its far product, so seeing it bakes
+// nothing of it). The moon is the linking world's `moon` destination, as link.puck's `moonEntry` names it.
+// A document fragment, since the cycle authors `render` and `state.world`, which a library cannot write.
+
+import "../standard/skies"
+import "frame"
+
+dayCycle(
+  daySeconds: systemDaySeconds,
+  start: systemDayStart,
+  noonElevation: systemNoonElevation,
+  heading: systemSunHeading,
+  daystar: sunStar,
+  cloudiness: 0.15,
+  bodies: [moonView(destination: "moon")]
+)
+
+// A lab's sky mode (../debug/labs/lab-time.puck) reads this clock, and the debug world's debug.sky.* writes it.
+exports {
+  reads [day]
+  actions [day]
+}

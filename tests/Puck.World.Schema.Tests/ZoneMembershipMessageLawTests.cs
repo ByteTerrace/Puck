@@ -28,7 +28,7 @@ public sealed class ZoneMembershipMessageLawTests {
         );
         Assert.Contains(
             actualString: Refusal(definition: Zone(first: CellValue.Int(value: 1L), kind: CellKind.Int, second: CellValue.Int(value: 1L))),
-            expectedSubstring: "state row 'pile': an ordered keysOf (pile/zone) row is kind Int"
+            expectedSubstring: "State row 'pile': an ordered zone's membership cells must be kind Bool, not Int"
         );
         Assert.DoesNotContain(
             actualString: Refusal(definition: Zone(first: CellValue.Bool(value: true), kind: CellKind.Bool, second: CellValue.Bool(value: true))),

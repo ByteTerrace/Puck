@@ -108,6 +108,7 @@ public sealed partial class ShaderPipelineRenderNode {
         ));
         m_publishedLayout = m_outputLayout;
         m_publishedLabel = sourceLabel;
+        Retain(label: sourceLabel);
         m_publishedStateTick = m_captureSourceTick;
     }
     // Capture pinning and finite read epochs use the same counted, same-format device copy. The source is restored

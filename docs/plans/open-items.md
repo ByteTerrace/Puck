@@ -129,22 +129,17 @@ over but this repository:
      review carried.
 4. Fix the defect the last windowed boots of the gallery found, which the
    owner agreed after talking it through:
-   - **The menu rules are refused every tick** (`world.rule.failures` counts
-     thousands of `MutationRejected` within minutes). Per-player rows mint a
-     player's cell on its first write, and growing a row re-lays out the whole
-     arena: `StateArena.ReservationWork` prices that at about 1.6 million units
-     in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
-     growth is refused, and the rule retries every tick. The fix at the cause
-     makes growth cost what it adds: growing one row touches only that row,
-     never relocating every column. Reserving room for the player ceiling at
-     layout can then be an authored option, not the fix. Then check that a
-     `row[$each]` text row mints per body in the live gallery.
-   - **The moon world is its own package** (the owner's direction), owned by
-     neither the gallery nor the debug world: the moon world, rebuilt from its
-     prior art in `experimental/debug-world/`, and the shared frame now in
-     `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
-     destination. The gallery's own moon view was removed (the owner agreed),
-     since the gallery links no other world until world linking.
+   - **Confirm the menu rules land in the live gallery.** Growing a row now
+     moves only that row (`StateArena.PlaceRow`), and its price
+     (`ArenaReservation.Work`) is what the row adds, so a player's first write
+     to a per-player row is no longer refused for re-laying out the arena. Boot
+     `worlds/gallery/gallery.puck` with two seats, `world.wait bakes`, and read
+     that `world.rule.failures` counts no `MutationRejected` from the menu
+     rules and that a `row[$each]` text row holds one cell per body.
+   - **The moon** is its own package (`worlds/moon`), linked by the fresh
+     debug world and the world-link lab; its open work is in
+     [valley and moons](valley-and-moons.md). The gallery keeps its own
+     moon-frame until the owner says how the gallery moves onto the package.
 5. Read the Azure release run started on the final tip, fix what is red, and
    push to `main` when it is green. The host release ships only the official
    package ([the release](#the-release)). Then work [Next](#next) inside the
@@ -215,7 +210,9 @@ Older readings that still frame the bars:
   and not continuously: the valley's exposure blew out above about 1,500 m,
   the valley dropped out of view below at the seam, and the crossing stalled
   ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)). The
-  moon package (the wave's goal 3) rebuilds it.
+  moon package (`worlds/moon`) now stands, and the fresh debug world links it
+  by sky, door, day, beacon and seam; the ship and its route are not rebuilt,
+  so no live world has flown the trip.
 - **The last release on Azure** predates every change of this campaign. The
   player channel is held with no mesh cache set ([the release](#the-release)).
 
@@ -433,15 +430,6 @@ hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from
 whatever its predecessor left
 ([CI](../development/ci.md#world-maintenance-and-recovery)).
-
-The host release ships only the official package. `world host build`
-(`WorldHostCommand`) copies `worlds/official` into a flat `worlds/`, so every
-official machine, which names its cartridge under `../gallery/cartridges/`, is
-hosted with no cartridge (the silo now checkpoints such a machine as empty
-rather than refusing). The fix plans the host release from `WorldShipment.Of`,
-as `world player` does: every package the composition reads, laid out under
-`worlds/<package>/`, with the silo's document directory and the Azure layout
-following it.
 
 To run a release:
 
@@ -3073,17 +3061,15 @@ frames. Nothing of the plan is built.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
   lane first writes the failing scenario.
-- [high] The way home travels with the traveller
-  ([decision](../decisions/play.md#portals-and-their-panels), designed, not
-  built). Today an `arrival` frame names one counterpart, so a traveller can
-  come home only out of that face. Build the carried origin record (a bounded
-  stack on the mobility identity, in custody and checkpoints), a `$origin`
-  route and a `portal.return [all]` verb beside `$self`, a transfer to an
-  existing named instance with no destinations row, and a fallback to the home
-  arrival when the origin is gone; then make the labs' way-back frames origin
-  routes. Check: a crossing from the portal lab into the shape lab and back
-  lands before the lab's portal in the lab's instance; with the lab stopped,
-  at the traveller's home arrival.
+- [medium] The rest of the way home
+  ([decision](../decisions/play.md#portals-and-their-panels)): the carried way
+  back and the `$origin` door are built, and the moon's frame is one. Left: a
+  `portal.return [all]` verb over the same record, a way back to an origin on
+  another machine (the record names the authority, not a reference that
+  reaches it), and the labs' way-back frames as origin routes once the gallery
+  routes its portals to the labs. Check: a crossing from the world-link lab to
+  the moon and back lands before the lab's door; one from the debug world's
+  lawn lands on the lawn.
 - [medium] A federated portal group as a library entry
   ([decision](../decisions/play.md#portals-and-their-panels)): a hub's
   membership row members join and follow, expanding in a library's list.
@@ -3396,7 +3382,7 @@ decision 3a. Then the researcher brief's priorities
 - [high] A viewer can still be shown what it may no longer see. Access is
   settled on the viewer's side (`WorldViewerAccess`,
   `WorldScreenBinder.AccessOf`) and three guards act on it
-  (`IRenderGraphInstances.Withdraw`, `WorldScreenBinder.ContentAccess`,
+  (the withdrawal reset at the frame's latch, `WorldScreenBinder.ContentAccess`,
   `WorldSceneProof`); an adversarial review found a way around each.
   [The withdrawal chokepoint](disclosure/withdrawal-chokepoint.md) ranks the
   eight findings that hold (the worst draws a replica-tier session with a

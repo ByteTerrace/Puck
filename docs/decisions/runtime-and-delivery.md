@@ -539,8 +539,9 @@ choice").** No container, registry, Python or shell bootstrap stands between a
 release and the machine that serves it. A server is a World configured to host
 plus the silo's pieces, so its release is an install payload like a player
 build: `puck world host build` assembles the CLI (which carries the silo)
-published with its own runtime, its launcher, the composed hosted worlds and
-the deployment's world extensions, and the TLS front when the deployment
+published with its own runtime, its launcher, the packages the primary world
+reads in their authored layout with its composed hosted documents beside the
+primary's, and the deployment's world extensions, and the TLS front when the deployment
 exposes the MCP front. `puck publish --channel server` and `puck channel push`
 turn it into a signed `puck.release.manifest.v1` release on the deployment's
 `server` channel, beside the `player` channel and under the same root key

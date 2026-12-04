@@ -130,7 +130,9 @@ public sealed partial class StateArena {
     /// <summary>Checks the complete scope image before any live column is changed.</summary>
     public void ValidateScope(ArenaScopeSnapshot image) => _ = PrepareScope(image: image);
 
-    private ArenaLayout PrepareScope(ArenaScopeSnapshot image) {
+    // Plans the scope's changes of room and checks every position of the image against the layout they would leave,
+    // a detached copy when a row's room changes, before any live column moves.
+    private ArenaReservation PrepareScope(ArenaScopeSnapshot image) {
         if (Journal.Scopes != 0) { throw new InvalidOperationException(message: "Cannot restore an open state transaction."); }
         if ((image.Rows.Length != image.Capacities.Length) || (image.Rows.Length != image.CellStarts.Length) ||
             (image.Rows.Length != image.MaskWordStarts.Length) || (image.Rows.Distinct().Count() != image.Rows.Length)) {
@@ -138,7 +140,12 @@ public sealed partial class StateArena {
         }
         var rows = image.Rows.ToHashSet();
         RequireScopeRows(rows: rows);
-        var layout = SnapshotLayout(capacities: image.Capacities, rows: image.Rows);
+        var reservation = ScopeReservation(capacities: image.Capacities, rows: image.Rows);
+        var layout = m_layout;
+        if (!reservation.Steps.IsEmpty) {
+            layout = m_layout.Detach();
+            foreach (var step in reservation.Steps) { layout.Place(step: step); }
+        }
         var expected = ImagePositions(layout: layout, rows: rows).Count(entry => entry.Column is not (ArenaColumn.Text or ArenaColumn.Visibility or ArenaColumn.Observation));
         var numbers = new HashSet<(ArenaColumn Column, int Index)>();
 
@@ -154,7 +161,7 @@ public sealed partial class StateArena {
         ValidateReferences(image: image, layout: layout, column: ArenaColumn.Text, entries: image.Text.Select(selector: entry => (entry.Index, (object)entry.Value)));
         ValidateReferences(image: image, layout: layout, column: ArenaColumn.Visibility, entries: image.Visibility.Select(selector: entry => (entry.Index, (object)entry.Value)));
         ValidateReferences(image: image, layout: layout, column: ArenaColumn.Observation, entries: image.Observations.Select(selector: entry => (entry.Index, (object)entry.Value)));
-        return layout;
+        return reservation;
     }
 
     private void ValidateReferences(ArenaScopeSnapshot image, ArenaLayout layout, ArenaColumn column, IEnumerable<(int Index, object Value)> entries) {
@@ -169,18 +176,20 @@ public sealed partial class StateArena {
 
     /// <summary>Restores a scope into the same arena. Every unrelated column and retained key remains live.</summary>
     public void RestoreScope(ArenaScopeSnapshot image) {
-        var layout = PrepareScope(image: image);
-        var rows = image.Rows.ToHashSet();
+        var reservation = PrepareScope(image: image);
 
         foreach (var column in new[] { ArenaColumn.Text, ArenaColumn.Visibility, ArenaColumn.Observation }) {
-            for (var index = 0; (index < m_layout.Size(column: column)); index++) {
-                if (rows.Contains(item: m_layout.RowOf(column: column, index: index)) && (ReadReferenceRaw(column: column, index: index) is not null)) {
-                    WriteReferenceRaw(column: column, index: index, value: null);
+            foreach (var row in image.Rows) {
+                ref readonly var placed = ref m_layout[row];
+                if (!placed.IsStored || !m_layout.HasColumn(column: column, row: row)) { continue; }
+                for (var index = placed.CellStart; (index < (placed.CellStart + placed.CellCapacity)); index++) {
+                    if (ReadReferenceRaw(column: column, index: index) is not null) { WriteReferenceRaw(column: column, index: index, value: null); }
                 }
             }
         }
-        // Clear references before shrinking, including visibility payload charges in positions being removed.
-        if (!ReferenceEquals(layout, m_layout)) { InstallReservation(next: layout); }
+        // Clear references before shrinking, including visibility payload charges in positions being removed. The
+        // restore is outside any scope and marks its rows below, so the steps are not journalled.
+        for (var index = 0; (index < reservation.Steps.Length); index++) { PlaceRow(step: reservation.Steps[index], work: reservation.StepWork[index]); }
         foreach (var entry in image.Numbers) { WriteNumberRaw(column: entry.Column, index: ScopePosition(image, entry.Column, entry.Index), value: entry.Value); }
         foreach (var entry in image.Text) { WriteReferenceRaw(column: ArenaColumn.Text, index: ScopePosition(image, ArenaColumn.Text, entry.Index), value: entry.Value); }
         foreach (var entry in image.Visibility) { WriteReferenceRaw(column: ArenaColumn.Visibility, index: ScopePosition(image, ArenaColumn.Visibility, entry.Index), value: entry.Value); }
