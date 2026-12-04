@@ -555,6 +555,63 @@ light-space entry depth; exit and optical lists remain independent of entry
 visibility. `world.cull camera` isolates cascade culling while keeping camera
 occlusion, and `world.cull frustum` keeps the box cull alone for comparison.
 
+### A level's error is measured against the field, in world units
+
+The field-levels audit (`SdfMeshFieldLevels`, `puck mesh audit --cpu
+--field-levels`) is the instrument that judges any level source. What it
+measures for a level, so that the field's scale never enters a recorded error:
+
+- **Mesh to surface.** From each witness (the level's vertices, triangle
+  centroids, edge midpoints, and a grid at the level's cell over any larger
+  triangle) the oracle walks along the field's gradient in steps no longer
+  than the level's budget until the field changes sign, then bisects the
+  bracket to `τ`, a sixteenth of the group's finest cell. The bracketed
+  distance is an upper bound on the distance to the surface whatever the
+  field's slope; a witness that finds no crossing within twice the budget
+  refuses the level. `|f| / L` from the program's Lipschitz analysis is printed
+  beside it as a certified lower bound; a first-order value-over-gradient
+  estimate is used for nothing.
+- **Surface to mesh.** Level 0's vertices and a grid over its triangles,
+  bracketed onto the surface the same way, measured to the level's nearest
+  triangle by exact point-to-triangle distance through the triangle hierarchy
+  (`SdfMeshIrradianceScene.TryNearestSurface`). A witness inside the group's
+  whole field by more than `τ` lies on an interior surface and is excluded.
+- **Enclosure**, for a level contoured at an outward offset: a surface witness
+  outside the level's mesh by more than `τ` refuses the level, so two closed
+  groups that touch at level 0 touch at every level.
+- **Attribute error.** A surface witness's distance to the nearest level
+  triangle of its own material is its material error, and a witness whose
+  normal differs from the level's by more than the collapse's widest angle is
+  normal-mismatched; such witnesses group into connected runs over level 0's
+  adjacency, and each run contributes its half-diagonal.
+- **Vanished parts and the terminal level.** A component of level 0 with no
+  level triangle within the budget contributes its own half-diagonal. The empty
+  level records the group's half-diagonal as its error and zero vertices, and
+  is selected by the same walk.
+- **Skinned groups** are measured per member in the member's slot frame, so the
+  rest error holds in every pose for a vertex that rides one member; a blended
+  fillet's posed error is bounded by the blend's admitted envelope.
+- **Recorded error** is the largest of the two geometric directions, the
+  material runs, the normal runs and the vanished components, raised to the
+  finer level's. The guarantee stops at the witness spacing, `τ`, and features
+  thinner than level 0's sampling; the audit's `MissingCrossings` runs on every
+  level as part of acceptance.
+
+Measured on the Moth, the `hall-stairs` union and the `shape-trims` face, an
+outward-offset field contour was rejected as the route past the collapse's
+floor: at no more triangles its recorded error exceeded the collapse's on most
+groups, carved and thin parts flipped or were refused, and appended below the
+collapse it cut the Moth's coarsest total by about a third, not the order of
+magnitude needed. `SdfMeshCollapse` stays the one level source; the bake pays
+for no field level. The normal component binds the contract on nearly every
+level measured, so appearance filtering at coarse levels is what would let any
+chain go deeper. The collapse itself answers thin parts: a corner may slide
+along any of its creases, and the normal bound is waived within the level's
+error of a sharp turn (`SdfMeshCollapse.SharpDegrees`), so a plate thinner than
+a level's error closes to a card. What reopens a field level source is one that
+encloses carved and thin parts at coarse cells and brackets every witness there
+([virtual geometry](../plans/virtual-geometry.md)).
+
 ## A pass stands on what it can show
 
 A pass's signature folds the changes its own draws can show, not the
