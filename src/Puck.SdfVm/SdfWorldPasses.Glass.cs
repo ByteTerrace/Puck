@@ -69,7 +69,7 @@ public sealed partial class SdfWorldPasses {
             return true;
         }
 
-        var camera = frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].Camera;
+        var camera = view.SnapshotIn(frame: frame).Camera;
         var cull = ((frame.MeshCull == SdfMeshCullLevel.Off)
             ? SdfMeshCull.None
             : SdfMeshCull.Of(camera: camera, far: frame.FarDistance, height: entry.GlassHeight, width: entry.GlassWidth));

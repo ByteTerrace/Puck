@@ -520,6 +520,12 @@ public sealed partial class WorldReplayTape {
             path2: (name + Extension)
         );
     }
+    /// <summary>Opens and decodes the recording a valid <paramref name="name"/> resolves to.</summary>
+    /// <param name="name">The replay's name.</param>
+    /// <returns>The recording.</returns>
+    /// <exception cref="FileNotFoundException">No recording of that name exists.</exception>
+    /// <exception cref="InvalidDataException">The file is not a readable recording (see <see cref="WorldReplaySnapshot.Read"/>).</exception>
+    public WorldReplaySnapshot Read(string name) => WorldReplaySnapshot.ReadFile(path: PathFor(name: name));
     /// <summary>Finalizes the active recording: persists the self-contained recording first (the tape is evidence of
     /// the capture — see <see cref="WorldReplayStopResult"/>), detaches the taps and resets the tape's state on every
     /// exit path, then re-drives the persisted recording once through a fresh world and reports the outcome. A MATCH
@@ -786,13 +792,6 @@ public sealed partial class WorldReplayTape {
     /// <exception cref="WorldReplayCodecException">A host-side codec bug in the re-drive (see
     /// <see cref="WorldReplaySnapshot.Drive"/>) — never tape data.</exception>
     public WorldReplaySetVerdict Verify(string name) {
-        var path = PathFor(name: name);
-        WorldReplaySnapshot recording;
-
-        using (var stream = File.OpenRead(path: path)) {
-            recording = WorldReplaySnapshot.Read(stream: stream);
-        }
-
-        return CompareSet(recording: recording);
+        return CompareSet(recording: Read(name: name));
     }
 }

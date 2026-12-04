@@ -12,7 +12,17 @@ namespace Puck.SdfVm;
 /// <summary>The residency and the view of its frame one <c>sdf.world</c> instance renders.</summary>
 /// <param name="Residency">The residency whose tables the instance's passes read.</param>
 /// <param name="View">The view's index in the residency's frames (<see cref="SdfFrame.Views"/>).</param>
-public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View);
+public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View) {
+    /// <summary>Returns the index of the view the instance renders in a frame: <see cref="View"/>, or the frame's last
+    /// view when the frame carries fewer.</summary>
+    /// <param name="frame">The frame, which carries at least one view.</param>
+    /// <returns>The index in <see cref="SdfFrame.Views"/>.</returns>
+    public int IndexIn(SdfFrame frame) => frame.ViewIndex(view: View);
+    /// <summary>Returns the view the instance renders in a frame (<see cref="IndexIn"/>).</summary>
+    /// <param name="frame">The frame, which carries at least one view.</param>
+    /// <returns>The view's snapshot.</returns>
+    public SdfViewSnapshot SnapshotIn(SdfFrame frame) => frame.Views[IndexIn(frame: frame)];
+}
 /// <summary>
 /// The <c>sdf.world</c> package's recorders: each instance of the package is a view of a residency's frame, run as the
 /// package's fragment (<see cref="SdfWorldPackage.NativeFragment"/>) — the shadow
@@ -419,7 +429,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             Enabled: (temporal || (entry.Convergence is { IsActive: true })),
             Height: height,
             // The view index the pass block reads its exposure at (SdfFrameBlock.Write through each recorder's clamp).
-            LightScale: view.Residency.Exposures.LightScaleOf(view: Math.Min(val1: view.View, val2: (view.Residency.Frame!.Views.Count - 1))),
+            LightScale: view.Residency.Exposures.LightScaleOf(view: view.IndexIn(frame: view.Residency.Frame!)),
             Temporal: temporal,
             Unread: unread,
             ViewsRate: (temporal && view.Residency.Frame?.Settings.ViewsRate is { MaxRate: > 1 } rate) ? rate : null,
@@ -927,7 +937,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private void NoteImageWindow(string instance, SdfWorldResidency residency) {
         if ((Refresh(instance: instance).View is not { } view) || (residency.Frame is not { Views.Count: > 0 } frame)) { return; }
 
-        var window = frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].ImageWindow;
+        var window = view.SnapshotIn(frame: frame).ImageWindow;
 
         lock (m_imageWindowsGate) { m_imageWindows[instance] = window; }
     }
@@ -969,7 +979,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
-        var view = Math.Min(val1: (entry.View?.View ?? 0), val2: (frame.Views.Count - 1));
+        var view = frame.ViewIndex(view: (entry.View?.View ?? 0));
         var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame, view: view) : null);
         var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, view: view, glass: glass, height: height, tableLights: tableLights,
             selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),

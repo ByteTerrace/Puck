@@ -154,9 +154,7 @@ public sealed partial class CrossingTapeOrderLawTests {
         );
         // The authority entries of the recording, described, in tape order.
         public string[] Described(string name) {
-            using var stream = File.OpenRead(path: Tape.PathFor(name: name));
-
-            return [.. WorldReplaySnapshot.Read(stream: stream).Ticks.SelectMany(selector: static tick => tick.Authority).Select(selector: static entry => WorldReplayEntryDescriber.Describe(
+            return [.. Tape.Read(name: name).Ticks.SelectMany(selector: static tick => tick.Authority).Select(selector: static entry => WorldReplayEntryDescriber.Describe(
                 entry: entry
             ))];
         }
@@ -359,11 +357,7 @@ public sealed partial class CrossingTapeOrderLawTests {
         Assert.NotNull(@object: rollback);
         _ = scenario.Tape.StopRecording();
 
-        WorldReplaySnapshot snapshot;
-
-        using (var stream = File.OpenRead(path: scenario.Tape.PathFor(name: name))) {
-            snapshot = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var snapshot = scenario.Tape.Read(name: name);
 
         var replayed = new List<(bool, bool, WorldMobilityIdentity?, int, bool, long?)?>();
 

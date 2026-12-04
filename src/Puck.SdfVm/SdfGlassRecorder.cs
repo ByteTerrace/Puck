@@ -105,12 +105,9 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);
         var frame = residency.Frame!;
-        var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
 
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, tables: tables);
-        SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
-            width: recording.RenderWidth, height: recording.RenderHeight, temporal: m_owner.SkyTemporalOf(instance: m_context.Instance), temporalEnabled: m_temporal, residency: residency,
-            occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+        var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
         // A pane traces the views' mirror ray only where the fragment hands it the pyramid, at the views' step budget, and
         // reads its hit from the history planes, which follow the output extent.
         var reflects = (m_reflectionsOutput >= 0);

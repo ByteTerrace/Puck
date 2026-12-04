@@ -46,11 +46,7 @@ public sealed class ReplayMachineDriveLawTests {
     }
     private static byte[] Image(WorldServer server) =>
         Assert.Single(collection: ((IWorldMachineCheckpointHost)server.Machines).CaptureCheckpoint().Instances).RuntimeState;
-    private static WorldReplaySnapshot ReadTape(string path) {
-        using var stream = File.OpenRead(path: path);
-
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
+    private static WorldReplaySnapshot ReadTape(string path) => WorldReplaySnapshot.ReadFile(path: path);
     // One live tick the way WorldServerStepShell drives it: recorded input into the doors, the step, the close.
     private static int ShellStep(WorldHistoryHarness harness) {
         harness.Tape.DriveStep(() => harness.Fixture.Step());

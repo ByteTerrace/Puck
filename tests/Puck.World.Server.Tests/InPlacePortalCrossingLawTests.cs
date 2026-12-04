@@ -398,8 +398,7 @@ public sealed class InPlacePortalCrossingLawTests {
             userMessage: stop.Verdict.Describe()
         );
 
-        using var stream = File.OpenRead(path: scenario.Tape.PathFor(name: name));
-        var tape = WorldReplaySnapshot.Read(stream: stream);
+        var tape = scenario.Tape.Read(name: name);
 
         Assert.Equal(
             actual: tape.Ticks.Sum(selector: tick => tick.Authority.Count(predicate: entry => WorldReplayEntryDescriber.Describe(

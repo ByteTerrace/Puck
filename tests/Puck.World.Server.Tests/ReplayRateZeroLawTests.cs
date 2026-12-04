@@ -162,8 +162,7 @@ public sealed class ReplayRateStampLawTests {
             actual: tape.Mode
         );
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-        var persisted = WorldReplaySnapshot.Read(stream: stream);
+        var persisted = tape.Read(name: name);
 
         // THE DISCRIMINATOR: before this fix the header stamped the LIVE rate at stop time (120, the
         // post-rebuild rate) even though the recorded span actually ran at 240 — an internally inconsistent
@@ -235,11 +234,9 @@ public sealed class ReplayRateStampLawTests {
         Assert.Null(@object: result.VerifyFault);
         Assert.NotNull(@object: result.Verdict);
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-
         Assert.Equal(
             expected: 240U,
-            actual: WorldReplaySnapshot.Read(stream: stream).SimulationRate
+            actual: tape.Read(name: name).SimulationRate
         );
     }
 }
@@ -289,8 +286,7 @@ public sealed class ReplayPendingLeverFlushLawTests {
         Assert.Null(@object: result.VerifyFault);
         Assert.NotNull(@object: result.Verdict);
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-        var persisted = WorldReplaySnapshot.Read(stream: stream);
+        var persisted = tape.Read(name: name);
 
         // THE DISCRIMINATOR: before this fix StopRecording persisted only the CLOSED tick groups — the pending
         // pause event, never rotated into one, was silently dropped, and this assertion would find no RateLever
@@ -354,8 +350,7 @@ public sealed class ReplayPendingLeverFlushLawTests {
         Assert.Null(@object: result.VerifyFault);
         Assert.NotNull(@object: result.Verdict);
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-        var persisted = WorldReplaySnapshot.Read(stream: stream);
+        var persisted = tape.Read(name: name);
 
         // THE DISCRIMINATOR: before this fix, this Grant would appear in tick 0's own authority list (folded onto
         // the last closed tick, exactly like a RateLever) — a command that never actually ran on tick 0 would
@@ -400,8 +395,7 @@ public sealed class ReplayPendingLeverFlushLawTests {
         Assert.Null(@object: result.VerifyFault);
         Assert.NotNull(@object: result.Verdict);
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-        var persisted = WorldReplaySnapshot.Read(stream: stream);
+        var persisted = tape.Read(name: name);
 
         Assert.Single(collection: persisted.Ticks);
         Assert.DoesNotContain(
@@ -446,8 +440,7 @@ public sealed class ReplayPendingLeverFlushLawTests {
         Assert.Null(@object: result.VerifyFault);
         Assert.NotNull(@object: result.Verdict);
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-        var persisted = WorldReplaySnapshot.Read(stream: stream);
+        var persisted = tape.Read(name: name);
 
         Assert.Empty(collection: persisted.Ticks);
     }

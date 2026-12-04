@@ -74,11 +74,7 @@ public sealed class CrossingReplayLawTests {
             ));
             Host.StepInstances(masterDeltaTicks: Fixtures.StepTicks);
         }
-        public WorldReplaySnapshot Read(string name) {
-            using var stream = File.OpenRead(path: Tape.PathFor(name: name));
-
-            return WorldReplaySnapshot.Read(stream: stream);
-        }
+        public WorldReplaySnapshot Read(string name) => Tape.Read(name: name);
         // Records seat 0 walking on the source, crossing to the destination and walking on there.
         public WorldReplayStopResult RecordCrossing(string name, bool tapeDestination) {
             Assert.True(condition: Source.Server.ApplySession(request: new SessionRequest.Join(
@@ -469,11 +465,7 @@ public sealed class CrossingReplayLawTests {
         );
 
         // The red leg: without the taped device images, the replayed traveler stands still.
-        WorldReplaySnapshot recording;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: name))) {
-            recording = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var recording = tape.Read(name: name);
 
         static bool IsFederated(WorldReplayEntry entry) => WorldReplayEntryDescriber.Describe(
             entry: entry

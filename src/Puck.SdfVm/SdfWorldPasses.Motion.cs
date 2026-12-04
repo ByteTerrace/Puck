@@ -72,7 +72,7 @@ public sealed partial class SdfWorldPasses {
             return drawn.Revision;
         }
 
-        var index = Math.Min(val1: view.View, val2: (frame.Views.Count - 1));
+        var index = view.IndexIn(frame: frame);
         var cull = (((drawn.Width != 0) && (drawn.Height != 0))
             ? CullOf(frame: frame, height: drawn.Height, view: index, width: drawn.Width)
             : SdfMeshCull.None);

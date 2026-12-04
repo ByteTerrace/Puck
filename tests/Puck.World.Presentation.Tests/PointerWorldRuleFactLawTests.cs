@@ -342,9 +342,7 @@ public sealed class PointerWorldRuleFactLawTests {
 
             _ = tape.StopRecording();
 
-            using var file = File.OpenRead(path: tape.PathFor(name: name));
-
-            return (WorldReplaySnapshot.Read(stream: file), tape.Verify(name: name).Match, live);
+            return (tape.Read(name: name),tape.Verify(name: name).Match, live);
         }
 
         var recorded = Record(stream: rays);

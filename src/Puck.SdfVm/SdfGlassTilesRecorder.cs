@@ -106,13 +106,8 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         m_pending = null;
         if (!m_clears) {
             // The front resolve reads the view, the opaque hits and the mesh records through the frame block's values.
-            var frame = residency.Frame!;
-            var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
-
             m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassTiles, tables: tables);
-            SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: FrameCopies, tables: tables.PassValues, frame: frame, view: index,
-                width: recording.RenderWidth, height: recording.RenderHeight, temporal: m_owner.SkyTemporalOf(instance: m_context.Instance), temporalEnabled: m_temporal,
-                residency: residency, occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+            _ = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
         }
         m_work.Write(passSet: set, recording: recording);
         if (m_clears) {
@@ -162,9 +157,8 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     // stands, resolves every listed pixel's front face into the sums, a group taking a few tiles at a time and striding by
     // the groups dispatched.
     private void RecordTiles(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
-        var residency = m_view.Residency;
-        var frame = residency.Frame!;
-        var index = Math.Min(val1: m_view.View, val2: (frame.Views.Count - 1));
+        var frame = m_view.Residency.Frame!;
+        var index = m_view.IndexIn(frame: frame);
         var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
         var tiles = recording.Outputs[TilesOutput].Buffer!;

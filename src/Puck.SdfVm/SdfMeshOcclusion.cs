@@ -23,7 +23,7 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfWorldTables.ObserveSelectionMarks"/>). KEEP IN SYNC with
 /// sdf-mesh-selection.hlsli and the occlusion kernel.
 /// </summary>
-internal sealed class SdfMeshOcclusion : IDisposable {
+internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // The kernel's steps, pushed from SdfKernelInterfaces.MeshLevelShift up.
     // Controls only; bounds and level metadata live in the shared mesh region. Paired with sdf-mesh-selection.hlsli:
     // one header row, three detail rows, ten cull rows, one unused row, then the compaction row.
@@ -193,10 +193,10 @@ internal sealed class SdfMeshOcclusion : IDisposable {
     // every phase of it rasterized together.
     public Action<long, ulong>? Measured { get; set; }
 
-    internal void Submitted(int slot) => m_readbacks.Submitted(slot: slot);
+    public void Submitted(int slot) => m_readbacks.Submitted(slot: slot);
     // The node proved the slot's previous submission complete: one queue completed every earlier submission too, so the
     // buffers a recording into this slot replaced are read by nothing left and are disposed, and its sight copy is read.
-    internal void Completed(int slot) {
+    public void Completed(int slot) {
         foreach (var buffer in m_retired[slot]) { buffer.Dispose(); }
         m_retired[slot].Clear();
         m_storage.Completed(slot: slot);
@@ -205,7 +205,7 @@ internal sealed class SdfMeshOcclusion : IDisposable {
     // The slot's previous submission never reached the queue: its counts copy is dropped unread, and the buffers a
     // recording into the slot replaced stay held for the slot's next completion, since nothing proved the queue passed
     // the submissions that may read them.
-    internal void Abandoned(int slot) => m_readbacks.Abandoned(slot: slot);
+    public void Abandoned(int slot) => m_readbacks.Abandoned(slot: slot);
     private void ReadCounts(ReadbackSlot slot) {
         var words = ((int)(slot.Bytes / sizeof(uint)));
 

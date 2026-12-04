@@ -474,11 +474,7 @@ public sealed partial class WorldReplayTape {
             return false;
         }
 
-        WorldReplaySnapshot source;
-
-        using (var stream = File.OpenRead(path: PathFor(name: name))) {
-            source = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var source = Read(name: name);
 
         var definition = WorldDefinitionSerialization.Deserialize(documentDirectory: source.DocumentDirectory, utf8Json: source.DefinitionJson);
 

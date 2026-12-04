@@ -605,7 +605,7 @@ path; `SdfWorldTables.Dispose` and `IGpuSurfaceUpload.DisposeCompleted` wait for
 flight retires into its runtime's `GpuImageLeases.RetiredBuilds`, which `DrainDisposals` waits out before the device
 goes. A package recorder never sees a fence: a result its recording captured (a readback, a publication, a
 submission's shading identities) lives in a `RenderGraphSlotResults` and is read only when the node reports the slot
-complete (`IRenderGraphPackageReadback.Completed`), which the node does from `WaitSlot` as it reuses the slot or as
+complete (`IRenderGraphSlotObserver.Completed`), which the node does from `WaitSlot` as it reuses the slot or as
 soon as an owed slot's fence reads signaled (`ShaderPipelineRenderNode.PollReadbacks`), and before it disposes a
 retired graph whose submissions completed. Buffers a recording replaced retire at that slot's next completion
 (`SdfMeshOcclusion.Completed`). A reusable slot fence reads signaled after an abandoned submission and after a loss's

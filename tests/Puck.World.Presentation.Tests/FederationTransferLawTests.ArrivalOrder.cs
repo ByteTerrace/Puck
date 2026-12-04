@@ -14,11 +14,7 @@ public sealed partial class FederationTransferLawTests {
         liveServer: fixture.Server, profiles: fixture.Server.Profiles, transport: transport, engines: [],
         machineHostFactory: Fixtures.MachineHostFactory, addonHostFactory: static (_, _) => new NullAddonHost(),
         stateRoot: new WorldStateRoot(path: directory));
-    private static WorldReplaySnapshot ReadArrivalTape(WorldReplayTape tape, string name = "arrivals") {
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
+    private static WorldReplaySnapshot ReadArrivalTape(WorldReplayTape tape, string name = "arrivals") => tape.Read(name: name);
     private static WorldCrossingArrival DecodeArrival(WorldReplayEntry.Arrival arrival) {
         Assert.True(
             condition: WorldAuthorityCheckpointCodec.TryDecodeCrossingArrival(
@@ -306,13 +302,7 @@ public sealed partial class FederationTransferLawTests {
         Assert.Equal(-1, tape.Verify(name: "arrivals").Primary.DivergedAt);
     }
 
-    private static WorldReplaySnapshot RoundTripArrival(WorldReplaySnapshot recorded) {
-        using var stream = new MemoryStream();
-
-        WorldReplaySnapshot.Write(recording: recorded, stream: stream);
-        stream.Position = 0;
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
+    private static WorldReplaySnapshot RoundTripArrival(WorldReplaySnapshot recorded) => Puck.World.Testing.ReplayRoundTrip.Through(recording: recorded);
 
     // Each corrupt input starts from a real committed transfer of two travelers. Intake refuses an arrival no commit
     // could have decided: a token that arrives again after its commit stood, a body index outside every world or named

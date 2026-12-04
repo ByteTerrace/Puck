@@ -542,11 +542,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         using var directory = new TemporaryDirectory(prefix: "puck-privacy-reland-");
         using var recorded = Fixtures.FreshServer();
         var tape = RecordHomeArrival(carried: 5, directory: directory.RootPath, fixture: recorded);
-        WorldReplaySnapshot snapshot;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: "arrivals"))) {
-            snapshot = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var snapshot = tape.Read(name: "arrivals");
         var arrival = Assert.Single(collection: snapshot.Ticks.SelectMany(selector: static tick => tick.Authority).OfType<WorldReplayEntry.Arrival>());
 
         Assert.True(condition: WorldAuthorityCheckpointCodec.TryDecodeCrossingArrival(arrival: out var decoded, bytes: arrival.Encoded, reason: out var reason), userMessage: reason);
@@ -643,11 +639,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
         Assert.Equal(3L, Fact(identity: owned, key: "homeFact"));
         Assert.Null(@object: Fact(identity: owned, key: "replayFact"));
 
-        WorldReplaySnapshot snapshot;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: "arrivals"))) {
-            snapshot = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var snapshot = tape.Read(name: "arrivals");
         Assert.Equal(expected: 4, actual: snapshot.Ticks.Count);
         Assert.Single(collection: snapshot.Ticks[1].Authority.OfType<WorldReplayEntry.Arrival>());
 
@@ -928,8 +920,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
             Assert.Same(expected: owned, actual: server.Population.EntryBody(index: 0)!.Profile);
             Assert.Equal(5L, Fact(identity: owned, key: "replayFact"));
             Assert.Contains(collection: sink.Narrations, filter: static narration => narration.Text.Contains(comparisonType: StringComparison.Ordinal, value: "could not save"));
-            using var stream = File.OpenRead(path: tape!.PathFor(name: "arrivals"));
-            var recorded = WorldReplaySnapshot.Read(stream: stream);
+            var recorded = tape!.Read(name: "arrivals");
 
             Assert.Single(collection: recorded.Ticks.SelectMany(selector: static tick => tick.Authority).OfType<WorldReplayEntry.Arrival>());
         } finally {
@@ -1304,11 +1295,7 @@ public sealed class CrossingIdentityPrivacyLawTests {
 
         Assert.Equal(-1, verdict.Primary.DivergedAt);
 
-        WorldReplaySnapshot recorded;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: "branch"))) {
-            recorded = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var recorded = tape.Read(name: "branch");
 
         var switches = recorded.Ticks.SelectMany(selector: static tick => tick.Authority).Where(predicate: static entry => (entry.GetType().Name == "SeatIdentity")).ToArray();
 

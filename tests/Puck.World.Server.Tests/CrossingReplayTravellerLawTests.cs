@@ -49,11 +49,7 @@ public sealed class CrossingReplayTravellerLawTests {
         }
         return $"absent census={population.SimulatedCount}";
     }
-    private static WorldReplaySnapshot Read(WorldReplayTape tape, string name) {
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
+    private static WorldReplaySnapshot Read(WorldReplayTape tape, string name) => tape.Read(name: name);
     private static WorldReplayHashTraces Drive(WorldReplaySnapshot tape, WorldServer live, Action<int, WorldServer>? observeTick = null) => tape.DriveTraces(
         addonHostFactory: static (_, _) => new NullAddonHost(),
         engines: [],

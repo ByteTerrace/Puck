@@ -589,21 +589,19 @@ public sealed class SessionPrincipalLawTests {
             userMessage: $"the session's granted mutation did not apply live: {accepted.Result}"
         );
 
-        using (var stream = File.OpenRead(path: tape.PathFor(name: name))) {
-            var entries = WorldReplaySnapshot.Read(stream: stream).Ticks
-                .SelectMany(selector: static tick => tick.Authority)
-                .ToList();
+        var entries = tape.Read(name: name).Ticks
+            .SelectMany(selector: static tick => tick.Authority)
+            .ToList();
 
-            // The admission and the end, each at its point of effect; the mutation between them rides as its own entry.
-            Assert.Equal(
-                actual: entries.Count(predicate: static entry => (entry.GetType().Name == "SessionEvent")),
-                expected: 2
-            );
-            Assert.Contains(
-                collection: entries,
-                filter: static entry => (entry.GetType().Name == "Mutation")
-            );
-        }
+        // The admission and the end, each at its point of effect; the mutation between them rides as its own entry.
+        Assert.Equal(
+            actual: entries.Count(predicate: static entry => (entry.GetType().Name == "SessionEvent")),
+            expected: 2
+        );
+        Assert.Contains(
+            collection: entries,
+            filter: static entry => (entry.GetType().Name == "Mutation")
+        );
 
         Assert.Equal(
             actual: tape.Verify(name: name).Primary.DivergedAt,
