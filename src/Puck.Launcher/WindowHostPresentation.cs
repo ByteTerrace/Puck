@@ -34,6 +34,11 @@ public sealed class WindowHostPresentation {
     private readonly HostFrameTimeline m_timeline;
     private readonly INativeWindowFactory m_windowFactory;
     private readonly HostWindowPlacement m_windowPlacement;
+    // Whether a produced surface asked to replace what the display shows (Surface.ReplacesShown) and no presenter has yet
+    // put a frame on the swapchain since: every surface handed to the presenter carries the request until one does, so a
+    // minimized window, a device loss or a skipped present never lets the request lapse. The presenter, handed such a
+    // surface, presents it or a cleared frame (ISurfacePresenter.Present).
+    private bool m_replacementOwed;
 
     public WindowHostPresentation(
         IHostApplicationLifetime applicationLifetime,
@@ -587,7 +592,9 @@ public sealed class WindowHostPresentation {
                                 );
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
-                                var surface = produced.Surface;
+                                var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);
+
+                                m_replacementOwed = surface.ReplacesShown;
 
                                 holdingTick = (tickLocked && HostLoop.HoldsTick(hasSimulation: iteration.HasSimulation, completion: produced.Render.Completion));
 
@@ -603,7 +610,7 @@ public sealed class WindowHostPresentation {
                                 );
 
                                 if (presents) {
-                                    m_presenter.Present(surface: surface);
+                                    if (m_presenter.Present(surface: surface)) { m_replacementOwed = false; }
                                     presented = true;
                                 }
 

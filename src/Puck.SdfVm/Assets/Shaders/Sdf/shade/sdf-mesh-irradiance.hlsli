@@ -17,7 +17,8 @@ uint sdfMeshIrradianceFloor() {
     return (uint)passGroup.meshIrradianceSpacings[0].w;
 }
 // Whether a probe relit under the epoch its key word carries stands at or past the floor: within half the epoch's range
-// after it. KEEP IN SYNC with SdfMeshIrradiance.AtOrPastFloor.
+// after it. Exact, never aliased: every probe a reader reaches, and the floor, lie within one epoch era, a quarter of
+// the range (SdfMeshIrradiance.StartEra). KEEP IN SYNC with SdfMeshIrradiance.AtOrPastFloor.
 bool sdfMeshIrradianceShown(uint flags) {
     uint floorWord = sdfMeshIrradianceFloor();
     return (floorWord == 0u) ||

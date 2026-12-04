@@ -1355,9 +1355,11 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         // retired to the device before it (a released residency's tables).
         m_device.Services.Retirement.Poll(timeline: queue.Timeline);
 
-        return Shown(
-            image: RootImage(),
-            submitter: submitter
+        var root = RootImage(label: out var rootLabel);
+
+        return Handed(
+            image: Shown(image: root, submitter: submitter),
+            label: in rootLabel
         );
     }
     // The frame's longest record and its submitter, as the batched part of the frame left them.
@@ -1478,12 +1480,17 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
     }
     // The root's latest completed image: a graph root's output, resolved through what it stands for, or an external
     // root's latest output, whose acquisition is released at once, since the surface is valid only
-    // until the next frame, the first time the producer can replace it.
-    private Surface RootImage() {
+    // until the next frame, the first time the producer can replace it. The label is the image's; meaningless for the
+    // empty surface.
+    private Surface RootImage(out DeliveryLabel label) {
         if (m_producers[m_root] is null) {
-            return LatestOf(index: m_root, latch: in m_latch).Image;
+            var latest = LatestOf(index: m_root, latch: in m_latch);
+
+            label = latest.Label;
+
+            return latest.Image;
         }
-        if (!TryAcquireProducer(acquired: out var output, label: out _, latch: in m_latch, producer: m_root)) {
+        if (!TryAcquireProducer(acquired: out var output, label: out label, latch: in m_latch, producer: m_root)) {
             return default;
         }
 

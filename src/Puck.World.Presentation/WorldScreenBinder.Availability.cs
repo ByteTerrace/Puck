@@ -276,6 +276,12 @@ public sealed partial class WorldScreenBinder {
         feed.JudgedFrame = Judge(frame: residency.Frame);
         if (!feed.JudgedFrame.Covered) { return false; }
         feed.JudgedPacked = Judge(frame: residency.PackedFrame);
+        if (!feed.JudgedPacked.Covered) {
+            // The captured frame may be drawn and the one the tables hold may not: the view stays withheld, and the
+            // residency, which no withheld view prepares, owes the preparation that packs the captured frame in its place.
+            // The next verdict judges what that preparation packed before any view records it.
+            residency.RefusePackedFrame();
+        }
         return feed.JudgedPacked.Covered;
 
         bool Refuse(string reason) {
@@ -285,9 +291,11 @@ public sealed partial class WorldScreenBinder {
         FrameJudgement Judge(SdfFrame? frame) {
             if (frame is null) { return new FrameJudgement(Judged: true, Present: false, Covered: true); }
             var delivery = (frame.Settings.Delivery as WorldFrameDelivery);
+            // A frame is drawn only from the deliveries a proof it is judged by is about: the feed's own stream, or a
+            // shared scene's lead's.
             var covered = ((lead is { } scene)
-                ? (share.Covers(frame: delivery) && scene.Covers(frame: delivery))
-                : share.CoversWhole(frame: delivery));
+                ? ((share.Names(frame: delivery) || scene.Names(frame: delivery)) && share.Covers(frame: delivery) && scene.Covers(frame: delivery))
+                : (share.Names(frame: delivery) && share.CoversWhole(frame: delivery)));
             return ((delivery is null)
                 ? new FrameJudgement(Judged: true, Present: true, Covered: covered)
                 : new FrameJudgement(Judged: true, Present: true, Covered: covered, Stamped: true, Stream: delivery.Stream,

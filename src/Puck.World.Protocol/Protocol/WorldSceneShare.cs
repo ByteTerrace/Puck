@@ -88,6 +88,15 @@ public readonly record struct WorldSceneShare(ContentPin Scene, bool SharesAutho
     public bool CoversWhole(WorldFrameDelivery? frame) => (SharesAuthority
         ? Within(first: First, frame: frame)
         : (SharesContent && Within(first: ContentFirst, frame: frame)));
+    /// <summary>Returns whether a frame was read from the deliveries this proof is about: a frame of the proof's own
+    /// stream, or of the issuing authority's own fan-out on the proof's timeline. <see cref="Covers"/> leaves a frame
+    /// of another spanned stream to the proof of that stream, so a viewer draws a frame only while one of the proofs it
+    /// judges by names it.</summary>
+    /// <param name="frame">The stamp of the frame a viewer binds, or <see langword="null"/>, which no proof names.</param>
+    /// <returns><see langword="true"/> when the frame's stream and generation are the proof's.</returns>
+    public bool Names(WorldFrameDelivery? frame) => ((frame is not null) && ((frame.Stream == Stream)
+        ? (frame.Generation == Generation)
+        : ((frame.Stream == 0UL) && (frame.Generation == Timeline))));
     // Whether every tick the frame reads lies from a first delivery to the end of the range, read in the proof's
     // generation when the frame is of the proof's own stream and on the proof's timeline when it is of the authority's
     // own fan-out. A frame of another spanned stream is the proof of that stream's to judge (a shared scene's lead). A

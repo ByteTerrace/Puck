@@ -5,7 +5,8 @@ namespace Puck.Abstractions.Presentation;
 /// <summary>
 /// A presenter's work counters, as one <see cref="IWorkCounterSource"/>. A backend's presenter owns one and records each
 /// frame it skipped: submitted no GPU work for because the swapchain was not ready this tick (the backend retries on the
-/// next). A skip is not an error. A presenter that reads its display's frame statistics also records what the display
+/// next). A skip is not an error. It also records each cleared frame it presented in place of a surface that had to
+/// replace what the display shows (<see cref="RecordCleared"/>). A presenter that reads its display's frame statistics also records what the display
 /// showed (<see cref="RecordDisplayed"/>): the presents it confirmed, the refreshes it showed no new frame on, and of
 /// those the ones with a later frame already presented, which the GPU or the compositor finished late rather than the
 /// host presenting late.
@@ -17,8 +18,10 @@ public sealed class PresentationWork(string name) : IWorkCounterSource {
         new(name: "presentation.displayed", unit: "presents", workClass: WorkClass.Pacing),
         new(name: "presentation.repeated-refreshes", unit: "refreshes", workClass: WorkClass.Pacing),
         new(name: "presentation.repeated-with-frame-queued", unit: "refreshes", workClass: WorkClass.Pacing),
+        new(name: "presentation.cleared", unit: "count", workClass: WorkClass.Pacing),
     ];
 
+    private WorkCount m_cleared;
     private WorkCount m_skipped;
     private WorkCount m_displayed;
     private WorkCount m_repeated;
@@ -39,6 +42,10 @@ public sealed class PresentationWork(string name) : IWorkCounterSource {
     /// was late; the rest of <see cref="RepeatedRefreshes"/> the host presented late.</summary>
     public static WorkKind RepeatedWithFrameQueued =>
         Kinds[3];
+    /// <summary>Gets the kind counting the cleared frames a presenter presented in place of a surface that replaces what
+    /// is shown (<see cref="Surface.ReplacesShown"/>) but that it could not draw: <c>presentation.cleared</c>.</summary>
+    public static WorkKind Cleared =>
+        Kinds[4];
     /// <inheritdoc/>
     public string Name { get; } = WorkKind.RequireSourceName(
         name: name,
@@ -51,6 +58,10 @@ public sealed class PresentationWork(string name) : IWorkCounterSource {
     /// <summary>Records one skipped present, from the presenter's single presenting thread.</summary>
     public void RecordSkip() =>
         m_skipped.Increment();
+    /// <summary>Records one cleared frame presented in place of a surface, from the presenter's single presenting
+    /// thread.</summary>
+    public void RecordCleared() =>
+        m_cleared.Increment();
     /// <summary>Records what the display showed since the previous record, from the presenter's single presenting
     /// thread.</summary>
     /// <param name="presents">The presents the display confirmed showing.</param>
@@ -68,6 +79,7 @@ public sealed class PresentationWork(string name) : IWorkCounterSource {
             : ReferenceEquals(objA: kind, objB: Kinds[1]) ? m_displayed.Value
             : ReferenceEquals(objA: kind, objB: Kinds[2]) ? m_repeated.Value
             : ReferenceEquals(objA: kind, objB: Kinds[3]) ? m_repeatedQueued.Value
+            : ReferenceEquals(objA: kind, objB: Kinds[4]) ? m_cleared.Value
             : -1L);
         if (value >= 0L) { return true; }
         value = 0L;

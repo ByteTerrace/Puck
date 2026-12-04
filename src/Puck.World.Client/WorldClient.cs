@@ -420,6 +420,13 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     private ulong m_spanStream;
     private long m_spanGeneration;
+    // The client's one door: every record passes it on its stamp before anything the record carries is applied, so a
+    // record of a replaced timeline never moves the client, and the first record of the next one runs WithdrawSpan
+    // before it is applied.
+    private readonly WorldStreamIngress m_ingress;
+    /// <summary>Gets the number of records the client's ingress dropped: records of a timeline, or a stream, that a
+    /// later one replaced.</summary>
+    public long IngressRefusals => m_ingress.Refusals;
     /// <summary>The latest snapshot's engine tick — what a <c>StateAdvance</c> row's live value is computed at;
     /// never derived from <see cref="Tick"/> at a simulation rate.</summary>
     public ulong EngineTick => m_engineTick;
@@ -508,6 +515,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         m_levers = null;
         m_stateMirror = new WorldStateMirror(view: m_stateView);
         m_stateMirror.Delivered += PublishDeliveredState;
+        m_ingress = new WorldStreamIngress(withdraw: WithdrawSpan);
     }
 
     // Grows every per-entity column to the pose table's length, the new slots unseen: identity attitudes and reset
@@ -1387,6 +1395,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <inheritdoc/>
     public void DeliverDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream) {
         ArgumentNullException.ThrowIfNull(argument: definition);
+        if (!m_ingress.Admit(stream: in stream)) { return; }
 
         // Adopt the definition and bump the delivery revision (one component of WriteRevision), so the frame source rebuilds
         // its program and re-reads scene/screens on its next capture. Poses still flow only through snapshots.
@@ -1411,6 +1420,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// (<see cref="WorldPlacementResponse.CompareRows"/>), reading only the rows they name; creation and shade rows move
     /// <see cref="DefinitionRevision"/>.</remarks>
     public void DeliverPresentation(WorldPresentationRows rows, WorldDocumentVersion version, in WorldStreamStamp stream) {
+        if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
         var previous = Definition;
         if (!rows.TryApply(previous, out var changed)) { throw new InvalidOperationException("A presentation delivery must match the client's creation roster and placement rows."); }
         // The values follow in the snapshots, under the same state section, only within one activation, as for a state
@@ -1443,13 +1453,27 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
     }
     /// <inheritdoc/>
-    /// <remarks>A client is fed its own authority's fan-out (<see cref="WorldStreamStamp.Own"/>), which no cut ends, and
-    /// never a cut of a spanned stream; the span it reads moves with its snapshots (<see cref="Span"/>).</remarks>
-    public void DeliverCut(in WorldStreamStamp stream, bool terminal) {
-    }
+    /// <remarks>A cut moves the client's ingress as it moves any reader's: what the ended span delivered is withdrawn
+    /// (<see cref="WithdrawSpan"/>) before the next span's first record is applied. The span frames read moves with the
+    /// snapshots (<see cref="Span"/>).</remarks>
+    public void DeliverCut(in WorldStreamStamp stream, bool terminal) => _ = m_ingress.Cut(stream: in stream, terminal: terminal);
     /// <inheritdoc/>
-    /// <remarks>A client holds no span (see <see cref="DeliverCut"/>), so it has none to close.</remarks>
-    public void CloseSpan(ulong stream) {
+    public void CloseSpan(ulong stream) => _ = m_ingress.Close(stream: stream);
+    // Withdraws what the ended span delivered, run by the ingress on the delivering thread before the record that
+    // opened the next span is applied (a restored checkpoint's timeline, a cut): every body's interpolation starts over,
+    // so the next snapshot seeds both endpoints of each body it carries and resets its correction easer
+    // (WorldPoseStep.Seeded), and the sampled sizes and net offsets start over with it in the same way; the state mirror
+    // and the cue feed begin a new lifetime now, so no value or one-shot frame of the replaced timeline eases or plays
+    // into the next.
+    // Frames read until that snapshot keep the old poses under the old span (Span moves with the snapshot), so no
+    // frame pairs a pose of one timeline with the other.
+    private void WithdrawSpan() {
+        m_poses.Restart();
+        m_solidScales.Restart();
+        m_nets.Restart();
+        m_stateMirror.BeginLifetime();
+        CueFrames.Clear();
+        m_bodyChangesWhole = true;
     }
     /// <inheritdoc/>
     public void DeliverSessionLever(WorldSessionLever lever) {
@@ -1474,6 +1498,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public void NetOffsets(string placementId, Span<System.Numerics.Vector3> destination) => m_nets.Read(alpha: m_solidScaleAlpha, destination: destination, placementId: placementId);
     /// <inheritdoc/>
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
+        if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
         m_solidScaleAlpha = 1f;
         m_solidScales.Deliver(sizes: snapshot.SolidScales.Span);
         m_nets.Deliver(nodes: snapshot.Nets.Span);
@@ -1642,6 +1667,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// well (<see cref="WorldPlacementResponse.ComparePlacements"/>).</remarks>
     public void DeliverState(WorldDefinition definition, WorldDocumentVersion version, in WorldStateStamp stamp, in WorldStreamStamp stream) {
         ArgumentNullException.ThrowIfNull(argument: definition);
+        if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
 
         var previous = Definition;
         var previousDelivered = m_lastDelivered;
@@ -2149,6 +2175,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // between the predicted and the delivered pose, and the pose shown.
     private sealed class PresentedSeat {
         public WorldSessionMirror? Mirror;
+        public Puck.Abstractions.Presentation.DeliverySpan? Span;
         public int Body = -1;
         public bool Predicted;
         public long Correction;
@@ -2161,6 +2188,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         public void Withdraw() {
             Mirror?.WithdrawPresentedPose(index: Body);
             Mirror = null;
+            Span = null;
             Body = -1;
         }
     }
@@ -2184,12 +2212,16 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
             var index = route.EntityIndex;
             var mirror = route.Endpoint.Mirror;
+            var span = mirror.DeliverySpan;
             var rate = Math.Max(val1: 1, val2: route.Endpoint.Definition.SimulationRateHz);
             var now = (SeatClockSeconds + ((double)alpha / rate));
 
-            if ((shown.Body != index) || !ReferenceEquals(objA: shown.Mirror, objB: mirror)) {
+            // A span the mirror moved since the seat was last presented (a cut, a restored timeline) replaced every pose
+            // the seat showed, so the pose shown and any easing carried from it start over in the new span.
+            if ((shown.Body != index) || !ReferenceEquals(objA: shown.Mirror, objB: mirror) || !ReferenceEquals(objA: shown.Span, objB: span)) {
                 shown.Withdraw();
                 shown.Mirror = mirror;
+                shown.Span = span;
                 shown.Body = index;
                 shown.Predicted = false;
                 shown.Easer.Reset();
@@ -2233,7 +2265,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             shown.Easer.Apply(orientation: ref orientation, position: ref position);
             shown.Position = position;
             shown.Orientation = orientation;
-            mirror.PresentPose(index: index, orientation: orientation, position: position);
+            mirror.PresentPose(index: index, orientation: orientation, position: position, span: span);
         }
     }
     /// <summary>Writes this client's program-rebuild watch counters side by side, never added together: the seat-metadata

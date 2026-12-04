@@ -90,9 +90,7 @@ public sealed class BackendSwitcher : ISurfacePresenter, IPresentSurfaceReadback
         Deactivate();
     }
     /// <inheritdoc/>
-    public void Present(Surface surface) {
-        m_current.Present(surface: surface);
-    }
+    public bool Present(Surface surface) => m_current.Present(surface: surface);
     /// <inheritdoc/>
     public Surface ReadSurface(Surface surface) {
         if (m_current is not IPresentSurfaceReadback readback) {
