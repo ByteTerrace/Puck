@@ -3049,9 +3049,9 @@ frames. Nothing of the plan is built.
   row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
   lane first writes the failing scenario.
 - [medium] The rest of the way home
-  ([decision](../decisions/play.md#portals-and-their-panels)): the carried way
-  back and the `$origin` door are built, and the moon's frame is one. Left: a
-  `portal.return [all]` verb over the same record, a way back to an origin on
+  ([decision](../decisions/play.md#portals-and-their-panels)): beside the
+  carried way back and the `$origin` door, which the moon's frame is one of,
+  it needs a `portal.return [all]` verb over the same record, a way back to an origin on
   another machine (the record names the authority, not a reference that
   reaches it), and the labs' way-back frames as origin routes once the gallery
   routes its portals to the labs. Check: a crossing from the world-link lab to

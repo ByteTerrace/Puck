@@ -870,9 +870,9 @@ state and copies follow the label:
 - A re-render after a cut reuses the node's temporal history, the view's
   residency and the binder's settle state, so a picture rendered under the
   new span can still blend content from before it (steps 3 and 4).
-- A probe that samples a camera's export mints a public label, though the
-  camera may film a screen that shows a session (labelling the exact exported
-  slot is step 3's).
+- A probe that samples a camera's export carries the labels of the exported
+  frames it could have sampled (step 3); a probe that samples a device alone
+  keeps a public label, so the debug world's probe exhibit keeps showing.
 - A view that shares another session's scene carries only its own spans, not
   those of the mirror it draws from (checked by `WorldSceneProof` at each
   frame; a span on the shared scene is step 4's holder per route, and mesh
@@ -897,7 +897,7 @@ state and copies follow the label:
    to a camera's export ring samples nothing of the pre-cut slot, and its
    output is refused in the cut frame; a comparison
    measure of a hold taken before the cut is refused.
-   *Built.* Each node unions into one retained label every label it stores:
+   *In the code:* each node unions into one retained label every label it stores:
    each committed frame's binding label, its capture pin's source and a
    re-presented selection (`ShaderPipelineRenderNode.Retain`). The runtime's
    generation pass (`RenderGraphRuntime.ApplyGenerations`), which runs in
