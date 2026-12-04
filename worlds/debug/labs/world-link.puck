@@ -6,8 +6,7 @@
 // debug world's lawn goes back to the lawn.
 //
 //   debug.go moon-door        stands a body before the door, with the moon hanging in the sky over it
-//   body.place                names the way a body came (`came=`), the doors it would go back through, and the address
-//                             each door's world is reached at when it runs on another host
+//   body.place                names the way a body came (`came=`), the doors it would go back through
 //
 // Boot it with `--world worlds/debug/labs/world-link.puck`. The door and the sky start the moon; nothing starts the
 // moon's home, the debug world, which the moon's day, beacon, sky and seam read only while something runs it. Here the

@@ -69,7 +69,7 @@ A value the replay or restore can derive is recorded anyway and the two disagree
 
 **Closed by** deriving the value from what is recorded, or carrying the counter in the minting object's checkpoint codec (`WorldHandleTable`'s `Capture` and `Restore`). **Detected by** `puck scan --only identity-counters`: an integer field of the simulation projects that hands out an identity and that no checkpoint, snapshot or codec member of its type mentions. It matches names, so a person decides.
 
-`WorldSessionResolver.m_nextGenerationId` is an open case: it mints the generation ids a transfer continuation's checkpoint carries, and nothing captures the counter. Unconfirmed: whether a restored host's adoption mints afresh rather than reusing.
+`WorldSessionResolver.m_nextGenerationId` is an open case: it mints the generation ids a transfer continuation's checkpoint and the replay tape carry, and nothing captures the counter. It advances only on an activation (an arrival, a window, a read whose row starts), never on a passive standing read (`WorldInstanceHost.TryLookUpStandingRead`). Unconfirmed: whether a restored host's adoption mints afresh rather than reusing.
 
 ## One local fault poisoning a global query
 

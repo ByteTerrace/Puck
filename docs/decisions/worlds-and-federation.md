@@ -531,7 +531,11 @@ draws its fallback; a seam sees nothing across it, and a body that crosses it
 starts the neighbour as any arrival does. Starting a destination for its
 standing reads is the reading world's authored option, the destinations row's
 `starts` (`WorldDestination.Starts`), which the standard's library entry carries
-(`portalEntry(starts:)`). It is off by default. A door or a screen starts what
+(`portalEntry(starts:)`). It is off by default. A read without it only looks up
+what already runs: it mints no session generation, adopts no instance and asks
+no admission, so reading a world leaves no trace in the session identities a
+replay records. A read with it activates its destination through the path a
+door takes, with no start path of its own. A door or a screen starts what
 it opens onto whatever `starts` says, since a window is opened and closed by its
 own state and attention, and a traveller's crossing always starts where it
 goes.

@@ -29,16 +29,21 @@ public readonly record struct FederationIdentity(string Domain, string PublicKey
     }
 
     /// <summary>The admission row a world pins this identity under: it trusts a claim this key signs as
-    /// <paramref name="subject"/>, and grants it nothing beyond that.</summary>
-    /// <param name="subject">The subject the identity's process signs as.</param>
+    /// <paramref name="subject"/>, vouches that the authority is reached at <paramref name="endpoint"/> when one is given
+    /// (where a traveller's way back to it is dialled, <see cref="WorldAdmissionEntry.ReachedAt"/>), and grants it
+    /// nothing beyond that.</summary>
+    /// <param name="subject">The subject the identity's process signs as, its authority namespace.</param>
+    /// <param name="endpoint">The <c>ip:port</c> the identity's process listens at, or <see langword="null"/> for a
+    /// process no traveller returns to.</param>
     /// <returns>The row.</returns>
-    public WorldAdmissionEntry Pin(string subject) => new(
+    public WorldAdmissionEntry Pin(string subject, string? endpoint = null) => new(
         Domain: Domain,
         Mode: WorldAdmissionTrustMode.SignsDirectly,
         Grants: [],
         Subject: subject,
         Algorithm: AttestationAlgorithms.EcdsaP256Sha256,
-        PublicKey: PublicKeyBase64
+        PublicKey: PublicKeyBase64,
+        Endpoint: endpoint
     );
 }
 

@@ -310,13 +310,13 @@ public sealed partial class WorldInstanceHost {
             // host or another; one whose way back leads nowhere this host runs or can reach takes the door's fallback,
             // or is refused by name.
             if (hit.Portal.ReturnsToOrigin) {
-                if (TryResolveOrigin(instance: instance, seat: hit.Seat, origin: out var origin, reason: out var originReason, target: out var target)) {
+                if (TryResolveOrigin(instance: instance, seat: hit.Seat, origin: out var origin, endpoint: out var endpoint, reason: out var originReason, target: out var target)) {
                     var party = (((hit.Portal.Travel ?? instance.Server.Definition.Portals?.PortalDefaults.Travel ?? WorldPortalTravel.Body) == WorldPortalTravel.Party) && (hit.Seat < instance.Server.Population.LocalSeatCount));
-                    var returnKey = new OriginReturnKey(Target: (target?.Name ?? OriginAddress(door: origin)), Door: origin.Door, PlacementId: hit.Placement.Id, Face: hit.Face.Face);
+                    var returnKey = new OriginReturnKey(Target: (target?.Name ?? OriginAddress(authority: origin.Authority, endpoint: endpoint!)), Door: origin.Door, PlacementId: hit.Placement.Id, Face: hit.Face.Face);
 
                     returns ??= [];
                     if (!returns.TryGetValue(key: returnKey, value: out var way)) {
-                        returns[returnKey] = way = new OriginReturn(hit: hit, origin: origin, target: target);
+                        returns[returnKey] = way = new OriginReturn(hit: hit, origin: origin, endpoint: endpoint, target: target);
                         returnOrder.Add(item: returnKey);
                     }
                     way.Party |= party;
@@ -329,6 +329,12 @@ public sealed partial class WorldInstanceHost {
                     continue;
                 }
                 if (hit.Portal.FallbackDoor() is { } fallbackDoor) {
+                    if (instance.Server.Output.HasNarrationSink) {
+                        instance.Server.Output.Narrate(
+                            channel: "world.portal",
+                            text: $"[world.portal: '{instance.Name}'/{hit.Placement.Id}/{hit.Face.Face} sends {TravellerName(index: hit.Seat, localSeatCount: instance.Server.Population.LocalSeatCount)} to its fallback '{fallbackDoor.Destination}' ({originReason})]"
+                        );
+                    }
                     hit = hit with { Portal = fallbackDoor };
                 } else {
                     if (instance.Server.Output.HasNarrationSink) {
@@ -482,13 +488,18 @@ public sealed partial class WorldInstanceHost {
         }
     }
     // The world a traveller's way back leads to and the door it steps out of there: the last door it came through, in the
-    // authority it left, whether that authority runs in this host or is reached at the endpoint the door names; else the
-    // first, the door it left its home world by, so a traveller whose last world is gone goes home rather than nowhere. A
-    // traveller that came by no door, or neither of whose worlds this host runs or can reach, has none, and the reason
-    // names which. A remote origin is only addressed here: whether it answers, and whether it takes the traveller back, is
-    // its reservation's to decide, and a refusal for good takes the door's fallback (ReturnRefusedPortalCrossing).
-    private bool TryResolveOrigin(WorldInstance instance, int seat, out WorldTravelOrigin origin, out WorldInstance? target, out string reason) {
+    // authority it left, whether that authority runs in this host or is reached at an endpoint this world vouches for;
+    // else the first, the door it left its home world by, so a traveller whose last world is gone goes home rather than
+    // nowhere. A traveller that came by no door, or neither of whose worlds this host runs or can reach, has none, and the
+    // reason names which. A remote origin is only addressed here: whether it answers, and whether it takes the traveller
+    // back, is its reservation's to decide, and a refusal for good takes the door's fallback (ReturnRefusedPortalCrossing).
+    //
+    // The one door a way back to another host is dialled through: the endpoint comes from this world's own admission rows
+    // (WorldAdmissionEntry.ReachedAt), never from the traveller's record, which a peer may have forged. The authority
+    // answering there must still prove the recorded namespace at the handshake (TryOpenRemoteAuthority).
+    private bool TryResolveOrigin(WorldInstance instance, int seat, out WorldTravelOrigin origin, out string? endpoint, out WorldInstance? target, out string reason) {
         origin = default;
+        endpoint = null;
         target = null;
 
         // Read where the portal scan reads the population: between ticks, on the host's wave.
@@ -523,13 +534,14 @@ public sealed partial class WorldInstanceHost {
             }
 
             target = null;
-            if ((matches == 0) && (door.Endpoint is not null)) {
+            if ((matches == 0) && (WorldAdmissionEntry.ReachedAt(authority: door.Authority, rows: instance.Server.Definition.Admission) is { } vouched)) {
                 origin = door;
+                endpoint = vouched;
 
                 return true;
             }
             reason += ((reason.Length == 0) ? "" : "; ") + ((matches == 0)
-                ? $"'{door.Authority}' (through '{door.Door}') does not run in this host and names no endpoint it is reached at"
+                ? $"'{door.Authority}' (through '{door.Door}') does not run in this host, and no admission row here vouches for an endpoint it is reached at"
                 : $"{matches} running instances answer as '{door.Authority}', so which it left is ambiguous");
         }
 
@@ -537,8 +549,8 @@ public sealed partial class WorldInstanceHost {
     }
     // Queues one origin door's returns to one origin: every traveller whose way back leads through the same door of the
     // same world, as one transfer onto that world, mapped out of the door it came through. A world this host runs is
-    // reached as the running instance; one on another host by the address the door names, through the same reservation
-    // and commit every remote destination takes.
+    // reached as the running instance; one on another host at the endpoint TryResolveOrigin vouched for, through the same
+    // reservation and commit every remote destination takes.
     private void EnqueueOriginReturn(WorldInstance instance, OriginReturn way) {
         var hit = way.Hit;
         var door = way.Origin;
@@ -551,10 +563,10 @@ public sealed partial class WorldInstanceHost {
         var destination = ((way.Target is { } running)
             ? TransferDestination.Existing(name: running.Name)
             : TransferDestination.Remote(
-                authority: door.Endpoint!,
+                authority: way.Endpoint!,
                 authorityNamespace: door.Authority,
                 documentPath: null,
-                name: OriginAddress(door: door)
+                name: OriginAddress(authority: door.Authority, endpoint: way.Endpoint!)
             ));
         var transferId = EnqueuePending(
             sourceInstance: instance.Name,
@@ -591,20 +603,22 @@ public sealed partial class WorldInstanceHost {
             m_narration.Narrate(
                 stream: WorldNarrationStream.Output,
                 channel: "world.portal",
-                text: $"[world.portal: '{instance.Name}' {hit.Placement.Id}/{hit.Face.Face} entered -> queued transfer={transferId} back the way it came to '{way.Target?.Name ?? OriginAddress(door: door)}' out of '{door.Door}' (arrival={WorldDestinationTokens.ArrivalToken(arrival: WorldPortalArrival.Mapped)} cohort=[{string.Join(separator: ",", values: slots.Select(selector: static slot => (slot + 1)))}])]"
+                text: $"[world.portal: '{instance.Name}' {hit.Placement.Id}/{hit.Face.Face} entered -> queued transfer={transferId} back the way it came to '{way.Target?.Name ?? OriginAddress(authority: door.Authority, endpoint: way.Endpoint!)}' out of '{door.Door}' (arrival={WorldDestinationTokens.ArrivalToken(arrival: WorldPortalArrival.Mapped)} cohort=[{string.Join(separator: ",", values: slots.Select(selector: static slot => (slot + 1)))}])]"
             );
         }
     }
-    // The name a remote origin is held under: its namespace at its endpoint.
-    private static string OriginAddress(in WorldTravelOrigin door) => $"{door.Authority}@{door.Endpoint}";
+    // The name a remote origin is held under: its namespace at its vouched endpoint.
+    private static string OriginAddress(string authority, string endpoint) => $"{authority}@{endpoint}";
     // One origin door's returns to one origin, keyed so travellers through the same door who came the same way go
     // together: the running instance's name, or the remote authority's address.
     private readonly record struct OriginReturnKey(string Target, string Door, string PlacementId, string Face);
     // The travellers one origin return carries, the first hit that found them, whose frame they cross by, the door they
-    // go back through, and the instance it leads to, or null for an origin on another host.
-    private sealed class OriginReturn(PortalEdgeHit hit, WorldTravelOrigin origin, WorldInstance? target) {
+    // go back through, and the instance it leads to, or null for an origin on another host, which is dialled at the
+    // vouched endpoint.
+    private sealed class OriginReturn(PortalEdgeHit hit, WorldTravelOrigin origin, string? endpoint, WorldInstance? target) {
         public PortalEdgeHit Hit { get; } = hit;
         public WorldTravelOrigin Origin { get; } = origin;
+        public string? Endpoint { get; } = endpoint;
         public WorldInstance? Target { get; } = target;
         public bool Party { get; set; }
         public SortedSet<int> Slots { get; } = [];
@@ -1169,51 +1183,75 @@ public sealed partial class WorldInstanceHost {
         }
     }
 
-    // Whether a standing read (a followed row, a sky view, an adjacency's neighbour) of a destination finds no world to
-    // read and must start none: the destination does not start for reads (WorldDestination.Starts), and no generation
-    // this host resolved for it answers with a running instance or a held remote authority. The invariant is that a
-    // standing read never mints a generation or admits a document, so starting one world never starts every world its
-    // links reach; this is its one door, which both observed resolutions ask after adopting a running instance by origin
-    // and before the resolver can mint. A wait it answers holds until an instance starts or stops (StandingReadHeld), so
-    // a follower or a seam whose destination nothing runs costs a lookup a boundary, not a scan of the host's instances.
-    private bool StandingReadWaits(WorldDestination destination, string canonicalDocument, out string reason) {
-        if (destination.Starts ||
-            (m_resolver.TryGetActive(
-                destinationName: destination.Name.Value,
-                durability: destination.Durability,
-                referencedDocument: canonicalDocument,
-                resolved: out var active,
-                scopeKey: WorldSessionResolver.GlobalScopeKey
-            ) && (m_instances.ContainsKey(key: active.InstanceName) || m_remoteAuthorities.ContainsKey(key: active.InstanceName)))) {
-            reason = string.Empty;
+    // What a passive standing read (a followed row, a sky view, an adjacency's neighbour, its destinations row not
+    // starting for reads) finds of its destination: the generation this host resolved for it, while a running instance or
+    // a held remote authority answers it, else an unambiguous running instance of its document, read under its own name.
+    // The invariant is that a passive read only looks up identities that already exist: it mints no generation, adopts
+    // nothing into the resolver and asks no document's admission, so starting one world never starts every world its links
+    // reach and the generation counter moves only when something activates a destination. This is its one door, which both
+    // observed resolutions take for a passive read before anything else; an activation (a door's or a screen's window, a
+    // traveller's arrival, a read whose row starts) takes TryResolveSession instead. A running instance no generation names
+    // is read under generation zero, which never collides with a generation the resolver minted: every minted name is a
+    // netstring the resolver composed (WorldSessionResolver.MintInstanceName), and no other instance is named that way. A
+    // wait it answers holds until an instance starts or stops, so a follower or a seam whose destination nothing runs costs
+    // a lookup a boundary, not a scan of the host's instances.
+    private bool TryLookUpStandingRead(WorldDestination destination, string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
+        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
+        var key = (destination.Name.Value, canonicalDocument);
+
+        resolved = default;
+        waiting = false;
+        if (m_standingWaits.TryGetValue(key: key, value: out var wait) && (wait.Revision == m_runningRevision)) {
+            waiting = true;
+            reason = wait.Reason;
             return false;
         }
-        reason = $"destination '{destination.Name.Value}' is not running, and a standing read starts nothing (its destinations row's starts)";
-        m_standingWaits[(destination.Name.Value, canonicalDocument)] = (m_runningRevision, reason);
-        return true;
-    }
-    // Whether a standing read of the destination already waited since the last instance started or stopped.
-    private bool StandingReadHeld(WorldDestination destination, string canonicalDocument, out string reason) {
-        if (!destination.Starts && m_standingWaits.TryGetValue(key: (destination.Name.Value, canonicalDocument), value: out var wait) && (wait.Revision == m_runningRevision)) {
-            reason = wait.Reason;
+        if (m_resolver.TryGetActive(
+            destinationName: destination.Name.Value,
+            durability: destination.Durability,
+            referencedDocument: canonicalDocument,
+            resolved: out var active,
+            scopeKey: WorldSessionResolver.GlobalScopeKey
+        ) && (m_instances.ContainsKey(key: active.InstanceName) || m_remoteAuthorities.ContainsKey(key: active.InstanceName))) {
+            resolved = active;
+            reason = string.Empty;
             return true;
         }
-        reason = string.Empty;
+        if (destination.Durability == WorldDestinationDurability.Persisted) {
+            if (TryFindRunningInstanceByOrigin(ambiguous: out var ambiguousNames, documentPath: referencedDocument, matchedName: out var matchedName)) {
+                resolved = new WorldSessionResolver.Resolved(
+                    DestinationName: destination.Name.Value,
+                    GenerationId: 0UL,
+                    InstanceName: matchedName,
+                    IsNewGeneration: false,
+                    ScopeKey: WorldSessionResolver.GlobalScopeKey
+                );
+                reason = string.Empty;
+                return true;
+            }
+            if (ambiguousNames is { Count: > 1 }) {
+                reason = $"destination '{destination.Name.Value}' resolves document '{referencedDocument}', matching {ambiguousNames.Count} running instances [{string.Join(separator: ",", values: ambiguousNames)}] by origin — ambiguous, refused rather than reading one arbitrarily";
+                return false;
+            }
+        }
+        waiting = true;
+        reason = $"destination '{destination.Name.Value}' is not running, and a standing read starts nothing (its destinations row's starts)";
+        m_standingWaits[key] = (m_runningRevision, reason);
         return false;
     }
-    // The running revision at which a standing read of each destination, by name and document, last found it not
+    // The running revision at which a passive standing read of each destination, by name and document, last found it not
     // running, and why.
     private readonly Dictionary<(string Destination, string Document), (long Revision, string Reason)> m_standingWaits = [];
 
     // The session an observation of a global destination reads, both observed resolutions' one path to it: the
-    // destination row and its reference, an unambiguous running instance of the document adopted before the resolver can
-    // mint a parallel generation (the boot authority reached on a quilt's closing edge, or a world a traveller started,
-    // so terrain, ghosts, a followed value and a later transfer converge on one identity), and, for a standing read, the
-    // wait in place of a start (StandingReadWaits). On success the generation may name no running instance yet, which the
-    // caller starts or connects.
-    private bool TryResolveObservedSession(WorldInstance source, string destinationName, bool standing, out WorldDestination destination, out string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
+    // destination row and its reference, then a passive standing read's lookup (TryLookUpStandingRead), or an activation's
+    // resolution (TryResolveSession), which a window and a standing read whose row starts for reads
+    // (WorldDestination.Starts) both take. On an activation's success the generation may name no running instance yet,
+    // which the caller starts or connects; a passive read's names one that runs.
+    private bool TryResolveObservedSession(WorldInstance source, string destinationName, bool standing, out WorldDestination destination, out string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool passive, out bool waiting, out string reason) {
         resolved = default;
         referencedDocument = string.Empty;
+        passive = false;
         waiting = false;
 
         if (WorldDefinitionRows.FindDestination(destinations: source.Server.Definition.Destinations, name: destinationName) is not { } found) {
@@ -1232,39 +1270,41 @@ public sealed partial class WorldInstanceHost {
         }
 
         referencedDocument = ResolveReferenceDocument(neighbourKey: reference.NeighbourKey, source: source);
+        // A standing read whose row starts for reads activates its destination as a window does.
+        passive = (standing && !destination.Starts);
 
-        return TryResolveSession(
-            cohort: [],
-            destination: destination,
-            reason: out reason,
-            referencedDocument: referencedDocument,
-            resolved: out resolved,
-            scopeKey: WorldSessionResolver.GlobalScopeKey,
-            source: source,
-            standing: standing,
-            waiting: out waiting
-        );
+        return (passive
+            ? TryLookUpStandingRead(
+                destination: destination,
+                reason: out reason,
+                referencedDocument: referencedDocument,
+                resolved: out resolved,
+                waiting: out waiting
+            )
+            : TryResolveSession(
+                cohort: [],
+                destination: destination,
+                reason: out reason,
+                referencedDocument: referencedDocument,
+                resolved: out resolved,
+                scopeKey: WorldSessionResolver.GlobalScopeKey,
+                source: source
+            ));
     }
-    // The session a destination's arrival or observation reaches, every resolution's one path to it: an unambiguous
-    // running instance of a persisted destination's document is adopted under `scopeKey` before the resolver can mint a
-    // parallel generation, an ambiguous one is refused by name, and the resolver then reuses or mints the generation for
-    // `cohort`. Only a standing read waits in place of a start (StandingReadHeld, StandingReadWaits): an arrival, a
-    // traveller's crossing or its return included, always starts its target. `scopeKey` is the key the cohort resolves
-    // under (the global key for an observation), or null when it does not derive, which skips the adoption and leaves
-    // the resolver to refuse by name. On success the generation may name no running instance yet, which the caller
-    // starts or connects. Adoption is for persisted destinations only: an ephemeral destination's generations are the
-    // resolver's to mint, and adopting a running instance of the same document would hand a traveller someone else's
-    // session.
-    private bool TryResolveSession(WorldInstance source, WorldDestination destination, string referencedDocument, string? scopeKey, IReadOnlyList<WorldSessionResolver.CohortMember> cohort, bool standing, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
+    // The session a destination's activation reaches (an arrival, a window, a standing read whose row starts for reads),
+    // every activation's one path to it: an unambiguous running instance of a persisted destination's document is adopted
+    // under `scopeKey` before the resolver can mint a parallel generation, an ambiguous one is refused by name, and the
+    // resolver then reuses or mints the generation for `cohort`. A passive standing read never comes here
+    // (TryLookUpStandingRead). `scopeKey` is the key the cohort resolves under (the global key for an observation), or null
+    // when it does not derive, which skips the adoption and leaves the resolver to refuse by name. On success the
+    // generation may name no running instance yet, which the caller starts or connects. Adoption is for persisted
+    // destinations only: an ephemeral destination's generations are the resolver's to mint, and adopting a running
+    // instance of the same document would hand a traveller someone else's session.
+    private bool TryResolveSession(WorldInstance source, WorldDestination destination, string referencedDocument, string? scopeKey, IReadOnlyList<WorldSessionResolver.CohortMember> cohort, out WorldSessionResolver.Resolved resolved, out string reason) {
         var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
         resolved = default;
-        waiting = false;
 
-        if (standing && StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            waiting = true;
-            return false;
-        }
         if ((destination.Durability == WorldDestinationDurability.Persisted) && (scopeKey is not null) && !m_resolver.TryGetActive(
             destinationName: destination.Name.Value,
             durability: destination.Durability,
@@ -1288,10 +1328,6 @@ public sealed partial class WorldInstanceHost {
                 return false;
             }
         }
-        if (standing && StandingReadWaits(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
-            waiting = true;
-            return false;
-        }
         return m_resolver.TryResolve(
             cohort: cohort,
             destination: destination,
@@ -1309,8 +1345,9 @@ public sealed partial class WorldInstanceHost {
     /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
     /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, keeping the
     /// generation it resolved for the next ask, and one it starts answers as a new generation. A standing read (a sky
-    /// view) starts no destination whose row does not start for reads (<see cref="WorldDestination.Starts"/>): it
-    /// answers <see langword="false"/> with <paramref name="waiting"/> set until something else runs it.</summary>
+    /// view) whose row does not start for reads (<see cref="WorldDestination.Starts"/>) only looks up a running instance:
+    /// it mints no generation, adopts nothing and asks no admission, and answers <see langword="false"/> with
+    /// <paramref name="waiting"/> set until something else runs the destination here.</summary>
     /// <param name="source">The observing instance.</param>
     /// <param name="destinationName">The observing document's destinations row.</param>
     /// <param name="standing">Whether the read is a standing one, which a world holds for as long as it runs, rather than
@@ -1334,6 +1371,7 @@ public sealed partial class WorldInstanceHost {
             reason: out reason,
             referencedDocument: out var referencedDocument,
             resolved: out resolved,
+            passive: out var passive,
             source: source,
             standing: standing,
             waiting: out waiting
@@ -1348,6 +1386,13 @@ public sealed partial class WorldInstanceHost {
             reason = string.Empty;
 
             return true;
+        }
+        // A passive read found the destination held only as another host's authority, which this local observation
+        // cannot read; it admits nothing to start one here.
+        if (passive) {
+            waiting = true;
+            reason = $"destination '{destinationName}' runs on another host, and a standing read of it here starts nothing";
+            return false;
         }
 
         if (!TryResolveDocument(
@@ -1392,10 +1437,21 @@ public sealed partial class WorldInstanceHost {
     /// <summary>Remote-capable form of <see cref="TryResolveObservedDestination"/> for a standing read, an adjacency's
     /// neighbour or a followed row's leader. It resolves the same global session but returns its projection contract
     /// instead of requiring a local <see cref="WorldInstance"/>. A destination that is not running is started only when
-    /// its row starts for reads (<see cref="WorldDestination.Starts"/>); otherwise this answers <see langword="false"/>
-    /// until something else runs it, and the caller asks again at a later boundary. A destination it starts is admitted
-    /// off the pump (<see cref="WorldDocumentAdmissions"/>): until its admission answers, this answers
+    /// its row starts for reads (<see cref="WorldDestination.Starts"/>); otherwise this only looks up an instance or a
+    /// remote authority that already answers for it, minting no generation and asking no admission, and answers
+    /// <see langword="false"/> until something else runs it, the caller asking again at a later boundary. A destination it
+    /// starts is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its admission answers, this answers
     /// <see langword="false"/> with <paramref name="pending"/> set.</summary>
+    /// <param name="source">The reading instance.</param>
+    /// <param name="destinationName">The reading document's destinations row.</param>
+    /// <param name="instanceName">The instance or remote authority name that answers, on success.</param>
+    /// <param name="generationId">The generation the destination is read under, on success: zero for a running instance
+    /// no generation of this host names.</param>
+    /// <param name="definition">The destination's projection definition, on success.</param>
+    /// <param name="attach">Attaches a sink to the destination's stream, on success.</param>
+    /// <param name="pending">Whether the destination's document is still being admitted.</param>
+    /// <param name="reason">The refusal, or why the read waits.</param>
+    /// <returns><see langword="true"/> when a destination answers.</returns>
     public bool TryResolveObservedProjection(WorldInstance source, string destinationName, out string instanceName, out ulong generationId, out WorldDefinition? definition, out Func<IClientSink, IDisposable>? attach, out bool pending, out string reason) {
         instanceName = string.Empty;
         generationId = 0;
@@ -1409,6 +1465,7 @@ public sealed partial class WorldInstanceHost {
             reason: out reason,
             referencedDocument: out var referencedDocument,
             resolved: out var resolved,
+            passive: out var passive,
             source: source,
             standing: true,
             waiting: out _
@@ -1428,6 +1485,10 @@ public sealed partial class WorldInstanceHost {
         )) {
             reason = string.Empty;
             return true;
+        }
+        if (passive) {
+            reason = $"destination '{destinationName}' is not running, and a standing read starts nothing (its destinations row's starts)";
+            return false;
         }
 
         if (!TryResolveDocument(

@@ -2,28 +2,23 @@ using Puck.Networking;
 
 namespace Puck.World.Server;
 
-/// <summary>One door a traveller came through: the authority it left, the face it crossed there, and where that authority
-/// is reached, which an origin door (<see cref="WorldFaceRoutes.OriginDestination"/>) sets it back out of.</summary>
-/// <remarks>The address is the one every remote destination is reached by: an endpoint and the namespace the authority
-/// answering there must prove (<see cref="WorldRemoteAuthority"/>). The endpoint is only where to dial; whatever answers
-/// there is held to <paramref name="Authority"/> at the handshake, so a wrong or forged endpoint reaches no other
-/// world. And the world it reaches lands the traveller as a return only if it sent it
-/// (<see cref="WorldTransferReservationRequest.ReturnsToOrigin"/>).</remarks>
+/// <summary>One door a traveller came through: the authority it left and the face it crossed there, which an origin door
+/// (<see cref="WorldFaceRoutes.OriginDestination"/>) sets it back out of.</summary>
+/// <remarks>The record names an authority, never where it is reached: a way back to a world on another host dials only
+/// the endpoint the returning world's own admission rows vouch for (<see cref="Protocol.WorldAdmissionEntry.ReachedAt"/>),
+/// so a record a peer forged steers no host into connecting anywhere. And the world it reaches lands the traveller as a
+/// return only if it sent it (<see cref="WorldTransferReservationRequest.ReturnsToOrigin"/>).</remarks>
 /// <param name="Authority">The authenticated namespace of the authority the traveller left
 /// (<see cref="WorldTransferReservationRequest.SourceAuthority"/>).</param>
 /// <param name="Door">The face it crossed there, <c>&lt;placementId&gt;/&lt;face&gt;</c>
 /// (<see cref="WorldTransferReservationRequest.Border"/> of a portal crossing).</param>
-/// <param name="Endpoint">The <c>host:port</c> that authority said it is reached at when it sent the traveller
-/// (<see cref="WorldTransferReservationRequest.SourceEndpoint"/>), or <see langword="null"/> for one that listens
-/// nowhere, which only a world in the same host reaches.</param>
 [WireRecord]
 public readonly partial record struct WorldTravelOrigin(
     [WireSent(Cap = WireLimits.MaxStringBytes)] string Authority,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string Door,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string? Endpoint = null
+    [WireSent(Cap = WireLimits.MaxStringBytes)] string Door
 ) {
     /// <inheritdoc/>
-    public override string ToString() => ((Endpoint is { } endpoint) ? $"{Authority}:{Door}@{endpoint}" : $"{Authority}:{Door}");
+    public override string ToString() => $"{Authority}:{Door}";
 }
 /// <summary>A traveller's way back: the doors it came through, first to last, held on its mobility identity
 /// (<see cref="WorldMobilityIdentity.Origins"/>) so it travels with the traveller to every authority and into every
@@ -50,10 +45,8 @@ public sealed partial record WorldTravelOrigins([WireSent(Cap = WorldTravelOrigi
     /// <param name="here">The authority it lands at.</param>
     /// <param name="from">The authority it left.</param>
     /// <param name="door">The face it crossed there for a portal crossing, or <see langword="null"/> for any other.</param>
-    /// <param name="endpoint">Where the authority it left is reached, as that authority said, or <see langword="null"/>
-    /// for one that listens nowhere.</param>
     /// <returns>The way it holds here, or <see langword="null"/> for none.</returns>
-    public static WorldTravelOrigins? Arrive(WorldTravelOrigins? held, string here, string from, string? door, string? endpoint = null) {
+    public static WorldTravelOrigins? Arrive(WorldTravelOrigins? held, string here, string from, string? door) {
         var doors = (held?.Doors ?? []);
 
         for (var index = 0; (index < doors.Count); index++) {
@@ -67,7 +60,7 @@ public sealed partial record WorldTravelOrigins([WireSent(Cap = WorldTravelOrigi
 
         var kept = ((doors.Count < MaxDepth) ? doors : [doors[0], .. doors.Skip(count: ((doors.Count - MaxDepth) + 2))]);
 
-        return new WorldTravelOrigins(Doors: [.. kept, new WorldTravelOrigin(Authority: from, Door: door, Endpoint: endpoint)]);
+        return new WorldTravelOrigins(Doors: [.. kept, new WorldTravelOrigin(Authority: from, Door: door)]);
     }
 
     /// <inheritdoc/>

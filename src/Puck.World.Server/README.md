@@ -1735,18 +1735,21 @@ escrow's one landing, from the commit member's `CrossedDoor`), so the source
 sends it as held and its detach comparison is unaffected. A door whose route
 leads to `$origin` reads the record in the portal scan's resolution
 (`TryResolveOrigin`): the last door's authority, else the first's, as a running
-instance of this host or, failing that, at the endpoint the door recorded
-(`WorldTravelOrigin.Endpoint`, which the destination wrote from the
-reservation's `SourceEndpoint`, the source door's `WorldPeerHost.ReachedAt`).
-It is enqueued as a mapped transfer out of the recorded face: to the existing
-instance, or to `TransferDestination.Remote` with no document, which
-`TryOpenRemoteAuthority` dials as it dials a fixed remote destination, held to
-the recorded namespace. With neither, the door's `fallback` or a named
-refusal; a return refused for good takes the fallback too
-(`ReturnRefusedPortalCrossing`). The reservation carries `ReturnsToOrigin`, and
-the destination's escrow lands such a member only if it held the traveller
-(`HeldBefore`: it minted the incarnation or keeps a credential for it), so a
-forged record cannot deliver a traveller into a world that never sent it. A
+instance of this host or, failing that, at the endpoint this world's own
+admission rows vouch for that authority (`WorldAdmissionEntry.ReachedAt`, the
+`endpoint` of the `signsDirectly` pin or exact `federatedAuthority` row naming
+it). The record carries no endpoint, so a forged one steers no host into
+dialling anywhere. It is enqueued as a mapped transfer out of the recorded
+face: to the existing instance, or to `TransferDestination.Remote` with no
+document, which `TryOpenRemoteAuthority` dials as it dials a fixed remote
+destination, held to the recorded namespace. With neither, the door's
+`fallback` or a named refusal; a return refused for good takes the fallback
+too (`ReturnRefusedPortalCrossing`). The reservation carries
+`ReturnsToOrigin`, and the destination's escrow lands such a member, companions
+included, only if it recorded that member's departure and the member comes back
+at a later epoch than it left at (`WorldTransferEscrow.Departed`, from the
+departure table `DetachForTransfer` writes and the escrow checkpoint carries),
+so a forged record cannot deliver a traveller into a world that never sent it. A
 mapped portal reservation also names its `Counterpart`; the destination
 resolves the face against its own document, refuses one that names none, and
 answers its frame (`CounterpartFrame`), which the source maps the travellers
