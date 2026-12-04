@@ -141,7 +141,7 @@ public static partial class SdfWorldPackage {
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
     /// <summary>Returns whether a fragment reconstructs over time: it is <see cref="TemporalFragment"/> or one derived
-    /// from it (<see cref="RateFragment"/>, or either with glass, bins or a display stage added), the fragments that
+    /// from it (with glass, bins, a rate (<see cref="WithRate"/>) or a display stage added), the fragments that
     /// keep the resolve's history color. Every view keeps the probe lookup's history (<see cref="ViewsProbeHistory"/>),
     /// so a history resource alone does not make a fragment temporal.</summary>
     /// <param name="fragment">The fragment.</param>
@@ -153,12 +153,29 @@ public static partial class SdfWorldPackage {
         return fragment.Resources.Any(predicate: static resource => (resource.History && (resource.Name == Parts.HistoryColor)));
     }
 
-    /// <summary>The temporal graph whose probe cells classify shading from the preceding resolve.</summary>
-    public static RenderGraphPackageFragment RateFragment => RateDeclaration.Value;
+    /// <summary>Returns a binned temporal fragment whose views filter decides each tile's shading rate from the preceding
+    /// resolve's history surface (<c>passes/sdf-views-rate.hlsli</c>), so the binned views pass shades a qualified tile one
+    /// sample a 2 by 2 cell (<see cref="ShadeBinQuarter"/>).</summary>
+    /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
+    /// <returns>The fragment with the preceding frame's history surface an input of its views filter.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no views filter, or already
+    /// decides a rate.</exception>
+    public static RenderGraphPackageFragment WithRate(RenderGraphPackageFragment fragment) {
+        ArgumentNullException.ThrowIfNull(argument: fragment);
 
-    private static class RateDeclaration {
-        internal static readonly RenderGraphPackageFragment Value = TemporalFragment with {
-            Passes = [.. TemporalFragment.Passes.Select(static pass => pass.Name == Parts.ViewsProbes ? pass with {
+        if (!IsTemporal(fragment: fragment)) {
+            throw new ArgumentException(message: "Only a temporal fragment keeps the history surface a rate is decided from.", paramName: nameof(fragment));
+        }
+        if (fragment.Passes.SingleOrDefault(predicate: static pass => (pass.Name == Parts.ViewsFilter)) is not { } filter) {
+            throw new ArgumentException(message: "The fragment has no views filter to decide a rate in.", paramName: nameof(fragment));
+        }
+        if (filter.Inputs.Any(predicate: static input => (input.Name == Parts.HistorySurface))) {
+            throw new ArgumentException(message: "The fragment already decides a rate.", paramName: nameof(fragment));
+        }
+
+        return fragment with {
+            Passes = [.. fragment.Passes.Select(selector: pass => ReferenceEquals(objA: pass, objB: filter) ? pass with {
                 Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true)],
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
             } : pass)],

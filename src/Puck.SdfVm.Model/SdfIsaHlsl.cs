@@ -431,6 +431,9 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_VISIBILITY_GROUP_EDGE", value: SdfVisibility.GroupEdgePixels);
         declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
+        declarations.Count(name: "SDF_SHADE_BIN_QUARTER", value: SdfWorldPackage.ShadeBinQuarter);
+        declarations.Count(name: "SDF_SHADE_QUARTER_TILES", value: SdfWorldPackage.ShadeQuarterTiles);
+        declarations.Count(name: "SDF_SHADE_TILE_PLANES", value: SdfWorldPackage.ShadeTilePlanes);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
         declarations.Count(name: "SDF_SHADE_LIGHT_POOL_CURSOR_WORD", value: SdfWorldPackage.ShadeLightPoolCursorWord);
         declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);

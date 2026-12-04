@@ -24,8 +24,9 @@ namespace Puck.SdfVm;
 // residency's staged tables and frame, and writes only the recorder's own state, its own sets and the command buffer.
 internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackageEmitter, IRenderGraphPackageReadback {
     // Views attribute analytic sky lighting by layer; the bins pass counts each bin's tiles (sdf-world-views-bins.comp.hlsl),
-    // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins); the probe lookup counts its rate tiles by
-    // spacing (sdf-views-rate.hlsli) and then what its slots gave up (sdf-world-views-probes.comp.hlsl): in
+    // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins), so the quarter bins' rows count the tiles
+    // whose rate qualified (sdf-views-rate.hlsli); the probe lookup counts what its slots gave up
+    // (sdf-world-views-probes.comp.hlsl): in
     // `lights-rounded` the lights a slot's list had no room for, as steps, and in `groups-without-extras` the groups of
     // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels; the reflection pass
     // counts each mirror ray, as a texel with its reads as steps, by what it answered, and the pixels it answers from them
@@ -40,7 +41,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         _ => [],
     };
 
-    private static readonly string[] ProbeDetails = ["tiles-1x1", "tiles-2x1", "tiles-1x2", "tiles-2x2", "lights-rounded", "groups-without-extras"];
+    private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
@@ -48,7 +49,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     ];
     // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the two after it).
     private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled"];
-    private static readonly string[] BinDetails = ["no-program", "program"];
+    // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
+    private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
     private static readonly string[] ScratchMembers = [
         SdfWorldPackage.VisibilityRecords,
@@ -118,7 +120,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly string[] m_inputs;
     private readonly string[] m_outputs;
-    // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.RateFragment's probe lookup, the
+    // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.WithRate's views filter, the
     // reflection pass), whose planes follow the output extent, which its pass block then carries in viewsRate.zw.
     private readonly bool m_readsRateHistory;
     // The cell edge of the reflection records the part reads or writes (SdfWorldPackage.WithReflections's views and
@@ -778,8 +780,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     var selection = m_decided.Selection;
 
                     // The fixed interpreter owns only pending programs; each ready permutation writes only pixels
-                    // of its own identity. Bin zero runs once. Every permutation reuses the shaded tile list and
-                    // skips tiles whose program mask excludes it before reading their visibility.
+                    // of its own identity. The plain bins (no program, at full rate and quarter) run once. Every
+                    // permutation reuses the shaded bins' tile lists and skips tiles whose program mask excludes it
+                    // before reading their visibility.
                     for (var unit = -1; unit < selection.Programs.Count; unit++) {
                         if (!m_shadePlan!.Binned) {
                             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
@@ -787,9 +790,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                             m_shadePlan.Record(pipeline: pipeline, recording: in recording);
                             continue;
                         }
-                        for (var bin = unit < 0 ? 0 : 1; bin < m_shadePlan.Bins.Count; bin++) {
-                            if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
-                            var pipeline = bin == 0 ? selection.Plain(SdfKernel.ViewsShade)
+                        for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
+                            var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
+                            if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit >= 0))) { continue; }
+                            var pipeline = plain ? selection.Plain(SdfKernel.ViewsShade)
                                 : unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
                             BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                             m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);

@@ -12,16 +12,19 @@ namespace Puck.SdfVm;
 public sealed class SdfShadeDispatch {
     /// <summary>One admitted rectangle of complete 8 by 8 groups.</summary>
     public readonly record struct Job(uint FirstGroup, uint Groups, ulong Work);
-    /// <summary>One bin of a binned plan: the tiles one of its jobs shades at most, the jobs it records (enough for the
-    /// bin to hold every tile of the extent) and the work one of its tiles is priced at.</summary>
-    public readonly record struct Bin(uint Width, uint Jobs, ulong TileWork);
+    /// <summary>One bin of a binned plan: the groups one of its jobs dispatches at most, the jobs it records (enough for
+    /// the bin to hold every tile of the extent), the work one of its tiles is priced at, and the tiles one of its groups
+    /// shades: one at full rate, <c>SdfWorldPackage.ShadeQuarterTiles</c> in a quarter bin, whose groups shade one sample a
+    /// 2 by 2 cell. Every group shades one sample a lane, so a group's work is <see cref="TileWork"/> times
+    /// <see cref="TilesPerGroup"/> in either.</summary>
+    public readonly record struct Bin(uint Width, uint Jobs, ulong TileWork, uint TilesPerGroup = 1u);
 
     // The key that decides whether an existing plan stands for the next call to For/ForEngine without replanning. A plan
     // prices the scene's shading programs alone, so it keys on the scene's appearance, which holds them, never on the
     // program: a plan a view keeps while it stops rendering must not keep a replaced program's words alive.
     // A view that binds its materials a program of its own (SdfViewShade) prices its bindings' programs alone, and keys on
     // them in place of the palette.
-    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, IReadOnlyList<SdfShadeProgram>? glassPrograms, bool binned, SdfShadeTier tier, SdfViewShade.Bindings? bindings = null) : IEquatable<PlanKey> {
+    private readonly struct PlanKey(SdfAppearance? scene, SdfShadeProgram? fallback, bool enabled, uint width, uint height, uint lights, bool glass, IReadOnlyList<SdfShadeProgram>? glassPrograms, bool binned, SdfShadeTier tier, SdfViewShade.Bindings? bindings = null, bool rated = false) : IEquatable<PlanKey> {
         public readonly SdfAppearance? Scene = scene;
         public readonly SdfShadeProgram? Fallback = fallback;
         public readonly SdfViewShade.Bindings? Bindings = bindings;
@@ -33,6 +36,7 @@ public sealed class SdfShadeDispatch {
         public readonly bool Enabled = enabled;
         public readonly bool Glass = glass;
         public readonly bool Binned = binned;
+        public readonly bool Rated = rated;
 
         public bool Equals(PlanKey other) =>
             ReferenceEquals(objA: Scene, objB: other.Scene) &&
@@ -45,7 +49,8 @@ public sealed class SdfShadeDispatch {
             (Tier == other.Tier) &&
             (Enabled == other.Enabled) &&
             (Glass == other.Glass) &&
-            (Binned == other.Binned);
+            (Binned == other.Binned) &&
+            (Rated == other.Rated);
     }
 
     // The pixels of one tile, which a group shades.
@@ -129,9 +134,14 @@ public sealed class SdfShadeDispatch {
         var narrowedGlass = (glass ? glassPrograms : null);
         var glassNarrowed = (narrowedGlass is not null);
         var bindings = frame.ShadeBindingsOf(view: view);
+        // A binned view whose quality asks for a coarser rate records the quarter bins its filter pass may fill
+        // (passes/sdf-views-rate.hlsli); the bins pass hands a quarter bin's tiles to its full-rate twin wherever the plan
+        // records none, so the two never disagree about a tile.
+        var rated = (binned && !glass && (frame.Settings.ViewsRate is { MaxRate: > 1 }));
         var key = new PlanKey(
             bindings: bindings,
             binned: binned,
+            rated: rated,
             enabled: frame.ShadePrograms,
             fallback: frame.ShadeDefault,
             glass: glass,
@@ -155,7 +165,7 @@ public sealed class SdfShadeDispatch {
         var straight = (tier == SdfShadeTier.Straight);
         var (pixelWork, identities) = PriceList(appearancePrograms: appearancePrograms, fallback: fallback, lights: lights, straight: straight);
         var plan = ((binned && hasPrograms)
-            ? BuildBins(height: height, identities: identities, lights: lights, shadedWork: pixelWork, straight: straight, width: width)
+            ? BuildBins(height: height, identities: identities, lights: lights, rated: rated, shadedWork: pixelWork, straight: straight, width: width)
             : BuildUnsplit(glass: glass, height: height, identities: identities, pixelWork: pixelWork, straight: straight, width: width));
 
         plan.m_key = key;
@@ -213,25 +223,33 @@ public sealed class SdfShadeDispatch {
     }
     /// <summary>Plans a binned views extent: bin zero, the tiles no pixel of which has a program, which run only the
     /// engine's fixed stage and are bounded by the group-count limit alone; bin one, every other tile, priced at the
-    /// largest admitted program, its jobs at most as many tiles as keep a job's work within
-    /// <see cref="SdfShadeProgram.MaxWork"/>. Each bin records enough jobs to shade every tile of the extent, since a
-    /// bin's count exists only on the GPU when the frame records; a job past its bin's count dispatches no group.</summary>
+    /// largest admitted program, its jobs at most as many groups as keep a job's work within
+    /// <see cref="SdfShadeProgram.MaxWork"/>; and, for a rated plan, their quarter twins, whose groups shade
+    /// <c>SdfWorldPackage.ShadeQuarterTiles</c> tiles one sample a 2 by 2 cell each. Each bin records enough jobs to shade
+    /// every tile of the extent, since a bin's count exists only on the GPU when the frame records; a job past its bin's
+    /// count dispatches no group.</summary>
     /// <param name="width">The extent's width, in pixels.</param>
     /// <param name="height">The extent's height, in pixels.</param>
     /// <param name="programs">The admitted programs the frame runs.</param>
     /// <param name="lights">The lights each pixel's walk may visit, at most <see cref="SdfShadeProgram.MaxLightWalk"/>.</param>
     /// <param name="straight">Whether a specialized selection records the plan, pricing its straight-line arms.</param>
+    /// <param name="rated">Whether the view decides a shading rate, so the plan records the quarter bins.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="lights"/> exceeds
     /// <see cref="SdfShadeProgram.MaxLightWalk"/>.</exception>
-    public static SdfShadeDispatch PlanBins(uint width, uint height, IEnumerable<SdfShadeProgram> programs, uint lights, bool straight = false) {
+    public static SdfShadeDispatch PlanBins(uint width, uint height, IEnumerable<SdfShadeProgram> programs, uint lights, bool straight = false, bool rated = false) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lights, SdfShadeProgram.MaxLightWalk);
         var (shadedWork, identities) = Price(lights: lights, programs: programs, straight: straight);
 
-        return BuildBins(height: height, identities: identities, lights: lights, shadedWork: shadedWork, straight: straight, width: width);
+        return BuildBins(height: height, identities: identities, lights: lights, rated: rated, shadedWork: shadedWork, straight: straight, width: width);
     }
+    /// <summary>Returns whether a bin of a binned plan holds the tiles no pixel of which has a program, which the plain
+    /// kernel shades once, ahead of every program's permutation: bin zero and its quarter twin.</summary>
+    /// <param name="bin">The bin's index, below <c>SdfWorldPackage.ShadeBins</c>.</param>
+    /// <returns>Whether the bin is a plain one.</returns>
+    public static bool IsPlainBin(int bin) => ((((uint)bin) & ~SdfWorldPackage.ShadeBinQuarter) == 0u);
     private static SdfShadeDispatch BuildUnsplit(uint width, uint height, ulong pixelWork, string[] identities, bool glass, bool straight) {
         var groupWork = checked(pixelWork * TilePixels * (glass ? SdfShadeProgram.GlassInterfaces : 1UL));
         if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
@@ -247,9 +265,15 @@ public sealed class SdfShadeDispatch {
 
         return new(jobs, [], identities, total) { Tier = TierOf(identities: identities, straight: straight) };
     }
-    private static SdfShadeDispatch BuildBins(uint width, uint height, ulong shadedWork, string[] identities, uint lights, bool straight) {
+    private static SdfShadeDispatch BuildBins(uint width, uint height, ulong shadedWork, string[] identities, uint lights, bool straight, bool rated) {
         var tiles = Tiles(width: width, height: height);
-        Bin[] bins = [BinOf(authored: false, pixelWork: DefaultWork(lights: lights), tiles: tiles), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles)];
+        var plainWork = DefaultWork(lights: lights);
+        Bin[] bins = (rated
+            ? [
+                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false),
+                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: true), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: true),
+            ]
+            : [BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false)]);
 
         return new([], bins, identities, tiles) { Tier = TierOf(identities: identities, straight: straight) };
     }
@@ -276,12 +300,13 @@ public sealed class SdfShadeDispatch {
     }
     // A bin's jobs, each reading its group count from the arguments the bins pass wrote from the bin's count
     // (sdf-world-views-bins.comp.hlsl), a record a tile a bin, its pushed index naming the bin and the job's first entry
-    // in the bin's tile list.
+    // in the bin's tile list: a job shades its width's groups' tiles.
     internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline) {
         var plan = m_bins[bin];
+        var jobTiles = (plan.Width * plan.TilesPerGroup);
 
         for (var job = 0U; (job < plan.Jobs); job++) {
-            DispatchIndirect(index: (((uint)bin) | ((job * plan.Width) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
+            DispatchIndirect(index: (((uint)bin) | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
         }
     }
     // One indirect job: its pushed index, then the dispatch whose group counts the recording's arguments hold at a record.
@@ -374,12 +399,14 @@ public sealed class SdfShadeDispatch {
         return identities;
     }
     // A bin whose tiles run no authored program is bounded by the group-count limit alone, as an unsplit extent with no
-    // program is (Plan).
-    private static Bin BinOf(bool authored, ulong pixelWork, uint tiles) {
-        var tileWork = checked(pixelWork * TilePixels);
-        if (tileWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade tile exceeds MaxWork."); }
-        var width = (uint)Math.Min(MaxGroups, (authored ? (SdfShadeProgram.MaxWork / tileWork) : MaxGroups));
-        return new(Jobs: tiles.CeilingDivide(divisor: width), TileWork: tileWork, Width: width);
+    // program is (Plan). Every group shades a sample a lane, a tile's pixels at full rate or a quarter bin's tiles' cells,
+    // so a group's work, and the width it bounds, are the same in both.
+    private static Bin BinOf(bool authored, ulong pixelWork, uint tiles, bool quarter) {
+        var groupWork = checked(pixelWork * TilePixels);
+        if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
+        var perGroup = (quarter ? SdfWorldPackage.ShadeQuarterTiles : 1u);
+        var width = (uint)Math.Min(MaxGroups, (authored ? (SdfShadeProgram.MaxWork / groupWork) : MaxGroups));
+        return new(Jobs: tiles.CeilingDivide(divisor: (width * perGroup)), TileWork: (groupWork / perGroup), Width: width, TilesPerGroup: perGroup);
     }
     private static uint Tiles(uint width, uint height) =>
         checked(width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels) * height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));

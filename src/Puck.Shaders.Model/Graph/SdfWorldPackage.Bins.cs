@@ -12,13 +12,14 @@ public static partial class SdfWorldPackage {
     public const string ViewsFilterRecordsWritten = "sdfViewsFilterRecordsRW";
     /// <summary>The shade bins as the binned views pass reads them: per view a header of <see cref="ShadeTileHeaderWords"/>
     /// words (each bin's tile count, its first entry in the tile list, the scatter's cursor, and the view's light-pool
-    /// cursor), each tile's bin, the tile list sorted by bin, each tile's two depth-cluster headers and occluder mask
+    /// cursor), each tile's program mask, each tile's bin (<see cref="ShadeTilePlanes"/>), the tile list sorted by bin,
+    /// each tile's two depth-cluster headers and occluder mask
     /// (<see cref="ShadeTileClusterWords"/> words a tile) and each tile's traced-light shares
     /// (<see cref="ShadeTileShareWords"/> words a tile); then each view's light-index pool, as many words as the host fits
     /// it to (<see cref="ShaderPipelineCountBasis.ShadeLightPool"/>; <c>sdf-views-filter.hlsli</c> owns the
     /// layout). The filter pass's recorder clears only each view's header, whose counts and pool cursor groups add to;
-    /// every other word is written before it is read. The filter pass writes a tile's program mask whatever its view
-    /// shades; when the view shades finally (<c>worldFinalShadingMode</c>, uniform across the view), every group also
+    /// every other word is written before it is read. The filter pass writes a tile's program mask and bin whatever its
+    /// view shades; when the view shades finally (<c>worldFinalShadingMode</c>, uniform across the view), every group also
     /// writes its tile's nine cluster words and all <see cref="ShadeTileShareWords"/> share words (each lane stores
     /// one, <c>sdfViewsStoreTileShares</c>), and the binned views kernels read those only under the same condition; the
     /// bins pass writes the tile list, and a pool word is read only through a range its tile's cluster words name.</summary>
@@ -30,14 +31,26 @@ public static partial class SdfWorldPackage {
     /// record of three group counts for every tile, a bin's jobs in order, since a bin of jobs one tile wide holds a job a
     /// tile.</summary>
     public const string ShadeArgumentsWritten = "sdfShadeArgumentsRW";
-    /// <summary>The pass-group value holding each bin's job width in tiles (zero for a bin the frame does not record),
+    /// <summary>The pass-group value holding each bin's job width in groups (zero for a bin the frame does not record),
     /// one component a bin, which the bins pass's arguments and the binned views pass's jobs share.</summary>
     public const string ShadeBinWidths = "shadeBinWidths";
     /// <summary>The bins one binned views pass shades with, at most four (one component of
     /// <see cref="ShadeBinWidths"/> each): bin zero runs the plain kernel over tiles no pixel of which has a program,
-    /// bin one the frame's shading selection over every other tile. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_SHADE_BINS</c>.</summary>
-    public const uint ShadeBins = 2;
+    /// bin one the frame's shading selection over every other tile, and bins two and three are their quarter twins
+    /// (<see cref="ShadeBinQuarter"/>). <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_BINS</c>.</summary>
+    public const uint ShadeBins = 4;
+    /// <summary>The bit of a bin's index that makes it the quarter twin of its full-rate bin: its tiles are those whose
+    /// shading rate the filter pass qualified (<c>passes/sdf-views-rate.hlsli</c>), and each of its groups shades one
+    /// sample a 2 by 2 cell, the sample the jitter's phase picks, over <see cref="ShadeQuarterTiles"/> tiles, writing it to
+    /// the whole cell. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_BIN_QUARTER</c>.</summary>
+    public const uint ShadeBinQuarter = 2;
+    /// <summary>The tiles one group of a quarter bin shades: a tile's sixteen cells take sixteen of the group's 64 lanes.
+    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_QUARTER_TILES</c>.</summary>
+    public const uint ShadeQuarterTiles = 4;
+    /// <summary>The planes of one word a tile at the head of a view's shade bins after its header: each tile's program
+    /// mask, each tile's bin, and the tile list sorted by bin. <c>SdfIsaHlsl</c> generates it as
+    /// <c>SDF_SHADE_TILE_PLANES</c>.</summary>
+    public const uint ShadeTilePlanes = 3;
     /// <summary>The word of a view's shade-bins header that holds its light-index pool cursor, after each bin's tile count,
     /// its offset in the tile list and its scatter cursor: once the views filter pass has run, the words every tile of the
     /// view asked the pool for, those it found no room for included. <c>SdfIsaHlsl</c> generates it as
@@ -92,11 +105,11 @@ public static partial class SdfWorldPackage {
         // Every storage follows the visibility record's extent basis, the render extent's in a reduced or temporal view.
         var visibility = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.Visibility));
         var pixels = visibility.Count!;
-        // Each tile's bin, its entry in the tile list, its cluster headers and its traced-light shares, then each view's
-        // light pool.
+        // Each tile's program mask, its bin, its entry in the tile list, its cluster headers and its traced-light shares,
+        // then each view's light pool.
         ShaderPipelineCountTerm[] bins = [
             Term(ShadeTileHeaderWords, ShaderPipelineCountBasis.Viewports),
-            .. PerTile(pixels: pixels, elements: ((2 + ShadeTileClusterWords) + ShadeTileShareWords)),
+            .. PerTile(pixels: pixels, elements: ((ShadeTilePlanes + ShadeTileClusterWords) + ShadeTileShareWords)),
             Term(1, ShaderPipelineCountBasis.Viewports, ShaderPipelineCountBasis.ShadeLightPool),
         ];
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 2));

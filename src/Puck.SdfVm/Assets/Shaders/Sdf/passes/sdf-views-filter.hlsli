@@ -589,20 +589,25 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 
 // A view's shade bins (SdfWorldPackage.ShadeTiles), over its 8x8 tiles in row order from the render extent's corner: a
 // header of each bin's tile count, the bin's first entry in the tile list, the scatter's cursor (SDF_SHADE_BINS words
-// each) and the view's light-index pool cursor; then each tile's program mask; then the tile list, every bin's tiles
-// together in bin order; then each tile's depth-cluster headers and occluder mask, SDF_SHADE_TILE_CLUSTER_WORDS words a
-// tile (sdf-views-lights.hlsli); then each tile's traced-light shares, SDF_SHADE_TILE_SHARE_WORDS words a tile. Past
-// every view's block lie the views' cluster light-index pools, one share each of what the buffer holds there, whose
-// words the host fits to what the filter pass's cursor last asked for (SdfShadeLightPool): the cursor counts every word
-// a tile asks for, those past the pool included, and a tile whose lists do not fit stores none and walks the view's
-// whole light table (SdfShadeTileUnpooled). Bin zero holds the tiles no pixel of which has a program, which the plain
-// kernel shades; bin one every other tile, which the frame's shading selection shades.
+// each) and the view's light-index pool cursor; then each tile's program mask; then each tile's bin; then the tile list,
+// every bin's tiles together in bin order; then each tile's depth-cluster headers and occluder mask,
+// SDF_SHADE_TILE_CLUSTER_WORDS words a tile (sdf-views-lights.hlsli); then each tile's traced-light shares,
+// SDF_SHADE_TILE_SHARE_WORDS words a tile. Past every view's block lie the views' cluster light-index pools, one share
+// each of what the buffer holds there, whose words the host fits to what the filter pass's cursor last asked for
+// (SdfShadeLightPool): the cursor counts every word a tile asks for, those past the pool included, and a tile whose lists
+// do not fit stores none and walks the view's whole light table (SdfShadeTileUnpooled). Bin zero holds the tiles no pixel
+// of which has a program, which the plain kernel shades; bin one every other tile, which the frame's shading selection
+// shades. Bins two and three are their quarter twins (SDF_SHADE_BIN_QUARTER): the tiles whose rate qualified
+// (sdf-views-rate.hlsli), whose groups shade one sample a 2x2 cell, SDF_SHADE_QUARTER_TILES tiles a group.
 static const uint SdfShadeCountWord = 0u;
 static const uint SdfShadeOffsetWord = SDF_SHADE_BINS;
 static const uint SdfShadeCursorWord = (2u * SDF_SHADE_BINS);
 static const uint SdfShadeLightPoolCursorWord = SDF_SHADE_LIGHT_POOL_CURSOR_WORD;
 static const uint SdfShadeBinPlain = 0u;
 static const uint SdfShadeBinShaded = 1u;
+#if (SDF_SHADE_BINS != 4) || (SDF_SHADE_BIN_QUARTER != 2) || ((SDF_SHADE_QUARTER_TILES * 16) != (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE))
+#error The bins are plain and shaded at full rate, then their quarter twins, each quarter group shading a tile's 16 cells per 16 lanes.
+#endif
 // A cluster count that says the tile's lists found no room in the pool: its pixels walk the view's whole light table
 // (sdfViewLightList), which leaves out no light the lists would hold.
 static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
@@ -616,7 +621,7 @@ uint sdfShadeTileCount() {
 // The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeViewWords() {
-    return (SDF_SHADE_TILE_HEADER_WORDS + (((2u + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+    return (SDF_SHADE_TILE_HEADER_WORDS + (((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
 }
 uint sdfShadeBinsBase(uint viewIndex) {
     return (viewIndex * sdfShadeViewWords());
@@ -624,17 +629,21 @@ uint sdfShadeBinsBase(uint viewIndex) {
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
 }
+// The word holding a tile's bin, which the filter pass writes and the bins pass scatters the tile by.
+uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + tile);
+}
 uint sdfShadeListWord(uint viewIndex, uint entry) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + entry);
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + entry);
 }
 // The first word of a tile's depth-cluster headers and occluder mask: near (offset, count), far (offset, count), depth
 // split float bits, then four words of the analytic occluder mask.
 uint sdfShadeTileLightsWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + (SDF_SHADE_TILE_CLUSTER_WORDS * tile));
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (SDF_SHADE_TILE_PLANES * sdfShadeTileCount())) + (SDF_SHADE_TILE_CLUSTER_WORDS * tile));
 }
 // The first word of a tile's traced-light shares (sdf-views-lights.hlsli), after every tile's cluster headers.
 uint sdfShadeTileSharesWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((2u + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
         + (SDF_SHADE_TILE_SHARE_WORDS * tile));
 }
 // The word capacity of each view's cluster light-index pool in shade bins of `bufferWords` words: an equal share of what
@@ -654,9 +663,13 @@ uint sdfShadeLightPoolBase(uint viewIndex, uint capacity) {
 uint sdfShadeTileOf(uint2 pixel) {
     return (((pixel.y / SDF_VISIBILITY_GROUP_EDGE) * sdfShadeTilesAcross()) + (pixel.x / SDF_VISIBILITY_GROUP_EDGE));
 }
-// A bin's job width in tiles (SdfShadeDispatch), zero for a bin the frame records no job of.
+// A bin's job width in groups (SdfShadeDispatch), zero for a bin the frame records no job of.
 uint sdfShadeBinWidth(uint bin) {
     return puckComponent(passGroup.shadeBinWidths, bin);
+}
+// The tiles one group of a bin shades: one at full rate, SDF_SHADE_QUARTER_TILES in a quarter bin (SdfShadeDispatch.Bin).
+uint sdfShadeBinTilesPerGroup(uint bin) {
+    return (((bin & SDF_SHADE_BIN_QUARTER) != 0u) ? SDF_SHADE_QUARTER_TILES : 1u);
 }
 // The first word of a bin's job's indirect arguments (SdfWorldPackage.ShadeArgumentsWritten): three group counts, a
 // record for every tile of the view a bin, since a bin's jobs are at least one tile wide.
