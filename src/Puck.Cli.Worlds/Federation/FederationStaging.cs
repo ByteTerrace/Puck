@@ -45,13 +45,6 @@ public readonly record struct FederationIdentity(string Domain, string PublicKey
 /// <summary>What staging a run's federated worlds shares: the subject a world signs as, the admission list as a
 /// document member, and a delta over a world's entry composed with every document it reaches.</summary>
 public static class FederationStaging {
-    /// <summary>The subject a world's process signs its federation claims as: its <c>host.authorityNamespace</c>, else
-    /// the boot instance's name, exactly as <c>Puck.World</c> chooses it when no <c>--federation-subject</c> names one.</summary>
-    /// <param name="definition">The world.</param>
-    /// <returns>The subject.</returns>
-    public static string SigningSubject(WorldDefinition definition) =>
-        ((definition.Host.AuthorityNamespace is { Length: > 0 } authored) ? authored : WorldDefinitionLoader.BootInstanceName);
-
     /// <summary>Writes an admission list as the document member a delta carries.</summary>
     /// <param name="entries">The rows.</param>
     /// <returns>The member's value.</returns>

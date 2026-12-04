@@ -40,7 +40,7 @@ public static class WorldFederateCommand {
                 Entry: entry,
                 Identity: FederationIdentity.Generate(),
                 Name: WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: entry)),
-                Subject: FederationStaging.SigningSubject(definition: definition)
+                Subject: WorldDefinitionLoader.FederationSubject(definition: definition)
             ));
         }
 
@@ -136,10 +136,12 @@ public static class WorldFederateCommand {
     }
 
     // The paths a document names resolve from its own directory, so one source and its compiled document are one world.
-    private static bool SameDocument(string a, string b) =>
-        PuckPaths.Comparer.Equals(
-            x: Path.Combine(path1: Path.GetDirectoryName(path: Path.GetFullPath(path: a))!, path2: WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: a))),
-            y: Path.Combine(path1: Path.GetDirectoryName(path: Path.GetFullPath(path: b))!, path2: WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: b))));
+    private static bool SameDocument(string a, string b) => CliPaths.Same(left: Stem(path: a), right: Stem(path: b));
+
+    private static string Stem(string path) => Path.Combine(
+        path1: Path.GetDirectoryName(path: Path.GetFullPath(path: path))!,
+        path2: WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: path))
+    );
 
     private static string Quoted(string argument) =>
         (argument.AsSpan().IndexOfAny(value0: ' ', value1: '\t') >= 0) ? $"\"{PuckPaths.Slashed(path: argument)}\"" : PuckPaths.Slashed(path: argument);
