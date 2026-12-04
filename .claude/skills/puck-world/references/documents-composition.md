@@ -369,7 +369,7 @@ Whether arrivals then push one another apart is the seat kit's `bodyContact` (`S
 `Overlap`), which the standard player module sets through `player(..., bodyContact:)`. The standard's
 `spread-arrivals.puck` turns on a metre's spread, the ground test and the anchor fallback for a world that imports it.
 A traveller another authority hands over already placed (a `Mapped` or `Posed` transfer arrival, recorded as
-`WorldPeerEventEntry.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
+`WorldAdmissionFacts.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
 `withoutSpawns: Refuse` included, applies to it. A `Spawn` transfer arrival, which is how a network join reaches its
 authority, takes the policy, refusal included, even though it is recorded as `AuthorityTransferred`. The choice reads
 only authority state and the recorded `ArrivalPlaced`, so a replayed admission (`ApplyPeerAdmitted`) lands where the

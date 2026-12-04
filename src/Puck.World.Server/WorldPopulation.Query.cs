@@ -37,9 +37,9 @@ public sealed partial class WorldPopulation {
         for (var index = LocalSeatCount; (index < Capacity); index++) {
             if (
                 m_entries[index].Active &&
-                (m_entries[index].PlacementId is null) &&
-                !m_entries[index].IsRemoteHuman &&
-                !m_entries[index].IsAuthorityTransferred
+                (m_entries[index].Admission.PlacementId is null) &&
+                !m_entries[index].Admission.RemoteHuman &&
+                !m_entries[index].Admission.AuthorityTransferred
             ) {
                 count++;
             }
@@ -187,7 +187,7 @@ public sealed partial class WorldPopulation {
     /// authority transfer assigns it a different population slot.</summary>
     /// <summary>The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>), which follows
     /// it through every authority transfer.</summary>
-    public FixedQ4816 TravelTurn(int index) => m_entries[index].TravelTurn;
+    public FixedQ4816 TravelTurn(int index) => m_entries[index].Admission.TravelTurn;
     /// <summary>Clears designation outputs after the world authority has applied them.</summary>
     public void ClearDesignationOutputs() => m_outputs.Designations.Clear();
     /// <summary>Clears staged generator invocations after the world authority has enqueued them.</summary>
@@ -203,7 +203,7 @@ public sealed partial class WorldPopulation {
 
         for (var index = LocalSeatCount; (index < Capacity); index++) {
             if (string.Equals(
-                a: m_entries[index].PlacementId,
+                a: m_entries[index].Admission.PlacementId,
                 b: placementId,
                 comparisonType: StringComparison.Ordinal
             )) {
@@ -526,11 +526,11 @@ public sealed partial class WorldPopulation {
             !entry.Active ||
             (entry.Body is null)
         ) { return null; }
-        return (((entry.Mobility is { } mobility) && (entry.MobilityGeneration == entry.Generation))
+        return (((entry.Mobility is { } mobility) && (entry.MobilityGeneration == entry.Admission.Generation))
             ? mobility.Incarnation
             : new WorldEntityAddress(
                 Authority: authority,
-                Generation: entry.Generation,
+                Generation: entry.Admission.Generation,
                 Index: index,
                 Titled: entry.Titled
             )
@@ -578,10 +578,10 @@ public sealed partial class WorldPopulation {
 
         if (
             (entry.Mobility is null) ||
-            (entry.MobilityGeneration != entry.Generation)
+            (entry.MobilityGeneration != entry.Admission.Generation)
         ) {
             entry.Mobility = mobility;
-            entry.MobilityGeneration = entry.Generation;
+            entry.MobilityGeneration = entry.Admission.Generation;
         }
 
         return mobility;
@@ -599,10 +599,10 @@ public sealed partial class WorldPopulation {
         var here = new WorldEntityAddress(
             Authority: authority,
             Index: index,
-            Generation: entry.Generation
+            Generation: entry.Admission.Generation
         );
 
-        return (((entry.Mobility is { } held) && (entry.MobilityGeneration == entry.Generation))
+        return (((entry.Mobility is { } held) && (entry.MobilityGeneration == entry.Admission.Generation))
             ? (held with { DepartedFrom = here })
             : new WorldMobilityIdentity(
                 DepartedFrom: here,
@@ -619,7 +619,7 @@ public sealed partial class WorldPopulation {
         if (((uint)index) >= ((uint)Capacity)) { return null; }
         var entry = m_entries[index];
 
-        return ((entry.Active && (entry.Body is not null) && (entry.MobilityGeneration == entry.Generation))
+        return ((entry.Active && (entry.Body is not null) && (entry.MobilityGeneration == entry.Admission.Generation))
             ? entry.Mobility
             : null
         );
@@ -640,7 +640,7 @@ public sealed partial class WorldPopulation {
             !entry.Active ||
             (entry.Body is null) ||
             (entry.Mobility is not { } mobility) ||
-            (entry.MobilityGeneration != entry.Generation) ||
+            (entry.MobilityGeneration != entry.Admission.Generation) ||
             (mobility.Epoch == 0UL)
         ) {
             return false;
@@ -657,11 +657,11 @@ public sealed partial class WorldPopulation {
     public WorldBody? EntryBody(int index) => m_entries[index].Body;
     /// <summary>The entry's activation generation. Combined with authority and slot, this prevents stale entity
     /// addresses from aliasing a later occupant.</summary>
-    public int Generation(int index) => m_entries[index].Generation;
+    public int Generation(int index) => m_entries[index].Admission.Generation;
     /// <summary>The placement id an inhabited peer slot holds — the frame source / anchor back-reference.</summary>
     /// <param name="index">The population index (0-based).</param>
     /// <returns>The held placement id, or <see langword="null"/> for a plain census peer or an empty slot.</returns>
-    public string? InhabitantPlacementId(int index) => m_entries[index].PlacementId;
+    public string? InhabitantPlacementId(int index) => m_entries[index].Admission.PlacementId;
     /// <summary>Returns a value indicating whether the entry at <paramref name="index"/> is active (drawn this frame).</summary>
     /// <param name="index">The population index (0-based, <c>0..</c><see cref="Capacity"/>).</param>
     /// <returns><see langword="true"/> when the entry is active.</returns>
@@ -900,7 +900,7 @@ public sealed partial class WorldPopulation {
     /// <summary>Restores a transferred occupant's accumulated arrival turn.</summary>
     public void SetTravelTurn(int slot, FixedQ4816 travelTurn) {
         if (((uint)slot) < Capacity) {
-            m_entries[slot].TravelTurn = travelTurn;
+            m_entries[slot].Admission = (m_entries[slot].Admission with { TravelTurn = travelTurn });
         }
     }
     /// <summary>Writes one already-validated target into a body's named register. Wakes the target body — its own
@@ -935,7 +935,7 @@ public sealed partial class WorldPopulation {
             throw new InvalidOperationException(message: $"body:{index} is not active");
         }
         entry.Mobility = mobility;
-        entry.MobilityGeneration = entry.Generation;
+        entry.MobilityGeneration = entry.Admission.Generation;
     }
     /// <summary>Reseats a seat's body on a profile — the <c>player.identity</c>/confirm server half. The body reads its
     /// speeds live off the profile; the entry color follows for the snapshot.</summary>

@@ -467,7 +467,7 @@ public sealed partial class WorldPersistence {
         population.ValidateCheckpoint(checkpoint: checkpoint.Population);
         WorldTick.ValidateFederatedInputs(server.FederatedInputs, restoredDefinition.Population.Capacity);
         foreach (var input in server.FederatedInputs) {
-            if (!checkpoint.Population.Entries.Any(predicate: entry => ((entry.Index == input.Index) && (entry.Admission.Generation == input.Principal.Generation) && entry.Admission.IsRemoteHuman))) {
+            if (!checkpoint.Population.Entries.Any(predicate: entry => ((entry.Index == input.Index) && (entry.Admission.Facts.Generation == input.Principal.Generation) && entry.Admission.Facts.RemoteHuman))) {
                 throw new ArgumentException(message: "federated input checkpoint does not name its admitted peer generation");
             }
         }
@@ -653,7 +653,7 @@ public sealed partial class WorldPersistence {
         foreach (var entry in checkpoint.Population.Entries) {
             if (
                 !bindHomeSeats ||
-                entry.Admission.IsRemoteHuman ||
+                entry.Admission.Facts.RemoteHuman ||
                 (entry.Tail.Profile is not { } projection) ||
                 (Host.HomeSeatIdentity(
                     id: projection.Id,

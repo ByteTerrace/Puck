@@ -95,7 +95,7 @@ When the compiled `definition.PopulationReconnectGraceTicks` (a
 `bodies.reconnectGraceSeconds` field at the world's own simulation rate;
 unauthored it is 0, so nothing parks) is `IsZero`, both doors'
 leave/disconnect path tears down immediately: it nulls `Entry.Body` and clears
-`Entry.Active` (and, for a peer, `Entry.IsRemoteHuman`). Any other grace parks
+`Entry.Active` (and, for a peer, `Entry.Admission.RemoteHuman`). Any other grace parks
 the body instead (`IsNever`, a positive authored grace compiled at simulation
 rate 0, parks it forever and never sweeps it) — the same call:
 
@@ -104,7 +104,7 @@ rate 0, parks it forever and never sweeps it) — the same call:
    `WorldDefinition.PopulationReconnectGraceTicks`, recompiled on any Rebuild)
    (`tick` is `WorldServer.NextInputTick` at the synchronous call site, or the
    `Step`-local `tick` inside the tick loop — both name the same instant).
-2. Leaves `Entry.Body`, `Entry.Active`, and (for a peer) `Entry.IsRemoteHuman`
+2. Leaves `Entry.Body`, `Entry.Active`, and (for a peer) `Entry.Admission.RemoteHuman`
    UNTOUCHED — the retained body keeps its pose and durable state, stays in the
    sim/collider set (still advanced by `AdvanceSeats`/`AdvanceSimulated`, still
    collidable, still a valid `$distance:`/`$argmax:` target), and

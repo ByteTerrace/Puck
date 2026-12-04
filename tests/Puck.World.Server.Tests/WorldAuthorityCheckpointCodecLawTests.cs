@@ -111,20 +111,22 @@ public sealed partial class WorldAuthorityCheckpointCodecLawTests {
                 )
             ),
             Peer: new WorldPeerEventEntry(
-                ArrivalPlaced: true,
-                AuthorityTransferred: false,
+                Admission: new WorldAdmissionFacts(
+                    ArrivalPlaced: true,
+                    AuthorityTransferred: false,
+                    Generation: 1,
+                    IdentityDomain: "example.test",
+                    IdentitySubject: "traveler",
+                    PlacementId: null,
+                    RemoteHuman: true,
+                    TravelTurn: FixedQ4816.FromDouble(value: -1.25)
+                ),
                 BodyIndex: 4,
-                Generation: 1,
                 Identity: Principal.Peer(
                     generation: 1,
                     index: 4
                 ),
-                IdentityDomain: "example.test",
-                IdentitySubject: "traveler",
-                PlacementId: null,
-                RemoteHuman: true,
-                Source: IntentSource.Live,
-                TravelTurn: FixedQ4816.FromDouble(value: -1.25)
+                Source: IntentSource.Live
             ),
             Position: new FixedVector3(
                 X: FixedQ4816.FromInteger(value: 5),

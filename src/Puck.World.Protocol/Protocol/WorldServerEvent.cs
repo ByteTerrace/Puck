@@ -5,49 +5,23 @@ namespace Puck.World.Protocol;
 
 /// <summary>One peer identity affected by an ordered admission/disconnect event.</summary>
 /// <param name="BodyIndex">The population body index.</param>
-/// <param name="Generation">The admission generation at the point of effect.</param>
-/// <param name="Source">The peer's gap-filling intent source.</param>
+/// <param name="Source">The peer's gap-filling intent source. It cannot tell a remote human from a census body that
+/// reads <see cref="IntentSource.Live"/>, so <see cref="WorldAdmissionFacts.RemoteHuman"/> says which.</param>
 /// <param name="Identity">The exact generated peer principal. Carried explicitly so replay never re-invents identity
 /// from an index.</param>
-/// <param name="IdentityDomain">The cryptographically verified admission domain for a remote human, or empty for a
-/// document-authored/simulated peer. Replay needs this independently of <paramref name="Identity"/>, which is the
-/// generated runtime <c>peer:index:generation</c> principal rather than the identity that admission verified.</param>
-/// <param name="IdentitySubject">The verified admission subject, or empty when no remote identity was admitted.</param>
-/// <param name="AuthorityTransferred">Whether this occupant arrived from another authority and must therefore be
-/// excluded from destination-authored census reconciliation.</param>
-/// <param name="ArrivalPlaced">Whether the occupant's transfer placed it (a mapped or posed arrival), so admission
-/// took no spawn from the destination's <c>bodies.arrivals</c> policy. Replay reads it to choose the arrival the live
-/// admission chose; a network join arrives as a transfer that is not placed.</param>
-/// <param name="PlacementId">The source-local inhabited placement claim, carried only so an aborted detach can restore
-/// the exact admission row; a committed destination admission starts without it.</param>
-/// <param name="TravelTurn">The occupant's accumulated arrival turn (<see cref="WorldFrameIsometry.AccumulateTurn"/>),
-/// recorded so a replayed transferred occupant describes the same turn to an observer that follows it onward.</param>
-/// <param name="RemoteHuman">Whether a remote human occupies the body, as opposed to a census or inhabitant body that
-/// merely reads <see cref="IntentSource.Live"/> (the default peer source). Carried explicitly because
-/// <paramref name="Source"/> cannot tell the two apart, and every occupancy rule keys on it.</param>
-/// <param name="AdmissionTrust">The exact trust policy identity that authenticated the peer.</param>
-/// <param name="Tier">The disclosure entitlement admitted with this connection.</param>
+/// <param name="Admission">How the occupant was admitted, at the point of effect.</param>
 /// <remarks>Its wire form refuses an identity that is not the peer principal of the body and generation the entry
-/// names, and a travel turn outside the reduced interval.</remarks>
+/// names.</remarks>
 [WireRecord(Check = nameof(CheckIdentity))]
 public readonly partial record struct WorldPeerEventEntry(
     [WireSent] int BodyIndex,
-    [WireSent] int Generation,
     [WireSent] IntentSource Source,
     [WireSent] Principal Identity,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentityDomain,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string IdentitySubject,
-    [WireSent] bool AuthorityTransferred,
-    [WireSent] bool ArrivalPlaced,
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string? PlacementId,
-    [WireSent, WireCheck(typeof(WorldFrameIsometry), nameof(WorldFrameIsometry.IsTurn))] Puck.Maths.FixedQ4816 TravelTurn,
-    [WireSent] bool RemoteHuman,
-    [WireSent] WorldAdmissionTrustIdentity? AdmissionTrust = null,
-    [WireSent] WorldDisclosureTier Tier = WorldDisclosureTier.Frames
+    [WireSent] WorldAdmissionFacts Admission
 ) {
     private static void CheckIdentity(ref WireReader reader, in WorldPeerEventEntry entry) {
-        if ((entry.Identity.Kind != PrincipalKind.Peer) || (entry.Identity.Index != entry.BodyIndex) || (entry.Identity.Generation != entry.Generation)) {
-            reader.Fail(detail: $"peer event entry identity {entry.Identity.Describe()} does not match body {entry.BodyIndex}, generation {entry.Generation}", refusal: WireRefusal.PayloadMalformed);
+        if ((entry.Identity.Kind != PrincipalKind.Peer) || (entry.Identity.Index != entry.BodyIndex) || (entry.Identity.Generation != entry.Admission.Generation)) {
+            reader.Fail(detail: $"peer event entry identity {entry.Identity.Describe()} does not match body {entry.BodyIndex}, generation {entry.Admission.Generation}", refusal: WireRefusal.PayloadMalformed);
         }
     }
 }

@@ -50,7 +50,7 @@ public sealed class SiloOperatorLawTests {
         Assert.False(SiloControlAdmission.Allows(world, server, peer, identity));
     }
     [Fact]
-    public void RebuildRefreshesPeerAdmissionTierAcrossWideningAndNarrowing() {
+    public void RebuildRefreshesAdmittedTierAcrossWideningAndNarrowing() {
         var presentationEntry = new WorldAdmissionEntry(
             Domain: "https://issuer.test",
             Subject: "owner",
@@ -75,7 +75,7 @@ public sealed class SiloOperatorLawTests {
 
         Assert.True(condition: WorldAdmissionDoor.TryMatchOAuthEntry(entries: [presentationEntry], issuer: presentationEntry.Domain, subject: presentationEntry.Subject!, verdict: out var verdict));
         Assert.True(condition: server.TryAdmitPeerConnection(verdict: verdict, expectedAdmissionEntries: server.Definition.Admission, admitted: out var peer, refusal: out var reason), userMessage: reason);
-        Assert.Equal(expected: WorldDisclosureTier.Presentation, actual: server.Population.PeerAdmissionTier(bodyIndex: peer.BodyIndex));
+        Assert.Equal(expected: WorldDisclosureTier.Presentation, actual: server.Population.Admission(bodyIndex: peer.BodyIndex).Tier);
 
         var registry = new CommandRegistry(modules: [new ProbeModule()]);
         var worldCommand = Assert.Single(collection: registry.Definitions, predicate: static row => (row.Name == "world.peers"));
@@ -84,15 +84,15 @@ public sealed class SiloOperatorLawTests {
         Assert.False(condition: server.Grants.IsOperator(principal: peer.Identity));
         Assert.False(condition: SiloControlAdmission.Allows(command: worldCommand, identity: identity, peer: peer, server: server));
 
-        // Widening to Replica + Operate must update PeerAdmissionTier before TryGrant(Operate) runs.
+        // Widening to Replica + Operate must update the admitted tier before TryGrant(Operate) runs.
         InstallDefinition(fixture: fixture, candidate: (server.Definition with { Admission = [replicaOperatorEntry] }));
-        Assert.Equal(expected: WorldDisclosureTier.Replica, actual: server.Population.PeerAdmissionTier(bodyIndex: peer.BodyIndex));
+        Assert.Equal(expected: WorldDisclosureTier.Replica, actual: server.Population.Admission(bodyIndex: peer.BodyIndex).Tier);
         Assert.True(condition: server.Grants.IsOperator(principal: peer.Identity));
         Assert.True(condition: SiloControlAdmission.Allows(command: worldCommand, identity: identity, peer: peer, server: server));
 
-        // Narrowing back to Presentation must update PeerAdmissionTier and end operator eligibility.
+        // Narrowing back to Presentation must update the admitted tier and end operator eligibility.
         InstallDefinition(fixture: fixture, candidate: (server.Definition with { Admission = [presentationEntry] }));
-        Assert.Equal(expected: WorldDisclosureTier.Presentation, actual: server.Population.PeerAdmissionTier(bodyIndex: peer.BodyIndex));
+        Assert.Equal(expected: WorldDisclosureTier.Presentation, actual: server.Population.Admission(bodyIndex: peer.BodyIndex).Tier);
         Assert.False(condition: server.Grants.IsOperator(principal: peer.Identity));
         Assert.False(condition: SiloControlAdmission.Allows(command: worldCommand, identity: identity, peer: peer, server: server));
     }

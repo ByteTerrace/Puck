@@ -17,7 +17,7 @@ public sealed class FederatedInputLawTests {
         using var fixture = Fixtures.FreshServer(definition);
         const int Body = WorldBodiesLimits.LocalSeatCount;
 
-        fixture.Server.Population.ApplyPeerAdmitted(new(Body, 1, IntentSource.Live, Principal.Console, "test", "input", false, false, null, default, true), []);
+        fixture.Server.Population.ApplyPeerAdmitted(Admitted(body: Body), []);
         var actor = fixture.Server.Population.PeerPrincipal(index: Body);
 
         fixture.Server.Grant(new(actor, WorldCapability.Drive, GrantSubject.Body(index: Body), false, Budget: 8,
@@ -92,7 +92,7 @@ public sealed class FederatedInputLawTests {
         using var fixture = Fixtures.FreshServer(definition);
         const int Body = WorldBodiesLimits.LocalSeatCount;
 
-        fixture.Server.Population.ApplyPeerAdmitted(new(Body, 1, IntentSource.Live, Principal.Console, "test", "input", false, false, null, default, true), []);
+        fixture.Server.Population.ApplyPeerAdmitted(Admitted(body: Body), []);
         var actor = fixture.Server.Population.PeerPrincipal(index: Body);
 
         fixture.Server.Grant(new(actor, WorldCapability.Drive, GrantSubject.Body(index: Body), false, Budget: 8, Reach: new(["tap"])), Principal.Console);
@@ -124,4 +124,11 @@ public sealed class FederatedInputLawTests {
         Assert.False(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Press, occurrence: Packets, record: out _));
         Assert.False(condition: owner.TryHeld(channel: tap, hold: out _));
     }
+
+    private static WorldPeerEventEntry Admitted(int body) => new(
+        BodyIndex: body,
+        Source: IntentSource.Live,
+        Identity: Principal.Console,
+        Admission: (WorldAdmissionFacts.Empty with { Generation = 1, IdentityDomain = "test", IdentitySubject = "input", RemoteHuman = true })
+    );
 }

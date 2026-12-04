@@ -354,7 +354,7 @@ public sealed class WorldAuthorityCheckpointLawTests {
         ));
 
         var entries = checkpoint!.Population.Entries;
-        var corruptedEntry = entries[0] with { Admission = entries[0].Admission with { Generation = (entries[0].Admission.Generation + 1000) } };
+        var corruptedEntry = entries[0] with { Admission = entries[0].Admission with { Facts = entries[0].Admission.Facts with { Generation = (entries[0].Admission.Facts.Generation + 1000) } } };
         var corrupted = checkpoint with {
             Population = checkpoint.Population with {
                 Entries = [corruptedEntry, .. entries.Skip(count: 1)],

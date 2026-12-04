@@ -76,7 +76,7 @@ public sealed class SiloControlSessionHost(WorldSiloHost silo, SiloConsoleRoutin
                         target,
                         Principal.Peer(
                             peer.BodyIndex,
-                            peer.Generation
+                            peer.Admission.Generation
                         ),
                         command => SiloControlAdmission.Allows(
                             command: command,

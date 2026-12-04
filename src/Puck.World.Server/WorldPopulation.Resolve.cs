@@ -431,11 +431,11 @@ public sealed partial class WorldPopulation {
     }
 
     // The kit row a population index actually runs: the row its own selector cell picks (kits.assignment.select), else
-    // for a local seat (0..LocalSeatCount) or admitted remote human (IsRemoteHuman) the resolved seat kit (m_seatKit),
+    // for a local seat (0..LocalSeatCount) or admitted remote human (Admission.RemoteHuman) the resolved seat kit (m_seatKit),
     // never its entry's own KitIndex — the seat kit can differ from an entry's assigned crowd row on a multi-kit world
     // — else the entry's KitIndex. Every seat-vs-peer kit read (recompile, producer-support checks, kit-replace safety,
     // and the runtime coherence door) shares this ONE resolver so they can never disagree.
-    internal bool UsesSeatKit(int index) => ((index < LocalSeatCount) || m_entries[index].IsRemoteHuman);
+    internal bool UsesSeatKit(int index) => ((index < LocalSeatCount) || m_entries[index].Admission.RemoteHuman);
     /// <summary>Returns everything a slot's kit resolves from, packed: its selected kit, its assigned kit, the seat
     /// kit when it is a seat or remote human, and whether it is active. Two equal answers under one definition resolve
     /// the same kit, committed (<see cref="ResolveKitIndex"/>) and candidate (<see cref="CandidateKitName"/>, given the

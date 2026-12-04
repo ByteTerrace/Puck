@@ -184,7 +184,7 @@ public sealed partial class WorldScopedReplayRuntime {
     private void Restore() {
         if (m_start is null) { throw new InvalidOperationException(message: "Capture the scope's fresh starting state first."); }
         foreach (var image in m_startBodies) {
-            if ((m_server.Body(index: image.Index) is null) || (m_server.Population.Generation(index: image.Index) != image.Admission.Generation)) {
+            if ((m_server.Body(index: image.Index) is null) || (m_server.Population.Generation(index: image.Index) != image.Admission.Facts.Generation)) {
                 // A start a replaced body can no longer be restored to is no start: the scope holds none until it captures again.
                 DropStart();
                 throw new InvalidOperationException(message: "A scoped body was replaced; capture again.");

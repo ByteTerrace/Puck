@@ -27,12 +27,12 @@ public sealed partial class WorldGrants {
     private bool EligibleOperator(Principal principal) {
         if (principal.Kind == PrincipalKind.Seat) { return (((uint)principal.Index) < ((uint)m_localSeatCount)); }
         // Federated sessions identify a namespace, never one authenticated subject.
-        if ((principal.Kind != PrincipalKind.Peer) || (m_host is null) || !Host.IsLivePeer(principal: principal) ||
-            (Host.Population.PeerAdmissionTier(bodyIndex: principal.Index) != WorldDisclosureTier.Replica)) { return false; }
-        var identity = Host.Population.PeerIdentity(bodyIndex: principal.Index);
+        if ((principal.Kind != PrincipalKind.Peer) || (m_host is null) || !Host.IsLivePeer(principal: principal)) { return false; }
+        var admission = Host.Population.Admission(bodyIndex: principal.Index);
 
-        return (WorldAdmissionDoor.TryMatchEntry((m_authorityDefinition ?? Host.Definition).Admission, identity.Domain,
-            identity.Subject, Host.Population.PeerAdmissionTrust(bodyIndex: principal.Index), out var verdict) &&
+        return ((admission.Tier == WorldDisclosureTier.Replica) &&
+            WorldAdmissionDoor.TryMatchEntry((m_authorityDefinition ?? Host.Definition).Admission, admission.IdentityDomain,
+            admission.IdentitySubject, admission.Trust, out var verdict) &&
             (verdict.Tier == WorldDisclosureTier.Replica));
     }
 

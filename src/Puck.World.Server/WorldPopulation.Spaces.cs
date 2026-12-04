@@ -41,7 +41,7 @@ public sealed partial class WorldPopulation {
         for (var index = 0; index < m_entries.Length; index++) {
             var entry = m_entries[index];
             if (!entry.Active || entry.Body is not { } body) { continue; }
-            if (entry.PlacementId is { } id && m_spaceMembers!.TryGetValue(id, out var root)) {
+            if (entry.Admission.PlacementId is { } id && m_spaceMembers!.TryGetValue(id, out var root)) {
                 var owner = m_bodySpaces[root];
                 if (owner.Previous != owner.Current) {
                     body.TravelWithFrame(owner.Previous, owner.Current);

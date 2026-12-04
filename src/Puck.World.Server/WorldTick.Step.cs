@@ -764,7 +764,7 @@ public sealed partial class WorldTick {
 
                     foreach (var stale in Host.GrantTable.StalePeerGenerations(
                         index: peer.BodyIndex,
-                        currentGeneration: peer.Generation
+                        currentGeneration: peer.Admission.Generation
                     )) {
                         Host.Input.Reset(stale);
                         foreach (var row in Host.GrantTable.Rows(principal: stale)) {
@@ -809,7 +809,7 @@ public sealed partial class WorldTick {
                 // templates fail to survive the gap. It rides this event, so replay re-drives the identical
                 // revocations through the identical door at the identical tick, with no separate tape entry.
                 foreach (var peer in disconnected.Entries) {
-                    Host.Input.Reset(Principal.Peer(peer.BodyIndex, peer.Generation));
+                    Host.Input.Reset(Principal.Peer(peer.BodyIndex, peer.Admission.Generation));
                     Host.Population.ApplyPeerDisconnected(
                         peer: in peer,
                         tick: Host.NextInputTick,

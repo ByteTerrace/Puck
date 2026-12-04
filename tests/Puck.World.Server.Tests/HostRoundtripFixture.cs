@@ -143,7 +143,7 @@ internal static class HostRoundtripFixture {
     }
     /// <summary>The peer-range counterpart of <see cref="BuildCommittedScenario"/>: the crossing seat lands in the
     /// PEER range (<see cref="WorldBodiesLimits.LocalSeatCount"/>) rather than a local seat, so the destination's own
-    /// entry captures <c>IsRemoteHuman</c> and restores PARKED (<c>WorldPopulation.Restore</c>'s own rule) — the
+    /// entry captures <c>RemoteHuman</c> and restores PARKED (<c>WorldPopulation.Restore</c>'s own rule) — the
     /// divergence <see cref="WorldAuthorityCheckpointHostRoundtripLawTests"/>'s scenario (i) remarks name as the
     /// reason a peer-range crossing is not what that law drives. A caller resumes the destination's parked entry
     /// (<see cref="WorldPopulation.TryResumeParkedPeer"/>) before comparing tails — see

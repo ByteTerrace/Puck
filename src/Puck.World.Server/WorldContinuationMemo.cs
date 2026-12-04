@@ -270,10 +270,7 @@ internal sealed class WorldContinuationMemo {
     private bool SameAdmission(in EntryAdmissionSection current) {
         ref readonly var held = ref m_admission;
 
-        if ((held.Generation != current.Generation) ||
-            (held.IsAuthorityTransferred != current.IsAuthorityTransferred) ||
-            (held.IsArrivalPlaced != current.IsArrivalPlaced) ||
-            (held.IsRemoteHuman != current.IsRemoteHuman) ||
+        if ((held.Facts != current.Facts) ||
             (held.KitIndex != current.KitIndex) ||
             (held.SelectedKit != current.SelectedKit) ||
             (held.Mobility != current.Mobility) ||
@@ -282,15 +279,9 @@ internal sealed class WorldContinuationMemo {
             (held.ParkedUntilTick != current.ParkedUntilTick) ||
             (held.ParkStands != current.ParkStands) ||
             !(held.ParkedGrants ?? []).SequenceEqual(second: (current.ParkedGrants ?? [])) ||
-            !string.Equals(a: held.PlacementId, b: current.PlacementId, comparisonType: StringComparison.Ordinal) ||
             (held.Titled != current.Titled) ||
             (held.SpawnPosition != current.SpawnPosition) ||
-            (held.SpawnYaw != current.SpawnYaw) ||
-            (held.TravelTurn != current.TravelTurn) ||
-            !string.Equals(a: held.IdentityDomain, b: current.IdentityDomain, comparisonType: StringComparison.Ordinal) ||
-            !string.Equals(a: held.IdentitySubject, b: current.IdentitySubject, comparisonType: StringComparison.Ordinal) ||
-            (held.AdmissionTrust != current.AdmissionTrust) ||
-            (held.AdmissionTier != current.AdmissionTier)) {
+            (held.SpawnYaw != current.SpawnYaw)) {
             return false;
         }
         var templates = (current.InstalledGrantTemplates ?? []);

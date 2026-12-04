@@ -143,7 +143,7 @@ public sealed partial class WorldInstanceHost {
             // source. The colocated arm is registered on the same rule as the socket arm: without it, an in-process
             // onward crossing leaves the client's intents and submissions naming a body this source no longer has.
             if (
-                (member.Peer is { RemoteHuman: true }) &&
+                (member.Peer is { Admission.RemoteHuman: true }) &&
                 (sourceInstance is not null)
             ) {
                 IWorldForwardedAuthority? onward = null;

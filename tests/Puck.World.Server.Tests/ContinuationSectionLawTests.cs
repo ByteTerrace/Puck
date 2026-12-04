@@ -229,7 +229,7 @@ public sealed class ContinuationSectionLawTests {
         Assert.Equal(expected: steady, actual: Fold(image: entry with { Tail = entry.Tail with { ContactFieldObservationCurrent = false } }));
         Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Body = entry.Body with { Motion = entry.Body.Motion with { InMedium = !entry.Body.Motion.InMedium } } }));
         Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Body = entry.Body with { Pose = entry.Body.Pose with { Yaw = (entry.Body.Pose.Yaw + FixedQ4816.One) } } }));
-        Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Admission = entry.Admission with { TravelTurn = FixedQ4816.FromRawBits(value: 1L) } }));
+        Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Admission = entry.Admission with { Facts = entry.Admission.Facts with { TravelTurn = FixedQ4816.FromRawBits(value: 1L) } } }));
 
         var asleep = entry with { Body = entry.Body with { Clocks = entry.Body.Clocks with { AsleepSinceTick = 5UL } } };
 
