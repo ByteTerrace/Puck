@@ -3147,8 +3147,11 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   a warm-up of `WorldBenchmarkCommandModule.WarmupSeconds` of the world's ticks on the route's first pose, unrecorded, which
   brings the GPU clock an idle paused boot lowered back to speed and lands what the running pose and its moving lighting
   ask for. The window's opening reads the whole `world.benchmark settled` stamp once: the World's work or GPU clock still
-  standing leaves the route unrun and names them; the device's own state alone (a relight behind its age bound) lets the
-  route play, its report and every reading stamped partial with that state, no verdict. On a paused boot the route is
+  standing leaves the route unrun and names them; the device's own state alone (owed work past its bound) lets the
+  route play, its report and every reading stamped partial with that state, no verdict. The close is read by the same
+  rule: owed work within its bound while the lighting or the camera moves is the route's steady state and stamps
+  nothing; owed work past its bound leaves the run PARTIAL (`machine.partial`), its numbers kept. DISTURBED is kept for
+  interference (foreign load, another World, no quiet reservation, a held clock). On a paused boot the route is
   armed before the first tick. `--at <tick>` names the tick
   the first chapter's first line lands at (otherwise four ticks after the boot, or the warm-up's end for a measured run), and
   every line then lands on the same absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark

@@ -103,7 +103,7 @@ public static partial class BenchmarkCommand {
             ticks on the route's first pose, so the GPU clock comes to speed and what the running pose asks for lands, then
             reads the World's settled stamp once as its window opens. Every line of a fresh run lands on the same absolute tick from the boot image. A World whose own work still
             moves at the bound, or whose work or GPU clock still stands at the window's opening, refuses the run and names
-            what stands; one held only by the device's own state (a relight behind its age bound) plays, its report stamped
+            what stands; one held only by the device's own state (owed work past its bound) plays, its report stamped
             partial with that state and carrying no verdict. A client of a remote authority boots running, since a paused boot commits no
             transfer, waits for its seat's body to be handed over and delivered, then settles the same way, and its runs are
             attached. Nothing in a run pauses, settles or waits. A windowed World opens at the device profile's frame bar unless --width and --height name a size.
@@ -122,6 +122,9 @@ public static partial class BenchmarkCommand {
             {Puck.Hosting.ForeignLoad.DisturbedShare:P0} of the machine's cores (at least {Puck.Hosting.ForeignLoad.DisturbedFloorCores:0.0}) busy above the reservation's settle baseline, that shared the machine with another World, or whose adapter's clock sat
             under {AdapterTelemetrySummary.HeldClockFraction:P0} of its ceiling while loaded and not power or thermal limited, is DISTURBED: it is named in the summary
             line, stored as `conditions` in report.json and `machine.verdict` of the run, and its timings are not a verdict on the build.
+            DISTURBED is kept for that interference. A run the World stood unsettled in at its opening or close (owed work
+            past its bound, the device's own finding) is PARTIAL: its numbers are kept, named in `machine.partial`, and are
+            no verdict either.
             --against compares each run's counts with the run of the same name and backend in an earlier report, and `puck
             benchmark compare` compares two reports' counts; timings are compared only by `puck measure`, over interleaved
             pairs. A comparison is refused, by name, for another route, unlike conditions (the verb's, the World's own: its
@@ -154,7 +157,7 @@ public static partial class BenchmarkCommand {
             Compares two puck.bench.v1 reports of the benchmark verb: each run the candidate holds with the run of the same name
             and backend in the baseline, loop by loop and chapter by chapter, the counts set side by side with their difference
             and no threshold; timings are not compared (`puck measure` compares them over interleaved pairs). Refusals are
-            named: another-route, unlike-conditions, began-in-lockstep, disturbed-run and
+            named: another-route, unlike-conditions, began-in-lockstep, disturbed-run, partial-run and
             missing-metric. Exit 0: compared. Exit 1: no chapter could be compared. Exit 2: refused or unreadable.
             """);
         options.Command.Add(compare);
@@ -350,6 +353,9 @@ public static partial class BenchmarkCommand {
                     runs.Add(item: folded);
                     if (BenchmarkConditions.ReasonsOf(run: folded) is { Count: > 0 } reasons) {
                         print.Write($"{Verb}: {outcome.Name} on {backend}: DISTURBED: {string.Join(separator: "; ", values: reasons)}\n");
+                    }
+                    if (BenchmarkConditions.PartialOf(run: folded) is { Count: > 0 } partial) {
+                        print.Write($"{Verb}: {outcome.Name} on {backend}: PARTIAL, no verdict: {string.Join(separator: "; ", values: partial)}\n");
                     }
                 }
             } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException) {

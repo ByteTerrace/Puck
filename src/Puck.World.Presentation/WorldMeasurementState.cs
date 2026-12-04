@@ -10,8 +10,10 @@ namespace Puck.World;
 /// <see langword="null"/>.</param>
 /// <param name="Clock">The GPU clock below speed, which an idle GPU lowers and only running frames bring back; or
 /// <see langword="null"/>.</param>
-/// <param name="Device">What the device keeps from rest however long it runs: a relight behind its age bound, which a
-/// player sees as stale light; or <see langword="null"/>.</param>
+/// <param name="Device">What the device keeps from rest however long it runs: owed work past its bound while something
+/// moves (a relight behind its age bound, the geometry work a moved window owes older than that bound), which a player
+/// sees as stale or missing light; or <see langword="null"/>. Owed work within its bound while something moves is the
+/// steady state of a moving route and appears in no kind.</param>
 public readonly record struct WorldMeasurementReasons(string? Settling, string? Clock, string? Device) {
     /// <summary>Gets what the instrument waits out before a measured window opens: <see cref="Settling"/> and
     /// <see cref="Clock"/>, separated by <c>; </c>, or <see langword="null"/> when neither stands.</summary>
@@ -39,7 +41,7 @@ public readonly record struct WorldMeasurementReasons(string? Settling, string? 
 /// The World's one settled-state answer (<see cref="IMeasurementState"/>): computes whether the running World is at
 /// rest for measurement from the five conditions every reading requires — bakes done, every residency landed, shade
 /// programs specialized, lighting settled (<see cref="SdfMeshIrradiance.MeasurementPending()"/>: at rest with its
-/// history filled under a still lighting, its relight within its age bound under a moving one), and the GPU clock at
+/// history filled while nothing moves, its owed work within its bound while the lighting or the views move), and the GPU clock at
 /// speed — or names every condition that is still moving, by kind (<see cref="Reasons"/>). A headless host composes no
 /// renderer and is always settled.
 /// </summary>
