@@ -459,6 +459,18 @@ admission row (`WorldAdmissionEntry`):
 - `confirmed`: the traveller lands only when its minting authority confirms
   the peer holds it, whatever this world's own row says.
 
+Why `any` is the default, and what it costs. An admission row is already the
+author's statement that this world trusts that peer, and a world with no rows
+admits no one, so `any` extends a trust the author granted rather than one the
+engine assumes. It is also the only value that keeps every traveller today's
+linked worlds carry landing: `minted` refuses a traveller that reaches a world
+through a peer that did not mint it and that the world holds no row for (the
+third hop of A to B to C), and `confirmed` makes every such arrival wait on the
+minting authority. The cost is the two residuals above, which `any` leaves
+open. Whether the engine's default should instead be `minted`, the safe value
+for every direct link, with `any` opted into for chains, is open until the
+cross-family review rules on it; the build takes whichever it settles.
+
 The recall margin and a door's `fallback` and `onRefused` are authored
 already.
 
