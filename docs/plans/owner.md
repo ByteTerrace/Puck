@@ -35,7 +35,7 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - A design for behaviour already built moves to its decision register.
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is `lane/idle-work`. Kept for now:
+  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave. Kept for now:
     - `lane/dsl-defects`, for the row-kind work;
     - `lane/quiet-readings`, until the verb review decides it;
     - `lane/withdrawal-door` on the remote, until the Steam Machine lands the reset.
