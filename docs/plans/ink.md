@@ -1,6 +1,6 @@
 # Ink
 
-Outlines are authored in a `shade` program's `ink` phase over edge distances computed per view (`edge.*`, `worlds/standard/ink.puck`). Built: the view edge search, `ink` phase lowering and `worlds/debug/ink-checks.puck`.
+Outlines are authored in a `shade` program's `ink` phase over edge distances computed per view (`edge.*`, `worlds/standard/ink.puck`, `worlds/debug/ink-checks.puck`).
 
 ## Open build order
 

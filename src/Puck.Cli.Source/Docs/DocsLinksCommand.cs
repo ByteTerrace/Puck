@@ -644,10 +644,11 @@ public static class DocsLinksCommand {
             branch name (derived from current refs and HEAD's merge history) that landed in history
             and no ref holds (an absent branch never seen in history is an advisory); a Status or
             non-first State table column on any corpus page; done work left in docs/plans/ (a done
-            word in a heading, list item, table cell or bold/parenthesised paragraph opener, or a
-            checked [x] task box); and any sentence of at least 20 words duplicated across two or
-            more corpus pages (link targets, emphasis and whitespace normalized in memory; generated
-            sections and fences skipped, reported once per group).
+            word in a heading, table cell, list item or paragraph — including sentence-opening
+            status lines like "Built:", list items ending in "Built.", declarative "is/are built."
+            clauses, and checked [x] task boxes); and any sentence of at least 20 words duplicated
+            across two or more corpus pages (link targets, emphasis and whitespace normalized in
+            memory; generated sections and fences skipped, reported once per group).
             These policy checks apply only to corpus pages.
             A line citation in a durable corpus page is advisory: cite a symbol instead.
             Nothing is recorded: every check reads the current tree, refs and HEAD's merge history.

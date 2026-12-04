@@ -19,9 +19,11 @@ internal sealed partial class DocsRot {
     private const string DayOfMonth = "(?:[12]\\d|3[01]|0?[1-9])";
     // Git forbids a branch ref segment ending in '.' or containing '..'.
     private const string BranchSegment = @"[A-Za-z0-9](?:(?:[A-Za-z0-9_\-]|\.(?!\.))*[A-Za-z0-9_\-])?";
-    private const string DoneVerbs = "done|landed|merged|shipped|built|closed";
+    private const string DoneStateVerbs = "done|landed|merged|shipped|built";
+    private const string DoneVerbs = DoneStateVerbs + "|closed";
     private const string DoneWords = DoneVerbs + "|complete|fixed";
     private const string DoneWordsForOn = "done|landed|merged|shipped|closed|complete|fixed";
+    private const string DoneClause = $"(?:(?<word>{DoneWords})(?:$|[.,;:—–]|\\s+(?:in|during)\\b)|(?<word>{DoneWordsForOn})\\s+on\\b|(?<word>{DoneVerbs})\\s+by\\b)";
 
     // An address names an external resource whose spelling is its own; a date or hash inside one is not this page's.
     [GeneratedRegex(@"<[a-z][a-z0-9+.\-]*://[^>\s]*>|\]\([^)\s]*\)|\b[a-z][a-z0-9+.\-]*://[^\s)>`]+", RegexOptions.IgnoreCase)]
@@ -66,17 +68,21 @@ internal sealed partial class DocsRot {
     private static partial Regex WhitespaceRun();
     [GeneratedRegex(@"(?<=[.!?])\s+(?=[A-Z`\[*])")]
     private static partial Regex SentenceSplit();
-    [GeneratedRegex(@"\b(?:not started|not yet|not built|still open|owed|queued|waits|waiting|started|unbuilt|remaining|remains|to build|in progress|pending)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:not started|not yet|not built|still open|owed|queued|waits|waiting|started|unbuilt|remaining|remains|to build|in progress|in part|pending)\b", RegexOptions.IgnoreCase)]
     private static partial Regex OpenWorkState();
     [GeneratedRegex($@"(?:^\s*(?<word>{DoneWords})\s*$|(?:\(|\[)\s*(?<word>{DoneWords})\s*(?:\)|\]|[,;:—–])|(?:[—–:]\s*|,\s*)(?<word>{DoneWords})\s*$)", RegexOptions.IgnoreCase)]
     private static partial Regex HeadingDone();
     // Bare-cell form holds only for done verbs; adjectives (complete, fixed) require punctuation framing.
     [GeneratedRegex($@"(?:^\s*(?<word>{DoneVerbs})\s*$|^(?<word>{DoneWords})[,;.:—–]|(?:\(|\[)\s*(?<word>{DoneWords})\s*(?:\)|\]|[,;:—–])|(?:[,;—–:]\s*)(?<word>{DoneWords})(?:$|\)|\]|[,;.:—–]))", RegexOptions.IgnoreCase)]
     private static partial Regex TableCellDone();
-    [GeneratedRegex($@"^\s*(?:(?<word>{DoneWords})(?:$|[.,;:—–]|\s+(?:in|during)\b)|(?<word>{DoneWordsForOn})\s+on\b|(?<word>{DoneVerbs})\s+by\b)", RegexOptions.IgnoreCase)]
-    private static partial Regex ListOpeningDone();
+    [GeneratedRegex($@"(?:^\s*|(?<=[.!?])\s+){DoneClause}", RegexOptions.IgnoreCase)]
+    private static partial Regex SentenceDone();
     [GeneratedRegex($@"(?:(?:\(|\[)\s*(?<word>{DoneWords})\s*(?:\)|\]|[,;:—–])|(?:[—–]\s*|:\s+)(?:(?<word>{DoneWords})(?:$|[.,;:—–]|\s+(?:in|during)\b)|(?<word>{DoneWordsForOn})\s+on\b))", RegexOptions.IgnoreCase)]
     private static partial Regex ListInlineDone();
+    [GeneratedRegex($@"\b(?:is|are)\s+(?<word>{DoneStateVerbs})(?=$|[.;]|\s*\()", RegexOptions.IgnoreCase)]
+    private static partial Regex PredicateDone();
+    [GeneratedRegex(@"\b(?:before|until|while|when|if|whether|because|once|after|where|unless|none|nothing|neither|not|never)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex NonDeclarativeClause();
     [GeneratedRegex(@"^\s*(?:\*\*(?<bold>[^*]+)\*\*|__(?<bold>[^_]+)__|(?<paren>\([^)]+\)))")]
     private static partial Regex ParagraphOpener();
 
@@ -184,32 +190,107 @@ internal sealed partial class DocsRot {
     }
 
     /// <summary>Scans a corpus page for status table columns (<c>Status</c>, or non-first <c>State</c>) and, for plans
-    /// under <c>docs/plans/</c>, done work left in headings, table cells, list items and bold or parenthesised
-    /// paragraph openers.</summary>
+    /// under <c>docs/plans/</c>, done work left in headings, table cells, list items and paragraphs.</summary>
     public static IEnumerable<(int Line, string Category, string Message)> DocumentLines(IReadOnlyList<string> lines, bool plan) {
         var fence = new MarkdownFence();
         var inTable = false;
         var inList = false;
-        var inParagraph = false;
+        var blockLines = new List<(int Line, string Text)>();
+        var blockIsList = false;
+        string? paragraphFirstRaw = null;
+
+        IEnumerable<(int Line, string Category, string Message)> FlushBlock() {
+            if (blockLines.Count == 0) { yield break; }
+            var entries = blockLines.ToArray();
+            var isList = blockIsList;
+            var firstRaw = paragraphFirstRaw;
+
+            blockLines.Clear();
+            blockIsList = false;
+            paragraphFirstRaw = null;
+
+            var reportedLines = new HashSet<int>();
+            var kind = (isList ? "plan list item" : "plan paragraph");
+
+            if (!isList && (firstRaw is not null) && (ParagraphOpener().Match(firstRaw) is { Success: true } opener)) {
+                var word = opener.Groups["bold"].Success
+                    ? (FindDoneWord(CleanProse(opener.Groups["bold"].Value), SentenceDone()) ?? FindDoneWord(CleanProse(opener.Groups["bold"].Value), ListInlineDone()))
+                    : FindDoneWord(CleanProse(opener.Groups["paren"].Value), ListInlineDone());
+
+                if ((word is not null) && reportedLines.Add(entries[0].Line)) {
+                    yield return (entries[0].Line, "plan-done", $"{kind} marks work '{word}'; delete completed items instead of marking them done");
+                }
+            }
+
+            var spans = new List<(int Start, int End, int Line)>(capacity: entries.Length);
+            var joined = new StringBuilder();
+
+            foreach (var (entryLine, entryText) in entries) {
+                if (entryText.Length == 0) { continue; }
+                if (joined.Length > 0) { _ = joined.Append(' '); }
+                var start = joined.Length;
+
+                _ = joined.Append(entryText);
+                spans.Add((start, joined.Length, entryLine));
+            }
+            if (joined.Length == 0) { yield break; }
+            var text = joined.ToString();
+
+            int LineOf(int offset) {
+                foreach (var (start, end, spanLine) in spans) {
+                    if (offset < end) { return spanLine; }
+                }
+                return spans[^1].Line;
+            }
+
+            var findings = new List<(int Line, string Word)>();
+
+            foreach (Match match in SentenceDone().Matches(text)) {
+                if (!HasAdjacentOpenWork(text, match)) {
+                    findings.Add((LineOf(match.Groups["word"].Index), match.Groups["word"].Value));
+                }
+            }
+            if (isList) {
+                foreach (Match match in ListInlineDone().Matches(text)) {
+                    if (!HasAdjacentOpenWork(text, match)) {
+                        findings.Add((LineOf(match.Groups["word"].Index), match.Groups["word"].Value));
+                    }
+                }
+            }
+            foreach (Match match in PredicateDone().Matches(text)) {
+                if (!IsNonDeclarativeClause(text, match.Index) && !HasAdjacentOpenWork(text, match)) {
+                    findings.Add((LineOf(match.Groups["word"].Index), match.Groups["word"].Value));
+                }
+            }
+            findings.Sort(static (left, right) => left.Line.CompareTo(right.Line));
+            foreach (var (findingLine, word) in findings) {
+                if (reportedLines.Add(findingLine)) {
+                    yield return (findingLine, "plan-done", $"{kind} marks work '{word}'; delete completed items instead of marking them done");
+                }
+            }
+        }
 
         for (var index = 0; (index < lines.Count); index++) {
             var line = lines[index];
             var lineNumber = (index + 1);
 
             if (fence.InCode(line)) {
-                inTable = inList = inParagraph = false;
+                foreach (var item in FlushBlock()) { yield return item; }
+                inTable = inList = false;
                 continue;
             }
             if (MarkdownSyntax.AtxHeading().Match(line) is { Success: true } heading) {
-                inTable = inList = inParagraph = false;
+                foreach (var item in FlushBlock()) { yield return item; }
+                inTable = inList = false;
                 if (plan && FindDoneWord(CleanProse(heading.Groups[1].Value), HeadingDone()) is { } word) {
                     yield return (lineNumber, "plan-done", $"plan heading marks work '{word}'; delete completed items instead of marking them done");
                 }
                 continue;
             }
             if (line.Contains('|') && ((index + 1) < lines.Count) && TableSeparator().IsMatch(lines[(index + 1)])) {
+                foreach (var item in FlushBlock()) { yield return item; }
                 inTable = true;
-                inList = inParagraph = false;
+                inList = false;
                 var headers = SplitTableRow(line);
 
                 for (var column = 0; (column < headers.Length); column++) {
@@ -235,54 +316,57 @@ internal sealed partial class DocsRot {
             inTable = false;
             if (!plan) { continue; }
             if (MarkdownSyntax.Bullet().Match(line) is { Success: true } bullet) {
+                foreach (var item in FlushBlock()) { yield return item; }
                 inList = true;
-                inParagraph = false;
                 if (CheckedBox().IsMatch(line)) {
                     yield return (lineNumber, "plan-done", "plan list item is checked done ('[x]'); delete completed items instead of ticking them");
                     continue;
                 }
-                var body = CleanProse(line[bullet.Length..]);
-
-                if ((FindDoneWord(body, ListOpeningDone()) ?? FindDoneWord(body, ListInlineDone())) is { } word) {
-                    yield return (lineNumber, "plan-done", $"plan list item marks work '{word}'; delete completed items instead of marking them done");
-                }
+                blockIsList = true;
+                blockLines.Add((lineNumber, CleanProse(line[bullet.Length..])));
                 continue;
             }
             var trimmed = line.Trim();
 
             if ((trimmed.Length == 0) || HorizontalRule().IsMatch(line) || trimmed.StartsWith("<!--", StringComparison.Ordinal)) {
-                inList = inParagraph = false;
+                foreach (var item in FlushBlock()) { yield return item; }
+                inList = false;
                 continue;
             }
             if (inList && char.IsWhiteSpace(line[0])) {
-                if (FindDoneWord(CleanProse(line), ListInlineDone()) is { } word) {
-                    yield return (lineNumber, "plan-done", $"plan list item marks work '{word}'; delete completed items instead of marking them done");
+                if (blockIsList) {
+                    blockLines.Add((lineNumber, CleanProse(line)));
                 }
                 continue;
             }
-            inList = false;
+            if (inList) {
+                foreach (var item in FlushBlock()) { yield return item; }
+                inList = false;
+            }
             var paragraphText = line;
 
             if (BlockquoteLine().Match(line) is { Success: true } quote) {
                 paragraphText = quote.Groups["text"].Value;
                 if (string.IsNullOrWhiteSpace(paragraphText) || AlertMarker().IsMatch(paragraphText.Trim())) {
-                    inParagraph = false;
+                    foreach (var item in FlushBlock()) { yield return item; }
                     continue;
                 }
             }
-            if (!inParagraph) {
-                inParagraph = true;
-                if (ParagraphOpener().Match(paragraphText) is { Success: true } opener) {
-                    var word = opener.Groups["bold"].Success
-                        ? (FindDoneWord(CleanProse(opener.Groups["bold"].Value), ListOpeningDone()) ?? FindDoneWord(CleanProse(opener.Groups["bold"].Value), ListInlineDone()))
-                        : FindDoneWord(CleanProse(opener.Groups["paren"].Value), ListInlineDone());
-
-                    if (word is not null) {
-                        yield return (lineNumber, "plan-done", $"plan paragraph marks work '{word}'; delete completed items instead of marking them done");
-                    }
-                }
+            if (blockLines.Count == 0) {
+                paragraphFirstRaw = paragraphText;
             }
+            blockLines.Add((lineNumber, CleanProse(paragraphText)));
         }
+        foreach (var item in FlushBlock()) { yield return item; }
+    }
+
+    private static bool IsNonDeclarativeClause(string text, int matchIndex) {
+        var start = 0;
+
+        for (var index = (matchIndex - 1); (index >= 0); index--) {
+            if (text[index] is '.' or '!' or '?' or ';') { start = (index + 1); break; }
+        }
+        return NonDeclarativeClause().IsMatch(text[start..matchIndex]);
     }
 
     private static string? FindDoneWord(string text, Regex pattern) {

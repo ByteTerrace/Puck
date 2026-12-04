@@ -420,19 +420,13 @@ result is landed, and on top of it the World's own build and boot.
 ## Ranked fixes
 
 Savings are against run D's 77-second lockstep bake unless stated; run C's
-268-second free-running bake is what a player's first boot pays today.
+268-second free-running bake is what a player's first boot pays today. Owed-mesh
+GPU allowance (`SdfGpuWorkBudget.OwedAllowance`), early bake-kernel readiness
+(`SdfWorldPipelines.PollRequired`, `SdfWorldTables.FrameWaiting`), in-view floor
+ranking (`SdfMeshPathBake.RankOf`) and cross-residency bake sharing
+(`SdfMeshBakeShare`) already stand in the code; open fixes:
 
-1. **Let the bake out of the frame budget while it owes the frame meshes.**
-   Built: an arrival's lattices (a group that draws nothing yet, or the first
-   detail over the floor it landed first) are taken under their own allowance (`SdfGpuWorkBudget.OwedAllowance`), the GPU the frames
-   leave idle between them, from a quarter of the period up to one period,
-   outside the credit. *Saving:* up to about 190 of run C's 268 seconds.
-   *Evidence:* run C's `budget-holds:4508, deadline-holds:10773,
-   stop=[taps:15411]` and `gpu-share:0.060`, 92 % of its waiting spent waiting
-   for a take, against zero holds in lockstep. *Check:* a free-running cold
-   boot's done line approaches run D's seconds, with `owed-jobs` carrying the
-   holes' batches and `budget-holds` near zero while groups owe floors.
-2. **Stop allocating the CPU stages' scratch afresh.** The contour, crossing
+1. **Stop allocating the CPU stages' scratch afresh.** The contour, crossing
    search, weld and crease split now rent their workspace (`OwnedBuffer`,
    `RentedArrays`), which took a cold debug-world bake's collections from
    748/709/106 (gen0/gen1/gen2) to about 330/290/35 and its allocation by about
@@ -441,16 +435,7 @@ Savings are against run D's 77-second lockstep bake unless stated; run C's
    ([refactoring packet](../open-items.md#refactoring-campaign)). *Check:* the
    done line's `managed=[allocated,gc-pause,collections]` falls by an order of
    magnitude from the first figures, its gen2 count toward none.
-3. **Start the bake on its own two kernels.** Built: the mask and bake kernels
-   and the region copy build first, and the tables and the bake's GPU client
-   exist once they do (`SdfWorldPipelines.PollRequired`); the frame waits for
-   the rest (`SdfWorldTables.FrameWaiting`). *Saving:* up to 16 seconds on Direct3D 12 and 36 on
-   Vulkan on a cold driver cache (a first boot, or the loop after a shader
-   edit), less the two kernels' own compile, which was not measured. *Check:*
-   the instrumentation's tables and first-take times, or the bake's first
-   `[sdf.mesh-bake] slow` line, move to within the bake kernels' compile of
-   the start line on a cold driver cache.
-4. **Break up the serial tail.** Group −133's crossing search and contour and
+2. **Break up the serial tail.** Group −133's crossing search and contour and
    group −7623's contour and landings hold one worker for 25 seconds or more.
    A large refined lattice now reads its fine samples' signs in parallel before
    its crossing scan (`SdfSampledLattice.PrimeSigns`): a thread-time trace of
@@ -461,7 +446,7 @@ Savings are against run D's 77-second lockstep bake unless stated; run C's
    parallel, or starting the longest chains first, would let the tail overlap
    the busy span. *Saving:* up to about 10 seconds. *Check:* the done line's
    `tail=` shrinks, and no `slow` stage line exceeds a few seconds.
-5. **Shorten the gate's holds.** The done line's `gate=` now times every entry
+3. **Shorten the gate's holds.** The done line's `gate=` now times every entry
    by site: the workers' own holds are short (membership is a flag
    since `GroupList`, and `Follow` visits only a finished leader's followers),
    and their waits are the frame thread's holds, which are far longer over a cold
@@ -473,33 +458,21 @@ Savings are against run D's 77-second lockstep bake unless stated; run C's
    claims, and the take reading a list of groups with a lattice ready rather
    than walking every group. *Check:* `gate=`'s `dress`, `take` and `observe`
    holds, and the workers' summed waits.
-6. **Weigh floors on a cold bake.** Floors are 24 % of the pool's work. Built:
-   only a group arriving in view plans its floor first; one out of view bakes
-   its detail directly, and takes and worker stages order every group in view
-   ahead of those out of it (`SdfMeshPathBake.RankOf`). *Saving:* up to about 15
-   seconds to the last mesh, by how much of the world a boot's views leave out.
-   *Check:* `floors-raised` in `world.residency` falls below 1,449 on a cold
-   boot.
-7. **Narrow what an edit invalidates.** Today an edit to landing code rebakes
+4. **Narrow what an edit invalidates.** Today an edit to landing code rebakes
    every group from the GPU up. Keying the sampled and contoured result apart
    from the landing and level code would let such an edit re-land from a
    stored contour, at the price of storing contours. *Saving:* for an edit to
    landing code, the sampling and contouring share of the 77 seconds; not
    measured. *Check:* `puck mesh identity --against` reports which part of the
    key an edit moved, and the rebake re-runs only that part.
-8. **Flush store writes in batches.** The per-entry flush is about a quarter
+5. **Flush store writes in batches.** The per-entry flush is about a quarter
    of the 2 % the store costs. *Saving:* about half a second.
-9. **Share a geometry being baked across residencies**, as [the kernel
-   measurement's](research-measure.md#what-the-numbers-say-to-build) first
-   step proposed, has landed on the integration branch since these runs
-   (`SdfMeshBakeShare`). It is unranked here because no boot on this page baked
-   the routed session scene. *Check:* where that scene bakes, the
-   `sdf.mesh-shares` counters name its groups as joined and landed.
 
 ## What remains to measure
 
 - **The bake kernels' own compile.** How long the mask and bake kernels take a
-  cold driver, which bounds what fix 3 can save.
+  cold driver, which bounds what `SdfWorldPipelines.PollRequired` can save.
 - **A free-running bake's frame.** Why the frame's GPU time passed 17 ms during
-  run C's bake, at the default window size, which decides how much of fix 1 is
-  the budget's rule and how much the frame's cost.
+  run C's bake, at the default window size, which decides how much of
+  `SdfGpuWorkBudget.OwedAllowance` is the budget's rule and how much is the
+  frame's cost.

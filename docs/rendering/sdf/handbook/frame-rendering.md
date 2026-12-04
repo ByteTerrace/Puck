@@ -1837,8 +1837,8 @@ releases only the completed prefix of what it holds, with
 slice and `MeshStands` check carries, so a stale proof restages rather than
 publishes. `GpuMemoryPool.Trim` frees empty blocks under pressure and marks
 live ones for release at their last return, reached through
-`IGpuMemoryOwners.TrimRequested`. Vulkan enables sparse buffers only with a
-binding queue, and the queue's door issues each bind
+`IGpuMemoryOwners.TrimRequested`, and released residencies retire through `GpuDeviceRetirement` on `GpuRetirementQueue`. Vulkan enables sparse buffers only with a
+binding queue (`VulkanGpuMappedBuffer`, `VulkanMemoryArena.RetireSparse`), and the queue's door issues each bind
 `VulkanLogicalDevice.QueueSparse` queued between two signals of the device
 timeline. Direct3D 12's reserved destination (`DirectXGpuMappedBuffer`) maps
 and unmaps chunks through the queue door and returns a chunk's tiles only
