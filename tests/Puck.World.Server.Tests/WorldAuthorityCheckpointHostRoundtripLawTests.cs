@@ -399,6 +399,65 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
             userMessage: DeepEqual.LastMismatchPath
         );
     }
+    /// <summary>A checkpoint taken while a transferred peer stands parked restores it parked, with the admission facts,
+    /// grace deadline and park bookkeeping it was captured with, and the traveller's own door resumes it on the restored
+    /// authority: the body unparks at the same generation and its admission templates are minted again. The park and the
+    /// resume both go through the colocated forwarded arm (<see cref="WorldLocalForwardedAuthority.SetPresence"/>), the
+    /// door a traveller's source uses when it stops and starts attending.</summary>
+    [Fact]
+    public void A_parked_transferred_peer_restores_parked_and_resumes_through_its_own_door() {
+        var (host, rowA, rowB, machineId, peerSlot, stateRoot) = HostRoundtripFixture.BuildPeerRangeCommittedScenario();
+        using var disposeHost = host;
+        using var disposeStateRoot = stateRoot;
+        using var disposeA = rowA;
+        using var disposeB = rowB;
+
+        var (_, arrived) = HostRoundtripFixture.CaptureBoth(host: host, rowA: rowA, rowB: rowB);
+        var alias = arrived.Escrow.MobilityAdmissions.Single();
+        var mobility = new WorldMobilityIdentity(Incarnation: alias.Incarnation, Epoch: alias.Epoch, DepartedFrom: default);
+        WorldLocalForwardedAuthority Arm(HostRow row) => new(server: row.Server, endpoint: "row-b", sourceAuthority: alias.SourceAuthority, mobility: in mobility);
+
+        Assert.Equal(expected: PrincipalKind.Peer, actual: alias.Principal.Kind);
+        Assert.Equal(expected: peerSlot, actual: alias.Principal.Index);
+        using (var arm = Arm(row: rowB)) { arm.SetPresence(present: false); }
+        HostRoundtripFixture.AdvanceSettledTicks(host: host, ticks: 2);
+        Assert.True(condition: rowB.Server.Population.IsParked(index: peerSlot));
+
+        var (checkpointA, checkpointB) = HostRoundtripFixture.CaptureBoth(host: host, rowA: rowA, rowB: rowB);
+        var parked = checkpointB.Population.Entries.Single(predicate: e => (e.Index == peerSlot)).Admission;
+
+        Assert.True(condition: parked.Parked);
+        Assert.True(condition: parked.Facts.AuthorityTransferred);
+        Assert.True(condition: parked.Facts.RemoteHuman);
+
+        var (restoredHost, restoredA, restoredB, restoredStateRoot) = HostRoundtripFixture.RestoreBoth(
+            checkpointA: HostRoundtripFixture.EncodeDecode(checkpoint: checkpointA),
+            checkpointB: HostRoundtripFixture.EncodeDecode(checkpoint: checkpointB),
+            machineId: machineId
+        );
+        using var disposeRestoredHost = restoredHost;
+        using var disposeRestoredStateRoot = restoredStateRoot;
+        using var disposeRestoredA = restoredA;
+        using var disposeRestoredB = restoredB;
+
+        var (_, restoredCheckpoint) = HostRoundtripFixture.CaptureBoth(host: restoredHost, rowA: restoredA, rowB: restoredB);
+        var restored = restoredCheckpoint.Population.Entries.Single(predicate: e => (e.Index == peerSlot)).Admission;
+
+        Assert.True(condition: restoredB.Server.Population.IsParked(index: peerSlot));
+        Assert.True(condition: DeepEqual.Compare(a: parked, b: restored), userMessage: DeepEqual.LastMismatchPath);
+        Assert.Empty(collection: restoredB.Server.Grants.Held(grantee: Principal.Peer(index: peerSlot, generation: parked.Facts.Generation)));
+
+        using (var arm = Arm(row: restoredB)) { arm.SetPresence(present: true); }
+        HostRoundtripFixture.AdvanceSettledTicks(host: restoredHost, ticks: 2);
+
+        var resumed = restoredB.Server.Population.Admission(bodyIndex: peerSlot);
+
+        Assert.False(condition: restoredB.Server.Population.IsParked(index: peerSlot));
+        Assert.Equal(expected: parked.Facts.Generation, actual: resumed.Generation);
+        Assert.True(condition: resumed.AuthorityTransferred);
+        Assert.True(condition: resumed.RemoteHuman);
+        Assert.NotEmpty(collection: restoredB.Server.Grants.Held(grantee: Principal.Peer(index: peerSlot, generation: resumed.Generation)));
+    }
     /// <summary>A row stopped and started again under the same name carries its lifetime-qualified authority identity
     /// (<c>row-a~1</c>) through checkpoint capture and restore, so <see cref="WorldInstanceHost.RestoreRow"/> accepts
     /// the forwarding record it minted after the restart and a subsequent restart advances to <c>row-a~2</c>.</summary>

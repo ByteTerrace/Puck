@@ -40,7 +40,7 @@ and reports at the first landing window. Only the lead merges into
   language rule, with at least one Codex and one Antigravity lane whenever
   there is coding work.
 - **Steam Machine:** the withdrawal reset, then a remote seat joined to the
-  lead's gallery authority, then the admission-facts follow-ups.
+  lead's gallery authority.
 - **RTX 2060:** check `p2060/release-shipment-ci` against the release item
   and push it for landing, then the official world's clean player install
   against the hosted authority.
@@ -64,7 +64,6 @@ the owner column names the branch where work has begun.
 | 1 | The official world's clean player install, run alone and against the hosted authority | RTX 2060 | a green deploy |
 | 2 | The withdrawal reset, `lane/withdrawal-door`'s second commit; the hosted world admits no one until it is done | Steam Machine, `steam/withdrawal-reset` | nothing |
 | 2 | A seat on the Steam Machine joins the lead's gallery authority and plays as a local seat does | Steam Machine | the withdrawal reset |
-| 2 | Admission facts' follow-ups: record and verify a tape with a remote peer joining, parking and resuming; restore a checkpoint holding a parked transferred peer; explain the `replay.drive` divergence `CrossingIdentityPrivacyLawTests.ADriveThatEndsRebindsAnOwnedSeatToTheLiveIdentity` logs at tick 0, or assert there is none; drop `WorldPeerEventEntry.Identity`, which `BodyIndex` and `Admission.Generation` derive | Steam Machine | nothing |
 | 2 | Cross-family review, after they land, of the withdrawal reset with its scene-proof fixes, and of the 2060's state chain (arena growth to ordered Bool zones) | a Codex lane on the lead machine | the batch landing |
 | 3 | The moon world as its own package, linked by a world other than the gallery ([hand-off](open-items.md#start-here), step 4); the fresh debug world is the likely linker, and the gallery stays isolated | RTX 2060, `p2060/moon-package` | nothing |
 | health | Menu rules refused every tick in the gallery: growing one row touches only that row ([hand-off](open-items.md#start-here), step 4). Lands with an invariant review by Codex or Antigravity, then the 2060's two verification requests (a two-seat boot reading `world.rule.failures`, and `puck bench rules` in a quiet window) | RTX 2060, `p2060/arena-row-growth` and `p2060/undo-stale-entry` | nothing |

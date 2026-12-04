@@ -12,7 +12,7 @@ namespace Puck.World.Server.Tests;
 /// why the moved seat stays local (never peer-range) and why row-a keeps a second occupant.</summary>
 internal static class HostRoundtripFixture {
     /// <summary>Drains pending transfers and steps <paramref name="host"/> for <paramref name="ticks"/> settled ticks.</summary>
-    private static void AdvanceSettledTicks(WorldInstanceHost host, int ticks) {
+    public static void AdvanceSettledTicks(WorldInstanceHost host, int ticks) {
         for (var tick = 0; (tick < ticks); tick++) {
             host.DrainPendingTransfers();
             host.StepInstances(masterDeltaTicks: Fixtures.StepTicks);
