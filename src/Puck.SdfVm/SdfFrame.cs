@@ -637,6 +637,9 @@ public sealed record SdfFrame(
         get => m_settings.FarDistance;
         init => m_settings = (m_settings with { FarDistance = value });
     }
+    /// <summary>Gets the far distance, in world units, the world's bake is planned at: the settings'
+    /// <see cref="SdfFrameSettings.PlanDistance"/>, or <see cref="FarDistance"/> where they state none.</summary>
+    public float PlanDistance => (m_settings.PlanDistance ?? m_settings.FarDistance);
     /// <inheritdoc cref="SdfFrameSettings.ShadowCoverage"/>
     public SdfShadowCoverage ShadowCoverage {
         get => m_settings.ShadowCoverage;

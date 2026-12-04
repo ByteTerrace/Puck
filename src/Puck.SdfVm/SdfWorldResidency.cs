@@ -193,12 +193,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
         MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
-        // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
-        // frames before it (or the source's own before the first frame), which a restart at another plans again.
+        // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
+        // frames before it (or the source's own far distance before the first frame), which a restart at another plans
+        // again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
-                farDistance: (Volatile.Read(location: ref m_frame)?.FarDistance ?? m_frameSource.FarDistance),
+                farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms
             );

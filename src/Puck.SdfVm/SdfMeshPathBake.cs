@@ -915,7 +915,10 @@ public sealed partial class SdfMeshPathBake {
             SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.Prepared);
             // The copies are indexed and the frame's inputs copied in before anything plans: a plan measures a shared
             // geometry where they stand (Tiers).
-            m_farDistance = frame.FarDistance;
+            // Every group stands planned at m_planDistance: a frame planned at another distance plans every group again.
+            var replanned = (frame.PlanDistance != m_planDistance);
+
+            m_planDistance = frame.PlanDistance;
             Volatile.Write(location: ref m_picks, value: frame.HostPickMap);
             ResumeReloads();
 
@@ -933,7 +936,7 @@ public sealed partial class SdfMeshPathBake {
             if (!ReferenceEquals(objA: frame.Program, objB: m_program) && frame.Program.SharesField(other: m_program)) {
                 Adopt(program: frame.Program);
             }
-            if (!ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision)) {
+            if (!ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision) || replanned) {
                 m_lostRevision = Library.LostRevision;
                 Restart(frame: frame);
             } else if (!ReferenceEquals(objA: frame.Sampled.Baked, objB: m_sampled) || (m_operandReaders > 0)) {
@@ -965,7 +968,7 @@ public sealed partial class SdfMeshPathBake {
     // access a copy index that describes the frame's copies. Enforced here: such a frame takes only the gate and the
     // access (no tier decision, landing, promotion, eviction, form, floor judgement or measure; those wait for the first
     // frame after the measure completes, which joins it), and it stands only while the frame names the program the bake
-    // holds, the library lost nothing since, and the copy journal names no change of the copy layout since the last full
+    // holds at the distance it planned it at, the library lost nothing since, and the copy journal names no change of the copy layout since the last full
     // preparation; any other frame joins the measure. Only a frame the host loop's pump prepares stands: a tick-locked
     // or lighting-converged frame, or one prepared off the pump (a device-free rig, an offline bake), always joins, so
     // what it draws never depends on how far the measure had got.
@@ -974,7 +977,7 @@ public sealed partial class SdfMeshPathBake {
         lock (m_measureGate) {
             if (!m_measurePosted || m_measureLane!.Ready) { return false; }
         }
-        if (!ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision)) { return false; }
+        if (!ReferenceEquals(objA: frame.Program, objB: m_program) || (Library.LostRevision != m_lostRevision) || (frame.PlanDistance != m_planDistance)) { return false; }
         if ((frame.MeshCopyChanges is not { } changes) || !ReferenceEquals(objA: changes, objB: m_copyChangesSeen) || (frame.MeshCopyChangesSerial != m_copyChangesSerialSeen)) { return false; }
         if ((m_copyLayout.Length != frame.MeshInstances.Count) || (m_copyAssetSlots.Length != frame.MeshAssetSlots.Count) || (m_copyTemplateRanges.Length != frame.MeshTemplateRanges.Count)) { return false; }
         for (var index = 0; (index < m_copyTemplateRanges.Length); index++) { if (m_copyTemplateRanges[index] != frame.MeshTemplateRanges[index]) { return false; } }
@@ -1991,7 +1994,7 @@ public sealed partial class SdfMeshPathBake {
         var identity = Identity.Value;
         var program = frame.Program;
         var sampled = frame.Sampled.Baked;
-        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && (prepared.FarDistance == frame.FarDistance))
+        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && (prepared.FarDistance == frame.PlanDistance))
             ? (prepared.Groups, prepared.Transforms)
             : (null, null));
 
@@ -2025,7 +2028,7 @@ public sealed partial class SdfMeshPathBake {
             // plan's tier is not the one the restart asks (KeepingHeldTiers).
             _ = SdfMeshBakeGroup.Refresh(
                 create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-                farDistance: frame.FarDistance,
+                farDistance: frame.PlanDistance,
                 groups: plan,
                 program: program,
                 sampled: sampled,
@@ -2040,7 +2043,7 @@ public sealed partial class SdfMeshPathBake {
         } else {
             m_groups.Plan(groups: SdfMeshBakeGroup.Plan(
                 create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-                farDistance: frame.FarDistance,
+                farDistance: frame.PlanDistance,
                 program: program,
                 sampled: sampled,
                 tier: tiers,

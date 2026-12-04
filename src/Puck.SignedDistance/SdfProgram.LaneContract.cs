@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -101,7 +102,7 @@ public sealed partial class SdfProgram {
 
                     var spacing = audit.Data0Xyz;
 
-                    audit.Require(condition: ((MathF.Abs(x: instruction.Data0.W) * 0.5f) < (0.5f * MathF.Min(x: spacing.X, y: MathF.Min(x: spacing.Y, y: spacing.Z)))), lane: SdfOperandLanes.Data0W, requirement: "half the jitter must stay under half the smallest spacing, or jittered content crosses a cell boundary");
+                    audit.Require(condition: ((MathF.Abs(x: instruction.Data0.W) * 0.5f) < (0.5f * VectorFunctions.MinComponent(value: spacing))), lane: SdfOperandLanes.Data0W, requirement: "half the jitter must stay under half the smallest spacing, or jittered content crosses a cell boundary");
                     audit.Derived(lanes: (SdfOperandLanes.Data1X | SdfOperandLanes.Data1Y | SdfOperandLanes.Data1Z), expected: SdfDerivedLanes.Reciprocal(extents: spacing), derivation: "reciprocal spacing");
                     audit.Require(condition: ((instruction.Data1.W >= 0f) && (instruction.Data1.W <= 1f)), lane: SdfOperandLanes.Data1W, requirement: "a tumble lies in [0, 1]");
                     break;

@@ -19,7 +19,8 @@ namespace Puck.SdfVm;
 /// the mesh library's store under that name, and derived only when the store holds none (<see cref="Build"/>, which
 /// counts which it did in <see cref="Derived"/>). Dynamic content (a moving body or copy, a skinned or displaced mesh,
 /// glass, a draw one audience alone is shown) is absent: a far viewer sees the world's ground and standing masses, never
-/// its motion.</para>
+/// its motion. So is a copy streamed around the world's own viewers (<see cref="SdfMeshInstance.Streamed"/>, scatter):
+/// it exists only within its stream's reach of a view, which a far viewer stands beyond.</para>
 /// <para>The name is the world's plan, computed before anything is baked. A frame's program is planned into its bake
 /// groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) at the options' far distance, the world's own rather than any
 /// viewer's. Each opaque, undisplaced group (<see cref="Places"/>) is named by its shape and material ids
@@ -35,10 +36,14 @@ namespace Puck.SdfVm;
 /// group's selector (<see cref="SdfMeshPathBake.DescribeShown"/>), and the derivation places that mesh's coarsest level
 /// at the plan's placements. A product derived at the far tier serves a residency standing at any finer one, since the
 /// tiers differ by less than the product's cell.</para>
+/// <para>Invariant: a product's name is a function of its world's document and the options alone, never of a viewer.
+/// Enforced in <see cref="Take"/>, the one door every name is made through: it plans at the options' far distance, and
+/// keeps no copy a viewer decides (a streamed copy, or one an audience alone is shown).</para>
 /// <para>Invariant: a product is kept only under the name of the plan its triangles were placed by. Enforced in
 /// <see cref="Build"/>, the one door that derives a product: it names and derives from one <see cref="Inputs"/>' plan,
-/// and <see cref="Take"/> hands a bake's meshes only where the bake's program shares the frame's field, so a selector
-/// names the same group in the plan and in the bake.</para>
+/// and <see cref="Take"/> hands a bake's meshes only where the bake's program shares the frame's field and the bake is
+/// planned at the options' far distance (<see cref="SdfFrame.PlanDistance"/>), so a selector names the same group in the
+/// plan and in the bake.</para>
 /// <para>Invariant: every triangle of the product reads a material the product carries. Enforced in <see cref="Build"/>:
 /// its materials are the ids the plan's placements carry, in ascending order, a derived triangle is numbered by its
 /// id's place among them, and a triangle whose id is not among them (a screen's) is left out; a stored product was
@@ -147,12 +152,16 @@ public sealed class SdfFarProduct : IDisposable {
 
         var program = frame.Program;
 
-        if ((bake is not null) && ((bake.Program is not { } baked) || !program.SharesField(other: baked))) { return null; }
+        // A bake planned at another far distance than the product's holds other groups than the plan names: a selector
+        // would name one group in the plan and another in the bake.
+        if ((bake is not null) && ((bake.Program is not { } baked) || !program.SharesField(other: baked) || (bake.PlanDistance != options.FarDistance))) { return null; }
 
         var copies = new List<CopyRow>();
 
         foreach (var copy in frame.MeshInstances) {
-            if (!copy.IsDynamic && (copy.Audience == SdfMeshAudience.Neutral)) {
+            // A streamed copy (scatter) is laid out around the frame's viewers, so the product leaves it out: its name is
+            // the world's document alone, and its viewers stand beyond any stream's reach.
+            if (!copy.IsDynamic && !copy.Streamed && (copy.Audience == SdfMeshAudience.Neutral)) {
                 // A template's copy ignores its asset slot; any other places its slots, each once.
                 copies.Add(item: new CopyRow(Material: copy.Material, MaterialOffset: copy.MaterialOffset, Matrix: copy.Matrix, Mesh: copy.Mesh, Template: copy.TemplateRange,
                     Slots: ((copy.TemplateRange is not null) ? [] : [.. copy.OtherAssetSlots.Prepend(element: copy.AssetSlot).Distinct()])));
@@ -559,7 +568,8 @@ internal readonly record struct SdfFarShown(SdfMesh Mesh, int Shift);
 /// viewer resolves nothing smaller. Zero keeps every static piece.</param>
 /// <param name="FarDistance">The far distance, in metres, the product's world is planned at
 /// (<see cref="SdfMeshBakeGroup.Plan{T}"/>): the world's own, never a viewer's, so every frame of the world names one
-/// product whichever residency or view composed it. Positive.</param>
+/// product whichever residency or view composed it, and a residency that derives it plans its bake at the same distance
+/// (<see cref="SdfFrame.PlanDistance"/>). Positive.</param>
 /// <remarks>A class, so <c>new SdfFarProductOptions()</c> takes the defaults above: a struct's parameterless
 /// <c>new</c> is its zero value, a cell of zero metres, which no product can be gathered into.</remarks>
 public sealed record SdfFarProductOptions(float Cell = SdfFarProduct.DefaultCell, float MinimumSize = 0f, float FarDistance = SdfFrame.DefaultFarDistance);

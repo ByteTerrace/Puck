@@ -375,7 +375,7 @@ public static class MeshCommand {
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
             var size = (stored is { } peeked)
-                ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"; stored mesh {peeked.TriangleCount} triangles, {peeked.VertexCount} vertices, cell {(1000f * MathF.Max(x: peeked.BakeCell.X, y: MathF.Max(x: peeked.BakeCell.Y, y: peeked.BakeCell.Z))):0.0} mm")
+                ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"; stored mesh {peeked.TriangleCount} triangles, {peeked.VertexCount} vertices, cell {(1000f * VectorFunctions.MaxComponent(value: peeked.BakeCell)):0.0} mm")
                 : string.Empty;
 
             return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: ((held || (baked is not null)) ? $"field {why}{size}" : "no stored mesh"), Report: null, Stored: held, ToWorld: toWorld);
@@ -450,7 +450,7 @@ public static class MeshCommand {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  defects: {defects}\n");
         }
         if (refinement is not null) {
-            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  refinement: lattice cell {Millimetres(metres: MathF.Max(x: refinement.Cell.X, y: MathF.Max(x: refinement.Cell.Y, y: refinement.Cell.Z)))} mm, scan asked {refinement.Asked}, split {refinement.Factor}, {refinement.Measured} cells measured, {refinement.Refined} contoured fine, {refinement.Thin} thin\n");
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"  refinement: lattice cell {Millimetres(metres: VectorFunctions.MaxComponent(value: refinement.Cell))} mm, scan asked {refinement.Asked}, split {refinement.Factor}, {refinement.Measured} cells measured, {refinement.Refined} contoured fine, {refinement.Thin} thin\n");
             if (refinement.GapRequests > 0) {
                 output.Append(CultureInfo.InvariantCulture, $"  gap regions admitted at requested spacing: {refinement.GapPlans}/{refinement.GapRequests}\n");
             }
