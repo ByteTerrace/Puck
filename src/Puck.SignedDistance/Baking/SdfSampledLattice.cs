@@ -701,7 +701,8 @@ public readonly record struct SdfLatticeRegion(Vector3 Low, Vector3 High, int Fa
 /// and contoured at it, with the cells around them contoured at the fine spacing from their coarse corners so the mesh
 /// stays closed where its resolution changes. Every other cell contours whole.</para>
 /// <para>The lattice is answered in stages: <see cref="Refine"/> names the fine samples to measure and
-/// <see cref="AnswerRefinement"/> takes their values; <see cref="SurfaceRows"/> names the rows the contour reads, the
+/// <see cref="AnswerRefinement"/> takes their values, and where a cell a region alone refines measures in two rounds,
+/// <see cref="RefineNear"/> names the second from the first's answers; <see cref="SurfaceRows"/> names the rows the contour reads, the
 /// corners its vertex normals interpolate and the edges whose roots its tangent planes pass through, each searched whole
 /// by the one rule the host and the bake kernel share (<see cref="SdfEdgeRoot"/>), and <see cref="AnswerSurface"/> takes
 /// their answers. A sampled lattice's values come
@@ -755,6 +756,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private bool m_planned;
     private readonly OwnedBuffer<bool> m_planEssential;
     private readonly OwnedBuffer<int> m_planWanted;
+    // Per cell, whether a gap region or a bound region holds it (Plan): such a cell measures its whole split in one round,
+    // since a gap's two faces and a bound's field between its samples prove nothing a first round could narrow by.
+    private readonly OwnedBuffer<bool> m_planWhole;
     private readonly OwnedBuffer<bool> m_planThinSplit;
     private readonly OwnedBuffer<bool> m_planTrial;
     private readonly OwnedBuffer<bool> m_planChosen;
@@ -787,6 +791,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // dense index of the measured fine samples.
     private readonly OwnedBuffer<int> m_cellBlocks;
     private readonly OwnedBuffer<int> m_blockSlots;
+    // Per block, the sub-cells of a cell measured in two rounds that its second round measured, a bit each
+    // (SignBlockBit): each sub-cell twice its cell's stride a side, its corners measured by the first round. Every other
+    // sub-cell interpolates its corners (StrideAt). ulong.MaxValue for a cell measured whole in one round, and for one
+    // whose second round measured every sub-cell; zero for a two-round cell until RefineNear chooses.
+    private readonly OwnedBuffer<ulong> m_blockNear;
+    // Whether some cell waits for its second round (RefineNear), and the slot of the current round's first fine sample,
+    // which AnswerRefinement's runs count from.
+    private bool m_nearPending;
+    private int m_roundStart;
     private readonly OwnedBuffer<long> m_fineKeys;
     private readonly OwnedBuffer<float> m_fineValues;
     private readonly OwnedBuffer<int> m_fineMaterials;
@@ -890,6 +903,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_closedValues = new OwnedBuffer<float>(allocator: allocator, observer: observer);
         m_signKnown = new OwnedBuffer<ulong>(allocator: allocator, observer: observer);
         m_cellBlocks = new OwnedBuffer<int>(allocator: allocator, observer: observer);
+        m_blockNear = new OwnedBuffer<ulong>(allocator: allocator, observer: observer);
         m_measured = new(allocator: allocator, observer: observer);
         m_thin = new(allocator: allocator, observer: observer);
         m_refined = new(allocator: allocator, observer: observer);
@@ -911,6 +925,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_fineMaterials = new OwnedBuffer<int>(allocator: allocator, observer: observer);
         m_planEssential = new(allocator: allocator, observer: observer);
         m_planWanted = new(allocator: allocator, observer: observer);
+        m_planWhole = new(allocator: allocator, observer: observer);
         m_planThinSplit = new(allocator: allocator, observer: observer);
         m_planTrial = new(allocator: allocator, observer: observer);
         m_planChosen = new(allocator: allocator, observer: observer);
@@ -927,6 +942,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_closedValues.Dispose();
         m_signKnown.Dispose();
         m_cellBlocks.Dispose();
+        m_blockNear.Dispose();
         m_fineValues.Dispose();
         m_blockSlots.Dispose();
         m_signInside.Dispose();
@@ -935,6 +951,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_fineMaterials.Dispose();
         m_planEssential.Dispose();
         m_planWanted.Dispose();
+        m_planWhole.Dispose();
         m_planThinSplit.Dispose();
         m_planTrial.Dispose();
         m_planChosen.Dispose();
@@ -947,10 +964,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public int MeasuredCells { get; private set; }
     /// <summary>Gets the coarse cells contoured at the fine spacing: the measured cells and every cell touching one.</summary>
     public int RefinedCells { get; private set; }
-    /// <summary>Gets the fine samples <see cref="RefinePlanned"/> named, by why the measured cell that first named each
-    /// was measured: a sheet or gap thinner than a cell crosses it, two separate patches cross it, or a region asks
-    /// its detail there; zeros until it has run.</summary>
+    /// <summary>Gets the fine samples <see cref="RefinePlanned"/> and <see cref="RefineNear"/> named, by why the measured
+    /// cell that first named each was measured: a sheet or gap thinner than a cell crosses it, two separate patches cross
+    /// it, or a region asks its detail there; zeros until a round has run.</summary>
     public (long Thin, long Patches, long Region) FineCauses { get; private set; }
+    /// <summary>Gets the sub-cells of the cells measured in two rounds (<see cref="RefineNear"/>) that the second round
+    /// measured, those it left to interpolate their corners, and those of the latter whose closed box, once every round was
+    /// answered, held measured values of both signs or one too near zero to tell (<see cref="SurfaceRows"/> counts them):
+    /// a sub-cell the surface entered that the test passed over. Zeros until each has run.</summary>
+    public (long Measured, long Interpolated, long Missed) NearCells { get; private set; }
+    /// <summary>Gets whether some cell waits for its second round of fine samples (<see cref="RefineNear"/>), which
+    /// <see cref="SurfaceRows"/> and <see cref="Contour"/> refuse to run before.</summary>
+    public bool NearPending => m_nearPending;
+    /// <summary>Gets the most fine samples the lattice holds once every round is named: those named so far, or while a
+    /// second round is still to choose, the plan's bound of both rounds together (<see cref="Plan"/>).</summary>
+    public long MostFineSamples => (m_nearPending ? Math.Max(val1: m_planFine, val2: m_fineKeys.Length) : m_fineKeys.Length);
     /// <summary>Gets the spacing the contour's finest cells have along each axis, in world units.</summary>
     public Vector3 ContourCell => (m_cell / m_factor);
     /// <summary>Returns the narrowest spacing, in world units, of the contour cell that holds <paramref name="point"/>:
@@ -1009,6 +1037,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// finest. A cell of a coarser split measures the fine samples on its stride's grid and interpolates the rest inside
     /// each stride cell, and its contour merges each stride cell's fine vertices per connected piece, so its triangles
     /// follow its own split.</para>
+    /// <para>A cell only a region asks to refine, at an even split of four to eight, measures in two rounds: this one
+    /// names the corners of its sub-cells, each two of its own fine cells a side, and <see cref="RefineNear"/> names the
+    /// rest of the sub-cells the surface can enter once these are answered.</para>
     /// </summary>
     /// <param name="factor">The fine cells along each axis of a coarse cell, at least two; fewer when that many would
     /// measure more fine samples than the refinement's budget (<see cref="Refinement"/> reports the split taken).</param>
@@ -1019,7 +1050,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// own spacing.</param>
     /// <param name="thinFactor">An optional finer split for detected sheets and gaps, a power-of-two multiple of
     /// <paramref name="factor"/>.</param>
-    /// <returns>The fine samples to measure, in the lattice's frame, with weight one, in the order
+    /// <returns>The first round of fine samples to measure, in the lattice's frame, with weight one, in the order
     /// <see cref="AnswerRefinement"/> takes their answers; empty when no cell needs refining or even two fine cells a
     /// side would measure too many, and the lattice then contours at its own spacing. The memory is the lattice's, valid
     /// until the next round of points is asked for or the lattice is disposed.</returns>
@@ -1038,8 +1069,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <param name="regions">The boxes whose turning surface is contoured finer, as <see cref="Refine"/> takes them.</param>
     /// <param name="thinFactor">An optional finer split for detected sheets and gaps, as <see cref="Refine"/> takes
     /// it.</param>
-    /// <returns>An upper bound of the fine samples <see cref="RefinePlanned"/> measures (a sample two cells of different
-    /// splits share is counted for each), at most <see cref="MaxFineSamples"/>; zero when nothing refines.</returns>
+    /// <returns>An upper bound of the fine samples <see cref="RefinePlanned"/> and <see cref="RefineNear"/> measure
+    /// together, every cell's whole split counted (a sample two cells of different splits share is counted for each), at
+    /// most <see cref="MaxFineSamples"/>; zero when nothing refines.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="factor"/> is less than two.</exception>
     /// <exception cref="InvalidOperationException">The lattice is already refined or planned.</exception>
     public long Plan(int factor, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null) {
@@ -1223,8 +1255,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // Each region cell's own factor: the most any region over it asks for, each no more than its surface's turn needs
         // (CurvedSplit). Zero for a cell no region holds.
         var wanted = m_planWanted;
+        var whole = m_planWhole;
 
         wanted.Resize(length: cellCount, clear: true, preserve: false);
+        whole.Resize(length: cellCount, clear: true, preserve: false);
 
         if (!regions.IsEmpty) {
             var reach = (0.5f * m_cell.Length());
@@ -1282,6 +1316,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
                             cellsOf.Add(item: cell);
                             wanted[cell] = Math.Max(val1: wanted[cell], val2: need);
+                            whole[cell] |= (region.Bound || gap.HasValue);
                         }
                     }
                 }
@@ -1673,21 +1708,48 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (measured[cell]) { m_strides[cell] = (factor / CellSplit(cell: cell, refinement: factor)); }
         }
 
+        // Whether a measured cell is measured in two rounds (RefineNear): a cell a region alone asks to refine, at an even
+        // split of four to twice MostSignBlocks, so its sub-cells fit one word of SignBlockBit, which no gap or bound region
+        // holds and no thin cell shares a face or edge with (the run of a thin sheet past the line that caught it is
+        // measured whole, as the thin split's reach measures it). Every other measured cell measures its split in one round.
+        bool TwoRound(int cell) {
+            if (essential[cell] || thinSplit[cell] || m_planWhole[cell]) { return false; }
+
+            var split = (factor / m_strides[cell]);
+
+            if (((split & 1) != 0) || (split < 4) || (split > (2 * MostSignBlocks))) { return false; }
+
+            var (x, y, z) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
+
+            for (var dz = Math.Max(val1: 0, val2: (z - 1)); (dz <= Math.Min(val1: (cellsZ - 1), val2: (z + 1))); dz++) {
+                for (var dy = Math.Max(val1: 0, val2: (y - 1)); (dy <= Math.Min(val1: (cellsY - 1), val2: (y + 1))); dy++) {
+                    for (var dx = Math.Max(val1: 0, val2: (x - 1)); (dx <= Math.Min(val1: (cellsX - 1), val2: (x + 1))); dx++) {
+                        // A cell meeting this one at a corner alone shares only a coarse sample.
+                        if (((((dx != x) ? 1 : 0) + ((dy != y) ? 1 : 0) + ((dz != z) ? 1 : 0)) < 3) && m_thin[CellIndex(x: dx, y: dy, z: dz)]) { return false; }
+                    }
+                }
+            }
+
+            return true;
+        }
+
         Divide(factor: factor);
         FineKeys(split: factor);
 
         // Numbers the fine samples in the order the cells, then each cell's samples, first reach them, and indexes each
         // measured cell's block of (split + 1)^3 slots (FineSlot), -1 at its coarse corners and at a place off its stride's
-        // grid no holder measures. A cell measures the places on its own stride's grid. A sample on a cell's face, edge or
-        // corner is one slot for every measured cell holding it: a cell takes the slot an earlier holder gave it, and a cell
-        // measuring a sample no earlier holder measured gives every earlier holder its new slot. Each holder lies past the
-        // cell along an axis where the sample lies on the cell's face, at the sample's place in it.
+        // grid no holder measures. A cell measures the places on its own stride's grid, a two-round cell on its sub-cells'
+        // (twice its stride: RefineNear measures the rest). A sample on a cell's face, edge or corner is one slot for every
+        // measured cell holding it: a cell takes the slot an earlier holder gave it, and a cell measuring a sample no earlier
+        // holder measured gives every earlier holder its new slot. Each holder lies past the cell along an axis where the
+        // sample lies on the cell's face, at the sample's place in it.
         void FineKeys(int split) {
             var side = (split + 1);
             var block = ((side * side) * side);
 
             m_cellBlocks.Resize(length: cellCount, clear: false, preserve: false);
             m_blockSlots.Resize(clear: false, length: checked((measuredCount * block)), preserve: false);
+            m_blockNear.Resize(clear: false, length: measuredCount, preserve: false);
 
             var cellSpan = m_cellBlocks.GetSpan();
             var slotSpan = m_blockSlots.GetSpan();
@@ -1705,8 +1767,13 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                         }
                         cellSpan[cell] = blocks;
 
+                        var twoRound = TwoRound(cell: cell);
+
+                        m_blockNear[blocks] = (twoRound ? 0UL : ulong.MaxValue);
+                        m_nearPending |= twoRound;
+
                         var at = (blocks++ * block);
-                        var stride = m_strides[cell];
+                        var stride = (twoRound ? (2 * m_strides[cell]) : m_strides[cell]);
 
                         for (var lz = 0; (lz < side); lz++) {
                             for (var ly = 0; (ly < side); ly++) {
@@ -1798,22 +1865,293 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         MeasuredCells = measuredCount;
         RefinedCells = refinedCount;
         FineCauses = (fineThin, fineEssential, fineRegion);
+
+        System.Diagnostics.Debug.Assert(condition: (m_fineKeys.Length <= m_planFine), message: "The plan's count bounds the fine samples it measures.");
+
+        return Round(first: 0);
+    }
+    /// <summary>Chooses the second round of the cells <see cref="RefinePlanned"/> measures in two rounds, once its first
+    /// round is answered, and returns the round's fine samples. Such a cell is one a region alone asks to refine, at an
+    /// even split of four to eight, which no gap or bound region holds and no thin sheet's cell shares a face or edge
+    /// with; its first round measured the corners of its sub-cells, each two of the cell's own fine cells a side. The
+    /// second round measures each sub-cell the surface can enter at the cell's own split: one whose values measured in its
+    /// closed box (its corners, and any finer sample a neighbouring cell measured on its faces) are not all surely of one
+    /// sign, or whose smallest value in magnitude is no more than half the sum over the three axes of the largest second
+    /// difference of the first round's samples about its corners. That bound is four times the smooth field's
+    /// interpolation error, so a sheet thinner than a fine cell whose field kinks between two first-round samples refines
+    /// its sub-cell, as the full split's sample between them would catch it. Every other sub-cell interpolates its
+    /// corners, as a cell of a coarser stride interpolates its stride cells.</summary>
+    /// <returns>The second round's fine samples, in the lattice's frame, with weight one, in the order
+    /// <see cref="AnswerRefinement"/> takes their answers; empty when no cell waits for a second round or no sub-cell
+    /// needs one. The memory is the lattice's, valid until the next round of points is asked for or the lattice is
+    /// disposed.</returns>
+    public ReadOnlyMemory<Vector4> RefineNear() {
+        if (!m_nearPending) { return ReadOnlyMemory<Vector4>.Empty; }
+        m_nearPending = false;
+
+        var factor = m_factor;
+        var cellCount = m_cellBlocks.Length;
+        var first = m_fineKeys.Length;
+        var (measuredNear, interpolatedNear) = (0L, 0L);
+        // The sub-cells each two-round block measures, chosen from the first round's values alone before any second-round
+        // sample is numbered, so no choice reads a slot whose value is still to come.
+        using var chosen = OwnedBuffer<ulong>.OfLength(allocator: m_allocator, clear: false, length: m_blockNear.Length, observer: m_observer);
+        Span<float> grid = stackalloc float[NearGrid];
+        Span<float> bends = stackalloc float[(3 * NearGrid)];
+        Span<float> smallest = stackalloc float[(MostSignBlocks * MostSignBlocks * MostSignBlocks)];
+
+        for (var cell = 0; (cell < cellCount); cell++) {
+            if ((m_cellBlocks[cell] is var block and >= 0) && (m_blockNear[block] != ulong.MaxValue)) { chosen[block] = NearSubCells(bends: bends, cell: cell, grid: grid, smallest: smallest); }
+        }
+        var side = (factor + 1);
+        var blockSize = ((side * side) * side);
+
+        for (var cell = 0; (cell < cellCount); cell++) {
+            if ((m_cellBlocks[cell] is not (var block and >= 0)) || (m_blockNear[block] == ulong.MaxValue)) { continue; }
+
+            var (stride, mask) = (m_strides[cell], chosen[block]);
+            var step = (2 * stride);
+            var count = (factor / step);
+            var all = SignBlockRange(highX: (count - 1), highY: (count - 1), highZ: (count - 1), lowX: 0, lowY: 0, lowZ: 0);
+            var (ox, oy, oz) = (((cell % (m_samplesX - 1)) * factor), (((cell / (m_samplesX - 1)) % (m_samplesY - 1)) * factor), ((cell / ((m_samplesX - 1) * (m_samplesY - 1))) * factor));
+            var slots = m_blockSlots.AsSpan(length: blockSize, start: (block * blockSize));
+
+            measuredNear += BitOperations.PopCount(value: mask);
+            interpolatedNear += (BitOperations.PopCount(value: all) - BitOperations.PopCount(value: mask));
+            m_blockNear[block] = ((mask == all) ? ulong.MaxValue : mask);
+            for (var walk = mask; (walk != 0UL); walk &= (walk - 1UL)) {
+                var bit = BitOperations.TrailingZeroCount(value: walk);
+                var (bx, by, bz) = (((bit % MostSignBlocks) * step), (((bit / MostSignBlocks) % MostSignBlocks) * step), ((bit / (MostSignBlocks * MostSignBlocks)) * step));
+
+                for (var lz = bz; (lz <= (bz + step)); lz += stride) {
+                    for (var ly = by; (ly <= (by + step)); ly += stride) {
+                        for (var lx = bx; (lx <= (bx + step)); lx += stride) {
+                            var faces = (OnCellFace(at: lx, factor: factor) ? 1 : 0) + (OnCellFace(at: ly, factor: factor) ? 1 : 0) + (OnCellFace(at: lz, factor: factor) ? 1 : 0);
+                            var place = (lx + (side * (ly + (side * lz))));
+
+                            // A coarse corner, or a place a round already numbered: every holder's block carries a measured
+                            // sample's slot, this cell's among them.
+                            if ((faces == 3) || (slots[place] >= 0)) { continue; }
+                            // A place inside the cell has no other holder.
+                            if (faces == 0) {
+                                slots[place] = m_fineKeys.Length;
+                            } else {
+                                GiveSlot(slot: m_fineKeys.Length, x: (ox + lx), y: (oy + ly), z: (oz + lz));
+                            }
+                            m_fineKeys.Add(item: FineKey(x: (ox + lx), y: (oy + ly), z: (oz + lz)));
+                        }
+                    }
+                }
+            }
+        }
+
+        var named = (m_fineKeys.Length - first);
+
+        FineCauses = (FineCauses.Thin, FineCauses.Patches, (FineCauses.Region + named));
+        NearCells = (measuredNear, interpolatedNear, 0L);
+        System.Diagnostics.Debug.Assert(condition: (m_fineKeys.Length <= m_planFine), message: "The plan's count bounds the fine samples both rounds measure.");
+
+        return ((named > 0) ? Round(first: first) : ReadOnlyMemory<Vector4>.Empty);
+    }
+    // The first round's samples of a two-round cell, (MostSignBlocks + 1) a side at most: the corners of its sub-cells.
+    private const int NearGrid = ((MostSignBlocks + 1) * (MostSignBlocks + 1) * (MostSignBlocks + 1));
+    // The sub-cells of two-round cell `cell` its second round measures (RefineNear's test), a bit each (SignBlockBit),
+    // from the first round's values: `grid` takes the sub-cells' corners, `bends` each corner's second difference along
+    // each axis, and `smallest` each sub-cell's smallest value in magnitude.
+    private ulong NearSubCells(int cell, Span<float> grid, Span<float> bends, Span<float> smallest) {
+        var factor = m_factor;
+        var stride = m_strides[cell];
+        var step = (2 * stride);
+        var count = (factor / step);
+        var side = (count + 1);
+        var fineSide = (factor + 1);
+        var (cellsX, cellsY) = ((m_samplesX - 1), (m_samplesY - 1));
+        var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
+        // The cell's block of slots, which holds every measured sample in the cell's closed box, whichever holder named it.
+        var slots = m_blockSlots.AsSpan(length: ((fineSide * fineSide) * fineSide), start: (m_cellBlocks[cell] * ((fineSide * fineSide) * fineSide)));
+        int At(int i, int j, int k) => (i + (side * (j + (side * k))));
+
+        for (var k = 0; (k < side); k++) {
+            for (var j = 0; (j < side); j++) {
+                for (var i = 0; (i < side); i++) {
+                    var (lx, ly, lz) = ((i * step), (j * step), (k * step));
+
+                    grid[At(i: i, j: j, k: k)] = ((OnCellFace(at: lx, factor: factor) && OnCellFace(at: ly, factor: factor) && OnCellFace(at: lz, factor: factor))
+                        ? Values[Index(x: (cx + (lx / factor)), y: (cy + (ly / factor)), z: (cz + (lz / factor)))]
+                        : MeasuredValue(slot: slots[(lx + (fineSide * (ly + (fineSide * lz))))]));
+                }
+            }
+        }
+        // A corner's second difference along each axis, about the nearest place inside the cell that has a neighbour on
+        // either side: a stencil the cell holds, so a sheet that kinks the field between two of its samples reads in one.
+        for (var k = 0; (k < side); k++) {
+            for (var j = 0; (j < side); j++) {
+                for (var i = 0; (i < side); i++) {
+                    var (bi, bj, bk) = (Math.Clamp(value: i, min: 1, max: (count - 1)), Math.Clamp(value: j, min: 1, max: (count - 1)), Math.Clamp(value: k, min: 1, max: (count - 1)));
+                    var at = (3 * At(i: i, j: j, k: k));
+
+                    bends[at] = MathF.Abs(x: ((grid[At(i: (bi - 1), j: j, k: k)] - (2f * grid[At(i: bi, j: j, k: k)])) + grid[At(i: (bi + 1), j: j, k: k)]));
+                    bends[(at + 1)] = MathF.Abs(x: ((grid[At(i: i, j: (bj - 1), k: k)] - (2f * grid[At(i: i, j: bj, k: k)])) + grid[At(i: i, j: (bj + 1), k: k)]));
+                    bends[(at + 2)] = MathF.Abs(x: ((grid[At(i: i, j: j, k: (bk - 1))] - (2f * grid[At(i: i, j: j, k: bk)])) + grid[At(i: i, j: j, k: (bk + 1))]));
+                }
+            }
+        }
+
+        // Per sub-cell, whether a value in its closed box reads inside, and whether one is not surely inside (a doubtful
+        // value both); and its smallest magnitude.
+        var (inside, outside) = (0UL, 0UL);
+
+        smallest.Fill(value: float.PositiveInfinity);
+
+        static void Read(Span<float> smallest, ref ulong inside, ref ulong outside, float value, ulong holding) {
+            if (value < 0f) { inside |= holding; }
+            if (!(value < SureInside)) { outside |= holding; }
+            for (var walk = holding; (walk != 0UL); walk &= (walk - 1UL)) {
+                var bit = BitOperations.TrailingZeroCount(value: walk);
+
+                smallest[bit] = MathF.Min(x: smallest[bit], y: MathF.Abs(x: value));
+            }
+        }
+        for (var k = 0; (k < side); k++) {
+            for (var j = 0; (j < side); j++) {
+                for (var i = 0; (i < side); i++) {
+                    var holding = SignBlockRange(highX: Math.Min(val1: i, val2: (count - 1)), highY: Math.Min(val1: j, val2: (count - 1)), highZ: Math.Min(val1: k, val2: (count - 1)), lowX: Math.Max(val1: 0, val2: (i - 1)), lowY: Math.Max(val1: 0, val2: (j - 1)), lowZ: Math.Max(val1: 0, val2: (k - 1)));
+
+                    Read(holding: holding, inside: ref inside, outside: ref outside, smallest: smallest, value: grid[At(i: i, j: j, k: k)]);
+                }
+            }
+        }
+        // A neighbour measured at a finer stride than the first round's holds samples on this cell's faces between its
+        // corners, each read by the sub-cells whose closed box holds it.
+        if (FinerBeside(cell: cell, step: step)) {
+            var shift = BitOperations.TrailingZeroCount(value: step);
+
+            for (var lz = 0; (lz <= factor); lz += stride) {
+                for (var ly = 0; (ly <= factor); ly += stride) {
+                    for (var lx = 0; (lx <= factor); lx += stride) {
+                        var onFace = (OnCellFace(at: lx, factor: factor) || OnCellFace(at: ly, factor: factor) || OnCellFace(at: lz, factor: factor));
+
+                        if (!onFace || ((((lx | ly) | lz) & (step - 1)) == 0) || (slots[(lx + (fineSide * (ly + (fineSide * lz))))] is not (var slot and >= 0))) { continue; }
+
+                        var (lowX, highX) = SpansHolding(at: lx, count: count, quotient: (lx >> shift), span: step);
+                        var (lowY, highY) = SpansHolding(at: ly, count: count, quotient: (ly >> shift), span: step);
+                        var (lowZ, highZ) = SpansHolding(at: lz, count: count, quotient: (lz >> shift), span: step);
+                        var holding = SignBlockRange(highX: highX, highY: highY, highZ: highZ, lowX: lowX, lowY: lowY, lowZ: lowZ);
+
+                        Read(holding: holding, inside: ref inside, outside: ref outside, smallest: smallest, value: MeasuredValue(slot: slot));
+                    }
+                }
+            }
+        }
+
+        var near = 0UL;
+
+        for (var bk = 0; (bk < count); bk++) {
+            for (var bj = 0; (bj < count); bj++) {
+                for (var bi = 0; (bi < count); bi++) {
+                    var bit = SignBlockBit(x: bi, y: bj, z: bk);
+                    var (bendX, bendY, bendZ) = (0f, 0f, 0f);
+
+                    for (var corner = 0; (corner < 8); corner++) {
+                        var at = (3 * At(i: (bi + (corner & 1)), j: (bj + ((corner >> 1) & 1)), k: (bk + ((corner >> 2) & 1))));
+
+                        (bendX, bendY, bendZ) = (MathF.Max(x: bendX, y: bends[at]), MathF.Max(x: bendY, y: bends[(at + 1)]), MathF.Max(x: bendZ, y: bends[(at + 2)]));
+                    }
+
+                    var mixed = ((((inside & outside) >> bit) & 1UL) != 0UL);
+
+                    // A comparison with a value that is not finite fails, and measures the sub-cell.
+                    if (mixed || !(smallest[bit] > (NearBendShare * ((bendX + bendY) + bendZ)))) { near |= (1UL << bit); }
+                }
+            }
+        }
+
+        return near;
+    }
+    // The share of the summed second differences about a sub-cell that bounds how far its field may dip from the
+    // interpolation of its corners (RefineNear): four times the smooth field's eighth.
+    private const float NearBendShare = 0.5f;
+    // Whether a place along one axis of a cell, 0 through `factor`, lies on one of the cell's two faces across that axis.
+    private static bool OnCellFace(int at, int factor) => ((at == 0) || (at == factor));
+    // Whether a measured cell beside two-round cell `cell`, across a face, edge or corner, measures at a stride finer than
+    // `step`, the cell's first round: only such a cell holds samples on this cell's faces between its sub-cells' corners.
+    private bool FinerBeside(int cell, int step) {
+        var (cellsX, cellsY, cellsZ) = ((m_samplesX - 1), (m_samplesY - 1), (m_samplesZ - 1));
+        var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
+
+        for (var z = Math.Max(val1: 0, val2: (cz - 1)); (z <= Math.Min(val1: (cellsZ - 1), val2: (cz + 1))); z++) {
+            for (var y = Math.Max(val1: 0, val2: (cy - 1)); (y <= Math.Min(val1: (cellsY - 1), val2: (cy + 1))); y++) {
+                for (var x = Math.Max(val1: 0, val2: (cx - 1)); (x <= Math.Min(val1: (cellsX - 1), val2: (cx + 1))); x++) {
+                    var beside = (x + (cellsX * (y + (cellsY * z))));
+
+                    if ((beside != cell) && (m_cellBlocks[beside] >= 0) && (CoarsestStride(cell: beside) < step)) { return true; }
+                }
+            }
+        }
+
+        return false;
+    }
+    // Gives the fine sample at (x, y, z) its slot in the block of every measured cell whose closed box holds it, as the
+    // holders of a first-round sample share one (FineKeys): a second-round sample is reached from every side, earlier and
+    // later cells alike, and FineSlot answers from whichever holder it reads first.
+    private void GiveSlot(int x, int y, int z, int slot) {
+        var factor = m_factor;
+        var side = (factor + 1);
+        var (cellsX, cellsY) = ((m_samplesX - 1), (m_samplesY - 1));
+        var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
+        var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
+        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
+
+        for (var cz = lowZ; (cz <= highZ); cz++) {
+            for (var cy = lowY; (cy <= highY); cy++) {
+                for (var cx = lowX; (cx <= highX); cx++) {
+                    if (m_cellBlocks[(cx + (cellsX * (cy + (cellsY * cz))))] is not (var block and >= 0)) { continue; }
+
+                    m_blockSlots[((((block * side) * side) * side) + ((x - (cx * factor)) + (side * ((y - (cy * factor)) + (side * (z - (cz * factor)))))))] = slot;
+                }
+            }
+        }
+    }
+    // The widest stride a measured cell interpolates any of its fine samples at: its own, or twice it for a two-round cell
+    // whose second round left a sub-cell to interpolate its corners (StrideAt). Zero for a cell not measured.
+    private int CoarsestStride(int cell) =>
+        (((m_cellBlocks[cell] is var block and >= 0) && (m_blockNear[block] != ulong.MaxValue)) ? (2 * m_strides[cell]) : m_strides[cell]);
+    // The stride the measured cell of block `block` and stride `stride` interpolates its place (lx, ly, lz), 0 through
+    // m_factor along each axis, at: its own, or twice it where no sub-cell its second round measured (m_blockNear) holds
+    // the place in its closed box, so a place on a face a measured sub-cell shares is that sub-cell's.
+    private int StrideAt(int block, int stride, int lx, int ly, int lz) {
+        var near = m_blockNear[block];
+
+        if (near == ulong.MaxValue) { return stride; }
+
+        var step = (2 * stride);
+        var shift = BitOperations.TrailingZeroCount(value: step);
+        var count = (m_factor >> shift);
+        var (lowX, highX) = SpansHolding(at: lx, count: count, quotient: (lx >> shift), span: step);
+        var (lowY, highY) = SpansHolding(at: ly, count: count, quotient: (ly >> shift), span: step);
+        var (lowZ, highZ) = SpansHolding(at: lz, count: count, quotient: (lz >> shift), span: step);
+
+        return (((near & SignBlockRange(highX: highX, highY: highY, highZ: highZ, lowX: lowX, lowY: lowY, lowZ: lowZ)) != 0UL) ? stride : step);
+    }
+    // Opens the round of fine samples numbered from slot `first` to the last: sizes the values and materials its answers
+    // land in (AnswerRefinement counts its runs from `first`, keeping every earlier round's) and returns the round's
+    // points, in the lattice's frame with weight one, in m_points.
+    private ReadOnlyMemory<Vector4> Round(int first) {
         var fineSamples = m_fineKeys.Length;
+        var count = (fineSamples - first);
 
-        System.Diagnostics.Debug.Assert(condition: (fineSamples <= m_planFine), message: "The plan's count bounds the fine samples it measures.");
-
-        m_fineValues.Resize(fineSamples);
-        m_fineMaterials.Resize(fineSamples);
-
-        m_points.Resize(clear: false, length: fineSamples, preserve: false);
+        m_roundStart = first;
+        m_fineValues.Resize(length: fineSamples);
+        m_fineMaterials.Resize(length: fineSamples);
+        m_points.Resize(clear: false, length: count, preserve: false);
 
         var points = m_points.GetSpan();
         var fine = ContourCell;
 
-        for (var slot = 0; (slot < fineSamples); slot++) {
-            var (fx, fy, fz) = FineCoordinates(key: m_fineKeys[slot]);
+        for (var at = 0; (at < count); at++) {
+            var (fx, fy, fz) = FineCoordinates(key: m_fineKeys[(first + at)]);
 
-            points[slot] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
+            points[at] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
         }
 
         return m_points.Memory;
@@ -1838,6 +2176,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private void FreePlan(bool thin = true) {
         m_planEssential.Free();
         m_planWanted.Free();
+        m_planWhole.Free();
         m_planThinSplit.Free();
         m_planTrial.Free();
         m_planChosen.Free();
@@ -1858,7 +2197,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return ((samples * System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3>()) + (cells * PlanBytesPerCell));
     }
     // The per-cell flags, gap ring holder count, wanted and counted splits, counted samples and the region entry.
-    private const int PlanBytesPerCell = ((6 * sizeof(bool)) + sizeof(byte) + (4 * sizeof(int)));
+    private const int PlanBytesPerCell = ((7 * sizeof(bool)) + sizeof(byte) + (4 * sizeof(int)));
 
     /// <summary>Gets the bytes of dense slots reserved for an expanded gap plan, or zero for an ordinary plan.</summary>
     public long PlannedGapSlotBytes { get; private set; }
@@ -2076,28 +2415,33 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         return ((slopes.Count > 0) ? OrderStatistics.SelectMedian(CollectionsMarshal.AsSpan(slopes)) : 1f);
     }
-    /// <summary>Answers a run of the fine samples <see cref="Refine"/> named.</summary>
-    /// <param name="first">The first sample the run answers, in <see cref="Refine"/>'s order.</param>
+    /// <summary>Answers a run of the fine samples the last round named: <see cref="Refine"/>'s, <see cref="RefinePlanned"/>'s
+    /// or <see cref="RefineNear"/>'s.</summary>
+    /// <param name="first">The first sample the run answers, in that round's order.</param>
     /// <param name="values">The run's field values.</param>
     /// <param name="materials">The run's materials, one per value.</param>
-    /// <exception cref="ArgumentException">The run's arrays differ in length or reach past the fine samples.</exception>
-
+    /// <exception cref="ArgumentException">The run's arrays differ in length or reach past the round's fine
+    /// samples.</exception>
     public void AnswerRefinement(int first, ReadOnlySpan<float> values, ReadOnlySpan<int> materials) {
-        if ((values.Length != materials.Length) || (first < 0) || ((first + values.Length) > m_fineValues.Length)) {
+        if ((values.Length != materials.Length) || (first < 0) || ((first + values.Length) > (m_fineValues.Length - m_roundStart))) {
             throw new ArgumentException(message: "A refinement answer holds one value and material per fine sample it names.");
         }
 
+        var start = (m_roundStart + first);
+
         for (var index = 0; (index < values.Length); index++) {
-            m_fineValues[(first + index)] = values[index];
-            m_fineMaterials[(first + index)] = materials[index];
+            m_fineValues[(start + index)] = values[index];
+            m_fineMaterials[(start + index)] = materials[index];
         }
         m_signKnown.Resize(0);
         m_signInside.Resize(0);
     }
 
     // Closing sheets changes their edge crossings deliberately; the surface rows' searches and gradients read the
-    // resulting lattice, prepared once after the refinement answers arrive.
+    // resulting lattice, prepared once after the refinement answers arrive. A lattice whose two-round cells still wait for
+    // their second round (RefineNear) has sub-cells no choice has measured or released, so it prepares nothing.
     private void PrepareCrossings(Func<bool>? helpersIdle) {
+        if (m_nearPending) { throw new InvalidOperationException(message: "The lattice's second round of fine samples is still to choose (RefineNear)."); }
         if (m_crossingsPrepared) { return; }
         SizeSigns();
         MarkCells();
@@ -2278,8 +2622,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
     // The sign blocks along each axis of refined cell `cell`: the most, up to MostSignBlocks, whose side divides m_factor
     // and is a whole number of strides of every measured cell whose stride cells the cell's fine samples interpolate.
-    // That is the cell's own stride where it is measured, since a finest holder's stride divides each holder's; and for a
-    // cell not measured, the largest stride of a measured cell about it, since only those hold samples on its faces.
+    // That is the widest stride the cell interpolates at where it is measured (CoarsestStride: a two-round cell's
+    // sub-cells), since a finest holder's stride divides each holder's; and for a cell not measured, the widest of a
+    // measured cell about it, since only those hold samples on its faces.
     private int SignBlockSide(int cell) {
         var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
@@ -2287,7 +2632,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var stride = 1;
 
         if (m_measured[cell]) {
-            stride = m_strides[cell];
+            stride = CoarsestStride(cell: cell);
         } else {
             var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
 
@@ -2296,7 +2641,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     for (var x = Math.Max(val1: 0, val2: (cx - 1)); (x <= Math.Min(val1: (cellsX - 1), val2: (cx + 1))); x++) {
                         var beside = (x + (cellsX * (y + (cellsY * z))));
 
-                        if (m_measured[beside]) { stride = Math.Max(val1: stride, val2: m_strides[beside]); }
+                        if (m_measured[beside]) { stride = Math.Max(val1: stride, val2: CoarsestStride(cell: beside)); }
                     }
                 }
             }
@@ -2388,6 +2733,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
+        var missed = 0L;
+
         for (var index = 0; (index < listed.Length); index++) {
             var cell = listed[index];
             var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
@@ -2405,7 +2752,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 if (!(value < SureInside)) { outside[index] |= holding; }
             }
             blocks[index] = (blocks[index] with { Mixed = (inside[index] & outside[index]) });
+            // A two-round cell whose second round left a sub-cell to interpolate has its sub-cells for sign blocks
+            // (SignBlockSide reads its first round's stride), so a mixed block outside the measured ones is a sub-cell the
+            // surface entered that RefineNear's test passed over.
+            if (measured && (m_blockNear[m_cellBlocks[cell]] is var near and not ulong.MaxValue)) { missed += BitOperations.PopCount(value: (blocks[index].Mixed & ~near)); }
         }
+        NearCells = (NearCells.Measured, NearCells.Interpolated, missed);
     }
 
     // The fine samples of refined cells past which PrimeSigns reads their signs in parallel, and the refined cells one
@@ -2504,6 +2856,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <param name="helpersIdle">Whether other threads would read the refined cells' fine signs beside the caller now, or
     /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
     /// rows are the same whatever it answers.</param>
+    /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
+    /// (<see cref="RefineNear"/>).</exception>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows(Func<bool>? helpersIdle = null) {
         PrepareCrossings(helpersIdle: helpersIdle);
 
@@ -3310,6 +3664,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <see langword="null"/> to ask whether the runtime's thread pool has work queued (<see cref="PoolFork.Idle"/>); the
     /// surface is the same whatever it answers.</param>
     /// <param name="diagnostic">An optional map to receive the surface of the air this contour closes.</param>
+    /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
+    /// (<see cref="RefineNear"/>).</exception>
     public SdfContour Contour(RentedScope? products = null, Func<bool>? helpersIdle = null, SdfRefinementMap? diagnostic = null) {
         PrepareCrossings(helpersIdle: helpersIdle);
         var surface = ((m_factor > 1)
@@ -3779,8 +4135,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     }
     // The measured cell whose stride grid is finest among those holding a fine sample (a sample on a cell's face, edge or
     // corner is held by every cell about it), that stride, and the sample's place in that cell, 0 through m_factor along
-    // each axis; a zero stride where no measured cell holds it. Every measured cell's stride divides every coarser one's,
-    // so the finest holder's stride cell about the sample is one every holder agrees on.
+    // each axis; a zero stride where no measured cell holds it. A holder's stride there is its own, or twice it in a
+    // sub-cell its second round left to interpolate (StrideAt). Every such stride is a power of two dividing m_factor, so
+    // the finest holder's stride cell about the sample is one every holder agrees on.
     private (int Stride, int X, int Y, int Z, int LX, int LY, int LZ) StrideHolder(int x, int y, int z) {
         (int Stride, int X, int Y, int Z, int LX, int LY, int LZ) best = default;
 
@@ -3796,9 +4153,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
             var (cell, bx, by, bz) = Holder(cx: cx, cy: cy, cz: cz, lx: lx, ly: ly, lz: lz, shift: shift);
 
-            if ((cell < 0) || (m_cellBlocks[cell] < 0)) { continue; }
+            if ((cell < 0) || (m_cellBlocks[cell] is not (var block and >= 0))) { continue; }
 
-            var stride = m_strides[cell];
+            var stride = StrideAt(block: block, lx: bx, ly: by, lz: bz, stride: m_strides[cell]);
 
             if ((best.Stride == 0) || (stride < best.Stride)) { best = (stride, (cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)), bx, by, bz); }
         }
@@ -3880,8 +4237,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // Forgets the cached sign of every fine sample whose value reads the measured sample at (x, y, z), so FineInside reads
     // each again from the values: the sample itself, and every sample a stride cell with it as a corner interpolates. Such
     // a sample's finest measured holder (StrideHolder) holds (x, y, z) in its closed box and lies within its stride of it,
-    // so the box of the largest stride among the measured cells holding (x, y, z) covers them all. CloseSample calls it on
-    // one thread, before any parallel reader (PrimeSigns).
+    // so the box of the widest stride among the measured cells holding (x, y, z) (CoarsestStride) covers them all.
+    // CloseSample calls it on one thread, before any parallel reader (PrimeSigns).
     private void ForgetSigns(int x, int y, int z) {
         if (m_signKnown.Length == 0) { return; }
 
@@ -3894,7 +4251,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         for (var cz = lowZ; (cz <= highZ); cz++) {
             for (var cy = lowY; (cy <= highY); cy++) {
                 for (var cx = lowX; (cx <= highX); cx++) {
-                    reach = Math.Max(val1: reach, val2: m_strides[(cx + (cellsX * (cy + (cellsY * cz))))]);
+                    reach = Math.Max(val1: reach, val2: CoarsestStride(cell: (cx + (cellsX * (cy + (cellsY * cz))))));
                 }
             }
         }

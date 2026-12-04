@@ -93,7 +93,10 @@ public sealed class SdfSampledLatticeLawTests {
             var fine = Xyz(points: lattice.Refine(factor: Factor, regions: regions));
 
             Assert.NotEmpty(collection: fine);
-            lattice.AnswerRefinement(first: 0, materials: [.. fine.Select(selector: point => (material?.Invoke(arg: point) ?? 0))], values: [.. fine.Select(selector: field)]);
+            // Every round is answered: a cell a region alone refines at an even split names a second (RefineNear).
+            for (; (fine.Length > 0); fine = Xyz(points: lattice.RefineNear())) {
+                lattice.AnswerRefinement(first: 0, materials: [.. fine.Select(selector: point => (material?.Invoke(arg: point) ?? 0))], values: [.. fine.Select(selector: field)]);
+            }
         }
 
         _ = AnswerSurface(field: field, lattice: lattice);
