@@ -254,6 +254,11 @@ public sealed partial class WorldDocument {
                 Host.RepaintChangedLatticeDraws(current: candidate, previous: previous);
             }
             stage.Commit(host: Host);
+            // A transition that re-authorizes peers (a reset, or a changed admission policy) took their rows when it
+            // installed; the candidate's admission mints what it still grants each one now, and a transition that took
+            // the sessions' rows ends them, so every door that replaces the admission section re-authorizes alike.
+            if (stage.Authority.PeerRows is { } peers) { Host.GrantTable.ReauthorizePeers(candidate: candidate, priorPeerRows: peers); }
+            if (stage.Authority.EndsSessions) { Host.GrantTable.EndSessions(); }
         } finally {
             stage.Dispose();
         }

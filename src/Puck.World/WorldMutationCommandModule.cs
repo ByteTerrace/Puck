@@ -40,6 +40,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
     private static readonly CommandForms WorldSaveForms = CommandForms.Of(verb: "world.save", "[path]");
     private static readonly CommandForms WorldLoadForms = CommandForms.Of(verb: "world.load", "<path> [force]");
     private static readonly CommandForms WorldTextForms = CommandForms.Of(verb: "world.text", "[font]");
+    private static readonly CommandForms WorldAdmissionForms = CommandForms.Of(verb: "world.admission", "add <row-json>", "remove <domain> [subject]", "pin <subject> <spki-base64>");
     private static readonly CommandForms WorldFormulaForms = CommandForms.Of(verb: "world.formula", "[shape:<type>|blend:<blend>]");
 
     // Buffer a mutation over the link and return a quiet ack — the server prints the loud accept/reject line when the
@@ -700,18 +701,13 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                 return new CommandResult(Output: $"[world.metadata: title {title} description {description} authors {authors} tags {tags} custom {custom}]");
             }
         );
-        yield return CommandDefinition.WithWireArgs(
+        yield return Simulation(
             audience: CommandAudience.Anyone,
-            bindability: CommandBindability.Unbindable,
             name: "world.admission",
-            description: "Reads the admission section back: each row's domain/subject/mode/algorithm and its grant template count, or 'none' when the section is absent or declares zero rows (deny by default — no remote peer can verify and no traveller can arrive). The document half of the admission decision — world.peers echoes the runtime half (which bodies were admitted under which identity).",
+            description: $"Bare, reads the admission section back: each row's domain/subject/mode/algorithm and its grant template count, or 'none' when the section is absent or declares zero rows (deny by default — no remote peer can verify and no traveller can arrive). The document half of the admission decision — world.peers echoes the runtime half (which bodies were admitted under which identity). {WorldAdmissionForms.Spelling}: edits the running authority's admission live, operator only, journalled like any mutation so world.undo, world.save and checkpoints carry it. add upserts one row in its document JSON shape, replacing the row admitting the same domain, subject and arrival kind; remove drops every row admitting the domain and subject (omit the subject for a row that pins none); pin upserts the row that trusts a P-256 key (base64 DER SubjectPublicKeyInfo) signing directly as the subject, under the key's own fingerprint, granting nothing. A peer verified under a removed or narrowed row loses its grants when the edit applies and its connection closes at its next credential check.",
+            forms: WorldAdmissionForms,
             handler: (context, args) => {
-                if (CommandResult.RequireNoArguments(
-                    args: args,
-                    verb: "world.admission"
-                ) is { } refusal) {
-                    return refusal;
-                }
+                if (args.Count > 0) { return SubmitAdmission(context: context, args: in args); }
 
                 var rows = server.ReadView(context: context).Definition.Admission;
 
@@ -729,6 +725,33 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                 return new CommandResult(Output: $"[world.admission: {formatted}]");
             }
         );
+    }
+
+    // world.admission's edit forms, each composed into its one mutation; the mutation door decides who may apply it.
+    private CommandResult SubmitAdmission(CommandContext context, in WireArgs args) {
+        WorldMutation mutation;
+
+        if (args.Is(index: 0, value: "add") && (args.Count >= 2)) {
+            if (!WorldJsonPayload.TryParse(error: out var error, info: WorldJsonContext.Default.For<WorldAdmissionEntry>(),
+                json: WorldCommandArguments.RawAfter(args: in args, context: context, preserveQuotes: true, tokens: 2), value: out var entry)) {
+                return CommandResult.Error(output: $"[world.admission: {error}]");
+            }
+            mutation = new WorldMutation.UpsertAdmission(Entry: entry, Principal: context.Principal);
+        } else if (args.Is(index: 0, value: "remove") && (args.Count is 2 or 3)) {
+            mutation = new WorldMutation.RemoveAdmission(Domain: args[1].ToString(), Principal: context.Principal, Subject: ((args.Count == 3) ? args[2].ToString() : null));
+        } else if (args.Is(index: 0, value: "pin") && (args.Count == 3)) {
+            byte[] spki;
+
+            try {
+                spki = Convert.FromBase64String(s: args[2].ToString());
+            } catch (FormatException) {
+                return CommandResult.Error(output: "[world.admission: pin's key is not valid base64]");
+            }
+            mutation = new WorldMutation.UpsertAdmission(Entry: WorldAdmissionEntry.Pin(subject: args[1].ToString(), subjectPublicKeyInfo: spki), Principal: context.Principal);
+        } else {
+            return WorldAdmissionForms.Refuse(args: in args);
+        }
+        return link.Submit(mutation: mutation);
     }
 
 }

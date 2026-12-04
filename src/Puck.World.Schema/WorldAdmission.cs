@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Puck.Abstractions.Documents;
+using Puck.Commands;
 using Puck.Networking;
 
 namespace Puck.World.Protocol;
@@ -87,6 +88,14 @@ public readonly partial record struct WorldAdmissionGrant([WireSent] WorldCapabi
     /// <summary>Returns the concrete subject this template mints over for a body index.</summary>
     /// <param name="bodyIndex">The 0-based entity index admission assigned.</param>
     public GrantSubject SubjectFor(int bodyIndex) => (Subject ?? GrantSubject.Body(index: bodyIndex));
+
+    /// <summary>Returns the concrete grant row this template mints: the grantee and the subject
+    /// (<see cref="SubjectFor"/>) are the only fields filled in, every other field passes through unchanged.</summary>
+    /// <param name="grantee">The admitted principal the row is minted to.</param>
+    /// <param name="bodyIndex">The 0-based entity index admission assigned, read only when the template names no subject.</param>
+    /// <returns>The minted row.</returns>
+    public WorldGrant MintFor(Principal grantee, int bodyIndex) => new(Grantee: grantee, Capability: Capability, Subject: SubjectFor(bodyIndex: bodyIndex),
+        Exclusive: Exclusive, Budget: Budget, EventBudget: EventBudget, KindMask: KindMask);
 }
 /// <summary>What one admission decision authorizes. Only <see cref="WorldAdmissionDoor"/> produces one — from a
 /// verified attestation claim, from an already-verified identity re-matched against a candidate document, or from an
@@ -132,9 +141,9 @@ public sealed partial record WorldAdmissionVerdict {
 /// <summary>One row of the <c>admission</c> section — durable configuration naming one identity or issuer this world
 /// admits through a trusted transport, and what a peer verified under it is minted (see <see cref="Grants"/>). Never a live
 /// grant row itself: <see cref="WorldAdmissionDoor"/> matches verified identities before population admission.
-/// This section carries no <see cref="WorldSection"/> axis and nothing mutates it
-/// live, exactly like <see cref="WorldReference"/>/<see cref="WorldPortalsSection"/>. Absent (the default) admits no
-/// remote peer at all — deny by default, the same posture an empty <c>Puck.Attestation.TrustList</c> already carries.</summary>
+/// Its rows are keyed by <see cref="WorldRowKeys.Admission"/> and written live only by the operator, through the
+/// <see cref="WorldSection.Admission"/> mutations. Absent (the default) admits no remote peer at all — deny by default,
+/// the same posture an empty <c>Puck.Attestation.TrustList</c> already carries.</summary>
 /// <param name="Domain">The trusted key's own id domain — a lowercase-hex SHA-256 fingerprint (64 characters). For
 /// <see cref="WorldAdmissionTrustMode.Vouches"/> this must be <see cref="PublicKey"/>'s own fingerprint (a root is
 /// self-certifying). For <see cref="WorldAdmissionTrustMode.SignsDirectly"/> it names the domain namespace this
@@ -190,4 +199,18 @@ public sealed record WorldAdmissionEntry(
     /// <summary>The <see cref="Domain"/> value a <see cref="WorldAdmissionTrustMode.FederatedAuthority"/> row uses to
     /// name every authority that completes the federation handshake rather than one namespace.</summary>
     public const string AnyAuthority = "*";
+
+    /// <summary>Returns the row that pins one signing key: it trusts a claim the key signs directly as
+    /// <paramref name="subject"/>, under the key's own fingerprint as its domain, and grants nothing beyond that.</summary>
+    /// <param name="subject">The subject the key's holder signs as.</param>
+    /// <param name="subjectPublicKeyInfo">The key's DER <c>SubjectPublicKeyInfo</c> bytes.</param>
+    /// <returns>The row; document validation judges the key itself.</returns>
+    public static WorldAdmissionEntry Pin(string subject, ReadOnlySpan<byte> subjectPublicKeyInfo) => new(
+        Domain: Puck.Attestation.KeyId.ComputeKeyHash(subjectPublicKeyInfo: subjectPublicKeyInfo),
+        Mode: WorldAdmissionTrustMode.SignsDirectly,
+        Grants: [],
+        Subject: subject,
+        Algorithm: Puck.Attestation.AttestationAlgorithms.EcdsaP256Sha256,
+        PublicKey: Convert.ToBase64String(inArray: subjectPublicKeyInfo.ToArray())
+    );
 }

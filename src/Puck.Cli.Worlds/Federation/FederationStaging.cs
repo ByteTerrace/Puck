@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
-using Puck.Attestation;
 using Puck.World;
 using Puck.World.Protocol;
 using Puck.World.Transpiler.Composition;
@@ -28,18 +27,10 @@ public readonly record struct FederationIdentity(string Domain, string PublicKey
         );
     }
 
-    /// <summary>The admission row a world pins this identity under: it trusts a claim this key signs as
-    /// <paramref name="subject"/>, and grants it nothing beyond that.</summary>
+    /// <summary>The admission row a world pins this identity under (<see cref="WorldAdmissionEntry.Pin"/>).</summary>
     /// <param name="subject">The subject the identity's process signs as.</param>
     /// <returns>The row.</returns>
-    public WorldAdmissionEntry Pin(string subject) => new(
-        Domain: Domain,
-        Mode: WorldAdmissionTrustMode.SignsDirectly,
-        Grants: [],
-        Subject: subject,
-        Algorithm: AttestationAlgorithms.EcdsaP256Sha256,
-        PublicKey: PublicKeyBase64
-    );
+    public WorldAdmissionEntry Pin(string subject) => WorldAdmissionEntry.Pin(subject: subject, subjectPublicKeyInfo: Convert.FromBase64String(s: PublicKeyBase64));
 }
 
 /// <summary>What staging a run's federated worlds shares: the subject a world signs as, the admission list as a

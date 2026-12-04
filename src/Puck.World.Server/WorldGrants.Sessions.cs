@@ -9,7 +9,7 @@ public sealed partial class WorldGrants {
     // outlive the sessions, so a reused ordinal's next session carries a later epoch and a principal naming a retired
     // one never matches a live session again. A checkpoint carries each session as it stands (CaptureSessions); the
     // screen observing through it is not state of this world, so a restore brings the session back unobserved and a
-    // rebuild ends every one (EndSessionsForRebuild).
+    // rebuild, or a change to the federated-authority rows sessions are admitted under, ends every one (EndSessions).
     private readonly Dictionary<int, SessionEntry> m_sessions = new();
     private readonly Dictionary<int, int> m_sessionEpochs = new();
 
@@ -33,19 +33,11 @@ public sealed partial class WorldGrants {
         var minted = new List<WorldGrant>(capacity: templates.Count);
 
         foreach (var template in templates) {
-            if (template.Subject is not { } subject) {
+            if (template.Subject is null) {
                 continue;
             }
 
-            minted.Add(item: new WorldGrant(
-                Grantee: session,
-                Capability: template.Capability,
-                Subject: subject,
-                Exclusive: template.Exclusive,
-                Budget: template.Budget,
-                EventBudget: template.EventBudget,
-                KindMask: template.KindMask
-            ));
+            minted.Add(item: template.MintFor(grantee: session, bodyIndex: 0));
         }
 
         return minted;
@@ -59,15 +51,7 @@ public sealed partial class WorldGrants {
                 continue;
             }
 
-            minted.Add(item: new WorldGrant(
-                Grantee: session,
-                Capability: template.Capability,
-                Subject: template.SubjectFor(bodyIndex: bodyIndex),
-                Exclusive: template.Exclusive,
-                Budget: template.Budget,
-                EventBudget: template.EventBudget,
-                KindMask: template.KindMask
-            ));
+            minted.Add(item: template.MintFor(grantee: session, bodyIndex: bodyIndex));
         }
 
         return minted;
@@ -540,15 +524,19 @@ public sealed partial class WorldGrants {
             : current);
     }
 
-    /// <summary>Ends every live session at a rebuild, detaching each observation: the reset wiped their rows, and no
-    /// template survives it. Their epochs stay retired, so a screen observing through one admits a new session under
-    /// the candidate's policy.</summary>
-    internal void EndSessionsForRebuild() {
+    /// <summary>Ends every live session, detaching each observation, once an authority transition took their rows: a
+    /// reset, or a change to the federated-authority rows sessions are admitted under (<see cref="SessionRows"/>). Their
+    /// epochs stay retired, so a screen observing through one admits a new session under the installed policy.</summary>
+    internal void EndSessions() {
         foreach (var session in m_sessions.Values) { Host.Input.Reset(session.Principal); }
         m_sessions.Clear();
         NoteInputFactsMoved();
         Host.DetachSessionSinks(reason: "world.session.rebuilt");
     }
+    /// <summary>Returns every row the live sessions hold: what a transition that ends them (<see cref="EndSessions"/>)
+    /// takes.</summary>
+    /// <returns>The rows.</returns>
+    internal IReadOnlyList<WorldGrant> SessionRows() => m_sessions.Values.SelectMany(selector: entry => Rows(principal: entry.Principal)).ToArray();
     /// <summary>Revokes the rows any session holds over a body a later generation now occupies, and forgets that
     /// embodiment: the incarnation it drove has left, so it never drives the next occupant. Every door that activates
     /// a body under a new generation calls this once the body is live: a peer admission's server event (beside the

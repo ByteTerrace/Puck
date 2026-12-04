@@ -398,20 +398,6 @@ public sealed partial class WorldDocument {
             return false;
         }
         var priorDefinition = m_definition;
-        var preRebuildPeerRows = new Dictionary<int, IReadOnlyList<WorldGrant>>();
-
-        for (var peerIndex = Host.Population.LocalSeatCount; (peerIndex < Host.Population.Capacity); peerIndex++) {
-            if (
-                !Host.Population.IsAdmittedPeer(bodyIndex: peerIndex) ||
-                Host.Population.IsParked(index: peerIndex)
-            ) {
-                continue;
-            }
-
-            preRebuildPeerRows[peerIndex] = Host.GrantTable.Rows(principal: Host.Population.PeerPrincipal(index: peerIndex));
-        }
-
-
 
         if ((request.Delta is not null) && (preparationFailure is { } deltaFailure)) {
             RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: deltaFailure, verb: verb);
@@ -512,10 +498,7 @@ public sealed partial class WorldDocument {
         next ??= candidate;
 
         var keepAuthority = ((request.Kind == WorldRebuildKind.Reload) && priorDefinition.Grants.SequenceEqual(second: candidate.Grants) &&
-            (ReferenceEquals(objA: priorDefinition.Admission, objB: candidate.Admission) || (System.Text.Json.JsonSerializer.Serialize(priorDefinition.Admission,
-                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))) ==
-            System.Text.Json.JsonSerializer.Serialize(candidate.Admission,
-                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))))));
+            WorldJsonContext.Default.SameForm(left: priorDefinition.Admission, right: candidate.Admission));
 
         Host.RebuildTap?.Invoke(
             arg1: request,
@@ -739,27 +722,6 @@ public sealed partial class WorldDocument {
         if (request.Kind != WorldRebuildKind.Reload) {
             Host.ResetPlacementDeals();
             m_journal = [];
-        }
-
-        // Snapshot, for every CURRENTLY CONNECTED (admitted, not parked) peer, exactly
-        // which of its ORIGINAL admission-minted rows it still actually holds — BEFORE the reset below discards the
-        // whole table. A row present at connection time but absent here is a live world.revoke the operator issued
-        // against this exact peer since; RemintPeerAdmissionGrants must not resurrect it. A PARKED peer (disconnected,
-        // inside its reconnect grace — WorldPopulation.IsAdmittedPeer stays true through that window) is excluded
-        // outright: it has no live session to act through, so it is re-authorized (and, if still trusted, reminted)
-        // only on an actual reconnect, never on a rebuild that happens to land during its grace window.
-        if (!keepAuthority) {
-            // Admitted PEER CONNECTIONS are the one exception: "admitted peers survive"
-            // means their CONNECTION stays (WorldPopulation never dropped them — Install/Rebuild's own Install call
-            // above left every admitted peer body active), but the reset above just wiped their admission grant along
-            // with everything else, because a peer is not a boot-time seat and not a document row either. RE-AUTHORIZE
-            // (never blindly re-mint) each one against the CANDIDATE's own current admission policy.
-            Host.GrantTable.RemintPeerAdmissionGrants(
-                candidate: candidate,
-                preRebuildPeerRows: preRebuildPeerRows
-            );
-            // A live SESSION ends: the reset wiped its rows, and a screen observing through it re-admits under the candidate.
-            Host.GrantTable.EndSessionsForRebuild();
         }
 
         // Load moves the undo base. Reload moves the independent source revision and appends to the undo history.

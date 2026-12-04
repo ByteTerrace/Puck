@@ -18,8 +18,8 @@ namespace Puck.World.Server.Tests;
 
 /// <summary>
 /// Laws for the four findings a Codex security review returned against the authenticated-game-socket door
-/// (<see cref="WorldAdmissionDoor"/>, <see cref="WorldPeerHost"/>, <c>WorldServer.RemintPeerAdmissionGrants</c>
-/// — private, exercised only through <see cref="WorldServer.EnqueueRebuild"/> — and
+/// (<see cref="WorldAdmissionDoor"/>, <see cref="WorldPeerHost"/>, <c>WorldGrants.ReauthorizePeers</c>
+/// — internal, exercised here through <see cref="WorldServer.EnqueueRebuild"/> — and
 /// <see cref="TrustListEntry.Validate"/>). Three of the four land here as executable laws (the fourth, Finding 3's
 /// concurrent-handshake CEILING, is proven by code review + the deadline law below exercising the same accounting
 /// fields — a dedicated ceiling law was judged not worth 64 additional live sockets per run). These drive the REAL
@@ -528,11 +528,9 @@ public sealed class AdmissionSecurityLawTests {
     /// pre-wipe live grant table, never blindly replay the connection-time templates. The control is the SAME
     /// scenario with the revoke step skipped: an un-revoked peer's grant is expected to survive the reset via the
     /// ordinary re-authorization path (proving the fix does not just refuse to remint anything).
-    /// <para><b>Break-once evidence (recorded, not re-run by CI):</b> reverting
-    /// <c>WorldServer.RemintPeerAdmissionGrants</c> to its pre-fix shape (an unconditional replay of
-    /// <c>WorldPopulation.PeerAdmissionInstalledGrantTemplates</c>, ignoring both the current policy and any live revoke)
-    /// turns the denied leg red — the revoked grant resurrects, and this law catches it — while the control leg
-    /// stays green either way, which is exactly why the pair, not either leg alone, is the proof.</para>
+    /// An unconditional replay of <c>WorldPopulation.PeerAdmissionInstalledGrantTemplates</c> in
+    /// <c>WorldGrants.ReauthorizePeers</c>, ignoring both the current policy and any live revoke, turns the denied leg
+    /// red while the control leg stays green, so the pair, not either leg alone, is the proof.
     /// </summary>
     [Fact]
     public void PeerRevokedGrant_StaysRevokedAcrossWorldReset_ControlUnrevokedPeerKeepsGrants() {
