@@ -494,7 +494,7 @@ public sealed class McpInteropTests {
                 return result.GetProperty(propertyName: "output").GetString()!;
             }
 
-            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "src" }, new() { ["checkout"] = directory.RootPath } }) {
+            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "worlds/no-such-world.puck" }, new() { ["checkout"] = directory.RootPath } }) {
                 var refusal = await CallAsync(arguments: refused, tool: "puck_world_start");
 
                 Assert.Equal(expected: "refused", actual: refusal.GetProperty(propertyName: "status").GetString());
