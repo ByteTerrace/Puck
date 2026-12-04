@@ -13,8 +13,6 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
     private static partial Regex Location();
     [GeneratedRegex(@"\[(?<label>[^\]]*)\]\((?<target>[^)]+)\)")]
     private static partial Regex Link();
-    [GeneratedRegex(@"^(?<indent>\s*)(?:[-+*]|\d+[.)])\s+")]
-    internal static partial Regex Bullet();
     [GeneratedRegex(@"(?<![\w/#]):(?<start>\d+)(?:[-–](?<end>\d+))?(?!\d)")]
     private static partial Regex Continuation();
     [GeneratedRegex(@"\b[a-z][a-z0-9+.-]*://[^\s`)>]+", RegexOptions.IgnoreCase)]
@@ -199,7 +197,7 @@ public sealed partial class DocsCodeCitations(string repositoryRoot) {
             var found = Extract(line: line, number: (index + 1));
 
             all.AddRange(collection: found);
-            if (Bullet().Match(input: line) is { Success: true } bullet) {
+            if (MarkdownSyntax.Bullet().Match(input: line) is { Success: true } bullet) {
                 var indent = bullet.Groups["indent"].Length;
 
                 bullets.RemoveAll(match: entry => (entry.Indent >= indent));

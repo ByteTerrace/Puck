@@ -68,25 +68,6 @@ public static class DocsCorpus {
     /// <param name="relativePath">The page's path, repository-relative with forward slashes.</param>
     /// <returns><see langword="true"/> for a durable page.</returns>
     public static bool IsDurable(string relativePath) => !IsPlan(relativePath: relativePath);
-    /// <summary>Returns whether a corpus page belongs to the cross-document duplicate prose check:
-    /// <c>AGENTS.md</c>, <c>.claude/skills/</c>, and <c>docs/</c> excluding <c>docs/api/</c>.</summary>
-    /// <param name="relativePath">The path, repository-relative with forward slashes.</param>
-    /// <returns><see langword="true"/> when the page is in the duplicate-prose scope.</returns>
-    public static bool IsDuplicateScope(string relativePath) =>
-        (IsDocument(relativePath: relativePath) && (
-            (relativePath == "AGENTS.md") ||
-            relativePath.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: ".claude/skills/"
-            ) ||
-            (relativePath.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: "docs/"
-            ) && !relativePath.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: "docs/api/"
-            ))
-        ));
     /// <summary>Lists the corpus: every markdown file git tracks, or holds untracked but not ignored, that exists in the
     /// working tree, belongs by <see cref="IsDocument"/> and is not generated.</summary>
     /// <param name="repositoryRoot">The repository root.</param>

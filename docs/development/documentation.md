@@ -80,7 +80,7 @@ Documents rot from done work left in plans, one fact kept in two homes, readings
 - **No one machine's details** in a durable page ([rule 9](../../AGENTS.md#core-rules)).
 - **One fact, one home.** A second page links to the owner. A ranked list such as open items' Next names and links its packets without copying them.
 - **A ruling replaces, never appends.** A new or changed ruling rewrites the text it changes, and the same change searches `docs/` and `.claude/` for text that contradicts it and fixes or deletes that text.
-- **`puck docs links` runs where rot is born:** in each lane before its final commit, by the lead after each merge, and in CI's `documents` job. It checks links, anchors, paths, cited symbols, code citation bounds and quotes, dates and SHAs, scratch paths and branch names, against current state only.
+- **`puck docs links` runs where rot is born:** in each lane before its final commit, by the lead after each merge, and in CI's `documents` job. It checks links, anchors, paths, cited symbols, code citation bounds and quotes, dates and SHAs, scratch paths, deleted merged branch names, status table columns, done work left in plans and duplicate prose across pages, against current state only.
 
 ## Prose rules for every surface
 
