@@ -6,6 +6,8 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 - **The Antigravity worktree `puck_gallery_demo_labs`** (under `C:/Users/kittoes0124/.gemini/antigravity/worktrees/Puck/`). Its branch is fully merged into `lead/winter`. It may back your own open Antigravity conversation, so the lead left it in place during the branch cleanup. Delete it, or keep it.
 
+- **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.
+
 ## Review
 
 - **How your rulings are now kept** (AGENTS.md, the paragraph under the title).
