@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using Puck.Abstractions.Presentation;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -19,6 +20,9 @@ public readonly record struct SdfOpeningLight(SdfMeshEmitter Patch, Vector3 Radi
 // volume's own lag far exceeds.
 public sealed partial class SdfWorldTables {
     private readonly Vector3[] m_screenMeans = new Vector3[MaxScreenSurfaces];
+    // The label of what the means were reduced from in the openings' slots: the copy read back last carries it
+    // (ReadScreenMeans), and the settle clears the means with it when the latch refuses it (SettleLightingPublications).
+    private DeliveryLabel m_screenMeansLabel = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
     private readonly SdfOpeningLight[] m_openingLights = new SdfOpeningLight[MaxScreenSurfaces];
     // The resident slots whose face is an opening, as the latest pack found them (PackScreenReaches).
     private UInt128 m_screenOpenings;
@@ -28,14 +32,23 @@ public sealed partial class SdfWorldTables {
     /// no transform provider carries (a moving face is not sampled, as a light riding a dynamic transform is not traced),
     /// with its picture's latest measured mean. Valid until the next pack.</summary>
     public ReadOnlySpan<SdfOpeningLight> OpeningLights => m_openingLights.AsSpan(start: 0, length: m_openingLightCount);
+    /// <summary>Gets the label of what <see cref="OpeningLights"/> were measured from: the spans of the sources the
+    /// openings showed when the reduction their means were read back from was recorded, public when no opening lights the
+    /// room. The irradiance volume carries it into the light it relights under them. Valid until the next pack.</summary>
+    public DeliveryLabel OpeningLightsLabel { get; private set; } = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
 
     // Whether a bound opening reads the screens' reduction back (ReadScreenMeans).
     internal bool ReadsScreenMeans => ((m_screenOpenings & m_screenBound) != UInt128.Zero);
 
-    // Reads a completed copy of the screens' emission reduction (SdfScreenEmission: one float4 a slot, its mean in nits).
-    internal void ReadScreenMeans(ReadOnlySpan<byte> bytes) {
+    // What a copy of the screens' means is read against: the tables it lands in and the label of the reduction it copied.
+    internal readonly record struct ScreenMeansReading(SdfWorldTables Tables, DeliveryLabel Label);
+
+    // Reads a completed copy of the screens' emission reduction (SdfScreenEmission: one float4 a slot, its mean in nits),
+    // which replaces every slot's mean, so the means carry that reduction's label alone.
+    internal void ReadScreenMeans(ReadOnlySpan<byte> bytes, DeliveryLabel label) {
         const int Stride = (4 * sizeof(float));
 
+        m_screenMeansLabel = label;
         for (var slot = 0; (slot < m_screenMeans.Length) && (((slot + 1) * Stride) <= bytes.Length); slot++) {
             var record = bytes.Slice(start: (slot * Stride), length: Stride);
 
@@ -63,5 +76,11 @@ public sealed partial class SdfWorldTables {
             m_openingLights[count++] = new SdfOpeningLight(Patch: new SdfMeshEmitter(Area: area, Centroid: origin, Material: -1, Normal: ((facing / length) * area)), Radiance: mean);
         }
         m_openingLightCount = count;
+        OpeningLightsLabel = ((count > 0) ? m_screenMeansLabel : DeliveryLabel.ForSource(source: DeliveryPublicSource.Host));
+    }
+    // Forgets the means and their label, so no opening lights the room until a reduction is read back again.
+    private void ForgetScreenMeans() {
+        Array.Clear(array: m_screenMeans);
+        m_screenMeansLabel = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
     }
 }

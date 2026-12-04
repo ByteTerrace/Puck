@@ -20,7 +20,6 @@ export type EngineCostBound =
 /** Authored analysis shared with the server. Heuristic work strings may themselves state an unresolved bound. */
 export interface EngineCostReport {
   modelId: string;
-  evidenceDigest: string | null;
   scope: string;
   simulationRateHz: number;
   stepAllowanceCycles: bigint;

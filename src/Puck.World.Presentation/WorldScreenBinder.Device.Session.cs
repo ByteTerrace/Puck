@@ -125,12 +125,15 @@ public sealed partial class WorldScreenBinder {
             var home = (boot && (whole || (audience != 0)));
             var joins = ((whole && !home) ? endpoint : null);
 
+            var shared = ((home || (joins is not null)) ? null : SharedSceneOf(feed: feed));
+
             feed.Home = home;
             feed.Audience = audience;
+            feed.SharedLead = ((shared is not null) ? m_sharedLeads[feed] : null);
             feed.Route.Settle(
                 endpoint: joins,
                 presenter: presenter,
-                shared: ((home || (joins is not null)) ? null : SharedSceneOf(feed: feed))
+                shared: shared
             );
         }
         // An audience no feed shows any more is let go, and is handed to another viewer only once no copy carries it.

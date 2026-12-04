@@ -261,7 +261,7 @@ internal sealed class WorldShadeLowering {
                 foreach (var property in outputs.Properties) { SpatialOutput(property: property, scope: scope); }
                 return;
             case CallExpressionNode { IsBuiltin: false } call when ((DocumentLowering.CallableNamed(call.Name, scope, ShadeBuiltin) is { Builtin: null } callee) &&
-                (DocumentLowering.BindCall(call, callee, scope, static (argument, lexical) => new Bound(Scope: lexical, Source: argument)) is { } body)):
+                (DocumentLowering.BindCall(call, callee, scope, static (argument, lexical, _) => new Bound(Scope: lexical, Source: argument)) is { } body)):
                 _ = DocumentLowering.InlineCall(call, callee, scope, () => { SpatialRoot(expression: callee.Body, scope: body); return true; }, false);
                 return;
             default:
@@ -878,7 +878,7 @@ internal sealed class WorldShadeLowering {
     }
     private SdfShadeExpression Apply(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, SdfShadeType? expected) {
         if (callee.Builtin is not null) { return Expression(callee.BuiltinCall(call: call), scope, expected); }
-        return ((DocumentLowering.BindCall(call, callee, scope, static (argument, lexical) => new Bound(Scope: lexical, Source: argument)) is { } body)
+        return ((DocumentLowering.BindCall(call, callee, scope, static (argument, lexical, _) => new Bound(Scope: lexical, Source: argument)) is { } body)
             ? DocumentLowering.InlineCall(call, callee, scope, () => Expression(callee.Body, body, expected), Literal(JsonValue.Create(0)))
             : Literal(JsonValue.Create(0)));
     }

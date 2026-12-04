@@ -4,17 +4,12 @@ using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
-/// <summary>One program's share of the CPU other processes used in a window.</summary>
-/// <param name="Name">The process name, without extension; every process of that name is one entry.</param>
-/// <param name="Processes">How many processes of the name used CPU in the window.</param>
-/// <param name="CpuSeconds">The CPU seconds they used in it.</param>
-public sealed record HostCompetitor(string Name, int Processes, double CpuSeconds);
-
 /// <summary>
 /// What the rest of the machine did while a measurement ran: the CPU every process outside the measurement's own tree used,
 /// the programs that used most, and whether another World or a lease holder was live, with the verdict on it.
 /// </summary>
-/// <param name="Load">The CPU the machine spent outside the measurement's own tree, judged by <see cref="ForeignLoad.Disturbed"/>.</param>
+/// <param name="Load">The CPU the machine spent outside the measurement's own tree, judged by <see cref="ForeignLoad.Disturbed"/>
+/// above the baseline of the quiet reservation the measurement ran under, when it ran under one.</param>
 /// <param name="OwnCpuSeconds">The CPU seconds the measurement's own tree used.</param>
 /// <param name="AttributedSeconds">The part of the load's CPU seconds a named process accounts for; the rest is kernel and
 /// interrupt time, a process that exited between readings and one the system will not let this process read.</param>
@@ -36,9 +31,6 @@ public sealed record HostCompetitionReport(ForeignLoad Load, double OwnCpuSecond
 public sealed class HostCompetitionRecorder : IDisposable {
     /// <summary>The time between readings.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(seconds: 3);
-    /// <summary>How many programs the report names.</summary>
-    public const int TopCount = 5;
-
     private sealed class Track(string name, DateTime started, double cpu, bool born, Process? handle) {
         public string Name { get; } = name;
         public DateTime Started { get; } = started;
@@ -189,17 +181,16 @@ public sealed class HostCompetitionRecorder : IDisposable {
 
             // The machine's busy time less the measurement's own is the competition, with the kernel and interrupt time the
             // measurement's work causes, which no process owns.
-            var load = ForeignLoad.Between(after: m_last, before: m_first, ownCpuSeconds: own, wallSeconds: wall);
+            // The background a quiet reservation's settle measured is the machine's own (the desktop, a game client, the
+            // agent session), so the load is judged above it.
+            var load = ForeignLoad.Between(after: m_last, before: m_first, ownCpuSeconds: own, wallSeconds: wall).Above(baseline: QuietReservation.Current()?.Baseline);
             var attributed = m_others.Values.Sum(selector: static track => track.Used);
-            var top = m_others.Values.Where(predicate: static track => (track.Used > 0.0))
-                .GroupBy(keySelector: static track => track.Name, comparer: StringComparer.OrdinalIgnoreCase)
-                .Select(selector: static group => new HostCompetitor(Name: group.Key, Processes: group.Count(), CpuSeconds: group.Sum(selector: static track => track.Used)))
-                .OrderByDescending(keySelector: static competitor => competitor.CpuSeconds).Take(count: TopCount).ToArray();
+            var top = HostCompetitor.Rank(uses: m_others.Values.Select(selector: static track => (track.Name, track.Used)));
             var worlds = m_worlds.Order(comparer: StringComparer.Ordinal).ToArray();
             var disturbed = new List<string>();
 
             if (load.Disturbed) {
-                disturbed.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"competing load: other processes used {load.OthersCpuSeconds:0.0} CPU s in {wall:0} s ({load.OthersShare:P0} of the machine, {load.OthersCores:0.0} of {load.Processors} cores), led by {(top.Length == 0 ? "no named process" : string.Join(separator: ", ", values: top.Take(count: 3).Select(selector: static competitor => $"{competitor.Name} x{competitor.Processes} {competitor.CpuSeconds:0.0} s")))}"));
+                disturbed.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"competing load: other processes used {load.OthersCpuSeconds:0.0} CPU s in {wall:0} s ({load}), past the limit of {load.LimitCores:0.00} cores above the baseline, led by {HostCompetitor.Spell(competitors: top.Take(count: 3).ToArray())}"));
             }
             if (worlds.Length > 0) {
                 disturbed.Add(item: $"another World was live: {string.Join(separator: ", ", values: worlds)}");

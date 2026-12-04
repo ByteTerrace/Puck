@@ -12,7 +12,7 @@ using BenchmarkDotNet.Toolchains.InProcess.Emit;
 namespace Puck.Cli.Bench;
 
 // The `puck bench` verb: `kernels`, the BenchmarkDotNet microscope over the Maths, SDF and state kernels, beside the
-// `world`, `startup`, `frames` and `state-evidence` lanes, which run outside BenchmarkDotNet entirely.
+// `world`, `rules`, `startup`, `frames` and `loops` lanes, which run outside BenchmarkDotNet entirely.
 //
 // BenchmarkDotNet owns the whole option grammar of `kernels`, so it arrives as one unparsed string[] the switcher reads
 // itself: puck rewrites no token of it, and reads BenchmarkDotNet's own parse only to judge the run's outcome.
@@ -98,12 +98,11 @@ public static class BenchRunner {
             : CliExit.Failed);
     }
 
-    /// <summary>Creates the <c>bench</c> verb; <paramref name="clock"/> bounds its tool runs.</summary>
-    /// <param name="clock">The CLI host's clock.</param>
+    /// <summary>Creates the <c>bench</c> verb.</summary>
     /// <param name="sampleHost">The host sampler the <c>world</c>, <c>startup</c> and <c>frames</c> lanes record their load with, or
     /// <see langword="null"/> to record none.</param>
     /// <returns>The verb.</returns>
-    public static Command Create(TimeProvider clock, BenchHostSample? sampleHost = null) {
+    public static Command Create(BenchHostSample? sampleHost = null) {
         var benchmarkArguments = CliOptions.Forwarded(
             description: "Forwarded to BenchmarkDotNet's switcher verbatim: --filter, --job, --list, --runtimes, --hide, and the rest of its grammar.",
             name: "benchmark-arguments"
@@ -122,9 +121,9 @@ public static class BenchRunner {
             name: "world"
         ) { worldArgument, repeatsOption, artifactOption, outputOption, jsonOption };
         var command = new Command(
-            description: "Measure kernels, the server tick path, World startup, windowed frames, and the cost schedule's evidence.",
+            description: "Measure kernels, the server tick path, World startup, the edit loops, windowed frames and rule costs.",
             name: "bench"
-        ) { kernelsCommand, StartupBenchmarks.Create(sampleHost: sampleHost), IterationBenchmarks.Create(sampleHost: sampleHost), FrameBenchmarks.Create(sampleHost), StateEvidenceCommand.Create(clock: clock), worldCommand, RuleCalibrationBench.Create() };
+        ) { kernelsCommand, StartupBenchmarks.Create(sampleHost: sampleHost), IterationBenchmarks.Create(sampleHost: sampleHost), FrameBenchmarks.Create(sampleHost), worldCommand, RuleCalibrationBench.Create() };
 
         kernelsCommand.Detail(detail: """
             Every argument reaches BenchmarkDotNet's switcher unchanged. Job rigor is chosen there and layered over the

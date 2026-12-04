@@ -11,7 +11,7 @@ one another proof holds. Every proof law costs seconds of git and process work, 
 (`LawProofLawTests`, `LawProofEvidenceLawTests`, `LawProofCleanupLawTests`, `LawProofTreeLawTests`,
 `LawProofTreeLeaseLawTests`) that xUnit runs beside one another.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

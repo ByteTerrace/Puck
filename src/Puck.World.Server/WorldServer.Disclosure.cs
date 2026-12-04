@@ -10,6 +10,8 @@ public sealed partial class WorldServer {
         m_disclosureImages.ContinueValues(before, after);
     private readonly ArenaChangedKeys m_snapshotKeys = new();
     private readonly Dictionary<Principal, List<WorldDeliveryCursor>> m_deliveryCursors = [];
+    // The attached streams no principal receives (a public federation observer), which a rewind cuts beside the rest.
+    private readonly List<WorldDeliveryCursor> m_anonymousCursors = [];
     private readonly Dictionary<Principal, WorldRecipientView> m_readViews = [];
     [SideTable(reason: "one capability view per mounted addon, carrying its own write scratch")]
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorldAddonRow, WorldRecipientView> m_addonReadViews = new();
@@ -104,12 +106,27 @@ public sealed partial class WorldServer {
     }
 
     internal void AttachCursor(Principal? recipient, WorldDeliveryCursor cursor) {
-        if (recipient is not { } actor) { return; }
-        if (!m_deliveryCursors.TryGetValue(actor, out var streams)) { m_deliveryCursors[actor] = streams = []; }
-        if (!streams.Contains(cursor)) { streams.Add(cursor); }
+        var streams = m_anonymousCursors;
+        if ((recipient is { } actor) && !m_deliveryCursors.TryGetValue(actor, out streams)) { m_deliveryCursors[actor] = streams = []; }
+        if (!streams!.Contains(cursor)) { streams.Add(cursor); }
+    }
+    // Opens the next span of every stream the world delivers when a restored checkpoint replaces its timeline: the
+    // authority's own fan-out moves to its next timeline and every attached stream cuts, so the restored world reaches
+    // each reader only after it dropped what the replaced timeline delivered, and every scene proof, issued in a span,
+    // ends with it. Called before the restored world is delivered.
+    internal void RewindStreams() {
+        Output.BeginTimeline();
+        foreach (var cursor in m_anonymousCursors) { cursor.Rewind(); }
+        foreach (var streams in m_deliveryCursors.Values) {
+            foreach (var cursor in streams) { cursor.Rewind(); }
+        }
     }
     internal void DetachCursor(Principal? recipient, WorldDeliveryCursor cursor) {
-        if (recipient is not { } actor || !m_deliveryCursors.TryGetValue(actor, out var streams)) { return; }
+        if (recipient is not { } actor) {
+            _ = m_anonymousCursors.Remove(cursor);
+            return;
+        }
+        if (!m_deliveryCursors.TryGetValue(actor, out var streams)) { return; }
         streams.Remove(cursor);
         if (streams.Count == 0) { m_deliveryCursors.Remove(actor); }
     }

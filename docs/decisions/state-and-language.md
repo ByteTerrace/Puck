@@ -1299,9 +1299,9 @@ which is priced as if it had landed.
 
 Enforcement: `RowCapacity` is the only room a price reads, and no context can be
 pointed at a live layout. What it does not cover: growth work and memory
-admission (`ReservationWork` over the whole layout, the arena byte and
-retained-journal ceilings, and the validator's vector-byte and undo-byte checks)
-still read reservations, the remaining instance of the class
+admission (`ArenaReservation.Work`, which prices only the rows a growth changes,
+the arena byte and retained-journal ceilings, and the validator's vector-byte and
+undo-byte checks) still read reservations, the remaining instance of the class
 ([disclosure](../plans/disclosure.md)).
 
 ## Finite solves keep the structure that makes them cheap

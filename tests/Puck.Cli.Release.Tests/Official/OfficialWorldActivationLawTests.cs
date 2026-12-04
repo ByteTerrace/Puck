@@ -16,9 +16,9 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests.Official;
 
-/// <summary>CONTRACT UNDER TEST: the official world, laid out as a host release ships it (its package copied into
-/// <see cref="WorldHostLayout.WorldsDirectory"/> and <c>puck world prepare</c> composing its hosted worlds there, as
-/// <c>puck world host build</c> does), activates in a silo over the production machine catalog and publishes the
+/// <summary>CONTRACT UNDER TEST: the official world, laid out as a host release ships it (the packages it reads under
+/// <see cref="WorldHostLayout.WorldsDirectory"/> and its composed hosted documents in
+/// <see cref="WorldHostLayout.OfficialDocumentDirectory"/>, as <c>puck world host build</c> does), activates in a silo over the production machine catalog and publishes the
 /// baseline authority checkpoint a first activation owes before it admits anyone, and a replacement silo recovers the
 /// world from that checkpoint. These are the two boots <c>puck azure test-world-host</c> runs against the installed
 /// release, without the install.</summary>
@@ -28,11 +28,16 @@ public sealed class OfficialWorldActivationLawTests {
         var token = TestContext.Current.CancellationToken;
         using var temporary = new TemporaryDirectory(prefix: "puck-official-activation-");
         var package = RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld);
-        var worlds = Path.Combine(path1: temporary.RootPath, path2: WorldHostLayout.WorldsDirectory);
+        var worlds = Path.Combine(path1: temporary.RootPath, path2: WorldHostLayout.OfficialDocumentDirectory);
         var keyFile = Path.Combine(path1: temporary.RootPath, path2: "federation.pk8");
 
-        _ = CliFiles.CopyDirectory(destination: worlds, intoEmpty: true, source: package);
-        Assert.Equal(expected: 0, actual: await WorldPrepareCommand.Create().Parse(args: [package, "--output", worlds]).InvokeAsync(cancellationToken: token));
+        Assert.True(condition: WorldPrepareCommand.TryResolvePrimary(primary: package, entry: out var entry, reason: out var reason), userMessage: reason);
+        var composed = WorldPrepareCommand.Compose(primary: entry);
+
+        var tree = Path.GetDirectoryName(path: package)!;
+
+        WorldShipment.Of(composed: composed, tree: tree).Lay(destination: Path.Combine(path1: temporary.RootPath, path2: WorldHostLayout.WorldsDirectory), tree: tree, verb: "test");
+        WorldPrepareCommand.WriteDocuments(composed: composed, output: worlds);
         using (var key = ECDsa.Create(curve: ECCurve.NamedCurves.nistP256)) { File.WriteAllBytes(bytes: key.ExportPkcs8PrivateKey(), path: keyFile); }
 
         var services = new ServiceCollection();

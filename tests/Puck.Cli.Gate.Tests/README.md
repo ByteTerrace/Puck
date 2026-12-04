@@ -12,7 +12,7 @@ outlives its disposal until the law's verdict.
 The suite composes its verbs alone (`SuiteRoot`). The laws that need the verbs composed beside the gate (the
 commands it prints for other verbs) live in [`Puck.Cli.Tests`](../Puck.Cli.Tests/README.md).
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

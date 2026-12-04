@@ -20,20 +20,19 @@ public sealed class WorldOverlayGlyphs {
     public WorldOverlayGlyphs(WorldIconTable icons) {
         var fontsDirectory = PuckPaths.Shipped(relativePath: "Assets/Fonts");
 
-        // The prepacked-artifact path: a warm start against the same icon repertoire reads the finished pack beside the
-        // atlas; only a cold, rebaked or repertoire-changed start decodes the combined PNG (and persists the pack for the
-        // next boot) — see WorldIconTable's remarks.
+        // A warm start against the same icon repertoire reads the finished pack beside the font; only a cold,
+        // rebuilt-code or repertoire-changed start generates it (and persists the pack for the next boot) — see
+        // WorldIconTable's remarks.
         Pack = new OverlayGlyphAtlasSet(fontsDirectory: fontsDirectory).LoadOverlayPack(extraCodePoints: icons.ExtraCodePoints);
 
         if (Pack is null) {
-            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable glyph atlas under '{fontsDirectory}' (restore the committed fixed-UI assets).");
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable overlay font under '{fontsDirectory}'.");
         }
     }
 
     /// <summary>Gets the loaded pack, or <see langword="null"/> when none could be loaded.</summary>
     public OverlayGlyphSdfPack? Pack { get; }
 }
-
 /// <summary>Builds the render root both GPU presentation shapes present and capture: the world's SDF residency and the
 /// <c>sdf.world</c> passes every view renders through, the graph's packages (<c>place</c>, every post-process package a
 /// <c>views.post</c> row may name, and the overlay when the shape draws one), and the <see cref="RenderGraphRuntime"/>
@@ -133,6 +132,7 @@ public static class WorldRenderRoot {
                 ScreenSources = binder,
             }
         );
+
         ProcessClock.Mark(name: "residency");
         frameSource.Composed.CadenceMoves = residency.CadenceMoves;
         var packages = new RenderGraphPackageRecorders(regionCopy: sp.GetRequiredService<GpuRegionCopyPass>());

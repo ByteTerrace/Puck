@@ -5,17 +5,28 @@ namespace Puck.World.Protocol;
 /// reached through <see cref="WorldDeliveryCursor.Stamp"/>), and a spanned mirror's ingress accepts a record only from
 /// the stream it is bound to, at or past the generation it holds and strictly after the last ordinal it took.</summary>
 /// <remarks>The stream identity is minted at random per lineage and derived from no principal, policy or table, and the
-/// generation moves only on a cut the recipient's own delivery shows (<see cref="WorldDeliveryCursor"/>) or on a
-/// handoff of the stream to another authority (<see cref="WorldStreamLineage.Open"/>), so neither tells a recipient
-/// anything about state it cannot read. Delivery metadata, never simulation state: no hash, checkpoint or replay reads
-/// it.</remarks>
-/// <param name="Stream">The stream's opaque identity; zero for the authority's own unfiltered fan-out, which has one
-/// span that never ends and is ordered by its single delivering thread.</param>
-/// <param name="Generation">The stream's span: zero at admission, one more at each cut.</param>
-/// <param name="Ordinal">The record's place in the stream, rising by one with every record the stream sends.</param>
+/// generation moves only on a cut the recipient's own delivery shows (<see cref="WorldDeliveryCursor"/>), on a handoff
+/// of the stream to another authority (<see cref="WorldStreamLineage.Open"/>), or on a restored checkpoint, which every
+/// recipient sees as the whole document delivered again and its ticks counted from an earlier one, so none tells a
+/// recipient anything about state it cannot read. Delivery metadata, never simulation state: no hash, checkpoint or
+/// replay reads it.</remarks>
+/// <param name="Stream">The stream's opaque identity; zero for the authority's own unfiltered fan-out, which no cut ends
+/// and is ordered by its single delivering thread.</param>
+/// <param name="Generation">The stream's span: zero at admission, one more at each cut. For the authority's own fan-out,
+/// its timeline: zero at boot, one more at each restored checkpoint (<see cref="Own"/>).</param>
+/// <param name="Ordinal">The record's place in the stream, rising by one with every record the stream sends; zero for
+/// the authority's own fan-out.</param>
 public readonly record struct WorldStreamStamp(ulong Stream, long Generation, long Ordinal) {
-    /// <summary>Gets the stamp of the authority's own unfiltered fan-out, which no ingress orders and no cut ends.</summary>
+    /// <summary>Gets the stamp of the authority's own unfiltered fan-out on its first timeline, which no ingress orders
+    /// and no cut ends.</summary>
     public static WorldStreamStamp Unspanned => default;
+
+    /// <summary>Returns the stamp of the authority's own unfiltered fan-out on a timeline: every record the fan-out
+    /// sends after a restored checkpoint carries the next one, so a reader that holds what the replaced timeline
+    /// delivered drops it before it takes the restored world (<c>WorldStreamIngress</c>).</summary>
+    /// <param name="timeline">The timeline: zero at boot, one more at each restored checkpoint.</param>
+    /// <returns>The stamp.</returns>
+    public static WorldStreamStamp Own(long timeline) => new(Generation: timeline, Ordinal: 0L, Stream: 0UL);
 
     /// <summary>Gets whether the record belongs to a spanned stream, one whose ingress orders it and whose cuts end its
     /// spans.</summary>

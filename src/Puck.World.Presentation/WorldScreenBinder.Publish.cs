@@ -115,6 +115,7 @@ public sealed partial class WorldScreenBinder {
         ReconcileViewResidencies();
         m_frameContext = context;
         m_hasFrameContext = true;
+        m_frameSerial++;
         var runtimeInstances = Runtime?.Instances;
         if (!ReferenceEquals(objA: runtimeInstances, objB: m_lastRuntimeInstances) || (m_cameraFeeds.Count > 0)) {
             m_lastRuntimeInstances = runtimeInstances;

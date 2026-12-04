@@ -599,31 +599,17 @@ describes a static worst case. Units aren't calibrated against CPU time, so a
 sheet under the ceiling doesn't guarantee how long a tick takes. The engine
 also doesn't count the units a tick actually spends.
 
-A separate model prices operations in reference cycles. `CostModel` is a
-portable abstract service policy whose coefficients come from one evidence
-manifest, `src/Puck.State/ReferenceSchedule.json`. The manifest pins the
-evidence targets, the per-target instruction service, the reference kernels,
-and a memory-service profile.
-
-- `ReferenceSchedule.OperationCostBound(op, kind)` answers a reference-cycle
-  price only for an operation the manifest prices, and returns
-  `CostBound.Unmodeled` with its reason for everything else. An operation
-  priced by a reference kernel takes that kernel's representative service, so
-  a kernel the capture leaves unresolved leaves every operation it prices
-  unmodeled, with the kernel's reason.
-- `ReferenceSchedule.Coverage` lists, per registered vocabulary, how many
-  operations are priced and which are still unmodeled.
-- The memory coefficients are unmodeled throughout, so
-  `CostModel.MemoryCycles` returns a known price only for an empty operation.
-- `RuleCost.ToBound()` is always unmodeled. Heuristic units have no calibrated
-  conversion to reference cycles, and the two never add.
+A separate model, `CostModel`, names a portable abstract service policy for
+reference cycles. It carries no recorded prices: `RuleCost.ToBound()` is always
+unmodeled, because heuristic units have no calibrated conversion to reference
+cycles, and the two never add.
 
 Admission runs on heuristic units. The trailing line of `world.budget.rules`
-shows the reference model, its evidence digest, the cycle bound, and whether
-that bound is certified. To replay or recapture the instruction evidence, use
-[`puck bench state-evidence`](../cli.md#puck-bench-state-evidence). The evidence
-still needed before admission can move to reference cycles is described in
-[the costing decision](../../decisions/state-and-language.md#costing).
+shows the reference model, the cycle bound, and whether that bound is
+certified. `puck bench rules` measures what the heuristic units cost on a
+device instead (`RuleCostCalibration`), which is what prices a sheet in time.
+The evidence still needed before admission can move to reference cycles is
+described in [the costing decision](../../decisions/state-and-language.md#costing).
 
 ## Skip rules whose inputs haven't changed
 
@@ -969,7 +955,7 @@ ceiling and how they behave.
 | `CellAccess` | `Puck.State` | One cell a fact reads or writes, by ordinal and key. |
 | `RuleWork` | `Puck.State` | A heuristic bound: known, unmodeled, or overflowed. |
 | `RuleCapacity` | `Puck.State` | Hard bounds on rule programs, including the per-tick work ceiling. |
-| `CostModel`, `ReferenceSchedule` | `Puck.State` | The reference-cycle pricing model and its evidence manifest. |
+| `CostModel` | `Puck.State` | The portable reference-cycle service policy, with no recorded prices. |
 | `RuleDataflow` | `Puck.State.Rules` | Collects read and write sets and scheduling facts. |
 | `RuleHazards`, `RuleHazard` | `Puck.State.Rules` | Order-sensitive rule pairs. |
 | `RuleCost`, `RuleWorkBudget`, `RuleWorkContributor`, `RulePinnedCell` | `Puck.State.Rules` | Line costs, the exclusion trie, writer counts, and the tally. |

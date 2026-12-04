@@ -114,7 +114,8 @@ public sealed class WorldImageFeedProducer : IRenderGraphSourceProducer, IGpuWor
     /// <inheritdoc/>
     /// <remarks>The image is the feed's acquired frame, tainted when its content is external, or its capture fill while
     /// the gate fills the feed (<see cref="WorldCaptureGate.FillsFeed"/>). The output carries the complete image when that same acquisition exposes it;
-    /// a view-only acquisition remains available for sampling.</remarks>
+    /// a view-only acquisition remains available for sampling. Its label is the producer's public one with the feed's
+    /// <see cref="IWorldImportFeed.ContentLabel"/> added, unless the gate fills the feed.</remarks>
     public bool TryAcquireOutput(out RenderGraphExternalOutput output) {
         if (Feed is not { } feed) {
             output = default;
@@ -135,9 +136,13 @@ public sealed class WorldImageFeedProducer : IRenderGraphSourceProducer, IGpuWor
             return false;
         }
 
+        // A filled feed shows its fill, which nothing the feed sampled is in.
+        var label = Opening.Context.PublicLabel(external: tainted);
+
+        if (!m_gate.FillsFeed(feed: feed)) { label = label.Union(other: feed.ContentLabel); }
         output = new RenderGraphExternalOutput(
             image: lease.Image,
-            label: Opening.Context.PublicLabel(external: tainted),
+            label: label,
             layout: GpuImageLayout.ShaderReadOnly,
             lease: lease
         );

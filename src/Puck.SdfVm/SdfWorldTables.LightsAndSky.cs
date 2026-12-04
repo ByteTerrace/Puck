@@ -138,8 +138,8 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_occluderRegion.Buffer(slot: slot), member: SdfKernelInterfaces.Occluders, set: set);
         WriteWorldBuffer(buffer: m_skyRegion.Buffer(slot: slot), member: SdfKernelInterfaces.Sky, set: set);
         WriteWorldBuffer(buffer: m_skyLayerRegion.Buffer(slot: slot), member: SdfKernelInterfaces.SkyLayers, set: set);
-        WriteWorldBuffer(buffer: m_skyEnvironment.Coefficients, member: SdfKernelInterfaces.SkyCoefficients, set: set);
-        WriteWorldBuffer(buffer: m_skyEnvironment.Map, member: SdfKernelInterfaces.SkyEnvironment, set: set);
+        WriteWorldBuffer(buffer: LightingBuffer(bound: m_skyEnvironmentBound, published: m_skyEnvironment.Coefficients), member: SdfKernelInterfaces.SkyCoefficients, set: set);
+        WriteWorldBuffer(buffer: LightingBuffer(bound: m_skyEnvironmentBound, published: m_skyEnvironment.Map), member: SdfKernelInterfaces.SkyEnvironment, set: set);
         WriteWorldBuffer(buffer: m_shadowHandoffBuffer, member: SdfKernelInterfaces.ShadowHandoffs, set: set);
     }
     // An external destination starts owing nothing. Retargeting before each active upload makes every live record's

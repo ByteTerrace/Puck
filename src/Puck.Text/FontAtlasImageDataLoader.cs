@@ -4,7 +4,7 @@ namespace Puck.Text;
 
 /// <summary>
 /// The self-contained <see cref="IFontAtlasImageDataLoader"/>: decodes an atlas PNG through
-/// <see cref="PngDecoder"/> (whose supported subset covers what <see cref="FontAtlasArtifactWriter"/> emits) and
+/// <see cref="PngDecoder"/> and
 /// validates the decoded dimensions against the atlas metadata.
 /// </summary>
 public sealed class FontAtlasImageDataLoader : IFontAtlasImageDataLoader {

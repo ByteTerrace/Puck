@@ -92,9 +92,9 @@ public sealed class WorldCompareCapture(WorldFrameComparison comparison, WorldSe
             var frame = PngDecoder.Decode(pngBytes: File.ReadAllBytes(path: result.Path));
 
             if (pending.Hold) {
-                comparison.Hold(slot: pending.Slot, frame: frame, view: view, tick: (result.Tick ?? 0UL));
+                comparison.Hold(label: result.Label, slot: pending.Slot, frame: frame, view: view, tick: (result.Tick ?? 0UL));
             } else {
-                _ = comparison.Measure(slot: pending.Slot, frame: frame, view: view);
+                _ = comparison.Measure(label: result.Label, slot: pending.Slot, frame: frame, view: view);
             }
             verdict = Echo(slot: pending.Slot);
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)) {

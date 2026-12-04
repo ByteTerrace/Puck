@@ -607,6 +607,18 @@ public readonly record struct SdfMeshDraw {
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether either draw places the same caster.</returns>
     public bool SameCaster(in SdfMeshDraw other) => Same(other: in other, groupMesh: true);
+    /// <summary>Returns whether a draw's surface can stand elsewhere than another draw's inside the same box: it draws
+    /// another mesh (one bake group's tier swap included, whose two meshes share a box to within a cell however their
+    /// surfaces differ) or is cut by another clip plane. Only where neither changed does the displacement of a draw's box
+    /// bound the displacement of its surface.</summary>
+    /// <param name="other">The draw to compare, usually the one staged before.</param>
+    /// <returns>Whether the surface may differ within the box.</returns>
+    public bool Reshapes(in SdfMeshDraw other) {
+        var clip = ClipPlane;
+        var otherClip = other.ClipPlane;
+
+        return (!ReferenceEquals(objA: Mesh, objB: other.Mesh) || !Bitwise.Equal(left: in clip, right: in otherClip));
+    }
     /// <summary>Returns how a draw's staged content differs from another's: not at all, in its matrix alone, in the pose
     /// of a slot a static draw rides at one scale, or elsewhere, comparing exact bits as <see cref="SameStagedContent"/>
     /// does. A draw placed by its slot (<see cref="PlacedBySlot"/>) differs in its matrix only where its scale does.</summary>

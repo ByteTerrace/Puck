@@ -21,7 +21,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     private readonly RenderGraphSlotResults<long> m_publications;
     // The screen reduction's copy back to the tables whose openings light the room through the irradiance volume
     // (SdfWorldTables.ReadScreenMeans); null for the sky passes.
-    private readonly RenderGraphSlotReadback<SdfWorldTables>? m_means;
+    private readonly RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>? m_means;
 
     public SdfSkyEnvironmentRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups,
         SdfSkyEnvironmentPasses.Built built, SdfWorldPasses views) {
@@ -29,12 +29,12 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
         m_built = built;
         m_views = views;
         if (Screens) {
-            m_means = new RenderGraphSlotReadback<SdfWorldTables>(context: context, sizeBytes: SdfScreenEmission.Bytes, detail: "screen-means",
-                complete: static (bytes, tables) => tables.ReadScreenMeans(bytes: bytes));
+            m_means = new RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>(context: context, sizeBytes: SdfScreenEmission.Bytes, detail: "screen-means",
+                complete: static (bytes, reading) => reading.Tables.ReadScreenMeans(bytes: bytes, label: reading.Label));
         }
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: built.Tables.Pipeline(kernel: Kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
-        m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, abandon: Withdraw, complete: sequence => {
+        m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, generation: context.Generation, abandon: Withdraw, complete: sequence => {
             if (Screens) { m_built.Tables.CompleteScreenEmission(sequence: sequence); } else { m_built.Tables.CompleteSkyEnvironment(sequence: sequence); }
         });
     }
@@ -108,7 +108,8 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
             if (tables.ReadsScreenMeans) {
                 foreach (var output in recording.Outputs) {
                     if ((output.Buffer is { } buffer) && (buffer.BufferHandle == tables.ScreenEmission.BufferHandle)) {
-                        m_means!.Prepare(slot: recording.Slot, version: output.Version, sourceOffsetBytes: 0UL, state: tables);
+                        m_means!.Prepare(slot: recording.Slot, version: output.Version, sourceOffsetBytes: 0UL,
+                            state: new SdfWorldTables.ScreenMeansReading(Label: tables.ScreenEmissionOpeningLabel, Tables: tables));
                         break;
                     }
                 }

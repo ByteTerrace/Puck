@@ -144,7 +144,7 @@ public static class WorldHostInstall {
 
         foreach (var row in silo["worlds"]!.AsArray()) { row!["federation"]!["keyFile"] = Credential(name: (string)row["federation"]!["keyFile"]!); }
         if (silo["issuer"] is JsonObject issuer) { issuer["keyFile"] = Credential(name: (string)issuer["keyFile"]!); }
-        silo["documentDirectory"] = WorldHostLayout.WorldsDirectory;
+        silo["documentDirectory"] = WorldHostLayout.OfficialDocumentDirectory;
         silo["stateDir"] = WorldHostLayout.SiloStateDirectory;
 
         foreach (var (name, encoded) in bootstrap.Keys) {

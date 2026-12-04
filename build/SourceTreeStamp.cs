@@ -199,6 +199,19 @@ internal static class SourceTreeStamp {
         return ("binaries built at " + Describe(builtRevision, builtTree) + ", tree at " + Describe(head, tree) + ": these binaries were built from other sources than the checkout holds, so what they run is not this tree's code. Build again (an unchanged project compiles nothing) and rerun.");
     }
 
+    /// <summary>Resolves the main checkout of the repository a worktree belongs to: the directory holding its common Git
+    /// directory, where the machine's shared files (the lease directory among them) live.</summary>
+    /// <param name="checkout">Any worktree of the repository.</param>
+    /// <param name="main">The main checkout's root, or empty.</param>
+    /// <returns><see langword="true"/> when resolved.</returns>
+    public static bool TryResolveMainCheckout(string checkout, out string main) {
+        main = string.Empty;
+        if (!TryGit(checkout, new[] { "rev-parse", "--path-format=absolute", "--git-common-dir" }, out var common, out _)) { return false; }
+        main = (System.IO.Path.GetDirectoryName(common.Trim().TrimEnd('/', '\\')) ?? string.Empty);
+
+        return (main.Length != 0);
+    }
+
     /// <summary>Resolves the integration branch: the branch the main checkout holds, which by the repository's convention
     /// tracks the integration branch while lanes work in linked worktrees. A detached main checkout resolves to the one
     /// branch, local or on <c>origin</c>, whose tip its HEAD stands on.</summary>
@@ -207,17 +220,13 @@ internal static class SourceTreeStamp {
     /// <returns><see langword="true"/> when resolved.</returns>
     public static bool TryResolveIntegrationBranch(string checkout, out string branch) {
         branch = string.Empty;
-        if (!TryGit(checkout, new[] { "rev-parse", "--path-format=absolute", "--git-common-dir" }, out var common, out _)) { return false; }
-
-        var main = System.IO.Path.GetDirectoryName(common.Trim().TrimEnd('/', '\\'));
-
-        if (string.IsNullOrEmpty(main)) { return false; }
-        if (TryGit(main!, new[] { "symbolic-ref", "--short", "-q", "HEAD" }, out var name, out _)) {
+        if (!TryResolveMainCheckout(checkout, out var main)) { return false; }
+        if (TryGit(main, new[] { "symbolic-ref", "--short", "-q", "HEAD" }, out var name, out _)) {
             branch = name.Trim();
 
             return (branch.Length != 0);
         }
-        if (!TryGit(main!, new[] { "for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes/origin" }, out var refs, out _)) { return false; }
+        if (!TryGit(main, new[] { "for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes/origin" }, out var refs, out _)) { return false; }
 
         var candidates = new HashSet<string>(StringComparer.Ordinal);
 

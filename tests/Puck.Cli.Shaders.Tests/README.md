@@ -14,7 +14,7 @@ the generator share. `ShaderDeclarationBuildLawTests` runs the generator targets
 `Puck.Shaders.Generator` host. It checks repair of drift and missing declarations and unchanged file times. The suite references `Puck.Cli.Shaders` and `Puck.SdfVm`, whose generated kernel
 interfaces the generate laws hold on the real tree.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

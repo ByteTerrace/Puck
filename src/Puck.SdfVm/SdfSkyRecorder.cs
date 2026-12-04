@@ -132,7 +132,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
                     readback: buffers.CreateReadback(name: new GpuObjectName(detail: "exposure meter readback", index: slot, owner: context.Instance, part: context.Part!), sizeBytes: MeterBytes)
                 );
             }
-            m_meterCopies = new RenderGraphSlotResults<MeterSlot>(slots: m_meters.Length, complete: ReadMeter);
+            m_meterCopies = new RenderGraphSlotResults<MeterSlot>(slots: m_meters.Length, generation: context.Generation, complete: ReadMeter);
         }
     }
 

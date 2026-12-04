@@ -354,12 +354,13 @@ public static partial class WorldDefinitionValidator {
                 }
             }
         }
-        if (row.EffectiveDomain is StateDomain.KeysOf { Ordered: true }) {
-            if (row.Kind != CellKind.Bool) {
-                errors.Add(item: $"state row '{row.Name}': an ordered keysOf (pile/zone) row is kind {StateSpelling.Kind(kind: row.Kind)}; its membership cells must be kind Bool.");
-            } else if ((row.Cells ?? []).FirstOrDefault(predicate: c => ((c is not null) && (c.Value.Raw != 1))) is { } member) {
-                errors.Add(item: $"state row '{row.Name}': an ordered keysOf (pile/zone) row's membership cell '{member.Key}' is false; a token in the zone is a true cell, and one out of it has no cell.");
-            }
+        // The catalog refuses an ordered zone that is not kind Bool when it compiles, so only the seeded cells are judged here.
+        if (
+            (row.EffectiveDomain is StateDomain.KeysOf { Ordered: true }) &&
+            (row.Kind == CellKind.Bool) &&
+            ((row.Cells ?? []).FirstOrDefault(predicate: c => ((c is not null) && (c.Value.Raw != 1))) is { } member)
+        ) {
+            errors.Add(item: $"state row '{row.Name}': an ordered keysOf (pile/zone) row's membership cell '{member.Key}' is false; a token in the zone is a true cell, and one out of it has no cell.");
         }
         if (row.Phase is { } phase) {
             ValidatePhase(

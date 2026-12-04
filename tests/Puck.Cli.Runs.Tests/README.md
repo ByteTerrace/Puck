@@ -1,15 +1,13 @@
 # Puck.Cli.Runs.Tests
 
 These laws hold the verbs that boot a World and judge it: canary accounting, plans, legs and manifests, counters
-reports, parity comparison, determinism, qualification verdicts, release profiles and the World artifact build.
+reports, qualification verdicts, release profiles and the World artifact build.
 
 `CountersDetailLawTests` holds detail identity through readings and report comparisons, including skipped rows.
 Reports require explicit detail keys and pass detail labels.
 
-Quarantined: the laws that read the canary corpus, the parity documents, the determinism manifest, the release
-profile or the verdict worlds (`DeterminismLawTests` and the shipped-corpus
-laws of the canary, determinism-attestation and release-profile classes) live in
-`experimental/tests/Puck.Cli.Runs.Tests/` beside those files.
+Quarantined: the laws that read the canary corpus, the release profile or the verdict worlds (the shipped-corpus
+laws of the canary and release-profile classes) live in `experimental/tests/Puck.Cli.Runs.Tests/` beside those files.
 
 `MotionClearanceLawTests` resolve the debug world's own motion cameras on the CPU and hold the studio's open floor clear
 and a camera in a wall or behind a pole named. `MotionLawTests`, `MotionCollectorLawTests` and `MotionCommandLawTests` hold `puck motion`'s CPU parts: the scenario
@@ -26,7 +24,7 @@ files are removed only after six hours. `CanaryListenerLawTests` checks that the
 ports. Quarantined: its law that a World refusing its listener is classified as an infrastructure failure rather than
 unsupported boots a verdict world, and lives in `experimental/tests/Puck.Cli.Runs.Tests/CanaryListenerLawTests.cs`.
 
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 

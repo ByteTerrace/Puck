@@ -263,7 +263,10 @@ A `keysOf` row has two modes:
   the cell order. `pieceCell` is an attribute row of this kind.
 - **Ordered** (`keysOf(row: cards, ordered: true)`): the cell order is pile
   order, so the first and last cells mean something. The `pile` declaration
-  writes this shape, with `Bool` cells holding `true`.
+  writes this shape, with `Bool` cells holding `true`: a token in the zone is a
+  true cell and one out of it has no cell. `StateCatalog.Compile` refuses an
+  ordered zone of any other kind, so no arena holds a zone a checkpoint could
+  not restore.
 
 Whether every token belongs to only one pile, zone, or group isn't something
 the domain enforces. If your game needs that rule, write it as an ordinary rule

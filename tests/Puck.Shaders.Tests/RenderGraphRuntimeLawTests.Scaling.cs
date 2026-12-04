@@ -115,12 +115,22 @@ public sealed partial class RenderGraphRuntimeLawTests {
 
         Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: Produce));
 
-        // Withdrawal semantics remain intact while the package stands unchanged: withdrawing world-0 forces world-0 to
-        // render again on the next frame.
-        var world0Before = runtime.Nodes[0]!.FrameCounter;
+        // Withdrawal semantics remain intact while the package stands unchanged: once world-0 has rendered under a route
+        // whose span then ends, its node resets as one generation change and renders again on the next frame.
+        var spans = new Puck.Abstractions.Presentation.DeliverySpanSource();
 
-        runtime.Withdraw(instance: "world-0");
+        runtime.SetRoute(instance: 0, route: Puck.Abstractions.Presentation.DeliveryLabel.Of(span: spans.Span));
+        view.Unchanged = false;
         Produce();
+        view.Unchanged = true;
+        Produce();
+
+        var world0Before = runtime.Nodes[0]!.FrameCounter;
+        var generationBefore = runtime.Nodes[0]!.Generation.Current;
+
+        runtime.SetRoute(instance: 0, route: Puck.Abstractions.Presentation.DeliveryLabel.Of(span: spans.Advance()));
+        Produce();
+        Assert.Equal(expected: (generationBefore + 1L), actual: runtime.Nodes[0]!.Generation.Current);
         Assert.True(condition: (runtime.Nodes[0]!.FrameCounter > world0Before));
     }
 

@@ -159,11 +159,12 @@ function starRail(of, turn, around, periodSeconds, name = null, body = null) = {
 // The star's tide on a world of its system: the pull of its mass as it reaches a world it does not stand in, read
 // from the rail of that name. `scale` is a state row that scales the mass (a followed row carries the star's own), or
 // null for the star's whole mass.
-function starTide(of, rail = null, scale = null) = ({
+function starTide(of, rail = null, scale = null) = {
   orbit: (rail ?? $"{of.light}")
   surfaceGravity: of.pull
   referenceRadius: of.radius
-} with ((scale == null) ? {} : { scale: scale }))
+  scale: scale
+}
 
 // The star's own pull, in the world it is a place in: toward `placement` (a placement attached to the body that rides
 // the rail), the star's surface pull at its surface and falling with the square of the distance out to `reach`.

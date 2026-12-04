@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.SdfVm;
 using Puck.World.Client;
+using Puck.World.Protocol;
 
 namespace Puck.World;
 
@@ -49,10 +51,10 @@ public sealed partial class WorldScreenBinder {
     /// <remarks>Reads the access each session along the view's chain settled this frame
     /// (<see cref="WorldSessionRoute.Access"/>, settled in <see cref="Publish"/>): a session view, a nested camera or
     /// child of one and an infinity layer are available only while every session they are seen through may observe,
-    /// at the latest epoch among them, under a route of every one's span.</remarks>
+    /// under a route of every one's span. A retired generated observation is withheld.</remarks>
     public WorldViewAccess AccessOf(string view) => (GateOf(view: view, feed: out var feed, infinity: out var infinity) switch {
         ViewGate.Gated => Access(feed: feed, infinity: infinity, route: m_queryRoute),
-        ViewGate.Retired => WorldViewAccess.Retired,
+        ViewGate.Retired => WorldViewAccess.Withheld,
         _ => WorldViewAccess.Open,
     });
     // What gates a view by name: a session view, an infinity layer, or a nested camera's level, through the feed and the
@@ -123,7 +125,7 @@ public sealed partial class WorldScreenBinder {
                     (gated ??= []).Add(item: new AccessBinding(Feed: owner.Feed, Index: index, Infinity: owner.Infinity, Route: new RouteCache()));
                 }
             } else {
-                m_accessBase[index] = (ObservationName(name: view) ? WorldViewAccess.Retired : WorldViewAccess.Open);
+                m_accessBase[index] = (ObservationName(name: view) ? WorldViewAccess.Withheld : WorldViewAccess.Open);
             }
         }
 
@@ -192,48 +194,109 @@ public sealed partial class WorldScreenBinder {
         return split < 0 || !path.IsEmpty;
     }
     // A view's access through a session feed's chain and an infinity layer: available only while every session and layer
-    // it is seen through may observe and every span on its route is still open, at the latest epoch among them, under the
-    // route of every one's viewer span and the delivery span of every mirror it reads (an ended span while any may not
-    // observe). A view whose route already ended is unavailable, so its node pauses rather than rendering pictures no
-    // reader may be given. A view gated by neither is open.
-    private static WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
+    // it is seen through may observe and every span on its route is still open, under the route of every one's viewer
+    // span and the delivery span of every mirror it reads (an ended span while any may not observe). A view whose route
+    // already ended is unavailable, so its node pauses rather than rendering pictures no reader may be given. A view gated
+    // by neither is open.
+    private WorldViewAccess Access(SessionFeed? feed, InfinityEntry? infinity, RouteCache route) {
         var spans = route.Next;
         var available = true;
-        var epoch = 0L;
         var latch = DeliveryLatch.Capture();
 
-        WalkRoute(available: ref available, epoch: ref epoch, feed: feed, infinity: infinity, latch: in latch, spans: spans);
+        WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: spans);
         if (spans.Count == 0) {
             return WorldViewAccess.Open;
         }
+        available &= FramesShared(feed: feed);
 
         return new WorldViewAccess(
             Available: available,
-            Epoch: epoch,
             Route: (available ? route.Settle() : DeliveryLabel.Of(span: DeliverySpan.Ended))
         );
     }
-    private static bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
+    private bool Available(SessionFeed? feed, InfinityEntry? infinity = null) {
         var available = true;
-        var epoch = 0L;
         var latch = DeliveryLatch.Capture();
 
-        WalkRoute(available: ref available, epoch: ref epoch, feed: feed, infinity: infinity, latch: in latch, spans: null);
-        return available;
+        WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: null);
+        return (available && FramesShared(feed: feed));
+    }
+    // The frame door: a view drawn from a residency another stream feeds (the World's own for a home view, a routed
+    // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
+    // proof each session it is seen through draws it under.
+    //
+    // Invariant: a scene is drawn for a viewer only while a proof issued in the stream generation and timeline of the
+    // frame being drawn covers it. Each frame names the deliveries its content was composed from (WorldFrameDelivery,
+    // stamped by WorldFrameStamper as it is dressed): the span of the stream that fed it, whose generation a restored
+    // checkpoint moves (a cut of every stream, the next timeline of the authority's own fan-out), and its ticks. This
+    // checks that stamp against the proof the collect copied (WorldSceneShare), for the frame the residency captured this
+    // frame and the one its tables hold, either of which its views may draw. It is the one place a shared picture is
+    // admitted: the graph host pauses a view it refuses, and every resolution of a session view reads availability first
+    // (TryResolveView, ResolveInstanceView, SessionResidencyOf). The verdict is taken once a frame, after capturing the
+    // residency's frame for it.
+    private bool FramesShared(SessionFeed? feed) {
+        for (var current = feed; current is not null; current = current.ParentFeed) {
+            if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
+        }
+        return true;
+    }
+    private bool m_bindingFrame;
+
+    private bool FrameShared(SessionFeed feed) {
+        // A capture the verdict forces may read availability again; it reads the verdict being taken's predecessor,
+        // which the verdict replaces before anything draws.
+        if (m_bindingFrame || (feed.FrameSharedAt == m_frameSerial)) { return feed.FrameShared; }
+        m_bindingFrame = true;
+        try {
+            feed.FrameShared = CoversDrawnFrames(feed: feed);
+        } finally {
+            m_bindingFrame = false;
+        }
+        feed.FrameSharedAt = m_frameSerial;
+        return feed.FrameShared;
+    }
+    // Whether the proofs a routed feed draws under cover every frame its residency may draw this frame: the feed's own,
+    // from its first delivery for a window joined to its world's endpoint or its own world's frame, from the start of
+    // the run of content-sharing proofs for a home view drawn for an audience; and, for a scene shared with other
+    // sessions, the feed's and its lead's, from the delivery each proved this scene identity.
+    private bool CoversDrawnFrames(SessionFeed feed) {
+        if (SharedProofOf(feed: feed) is not { } share) { return false; }
+        var lead = ((feed.SharedLead is { } led) ? SharedProofOf(feed: led) : null);
+        if ((feed.SharedLead is not null) && (lead is null)) { return false; }
+        if (DrawnResidencyOf(feed: feed) is not { } residency) { return false; }
+        if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
+        return (Covers(frame: residency.Frame) && Covers(frame: residency.PackedFrame));
+
+        bool Covers(SdfFrame? frame) {
+            if (frame is null) { return true; }
+            var delivery = (frame.Settings.Delivery as WorldFrameDelivery);
+            return ((lead is { } scene)
+                ? (share.Covers(frame: delivery) && scene.Covers(frame: delivery))
+                : share.CoversWhole(frame: delivery));
+        }
+    }
+    // The residency a routed feed's views draw from: the World's own for a home view, its window's scene's otherwise,
+    // made here when its views have not resolved it yet; null while there is none to draw.
+    private SdfWorldResidency? DrawnResidencyOf(SessionFeed feed) {
+        if ((ViewHost is not { IsReleased: false } host) || (m_viewPipelines is null)) { return null; }
+        if (feed.Home) { return host; }
+        if ((feed.Route.Window is not { } window) || (Presenter is not { } presenter) || !presenter.Presents(scene: window.Scene)) { return null; }
+        var residency = RoutedResidencyOf(host: host, scene: window.Scene);
+        return (residency.IsReleased ? null : residency);
     }
     // Visits every session and layer a view is seen through, from the leaf up.
-    private static void WalkRoute(SessionFeed? feed, InfinityEntry? infinity, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available, ref long epoch) {
+    private static void WalkRoute(SessionFeed? feed, InfinityEntry? infinity, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available) {
         for (var current = feed; current is not null; current = current.ParentFeed) {
-            Visit(access: current.Route.Access, available: ref available, epoch: ref epoch, latch: in latch, mirror: current.Mirror, spans: spans);
+            Visit(access: current.Route.Access, available: ref available, latch: in latch, mirror: current.Mirror, spans: spans);
             if (current.ParentInfinity is { } parent) {
-                Visit(access: parent.Access, available: ref available, epoch: ref epoch, latch: in latch, mirror: parent.Hosted?.Mirror, spans: spans);
+                Visit(access: parent.Access, available: ref available, latch: in latch, mirror: parent.Hosted?.Mirror, spans: spans);
             }
         }
         if (infinity is not null) {
-            Visit(access: infinity.Access, available: ref available, epoch: ref epoch, latch: in latch, mirror: infinity.Hosted?.Mirror, spans: spans);
+            Visit(access: infinity.Access, available: ref available, latch: in latch, mirror: infinity.Hosted?.Mirror, spans: spans);
         }
     }
-    private static void Visit(WorldViewerAccess access, WorldSessionMirror? mirror, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available, ref long epoch) {
+    private static void Visit(WorldViewerAccess access, WorldSessionMirror? mirror, in DeliveryLatch latch, List<DeliverySpan>? spans, ref bool available) {
         var span = access.Span;
         var mirrorSpan = mirror?.DeliverySpan;
 
@@ -242,7 +305,6 @@ public sealed partial class WorldScreenBinder {
             latch.IsCurrent(span: span) &&
             ((mirrorSpan is null) || latch.IsCurrent(span: mirrorSpan))
         );
-        epoch = Math.Max(val1: epoch, val2: access.Epoch);
         if (spans is null) {
             return;
         }

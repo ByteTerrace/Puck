@@ -145,8 +145,24 @@ public static partial class WorldDocumentEmitter {
         private string? m_binder;
         private int m_keyDepth;
 
-        internal string Bind(OperandExpressionNode operand) {
-            operand = FoldOperand(operand: operand, scope: scope);
+        internal string Bind(OperandExpressionNode operand) => BindFolded(operand: FoldOperand(operand: operand, scope: scope));
+
+        // A whole operand can hold null or a list of names without ever becoming operand text.
+        internal bool TryReadWholeValue(OperandExpressionNode operand, out JsonNode? value) {
+            value = null;
+            if ((operand.Syntax is not { } syntax) || (Syntax.Ungrouped(node: syntax) is not Syntax.SourceName { Quoted: false } name)) {
+                return false;
+            }
+            if (name.Name == "null") { return true; }
+            if (IsRuntimeName(name: name.Name) || name.Name.StartsWith(value: '$') ||
+                ((operand.Form != DocumentValueForm.Name) && IsLocalParameter(name: name.Name, scope: scope)) ||
+                !scope.TryReadBinding(name.Name, out var bound) || ((bound is not null) && ((operand.Form != DocumentValueForm.Name) || (bound is not JsonArray)))) {
+                return false;
+            }
+            value = scope.Budget.Copy(span: operand.Span, value: bound);
+            return true;
+        }
+        internal string BindFolded(OperandExpressionNode operand) {
             WriteOperand(operand: operand);
             var text = m_text.ToString();
             // A literal string can be the comparand of a text gate. Arithmetic still compiles through the
@@ -439,22 +455,7 @@ public static partial class WorldDocumentEmitter {
                 m_text.Append(value: ((argumentSyntax is Syntax.Literal or Syntax.SourceName or Syntax.SourceGroup or Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) ? argument : $"({argument})"));
                 return;
             }
-            // A bare word in a key position (`key: slot`, `fromKey: lit`) is that literal key unless a compile-time
-            // binding of the name is in scope (a let, a template parameter, a loop variable): then the key is the
-            // binding's value, as it is inside brackets (WriteIndex).
-            if (form == DocumentValueForm.Key) {
-                if (scope.TryReadBinding(name.Name, out var boundKey) && (boundKey is JsonValue)) {
-                    if (scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
-                        m_text.Append(value: '0');
-                        return;
-                    }
-                    WriteValue(form: form, value: boundKey, span: operand.Span);
-                    return;
-                }
-                m_text.Append(value: name.Name);
-                return;
-            }
-            if (form != DocumentValueForm.Name) {
+            if (form is not (DocumentValueForm.Name or DocumentValueForm.Key)) {
                 if (name.Name is "true" or "false") {
                     m_text.Append(value: ((name.Name == "true") ? '1' : '0'));
                     return;
@@ -474,8 +475,11 @@ public static partial class WorldDocumentEmitter {
                     return;
                 }
             }
-            if (scope.TryLowerBinding(name.Name, out var bound) &&
-                ((form != DocumentValueForm.Name) || ((bound is JsonValue named) && named.TryGetValue<string>(value: out _)))) {
+            if (scope.TryReadBinding(name.Name, out var bound) && (bound is null || scope.Locals.ContainsKey(key: name.Name) || (form switch {
+                DocumentValueForm.Name => (bound is JsonValue named) && named.TryGetValue<string>(value: out _),
+                DocumentValueForm.Key => bound is JsonValue,
+                _ => true,
+            }))) {
                 if (scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
                     m_text.Append(value: '0');
                     return;

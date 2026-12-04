@@ -37,7 +37,7 @@ internal sealed class FakeOutputExport(FakePipelineGpu gpu, uint width, uint hei
         return image;
     }
     /// <inheritdoc/>
-    public void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue) => Ended.Add(item: (written, writtenValue));
+    public void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue, Puck.Abstractions.Presentation.DeliveryLabel label) => Ended.Add(item: (written, writtenValue));
     /// <inheritdoc/>
     public bool TryBeginWrite() => Released;
 

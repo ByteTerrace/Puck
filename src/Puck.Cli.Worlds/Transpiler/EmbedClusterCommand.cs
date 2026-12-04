@@ -16,15 +16,15 @@ internal static class EmbedClusterCommand {
         var clusters = CliOptions.Count<int>(name: "--clusters", description: "Number of centroids.", minimum: 1);
         clusters.Required = true;
         var epochs = CliOptions.Count(defaultValue: 3, description: "Number of passes over the input.", minimum: 1, name: "--epochs");
-        var seed = new Option<int>("--seed") { Description = "Seed for initialization, shuffling and donor selection." };
+        var seed = CliOptions.Count(name: "--seed", description: "Seed for initialization, shuffling and donor selection.", minimum: int.MinValue);
         var batchSize = CliOptions.OptionalCount<int>(name: "--batch-size", description: "Override the automatic mini-batch size.", minimum: 1);
-        var peakStep = new Option<double?>("--peak-step") { Description = "Override the automatic starting EMA step (0 < step <= 1)." };
+        var peakStep = CliOptions.Amount(name: "--peak-step", description: "Override the automatic starting EMA step (0 < step <= 1).", minimum: double.Epsilon, maximum: 1.0);
         var finalization = new Option<EMeansFinalization>("--finalization") { Description = "LastEpochMean (default), SlowAverage, or TrainingAverage." };
         var fork = new Option<bool>("--fork") { Description = "Fork a large batch's assignment across idle processors; the codebook is the same either way." };
-        var halfLife = new Option<double>("--slow-half-life") { Description = "SlowAverage half-life in epochs.", DefaultValueFactory = _ => 0.5 };
+        var halfLife = CliOptions.Amount(name: "--slow-half-life", description: "SlowAverage half-life in epochs.", minimum: double.Epsilon, defaultValue: 0.5);
         var table = new Option<string?>("--puck-table") { Description = "Print a .puck Int table body with the given row name instead of a JSON codebook." };
         var centroids = new Option<string?>("--centroids") { Description = "Print the codebook as a .puck table of positions with the given row name, for a euclidean space; needs --scale." };
-        var scale = new Option<decimal?>("--scale") { Description = "The euclidean space's scale: each centroid coordinate is rounded half to even to a multiple of it, within ±127 steps." };
+        var scale = CliOptions.Amount(name: "--scale", description: "The euclidean space's scale: each centroid coordinate is rounded half to even to a multiple of it, within ±127 steps.", minimum: double.Epsilon);
         var centroidSpace = new Option<string?>("--centroid-space") { Description = "The euclidean space the printed centroid table names in its space(...) modifier." };
         var command = new Command("cluster", "Bake an unnormalized Euclidean e-means codebook from a fixed dataset.") {
             input, space, clusters, epochs, seed, batchSize, peakStep, finalization, fork, halfLife, table, centroids, scale, centroidSpace,
@@ -39,11 +39,11 @@ internal static class EmbedClusterCommand {
                 BatchSize: parse.GetValue(batchSize),
                 PeakStep: parse.GetValue(peakStep),
                 Finalization: parse.GetValue(finalization),
-                SlowHalfLifeEpochs: parse.GetValue(halfLife),
+                SlowHalfLifeEpochs: parse.GetValue(halfLife) ?? 0.5,
                 Fork: parse.GetValue(fork)
             ),
             table: parse.GetValue(table),
-            centroids: new CentroidTable(Name: parse.GetValue(centroids), Scale: parse.GetValue(scale), Space: parse.GetValue(centroidSpace)),
+            centroids: new CentroidTable(Name: parse.GetValue(centroids), Scale: (decimal?)parse.GetValue(scale), Space: parse.GetValue(centroidSpace)),
             cancellationToken: cancellationToken
         ).ConfigureAwait(false));
 
@@ -56,9 +56,6 @@ internal static class EmbedClusterCommand {
         try {
             if ((centroids.Name is not null) != (centroids.Scale is not null)) {
                 throw new FormatException("--centroids and --scale go together: a centroid table is written on its space's scale.");
-            }
-            if (centroids.Scale is <= 0m) {
-                throw new FormatException("--scale must be positive.");
             }
             if ((table is not null) && (centroids.Name is not null)) {
                 throw new FormatException("--puck-table prints labels and --centroids prints positions; ask for one.");

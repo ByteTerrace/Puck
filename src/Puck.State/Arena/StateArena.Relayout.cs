@@ -172,7 +172,9 @@ public sealed partial class StateArena {
         m_historyCursors = source.m_historyCursors;
         m_laneNumbers = source.m_laneNumbers;
         m_laneRoster = source.m_laneRoster;
+        source.m_layout.Claim(owner: this, from: source);
         m_layout = source.m_layout;
+        m_vectorSectionBytes = source.m_vectorSectionBytes;
         m_carried = source.m_carried;
         m_nextSlots = source.m_nextSlots;
         m_previousSlots = source.m_previousSlots;

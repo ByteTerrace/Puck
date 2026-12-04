@@ -300,25 +300,16 @@ placements {
 // on a world axis; it is solid, nobody's to engage, and shows the test pattern.
 let physicsScreenTurn = physicsScreen.yaw * pi / 180
 screens [
-  {
-    index: 0
-    origin [physicsScreen.x, physicsScreen.y, physicsScreen.z]
-    right [cosine(physicsScreenTurn), 0, (0 - sine(physicsScreenTurn))]
-    up [(0.2 * sine(physicsScreenTurn)), 0.98, (0.2 * cosine(physicsScreenTurn))]
-    halfWidth: physicsScreen.halfWidth
-    halfHeight: physicsScreen.halfHeight
-    halfDepth: 0.06
+  fixedDisplay(
+    index: 0,
+    origin: [physicsScreen.x, physicsScreen.y, physicsScreen.z],
+    half: [physicsScreen.halfWidth, physicsScreen.halfHeight],
+    source: producer(id: "testPattern", settings: { width: 480, height: 320 }),
+    right: [cosine(physicsScreenTurn), 0, (0 - sine(physicsScreenTurn))],
+    up: [(0.2 * sine(physicsScreenTurn)), 0.98, (0.2 * cosine(physicsScreenTurn))],
+    depth: 0.06,
     round: 0.03
-    source: producer(id: "testPattern", settings: { width: 480, height: 320 })
-    luminance: displayLuminance
-    route {
-      engageable: false
-      engageRadius: 0
-    }
-    solid {
-      margin: 0
-    }
-  }
+  ) with { solid { margin: 0 } }
 ]
 
 // Each test is a fresh World, and `puck test worlds/debug/labs/physics.puck --reproduce` replays every tick of each

@@ -10,9 +10,9 @@ dotnet run --project src/Puck.AdvancedGamingBrick.Post -c Release -- --fetch-cor
 dotnet run --project src/Puck.AdvancedGamingBrick.Post -c Release -- --bios <GBA_bios.rom>
 ```
 
-The first command fills the local corpus cache from the archives pinned in
-[corpora.json](corpora.json); it is needed once per version bump. Without a
-BIOS the BIOS-dependent stages skip.
+The first command fills [the corpus cache](../Puck.Machines.Post/README.md#the-corpus-cache)
+from [corpora.json](corpora.json). Without a BIOS the BIOS-dependent stages
+skip.
 
 | Argument | Purpose |
 |---|---|

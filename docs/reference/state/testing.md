@@ -18,8 +18,6 @@ Start from what you changed. Most changes need more than one row.
 | A world's state, rules, or schedule | That world's [`test` blocks](#test-a-world-with-its-own-verdicts) through `puck test` | The rules reach the conclusions the world states about itself. |
 | Engine behavior that shipped games rely on | The [shipped-world state baselines](#compare-shipped-worlds-against-their-baselines) | What moved in each game's state after a fixed input sequence, as a reviewable diff. |
 | Behavior you can observe from the running `Puck.World` executable | The [canaries](#run-the-canaries) | Real-executable behavior, with a second leg that shows the proof can fail. |
-| Anything that reaches the state hash on a GPU path | [`puck parity`](#compare-state-hashes-across-backends) | Both GPU backends reach the same simulation-state hash at each capture. |
-| The cost schedule or its reference kernels | [`puck bench state-evidence`](#replay-the-cost-evidence) | The pinned instruction evidence still matches. |
 
 > [!IMPORTANT]
 > Determinism in Puck means reproducibility at a fixed code version: the same
@@ -47,7 +45,7 @@ dotnet test tests/Puck.State.Search.Tests/Puck.State.Search.Tests.csproj -c Rele
 
 | Suite | Covers |
 |---|---|
-| [Puck.State.Tests](../../../tests/Puck.State.Tests/README.md) | The data model, the arena and its journal scopes, `CellValue` kind admission, records and pools, expressions and functions, reductions, topologies, live zones, scheduling, and the cost schedule's evidence manifest. |
+| [Puck.State.Tests](../../../tests/Puck.State.Tests/README.md) | The data model, the arena and its journal scopes, `CellValue` kind admission, records and pools, expressions and functions, reductions, topologies, live zones, scheduling, and cost bounds. |
 | [Puck.State.Rules.Tests](../../../tests/Puck.State.Rules.Tests/README.md) | The rule compiler, atomic firing and savepoints, deferred arms, Level and Edge modes, rule groups, every compile-time refusal, and every transform kernel. |
 | [Puck.State.Topology.Tests](../../../tests/Puck.State.Topology.Tests/README.md) | Board queries, rays, and pattern words over lattice arenas. |
 | [Puck.State.Generators.Tests](../../../tests/Puck.State.Generators.Tests/README.md) | Generator families, draw-site cursors and masks, and Penrose patches. |
@@ -160,39 +158,6 @@ once. On a machine too busy to finish a leg before its manifest's
 `puck canary --jobs 1` to run the legs one at a time, or `--gpu-jobs 1` to
 keep one leg on the GPU at a time.
 
-## Compare state hashes across backends
-
-`puck parity` boots the authored parity world offscreen, once on Vulkan and once
-on Direct3D 12. At each scheduled capture, it checks that the frame has real
-content, that the two backends reached the same simulation-state hash bit for bit,
-and that the pixels agree within the per-tile thresholds in the world's
-contract. The state-hash verdict is the part that concerns the state system:
-simulation state must never depend on the GPU backend. The check needs both
-backends. See the [`puck parity` reference](../cli.md#puck-paritycross-backend-parity-over-the-authored-parity-world) and the
-[parity world](../../../experimental/tests/Puck.Parity/README.md).
-
-## Replay the cost evidence
-
-The rule work budget prices operations with a reference schedule whose evidence
-lives in `src/Puck.State/ReferenceSchedule.json`. When you change a reference
-kernel or the schedule, replay the pinned instruction evidence:
-
-```bash
-puck bench state-evidence
-```
-
-Replay checks instruction service only, not the kernels' lowering. When a
-change can move a kernel's path (the kernel or anything it calls, the pinned
-toolchain, or the capture tooling), recapture the evidence as well:
-
-```bash
-puck bench state-evidence --capture artifacts/state-evidence
-```
-
-[Rule analysis, scheduling, and work budgets](analysis.md) explains what the
-schedule prices, and the [`puck bench state-evidence` reference](../cli.md#puck-bench-state-evidence)
-covers the capture procedure.
-
 ## Know what isn't covered
 
 No single check covers the whole state contract, and a few areas have no
@@ -202,8 +167,10 @@ automated check at all:
   replays prove reproducibility at one code version.
 - **The complete engine contract** (every document schema, every operation on
   every host) has no end-to-end gate. The law suites cover each library's own
-  contracts, the canaries and test worlds cover the behaviors they name, and
-  `puck parity` covers the scenes its world authors.
+  contracts, and the canaries and test worlds cover the behaviors they name.
+- **Backend independence of state** has no automated check: nothing compares
+  the simulation-state hash a world reaches on Vulkan with the one it reaches
+  on Direct3D 12.
 - **Replay hashes** cover only the explicitly hashed state trajectory. Undo
   histories, checkpoint restore, and journals need their own assertions, which
   the law suites provide for the cases they name.

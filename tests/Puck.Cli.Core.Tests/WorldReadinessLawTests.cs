@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Puck.Hosting;
 using Puck.Testing;
 using Xunit;
 

@@ -321,6 +321,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 Carried: [],
                 Device: m_device,
                 DirectX: m_directX,
+                Generation: Generation,
                 Gpu: m_gpu,
                 InFlight: m_inFlight,
                 Instance: m_name,

@@ -290,6 +290,9 @@ public sealed partial class SdfMeshIrradiance {
             // A level the volume does not measure reads as unpublished, as the views read it (PublishedOf).
             rows[4 + 2 * level] = new(snapshot.Layout.Measures(level) ? snapshot.Layout.SpacingOf(level) : Vector3.Zero, 0);
         }
+        // The views' floor, which the probe kernels' reads of a written probe take as the views' do (SdfMeshProbeRelight.FloorRow,
+        // sdfMeshIrradianceFloor); at most 2^20, exact in a float lane.
+        rows[SdfMeshProbeRelight.FloorRow].W = snapshot.Floor;
         rows[9] = new(AxisTotals[0], AxisTotals[1], AxisTotals[2], AxisTotals[3]);
         rows[SdfMeshProbeRelight.EpochRow] = new(AxisTotals[4], AxisTotals[5], (uint)lighting.Epoch & SdfMeshIrradianceProbe.EpochMask, lighting.Emitters.Length);
         for (var i = 0; i < lighting.SkyTexels.Length; i++) { rows[SdfMeshProbeRelight.SkyRow + i] = new(lighting.SkyTexels[i], 0); }

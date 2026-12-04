@@ -49,6 +49,49 @@ public static class McpCommand {
             return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: no Release build of {world.Checkout}'s current sources could be made, so no World was started: {error}");
         }
 
+        // A start for measurement takes the machine's quiet reservation first, as `puck lease quiet` does: it drains every
+        // heavy, build and gpu holder, waits for an idle machine and records the background load it settled at, and is held
+        // with what it drained until the World exits. The World runs beneath this process, so every timing it stamps reads
+        // the reservation as its own (Puck.Hosting.QuietReservation).
+        CliLease? reservation = null;
+
+        if (world.Measure) {
+            string? unsettled;
+
+            stage(obj: "quiet");
+            try {
+                reservation = await CliLease.AcquireQuietAsync(
+                    ancestor: Puck.Hosting.ProcessInspection.IsAncestor,
+                    cancellationToken: cancellationToken,
+                    checkout: world.Checkout,
+                    clock: TimeProvider.System,
+                    holder: world.Holder,
+                    lane: world.Lane,
+                    progress: stage,
+                    root: await CliLease.RootAsync(cancellationToken: cancellationToken, checkout: world.Checkout).ConfigureAwait(continueOnCapturedContext: false),
+                    wait: world.Wait
+                ).ConfigureAwait(continueOnCapturedContext: false);
+
+                var settled = await Puck.Cli.Host.HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: TimeProvider.System, progress: Console.Error, settle: MeasureSettle, timeout: (world.Wait + MeasureSettle)).ConfigureAwait(continueOnCapturedContext: false);
+
+                unsettled = settled.Refusal;
+                if (unsettled is null) { reservation.RecordBaseline(baseline: settled.Baseline); }
+            } catch (TimeoutException exception) {
+                unsettled = $"the quiet reservation was not granted ({exception.Message})";
+            } catch {
+                reservation?.Dispose();
+                build.Dispose();
+
+                throw;
+            }
+            if (unsettled is not null) {
+                reservation?.Dispose();
+                build.Dispose();
+
+                return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: {unsettled}, so no World was started for measurement. Retry the start, or start without measure.");
+            }
+        }
+
         WorldLaunch launch;
 
         try {
@@ -79,22 +122,26 @@ public static class McpCommand {
                 Holder = world.Holder,
                 Lane = world.Lane,
                 OwnerDevices = world.OwnerPlay,
+                Reserved = (reservation is not null),
                 Shape = shape,
                 StateDirectory = world.StateDirectory,
                 WorkingDirectory = world.Checkout,
                 World = world.Document,
             }, stage: stage).ConfigureAwait(continueOnCapturedContext: false);
         } catch (TimeoutException exception) {
+            reservation?.Dispose();
             build.Dispose();
 
             return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the GPU lease was not granted, so no windowed World was started ({exception.Message}). Retry the start, or start headless.");
         } catch (HostAdmissionRefusedException exception) {
+            reservation?.Dispose();
             build.Dispose();
 
             return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: ((exception.Reason is { } never)
                 ? $"Refused: {never}, so no World was started; no wait would admit it."
                 : $"Refused: the host had no memory, commit or disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck host load` reports CAPACITY."));
         } catch {
+            reservation?.Dispose();
             build.Dispose();
 
             throw;
@@ -103,8 +150,9 @@ public static class McpCommand {
         try {
             var process = launch.StartRedirected(gpu: out var gpu, readiness: out var readiness);
 
-            return new OperatorWorldStart(Build: build.Path, Lease: new Leases(build: build, gpu: gpu), Process: process, Refusal: null) { Observe = readiness.Observe, Settle = () => Puck.Cli.Host.HostStartTracker.Session.Finish(process: process, readiness: readiness) };
+            return new OperatorWorldStart(Build: build.Path, Lease: new Leases(build: build, gpu: gpu, reservation: reservation), Process: process, Refusal: null) { Observe = readiness.Observe, Settle = () => Puck.Cli.Host.HostStartTracker.Session.Finish(process: process, readiness: readiness) };
         } catch (Exception exception) when ((exception is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)) {
+            reservation?.Dispose();
             build.Dispose();
 
             return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the World could not be launched ({exception.Message}).");
@@ -112,11 +160,18 @@ public static class McpCommand {
             launch.Dispose();
         }
     }
-    // The build and GPU leases a started World runs under, released together once it has exited.
-    private sealed class Leases(WorldBuild build, IDisposable? gpu) : IDisposable {
+    // How long a measurement start waits for the machine to stay idle before it launches, as `puck measure run` does.
+    private static readonly TimeSpan MeasureSettle = TimeSpan.FromSeconds(seconds: 30);
+    // The build and leases a started World runs under, released together once it has exited: the GPU lease of a windowed
+    // World, or the quiet reservation of one started for measurement.
+    private sealed class Leases(WorldBuild build, IDisposable? gpu, IDisposable? reservation) : IDisposable {
         public void Dispose() {
             try {
-                gpu?.Dispose();
+                try {
+                    gpu?.Dispose();
+                } finally {
+                    reservation?.Dispose();
+                }
             } finally {
                 build.Dispose();
             }
