@@ -47,8 +47,8 @@ its sill. The rim close-up supplies the surface and channels hidden from below.
 ## The lake, the glacier and the cradle
 
 The sheet the rim view is built and judged against. Every proportion is the
-authored world's own number (`worlds/debug/water-site.puck`,
-`worlds/debug/glacier-site.puck`); the real references say what each trait must
+authored world's own number (the old debug world's, prior art in
+`experimental/debug-world/water-site.puck` and `glacier-site.puck`); the real references say what each trait must
 look like, and panel 2 sets the palette and the composition.
 
 References opened for it: the Wikipedia pages on

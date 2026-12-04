@@ -887,7 +887,7 @@ Run `puck sweep --plan worlds/debug/<plan>.sweep.json --world <source>`:
 
 | Plan | Source | Rows demonstrated |
 |---|---|---|
-| `input-genre-debug` | `worlds/debug/input-genre-debug.puck` | Third-person run/autorun continuity and neutral board entry. |
+| `input-genre-debug` | `experimental/debug-world/input-genre-debug.puck` (prior art) | Third-person run/autorun continuity and neutral board entry. |
 | `input-genres` | `worlds/debug/input-genre-controls.puck` | Independent twin-stick aim, held fire across ability/weapon switches without a new edge, relative look consumed once, 64 live buttons, and menu navigation kept while confirm releases. |
 | `input-genre-patterns` | `worlds/debug/input-pattern-tests.puck` | Fighting motion and buffered attack. |
 | `input-genre-continuity` | `worlds/debug/input-continuity-tests.puck` | Rhythm hold and fighting charge with original origins and one real release. |

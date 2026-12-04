@@ -567,7 +567,7 @@ live and saved writes the new angle into the call (a stdin-script boot with
 4. `world.save`'s inverse for a `relativeTo` row (the rigid frame's inverse).
 
 Finish line: the corpus pair holds; `puck migrate relative-placement
-worlds/debug/avatars --check` proves the Moth's arm and leg sources compile to
+worlds/gallery/avatars --check` proves the Moth's arm and leg sources compile to
 the documents they did; a fixture child edited live and saved writes the
 relative offset.
 

@@ -33,12 +33,11 @@ end freezes the whole transform; a refused stamp rewinds the whole firing.
 
 ## Tick-exact debug capture
 
-While the gallery ruling stands, use the manual steps below, which run on any
-World: `puck motion` boots the world `--world` names (required) and runs the
-scenario file `--scenarios` names (required). A scenario file is written for the
+While no live world authors a `motion` layout, use the manual steps below, which
+run on any World: `puck motion` boots the world `--world` names (required) and runs
+the scenario file `--scenarios` names (required). A scenario file is written for the
 `motion` layout of one world; the old debug world's manifest and studio layout sit in
-`experimental/debug-world/` as prior art, and no live world authors that layout yet,
-so a motion run needs a world that does.
+`experimental/debug-world/` as prior art, so a motion run needs a world that authors one.
 Once a live world authors one, start with `puck motion`.
 It is this procedure as one command: it boots a
 World of its own, runs the scenarios of the file named
@@ -129,7 +128,7 @@ call instead.
 4. Each settled still holds the World at its tick until a frame of that tick
    serves it, and stderr carries `[still] <path> tick=<T> hash=<capture hash>
    pose=<pose hash> shown=<T>`; `slots` adds `<stem>-<camera>.png` per slot of
-   the active layout (`studio.puck`'s `motion` layout: four cameras riding body
+   the active layout (a `motion` layout such as the prior-art `experimental/debug-world/studio.puck`'s: four cameras riding body
    0). `puck_capture_frame` with `tick: <T>` is the same still as an MCP image,
    its output carrying the same stamp.
 

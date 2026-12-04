@@ -601,7 +601,7 @@ across a benchmark chapter and divided by the frames.
       derivation reads only what `Freeze` took on the owning thread. A version
       that landed requested fields a step later and held the body meanwhile
       made residency state a checkpoint does not carry, and
-      `puck test worlds/debug/city-tests.puck --reproduce` diverged at its
+      `puck test experimental/debug-world/city-tests.puck --reproduce` (a prior-art test world, no longer run) diverged at its
       first tick; that version is gone. `physics.navigation.field-waits`
       counts the reads that held a step.
     - **A tick's own forks run across the workers.** Built. The step thread

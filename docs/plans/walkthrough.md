@@ -37,7 +37,7 @@ The one block is played by existing verbs:
 
 | Run | Verb | What it shows |
 |---|---|---|
-| Headless | `puck test worlds/debug/walkthrough-tests.puck --reproduce` (and the sweep's scenarios, whose `*-tests.puck` glob includes it) | The segment arrives, and its input reproduces every authority tick from the checkpoint. |
+| Headless | `puck test experimental/debug-world/walkthrough-tests.puck --reproduce` (prior art, no longer run; the sweep's scenarios glob `*-tests.puck`) | The segment arrives, and its input reproduces every authority tick from the checkpoint. |
 | Windowed | `puck sweep --tour`, a tour stop naming the block as its `route` | A settled still of each exhibit the walk shows on a display's turntable, its console's screen below it (the copy says what to look for); `off course` when the walker stood off the exhibit's spawn point or missed the arrival; the mesh audit's topology defects for each exhibit's prototype; `host.frames` over the segment. |
 | Windowed, as a player takes it | `puck bench frames --window`, the same stop | The stop's timeline display-paced with nothing settled first, its slowest frame, the counters' change and a presented burst across it. The streaming plan's [seam walk](streaming-and-memory.md#the-seam-walk) is the debug world's `seams` route, which `puck benchmark` plays. |
 
@@ -60,7 +60,7 @@ judged by the headless run alone.
 **Where the guarantee stops.** Three couplings are held by hand and are
 caught, not enforced:
 
-- A capture's tick offset in `worlds/debug/sweep.json` is chosen to fall at one
+- A capture's tick offset in the old tour (prior art, `experimental/debug-world/sweep.json`) is chosen to fall at one
   of the program's rests. A retimed program moves the walker away from the
   still's exhibit, which the capture reports as `off course` (its distance from
   the exhibit's spawn point past its tolerance), never as a silently wrong

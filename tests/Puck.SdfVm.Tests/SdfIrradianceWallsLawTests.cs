@@ -53,7 +53,7 @@ public sealed class SdfIrradianceWallsLawTests : SdfMeshIrradianceTestBase {
         Assert.True(condition: (worst <= 0.001f), userMessage: $"{tier}: outdoor share {worst} at {worstAt}: {string.Join(separator: " | ", values: volume.DescribeProbes(normal: Vector3.UnitY, point: worstAt))}");
     }
 
-    // The debug world's Wonderland room (worlds/debug/wonderland.puck): floor, four walls 0.3 m thick with a doorway in the
+    // The old debug world's Wonderland room (prior art, experimental/debug-world/wonderland.puck): floor, four walls 0.3 m thick with a doorway in the
     // south one, and a roof, on open ground 5 cm under the room's floor; no light but the sky. The camera stands where the
     // rendering skill's teal corner check poses it.
     private static SdfFrame Room() {
