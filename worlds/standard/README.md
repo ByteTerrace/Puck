@@ -72,8 +72,9 @@ it admits, the partner's grant it follows, and whether the agreement stands),
 `offerAgreement` the rule template the offering rule splices in, and
 `agreementGrants` in the granting world (the offer it follows, its grant under
 its own lease, and its refusal row). A door onto another world, a trade or any
-handshake across worlds imports it under a name of its own; the debug world's
-moon doors are two (`../debug/moon-door.puck`, `../debug/moon.puck`).
+handshake across worlds imports it under a name of its own; the old debug
+world's moon doors are two, prior art in `experimental/debug-world/moon-door.puck`
+and `moon.puck`.
 
 [companion.puck](companion.puck) is the companion, one per owner: `companionDesign`
 once (its creation, flight kit, the world's interests and the guide commands),

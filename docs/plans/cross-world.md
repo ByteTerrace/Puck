@@ -9,8 +9,11 @@ working in the debug world, never left as plumbing that only a test reaches.
 This page is the feature's plan: the five interactions, what each is made of,
 the check that shows each working, and what is left. The interactions marked
 built were built and checked on the old debug world, now prior art in
-`experimental/debug-world/`; each is rebuilt in a live world (the moon
-package first, the wave's goal 3) before it counts as built again. The settled design is in
+`experimental/debug-world/`; each is rebuilt in a live world before it counts
+as built again. The moon package (`worlds/moon`) and the fresh debug world's
+link to it (`worlds/debug/moon-link.puck`) rebuild interactions 1 and 5, and a
+door that always stands open in place of interaction 2's doors opened in play.
+The settled design is in
 [the decision register](../decisions/worlds-and-federation.md#reading-and-acting-across-worlds);
 the world model it rests on is [Worlds and federation](../architecture/worlds.md#the-idea-in-plain-terms).
 
@@ -50,7 +53,7 @@ own program, through the taped mutation door every submission uses
 | 2 | A door onto another world opened in play | Built in part: `portal.open`, `portal.gate`, a door bound to its opener, the far world's socket and a lease on each side, all on followed rows, authored as the standard's agreement template (`worlds/standard/agreement.puck`); two doors, the moon painting in the painting wing (`moonDoor`) and a standing frame on the launch field (`valleyDoor`), each with its own socket on the moon; a shut door holds no session | `experimental/debug-world/moon-door-tests.puck --reproduce` (prior art): a press on a door's step gives `<door>Offer` 1, the moon's `<door>Grant` 1 and `<door>Open` 1; walking in lands the seat at that door's socket on the moon; a closed door holds the body at the wall |
 | 3 | A body across a joined seam keeps its own looks | Not built | A seat crossing a joined ground seam is drawn with its creation look in the boot scene (a capture), and the neighbour's bodies inside the band are drawn as themselves |
 | 4 | Crossing pre-start | Not built; the window's second residency is the RTX 2060 memory lane's | `world.residency` before and after a crossing names no residency created on the crossing frame; the crossing frames' produce in a quiet window |
-| 5 | Acting across worlds | Built: the moon beacon switch beside the moon painting lights the moon's beacon by the moon's own rule | A seat's press at the switch: debug `moonBeacon` 1, the moon's `moonBeacon` 1 and `beaconPower` 40000; a capture through the moon painting or on the moon's pad shows the lit lamp |
+| 5 | Acting across worlds | Built: the moon beacon switch beside the debug world's moon door lights the moon's beacon by the moon's own rule | A seat's press at the switch: debug `moonBeacon` 1, the moon's `moonBeacon` 1 and `beaconPower` 40000; a capture through the moon door's glass or on the moon's pad shows the lit lamp |
 
 Each interaction also has to survive the remote topology
 (`puck benchmark --route gallery --remote local`, or the route of the world
