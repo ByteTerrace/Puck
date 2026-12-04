@@ -97,6 +97,37 @@ public sealed class WorldInstance : IDisposable {
     /// <see cref="ScheduleAccumulatorTicks"/> already holds (no skew). Default <see langword="false"/>: an instance
     /// runs the instant it is admitted, exactly as before this lever existed.</summary>
     public bool IsPaused { get; set; }
+    /// <summary>Gets or sets this row's in-session history (<c>world.history</c>), or <see langword="null"/> for a row
+    /// none was opened on. The desktop's boot row carries the host's own; another row gains one the first time
+    /// <c>world.history on instance:&lt;name&gt;</c> addresses it (<see cref="WorldHistory.TryOpen"/>), and it is switched
+    /// off when the row retires.</summary>
+    public WorldHistory? History { get; set; }
+    /// <summary>Arms the live pause lever (<see cref="IsPaused"/>). Refuses a world that authors
+    /// <c>simulation.rateHz</c> 0, which never steps by the document's own durable stop, so the lever would only
+    /// duplicate that under a misleading name. Pausing a paused row succeeds.</summary>
+    /// <param name="reason">The refusal, naming the rule, on failure.</param>
+    /// <returns><see langword="true"/> when the lever is armed.</returns>
+    public bool TryPause(out string reason) {
+        if (Server.Configuration.SimulationRateHz <= 0) {
+            reason = $"'{Name}' authors simulation.rateHz 0 — it never steps by the document's own durable stop, so the live pause lever exists only for a world that would otherwise be stepping (see world.rate)";
+
+            return false;
+        }
+
+        IsPaused = true;
+        reason = string.Empty;
+
+        return true;
+    }
+    /// <summary>Releases the live pause lever, resuming the row's schedule where its accumulator held it.</summary>
+    /// <returns>Whether the lever was holding the row.</returns>
+    public bool Resume() {
+        var wasPaused = IsPaused;
+
+        IsPaused = false;
+
+        return wasPaused;
+    }
     /// <summary>This instance's own transport — see this type's constructor remarks.</summary>
     public IServerLink Link { get; }
     /// <summary>Gets the link a console submits to this instance through: its <see cref="ConsoleLink"/>, which registers
@@ -221,6 +252,7 @@ public sealed class WorldInstance : IDisposable {
     /// names the stop (<see cref="WorldServer.Stop"/>), <see cref="Retired"/> is cancelled, and what the instance owns
     /// is disposed. A boot instance's machine host belongs to the container and outlives the entry.</summary>
     public void Dispose() {
+        History?.Off();
         Server.Stop(reason: $"instance '{Name}' stopped");
 
         // Cancelled, never disposed, so a late reader of Retired still gets the cancelled token.

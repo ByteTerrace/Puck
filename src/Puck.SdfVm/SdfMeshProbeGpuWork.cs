@@ -70,6 +70,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private bool m_stopping;
     private GpuRegion? m_feedback;
     private bool m_feedbackClearOwed;
+    // The epoch era (SdfMeshIrradiance.EraOf) of the relight whose clear of the feedback table last completed. A relight
+    // of another era clears the table before it writes, alone, so the table never holds a probe of an era before the one
+    // its writers relight under. Relights are taken in the order they began, so a relight of an earlier era never records
+    // after one of a later era's clear. Changed only by Complete, while the clearing relight runs alone.
+    private int m_clearedEra;
     // Whether a relayout's old feedback table waits in the tables' retirement, and the callback that clears this when the
     // retirement releases it.
     private bool m_feedbackRetiring;
@@ -210,7 +215,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // (RecordLights).
     internal Call Relight(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<uint> input, Vector4[] lighting,
         int volumeWords, uint hitCapacity, ReadOnlyMemory<long> rays, ReadOnlyMemory<int> destinations, int geometry, int window,
-        OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables) {
+        OwnedBuffer<uint> rows, Answers answer, SdfMeshProbeLightTables lightTables, int era) {
         var batch = new RelightBatch(Probes: origins.Length);
 
         return Begin(count: origins.Length, parts: answer.Parts, rows: rows, rowWords: SdfMeshProbeRelight.ResultWords, next: start => {
@@ -227,7 +232,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 Input = input.Slice(start: (start * SdfMeshProbeRelight.InputWords), length: ((end - start) * SdfMeshProbeRelight.InputWords)),
                 Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken,
                 Batch = batch, Commits = last, Destinations = (last ? destinations : default), CacheInput = (last ? input : default), Geometry = geometry, Window = window,
-                LightTables = (last ? lightTables : null),
+                LightTables = (last ? lightTables : null), Era = era,
             };
         });
     }
@@ -672,7 +677,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (query.RecordSlots is not null) { return true; }
         if ((query.HitCapacity != 0) && (m_hitCacheOwed || m_hitCache.NeedsFit(HitCacheBytes(query.HitCapacity)))) { return true; }
         if (query.CameraSample) { return (m_cameraSampleCacheOwed || m_cameraSampleCache.NeedsFit(CameraSampleCacheBytes(query))); }
-        if (query.Batch is { } batch) { return (m_feedbackClearOwed || (m_feedbackWords != query.VolumeWords) || m_batchOutput.NeedsFit(BatchOutputBytes(batch.Probes))); }
+        if (query.Batch is { } batch) { return (m_feedbackClearOwed || (query.Era != m_clearedEra) || (m_feedbackWords != query.VolumeWords) || m_batchOutput.NeedsFit(BatchOutputBytes(batch.Probes))); }
         return false;
     }
     // The bytes of the service's caches: the one statement of their sizes, which the residency's lighting reservation
@@ -739,9 +744,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (compute) { FitLights(bytes: (keys ? ((ulong)query.LightTables!.TotalWords * sizeof(uint)) : ((ulong)SdfMeshProbeLightMasks.HeaderWords * sizeof(uint)))); }
         originTable.Write<Vector4>(query.Origins.Span);
         // New device feedback reads as unwritten until measured batches commit. The first clear is exclusive and stays
-        // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage.
+        // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage. The first
+        // relight of a new epoch era clears it the same way (m_clearedEra).
         if (relight) {
-            if (m_feedbackClearOwed) {
+            if (m_feedbackClearOwed || (query.Era != m_clearedEra)) {
                 var buffer = m_feedback!.Buffer(0);
                 recording.Recorder.TransitionBuffer(recording.CommandBuffer, buffer.BufferHandle,
                     GpuAccess.None, GpuAccess.CopyWrite, GpuStage.TopOfPipe, GpuStage.Transfer);
@@ -1035,7 +1041,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var query = (Job)job;
         // The job ran: what it initialized stands.
         if (query.ClearsHitCache) { m_hitCacheOwed = false; }
-        if (query.ClearsFeedback) { m_feedbackClearOwed = false; }
+        if (query.ClearsFeedback) {
+            m_feedbackClearOwed = false;
+            m_clearedEra = query.Era;
+        }
         if (query.FillsCameraSampleCache) { m_cameraSampleCacheOwed = false; }
         // The masks the job keyed hold every slot's mask: the World sets bind them, unless a later growth replaced them.
         if ((query.KeyedLights is { } keyed) && ReferenceEquals(objA: keyed, objB: m_lights.Buffer)) {
@@ -1340,6 +1349,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // or null for the software walk.
         public long Serial;
         public Top? Top;
+        // A relight's epoch era (SdfMeshIrradiance.EraOf), whose first relight clears the feedback table (m_clearedEra).
+        public int Era;
     }
     // One relight batch's jobs share it: its probes, and whether a job of it was cancelled or handed back, which cancels
     // the batch's commit (TryTake), so the commit never copies a row no job of the batch wrote.

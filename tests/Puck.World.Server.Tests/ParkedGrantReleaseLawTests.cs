@@ -96,9 +96,8 @@ public sealed class ParkedGrantReleaseLawTests {
     private static bool Holds(WorldFixture fixture, Principal principal, WorldCapability capability, GrantSubject subject) =>
         fixture.Server.Grants.Held(grantee: principal).Contains(value: (capability, subject));
     private static WorldPeerEventEntry PeerEntry(Principal peer) => new(
-        BodyIndex: PeerBodyIndex,
+        BodyIndex: peer.Index,
         Source: IntentSource.Live,
-        Identity: peer,
         Admission: (WorldAdmissionFacts.Empty with {
             Generation = peer.Generation,
             IdentityDomain = "test",

@@ -60,7 +60,7 @@ internal static class WindowedHostFixture {
         public void BeginFrame(uint width, uint height) => throw new InvalidOperationException(message: "The fixture's window is closed; no frame should begin.");
         public void Deactivate() { }
         public void Dispose() => DisposeCalls++;
-        public void Present(Surface surface) => throw new InvalidOperationException(message: "The fixture's window is closed; nothing should present.");
+        public bool Present(Surface surface) => throw new InvalidOperationException(message: "The fixture's window is closed; nothing should present.");
     }
     /// <summary>A device context whose drains are counted and fail, as a failing teardown step; it has no services, the
     /// way a device that never came up has none to give a consumer that asks.</summary>

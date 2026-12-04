@@ -27,9 +27,9 @@ namespace Puck.World;
 /// <param name="renderProbe">The optional live presentation inventory; absent in a headless host.</param>
 /// <param name="gamepads">The optional hardware manager <c>world.devices</c> reads each gamepad's battery and
 /// accessories from; absent in a headless host or off Windows.</param>
-/// <param name="instances">The running instances a trailing <c>instance:&lt;name&gt;</c> addresses; absent, the token
+/// <param name="authority">The console's resolver of a trailing <c>instance:&lt;name&gt;</c> token; absent, the token
 /// names no instance.</param>
-public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, WorldInstanceHost? instances = null) : ICommandModule {
+public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServer server, IServerLink link, WorldRenderProbe? renderProbe = null, GamepadManager? gamepads = null, IWorldConsoleAuthority? authority = null) : ICommandModule {
     private WorldPopulation Population => server.Population;
 
     private static readonly CommandForms WorldPopulationForms = CommandForms.Of(verb: "world.population", "[count] [idle|producer:<name>]");
@@ -44,13 +44,12 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var count = args.Count;
 
         if ((count > 0) && WorldArgs.IsInstanceToken(token: args[(count - 1)])) {
-            if (instances is null) {
+            if (authority is null) {
                 return CommandResult.Error(output: $"[{WorldNavigationForms.Verb}: this host runs no instances]");
             }
-            if (!WorldInstanceArgs.TryResolveInstance(error: out var tokenError, instance: out instance, instances: instances, token: args[(count - 1)], verb: WorldNavigationForms.Verb)) {
-                return tokenError!.Value;
+            if (!authority.TryResolveInstanceToken(args: in args, context: context, count: out count, error: out var tokenError, named: out instance, verb: WorldNavigationForms.Verb)) {
+                return tokenError;
             }
-            count--;
         }
 
         var target = (instance?.Server ?? server);

@@ -16,13 +16,16 @@ public interface IVulkanFramePresenter {
     /// <param name="logicalDevice">The logical device the frame is rendered on.</param>
     /// <param name="recordAcquiredImage">A callback that records the command buffer for the acquired image, given its index.</param>
     /// <param name="swapchain">The swapchain presented to.</param>
+    /// <param name="waits">Whether the frame waits, for a bounded time, for its slot's fence and a swapchain image rather
+    /// than skipping at once when either is not ready: a frame that must replace what the display shows.</param>
     /// <returns>An outcome describing whether the frame was presented, skipped, or requires swapchain or device recreation.</returns>
     VulkanFramePresentationOutcome Present(
         VulkanCommandResources commandResources,
         VulkanFrameSynchronization frameSynchronization,
         VulkanLogicalDevice logicalDevice,
         Action<uint> recordAcquiredImage,
-        VulkanSwapchain swapchain
+        VulkanSwapchain swapchain,
+        bool waits = false
     );
     /// <summary>Gets the last display-confirmed present count and its timestamp (in <see cref="System.Diagnostics.Stopwatch"/>
     /// ticks) from closed-loop present-wait timing, for the host pacer to phase-lock to.</summary>

@@ -8,9 +8,10 @@ namespace Puck.DirectX.Presentation;
 /// </summary>
 public interface IDirectXCommandListRecorder {
     /// <summary>
-    /// Records the render-target transition, viewport, scissor, and every
+    /// Records the render-target transition, a clear to opaque black, viewport, scissor, and every
     /// <see cref="DirectXDrawCommand"/> in <paramref name="drawCommands"/> into
-    /// <paramref name="commandListHandle"/>, then emits the final transition to present state.
+    /// <paramref name="commandListHandle"/>, then emits the final transition to present state. An empty
+    /// <paramref name="drawCommands"/> records the cleared back buffer alone.
     /// </summary>
     /// <param name="commandListHandle">An open <c>ID3D12GraphicsCommandList*</c>.</param>
     /// <param name="backBufferHandle">The <c>ID3D12Resource*</c> of the current back buffer; used for the resource-barrier pair.</param>

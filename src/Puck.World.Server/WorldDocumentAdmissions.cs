@@ -16,8 +16,9 @@ public enum WorldDocumentAdmissionState : byte {
     Refused,
 }
 
-/// <summary>Admits the documents a host's observations and adjacencies start: a portal's or a screen's session, a sky
-/// layer's, an adjacency's neighbour and a followed row's leader. Reading, composing, parsing and validating a document
+/// <summary>Admits the documents a host's observations and adjacencies start: a portal's or a screen's session, and a sky
+/// layer's, an adjacency's neighbour and a followed row's leader where the destination starts for those standing reads
+/// (<see cref="WorldDestination.Starts"/>). Reading, composing, parsing and validating a document
 /// (<see cref="WorldDefinitionLoader.TryLoadFileForAdmission"/>) runs on the thread pool
 /// (<see cref="BackgroundBuild{T}"/>); the host pump only asks and takes the answer at a boundary.</summary>
 /// <remarks>

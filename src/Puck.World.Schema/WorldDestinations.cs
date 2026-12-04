@@ -90,12 +90,20 @@ public abstract record WorldGroupSelector {
 /// <see cref="WorldGroupSelector"/>). Required exactly when <paramref name="Scope"/> is
 /// <see cref="WorldDestinationScope.Group"/> — a selector on any other scope, or a group scope with none, refuses by
 /// name (see <see cref="WorldDefinitionValidator"/>).</param>
+/// <param name="Starts">Whether this world's standing reads of the destination start its world when none runs. A
+/// standing read is a link a world holds for as long as it runs, opened and closed by nothing: a followed row
+/// (<see cref="WorldStateFollow"/>), a sky view (<see cref="WorldRenderSkyLayer.View"/>) and an adjacency's neighbour
+/// (<see cref="WorldAdjacency"/>). Absent, the neutral default, a standing read reads the destination only while
+/// something else runs it (a traveller's arrival, a door's or a screen's window, the host) and starts nothing, so
+/// starting a world never starts every world its links reach. A traveller's crossing and a window a world places start
+/// the destination whatever this says.</param>
 public sealed record WorldDestination(
     SafeName Name,
     [property: DocumentText("a world reference name")] string Reference,
     WorldDestinationDurability Durability,
     WorldDestinationScope Scope = WorldDestinationScope.Global,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldGroupSelector? Selector = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldGroupSelector? Selector = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Starts = false
 );
 /// <summary>The document/console token map for <see cref="WorldDestinationDurability"/>/<see cref="WorldPortalTravel"/>/
 /// <see cref="WorldPortalArrival"/>

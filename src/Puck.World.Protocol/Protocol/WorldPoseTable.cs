@@ -59,6 +59,8 @@ public sealed class WorldPoseTable {
     // The writer's map for the next collection, never yet published (PublishInhabitants).
     private Dictionary<string, int>? m_inhabitantScratch;
     private bool m_inhabitantsMoved;
+    // Set by Restart until the next Complete: every admission of that delivery seeds.
+    private bool m_restarting;
 
     // Every per-entity column at one length. The writer fills a grown copy before publishing it.
     private sealed class Columns {
@@ -183,6 +185,7 @@ public sealed class WorldPoseTable {
         }
 
         ActiveChanged = activeChanged;
+        m_restarting = false;
         m_live.Clear();
         foreach (var index in m_seen.Members) { _ = m_live.Add(index: index); }
         if (preserved >= 0) { _ = m_live.Add(index: preserved); }
@@ -236,6 +239,11 @@ public sealed class WorldPoseTable {
     /// a presentation-side follower reseeds across.</summary>
     /// <param name="index">The 0-based entity index, within <see cref="Capacity"/>.</param>
     public void Discontinue(int index) => m_columns.PoseEpoch[index]++;
+    /// <summary>Starts every body's interpolation over: the next delivery seeds each slot it admits, as a body's first
+    /// admission does (<see cref="WorldPoseStep.Seeded"/>), and retires the rest as any delivery does. Called when what
+    /// the table holds belongs to a timeline that has ended (a restored checkpoint), so no pose of it is an endpoint of a
+    /// pose of the next. Until that delivery, readers keep reading the poses the table holds.</summary>
+    public void Restart() => m_restarting = true;
     /// <summary>Gets whether an entity was active (drawn) in the latest delivery.</summary>
     /// <param name="index">The 0-based entity index; one past <see cref="Capacity"/> is inactive.</param>
     public bool IsActive(int index) {
@@ -337,6 +345,7 @@ public sealed class WorldPoseTable {
         columns.PlacementId[index] = entry.PlacementId;
 
         if (
+            m_restarting ||
             !Volatile.Read(location: ref columns.Active[index]) ||
             (entry.Continuity.Kind == EntityContinuityKind.Teleport)
         ) {

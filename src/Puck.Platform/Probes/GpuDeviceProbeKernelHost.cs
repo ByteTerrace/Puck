@@ -363,9 +363,9 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             objects.Prepare(command: command, recorder: recorder);
 
             // A view export rests in its producer's handoff layout; sampling reads it in the shader-read layout and hands
-            // it back, ordered after the producer's copy and before its next one.
+            // it back, ordered after the producer's copy and before its next one. Two sockets binding one export move it once.
             for (var index = 0; (index < m_registers); index++) {
-                if (registers[index].Layout != GpuImageLayout.ShaderReadOnly) {
+                if ((registers[index].Layout != GpuImageLayout.ShaderReadOnly) && !SeenImage(before: index, image: registers[index].Image, registers: registers)) {
                     recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: registers[index].Image,
                         oldLayout: registers[index].Layout, newLayout: GpuImageLayout.ShaderReadOnly,
                         sourceAccessMask: GpuAccess.TransferWrite, destinationAccessMask: GpuAccess.ShaderRead,
@@ -385,7 +385,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             recorder.Dispatch(commandBufferHandle: command, groupCountX: 1, groupCountY: 1, groupCountZ: 1);
 
             for (var index = 0; (index < m_registers); index++) {
-                if (registers[index].Layout != GpuImageLayout.ShaderReadOnly) {
+                if ((registers[index].Layout != GpuImageLayout.ShaderReadOnly) && !SeenImage(before: index, image: registers[index].Image, registers: registers)) {
                     recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: registers[index].Image,
                         oldLayout: GpuImageLayout.ShaderReadOnly, newLayout: registers[index].Layout,
                         sourceAccessMask: GpuAccess.ShaderRead, destinationAccessMask: GpuAccess.None,
@@ -446,6 +446,15 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
 
             m_held.Clear();
             m_waits.Clear();
+        }
+        private static bool SeenImage(ReadOnlySpan<(nint Image, nint View, GpuImageLayout Layout)> registers, int before, nint image) {
+            for (var index = 0; (index < before); index++) {
+                if (registers[index].Image == image) {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 

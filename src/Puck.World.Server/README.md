@@ -1735,9 +1735,22 @@ escrow's one landing, from the commit member's `CrossedDoor`), so the source
 sends it as held and its detach comparison is unaffected. A door whose route
 leads to `$origin` reads the record in the portal scan's resolution
 (`TryResolveOrigin`): the last door's authority, else the first's, as a running
-instance of this host, enqueued as a mapped transfer to that existing instance
-out of the recorded face; with neither, the door's `fallback` or a named
-refusal. A recorded authority is a lifetime-qualified identity, so a world
+instance of this host or, failing that, at the endpoint the door recorded
+(`WorldTravelOrigin.Endpoint`, which the destination wrote from the
+reservation's `SourceEndpoint`, the source door's `WorldPeerHost.ReachedAt`).
+It is enqueued as a mapped transfer out of the recorded face: to the existing
+instance, or to `TransferDestination.Remote` with no document, which
+`TryOpenRemoteAuthority` dials as it dials a fixed remote destination, held to
+the recorded namespace. With neither, the door's `fallback` or a named
+refusal; a return refused for good takes the fallback too
+(`ReturnRefusedPortalCrossing`). The reservation carries `ReturnsToOrigin`, and
+the destination's escrow lands such a member only if it held the traveller
+(`HeldBefore`: it minted the incarnation or keeps a credential for it), so a
+forged record cannot deliver a traveller into a world that never sent it. A
+mapped portal reservation also names its `Counterpart`; the destination
+resolves the face against its own document, refuses one that names none, and
+answers its frame (`CounterpartFrame`), which the source maps the travellers
+onto. A recorded authority is a lifetime-qualified identity, so a world
 stopped and started again is not the world a traveler left.
 
 A queued transfer is bound to the instance lifetime that queued it
@@ -2917,7 +2930,16 @@ verified.
 
 `world.history` (`WorldHistoryCommandModule` in
 [`Puck.World.Console`](../Puck.World.Console/README.md)) is deterministic time
-travel over the running boot world, built on the tape rather than beside it.
+travel over a running world, built on the tape rather than beside it. Each row
+keeps its own history (`WorldInstance.History`) over its own tape: the boot
+row's is the host's, and `WorldHistory.TryOpen` opens another row's beside it,
+sharing the machine engines and state root and making the row's tape when it
+has none (`WorldReplayTape.RowTape`). A history is off until switched on, and
+off it holds no keyframe, no input and no taps, so an opened row costs one
+object; on, each row's history is charged to the memory account under its own
+`world.history` owner within its own ceiling (64 MiB unless named), so a
+process holds at most the sum of the ceilings of the rows switched on. A row's
+history is switched off when the row retires.
 The tape's capture (`WorldReplayTape.Capture.cs`) attaches its taps while a
 recording is armed or a `WorldHistory` is on, and closes one
 `WorldReplayTickInput` per tick for both, so the history holds the tape's own
@@ -3033,9 +3055,17 @@ holds it, while input submitted since the cursor's tick closed has not run, whil
 a buffered edit, ordered submission or provider contribution is pending, across
 a crossing, an arrival, a session event, a federated traveler or a remote peer in
 the window, and while a remote occupant, transfer obligation or engagement
-depends on the timeline. The checks and restore share the authority gate. Live
-sessions, applied screen operations,
-and stepped machines without checkpoint support refuse both capture and seek.
+depends on the timeline. The checks and restore share the authority gate.
+Stepped machines without checkpoint support refuse both capture and seek. A live
+session does not: the keyframe carries every admitted session, and the restore
+reaches its observer only through `WorldServer.RewindStreams`, which opens the
+next span of every stream the world delivers, so the observer drops what the
+replaced timeline showed and draws the restored world only under a proof issued
+afresh. The local client reads the fan-out through the same kind of ingress
+(`WorldStreamIngress`), so the restored timeline's first record starts every
+body's interpolation over before it is applied: the first restored snapshot
+seeds both pose endpoints and drops correction offsets. A session opening, ending or embodying inside the span is a recorded
+session event and refuses the seek.
 A keyframe also refuses when the document's score differs from the running boot
 music plan. Owned documents retain their individual asset directories in the
 checkpoint, and shadow machine hosts resolve beside the keyframe's directory.

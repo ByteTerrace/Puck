@@ -35,14 +35,14 @@ public sealed partial class WorldHistory {
         return verdict.IsAllowed;
     }
 
+    // A live session does not refuse: a keyframe carries every admitted session, and a restore reaches its observer only
+    // through WorldServer.RewindStreams (inside RestoreCheckpoint), which opens the next span of every stream the world
+    // delivers, so the observer drops what the replaced timeline showed and is shown the restored world under a fresh
+    // proof. What a checkpoint does not carry, a session opening, ending or embodying, is a recorded SessionEvent, which
+    // Unrewindable refuses inside a seek's span.
     private string? UncapturableLiveState() {
         if (m_server.AnyMachineEverPumped && (m_server.Machines is not IWorldMachineCheckpointHost)) {
             return "a stepped machine has no checkpoint support";
-        }
-        // A keyframe carries a session, but its observer watches from another authority, whose view of the timeline
-        // the history does not rewind: the same rule that keeps a recorded session event out of a seek's span.
-        if (m_server.GrantTable.LiveSessionPrincipals().Count != 0) {
-            return "a live session observes this world from another authority, whose view the history does not rewind";
         }
         return m_server.Persistence.ReplayTimelineResetRefusal();
     }

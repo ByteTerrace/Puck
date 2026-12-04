@@ -17,7 +17,7 @@ loses it at the cut:
 | The screen's picture | screen 0, the session source naming `shown` and its camera `shown` | shows the stand-in until the next delivery |
 | The light the picture casts | the room's walls, through the screen's emission | falls to neutral, and returns only after a reduction made from new content |
 | A camera filming the screen | camera `screen-eye`, on the room's east side | its exported frames are withheld |
-| A probe reading that camera | probe `screen-meter` (the standard `average` kind) | its run ends with "view export withheld" and starts again once the camera's frames are readable |
+| A probe reading that camera | probe `screen-meter` (the standard `average` kind) | its run ends at the cut, then starts again on the camera's next frames, which no longer carry the session, and reads the blank screen |
 | A held frame comparison | `world.compare hold` taken while the screen shows the session | refused after the cut |
 
 The seat boots in the room's middle, facing the screen (`hero`).
@@ -71,19 +71,66 @@ lighting converged, `world.exposure` steady).
    `label=spans:<n> allowed=yes`. A presented burst
    (`world.screenshot <path.png> presented 8`) shows the stand-in and walls
    without the last picture's colour; judge it only beside the readout.
-3. **The probe.** `probe.status screen-meter` reads `state=running` with
-   `cycles=` climbing before the cut. After the cut it reads `state=idle
-   waiting=view export withheld: …`, and after the return a new run. An idle
+3. **The probe.** `probe.status` reads `state=running tier=gpu` on `screen-meter`
+   with `cycles=` climbing before the cut. At the cut its run ends (`cycles=`
+   starts again from zero): the camera's frames that carried the session are
+   withheld, so a frame from before the cut is never read. The next frames
+   show the stand-in, carry no session and are readable, so a new run reads
+   the blank screen within a few ticks (its mean colour falls, on this lab
+   from about 0.17 to 0.05), and after the return another new run reads the
+   picture again. An idle
    probe always names why: `waiting=` for what is still coming, `fault=` for a
    refusal or a run that ended, and a run that ends or fails to attach also
    writes one `[probe: screen-meter in world '<name>': <fault>]` line to the
-   log. The check runs on every host: on Windows the
-   kernel runs on a Direct3D 11 device of its own, reading the camera's export
-   as a shared texture, and on Linux it runs on the Vulkan render device itself,
-   reading the export as one of that device's images.
+   log. The check runs on every host: on Direct3D 12 and Vulkan alike the kernel
+   runs on the render device itself (`GpuDeviceProbeKernelHost`), reading the
+   camera's export as one of that device's images on the render queue.
 4. **The comparison.** `world.compare hold` before the cut. After it,
    `world.compare diff` is refused, and a hold taken after the return is
    accepted.
+5. **The frames the window draws.** `world.screens` reads, on screen 0, the
+   last verdict of the door that admits a shared picture
+   (`WorldScreenBinder.DescribeFrameDoor`): `door=covered` or `door=refused`
+   with the frame it was taken on (`@frame:<n>`), the proof it judged against
+   (`proof=stream:<id>,gen:<n>,timeline:<n>,ticks:<first>..<end|open>`), and
+   each frame the residency may draw (`frame=` and `packed=`, each
+   `stream:<id>,gen:<n>,ticks:<first>..<last>`, `,lag` when refused only for
+   content read before the proof's range, then `,covered` or `,refused`). Read
+   it on consecutive frames across the cut and the return. Settled before the
+   cut: `door=covered`, both frames `,covered`. While cut, the door refuses,
+   either before any frame (`(no proof)`) or with the frames refused. After the
+   return, the proof names the session stream's new generation and a first
+   tick past the cut; the first frames may read `,lag,refused` (content read
+   before that tick), and from the first one whose `ticks:` start at or past
+   the proof's first tick both read `,covered` and the door covers again. A
+   frame read `,covered` whose ticks start before the proof's first tick, whose
+   `stream:` is neither the proof's nor `0`, or whose `gen:` is a generation or
+   timeline the proof does not name, is a defect. While `frame=` reads
+   `,covered` and `packed=` `,refused`, the window draws nothing and its
+   residency packs the covered frame on the next frame, so the door covers again
+   within a frame or two; a door that stays refused with only `packed=`
+   refused is a defect.
+6. **A restore of the shown world.** The `shown` world keeps a history of its
+   own, addressed by the same trailing token:
+
+   ```text
+   world.history on instance:<instance>
+   world.history instance:<instance>
+   world.history seek <tick> instance:<instance>
+   world.screens
+   world.history resume instance:<instance>
+   ```
+
+   Read the window from the second line once it holds a few keyframes, and seek
+   to a tick inside it. The seek answers `matches the recording` and `paused at
+   tick <tick>`, tagged `instance:<instance>`, and the session stays live
+   (`world.grants instance:<instance>` still lists its `observe all` row). The
+   restore moves the `shown` world's timeline, so read check 5 across it: the
+   proof's `timeline:` rises by one, frames stamped on the earlier timeline read
+   `,refused`, and the window draws again once a frame of the restored timeline
+   (`gen:` equal to the proof's new `timeline:` for a frame of the world's own
+   fan-out, `stream:0`) is `,covered`. `resume` releases the pause, and the
+   readout stays covered.
 
 ### The cut from the console
 

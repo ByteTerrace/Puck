@@ -74,12 +74,10 @@ public sealed class DirectXSurfacePresenter : ISurfacePresenter, IPresentSurface
         );
     }
     /// <inheritdoc/>
-    public void Present(Surface surface) {
-        m_compositor.Blit(
-            deviceContext: m_deviceContext,
-            surface: surface
-        );
-    }
+    public bool Present(Surface surface) => m_compositor.Blit(
+        deviceContext: m_deviceContext,
+        surface: surface
+    );
     /// <inheritdoc/>
     /// <remarks>Waits on the swap chain's frame-latency waitable object, at a maximum frame latency of two, so one presented frame stays queued; only a
     /// <see cref="PresentMode.Vsync"/> swap chain paces, at a sync interval of <paramref name="refreshesPerPresent"/>.</remarks>

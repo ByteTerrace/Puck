@@ -1329,14 +1329,19 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // range per probe on the frame thread. The detached arrays have no resources requiring explicit disposal.
         m_hitOwners = [];
         m_hitSlots = new GpuRangeAllocator(size: m_hitSlots.Size, maxRanges: m_hitSlots.MaxRanges);
-        m_gpuVolume = null;
         m_listed = false;
         m_drained = default;
+        Unpublish();
+        Owe();
+        m_traceOwed = true;
+    }
+    // Under the gate: withdraws every level's publication, so the views read none and no camera sample or readback reads
+    // the device's volume, until a completed relight batch stands and publishes again (EndRelightGpu, Publish).
+    private void Unpublish() {
+        m_gpuVolume = null;
         foreach (var level in m_levels) { level.Published = default; level.Changed.Clear(); }
         m_published = default;
         m_republishOwed = (m_gpuTrace is not null);
-        Owe();
-        m_traceOwed = true;
     }
     private Task? m_volumeBuild;
     private VolumeWords? m_preparedVolume;

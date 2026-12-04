@@ -288,22 +288,25 @@ the full text):
   follow each new Release build of `src/Puck.Cli` by itself (the puck-world
   skill, "Changing the adapter"), so a front still answering protocol 7
   after a fresh build is a tooling defect to fix at its cause, not an
-  approval to ask for. The 2060's openings change (level-3 painting openings
-  feed the irradiance volume) has before-and-after timings taken outside a
-  quiet window and waits for a quiet re-reading.
-- **Steam Machine:** client/server play. The wire-records verification runs (a
-  headless boot of the gallery root, `worlds/gallery/gallery.puck`, a
-  checkpoint round-trip state hash, own-body prediction over a remote seat)
-  are the lead's. A loopback join of the gallery root showed four red steps.
-  Two have fixes that no live join has confirmed yet: a remote human
-  now arrives at the world's seat spawns rather than its origin, and the
-  client draws the gallery once its routed scene has baked, now that its own
-  boot world's residency parks like any other. Driving still moved the remote
-  body almost nowhere, and a plain `--connect` without the namespace was
-  refused.
-  Two self-admit follow-ups remain proper-fix work: filtered mesh runs
-  composing before admission, and a `lease quiet` that cannot hold an
-  MCP-started World.
+  approval to ask for. Its
+  openings change (level-3 painting openings feed the irradiance volume)
+  took its before and after timings outside a quiet window; they wait for a
+  quiet re-reading.
+- **Steam Machine:** client/server play. The wire-records work (generated wire
+  codecs for every checkpoint section, a domain cap on every list, and the
+  seat's own body sent as its difference from the continuation the owner
+  holds) waits on the lead's verification runs (a headless boot of the gallery
+  root, `worlds/gallery/gallery.puck`, a checkpoint round-trip state hash,
+  own-body prediction over a remote seat). A loopback join of the gallery
+  root showed four red steps. Two have fixes that no live join has confirmed
+  yet: a remote human now arrives at the world's seat spawns rather than its
+  origin, and the client draws the gallery once its routed scene has baked,
+  now that its own boot world's residency parks like any other. Driving still
+  moved the remote body almost nowhere, and a plain `--connect` without the
+  namespace was refused.
+  The workarounds the self-admit work left (filtered mesh runs composing
+  before admission, and a `lease quiet` that cannot hold an MCP-started
+  World) are proper-fix work.
 
 **The official world.** `worlds/official` stands alone on the gallery's set
 and composes the gallery package's modules by import
@@ -927,8 +930,7 @@ engine piece is proven in the lab first.
      its four-seat route, without which neither milestone has a verdict.
 5. [high] **Face lights at night** ([lighting](#lighting-and-gi)): `views`
    rose from about 2 ms by day to about 12 ms at night on the RTX 2060 (2 to
-   7.65 lights per lit cluster). Remaining, beyond `displayAdaptation`
-   and `floorNits`: re-read `views` at
+   7.65 lights per lit cluster). Open: re-read `views` at
    night on the 2060 (`views-filter`'s `cluster-lights`, `views`'
    `lights.faces`); bound openings (`SdfScreenFace.Opening`, whose
    `m_screenReach` in `SdfWorldTables` is still infinite); fold far or dim
@@ -1014,8 +1016,7 @@ engine piece is proven in the lab first.
     by 1440, and a crowded world's headless authority at 30 Hz on the quiet
     RTX 2060 (a live crowd lab replaces the prior-art city that read it).
 15. [high] **The rules engine, rock solid and fast** (owned by the lead
-    machine's Claude lane; `BitWords`, `worlds/standard/timers.puck`,
-    `worlds/debug/labs/rules.puck`). Remaining, in order: an honest admission price, stable admission under
+    machine's Claude lane). In order: an honest admission price, stable admission under
     load, and a `dotnet-trace` of the stress lab with what it shows fixed at
     the cause; then the board kernels, correct at every size and edge and with
     anchored boards, measured under the stress lab, with the board-games labs'
@@ -1026,11 +1027,9 @@ engine piece is proven in the lab first.
     small labs' visual flaws ([the lab book](../../worlds/debug/labs/README.md)),
     the Moth lab's close views first, then the heavier gallery; a flaw that
     meets an engine limit goes to its engine item first.
-    [The visual bar](#the-visual-bar) holds the open flaws. The Moth cannot
-    travel through the avatar module mechanism yet (`WorldAvatarInstall`,
-    `WorldAvatarModuleTable`, `worlds/debug/labs/avatars.puck`;
+    [The visual bar](#the-visual-bar) holds the open flaws.
     [H10](hub-and-saves.md#build-order) holds fetching a module from another
-    host): her suits' and body's
+    host. The Moth cannot travel as a module yet: her suits' and body's
     drivers read world rows her own rules write per body
     (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn
     screen's raise) and dynamics and curve rows (`gait-pace`, `moth-stride`)
@@ -1286,22 +1285,18 @@ which orders the items below. This packet tracks the replacements that take
 work off the frame thread; the cuts in
 [frame-time findings](#other-frame-time-findings) wait behind them.
 
-1. **The authority's step off the frame thread (`WorldStepThread`).** Left: the
-   lead's readings, and `host.frames` reporting the step thread's allocations.
-2. **Presentation queries stop interpreting the field on the CPU.** Left,
-   beyond the regional evaluator and the wide gradient, is
-   [field programs](field-programs.md)' order. A town's feet are hundreds of
-   probes a frame over a zone-sized field, so a query's cost must follow the
-   neighbourhood, not the world.
-3. **Background garbage leaves the shared heap.** Built for steady play and
-   the bake's scratch (`OwnedBuffer`, `OwnedLongMap`, `RentedMemoryStream`).
-   Left: [the cold-bake churn list](#engine-job-system), and a `gc-verbose`
-   trace during a cold bake read by generation and allocating thread.
-4. **A tick costs what changed.** What is left for a crowd, largest first as
-   sampling of the city's tick attributes it, comes after the work an unchanged
-   Level firing, `StateArena.RowContent`, `ProducerRests`, `KitPhase.Plan` and
-   `WorldGrants.InputFactsVersion` already skip
-   ([keep a Level firing](../reference/state/analysis.md#keep-a-level-firing-that-changed-nothing)):
+1. **The authority's step off the frame thread** (`WorldStepThread`). Left:
+   the lead's readings, and `host.frames` reporting the step thread's
+   allocations.
+2. **Presentation queries stop interpreting the field on the CPU.**
+   [Field programs](field-programs.md)' order holds what remains. A town's
+   feet are hundreds of probes a frame over a zone-sized field, so a query's
+   cost must follow the neighbourhood, not the world.
+3. **Background garbage leaves the shared heap.** Left:
+   [the cold-bake churn list](#engine-job-system), and a `gc-verbose` trace
+   during a cold bake read by generation and allocating thread.
+4. **A tick costs what changed.** Left for a crowd, largest first as sampling
+   of the city's tick attributes it:
    - **Every world's tick walks its bodies several times.**
      `WorldRuleHost.DeriveValues` compares every awake body about twice a
      tick; `WorldRuleHost.ResolveNearestBody` walks every body on each
@@ -1362,8 +1357,7 @@ work off the frame thread; the cuts in
 
    At scale, a zone's rule cost follows what its players touched this tick.
 5. **A world is produced by its own job, only for a frame that shows it.**
-   Left, beyond the per-reader capture cadence and the job-pool pack and
-   upload forks: the pipeline across frames, if the host world's chain
+   Left: the pipeline across frames, if the host world's chain
    still bounds a frame. Check: `world.counters sdf.captures` across a
    benchmark chapter, `run` against `held`, with `packed-on-worker` and
    `uploaded-on-worker`, beside `host.frames`' capture and pack parts.
@@ -2123,10 +2117,10 @@ beside it.
   pages, give mesh payloads and the irradiance volume their own heap. Read the
   bar on resident pages, not private bytes.
 - [high] Measure the session-residency fix on the 4070: a cold debug-world
-  boot built 55 residencies and the device pool held 15.5 GB. Shared scenes
-  (`WorldFramePresenter.AttachSharedWindow`) and `render.nested` quality do not
-  cover boot sessions: they cannot share the boot world's residency because
-  `sheddingCards` withholds from them. Read the residency count, the pool's
+  boot built 55 residencies and the device pool held 15.5 GB. Boot sessions
+  cannot share the boot world's residency because `sheddingCards` withholds
+  from them (`WorldFramePresenter.AttachSharedWindow` is the sharing path).
+  Read the residency count, the pool's
   held and peak bytes and the cascade families at the spawn and in the
   painting wing.
 - [high] On D3D12 the mesh region refused meshes instead of coarsening, so
@@ -2574,9 +2568,7 @@ and the pixel-pass gap at locked clocks.
 ### Linux bring-up
 
 Owner: rendering (on a RADV machine) · medium · Next: the field pass's walk
-and the bake's per-frame GPU budget, below. Thread scheduling classes live in
-`HostThreadClass` and `HostThreads`, and the fit of bake kernels to RADV's
-register file in `PuckSpirvOptimization`. `puck kernel-statistics` shows
+and the bake's per-frame GPU budget, below. `puck kernel-statistics` shows
 `sdf-world-views`, `sdf-world-views-shade` and `sdf-glass` still spilling on
 RADV.
 
@@ -2836,8 +2828,8 @@ lifecycle lows as one pass.
 
 Owner: geometry and bake lane (sdf-authoring, rendering, physics) · ordinary ·
 Next: the engine gaps first: a sector's bound, the relief's caps and a mask for
-relief inside a basin ([the terrain pass](terrain-pass.md)'s steps 2 and 3),
-then terrain programs and far shadows (steps 4 and 5); step 6 and the sets
+relief inside a basin ([the terrain pass](terrain-pass.md)'s steps 4 and 3),
+then terrain programs and far shadows (steps 6 and 7); step 2 and the sets
 (step 8) follow. Relief contact is [certified field contact](#certified-field-contact).
 
 - [medium] Noise bake detail forces whole-surface refinement: `OwnFinal`
@@ -2857,7 +2849,7 @@ then terrain programs and far shadows (steps 4 and 5); step 6 and the sets
 Owner: look lanes (sdf-authoring, rendering) with a separate critic, the lead
 scheduling · high · Next: the engine gaps behind these misses, ahead of any
 look lane: the valley's walls wait on [the terrain pass](terrain-pass.md)'s
-steps 2, 3, 4 and 5; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
+steps 4, 3, 6 and 7; the caldera water on [water](water.md)'s gaps 5 and 8; the Moth and the swallow on [bake detail](#bake-detail)'s gap 7. Then the
 caldera water's first proof, then the per-milestone review across every place.
 The bar and its judging are in
 [the art README](../game/art/README.md#the-visual-bar).
@@ -2882,10 +2874,14 @@ many places and exhibits each blocks.
 | 5. Water does not read as shallow or deep over its bed | The lake, the pool, the river and the plunge | View one known sloping bed from overhead and from a low angle, and record its geometry, the water's thickness along the ray and what the material returned | The lake over its bowl and stones | [Water](water.md#open-engine-gaps-before-look-sculpting) |
 | 7. Thin and creased features bake wrongly | Six of the fourteen blend exhibits, the Moth's shin rims and the swallow's streamers | For each failing shape, name which of four defects it is and whether its cell was ever flagged for finer sampling | The blend exhibits' mesh audit | [Bake detail](#bake-detail), [rendering](rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve) |
 | 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
-| 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2): the probe with relief validates with no PUCK030 | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
+| 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2), then source tiles keyed by the cutter's reach (G3) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
 | 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays; the lake's bowl is one | The spheroid's exact lowering, which needs no solver | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
 | 12. A frame's light table holds at most 128 lights | No place today | Research on many lights, when a place authors more than the table holds | None yet | [Illumination](illumination.md) |
+
+For gap 10, a paint following a blended seam between parts that move, the
+lead's presented striped-neck check is listed under
+[the bake's open items](#bake-detail).
 
 - [high] Materials switch hard across a smooth blend: a baked mesh carries one
   material a triangle (`SdfMeshMaterialCut` cuts where
@@ -3049,9 +3045,8 @@ frames. Nothing of the plan is built.
   row first stood (`WorldFaceCatalog` caches its frame). Step 1 fixes it; its
   lane first writes the failing scenario.
 - [medium] The rest of the way home
-  ([decision](../decisions/play.md#portals-and-their-panels)): beside the
-  carried way back and the `$origin` door, which the moon's frame is one of,
-  it needs a `portal.return [all]` verb over the same record, a way back to an origin on
+  ([decision](../decisions/play.md#portals-and-their-panels)): a
+  `portal.return [all]` verb over the same record, a way back to an origin on
   another machine (the record names the authority, not a reference that
   reaches it), and the labs' way-back frames as origin routes once the gallery
   routes its portals to the labs. Check: a crossing from the world-link lab to
@@ -3376,9 +3371,10 @@ decision 3a. Then the researcher brief's priorities
   restricted row from the authority's whole replica) and designs one door: the
   authority decides a cut from what a stream was delivered and can no longer
   read, the cut reaches the viewer in order with the content, and content
-  travels with the right to show it as one value. Next: step 3 (still open from
-  earlier steps: the lease after a lost connection, which the lane that next
-  works remote observation builds, and `WorldSceneProof`'s offscreen checks).
+  travels with the right to show it as one value. The lease after a lost
+  connection is open (the lane that next works remote observation builds it);
+  step 3's and step 6's offscreen checks
+  are not yet run, and the session cut lab stages them. Next: step 4.
 - [medium] The authority's population revision crosses to recipients whose
   view hides bodies (`WorldSessionSink`, `WorldPeerHost` stamp
   `Population.Revision`), leaking a bit per hidden change; a recipient is shown
@@ -4135,9 +4131,9 @@ fix. A red test holds nothing back.
 
 #### Acceptance arrangements not yet covered
 
-Uncovered arrangements beside `CrossingReplayTravellerLawTests`,
-`MachineBindingCheckpointLawTests` and `UnsupportedOperationLawTests` (an
-inventory rather than an order):
+These arrangements stay uncovered by the six acceptance laws (crossing
+replay, machine restore, displayed source, federated commit, unsupported
+operation), an inventory rather than an order:
 
 - Law 6 (an unsupported operation changes nothing before it refuses): arrange
   `HudRefusal.SeatPanelReplaceRefused`, which refuses only through
@@ -4814,10 +4810,9 @@ reversal brake, then a sitting.
 
 - [high] Engine gaps [instrument and dance play](instrument-play.md) names,
   each a lane of its first wave and ahead of further rig or move authoring:
-  step 9 (the Moth's hand, reading poses through `CreationRig`,
-  `CreationClip` and `WorldRigReads`) is next, and step 8's windowed reading (the press drawn early in the
-  guessing seat's own view and in no other view, camera screen or session
-  window) waits on the lead's batch. No
+  its step 9, the Moth's hand, is next, and step 8's windowed
+  reading (the press drawn early in the guessing seat's own view and in no
+  other view, camera screen or session window) waits on the lead's batch. No
   motion operation turns a body through an angle or moves it along an eased
   path over a duration (`BodyMotionOp`, `WorldEffect.PlanarImpulse`).
 - [medium] `WorldBody.RideAttachedSupport` (`WorldBody.Contacts.cs`) applies
@@ -4984,8 +4979,7 @@ author's, and the engine supplies scheduling, wiring, dormancy and cost.
 
 ### Lock-on and marks
 
-Owner: play lane · ordinary · Next: the marker drawn in the world, beside
-lock-on (`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`).
+Owner: play lane · ordinary · Next: the marker drawn in the world.
 
 - [high] A mark is drawn in the world only by the companion flying to it: an
   authored marker at each mark and ping, a placement per seat whose `shift`

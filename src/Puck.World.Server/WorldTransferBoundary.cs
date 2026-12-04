@@ -173,10 +173,15 @@ public sealed class WorldTransferBoundary {
                 PreferredSlot = -1,
             };
         }
+        // A guest lands at the seat spawn through no door, so it names no face here, leaves no way back to its session
+        // and returns through none.
         shaped = request with {
             Border = WorldTransferReservationRequest.Unbordered,
             BorderCapacity = null,
+            Counterpart = null,
             Members = members,
+            ReturnsToOrigin = false,
+            SourceEndpoint = null,
         };
         return null;
     }

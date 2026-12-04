@@ -1394,11 +1394,10 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
             for (var index = 0; (index < images.Count); index++) {
                 m_sharedHandles[index] = images[index].SharedHandle;
                 m_renderImages[index] = (((importedSurfaces is not null) && (index < importedSurfaces.Length))
-                    ? Surface.SameDeviceImage(
+                    ? new ImportedImage(
                         format: images[index].Format,
                         height: images[index].Height,
-                        imageHandle: importedSurfaces[index].ImageHandle,
-                        imageViewHandle: importedSurfaces[index].ImageViewHandle,
+                        surface: importedSurfaces[index],
                         width: images[index].Width
                     )
                     : images[index]);
@@ -1508,10 +1507,27 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
                     ? m_fence!.WaitFor(value: fenceValue)
                     : default)
             ) {
-                Image = renderImage,
+                Image = Surface.SameDeviceImage(
+                    format: renderImage.Format,
+                    height: renderImage.Height,
+                    imageHandle: renderImage.ImageHandle,
+                    imageViewHandle: renderImage.ImageViewHandle,
+                    width: renderImage.Width
+                ),
             };
 
             return true;
+        }
+
+        private sealed class ImportedImage(GpuImportedSurface surface, GpuPixelFormat format, uint width, uint height) : IGpuImage {
+            public GpuPixelFormat Format => format;
+            public uint Height => height;
+            public nint ImageHandle => surface.ImageHandle;
+            public nint ImageViewHandle => surface.ImageViewHandle;
+            public GpuImageUsage Usage => GpuImageUsage.Sampled;
+            public uint Width => width;
+
+            public void Dispose() { }
         }
     }
     // The shared fence a ring's producer signals after each write: created beside the targets on the device that owns

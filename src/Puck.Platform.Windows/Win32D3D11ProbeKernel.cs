@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using Puck.Abstractions;
-using Puck.Abstractions.Gpu;
 using Puck.Maths;
 using Puck.Platform.Probes;
 using Windows.Win32.Graphics.Direct3D11;

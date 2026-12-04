@@ -347,17 +347,26 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     /// Encodes <paramref name="surface"/> fullscreen onto the current back buffer and presents. Handles
     /// GPU-resident surfaces (via a <see cref="DirectXImageViews"/> handle), imported shared textures, and CPU pixel
     /// surfaces (uploaded through the device's <see cref="IGpuSurfaceUpload"/>). A no-op when the surface is empty, and a
-    /// skipped present, the window keeping the image it shows, while the display encode's pipeline is still building.
+    /// skipped present, the window keeping the image it shows, while the display encode's pipeline is still building;
+    /// either presents a cleared back buffer instead when the surface replaces what is shown
+    /// (<see cref="Surface.ReplacesShown"/>), which needs no pipeline.
     /// </summary>
-    public void Blit(DirectXDeviceContext deviceContext, Surface surface) {
+    /// <param name="deviceContext">The shared device context.</param>
+    /// <param name="surface">The surface to present.</param>
+    /// <returns><see langword="true"/> when a frame was presented: the surface or a cleared back buffer.</returns>
+    public bool Blit(DirectXDeviceContext deviceContext, Surface surface) {
         if (surface.IsEmpty) {
-            return;
+            return (surface.ReplacesShown && PresentCleared(deviceContext: deviceContext));
         }
         if (!EnsureEncode(deviceContext: deviceContext)) {
+            if (surface.ReplacesShown) {
+                return PresentCleared(deviceContext: deviceContext);
+            }
+
             // Counted as presentation.skipped, which world.counters reads.
             m_presentation.RecordSkip();
 
-            return;
+            return false;
         }
 
         nint sourceView;
@@ -408,24 +417,35 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
             m_lastEncodedViews[slot] = sourceView;
         }
 
-        Present(
+        return Present(
             deviceContext: deviceContext,
             drawCommands: m_encodeDrawCommands[slot]!
         );
     }
+    // Presents the back buffer cleared and nothing drawn on it, which needs no pipeline; counted as presentation.cleared.
+    private bool PresentCleared(DirectXDeviceContext deviceContext) {
+        if (!Present(deviceContext: deviceContext, drawCommands: [])) {
+            return false;
+        }
+
+        m_presentation.RecordCleared();
+
+        return true;
+    }
     /// <summary>
-    /// Submits a caller-supplied list of draw commands to the current back buffer and presents. Each command
+    /// Clears the current back buffer, submits a caller-supplied list of draw commands to it and presents. Each command
     /// specifies its own pipeline, group, descriptor heaps and descriptor tables; zero values mean "no change". Commands are replayed in list order (use <see cref="DirectXDrawCommand.SequenceKey"/>
-    /// to pre-sort for painter's order).
+    /// to pre-sort for painter's order); an empty list presents the cleared back buffer.
     /// </summary>
     /// <param name="deviceContext">The shared device context.</param>
     /// <param name="drawCommands">The ordered list of draw commands to execute this frame.</param>
-    public void Present(DirectXDeviceContext deviceContext, IReadOnlyList<DirectXDrawCommand> drawCommands) {
+    /// <returns><see langword="true"/> when the frame was presented; <see langword="false"/> when no swap chain exists.</returns>
+    public bool Present(DirectXDeviceContext deviceContext, IReadOnlyList<DirectXDrawCommand> drawCommands) {
         if (m_swapChain == 0) {
             // No swap chain this tick: no GPU work submitted. Counted as presentation.skipped, which world.counters reads.
             m_presentation.RecordSkip();
 
-            return;
+            return false;
         }
 
         var swapChain = ((IDXGISwapChain3*)m_swapChain);
@@ -496,6 +516,8 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
         );
         m_frameFenceValues[frameIndex] = fenceValue;
         m_nextFrameFenceValue = (fenceValue + 1);
+
+        return true;
     }
 
     /// <summary>Blocks until the ring slot <see cref="Present"/> is about to reuse this frame — the slot's
