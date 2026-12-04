@@ -119,15 +119,7 @@ over but this repository:
    each machine's first moves, which every lead starts without waiting to be
    briefed. Name the landing times in your first message to the partners,
    and land in fixed windows with one combined check.
-3. Two lane branches stopped mid-work at an owner's reset, each ending in a
-   WIP commit; neither was rejected:
-   - `lane/withdrawal-door`: its finished first commit (a scene proof stands
-     only in the generation it was issued under) has landed; the withdrawal
-     reset in its second is started but unbuilt, and the hosted world admits
-     no one until it is done.
-   - `lane/quiet-readings`: delete the branch, whose work the `puck` verb
-     review carried.
-4. Fix the defect the last windowed boots of the gallery found, which the
+3. Fix the defect the last windowed boots of the gallery found, which the
    owner agreed after talking it through:
    - **Confirm the menu rules land in the live gallery.** Growing a row now
      moves only that row (`StateArena.PlaceRow`), and its price
@@ -141,11 +133,13 @@ over but this repository:
      [valley and moons](valley-and-moons.md). The gallery imports the
      package's `frame.puck` library for its sun star and space (`day-system.puck`)
      and links nothing.
-5. Read the Azure release run started on the final tip, fix what is red, and
-   push to `main` when it is green. The host release ships only the official
-   package ([the release](#the-release)). Then work [Next](#next) inside the
-   focus, judging changes in motion with the
-   [gallery benchmark](benchmark.md#what-the-lead-runs).
+4. Restart in the order [the wave](wave.md#each-machines-first-moves) sets
+   (owner): the benchmark legs on every machine, then the GPU frame leap on
+   the partners beside construction on the lead machine, then the cold bake
+   designed for edits. The Azure release run and the push to `main` are
+   checked when they come green and gate nothing else. The host release ships
+   only the official package ([the release](#the-release)). Judge changes in
+   motion with the [gallery benchmark](benchmark.md#what-the-lead-runs).
 
 **Proof.** [The debug world's standing](../../AGENTS.md#pucks-purpose) puts
 proof on the gallery, the official world, the fresh debug world and the labs.
