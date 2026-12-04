@@ -444,9 +444,10 @@ For the lead. None was run by this lane.
    class key (the audience text and the body policy) does not name was not
    read. Owner: the reviewer of step 4. If it does, a stream whose snapshot
    carried a cue is ineligible to follow, as one carrying an input record is.
-3. **The audience filter on the GPU.** Delete `SdfMeshAudience` with step 1,
-   or keep it as the door decision 10's overlay is built on. Owner: the lead.
-   This memo recommends keeping it, since the overlay is the planned return of
+3. **The audience filter on the GPU.** Decided by the lead: keep
+   `SdfMeshAudience` and the audience door of `SdfMeshOcclusion.Stage`, as the
+   door decision 10's overlay is built on. Step 1 does not delete them,
+   since the overlay is the planned return of
    sharing and its invariant (no view's draw list holds a draw disclosed to
    another audience) is the one the overlay needs.
 4. **The order, if the owner will not let the two capabilities lapse.** See
