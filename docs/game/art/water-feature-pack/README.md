@@ -146,7 +146,7 @@ for the checks.
 - Can the same pool material keep the mint shallows clear over warm stones
   and the plunge pocket dark from both lift heights, with authored depth
   bands stable at grazing angles and when the eye crosses the waterline?
-  [Rendering gaps 5 and 9](../../../plans/rendering-research.md#engine-gaps-filled-first)
+  [Engine gaps 5 and 9](../../../plans/open-items.md#the-engine-gaps)
 - Can the fall’s authored flow carry a single foam pattern across the lip
   and stretch it as it accelerates, then break the foam into surface ripples
   where that same sheet lands? [Flow and depth work](../../../plans/water.md#w2s-field-source)

@@ -46,7 +46,7 @@ up to a power of two; at the schema's four local seats (`WorldBodiesLimits.Local
 backstops remain fixed. Writers still have individual limits, with named
 reservation and own-cap refusals. An off panel writes nothing, but the shared
 GPU region, CPU shadow and builder scratch stay allocated and counted by the
-graph's region-memory rows. See the [editor storage rule](../../docs/plans/editor.md#e5--the-inspector).
+graph's region-memory rows. See the [editor plan](../../docs/plans/editor.md).
 
 ## Documentation
 

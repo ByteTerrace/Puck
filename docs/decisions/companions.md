@@ -204,11 +204,91 @@ yet have: a destination that runs the visitor's driver for the role (the
 protocol's step 9), and grants keyed by placement, so a world still names its
 companion's population slot to the driver's grants.
 
+## The custody protocol
+
+The protocol is stated as per-authority state, durable records and typed
+messages, and checked by an executable small-scope model
+(`tests/Puck.World.Protocol.Tests/CompanionCustodyModel.cs`) that explores it
+under message loss, duplication and reordering, crash-restart, partition,
+deadlines, refused and uncertain appends and forging custodians. A protocol
+change is made in the model first, and the engine follows it. Steps 1 to 5
+are built; [the plan](../plans/companion-redesign.md) holds the rest.
+
+**One reducer.** Every durable fact is a function of an authority's records
+through one reducer (`CustodyModel.Fold`; checkpoint restore, crossing-log
+recovery and tape re-drive call the same function), which the model checks
+against an independent derivation (`CustodyModel.Shadow`). The only volatile
+state is leases, pre-departure attempts, verification answers, retry counters
+and fault marks, which a crash clears. Home derives, per incarnation it
+minted, one of `Home`, `Pending(K)`, `Away(X, e)` or `Released`; an
+incarnation home did not mint is `NotMyTitle`, which ends nothing. A custodian
+derives the bodies it embodies, its in-doubt departures, a shed image's
+attempts, the keys it minted, leased and tombstoned, which companions are
+stranded and past their grace window, and the settlement notices home has not
+acknowledged.
+
+**Durable records.** Each is written by the deciding authority before the step
+becomes visible to a peer, in the crossing log (`IWorldCrossingLog`), captured
+by every checkpoint and taped for replay; every handler appends at most one
+record, so recovery can find the state between any two. The records are
+`Minted`, `Hop`, `Leased`, `Departure`, `Arrival`, `Dead`, `Settlement`,
+`HopDone`, `HopAcked`, `Retire`, `Recall`, `Noticed`, `Install`, `Stranded`,
+`GraceElapsed` and `Write` (`WorldCrossingRecord` and the escrow-once lane's
+`Lease` and `Tombstone`). An append answers `Durable`, `Refused` or
+`Uncertain`; after `Uncertain` the authority latches, appending and acting on
+nothing until recovery reads the log, and a latched home confirms no grant at
+all, since a release or recall carries no key.
+
+**Messages.** All are idempotent by key and member, may be lost, duplicated or
+delayed, and are always answered; a lane delivers in order within one
+connection generation. `HopRequest`, `HopQuery`, `CustodyQuery` and
+`HopSettled` are leaves on the federation `Transaction` lane beside `Reserve`,
+`Commit` and `Status`. A `HopQuery` names its phase (the reservation's or the
+commit's), and an answer counts only for a request of its own phase waiting
+for it, so a late or duplicated answer cannot stand for another. A
+destination lands a companion only after home confirms a currently valid grant
+(not settled, superseded by a recall, cancelled or released). `CustodyQuery`
+is served only to the authority that minted the incarnation, answered from
+durable records, writing the tombstone first for a key it leased and lost.
+
+**Transitions.** An onward hop allocates (`Minted`), authorizes at home
+(`Hop`, one record naming every companion granted), reserves at the
+destination (per-member verdicts, home's confirmation held per phase),
+departs, arrives and settles (`HopDone`, `HopAcked`). A stranded companion's
+custodian records `Stranded` and, after the authored grace window of that
+visit, `GraceElapsed`, then sheds: a durable return obligation under a fresh
+key from the same allocator, never on a timer, whose only ends are home's
+`Committed`, `Stale` or `Released`. Only home ends or recalls a title: a recall
+(the player's request or an authored window) supersedes every pending hop at a
+higher epoch and owes its own `Noticed`; only the taped install that removes a
+placement's role releases a title. The installed definition owns bindings;
+custody records own title, hold and epoch. A restart restores the checkpoint,
+redoes every record through the reducer and re-sends what the records say is
+unanswered. An authority holding a title away, a pending hop, an in-doubt
+departure or a shed image is not reaped (`WorldInstanceHost.CustodyHeldBy`).
+
+**Trust.** Abroad, a companion follows a player member of the same commit,
+bound by id to the slot and generation that member landed at; at home, it
+follows whoever holds the home seat. Its driver's rights are derived at every
+check (Drive and Observe over its own bodies at their landed generation,
+Observe over the followed slot), and body, Control, Mutate and Edit grants are
+refused to a role driver. The title is home's records, read through one
+verification door, so an authenticated former custodian cannot place a
+fabricated ticket; a body a custodian keeps after moving a companion on is a
+puppet at the old epoch, refused on contact and retired.
+
+**The held slot.** While custody is `Pending` or `Away`, or a departure in
+doubt names the companion, home's held slot is reserved for the title: the
+census, `ReconcileInhabitCounts`, admission allocation and
+`PreferredOrLowestFree` read one predicate, `IsHeld(slot)`, derived from the
+records. A verified return's lease is bound to that exact slot, and home never
+refuses its own verified return for capacity.
+
 ## Building it
 
 The faerie's lasting state moves into registers, and its driver grants are
 placement- or group-keyed rather than by body slot. The
-[companion protocol plan](../plans/companion-redesign.md#9-build-plan) owns the
+[companion protocol plan](../plans/companion-redesign.md) owns the
 remaining custody transitions, lifetime handling, and debug-world trip; the
 [Transfers, federation and server packet](../plans/open-items.md#transfers-federation-and-server)
 ranks that work.

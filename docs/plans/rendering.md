@@ -1,262 +1,34 @@
 # Rendering
 
-The frame rasterizes baked SDF meshes with shadow cascades and an irradiance
-volume traced on the GPU. This plan holds the remaining sky vocabulary, wallpaper
-bounds, rendering follow-ups and hardware observations. The debug world
-(`worlds/debug`) proves the work on both backends; features from experimental
-worlds are ported into it rather than reviving those worlds.
+Remaining rendering packages, colour-conversion remainders, sky vocabulary, wallpaper-fold bounds and deferred hardware observations. Settled design lives in [rendering decisions](../decisions/rendering.md) and [the frame handbook](../rendering/sdf/handbook/frame-rendering.md).
 
-The [rendering decisions](../decisions/rendering.md) own the design, the
-[shader guide](../reference/shaders.md#shader-pipelines-and-live-development)
-owns pipeline authoring, and the [frame handbook](../rendering/sdf/handbook/frame-rendering.md)
-and [rendering skill](../../.claude/skills/rendering/SKILL.md) own the implemented
-contracts. Delivered package history belongs in git.
+## The RTX 2060's frame
 
-## What is open
+Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060`, both backends, local and hosted authority) over the gallery benchmark route, reading `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`, `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace. Check: the reading names the device, size, backend, topology and the table it ran, and the Direct3D 12 boot shades through its prepared kernels with no shader compiler on the machine (`PreparedShaderBindings`), not through the interpreter. Then attribute and cut the passes the reading names:
 
-Each package below still owes something; a package with only a hardware
-observation left is listed under [deferred checks](#deferred-to-the-end). The
-[shared queue](open-items.md#next) ranks work across programmes.
+1. **Views pass:** capture register count, spills, occupancy and light walk alongside `surface` on the 2060; only re-enable `viewsRate.maxRate > 1` once tile rate selection reads the filter pass's edge distances.
+2. **Resolve pass:** capture before changing; only build a compact render-resolution views-epilogue record (read via a 12×12 shared tile) if the capture shows live registers / per-output-pixel memory ops as the limiter rather than bandwidth. Check: the capture names the limiter; then the same route reads fewer loads for each output pixel and the resolve pass is no slower, with the history identity and motion vectors unchanged.
+3. **Shadows:** verify `world.residency` shadow GPU time stays under 2 ms/frame and `shadow-<entry>.static`/`.live` redraw only on light turn, cell cross or motion. Check, on the 4070 then the 2060: whole redraws (`shadow-<entry>.static`) come only at the light's turn tolerance, cell crossings and static changes, and rectangle redraws (`.live`) only while something moves; a body walking under the far entry casts a shadow that keeps up at the authored rate; a sliced redraw shows no partly drawn layer in motion; secondary views draw no shadow pass.
 
-| Package | Open remainder |
-|---|---|
-| P1a, durable functional fixtures | [No-driver boot](#deferred-to-the-end) |
-| P1b, foundation qualification | [Reference devices and driver removal](#p1b--foundation-qualification) |
-| The RTX 2060's frame | [A reading of the player build, then the passes it names](#the-rtx-2060s-frame) |
-| The GPU frame's budget | [The stage budgets, the per-pixel storage budget and the steps to them](frame-budget.md#the-steps) |
-| P10, bound rows and tiers | [Hardware qualification at high](#deferred-to-the-end) |
-| P12, image sources | [Real camera](#deferred-to-the-end) |
-| P13, hit-to-source mapping and input | [Windows passthrough click](#p13--hit-to-source-mapping-and-input-destinations) |
-| P14, SDF pass package | [Bake quality, glass, submission and routed worlds](#p14--the-sdf-engine-as-a-pass-package) |
-| P15, temporal reconstruction | [The march-step signal and the Steam Deck observation](#p15--temporal-reconstruction) |
-| P16, display output | [HDR display](#deferred-to-the-end); [the colour conversion's remainder](#colour-conversion--scene-light-to-display-values-once) |
-| P18, sky and atmosphere | [Celestial bodies and infinity-view admission](#p18--sky-and-atmosphere) |
-| P19, wallpaper-fold bounds | [CPU certification and bake lattice](#p19--neighbour-content-bounds-for-wallpaper-folds) |
-| P20, visibility and residency | [Observations](#p20--visibility-areas-and-residency) |
+## Open packages
 
-## The forcing artifact
+- **P14 — SDF pass package:** keep read-only package mesh caches separate from per-version writable install caches; fix scaled-primitive true-distance evaluation so non-uniformly scaled cutters do not fray surfaces ([decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance); [the design](#a-true-distance-under-a-non-uniform-scale) below); cells the lattice cannot resolve follow [the contour rule](#the-contour-rule-for-cells-the-lattice-cannot-resolve); complete remaining bake quality, glass and routed-world checks in [open items](open-items.md#bake-detail).
+- **Colour conversion remainder:**
+  - *Incident exposure meter:* carry arriving light (`sdfLocalAdaptationGain`'s `incoming`) from views to an authored incident-metering mode (image metering stays neutral default) so snow and rock under the same sun settle within 0.1 EV. Check: a view filled with the glacier's snow and one filled with the wall's rock under the same sun settle on one EV within a tenth of a stop, and the snow reads above sRGB 230 in both while the rock keeps its own value.
+  - *Enforce image-encoding joins:* add nits scale and applied exposure to `ImageColorEncoding` and refuse mismatched joins between linear-light windows and working-image consumers by name. Check: a document whose display screen films a `Window`-projection session is refused.
+  - *Decode remaining constants:* decode working-image sky `disc`/`panorama` sources and display-referred constants (editor grid, unbound screen glass, curvature ink in `passes/sdf-light-stage.hlsli`).
+  - *Verify across all view paths:* 18% grey card reads 118 ±3 codes across single, split, filmed screen, pane, bloomed and window views.
+- **P15 — Temporal reconstruction:** scale jitter period (`SdfWorldPackage.TemporalPeriod`) with squared render-scale ratio (~14 at 0.75) instead of fixed 8 (check: at 0.75 a pan across thin geometry shows no more shimmer than at full scale, and the history weight a pixel saturates at follows the period); emit an ink lock bit from views ([ink](ink.md); check: a moving ink line holds its width without crawl); pair with [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker).
+- **P18 — Sky and atmosphere:**
+  - *Celestial bodies (`render.sky.bodies`):* discs, crescents and rings bound to named lights and illuminated by other bodies; delete sun-specific fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `worldSunDirection`, `SdfSunDirection`, `DefaultSunDirection`) once migrated. Check: two moving bodies light one another and their named lights cast the expected cascade shadows in the debug world, with stable identities through a reorder.
+  - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
+- **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
+- **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
+## P14: bake quality
 
-Every change proves itself in the debug world: its device row, gallery, nested
-screens and portals, sky and valley. Captures and live counters show what a
-change does; `host.frames` and `world.gpu-timing` on a quiet machine show its
-cost. Canaries under `experimental/tests/Puck.World.Canaries` are quarantined.
+### The contour rule for cells the lattice cannot resolve
 
-[The frame bar](../decisions/rendering.md#the-pipeline-foundation) is the
-worst frame at the highest quality on every bar device, read by
-[one recipe](streaming-and-memory.md#how-the-bars-are-read) with counted work
-beside it. The [engine job system](open-items.md#engine-job-system)
-owns scheduling, parallel tick execution and view recording; the
-[bake work](open-items.md#bake-proportional-to-change) owns bake speed and identity.
-
-## Packages
-
-### P1b — Foundation qualification
-
-The remaining reference-device and driver-removal observations are listed
-under [deferred checks](#deferred-to-the-end). Qualify the debug world at
-`high` and retain the actual memory and timing readings. No recorded work-count
-ceiling substitutes for a device observation.
-
-### The RTX 2060's frame
-
-The RTX 2060 machine is a release target that stands in for a consumer
-([AGENTS.md](../../AGENTS.md#the-bars)). It runs the player build of a
-release, installed and updated by the launcher from the player channel, with
-the mesh caches the lead machine baked
-([the player channel](../decisions/runtime-and-delivery.md#the-player-channel)).
-It never builds from source, compiles a cartridge or cold-bakes, so every
-reading taken on it is a reading of what a player runs. Its frame bar is read
-at 1920 by 1080 on its own device table, the `rtx2060` row of `render.devices`
-in `worlds/standard/quality.puck`. A windowed boot applies that table on the
-frame thread once the device names its adapter, through the same door
-`world.device-profile` takes (`WorldDeviceProfileState.Select`).
-
-One reading exists, of a prerelease player build with the authority in
-process and its table applied: the route ran at a fraction of the bar on both
-backends, the frame was CPU-bound on produce and the simulation's steps
-before it was GPU-bound, the process held about twice its host-memory bar,
-and the build baked while it played. The CPU, GPU and memory work that
-answered it has landed and is unread on this machine, and no reading exists
-against a hosted authority. [Open items](open-items.md#hand-off) holds where
-that stands and the release that takes the next reading; the CPU half is
-[the CPU frame](open-items.md#the-cpu-frame)'s, and a player build that bakes
-is [its own packet](open-items.md#the-player-builds-cache-sets).
-
-The steps, each after the one it names:
-
-1. **The reading.** The prewarmed player build of a release, through the
-   player channel, booted windowed at 1920 by 1080 with `--devices none` on
-   each backend. At the stage and over the debug route (`world.benchmark run
-   debug`, typed into the build's console, as
-   [the benchmark's frame-bar reading](benchmark.md#comparing-runs) describes for
-   this machine), read `world.device-profile` and `world.quality`,
-   `world.iteration`, `host.frames`, `world.gpu-timing` with its timeline,
-   `world.rates`, `host.memory` and a gc-verbose trace. `world.gpu-timing`
-   reports each pass in milliseconds per frame and marks a row that has not
-   recorded lately as stale, so a held pass no longer reads as its one
-   redraw's cost. A gap between the backends is
-   attributed only at matched clocks or from a capture
-   ([the Vulkan packet](open-items.md#vulkan-regressions-and-gpu-robustness)
-   records the earlier, unattributed one). Check: the reading names the
-   device, size, backend, topology and the table it ran (`table=rtx2060`), and
-   the Direct3D 12 boot shades through its prepared kernels with no shader
-   compiler on the machine (`PreparedShaderBindings`), not through the
-   interpreter.
-2. **The views pass.** After 1. Nothing yet attributes this pass on this
-   device. The table's render scale shades a little over half the display's
-   pixels, which by arithmetic alone leaves the old reading's views pass above
-   the whole frame's 16.7 ms. Read its share on the table first, then capture
-   the views kernel on this device (register count, spills and occupancy, and
-   its walk over the lights) to name what limits it, with the surface pass,
-   which also shades by pixel, read in the same capture. Compare the 2060
-   table's `viewsRate.maxRate` at 1 and 2, keeping render scale and the other
-   rows fixed. Read `sdf.world$views`, `sdf.world$views-probes` (which
-   classifies the tiles) and `sdf.world$resolve` together. Pair the
-   [tile counts](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
-   with gallery and valley stills and a pan past ink and specular detail.
-   The 4070 can run the same profile for the initial comparison. The player
-   build on the 2060 supplies the frame-bar reading.
-3. **The resolve.** After 1. It runs at the display's size whatever the render
-   scale, since its history follows the display
-   (`SdfWorldPackage.HistoryWindowWords`). Its window's memory traffic is not
-   what limits it: a complete still pixel reads one window word a frame and
-   writes it only where the phase changed. Its limiter
-   is unknown, so the step is a capture first (register spills of the luma
-   window it gathers, and occupancy), and no change is made before it. A
-   running sum over the window is not pursued unless the capture shows memory
-   traffic: it would save about a third of a small share and give up the
-   window's fixed-order sum. A vendor's upscaler as an authored alternative is
-   [rank 9](rendering-research.md#gpu-capabilities-puck-does-not-use-yet).
-   The [state-of-the-art audit](state-of-the-art/audit.md#1-the-resolve-does-per-output-pixel-work)
-   adds the design the capture decides between. The resolve loads a 5 by 5
-   luma window, more colour, fog and a rebuilt motion vector for every output
-   pixel, so each render sample is read about 44 times at a render scale of
-   0.75 (arithmetic, not measured), where FSR 2 and Unreal's temporal super
-   resolution do that work at render resolution. The alternative is one
-   compact record per render pixel, written in the views pass's epilogue
-   (luma and chroma halves, a feature bit, reactivity, identity, distance,
-   packed motion and packed transport), with the resolve reading nine records
-   or a 12 by 12 group-shared tile. Build it only if the capture shows the
-   limiter is the live registers and memory operations (about 180 a pixel)
-   and not bandwidth. Check: the capture names the limiter; then the same
-   route reads fewer loads for each output pixel and the resolve pass is no
-   slower, with the history identity and motion vectors unchanged.
-4. **The shadows.** A world's shadows are drawn once, by its residency's upload, and
-   cached ([the decision](../decisions/rendering.md#a-worlds-shadows-are-drawn-once-and-cost-what-moved)).
-   Check, on the 4070 then the 2060: `world.residency`'s `shadows` line reads the
-   shadow work's GPU time under 2 ms a frame on every route chapter in steady
-   state; `world.rates` counts whole redraws (`shadow-<entry>.static`) only at
-   the light's turn tolerance, cell crossings and static changes, and rectangle
-   redraws (`.live`) only while something moves; a body walking under the far
-   entry casts a shadow that keeps up at the authored rate; a sliced redraw
-   shows no partly drawn layer in motion; secondary views draw no shadow pass.
-5. **Device and host memory.** After 1. Read live residency and view-target
-   bytes, including device-local and host-visible device-local use and
-   Vulkan's aperture heaps, live and retiring residency and graph bytes, and
-   the host's private bytes and managed heap. Share tables for the same
-   mirror and stage infrequently changed data where the measured budget calls
-   for it. The `rtx2060` row authors a device bar and a host bar
-   (`worlds/standard/quality.puck`), and the one reading held about twice the
-   host bar; [memory](open-items.md#memory-on-the-deck-tier) owns closing it.
-6. **Passes past the local budget.** After 1. The `glass-clear` reading
-   that cost about as much as the resolve was sustained, not one-off: the
-   process ran past its local budget and the sums ran from system memory
-   (see open items). Read the timeline beside the `host.memory` segment lines
-   before attributing a slow pass.
-
-The CPU half of the frame (the simulation's steps, produce and its fence)
-belongs to the [engine job system](open-items.md#engine-job-system).
-
-### Global illumination
-
-The [illumination plan](illumination.md) holds the lighting decisions and their
-build order. The [Lighting and GI packet](open-items.md#lighting-and-gi)
-owns the remaining coverage, visibility, exposure and bounce findings. The
-[engine job system](open-items.md#engine-job-system) owns its execution budget,
-and the streaming plan's
-[decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)
-owns what the lighting demands and keeps. No second scheduler is built for GI.
-
-### P13 — Hit-to-source mapping and input destinations
-
-The shared picker and mapping are implemented. The one remaining P13b-4
-observation is a real Windows editor click and focus return, listed under
-[deferred checks](#deferred-to-the-end). The
-[editor plan](editor.md#e2--selection-picking-and-highlight) consumes the same
-picker.
-
-### P14 — The SDF engine as a pass package
-
-The frame-graph package is implemented. Its editor levers belong to the
-[editor plan](editor.md). Crossings, Vulkan robustness and GPU
-qualification belong to [cross-backend work](open-items.md#vulkan-regressions-and-gpu-robustness);
-first-use JIT belongs to [boot work](open-items.md#edit-to-running-hot-reload-and-boot).
-The remaining rendering-specific details follow.
-
-#### Bake quality
-
-The [collision-versus-mesh packet](open-items.md#collision-versus-drawn-mesh)
-owns sub-cell features and contact against the drawn surface; every shape's bake detail is one rule
-(`WorldShapeDetail.Of`, [mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#groups-poses-and-materials)).
-The remaining bake investigations are below, with an engine gap first. The
-[rendering plan's list](rendering-research.md#engine-gaps-filled-first) numbers
-it 11: a primitive under a non-uniform scale answers a bound on distance, not a
-distance, so any stretched cutter (the lake's bowl among them) frays the
-surface it cuts. Its design is decided, and it goes ahead of every item after
-it (the owner's ruling, [AGENTS.md](../../AGENTS.md#pucks-purpose)).
-
-- Give every primitive under a non-uniform scale a true distance, keeping the
-  authored surface
-  ([the decision](../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance)).
-  What reads a bound today, which `puck creation shape` reports as a gain: a
-  cone or torus scaled apart in X and Z, a round cone scaled apart at all, and
-  an ellipsoid or sphere scaled apart, which is the exponent-2 superellipsoid
-  gauge, elongated along its segment for a capsule scaled apart in X and Z. A `Path` profile and a sweep certify no gain, and are
-  not part of this item. The solve, its proof, its exhibits and its build
-  order are [designed below](#a-true-distance-under-a-non-uniform-scale); its
-  first two steps need no new solver and unblock the lake's bowl.
-- Finish an in-flight group that a later plan drops and retain it in the library
-  and store. Read back a boot's second, different `start` plan so churn cannot
-  silently rebake discarded work on every boot.
-- Inspect the Moth's hood opening, shin knife edges, left pauldron underside,
-  lower eyelid, scalp, pod bands and greave rim. Touching mesh groups expose
-  seams at back-pod plates and nozzle discs; contour a touching pair together
-  where that expresses the authored shape. Material cuts still leave a hairline
-  at concave creases, and the arch bands' faceted outer rims are geometry.
-- Inspect the gallery's anisotropic cone, ellipse prism, path fill and shear,
-  revolved and flared feet, polar-fold corners and cell ridges. Resolve the
-  refined contour's two-patch ambiguity and fine-column crease slivers,
-  including `shape-jitter-tumble`, `shape-polygon-3` and `shape-blend-xor`.
-  The Direct3D 12-only blisters on `shape-wallpaper-pmm` need a GPU/CPU tile-height
-  slice; agreement of the fields still leaves the bake sampling to inspect.
-- Give long thin static-union members appropriate spacing and sample capacity.
-  The studio grid and hall shell expose the mismatch between a long member's
-  bound and its thin section. The audit's uncovered-surface lattice must cover
-  the planned group or each member, including a member dropped whole, rather
-  than only the surviving mesh's box.
-- Inspect sharp-edge rounding from corner-gradient interpolation: measure
-  crossing gradients and surface positions, and compare the contour with its
-  field. Keep the actual bake-cell error visible.
-- Extend the live mesh audit to annotate clusters through the existing overlay
-  writer. Key the segments no instance owns, which the offline rest scene
-  cannot identify while the World emits adjacent fields and documents.
-- Review the warps II row, motion exhibits and hall-light switches on the GPU.
-  A switch's reach check can gain a body-yaw operand beside `bodyPosition`;
-  switching a level's lights must not rebake its geometry. Vesica and Star
-  remain builder-only shape types without creation primitives.
-
-Player builds ship their mesh store as a cache set a GPU machine produces
-([the player channel](../decisions/runtime-and-delivery.md#the-player-channel)).
-What remains is the read-only package cache: an install should read the shipped
-set as a layer ahead of the user's store, holding only the entries a package
-uses, instead of reading and filling the store inside its version directory,
-which duplicates the set on disk beside the install's object store. The
-[derived-product decision](../decisions/engine-design.md#a-derived-product-is-a-cache-never-the-truth)
-owns identity and cache semantics.
-
-##### The contour rule for cells the lattice cannot resolve
-
-This is gap 7 of [the engine gaps](rendering-research.md#engine-gaps-filled-first),
+This is gap 7 of [the engine gaps](open-items.md#the-engine-gaps),
 and [the bake detail packet](open-items.md#bake-detail) holds the exhibits and
 groups that wait on it.
 
@@ -299,7 +71,7 @@ minimal world reproduces it: a block cut by a stadium pocket, with a stadium
 housing unioned into it 2.9 mm off the pocket's axis, turned off the lattice
 axes as the boot's is, and, more mildly, a ball resting on a slab. The contour
 now keeps such a gap manifold and closes it where the lattice catches it on a
-face diagonal ([mesh bake](../../.claude/skills/rendering/references/mesh-bake.md#contouring)),
+face diagonal ([mesh bake](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)),
 and places a cell's vertex at the line fitted to the two walls that close in
 it (`ClosingPoint`). A gap whose intersection lies beyond the cell gets a
 line on the midplane of the gap. The CPU audit reports crossings covered
@@ -322,7 +94,7 @@ What remains of the case:
   rim captured in motion from failing sides, and cold-bake time reported
   beside each fix. State the audit's blind spot: it samples around the
   output mesh box, so vanished parts are caught only by authored-bounds
-  deviation ([virtual geometry](virtual-geometry.md#the-build-order)).
+  deviation ([virtual geometry](virtual-geometry.md#one-error-budget-along-one-chain), step 3).
   The fourteen exhibits are not enough because the rule reaches every
   bake: an earlier attempt that narrowed the lattice along one axis was
   worse over the whole world, and an empty or missing patch also lowers
@@ -335,9 +107,9 @@ What remains of the case:
   the refinement takes the finest split that fits and is never skipped
   silently (a reviewer's reading).
 
-##### A true distance under a non-uniform scale
+### A true distance under a non-uniform scale
 
-This is the design for gap 11, revised after its adversarial review: what the
+This is the design for [gap 11](open-items.md#the-engine-gaps), revised after its adversarial review: what the
 gap is in the code, the two exhibits and the reading each fails, the contract
 a solve answers to, the solve for each primitive, why its interval holds the
 distance, where it stops, the build order with a check for each step, and
@@ -713,34 +485,6 @@ names a region, drops a candidate or bounds a piece.
    interval by `|p' - p|`, the Euclidean length of the whole move, and
    keeps the side of `p`. This is not used to reach a zero branch.
 
-**The prototypes.** Two double-precision prototypes ran against a brute-force
-closest point (a surface grid, then a zoom about its best samples). Both were
-scratch and are not in the tree: the laws of steps 2 to 6 replace them.
-
-- The first ran the first design over 2,400 points and agreed everywhere,
-  and the review then broke it with points it had not drawn: on axes and
-  planes, under the cone's base, at an equator, and at the formats' edges.
-  Random points in general position did not test the regions, the poles or
-  the arithmetic.
-- The second runs the solves above. Each of the review's counterexamples
-  reads its expected value, to the digits the review gives: the cone
-  under its base `0.25`, at its apex's height `0.707106781` and beside its
-  apex `0.00135520413`; the round cone under its bottom `0.125`; the
-  capsule on its axis `-1.125`; the torus `0.945362405` outside,
-  `-0.165194546` across a zero of `A`, `-0.0697433254` with five feet,
-  `-0.2` on top within `[0.199999998, 0.2]`, `-0.4` at both midplane
-  points, `-0.0741877347` at the foot that touches zero, and `-4915.2` and
-  `-0.15` beside the inner equator; the ellipsoid `-0.5` at the cusp,
-  `-1` at the centre and zero at the near-circle's authored pole. Over
-  1,200 further random points no solve read farther than the brute force
-  by more than `1e-15`, no side differed and no lower end passed the
-  distance.
-- Emulations of the two formats ran the root: the fixed-point search with
-  certified signs in 16 and in 48 fractional bits (above), and the float
-  search at radii `2^20` and `2^-13`, where the bracket as built answers
-  `2097152` with its foot at the origin and the scaled root answers
-  `1048576.1`.
-
 **Steps, each with its check.** The invariant is that a primitive
 `SdfSolidGeometry.AppendScaledPrimitive` lowers to an exact shape answers,
 in both interpreters, a side from its own implicit test and an interval that
@@ -803,30 +547,6 @@ the kernel, the fixed-point evaluator with its bounds and reach rules, the
 shading cost row beside the ellipse's (`SdfShadeCost`), and the contact
 lowering, which reads the same shape.
 
-**What the review found, and where each is closed.**
-
-| Finding | Closed by |
-|---|---|
-| 1. The cone returned its side for a point under its base | The cone's answer is by region, and the nappe's foot is taken only outside the solid nappe (claim 1's multiplier) |
-| 2. No root at the apex's height | The `Y = 0` branch at the pole `k = 1 / b`, and the apex itself |
-| 3. The outside torus equation has roots that are not feet | The search is clipped to positive `A` and `B` (claims 3 and 7) |
-| 4. A piece lost a foot across a zero of a denominator | Bounds are unbounded across a zero, and a piece with no positive part is the only one dropped for sign |
-| 5. Five feet inside a torus | No count is assumed; the pieces' budget and intervals stand in for one, and five is a law case |
-| 6. A box of end feet missed the distance | Pieces no longer span the top, and a piece answers `D` at its middle less its width's reach, not a box of feet |
-| 7. The round cone took an inward foot | The same multiplier rule, and the caps compared by which holds its own foot |
-| 8. A far foot with one root and no saddle | The end's one-sided value is read first; the saddle argument is kept for two roots |
-| 9. A lower end returned early moved the zero set and broke the Lipschitz bound | The contract: the side from the point, the interval to bound consumers, a scalar with its error and no Lipschitz claim, no early stop for scalar consumers |
-| 10. Q48.16 runs out of multiplier values | The pole-relative parameter in 128 bits with 48 fractional, signs certified, and a stop that returns the interval it holds |
-| 11. The float bracket overflows | Power-of-two scaling, no squared ratio, the term-above-one sign rule, geometric halving, and the `Scale` bound's value when not finite |
-| 12. Snapping coordinates | Zero branches are taken only at zero; a moved point widens the interval by the whole move and keeps its side (claim 9) |
-| 13. The torus's midplane was incomplete | Inside at `p.y = 0` the open arc is searched with the constant `m`, both equators are candidates, and the constant family is named |
-| 14. The support interval does not converge at a rim | Claim 1 limits it to smooth feet; rim and apex are closed forms |
-| 15. A foot that touches zero has no sign change | Pieces are kept by range, not by end signs, and an undecided piece ends at its width; a faster step needs a one-root bracket |
-| 16. An angle from the outer equator loses the inner foot | Each half is measured from its own equator by the half-angle tangent |
-| 17. A secant step can stall | Two proposals that do not halve the bracket are followed by a halving |
-| 18. The pole rule missed equality and ties | The pole branch takes "one or less", allots the rest once among tied least axes, and reads the centre |
-| 19. The spheroid lowering moved the authored surface | Step 2 removes the builder's move and checks the authored poles read zero |
-
 **What a second review should attack.**
 
 - The contract's table: whether any consumer of a point answer in
@@ -842,422 +562,19 @@ lowering, which reads the same shape.
   and checked at one point.
 - The far foot's candidate lower bound when its search stalls.
 
-#### Glass
-
-The [glass handbook](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)
-owns the implemented path. Remaining slices are:
-
-- The owner's paired-backend look at `shape-glass`: depth and thickness,
-  frost blur, refraction and the `glass`/`glass-shade` work readings.
-- More than one glass layer per pixel when a scene stacks panes.
-- Compose refracted, tinted sky within the glass path.
-- Glass shadows, occlusion and coloured transmission/bounce into irradiance.
-
-#### GPU submission and routed worlds
-
-The [engine job system](open-items.md#engine-job-system) owns frame scheduling
-and recording. The remaining GPU and routed-world investigations are:
-
-Every raster pass selects its draws on the GPU through `SdfMeshOcclusion`
-([contract](../../.claude/skills/rendering/SKILL.md#the-worlds-shadows)).
-Shared geometry instancing is a separate extension the
-[visibility plan](visibility.md#the-build-order) owns (ordered compaction and
-instance buckets): the meadow draws many copies of few geometries, and sparse
-visibility, per-draw level choice and stable depth-tie ordering need an
-instance map and per-geometry, per-level ranges, never `instanceCount` alone.
-
-- Reopen either unattributed Vulkan device-loss case on recurrence: the
-  first-frame fault whose last checkpoint is `glass-clear`, or the fault as
-  Nsight GPU Trace begins whose checkpoint is root `place`. Repeated successful
-  boots do not establish a cause; retain fresh fault and validation logs. A
-  Direct3D 12 device removal on the integration branch is under diagnosis in
-  a lane.
-- The probe lookup reuses gathers across cells and frames
-  ([decision](../decisions/rendering.md#global-illumination)). What remains of it:
-  a window's move still drops the gathers whose level's cage it changes, an
-  extra pixel's gather reuses only a preceding representative's, and the glass
-  pass keeps only the near face's gathers (the far face and a medium the ray
-  starts in gather at every pixel). Check: `world.counters gpu pass
-  sdf.world$views-probes counter texels` (gathers run) over the route, nested
-  views' nodes (`session$…`, `routed$…`) included, since every view keeps the
-  history.
-- Bring the main view under its share of the frame at 2560 by 1440 on the RTX
-  4070, at native resolution under the `high` table's `renderScale: 1`.
-  [The frame's budget](frame-budget.md) sets each stage's share, says where
-  the time goes and orders the steps; the items below are its views-pass
-  steps. The
-  views pass walks only the lights that reach a tile and that its probes see
-  ([decision](../decisions/rendering.md#a-pixel-walks-the-lights-that-reach-it-and-that-its-probes-see)),
-  so what it costs now is the same in a room and in the open: its time follows
-  the instructions its waves run, and a wave runs the whole kernel when any of
-  its lanes shades. The steps, in order:
-  1. **Shade a list of samples in a tile's place.** A views job shades whole
-     8×8 tiles, so its waves carry lanes that shade nothing (a miss, a pixel a
-     coarser shading rate left out) and lanes of several programs' arms, and
-     the wave pays for all of them. A binned views kernel reads everything it
-     shades a pixel by from records (the filter record, the probe record, the
-     tile's light masks), so its group no longer has to be a tile. Build: the
-     filter pass counts each tile's shading samples by bin (a bin an arm of the
-     published set, the plain bin, and none for a miss); the bins pass gives
-     each tile a run of its bin's list; the filter's lanes write their pixels
-     into the run in raster order (a wave prefix count); and views dispatches
-     each bin over its list, a sample a lane. `SdfShadeDispatch` prices a job by
-     its samples. A tile's samples stay together, so the records a job reads
-     keep their locality. Check: samples listed equal the view's shading hits,
-     the views pass's `shade.operations` a sample stands, the groups dispatched are
-     the samples over 64 rounded up, and the route's views means fall by about
-     the share of lanes that shaded nothing.
-  2. **Make a coarser shading rate pay, or leave it off.** Read on the RTX 4070
-     at 1280 by 900 on Direct3D 12 with `viewsRate.maxRate` 2 in the `high`
-     table: in the painting room 64% of the classification tiles shade one
-     sample in four and the views pass does not move, because a group saves
-     only when every cell of its 8×8 is coarse and then only one of its two
-     waves; and the probe lookup, which classifies the tiles, costs a quarter
-     of a millisecond to a millisecond and a half more. `high` therefore keeps
-     full rate. After step 1 a coarse tile lists a quarter of its samples and
-     the saving is real; the classification's cost is then the item to cut
-     (`sdfRateTile`). Read again in the hall at 2560 by 1440: at `maxRate` 2 a
-     quarter of the tiles shaded coarse and the walk's visits fell by a seventh,
-     yet `views` read 6.2 ms against 4.4 ms and `views-probes` 2.4 ms against
-     1.6 ms. In an inked view `sdfRateCell` reads every pixel of a cell's
-     border out to `SDF_EDGE_REACH`, up to 144 visibility records for a cell of
-     16 pixels, where the filter pass's edge search already measures each
-     pixel's distance to an edge; the decision belongs after that search, read
-     from its record. Check: the same two readings after step 1.
-  3. **Give a static fixture an authored way out of the volume's occlusion.**
-     An unanchored point or spot light is always traced
-     (`WorldEnvironmentResolve`), and a traced light adds nothing where no
-     probe sees it, so an author who wants a fixture to light through what the
-     volume measured has no way to say so. Build: `shadow: never` on a point or
-     spot light writes an untraced record. Check: such a light's response is
-     unchanged across a wall under an authored light phase.
-  The kernels' registers were read on Vulkan (`[pipeline-statistics]`): the
-  specialized binned views kernel compiles to 168 with the light walk and 128
-  with it compiled out, the plain binned kernel to 128 and the filter, which decides each tile's lights, to 63.
-  The registers do not bound the walk: a kernel of the walk alone ran at 96
-  registers and still cost about as much a visit, and the walk split into a pass
-  of its own (`views-lights`, at 128 registers) cost about 2 ms there as it did
-  inside views, so the split, which runs the stage's loads and surface phase
-  twice and moves the sums through memory, was slower on the whole and was
-  taken back out ([the frame budget](frame-budget.md#where-the-time-goes) holds
-  the readings). The walk's largest part is each traced light's share of the
-  pixel's probe slots, about 0.8 ms in the hall: each traced visit read a
-  slot's agreement and list from four slots' scattered planes. The filter pass
-  now resolves those shares once a tile for the first eight traced lights the
-  tile keeps (`sdfViewsStoreTileShares`), and a binned pixel reads them from the
-  tile's words (`sdfViewsLightVisibility`). Check: `views` in the hall in the
-  quiet window against the head before it, and a still that matches.
-  Direct3D 12's are unread: PIX's analysis of a debug-world capture of 2.9 GB
-  took the host past 25 GB of memory before it wrote a counter. Check for the
-  whole item: the route's per-chapter `world` node GPU means, read in the lead's
-  quiet window.
-- Measure geometry instancing in the indirect records rather than repeating
-  the slower one-draw vertex-search experiment.
-- Measure front-to-back order or a depth prepass against mesh overdraw,
-  retained descriptor writes for Vulkan pane sources, batching graph command
-  lists into fewer submissions and queue idle time.
-- Keep graph targets across a crossing where extents and ownership allow it,
-  then re-measure Vulkan's first submissions after reconfiguration. The shared
-  GPU memory arenas already exist.
-- Complete clipped straddling for catalog avatars, prototype mesh draws and
-  cross-world bodies using the existing portal carry and clip mechanisms.
-- Make a presented world's probes world-scoped: ring and camera-export keys,
-  per-socket refusal without a constructor exception, local-device sockets
-  refused by name, and lifetime following the presented world. Remote screen
-  sessions, machine frames and text also need their transport and font origin.
-- A package pass takes its extent from its first image port. Resolve the
-  output-extent contract for a pass whose only image is a fixed-size atlas.
-- Account a graph's storage by lifetime before reusing any of it. The plan
-  forbids unrelated storage aliasing today, and no allocator proves a handoff.
-  First, from the plan's first and last uses and the actual dimensions and
-  formats, compute the unaliased bytes and a conservative estimate of what
-  compatible, non-overlapping transients could share, by lifetime class
-  (external, published, history or retained, frame-slot, transient, retired,
-  background), with flight-slot multiplicity and graph-replacement overlap
-  counted and no reference summed twice
-  ([how memory is read](streaming-and-memory.md#what-adds-and-what-only-names)).
-  Only if that estimate is large: assign physical allocations to eligible
-  transient chains in the compiler's immutable plan, within one node and queue
-  first. The invariant is that reuse is legal only after every GPU access to
-  the old allocation and every external lease has ended, which the compiler
-  can prove locally and the allocator's retirement door must enforce; history,
-  held portal images, capture inputs, standing pass contents and background
-  bindings are never eligible. Check: planned against actual peak allocation
-  across resize, graph replacement, held views, capture and background work on
-  both backends, kept only for a measured byte dividend.
-- Bring the fixed class down so the mesh regions keep a useful share under a
-  device's memory bar. `host.memory families 0` gives the census, which every
-  benchmark chapter records. On the RTX 4070 at 2560 by 1440 the fixed storage
-  of the debug world's route is most of the bar, so the regions' share of the
-  elastic budget is small and the detail bias rises. The parts, largest first,
-  each with the change that would shrink it:
-  - **The main view's histories.** The stationary window holds a
-    shared-exponent colour word a phase and an air word
-    (`SdfWorldPackage.HistoryWindowWords` words a pixel), its phases' coverage
-    riding the history surface; keeping it only for pixels the resolve classes
-    stationary would pool it as the glass sums are to be
-    ([the frame budget](frame-budget.md#the-steps)).
-  - **A world's shadows** (`SdfWorldShadows`). Every residency reserves the
-    layers of its anchors, their glass extinction, the spare pairs and the
-    rectangle selections at the device table's texel count, a small routed room
-    as much as the valley. Size a residency's layers by what its views show
-    (their display share and the world's extent), share the spare pairs and
-    the rectangle selections across the device's residencies, and allocate an
-    entry when a view first reads it.
-  - **The irradiance volume** (the hit cache, the feedback table the views
-    bind, the trace scene and its acceleration structures). Size the table by
-    the probes a tier's windows hold.
-  - **Per-pixel scratch sized for the worst case**: the glass sums
-    (`SdfWorldPackage.GlassSumWords` a pixel for views that mostly show no
-    glass) and the probe records. Allocate the glass sums by the tiles glass
-    covers, and alias the records with the glass sums: the views pass has read
-    the records before the glass clear writes the sums. Aliasing retained
-    storage needs the cadence to rerun a writer whose storage another pass
-    has since overwritten, which nothing does today.
-  - **A graph replacement holds two graphs** when its counts moved
-    (`ShaderPipelineRenderNode.CarriedStoragesOf` carries only what matches),
-    which is the pool's peak at boot and at a resize.
-  - **Tile heaps hold spare memory** after a mapped mesh region shrinks: a
-    heap is freed only when empty. The selector counts the spare as the
-    regions' (`IGpuMappedBuffer.SpareBytes`); placing a chunk in the fullest
-    heap that holds it, and moving the last chunks out of a nearly empty heap,
-    would return it to the device.
-  Check: the fixed class's bytes on `host.memory` at each benchmark chapter,
-  with the detail bias on `world.residency`'s selector line at zero through
-  the route.
-
-The back of a portal's glass still needs a presentation choice: no image,
-fallback colour or a front-image mirror. The
-[owner decisions](open-items.md#owner-decisions) hold that choice.
-
-### Colour conversion — scene light to display values once
-
-Each view a display shows converts its scene light once, in its own display
-pass, and authored hex colours are display colours decoded where they enter
-shading ([decision](../decisions/rendering.md#scene-light-is-converted-to-display-values-once-at-the-end-of-each-views-graph)).
-The tone curve is authored (`render.tone`, `worlds/standard/tones.puck`),
-displays decode their pictures in the screen shading and the glow reduction, and
-the light range threshold stays a share of linear exposed light, so lamp ranges
-are unchanged. The gallery's shading styles display holds the grey card (`shape-grey-card`),
-and a presented capture reports each frame's mean display level over its region
-(`PresentedFrameLevel`). The debug world keys its picture by day with
-`render.exposure.compensation` (the Moth basis and the hall), a look value: the
-image meter alone lands every picture's log-average near sRGB 90. What remains:
-
-- **The image meter keys every scene to one grey.** An automatic exposure meters
-  the luminance of the view's own image (`SdfExposure.Meter`) and aims the
-  log-average at `SdfPhotometry.MeterCalibration` over the saturation headroom,
-  about 0.104 of display white. The glacier's captures from the valley rim read a
-  log-average of 0.106 to 0.114 display-linear at every day value tried, which is
-  that aim and nothing else: reflected metering makes a frame of snow, a white
-  room or a black-sand beach the same grey, and an authored compensation only
-  shifts the grey. The Puck-native answer is an incident meter: the views stage
-  already computes each surface's arriving light for the local adaptation
-  (`sdfLocalAdaptationGain`'s `incoming`), so the histogram can bin the luminance
-  a reference card would show under that light, and the sky its own luminance,
-  making the exposure follow the light while each surface keeps its albedo.
-  It needs the arriving light carried from views to the composite (a lit-image
-  channel or a views-side histogram across the three views kernels and glass),
-  the local adaptation's reference re-derived from the same reading, and an
-  authored choice between the two meters with image metering as the neutral
-  default. Check: a view filled with the glacier's snow and one filled with the
-  wall's rock under the same sun settle on one EV within a tenth of a stop, and the
-  snow reads above sRGB 230 in both while the rock keeps its own value.
-
-- **A join of two image kinds does not compose.** The kind a view publishes is
-  decided once (`SdfWorldPasses` `Entry.Converts`) and the kind a screen reads
-  once (`SdfScreenFace`), from matching predicates, but nothing refuses a graph
-  or a screen binding that joins a window's light to a working-image reader or
-  the reverse. Declare the kind on a fragment's output and on each consumer's
-  input (`ImageColorEncoding` gains a nits scale and the exposure applied), and
-  have the runtime refuse a mismatched join by name. Check: a document whose
-  display screen films a `Window`-projection session is refused.
-- **A sky layer reading an image source.** The `disc` and `panorama` sky kinds
-  read their screen source as linear light, which an infinity view publishes; an
-  authored image source there is a working image and needs its decode, chosen by
-  the source's declared kind.
-- **Display-referred constants in shading.** The editor grid, an unbound
-  screen's glass and the curvature ink are display values added in exposed light
-  (`passes/sdf-light-stage.hlsli`); since the encode follows, they read brighter
-  than authored. Decode each where it is defined.
-- **The display-format readback.** A presented capture reads the root's working
-  image through the SDR encode, so its `level` is what an SDR display is sent;
-  reading the swapchain in its own format (scRGB, HDR10) waits for an HDR display
-  (P16).
-- **The checks across every view path.** With `render.tone` removed and the
-  exposure pinned, the 18% patch reads 118 within 3 codes, and one stop darker it
-  reads what the 9% patch read (the conversion, not a single point, is right), in
-  a single view, a split view, a filmed view on a screen, a view beside a pane, a
-  fully framed screen, a sharpened view with bloom, and a window from a dim room
-  onto a bright world. One swatch per scene-colour kind (surface, sky, fog,
-  light, keyed colour) reads right while letterbox and HUD colours do not move;
-  a bright edge in motion shows no new shimmer; every route chapter meets its
-  reference in motion and the gallery's exhibits read as their plaques say.
-
-### P15 — Temporal reconstruction
-
-Reconstruction and dynamic resolution are implemented. P15-8's floor-tier
-tuning is removed; the Steam Deck observation below runs at `high`.
-The [temporal packet](open-items.md#temporal-shimmer-and-cadence-flicker) owns
-remaining image work. Dynamic resolution follows GPU frame timing, with present
-timing as its fallback; without timing or a display period it holds its grid
-([frame handbook](../rendering/sdf/handbook/frame-rendering.md)).
-
-The [state-of-the-art audit](state-of-the-art/audit.md#10-temporal-reconstruction-details)
-names four improvements. History is clipped by variance
-(`sdfResolveVarianceBox`); the other three stay open, each a step of this
-package with its own check and each judged on presented frames in motion:
-
-- **The jitter period scales with the upscale ratio.** It is fixed at eight
-  samples (`SdfWorldPackage.TemporalPeriod`), where FSR 2 scales the phase
-  count with the squared ratio, about 14 at a render scale of 0.75. Check:
-  at 0.75 a pan across thin geometry shows no more shimmer than at full scale,
-  and the history weight a pixel saturates at follows the period.
-- **A coarser shading rate does not pay as built.** No device row authors a
-  `viewsRate` above 1: read on the 4070 at `maxRate` 2, the views pass does not
-  move and the probe lookup costs more, so the RTX 2060's row
-  (`worlds/standard/quality.puck`) shades at full rate too until the decision
-  reads the filter pass's edge distances
-  ([the views item](#gpu-submission-and-routed-worlds) holds the reading and
-  the step that makes it pay). The 2060's row shades three quarters of the
-  display each way, and its reading is still owed
-  ([the RTX 2060's frame](#the-rtx-2060s-frame)).
-- **Ink holds its width in motion.** A still view's stationary window keeps a
-  line thinner than a sample at the share a supersampled image gives it; a
-  moving one is clipped to each frame's neighbourhood. The views pass writes an
-  ink bit so the clip keeps the line's colour, as FSR 2's lock does. This joins
-  [the ink plan](ink.md)'s resolve work. Check: a moving ink line holds its
-  width without crawl.
-
-### P18 — Sky and atmosphere
-
-Only the celestial `bodies` vocabulary and the remaining infinity-view image
-and admission observations stay here. The [frame handbook](../rendering/sdf/handbook/frame-rendering.md#the-sky-once-and-a-composite-last)
-owns clocks, the open layer stack, atmosphere and artist controls.
-[Author leaks](open-items.md#author-leaks-to-the-standard) owns the move of
-sky and quality presets into `worlds/standard/`.
-
-P18-7 adds `render.sky.bodies`: discs, crescents and rings; directions,
-orbits, keys and state-row motion; binding to named lights; and illumination
-by other bodies. A body becomes a shadow candidate through its bound light.
-Appearance and illumination remain distinct from the existing shadow-slot
-selection and rasterized cascade path. Per-light penumbra stays on the light.
-Remove the sun-disc-specific binding and fallback directions when their callers
-use bodies: `WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`,
-`worldSunDirection`, `SdfSunDirection` and `DefaultSunDirection`. Show two
-moving bodies lighting one another and their named lights casting the expected
-cascade shadows in the debug world, with stable identities through a reorder.
-
-P18-11 part two uses the existing `view`/`far` layer vocabulary, binder, final
-per-view fits, image routing and completed shown-texel demand. Its remainder is:
-
-- A `sky-portal` image and discriminator: the destination turns with the viewer
-  and never translates with them; an unseen layer stops rendering on the next
-  frame; a far instance renders only its angular rectangle.
-- Actual admission at the infinity-view cap and named refusal one past it,
-  including live edits, with count and memory visible in `world.budget`.
-- Windowed observations of the live external source against capture fill and
-  an independent nonexternal control, including withholding when a source
-  never supplies the safe fill. Nesting retains the existing depth fallback.
-
-Read actual work at `high` beside frame timing. These observations introduce no
-floor-tier counter matrix, recorded ceiling or shadow-march path.
-
-### P19 — Neighbour-content bounds for wallpaper folds
-
-`SdfWallpaperFold.IsContinuous` admits PMM, P4M, P3M1 and P6M. The other thirteen
-groups (P1, P2, PM, PG, CM, PMG, PGG, CMM, P4, P4G, P3, P31M and P6) jump at
-cell walls or rotation seams: sampling only the local copy can miss a nearer
-neighbour. Their admission needs both the CPU queries in `Puck.SignedDistance`
-and the bake lattice to bound content across those discontinuities.
-
-Derive a tight local content box widened over every in-cell image, including
-P4G's offset mirror and the hexagonal sector images. Bound distance to the
-neighbouring cells' content, and certify a region crossing a wall or sector
-seam against all content that can affect it. Content touching a wall still
-needs a certified crossing or a named refusal. Consult `FixedInterval` and the
-existing shape bounds before adding per-shape logic; a loose sphere is not a
-replacement for a tight tile box. Store the bound in a side table rather than
-assuming spare instruction lanes.
-
-Complete this work when all seventeen groups accept off-centre prototypes,
-CPU distance and region-query results agree with explicit neighbouring copies,
-and bake samples and contours remain correct across cell walls and sector
-seams. Exercise them in the debug gallery on both backends.
-
-### P20 — Visibility, areas and residency
-
-Per-pass box culling, depth occlusion, rated presentation, planar merging,
-quadric collapse, static-union chunks, per-view light range selection and
-near-first mesh demand are implemented. The
-[streaming plan](streaming-and-memory.md) owns lighting on the same demand (its
-decision 9), mapped portal demand, byte-bounded eviction, authored areas and
-terrain tiles.
-The [engine job system](open-items.md#engine-job-system) owns execution and
-memory ownership; the [rendering decision](../decisions/rendering.md#a-raster-pass-draws-only-what-it-can-show)
-owns the one-display-pixel detail rule. How the frame decides what to draw
-and submits it (compaction, instanced buckets, authored motion on the GPU,
-geometry at the source, the early-depth variant and multi-view selection) is
-[the visibility plan](visibility.md), with its build order and the
-measurements that order it.
-
-Remaining observations specific to visibility are:
-
-- On a quiet machine compare `world.cull off`, `frustum` and `occlusion` in the
-  lobby, aisle, hall and open entrance, using `host.frames`, mesh and cascade
-  timings. Isolate the one-code lit-image difference between box and occlusion
-  culling even when their geometry matches.
-- On a display presenting at least 60 Hz, compare `world.rates on`/`off`, the
-  far cascade averaged over held and rendered frames, nested views and pose
-  work. The VRR play observation uses `world.target vrr`, `world.rates` and
-  `debug.go range`; judge held bodies, screens and windows for stepping under
-  the 30 and 15 Hz tiers. The tiers themselves are settled
-  ([presentation rates stay tiers](../decisions/residency.md#only-presentation-follows-the-observer)):
-  a continuous rate is reopened only by an observation the tiers cannot
-  explain, named with it.
-- Camera views filmed onto in-world screens still render at the consumer's
-  rate: the screen lever rates source instances, and `WorldViewGraphHost.Rates`
-  does not look up a camera view's glass as it does a session's.
-- Choose boot presentation from measured memory, cores, display pacing and
-  frame time while retaining the highest quality. Qualify the Deck's Vulkan
-  path on the device at 45 FPS.
-
-A shadow entry's snap is never coarsened to save frame time: a coarser snap
-gives up shadow resolution and cannot repair a missed frame bar. Caching each
-world's entries and redrawing only what moved is the answer taken instead
-(`SdfWorldShadows`). Its GPU check is step 4 of
-[the RTX 2060's frame](#the-rtx-2060s-frame).
 
 ## Deferred to the end
 
-These observations need a device, display or operating-system interaction.
-They run on the debug world at `high`, with counted work beside quiet-machine
-worst-frame timing, and keep their packages open until observed.
+Hardware-, display- and OS-only observations run once at qualification on both backends:
 
-- P1a: a windowed boot without a usable GPU driver exits 2 with the named
-  unsupported result, including render-root teardown.
-- P1b: qualification on the reference AMD devices and a driver-initiated
-  removal/recovery exercise. Record actual peak device-local memory alongside
-  timing; the RTX 4070 observations do not qualify another device.
-- P10 and sky/GI: paired-backend observations on the RTX 2060's own table,
-  from the player build, after [its reading](#the-rtx-2060s-frame). Every
-  frame stays under 16.7 ms; a lower tier cannot close it.
-- P12b-4: a real camera feeds a screen on both backends.
-- P13b-4: a real Windows editor receives the click at the mapped point, and the
-  focus-return chord returns input to the game.
-- P15: the Steam Deck runs the debug world at the highest quality with every
-  frame under 22.2 ms; inspect reconstruction during motion. Dynamic-resolution
-  behaviour is observed separately and cannot lower the qualification quality.
-- P16: an HDR display reports the HDR swapchain colour space; a ramp exceeds
-  SDR white; HDR desktop capture stays unclipped; toggling HDR reopens a still
-  or changing captured desktop in the new encoding; and UI stays at paper white.
-- Both backends: a final review of matching captures and device readings,
-  with settled bakes and irradiance and matching camera/lighting state.
-
-Later display work is HDR calibration, per-display metadata and Linux HDR on
-the Steam Deck OLED. Later source work is PipeWire DMA-BUF capture and V4L2
-camera producers.
+- **P1a:** windowed boot without a usable GPU driver exits 2 cleanly with render-root teardown.
+- **P1b:** reference AMD devices and driver-initiated removal/recovery with peak device-local memory and timing.
+- **P10 / sky / GI:** RTX 2060 player-build worst frame <16.7 ms at 1080p high.
+- **P12b-4:** real camera feeding a screen on both backends.
+- **P13b-4:** real Windows passthrough click into an editor and focus-return chord.
+- **P15:** Steam Deck worst frame <22.2 ms at native resolution and high quality.
+- **P16:** HDR swapchain colour space, ramp past SDR white, unclipped HDR desktop capture, UI at paper white; later: HDR calibration, Steam Deck OLED Linux HDR, PipeWire DMA-BUF and V4L2 producers.
 
 ---
 
-[Plans](README.md) · [Decisions](../decisions/rendering.md)
+[Plans](README.md) · [Frame budget](frame-budget.md) · [Decisions](../decisions/rendering.md)

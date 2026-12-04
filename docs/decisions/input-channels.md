@@ -276,7 +276,7 @@ standard's menu overlay binds it to the `menu` channel that opens the menu. An e
 machine reads a tap of the Menu button as its own Start and a hold of about a
 second opens the menu; the overlay binds the button to both channels, the seat's
 mode decides, and a rule over the held `start` level takes the hold
-([hub plan](../plans/hub-and-saves.md#11-menu-routing)).
+([hub plan](../plans/hub-and-saves.md)).
 
 ## The standard's controls are a minimal base
 

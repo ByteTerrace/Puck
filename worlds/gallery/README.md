@@ -169,7 +169,7 @@ from the building plan and uses the lift buttons to move between storeys.
 
 Both walks finish with a stationary view. Read the end stamp in the report
 before using the figures. The
-[benchmark plan](../../docs/plans/benchmark.md#the-instrument) gives the
+[benchmark plan](../../docs/plans/benchmark.md) gives the
 commands and report layout.
 
 ## What was taken out
