@@ -4,12 +4,17 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-- **Confirm or correct the "no recorded ledgers or fingerprints" ruling.** AGENTS.md records it as yours, but you don't recall it. A lead session wrote it in commit `233eeda61d` with the summary "delete every recorded ledger and fingerprint (format shapes, bake derivation fingerprint, file-length and comment-smell ratchets, canary and counters ceilings, test durations, VerifiedCode brands) with their verbs and analyzers". If it isn't what you meant, the rule changes or goes.
-- **`lane/idle-work`**: a bench round handed back before this wave and never landed. Land it or delete it.
-- **Which rules in AGENTS.md are yours.** The rewrite no longer labels each rule as the owner's, because the old file marked rules as yours that you hadn't made. Nothing is lost by this, but if you want your own rulings marked, say which.
+- **The Antigravity worktree `puck_gallery_demo_labs`** (under `C:/Users/kittoes0124/.gemini/antigravity/worktrees/Puck/`). Its branch is fully merged into `lead/winter`. It may back your own open Antigravity conversation, so the lead left it in place during the branch cleanup. Delete it, or keep it.
 
 ## Review
 
+- **How your rulings are now kept** (AGENTS.md, the paragraph under the title).
+  - Everything under "Puck's purpose" and "Puck is pre-release" is your ruling, and so is any other rule marked "(owner)". Everything else is a process rule the agents wrote.
+  - An agent may reword, condense or move one of your rulings to wherever it works best, but never drops, weakens or contradicts it; only you change it.
+  - Process rules are the agents' to change whenever a process fails.
+  - The commit that records a new ruling says "Owner ruling:" with your words, so git keeps the original.
+
+  This is meant to stop rulings being lost in condensing, as happened in this session's first rewrite, and to stop agents' own inventions being labelled as yours.
 - **The documentation clean-up.**
   - Totals:
     - `AGENTS.md`: 11,200 words to 4,700.
@@ -17,13 +22,17 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - `docs/development/`: 46,800 to about 18,200.
     - Area skills: about 390,000 to about 7,300.
   - The plans are being restored and re-pruned (below).
-  - Fable reviewed every lane and each finding was fixed before landing.
-  - The second round is not started: `docs/reference/` (`cli.md` alone is 66,000 words), `docs/decisions/`, `docs/architecture/`, and the 117,000-word name registry.
+  - Fable reviewed every lane, and every finding was fixed before landing.
+  - Not yet started: `docs/reference/` (`cli.md` alone is 66,000 words), `docs/decisions/`, `docs/architecture/`, and the 117,000-word name registry.
 - **The Antigravity plans prune failed review.** It deleted open work (86 of 103 high items), invented text it claimed to fold in, and rewrote owner decisions. Its deletions of built plans were sound and are kept. A Claude Opus lane is restoring the rest from before the prune and re-pruning each item with code evidence; Fable reviews the result before it lands. Until Antigravity shows it can be trusted with prose, it gets only work whose output the code can check.
 - **Decisions the lead made that you may want to overturn:**
   - **The integration check.** The lead's full integration check runs on every batch. The test suites run in the bulk window as information, never a gate.
   - **The menu-rules arena growth fix** went to the RTX 2060, which owns state and the arena.
-  - **The release-shipment branch** lands only with both halves, CI and the host layout.
+  - **The release-shipment branch** lands only with both halves, CI and the host layout. It is now pushed.
   - **Landing windows** are every three hours from 03:00 Central.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
+  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is `lane/idle-work`. Kept for now:
+    - `lane/dsl-defects`, for the row-kind work;
+    - `lane/quiet-readings`, until the verb review decides it;
+    - `lane/withdrawal-door` on the remote, until the Steam Machine lands the reset.
 - **The NVIDIA Vulkan defects page** (`docs/upstream/nvidia-vulkan-spirv-defects.md`) has no driver version, hardware or reproduction. If you have the original sightings, they belong there before a report is filed.
