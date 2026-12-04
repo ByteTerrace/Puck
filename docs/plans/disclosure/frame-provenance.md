@@ -14,8 +14,8 @@ built.
 
 **No. This memo recommends deferring it.** Each session is drawn only from the
 mirror its own stream feeds, and there is no coverage, proof, stamp or frame
-door. This touches the owner's memory bar, so the lead puts it to the owner
-before any step is assigned ([what the owner is asked](#what-the-owner-is-asked)).
+door. The owner approved it in the order [the owner's ruling](#the-owners-ruling)
+gives.
 
 Four reasons, in order of weight.
 
@@ -119,17 +119,44 @@ thing the owner is asked.
 residency. No world in the tree was counted for this case; request 1 counts
 it.
 
-### What the owner is asked
+### The owner's ruling
 
-Deferring gives up, until sharing is rebuilt on content keys, two things the
-owner's rulings name: one residency of the debug world and the gallery for
-their own windows (the memory bar), and a remote player's self-view screens
-(client and server play alike). The memo's case is that the first costs an
-overlay, not a second copy of the world, and that the second is owed the relay
-the remote-content plan already designs. If the owner rules that neither may
-regress even for a wave, the order changes: the relay of a session's stream
-(remote-content step 7) and decision 10's lighting overlay are built first,
-and steps 1 to 3 below land after them. The design does not change.
+The owner approved deferring, in the shape its two independent reviews gave
+it (owner). Fable's review is the message of `origin/review/sharing-fable`,
+S1–S19, and Antigravity Neon's is the message of `origin/review/sharing-neon`,
+S1–S12. The order:
+
+1. **Fix the two disclosure defects that stand whatever is shared.**
+   `WorldDisclosureClass` leaves out the policy generation, so after a policy
+   edit a session can follow another's old-generation mirror (Neon S2). Far
+   products are keyed by instance only, so a restricted sky can draw a
+   product built from an unfiltered residency (Neon S1).
+2. **Build viewer-relative windows** (Fable S19). A window authored to show
+   what its viewer sees is one more camera into the residency the viewer is
+   already drawn from. It needs no proof, because the viewer already holds
+   that content. It keeps the gallery's mirrors, the self screens and the
+   warm crossing, locally and on a remote client. The neutral engine default
+   stays the session window. The standard's mirror opts in, and so does the
+   gallery's (owner).
+3. **Delete the proof, the stamp, the frame door and the relayed table** in
+   steps 1–3 below, revised for the reviews' findings:
+   - the far-product path's reads (Neon S1, Fable S17);
+   - the inert `ContentAccess` guard (Fable S3);
+   - `CreationRows`' new home (Fable S16);
+   - the remnants both reviews list.
+4. **Share immutable, view-independent products by a digest of one canonical
+   input** (Neon's third option): compiled programs, static assets, the
+   static trace structures and the distant shadow map. Sessions of one
+   disclosure class ride one stream on the wire. This replaces "How sharing
+   returns" below wherever the two differ. A product that accumulates or is
+   patched in place is never shared by key (Fable S5, S11).
+
+Before step 3 lands, the lead takes the reviews' readings:
+- the deferred cost on the 2060 and the 4070 (host memory, crossing hitches);
+- what a remote player sees in the gallery's mirrors today;
+- the portal crossing.
+
+The cost table above is retaken from those readings.
 
 ## The presentation guarantee
 
@@ -530,9 +557,9 @@ For the lead. None was run by this lane.
    Whether the irradiance and shadow builds split that way today, and what
    the per-instance part costs, decides the leap's shape. Owner: the lane
    that designs the overlay, before it builds.
-5. **The order, if the owner will not let the two capabilities lapse.** See
-   [what the owner is asked](#what-the-owner-is-asked). Owner: the owner,
-   through the lead.
+5. **The order.** Settled by [the owner's ruling](#the-owners-ruling): the
+   viewer-relative windows land before the relayed table is deleted, so
+   neither capability lapses.
 
 ## Systems considered
 
