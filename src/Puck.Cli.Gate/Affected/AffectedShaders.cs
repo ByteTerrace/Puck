@@ -24,7 +24,7 @@ public sealed record AffectedPostPackage(string Id, string Source, IReadOnlyList
 /// packages are the catalog this build declares, since a package is declared in C#, found among the tree's own stage
 /// sources.</summary>
 public sealed class AffectedShaders {
-    private static readonly string[] StageItems = ["VertexShaderSource", "FragmentShaderSource", "ComputeShaderSource", "Direct3D11KernelSource"];
+    private static readonly string[] StageItems = ["VertexShaderSource", "FragmentShaderSource", "ComputeShaderSource", "Direct3D11KernelSource", "ProbeKernelSource"];
 
     private readonly Lazy<IReadOnlyList<AffectedKernel>> m_kernels;
     private readonly Lazy<IReadOnlyList<AffectedPostPackage>> m_packages;

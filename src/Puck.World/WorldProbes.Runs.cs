@@ -594,6 +594,7 @@ internal sealed partial class WorldProbes {
                     fault: fault,
                     instance: instance
                 );
+                instance.Waiting = !standing;
                 instance.SocketGenerations = null;
                 instance.OutputSet = null;
                 ReportRun(
@@ -614,12 +615,30 @@ internal sealed partial class WorldProbes {
             ));
 
             if (changed) {
+                // A run that ended is started again once its retry delay has passed; until then status names its fault.
+                if (nowTimestamp < instance.RetryAt) {
+                    continue;
+                }
+                if (instance.Run is { IsEnded: true } replaced) {
+                    LogRunFault(
+                        fault: (replaced.Fault ?? "the probe kernel run ended"),
+                        instance: instance
+                    );
+                }
+
                 RestartRun(
                     generations: generations,
                     inputs: inputs,
                     instance: instance,
                     outputSet: outputSet
                 );
+                instance.Waiting = false;
+                if (instance.Run is null) {
+                    LogRunFault(
+                        fault: (instance.Fault ?? "the probe kernel run did not attach"),
+                        instance: instance
+                    );
+                }
                 // A run that did not attach stays down until a socket's generation changes again.
                 ReportRun(
                     instance: instance,
@@ -632,11 +651,18 @@ internal sealed partial class WorldProbes {
 
             if (instance.Run is { IsEnded: true } endedRun) {
                 instance.Fault = (endedRun.Fault ?? "the probe kernel run ended");
+                instance.Waiting = false;
                 endedRun.Dispose();
                 instance.Run = null;
-                // Force the next frame's readiness check to retry from scratch rather than waiting for a socket's
-                // generation to change again — a transient GPU fault, not necessarily a reopen.
+                LogRunFault(
+                    fault: instance.Fault,
+                    instance: instance
+                );
+                // Retry from scratch after a delay rather than waiting for a socket's generation to change again (a
+                // transient GPU fault, not necessarily a reopen); the delay keeps a fault that recurs on every cycle from
+                // rebuilding the run each frame.
                 instance.SocketGenerations = null;
+                instance.RetryAt = (nowTimestamp + Stopwatch.Frequency);
                 ReportRun(
                     instance: instance,
                     refusal: instance.Fault,
@@ -644,6 +670,16 @@ internal sealed partial class WorldProbes {
                 );
             }
         }
+    }
+    // Writes why an instance's run ended or did not attach to the log, once for each fault in a row, so a run that keeps
+    // failing the same way is named without flooding the log.
+    private void LogRunFault(ProbeInstance instance, string fault) {
+        if (string.Equals(a: instance.LoggedRunFault, b: fault, comparisonType: StringComparison.Ordinal)) {
+            return;
+        }
+
+        instance.LoggedRunFault = fault;
+        Console.Error.WriteLine(value: $"[probe: {instance.Label} in world '{m_world}': {fault}]");
     }
     // Hands the binder why an instance's run cannot start (a refusal, which leaves a screen showing the probe standing
     // its capture fill in) or what it waits on, when either moved; only an instance whose kind writes a texture has a
@@ -768,7 +804,8 @@ internal sealed partial class WorldProbes {
                     Format: ringOutput.TargetFormat,
                     SharedTargetHandles: ringOutput.SharedTargetHandles,
                     Slots: ringOutput.Slots,
-                    SharedFenceHandle: ringOutput.SharedFenceHandle
+                    SharedFenceHandle: ringOutput.SharedFenceHandle,
+                    Images: ringOutput.Images
                 ), ringGeneration, (ringOutput.Width, ringOutput.Height), null, false);
             case WorldScreenSource.View view:
                 if (!m_screens.TryGetViewExport(
@@ -779,9 +816,9 @@ internal sealed partial class WorldProbes {
                     world: m_world,
                     reader: reader
                 )) {
-                    // A view exports only through a shared texture Windows 10 opens; everything else a view waits on
-                    // (its first rendered frame, the level that films it, the views' configuration) is coming.
-                    return (UnboundKernelInput, null, null, viewFault, !OperatingSystem.IsWindowsVersionAtLeast(major: 10, minor: 0, build: 10240));
+                    // Everything a view waits on (its first rendered frame, the level that films it, the views'
+                    // configuration, a withheld frame's replacement) is coming.
+                    return (UnboundKernelInput, null, null, viewFault, false);
                 }
 
                 return (viewRing, viewGeneration, (viewRing.Width, viewRing.Height), null, false);
@@ -877,15 +914,15 @@ internal sealed partial class WorldProbes {
 
         var manifest = instance.RowInfo.Manifest;
         var kernel = (manifest.Kernel ?? throw new InvalidOperationException(message: $"probe kind '{manifest.Name}' is kernel-class but declares no kernel block."));
-        var accumulatePath = manifest.KernelBytecodePath(entry: kernel.Accumulate);
-        var finalizePath = manifest.KernelBytecodePath(entry: kernel.Finalize);
+        var accumulatePath = manifest.KernelBytecodePath(entry: kernel.Accumulate, extension: kernels.BytecodeExtension);
+        var finalizePath = manifest.KernelBytecodePath(entry: kernel.Finalize, extension: kernels.BytecodeExtension);
 
-        // The build compiles a kernel; its host's device only creates it from the bytecode.
+        // The build compiles a kernel for each host's device, which only creates it from the bytecode.
         if (
             !File.Exists(path: accumulatePath) ||
             !File.Exists(path: finalizePath)
         ) {
-            instance.Fault = $"probe kind '{manifest.Name}' has no precompiled kernel bytecode beside its source; a Windows build writes '{Path.GetFileName(path: accumulatePath)}' and '{Path.GetFileName(path: finalizePath)}'";
+            instance.Fault = $"probe kind '{manifest.Name}' has no precompiled kernel bytecode beside its source for its host's device; the build writes '{Path.GetFileName(path: accumulatePath)}' and '{Path.GetFileName(path: finalizePath)}' (DXBC on Windows, SPIR-V where the build compiles SPIR-V)";
 
             return;
         }
@@ -904,7 +941,8 @@ internal sealed partial class WorldProbes {
             RateHz: instance.RowInfo.Row.RateHz,
             Inputs: attachedInputs,
             Trigger: manifest.TriggerSocket,
-            Output: output
+            Output: output,
+            SourceStem: Path.GetFileNameWithoutExtension(path: kernel.Source)
         );
 
         if (kernels.TryAttachKernel(

@@ -8,10 +8,13 @@ namespace Puck.Shaders;
 /// <param name="IncludeDirectories">The directories, in search order, an include that does not lie beside the file naming
 /// it resolves through, as full paths: <see cref="ShaderIncludeDirectories.Of"/> for an engine source, or
 /// <see langword="null"/> for none.</param>
+/// <param name="ProbeKernel">Whether the source is a kernel-class probe's, whose registers its SPIR-V places by
+/// <see cref="Puck.Abstractions.Gpu.ProbeKernelBindings"/>.</param>
 public sealed record ShaderStageSource(
     ShaderStage Stage,
     string Path,
     string Source,
     string EntryPoint = "main",
-    IReadOnlyList<string>? IncludeDirectories = null
+    IReadOnlyList<string>? IncludeDirectories = null,
+    bool ProbeKernel = false
 );

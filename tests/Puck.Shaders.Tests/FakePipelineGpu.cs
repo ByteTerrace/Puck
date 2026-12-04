@@ -495,7 +495,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         created: CreateCompiled(kind: "compute pipeline"),
         layout: description.Layout
     );
-    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) => new FakeModule(created: CreateCompiled(kind: $"{stage} module"));
+    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name = "") => new FakeModule(created: CreateCompiled(kind: $"{stage} module"));
     public IGpuStorageBuffer CreateHostVisible(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) {
         GpuBufferUsages.Validate(
             sizeBytes: sizeBytes,

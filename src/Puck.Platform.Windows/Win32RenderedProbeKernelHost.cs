@@ -45,6 +45,9 @@ public sealed class Win32RenderedProbeKernelHost : IRenderedProbeKernelHost {
         }
     }
     /// <inheritdoc/>
+    public string BytecodeExtension => Win32ProbeKernelBench.BytecodeExtension;
+
+    /// <inheritdoc/>
     /// <remarks>A kernel is refused when a socket reads a camera sensor, or when its trigger socket reads no
     /// ring.</remarks>
     public bool TryAttachKernel(in ProbeKernelRequest request, PublishBuffer<ProbeReading> ring, [NotNullWhen(true)] out IProbeKernelRun? run, out string fault) {

@@ -597,10 +597,11 @@ file sealed class CountingQueueSubmitter(IGpuQueueSubmitter inner, GpuWorkLedger
         inner.FlushBatch();
 }
 file sealed class CountingShaderModuleFactory(IGpuShaderModuleFactory inner, GpuWorkLedger ledger) : CountingWrapper(ledger: ledger), IGpuShaderModuleFactory {
-    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode) =>
+    public IGpuShaderModule Create(GpuShaderStage stage, ReadOnlyMemory<byte> bytecode, string name = "") =>
         Created(
             created: inner.Create(
                 bytecode: bytecode,
+                name: name,
                 stage: stage
             ),
             lifetimeIndex: GpuWork.ShaderModulesCreatedIndex
