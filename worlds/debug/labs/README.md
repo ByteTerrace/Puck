@@ -532,6 +532,21 @@ The lab opens on `motion-nod`. Watch the throat flex as the head nods. Once
 
 Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 
+### Blends
+
+[blends.puck](blends.puck): every seam profile in every role it takes, each a grey
+box joined to an orange sphere by one blend, standing on a plinth. A row is a
+profile (hard, the three smooth minimums, round, chamfer, stairs, groove, pipe,
+the square and V sections, then xor and the tube) and a column a role: union on
+the left, intersection in the middle, subtraction on the right. Judge each seam
+from every side on a settled scene: a smooth or round seam should read as one
+surface, a chamfer as a flat bevel, stairs as even steps, a groove or pipe as a
+round channel or bead of constant size, and the orange should cover exactly the
+surface the sphere wins.
+
+Places: `hero` before the rows, and a spawn point named for each row's profile in
+the aisle on its right.
+
 ### Board games
 
 [board-games.puck](board-games.puck): the physical chess table beside a game

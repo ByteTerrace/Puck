@@ -99,20 +99,22 @@ public sealed partial class SdfFieldEvaluator {
         }
 
         private FixedQ4816 Share(uint blend, FixedQ4816 smooth, FixedQ4816 current, FixedQ4816 candidate, FixedQ4816 operand, bool sameOwner) {
-            // Every smooth kind blends over one band, so an owner's share ramps across it alike whichever kind rounds the seam.
-            var family = (uint)SdfFieldBlends.SmoothFamilyOf(value: (SdfBlendOp)blend);
+            var value = (SdfBlendOp)blend;
+            var smoothed = (SdfFieldBlends.SmoothKindOf(value: value) != SdfSmoothKind.None);
 
-            if ((smooth > FixedQ4816.Zero) && (family is ((uint)SdfBlendOp.SmoothUnion) or ((uint)SdfBlendOp.SmoothIntersection) or ((uint)SdfBlendOp.SmoothSubtraction))) {
-                var difference = (family switch {
-                    ((uint)SdfBlendOp.SmoothUnion) => (current - candidate),
-                    ((uint)SdfBlendOp.SmoothIntersection) => (candidate - current),
+            // Every smooth kind blends over one band, so an owner's share ramps across it alike whichever kind rounds the
+            // seam: the candidate's share is ½ + ½(x − y)/k in the role's polarity frame.
+            if ((smooth > FixedQ4816.Zero) && smoothed) {
+                var difference = (SdfFieldBlends.RoleOf(value: value) switch {
+                    SdfBlendRole.Union => (current - candidate),
+                    SdfBlendRole.Intersection => (candidate - current),
                     _ => (-candidate - current),
                 });
 
                 return FixedQ4816.Clamp(value: (Half + ((Half * difference) / smooth)), minimum: FixedQ4816.Zero, maximum: FixedQ4816.One);
             }
-            if (!sameOwner && (family is not (((uint)SdfBlendOp.Union) or ((uint)SdfBlendOp.Intersection) or ((uint)SdfBlendOp.Subtraction) or ((uint)SdfBlendOp.SmoothUnion) or ((uint)SdfBlendOp.SmoothIntersection) or ((uint)SdfBlendOp.SmoothSubtraction)))) { Valid = false; }
-            return (CandidateWins(blend: blend, candidate: candidate, current: current, operand: operand) ? FixedQ4816.One : FixedQ4816.Zero);
+            if (!sameOwner && !smoothed && !SdfFieldBlends.IsHardSeamOf(value: value)) { Valid = false; }
+            return (CandidateWins(blend: blend, candidate: candidate, current: current, smoothRadius: smooth, operand: operand) ? FixedQ4816.One : FixedQ4816.Zero);
         }
     }
 }

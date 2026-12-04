@@ -84,7 +84,7 @@ public static class ShapeEmission {
             (!inScope && ((dilate != 0f) || (onion != 0f) || (panel is not null) || ShapePointOps.NeedsScope(shape: shape))) ||
             (shape.Displace is { Noise: true }) ||
             ShapeDomainOps.HasBoundedJitter(domain: shape.Domain) ||
-            ShapeScope.IsPopOnly(blend: blend)
+            (SdfFieldBlends.OperandOf(value: blend) != SdfBlendOperand.None)
         );
 
         if (ownScope) {
