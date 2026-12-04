@@ -2082,8 +2082,10 @@ public sealed partial class FederationTransferLawTests {
         writer.WriteString(value: "seam");
         writer.WriteBoolean(value: false);
         writer.WriteBoolean(value: true);
-        // The source's settled floor.
+        // The source's settled floor, no counterpart, and no return to the origin.
         writer.WriteUInt64(value: 0UL);
+        writer.WriteNullableString(value: null);
+        writer.WriteBoolean(value: false);
         writer.WriteInt32(value: 1);
         writer.WriteInt32(value: 0);
         WorldMobilityIdentity.Write(writer: writer, value: Mobility(index: 4));

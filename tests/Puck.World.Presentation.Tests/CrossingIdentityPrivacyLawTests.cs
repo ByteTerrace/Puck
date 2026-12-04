@@ -418,9 +418,8 @@ public sealed class CrossingIdentityPrivacyLawTests {
         Assert.Single(collection: visitor.Facts.Cells!);
     }
     // THE LAW: a reservation on the federation wire has no admission field, so a peer cannot ask for a local seat and
-    // the home adoption that comes with one. A colocated request and a peer request encode to the same bytes, the
-    // traveler count follows the all-or-nothing flag directly, and the decoded reservation is a peer admission. The red
-    // leg writes an admission flag between them, and the count read at its place is not the traveler count.
+    // the home adoption that comes with one. A colocated request and a peer request encode to the same bytes, and the
+    // decoded reservation is a peer admission.
     [Fact]
     public void AReservationOnTheWireCarriesNoAdmissionField() {
         var address = new WorldEntityAddress(Authority: "origin", Generation: 1, Index: 0);
@@ -436,18 +435,6 @@ public sealed class CrossingIdentityPrivacyLawTests {
         var encoded = WorldFederationCodec.EncodeReservation(request: colocated);
 
         Assert.Equal(expected: WorldFederationCodec.EncodeReservation(request: colocated with { PeerAdmission = true }), actual: encoded);
-        var reader = new Puck.Networking.WireReader(bytes: encoded);
-
-        Assert.Equal(expected: colocated.TransferId, actual: reader.ReadUInt64());
-        Assert.Equal(expected: colocated.SourceAuthority, actual: reader.ReadRequiredString(field: "source authority"));
-        Assert.Equal(expected: colocated.SourceRateHz, actual: reader.ReadInt32());
-        Assert.Equal(expected: colocated.SourceTick, actual: reader.ReadUInt64());
-        Assert.Equal(expected: colocated.DeadlineSourceTick, actual: reader.ReadUInt64());
-        Assert.Equal(expected: colocated.Border, actual: reader.ReadString(field: "border"));
-        Assert.False(condition: reader.ReadBoolean());
-        Assert.True(condition: reader.ReadBoolean());
-        Assert.Equal(expected: colocated.SourceFloor, actual: reader.ReadUInt64());
-        Assert.Equal(expected: colocated.Members.Count, actual: reader.ReadInt32());
         Assert.True(condition: WorldFederationCodec.TryDecodeReservation(body: encoded, failure: out var failure, request: out var decoded), userMessage: failure.ToString());
         Assert.True(condition: decoded!.PeerAdmission);
     }

@@ -1,6 +1,6 @@
 ---
 name: verification
-description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale DLLs, flake or failure, GPU/heavy leases, coverage exclusions, source-scan laws vs compiler enforcement, which CLI to run, tests."
+description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale DLLs, flake or failure, GPU/heavy leases, source-scan laws vs compiler enforcement, which CLI to run, tests."
 ---
 
 # Verification
@@ -22,7 +22,7 @@ A lane is ready for a batch after steps 1 and 2. Steps 3 and 4 need a windowed W
 
 Gates, parity, canaries, counters and baselines are tools to use when they pay, never preconditions, and no review blocks a landing.
 
-`puck test` boots a World, so it is the lead's: `puck test <source> --filter '<name-or-glob>' --reproduce --jobs 1`. The worker model, replay restore, `--keep` and coverage are in [test-running.md](references/test-running.md#running-puck-test).
+`puck test` boots a World, so it is the lead's: `puck test <source> --filter '<name-or-glob>' --reproduce --jobs 1`. The worker model, replay restore, `--keep` and the suspended coverage target are in [test-running.md](references/test-running.md#running-puck-test).
 
 ## Readings and measurement
 

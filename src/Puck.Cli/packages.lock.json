@@ -1087,7 +1087,6 @@
           "ByteTerrace.Puck.HumbleGamingBrick.Forge": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.HumbleGamingDeck.Forge": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Scripting": "[0.1.0-alpha, )",
-          "ByteTerrace.Puck.Text": "[0.1.0-alpha, )",
           "Puck.Cli.Core": "[1.0.0, )"
         }
       },

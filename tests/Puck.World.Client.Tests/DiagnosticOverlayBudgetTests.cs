@@ -17,7 +17,7 @@ public sealed class DiagnosticOverlayBudgetTests {
     [Fact]
     public void OverflowEvidenceAndTheFullPinSetFitTheirOwnReservation() {
         var glyphs = OverlayGlyphSdfPack.TryCreate(new FontAtlas(kind: FontAtlasKind.Sdf,
-            imagePath: "diagnostic.png", size: 1, distanceRange: 1, width: 1, height: 1, metrics: default,
+            imagePath: "diagnostic.png", size: OverlayGlyphSdfPack.EmTexels, distanceRange: OverlayGlyphSdfPack.DistanceRangeTexels, width: 1, height: 1, metrics: default,
             glyphs: [new FontAtlasGlyph(unicode: '1', advance: 1,
                 planeBounds: new(Bottom: 0, Left: 0, Right: 1, Top: 1), atlasBounds: new(Bottom: 1, Left: 0, Right: 1, Top: 0))],
             kerningPairs: [], imageData: new FontAtlasImageData(height: 1, width: 1, rgbaPixels: [255, 255, 255, 255])));
