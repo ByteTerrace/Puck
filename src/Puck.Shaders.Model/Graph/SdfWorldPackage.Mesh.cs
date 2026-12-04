@@ -78,7 +78,8 @@ public static partial class SdfWorldPackage {
     /// occluded (<c>SdfMeshProbeLightMasks</c> in <c>Puck.SdfVm.Model</c>).</summary>
     public const string MeshIrradianceLights = "sdfMeshIrradianceLights";
     /// <summary>The pass-block array holding each irradiance level's probe spacing along each axis in metres in xyz,
-    /// finest first, zero for a level not yet published (<c>float4</c> a level).</summary>
+    /// finest first, zero for a level not yet published (<c>float4</c> a level); the finest level's w holds the volume's
+    /// floor, the lighting epoch below which a read of a written probe refuses it, plus one, zero for none.</summary>
     public const string MeshIrradianceSpacings = "meshIrradianceSpacings";
     /// <summary>The pass-block array holding each irradiance level's window, finest first: its first cell in xyz and its
     /// probes along each axis in w, packed ten bits each, x lowest (<c>int4</c> a level).</summary>

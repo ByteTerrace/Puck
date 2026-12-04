@@ -120,7 +120,18 @@ reflects, read only probes of the current epoch (`sdfMeshIrradianceHolds` under
 never reaches a probe relit after it, while the views and the camera sample's
 corners read every written probe (`sdfMeshIrradianceWritten`): a reader keeps
 what a probe last measured until its relight lands, and the camera sample is
-never written into the volume. A probe relit at night that read
+never written into the volume. The one exception is the volume's floor
+(`SdfMeshIrradianceParameters.Floor`, `sdfMeshIrradianceShown`): every reader,
+the bounce included, treats a probe relit under an epoch before the floor as
+unwritten. The floor rises only when the volume withdraws its light
+(`SdfMeshIrradiance.Withdraw`), because the frame's settled delivery latch
+refuses the label of what lit it (the screen openings' means carry their
+reduction's label, `SdfWorldTables.OpeningLightsLabel`). A withdrawal also
+drops the camera samples and forces a capture, whose relight reaches the
+probes a view reads first (`OwedAfterJump`). The floor rides the w lane of the
+finest level's spacing, in the views' pass block and in the relight's lighting
+rows (`SdfMeshProbeRelight.FloorRow`), and follows the current epoch at a
+quarter of the epoch's range, so the wrap check stays sound. A probe relit at night that read
 the probes about its hits as they stood would carry the day's bounce indoors
 for as long as the age budget takes to reach them, minutes on an overloaded
 volume (`[sdf.mesh-gi] behind`). A probe whose support, grown by its level's
@@ -131,7 +142,7 @@ the jump and the bounce of the light around it within those relights, not on
 the age budget. A visibility test takes a probe's whole trilinear support, never
 its centre alone: the view reads the probes about the eye and along the
 frustum's sides. The volume's `[sdf.mesh-gi]` line, which `world.probe` prints,
-carries `lighting-epoch` and `seen-relights-owed`.
+carries `lighting-epoch`, `floor`, `withdrawals` and `seen-relights-owed`.
 The combined ages remain diagnostic totals; `behind` compares each level to
 its own bound and reports the worst relative overrun. Its needed relight rate
 is the sum of each level's probe count divided by that level's bound.

@@ -1079,7 +1079,8 @@ lighting (a view's surfaces, its air and the light of surfaces no probe
 answers) shows a state the lighting has finished, and keeps the one before
 until the next is ready. Built for the camera sample, which lights the whole
 view at once (its air's in-scatter and every unanswered surface): its corners
-read every written probe whatever epoch it was relit under, as the views do
+read every written probe whatever epoch it was relit under since the volume's
+floor, as the views do
 (`sdfMeshIrradianceWritten`, and `SdfMeshIrradiance.TrySampleCamera` on the
 CPU), so a lighting jump no longer drops it to the camera's own trace for the
 frames before the probes about the camera are relit; and on a device, a view
