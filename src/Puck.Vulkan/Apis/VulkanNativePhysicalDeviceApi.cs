@@ -308,26 +308,12 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
             physicalDeviceHandle: physicalDeviceHandle
         );
 
-        var getPhysicalDeviceProperties2 = instance.GetPhysicalDeviceProperties2;
-
-        if (getPhysicalDeviceProperties2 is null) {
-            return 0;
-        }
-
         var idProperties = new VkPhysicalDeviceIDProperties {
             SType = StructureTypePhysicalDeviceIdProperties,
         };
-        var properties2 = new VkPhysicalDeviceProperties2 {
-            PNext = ((nint)(&idProperties)),
-            SType = StructureTypePhysicalDeviceProperties2,
-        };
 
-        getPhysicalDeviceProperties2(
-            physicalDeviceHandle,
-            ((nint)(&properties2))
-        );
-
-        if (0 == idProperties.DeviceLuidValid) {
+        if (!TryQueryChainedProperties(chained: ((nint)(&idProperties)), instance: instance, physicalDeviceHandle: physicalDeviceHandle) ||
+            (0 == idProperties.DeviceLuidValid)) {
             return 0;
         }
 
@@ -342,26 +328,32 @@ public unsafe sealed class VulkanNativePhysicalDeviceApi : IVulkanPhysicalDevice
             physicalDeviceHandle: physicalDeviceHandle
         );
 
-        var getPhysicalDeviceProperties2 = instance.GetPhysicalDeviceProperties2;
-
-        if (getPhysicalDeviceProperties2 is null) {
-            return (0U, 0U);
-        }
-
         var subgroupProperties = new VkPhysicalDeviceSubgroupProperties {
             SType = StructureTypePhysicalDeviceSubgroupProperties,
         };
+
+        return (TryQueryChainedProperties(chained: ((nint)(&subgroupProperties)), instance: instance, physicalDeviceHandle: physicalDeviceHandle)
+            ? (subgroupProperties.SupportedStages, subgroupProperties.SupportedOperations)
+            : (0U, 0U));
+    }
+    // Fills one property structure chained behind VkPhysicalDeviceProperties2; false, leaving it untouched, on an
+    // instance without vkGetPhysicalDeviceProperties2 (before Vulkan 1.1).
+    private static bool TryQueryChainedProperties(VulkanInstanceCommands instance, nint physicalDeviceHandle, nint chained) {
+        if (instance.GetPhysicalDeviceProperties2 is null) {
+            return false;
+        }
+
         var properties2 = new VkPhysicalDeviceProperties2 {
-            PNext = ((nint)(&subgroupProperties)),
+            PNext = chained,
             SType = StructureTypePhysicalDeviceProperties2,
         };
 
-        getPhysicalDeviceProperties2(
+        instance.GetPhysicalDeviceProperties2(
             physicalDeviceHandle,
             ((nint)(&properties2))
         );
 
-        return (subgroupProperties.SupportedStages, subgroupProperties.SupportedOperations);
+        return true;
     }
     /// <inheritdoc/>
     public GpuMemoryProfile GetMemoryProfile(VulkanInstanceCommands instance, nint physicalDeviceHandle) {

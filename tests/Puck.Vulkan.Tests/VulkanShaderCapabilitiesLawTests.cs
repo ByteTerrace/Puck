@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Puck.Abstractions.Gpu;
 using Xunit;
 
 namespace Puck.Vulkan.Tests;
