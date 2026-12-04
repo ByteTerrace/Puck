@@ -18,13 +18,68 @@ Built: gravity area forms, blending/state-bound areas, `timedMove` launches, `Fi
 2. **Valley sun dimming & eclipses.** Allow the valley's two-track key light (`day` × `altitude`) to multiply by followed `sunLight` so `sun.switch 0` dims the valley after light-travel delay; author planetary eclipse attenuation from orbital phases.
 3. **Checkpoint in-flight delayed follows.** Persist pending delayed-follow queues in authority checkpoints so a restore delivers values at the exact tick an unrestored run does.
 4. **Numeric laws.** Add `Puck.Maths.Tests` / `Puck.Physics.Tests` laws for `FixedConicOrbit` Kepler residuals, fit round-trips, and `GravityTide` against exact pull differences.
-5. **Stars as worlds (folded from retired stars plan):**
-   - Author multi-star lighting composition, eclipse shadows across federated star worlds, and star-world proximity heat/radiation hazards as rules over followed rows.
-   - Verify star sky-layer appearance and light-delay transitions in windowed captures across valley, moon and outpost.
-6. **Simulation attention & stepping cadence (folded from retired simulation-attention plan):**
-   - Gate world stepping by authoritative occupancy/attention (seats, active followed-row subscribers, pending crossings — never presentation viewers) so unobserved federated worlds hibernate cleanly on closed-form clocks/orbits.
-   - Measure step-catchup bounds and wakeup latency on crossing into a hibernated moon or star outpost.
-   - Verify remote topology (`puck benchmark --route gallery --remote local`) with doors, beacons and planetoid feel in windowed D3D12/Vulkan passes.
+## Stars
+
+A star is a world on a closed-form orbit whose light every world it reaches
+derives (`WorldRenderLightSource`, `FixedConicOrbit`); its outpost, dangers and
+the ship's seam to it stand. What is left, in the order it matters:
+
+1. **The light derived per view.** The sourced light is placed once per world a
+   frame from the frame's first view, so a second view far from the first is lit
+   and shadowed from the first's direction. It needs a light record per view
+   (each view's light mask selecting its own) and a light direction per shadow
+   anchor (`SdfWorldShadows`), since a world's cascades are drawn once for every
+   view. *Check:* two seats on either side of the star at the pass are each lit
+   from the star.
+2. **Indirect light beside a star.** The irradiance volume's shared-exponent
+   cubes top out near 65,000 nits, so bounce light beside the star saturates;
+   the direct light, stored at the view's scale, does not.
+3. **A moving seam.** A star-centred system, where planets orbit, needs an
+   adjacency whose frame relation rides a clock; `WorldFrameIsometry` is fixed.
+   The debug system avoids it by letting the star circle the planet.
+4. **The planet from the star.** A sky view's draw distance is capped below the
+   15 km between the star and the valley, so the outpost's sky shows no planet.
+
+The valley's sun dimming with the switch is item 2 of the physics list above.
+
+## Simulation follows attention
+
+Built: `WorldAttention`, `WorldTick.Lapse`, `WorldMachineAttention` and
+`WorldAutonomyFar` ([decision](../decisions/worlds-and-federation.md#simulation-follows-attention)).
+Each step names the check that shows it worked:
+
+1. **Worlds joined by an adjacency lapse together.** The moon and the debug
+   world share the `sky` seam, so neither lapses as an instance; lapse the pair
+   as one unit when both stand below their bars. *Check:* `world.rate` on the
+   moon reads lapsed ticks while nobody stands near either side of the seam, and
+   the seam's round trip still reproduces.
+2. **A lapsed body coasts by its producer's law.** A curve follower's station
+   has an exact closed form (`WorldPopulation`'s `AdvanceCurveArc`); a navigated
+   body needs its route's arc advanced by speed and time. The law is an authored
+   member of the producer program, standing still the neutral default.
+   *Check:* a curve follower's station after a lapse equals its station when
+   stepped throughout.
+3. **A remote observer's attention arrives with its session.** An observer in
+   another process always counts as watching; carry the observing surface's
+   reading on the federation observation. *Check:* a remote observer far from
+   its surface leaves the destination lapsing.
+4. **Rule evaluation skips what it can prove.** A lapse is exact for values
+   that are a law of time and holds everything else; each subsystem that can
+   name its next event narrows what an author accepts (the deadline tables can
+   today; a rule's gate can once bounded over an interval of ticks). *Check:* a
+   world whose only activity is deadlines steps only at those ticks and matches
+   one stepped throughout.
+5. **An observer in another world attends a machine.** A machine's attention
+   reads only its own world, so a player looking into the hall through a
+   painting sees its decks stand still. The observing surface's reading
+   (`WorldObservationSession.Attention`) is the observing world's fact: the host
+   notes each change on the observed row's tape, as it notes a lapse, and the
+   tick counts a watched session's arrival frame as a place someone stands.
+   *Check:* in a two-world scenario a machine beside an arrival frame runs while
+   the seat stands by the window onto it, stands suspended when the seat is far,
+   and reproduces. A pair of doors within one world needs no tape: a body within
+   reach of one door counts as standing at its counterpart, with the reach it
+   has left.
 
 ---
 

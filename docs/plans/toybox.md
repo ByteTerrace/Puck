@@ -14,10 +14,16 @@ Level 1 of `worlds/gallery`: a colourful gaming floor where stairs and the lift 
 - **The flaw & full-size entry puzzle (awaiting owner approval of proposal):** build the hollow interior, tiny-body openings, exits and size-imprint mechanic (touching the flaw imprints your current size as a silhouette; entering tiny and leaving via an exit restores the imprinted full size inside level 1) to replace the free level-3 wonder key.
 - **Barrier & wonder key look pass:** inspect key chest offset/scale across body sizes, barrier glass from both sides, and off-state readability.
 - **Central tree look & physics:** break up conical trunk grain into twisting streaks, give crown clusters leaf-level breakup/skylight, fix fork sweep offsets so leaf sprays connect cleanly, taper balcony branch tips, and diagnose why a body pressed against trunk bark fails to step up bark shelves.
-- **Climbing (folded from retired climbing plan):** wall-clinging, mantling, stamina/grip surface precedence (`collision.defaultHold` -> material/surface class -> `grip { holdable }`) and `worlds/debug/labs/climbing.puck` foundation exist. Remaining work to reach Breath of the Wild / Tears of the Kingdom feel:
-  - Tune wall-jump, mantle-over-ledge, stamina-depletion slip/fall and climbing camera framing in a feel sitting on `worlds/debug/labs/climbing.puck`.
-  - Add authored hand/foot surface-effector climbing rig clips and integrate climbing onto the gallery's central tree trunk and branches.
-  - Verify overhang/convex-edge corner wrapping and remote-seat climbing prediction without jitter.
+- **Climbing.** The hold system and `climbAction` are built (`WorldBody.CommandOnFace`, `GuardHeldFace`, `HoldOwnsHeading`, `worlds/standard/player/actions.puck`), with climbability resolved by precedence ([decision](../decisions/play.md#decided-here)); the hold system climbs a face, so a route's holds guide the eye and hands rather than gate the climb ([the lab book](../../worlds/debug/labs/README.md#climbing)). Open:
+  - A look pass on her climb and its camera: the `cling` pose, the hand and toe effectors and `wallFraming` (`worlds/standard/camera.puck`) are authored blind; her legs keep the air pose's tuck under the toe effectors; a mantle pose can read the `mantling` timer through a mirrored row; a wrap has no pose of its own.
+  - Corners the wrap does not take: a wall thinner than the row's corner depth, a corner whose far face lies beyond the row's `reach`, and a top corner taken as whichever of mantle and wrap the command reaches first.
+  - A kit-level trigger list: a kit's own binding for a channel replaces an imported one, so an avatar with its own `run` action must list the ability's fact triggers; a list of their own would let abilities compose.
+  - The wheel per seat: `staminaGauge` mirrors one row for the world; several seats need a row keyed by body and a panel reading its seat's key, as `cameraOnWall` is.
+  - Wet and icy surfaces as a grip class per material, and a rule that raises the drain on them.
+  - A vault for walls between her step height and her waist.
+  - Hands on holds: an effector target that seeks the nearest grip a world marks (a hold's placement, or a material with a grip class) within reach, so a route can be climbed as set.
+  - The hall's wall and net have no scenario of their own: `climbing-wall-tests.puck` and `net-tests.puck` play the lab's copies; what only the hall adds (the doorway onto level 3, the panel in the toybox's lattice) is judged by the benchmark routes `climbing-wall` and `net-climb`.
+  - The analytic cast's cost: each cast step reads every holdable collider; a world making everything holdable wants the holdable set behind `FixedColliderGrid`.
 
 ---
 
