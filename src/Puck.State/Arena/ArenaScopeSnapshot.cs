@@ -132,8 +132,8 @@ public sealed partial class StateArena {
     /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit this arena's declared
     /// rows, their ceilings or the layout its restore would leave.</exception>
     /// <remarks>It judges no admission: whether the restore's change of room fits the arena's totals and its host's
-    /// budget (<see cref="GrowthAdmission"/>) is decided by <see cref="RestoreScope"/>, against the arena and the tick
-    /// the restore runs in.</remarks>
+    /// administrative ceiling (<see cref="GrowthAdmission"/>) is decided by <see cref="RestoreScope"/>, against the
+    /// arena the restore runs on.</remarks>
     public void ValidateScope(ArenaScopeSnapshot image) => _ = PrepareScope(image: image);
 
     // Plans the scope's changes of room and checks every position of the image against the layout they would leave,
@@ -184,13 +184,20 @@ public sealed partial class StateArena {
     /// <param name="image">The scope image to restore.</param>
     /// <exception cref="InvalidOperationException">The image does not validate (<see cref="ValidateScope"/>), or its
     /// change of room is refused; the arena is then unchanged.</exception>
-    /// <remarks>A restore that changes a row's room passes the same admission as a growth and is charged its price
-    /// (<see cref="ReservationPriceCharged"/>), so a host counts it in the budget of the tick it runs in. A replay of
-    /// that tick runs the same restore from the same state and is judged and charged alike.</remarks>
+    /// <remarks>A restore is the host replacing state, not a step of play. A restore that changes a row's room is
+    /// priced as a growth is and admitted through the same door (<see cref="GrowthAdmission"/>), but its price is
+    /// charged to the administrative account (<see cref="ArenaAccount.Administrative"/>, <see cref="PriceCharged"/>),
+    /// so it never draws on what play may spend in the tick it runs in: play in that tick is admitted alike whatever
+    /// room the restore found, as in a scoped recording and its later replays.</remarks>
     public void RestoreScope(ArenaScopeSnapshot image) {
         var reservation = PrepareScope(image: image);
+        // The restore replaces its rows' live visibility payloads with the image's, so the totals judged are the ones it
+        // leaves, whether or not it changes any room.
+        var visibility = 0L;
 
-        if (!reservation.IsEmpty && !AdmitReservation(reservation: reservation, additionalBytes: 0L, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
+        foreach (var entry in image.Visibility) { visibility += StateVisibilityStorage.RetainedBytes(value: entry.Value); }
+        foreach (var row in image.Rows) { visibility -= VisibilityBytes(rowOrdinal: row); }
+        if (!AdmitReservation(reservation: reservation, additionalBytes: visibility, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
 
         foreach (var column in new[] { ArenaColumn.Text, ArenaColumn.Visibility, ArenaColumn.Observation }) {
             foreach (var row in image.Rows) {
@@ -202,8 +209,8 @@ public sealed partial class StateArena {
             }
         }
         // Clear references before shrinking, including visibility payload charges in positions being removed. The
-        // restore is outside any scope and marks its rows below, so the steps are not journalled.
-        CommitReservation(reservation: reservation, restoring: true);
+        // restore is outside any scope and marks its rows below, so its administrative steps are not journalled.
+        CommitReservation(reservation: reservation);
         foreach (var entry in image.Numbers) { WriteNumberRaw(column: entry.Column, index: ScopePosition(image, entry.Column, entry.Index), value: entry.Value); }
         foreach (var entry in image.Text) { WriteReferenceRaw(column: ArenaColumn.Text, index: ScopePosition(image, ArenaColumn.Text, entry.Index), value: entry.Value); }
         foreach (var entry in image.Visibility) { WriteReferenceRaw(column: ArenaColumn.Visibility, index: ScopePosition(image, ArenaColumn.Visibility, entry.Index), value: entry.Value); }

@@ -34,7 +34,7 @@ internal static class MeshFieldLevels {
         if (group.Glass) { return null; }
 
         var preserve = group.Geometry.ContainsGlyph;
-        var cell = MathF.Max(x: mesh.BakeCell.X, y: MathF.Max(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z));
+        var cell = VectorFunctions.MaxComponent(value: mesh.BakeCell);
         var program = SdfMeshAudit.Field(group: group, program: scene.Program);
 
         if (!(cell > 0f) || !SdfMeshAudit.TryEvaluator(field: out var auditField, program: program, refusal: out _)) { return null; }

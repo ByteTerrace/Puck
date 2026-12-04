@@ -139,6 +139,14 @@ public interface ISdfSceneEmitter {
     /// makes a stride grown later safe by construction rather than by remembering. Default <see langword="false"/>.
     /// </para></summary>
     bool OwnsMaterialScope => false;
+    /// <summary>Gets whether everything this emitter emits is incidental to the world the composition draws: drawn there,
+    /// but not placed by that world's own document, such as a neighbour's geometry projected across a seam. The
+    /// composition records the program instances each such emitter's <see cref="Emit"/> declared
+    /// (<see cref="SdfFrame.IncidentalInstances"/>), which a world's far product (<see cref="SdfFarProduct"/>) leaves
+    /// out with every incidental copy and draw (<see cref="SdfMeshInstance.Incidental"/>,
+    /// <see cref="SdfMeshDraw.Incidental"/>), which the emitter marks itself. It must stay constant for the emitter's
+    /// lifetime. Default <see langword="false"/>.</summary>
+    bool Incidental => false;
     /// <summary>Gets the mesh draws this emitter's current content carries (<see cref="SdfFrame.MeshDraws"/>): the draws
     /// its last live <see cref="Emit"/> fixed, and any its last <see cref="PackDynamicTransforms"/> posed. The host reads
     /// it after packing, every frame, and composes every emitter's draws in list order.
