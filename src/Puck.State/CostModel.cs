@@ -10,7 +10,6 @@ public sealed class CostModel {
         id: "puck.cost.portable-model.v1",
         referenceProfile: CostModelProfile.Portable
     );
-
     /// <summary>Gets the model identifier.</summary>
     public string Id { get; }
     /// <summary>Gets the abstract service policy.</summary>

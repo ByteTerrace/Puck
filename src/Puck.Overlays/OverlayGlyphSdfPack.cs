@@ -34,8 +34,8 @@ namespace Puck.Overlays;
 /// glyphs (non-Latin), not extend this one.
 /// </remarks>
 public sealed class OverlayGlyphSdfPack {
-    private const int PackHashBytes = Puck.Maths.IdentityKeyBuilder.SizeInBytes;
     private const int HashStart = 32;
+    private const int PackHashBytes = Puck.Maths.IdentityKeyBuilder.SizeInBytes;
     private const int PackHeaderBytes = (((sizeof(uint) * 6) + (sizeof(float) * 2)) + (PackHashBytes * 3));
     // The pack is ~1.4 MiB of flattened cells (larger once a world appends icon glyphs), and building it generates an
     // MTSDF atlas for every glyph it carries. The binary artifact below persists the finished pack, keyed by the
@@ -47,7 +47,6 @@ public sealed class OverlayGlyphSdfPack {
     // 'P','O','G','P' + format version; raise the version whenever the pack layout changes.
     private const uint PackMagic = 0x50474F50u;
     private const uint PackVersion = 6u;
-
     // The pack's cell box, in texels at EmTexels to the em, relative to the pen origin (x right, y up): the box every
     // glyph's block is cut from, whatever size its own generated rectangle is. It is JetBrains Mono's, centred on its
     // 0.6 em advance with room for the distance band either side and for the face's tallest and deepest icons. The
@@ -98,7 +97,7 @@ public sealed class OverlayGlyphSdfPack {
     /// were appended at <see cref="TryCreate"/>.</summary>
     public int GlyphCount { get; }
     /// <summary>Gets the first word of the per-glyph metric table, just past the last glyph's cell.</summary>
-    public int MetricBaseWords => (GlyphCount * AtlasCellWidth * AtlasCellHeight);
+    public int MetricBaseWords => ((GlyphCount * AtlasCellWidth) * AtlasCellHeight);
     /// <summary>Gets the pack's words, the storage-buffer upload view: the per-glyph contiguous SDF texels, one RGBA texel
     /// per <see cref="uint"/> (little-endian R|G|B|A), word index of glyph g's atlas texel (x, y)
     /// <c>((g * AtlasCellWidth * AtlasCellHeight) + (y * AtlasCellWidth) + x)</c>; then, from
@@ -363,7 +362,7 @@ public sealed class OverlayGlyphSdfPack {
             var top = ((int)bounds.Top);
             var width = (((int)bounds.Right) - left);
             var height = (((int)bounds.Bottom) - top);
-            var column0 = ((int)MathF.Round(x: (plane.Left * font.Size)) - CellLeft);
+            var column0 = (((int)MathF.Round(x: (plane.Left * font.Size))) - CellLeft);
             var row0 = (((int)MathF.Round(x: (-plane.Top * font.Size))) + CellTop);
 
             for (var y = Math.Max(val1: 0, val2: row0); (y < Math.Min(val1: CellHeight, val2: (row0 + height))); y++) {

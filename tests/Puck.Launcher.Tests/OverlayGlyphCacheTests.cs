@@ -23,24 +23,24 @@ public sealed class OverlayGlyphCacheTests {
         using var directory = new TemporaryDirectory(prefix: "puck-glyph-cache-");
 
         CopyFont(directory.RootPath);
-        var ascii = new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack();
-        var icons = new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
+        var ascii = new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack();
+        var icons = new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
 
         Assert.NotNull(@object: ascii);
         Assert.NotNull(@object: icons);
-        Assert.Equal(OverlayGlyphSdfPack.AsciiGlyphCount + 1, icons.GlyphCount);
+        Assert.Equal((OverlayGlyphSdfPack.AsciiGlyphCount + 1), icons.GlyphCount);
         var files = Directory.GetFiles(path: directory.RootPath, searchPattern: "*.pack");
 
         Assert.Equal(2, files.Length);
         var stamp = new DateTime(day: 1, hour: 0, kind: DateTimeKind.Utc, minute: 0, month: 1, second: 0, year: 2001);
 
         foreach (var file in files) { File.SetLastWriteTimeUtc(lastWriteTimeUtc: stamp, path: file); }
-        Assert.Equal(ascii.Words.ToArray(), new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack()!.Words.ToArray());
-        Assert.Equal(icons.Words.ToArray(), new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190])!.Words.ToArray());
+        Assert.Equal(ascii.Words.ToArray(), new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack()!.Words.ToArray());
+        Assert.Equal(icons.Words.ToArray(), new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190])!.Words.ToArray());
         Assert.All(files, file => Assert.Equal(stamp, File.GetLastWriteTimeUtc(path: file)));
         // Other font bytes are another key: the same file is derived again and rewritten.
         CopyFont(directory: directory.RootPath, bytes: [.. File.ReadAllBytes(path: Path.Combine(path1: Fonts, path2: "source", path3: "JetBrainsMono-Regular.ttf")), 0]);
-        Assert.NotNull(@object: new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack());
+        Assert.NotNull(@object: new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack());
         Assert.NotEqual(stamp, File.GetLastWriteTimeUtc(path: Path.Combine(path1: directory.RootPath, path2: "overlay-glyphs.pack")));
     }
     [InlineData("short")]
@@ -52,7 +52,7 @@ public sealed class OverlayGlyphCacheTests {
         using var directory = new TemporaryDirectory(prefix: "puck-glyph-corrupt-");
 
         CopyFont(directory.RootPath);
-        var expected = new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
+        var expected = new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
 
         Assert.NotNull(@object: expected);
         var path = Assert.Single(collection: Directory.GetFiles(path: directory.RootPath, searchPattern: "*.pack"));
@@ -66,7 +66,7 @@ public sealed class OverlayGlyphCacheTests {
             case "range": BinaryPrimitives.WriteSingleLittleEndian(destination: bytes.AsSpan(start: 16), value: float.NaN); break;
         }
         File.WriteAllBytes(bytes: bytes, path: path);
-        var actual = new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
+        var actual = new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190]);
 
         Assert.NotNull(@object: actual);
         Assert.Equal(expected.Words.ToArray(), actual.Words.ToArray());
@@ -77,14 +77,14 @@ public sealed class OverlayGlyphCacheTests {
     public void MissingFontLeavesNoPack() {
         using var directory = new TemporaryDirectory(prefix: "puck-glyph-missing-");
 
-        Assert.Null(@object: new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack());
+        Assert.Null(@object: new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack());
     }
     [Fact]
     public void ShippedFontDerivesTheOverlayCell() {
         using var directory = new TemporaryDirectory(prefix: "puck-glyph-shipped-");
 
         CopyFont(directory.RootPath);
-        var pack = new OverlayGlyphAtlasSet(directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190, 0x2192]);
+        var pack = new OverlayGlyphAtlasSet(fontsDirectory: directory.RootPath).LoadOverlayPack(extraCodePoints: [0x2190, 0x2192]);
 
         Assert.NotNull(@object: pack);
         Assert.Equal(47, pack.AtlasCellWidth);
@@ -93,8 +93,8 @@ public sealed class OverlayGlyphCacheTests {
         Assert.Equal(28.8f, pack.Advance, 0.001f);
         Assert.Equal(28.8f, pack.AdvanceOf(glyph: OverlayGlyphSdfPack.GlyphIndex(codePoint: 'W')), 0.001f);
         Assert.Equal(9f, pack.OriginOf(glyph: OverlayGlyphSdfPack.GlyphIndex(codePoint: '!')), 0.001f);
-        Assert.NotEqual(0u, pack.Words[(OverlayGlyphSdfPack.GlyphIndex(codePoint: 'W') * 47 * 83)..][..(47 * 83)].ToArray().Max());
-        Assert.NotEqual(0u, pack.Words[(OverlayGlyphSdfPack.AsciiGlyphCount * 47 * 83)..][..(47 * 83)].ToArray().Max());
+        Assert.NotEqual(0u, pack.Words[((OverlayGlyphSdfPack.GlyphIndex(codePoint: 'W') * 47) * 83)..][..(47 * 83)].ToArray().Max());
+        Assert.NotEqual(0u, pack.Words[((OverlayGlyphSdfPack.AsciiGlyphCount * 47) * 83)..][..(47 * 83)].ToArray().Max());
 
         // A 12 px run's 18 px cell scales 0.6 em by 18 / 83 texels: "console" travels seven 6.246 px advances.
         var builder = new OverlayFrameBuilder(glyphs: pack, height: 600, width: 800, theme: OverlayThemeValues.Zero,

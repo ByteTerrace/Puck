@@ -44,6 +44,7 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
     private static readonly CommandForms WorldSymmetryWordForms = CommandForms.Of(verb: "world.symmetry.word", "<mirror...> [node:<n>]");
     private static readonly CommandForms WorldGenerateForms = CommandForms.Of(verb: "world.generate", "<row> [key ...]");
     private static readonly CommandForms WorldStateSimilarForms = CommandForms.Of(verb: "world.state.similar", "<row> <key> <table> [top]");
+
     private static string DescribeCell(WorldStateReadView view, WorldStateRow row, string key, CellValue value, StateAdvance? advance, StateDynamics? dynamics, StateCycle? cycle, StateCellClock? clock) =>
         $"[world.state.cell '{row.Name}'.'{key}' value={DescribeValue(
             row: row,
@@ -358,13 +359,15 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
         // Restricted summaries have one shape whether zero or many cells are withheld. Storage and cursor
         // metadata can reveal omitted membership; readable cell values still use the live disclosed read door.
         var withheld = view.Withheld(row: row.Name.Value);
-        if (withheld is not null || !view.IsOperator) {
-            var disclosure = withheld?.WholeRow == true ? " withheld=row" : withheld is { Policy: not HiddenCells.Omit }
-                ? $" withheld={withheld.Count.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty;
+
+        if ((withheld is not null) || !view.IsOperator) {
+            var disclosure = ((withheld?.WholeRow == true) ? " withheld=row" : ((withheld is { Policy: not HiddenCells.Omit })
+                ? $" withheld={withheld.Count.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty));
             var value = "withheld";
+
             if (row.IsSlot) {
                 _ = view.TryReadValue(rowName: row.Name.Value, key: null, row: out _, value: out var visibleSlot);
-                if (visibleSlot.HasValue || withheld is null) { value = DescribeValue(view: view, row: row, value: visibleSlot); }
+                if (visibleSlot.HasValue || (withheld is null)) { value = DescribeValue(row: row, value: visibleSlot, view: view); }
             }
             return $"{head}{(row.IsSlot
                 ? $" value={value}"
@@ -544,6 +547,7 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
             _ => "0",
         })
     );
+
     private const int DefaultRuleTraceEvaluations = 8;
 
     /// <inheritdoc/>
@@ -1046,8 +1050,8 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                 if (!authority.TryResolveReadView(
                     context: context,
                     error: out var error,
-                    view: out var view,
-                    verb: "world.state.similar"
+                    verb: "world.state.similar",
+                    view: out var view
                 )) {
                     return error;
                 }
@@ -1064,8 +1068,8 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
             name: "world.state.hash",
             description: $"Reads an operator-only live deterministic state hash (Immediate): {WorldStateHashForms.Spelling}. The default capture scope matches capture manifests; authoritative includes rule latches, body and identity action state, and field-lattice cells; components reads each authoritative component's own digest, which names the component two runs disagree in.",
             forms: WorldStateHashForms,
-            handler: (context, args) => authority.TryResolveOperator(context: context, error: out var error, world: out var server, verb: "world.state.hash")
-                ? DescribeHash(server: server, args: args) : error,
+            handler: (context, args) => (authority.TryResolveOperator(context: context, error: out var error, verb: "world.state.hash", world: out var server)
+                ? DescribeHash(args: args, server: server) : error),
             routing: CommandRouting.Immediate
         );
     }
