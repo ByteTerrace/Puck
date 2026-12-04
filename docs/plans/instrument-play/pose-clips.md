@@ -8,15 +8,14 @@ aim at its own body (gap B), and a press that reaches the rig a tick late
 [play expression](../../decisions/play.md#play-expressions),
 and decides what happens to the rig's caps.
 
-Steps 1 to 8 are built: the compiled rig (`CreationRig`), the one view the
-pose pass reads through (`WorldRigReads`), the removed caps, parts as sets
-(`CreationPartCompiler`), adding clips (`CreationClipCompiler`,
+The open [steps](#steps-each-with-its-check) are the build lane's order. The
+sections below keep the reasoning behind the compiled rig (`CreationRig`), the
+one view the pose pass reads through (`WorldRigReads`), the removed caps, parts
+as sets (`CreationPartCompiler`), adding clips (`CreationClipCompiler`,
 `VectorFunctions.Arc`), masks and replacing (`CreationRig.Share`,
-`CreationMotion.ClipLimit`), reach and influence
-(`CreationRig.EffectorShare`, the `shape` target, a body named by a cell), and
-the guess (`WorldSeatInput.TryLead`, `WorldInputAnswer`). The rest of
-the page is a design, and its [steps](#steps-each-with-its-check) are the build
-lane's order. The sections below keep the reasoning each built step rests on. A reviewer
+`CreationMotion.ClipLimit`), reach and influence (`CreationRig.EffectorShare`,
+the `shape` target, a body named by a cell), and the guess
+(`WorldSeatInput.TryLead`, `WorldInputAnswer`). A reviewer
 from another model family attacked the first version with twenty-one
 counterexamples. This version changes the design where they held, and
 [one table](#the-review-finding-by-finding) answers each. The plan's research
@@ -1161,9 +1160,7 @@ client, a second seat and a replay all draw the disclosed cell.
 
 ## Steps, each with its check
 
-Steps 1 to 8 are built, as [the opening](#pose-clips-body-parts-and-reach)
-names, and the commits that landed them carry their checks. Two pieces of work
-remain.
+Two pieces of work remain.
 
 - **Step 8's windowed readings.** A headless World presents every tick whole,
   so it never reads an edge outstanding. These readings need a presentation

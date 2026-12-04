@@ -2,8 +2,6 @@
 
 Per-authority crossing-log state machine (`WorldCrossingRecord.cs`) checked by the executable small-scope model (`tests/Puck.World.Protocol.Tests/CompanionCustodyModel.cs`, `CompanionCustodyModelLawTests.cs`) and refinement suite (`CompanionCustodyRefinementLawTests`). Every protocol change is expressed in the model first before updating engine code. Settled rulings live in [companions decisions](../decisions/companions.md) and [lease-missed recall](../decisions/worlds-and-federation.md#recall-after-a-missed-lease).
 
-Steps 1–5 (titled incarnations, durable hop authorization/verification/commit/settlement, held slot reservation, basic crossing refinement) are built; durable record kinds for later steps already exist in `WorldCrossingRecord.cs`.
-
 The protocol as built (per-authority state, durable records, messages,
 transitions, trust derivation and the held slot, sections 2 to 7 of the
 specification) is recorded in [the companions register](../decisions/companions.md#the-custody-protocol)
@@ -154,7 +152,7 @@ is the query).
 
 ## 9. Build plan
 
-Steps 1 to 5 are built. Durable record kinds for later steps already exist in
+Durable record kinds for later steps already exist in
 `WorldCrossingRecord.cs`; their presence does not complete the transitions
 below. The remaining build work is steps 6 to 10, using the existing model and
 real authority fixtures as evidence:

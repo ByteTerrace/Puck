@@ -1,6 +1,6 @@
 # The benchmark
 
-Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`) replacing lockstep static tours. Built: route player (`WorldBenchmarkCommandModule`), `HostFrameRecording`, `HudWriter` live panel (`worlds/standard/benchmark.puck`), `BenchmarkCommand`, `BenchmarkComparison`, places (`worlds/standard/place.puck`), surface navigation domains (`worlds/standard/domains.puck`), and `OrderStatistics` (`Puck.Maths`).
+Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`) replacing lockstep static tours.
 
 ## The instrument
 

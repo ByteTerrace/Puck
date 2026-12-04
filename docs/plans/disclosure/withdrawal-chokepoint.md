@@ -8,8 +8,7 @@ property as one invariant, and designs the structural door that holds it, in
 place of the per-path guards the review kept finding ways around. A design
 review of the first draft found sixteen flaws in that door; this revision
 closes each at its cause and [answers them one by one](#the-design-reviews-findings-answered).
-Steps 1, 2 and 6 of [the build order](#the-build-order) are built; the rest is
-a design.
+Open work begins at step 3 of [the build order](#the-build-order) (`WorldDeliveryCursor`, `WorldStreamStamp`, `WorldStreamIngress` and `DeliveryLabel` carry the stream-generation and label foundation).
 
 ## Summary
 
@@ -860,126 +859,25 @@ offscreen-renderer checks for anything about a residency or a bind, each with a
 positive control that the same route draws before the cut, and windowed checks
 for the display. The second and third kinds are GPU legs the lead schedules.
 
-1. **The stream identity, the generation and ordered ingress; sharing made
-   conservative.** The cursor keeps delivered images and decides cuts by the
-   rules above. Every content record carries the opaque identity, the
-   generation and an ordinal. Ingress applies its rules and a lost connection
-   closes the span. The whole-replica test is tightened now, so that the worst
-   finding does not wait: a window shares only when its view reads every row
-   whole and its field, placement and size projections are unfiltered. Nothing
-   is deleted.
-   *Check, device-free:* the disclosure harness (`WorldDisclosureRun`) compares
-   whole transcripts, with record counts, lengths and control records, across
-   variants that differ only in hidden state, including a hidden policy added
-   and one removed: equal. On `worlds/debug/shedding-disclosure.puck` a card a
-   spectator read moves to a zone it cannot read: one generation step. A body
-   leaves an interest radius: none. A law replays a record of an earlier
-   generation and a record of another stream into a mirror: both rejected, the
-   mirror unchanged. A law drops the connection: the span closes.
-   *Built,* except the authored lease: `WorldDeliveryCursor` decides cuts and
-   issues `WorldStreamStamp`s, `IClientSink` carries them and `DeliverCut`,
-   `WorldStreamIngress` orders a mirror's records, and the whole-replica test
-   was tightened until step 6's proof replaced it. Every
-   accepted cut, terminal or not, withdraws the mirror to the undisclosed
-   document with no body, route seed or queued cue, so the new generation fills
-   it from empty. A remote observation session passes every record, its route
-   records included, through a `WorldStreamIngress` of its own before decoding
-   anything into its projection hold, and when the session ends its transport
-   closes the reader's span with `IClientSink.CloseSpan`, never with a
-   fabricated record. An ingress takes unspanned records only before it was
-   ever bound, and no stream that closed on it binds it again. A row restricted
-   only by a containing zone is imaged at the presentation tier like any other
-   restricted row, so a presentation stream re-composes and cuts when a dealt
-   card it was shown moves into a zone it cannot read. The cursor holds every
-   row, the image of one it reads cell by cell and the keys of one it reads
-   whole, so a row that turns withholding cuts only when a cell the stream read
-   is unreadable now. Both sinks observe the body policy on document
-   deliveries and on every tick ahead of the cadence, prime a cut with a
-   snapshot whatever the cadence, and advance a cut snapshot's rows again
-   against the new document. A world that stops ends every session observing
-   it with its terminal record. The card and ingress checks are
-   `StreamGenerationLawTests`; the hidden-policy variants are
-   `disclosure-probe`'s `one` (added) and `removed`. The engine's default
-   lease of none is in force; a lease an admission grants is
-   [an open question](#open-questions-and-their-owners).
-2. **The carrying value, the one writer and the filtered read, beside the
-   existing withdrawal.** The taint flag becomes the label; content and label
-   become one value at external outputs, bindings, holds and package reads; the
-   capture conversion writes through the one writer; the frame latch exists and
-   decisions take it; a node validates held bindings when it records. A
-   session's route comes from today's `WorldViewerAccess`, which replaces the
-   span wherever its epoch moves now. the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), its
-   edge walk and the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`) stay in
-   force.
-   *Check, device-free, beside `RenderGraphRuntimeLawTests`:* a producer cut
-   and removed by a reconfiguration in the same frame leaves no reader its
-   image, with a consumer whose replacement graph is still building; an
-   unclassified image is refused at a bind; a held binding whose span ended is
-   replaced when its node next records; a cut accepted between the latch and
-   the return changes nothing in that frame and everything in the next. Every
-   law the withdrawn lane added still passes.
-   *Built.* The label is `DeliveryLabel`: unclassified by default, public for
-   the sources `DeliveryPublicSource` lists, or a set of `DeliverySpan`s, and
-   it carries the capture taint as `DeliveryLabel.External`. A span is ended
-   only by the `DeliverySpanSource` that minted it, and its currency is asked
-   only through a `DeliveryLatch`. The values that move content between owners
-   expose it only through a read that takes the latch and refuses an
-   unclassified or ended label: `DeliveryContent`, `RenderGraphExternalOutput`,
-   `RenderGraphExternalInput`, `ShaderPipelineExternalImage` (bindings and
-   holds) and `ShaderPipelineExternalBuffer`. Binding an unclassified value
-   throws, and an unclassified producer output reads as nothing, so its
-   readers bind the stand-in. The runtime's output records are private to its
-   `OutputRecords`, every read of them takes the latch, and `RememberOutput`
-   is their one writer, the capture conversion of an uploaded source included
-   (`ConvertForCapture`). A node is given the instance's route before it
-   records, and the label it publishes with a frame is that route and every
-   label it bound (`ShaderPipelineRenderNode.FrameBindingLabel`). A record of
-   a rendered frame carries that label; a frame presented again without
-   rendering (a paused node, an output selection) keeps the label it was made
-   under, never the route the instance has now, and a node whose published
-   label ended unpublishes before it presents anything. `RenderGraphRuntimeNode`
-   captures one latch per frame before the host prepares it (`FrameContext.Latch`,
-   `RenderGraphPackageRecording.Latch`), and the runtime, its nodes, held
-   reconfiguration plans and package reads decide against it. A node checks
-   every external binding against the latch each time it records
-   (`ShaderPipelineRenderNode.ValidateBindingsForRecord`): an ended image
-   binding is replaced by the stand-in and its hold released, and an ended
-   buffer binding withholds the render until the buffer is bound again. An
-   output whose label ended renders again to stay shown, unless its route has
-   ended too. A session view's route is the span of every `WorldViewerAccess`
-   and every mirror ingress (`WorldStreamIngress`) on its chain: the access
-   advances its span where its epoch moves and closes it when the session or
-   layer is released. The ingress moves its span on every cut, generation step,
-   first bind and close in one step under its gate: it ends the old span, runs
-   the mirror's withdrawal, and only then opens the next, so no frame pairs
-   pre-cut content with the post-cut span. A view any of whose spans has ended
-   is unavailable, so its node pauses. `WorldViewGraphHost.BindAccess` hands
-   each view its route (`IRenderGraphInstances.SetRoute`) beside
-   the instance withdrawal (Withdraw on IRenderGraphInstances, deleted in step 3), its edge walk and
-   the package forget hook (OnOutputsForgotten, replaced in step 3 by `IRenderGraphPackageFactory.DropGeneration`), which all stay. The checks
-   are `RenderGraphRuntimeLawTests` in
-   `tests/Puck.Shaders.Tests/RenderGraphRuntimeLawTests.Withdrawal.cs` (the
-   four above, and a paused view whose route moves) and
-   `StreamGenerationLawTests` (the mirror's span stays ended while its cut
-   withdraws). What holds only by review: a source minting a public label for
-   content that is not public (review-only item 1), and code that reads
-   content through the latch and wraps the raw handle again under another
-   label (item 5).
-   *Not closed by step 2.* Step 2 labels pictures; it does not make retained
-   state or copies follow the label. These stay with their steps:
-   - A re-render after a cut reuses the node's temporal history, the view's
-     residency and the binder's settle state, so a picture rendered under the
-     new span can still blend content from before it. Steps 3 (the withdrawal
-     reset and generation-owned cells) and 4 (the holder per route), with the
-     withdrawal guard covering it until then.
-   - A probe that samples a camera's export carries the labels of the
-     exported frames it could have sampled (step 3); a probe that samples a
-     device alone keeps a public label, so the debug world's probe exhibit
-     keeps showing.
-   - A view that shares another session's scene carries only its own spans,
-     not those of the mirror it draws from. Sharing is checked by proof at each
-     frame (step 6), and a span on the shared scene is step 4's holder per
-     route; the mesh reuse a shared scene draws on is step 7's fence.
+Stream generations, ordered ingress (`WorldDeliveryCursor`, `WorldStreamStamp`,
+`WorldStreamIngress`), and frame delivery labels (`DeliveryLabel`,
+`DeliverySpanSource`, `DeliveryLatch`, `RenderGraphRuntime`,
+`ShaderPipelineRenderNode.FrameBindingLabel`) stand in the code (the engine's
+default lease of none is in force; an authored lease stays an
+[open question](#open-questions-and-their-owners)). Still open before retained
+state and copies follow the label:
+
+- A re-render after a cut reuses the node's temporal history, the view's
+  residency and the binder's settle state, so a picture rendered under the
+  new span can still blend content from before it (steps 3 and 4).
+- A probe that samples a camera's export carries the labels of the exported
+  frames it could have sampled (step 3); a probe that samples a device alone
+  keeps a public label, so the debug world's probe exhibit keeps showing.
+- A view that shares another session's scene carries only its own spans, not
+  those of the mirror it draws from (checked by `WorldSceneProof` at each
+  frame; a span on the shared scene is step 4's holder per route, and mesh
+  reuse is step 7's fence).
+
 3. **The withdrawal reset, generation-owned cells and labelled publications.**
    The reset of part 5; the owners of part 6 moved as its table lists; exports,
    probes and comparison holds labelled and checked at each read. Only now are
@@ -999,7 +897,7 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    to a camera's export ring samples nothing of the pre-cut slot, and its
    output is refused in the cut frame; a comparison
    measure of a hold taken before the cut is refused.
-   *Built.* Each node unions into one retained label every label it stores:
+   *In the code:* each node unions into one retained label every label it stores:
    each committed frame's binding label, its capture pin's source and a
    re-presented selection (`ShaderPipelineRenderNode.Retain`). The runtime's
    generation pass (`RenderGraphRuntime.ApplyGenerations`), which runs in

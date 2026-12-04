@@ -2905,7 +2905,9 @@ Rot markers fail the run, each read from current state with nothing recorded:
   corpus page;
 - done work left in `docs/plans/`: a checked task box (`[x]`) or a done marker
   (`done`, `landed`, `merged`, `shipped`, `built`, `closed`, `complete`, `fixed`)
-  in a heading, table cell, list item, or bold or parenthesised paragraph opener
+  in a heading, table cell, list item or paragraph — including sentence-opening
+  status lines (`Built:`, `Built.`), list items with a done sentence, bold or
+  parenthesised paragraph openers, and declarative `is`/`are` done-verb clauses
   (bare table cells match only the done verbs, and an open-work qualifier
   directly beside the marker exempts it);
 - a sentence of at least 20 words repeated across two or more corpus pages

@@ -1,6 +1,6 @@
 # Author shaders
 
-The `shade` language, canonical lowering, interpreter, per-program specialization (`SdfShadeKernels`), tile binning, work planner and world-level `shades` content table are built ([decision](../decisions/rendering.md#authored-shading)).
+Authored shading programs (`shade` lowering, `SdfShadeKernels` specialization and world-level `shades` tables; [decision](../decisions/rendering.md#authored-shading)): open work below.
 
 ## Open steps
 
