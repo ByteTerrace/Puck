@@ -940,14 +940,14 @@ The implementation extends these owners rather than introducing parallel paths:
 - [Channel schema and compiled table](../../src/Puck.World.Schema/WorldChannel.cs),
   [intent storage](../../src/Puck.World.Schema/PlayerIntent.cs), and
   [permission masks](../../src/Puck.World.Schema/ChannelPolicy.cs).
-- [Binding composition](../../.claude/skills/input/references/bindings.md)
-  and [state ownership](../../.claude/skills/puck-world/references/documents-state.md).
+- [Binding composition](../../.claude/skills/input/SKILL.md#contracts-that-bite)
+  and [state ownership](../reference/state/worlds.md).
 - [Tick admission order](../../src/Puck.World.Server/WorldTick.Step.cs),
   [contribution folds](../../src/Puck.World.Server/WorldTick.Channels.cs), and
   [music clock read-back](../../src/Puck.World.Server/WorldTick.Music.cs).
 - [Shared wire leaves](../../src/Puck.World.Protocol/Protocol/WorldWireCodec.cs),
   [transfer leaves](../../src/Puck.World.Server/WorldWireLeaves.cs), and
-  [replay and checkpoint contracts](../../.claude/skills/puck-world/references/replay.md).
+  [replay and checkpoint contracts](../architecture/worlds.md#transfer-determinism-and-replay).
 - [Physical binding sequences](../../src/Puck.Commands/BindingActivatorDefinition.cs)
   and [the existing rule operand representation](../../src/Puck.State/Operands/StateChannelRef.cs).
 

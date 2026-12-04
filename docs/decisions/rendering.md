@@ -268,7 +268,7 @@ shader source (the owner's ruling puts author shaders in scope: AGENTS.md,
 to one canonical op stream, which the shading kernels interpret at once and
 the engine specializes in the background into a kernel of its own, a derived
 product identified from its inputs.
-[The authored-shading reference](../../.claude/skills/rendering/references/authored-shading.md)
+[The authored-shading reference](../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency)
 owns the implemented contract and [the plan](../plans/author-shaders.md) the
 remaining steps; the research round's sources and its two citation checks are
 [beside the plan](../plans/author-shaders/README.md) while it is open.

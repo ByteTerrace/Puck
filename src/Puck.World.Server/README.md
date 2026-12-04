@@ -1843,7 +1843,7 @@ released at the `PeerDisconnected` event itself (and a checkpoint restore
 releases a restored park's at `RestoreCheckpoint`); a verified-identity
 reconnect that resumes the parked body re-mints its admission templates, less
 its runtime revocations, through the ordinary `PeerAdmitted` event.
-See [references/session-lifecycle.md](../../.claude/skills/puck-world/references/session-lifecycle.md)
+See [session handoff](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)
 for the full contract.
 
 ## Network transport (`WorldPeerHost.cs`)
@@ -2853,7 +2853,7 @@ starting state; any later tick is a real trajectory divergence). A receipt
 disagreement—the live tree moved past the recording—refuses loudly with
 no verdict; a recorded mutation's accept/refuse outcome disagreeing with what
 the replay's own apply pipeline produces refuses loudly by name too
-(`MutationOutcomeMismatch`—see [addons.md](../../.claude/skills/puck-world/references/addons.md)'s prepare/commit
+(`MutationOutcomeMismatch`—see [the addon host seam](IWorldAddonHost.cs)'s prepare/commit
 transaction); a codec defect (`Puck.World.Protocol.WorldReplayCodecException`)
 reports as a host bug, never folded into either refusal. `replay.inspect <name>
 [<from>-<to>] [--all] [--poses]` (`WorldReplayInspector.cs`,

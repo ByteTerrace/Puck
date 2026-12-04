@@ -2751,7 +2751,7 @@ changes, irradiance and hosted machine steps before their frames are read;
 machine source publication numbers alone cannot establish equal video pixels.
 The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-moths-motion).
 Investigate any failed still by scenario, tick and camera before judging its animation; the
-[tick-exact procedure](../../.claude/skills/puck-world/references/schedules-and-tests.md#tick-exact-debug-capture)
+[tick-exact procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)
 describes the measurement sequence. Do not increase the bound to admit those
 differences.
 
@@ -4978,8 +4978,7 @@ changes nothing. Run it over the whole `worlds` tree, so it sees every template
 and function a creation reads; a template or function both a `v1` and a `v2`
 creation reach is refused by name for conversion by hand. Its proof is each
 document compared with the retired conversion of what it compiled to before.
-The rule it applies is in
-[puck-dsl](../../.claude/skills/puck-dsl/SKILL.md#the-creation-frame-migration).
+
 
 Exit codes: **0** success, **1** diagnostics at or above the failing severity
 (`--strict` promotes warnings; `migrate --check` uses it for work outstanding),

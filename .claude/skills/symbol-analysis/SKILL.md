@@ -1,90 +1,24 @@
 ---
 name: symbol-analysis
-description: "Answers C# structure questions with puck references and declarations: which types derive from, implement or override a symbol, who references it, safe to delete or rename. Text: content-search."
+description: "Finds C# declarations, references, implementers, derived types and overrides with puck declarations and puck references. Use for rename or deletion evidence."
 ---
 
 # Symbol analysis
 
-Use compiler-backed evidence for C# structure. Text matching cannot resolve
-aliases, overloads, extensions, generic instantiations, or name collisions.
-Treat repository-specific examples as snapshots; re-run the command against the
-current tree before relying on one.
-
-| Question | Command |
+| Need | Command |
 |---|---|
-| Who references it, is it dead, is a delete safe | `puck references <name> --no-doc`, then `puck search -M 0 -l <name>` for files no project compiles; build the affected projects before declaring a delete safe |
-| What implements this interface or member | `puck references <name> --implementers` |
-| What overrides this member | `puck references <name> --overrides` |
-| What derives from this type | `puck references <name> --derived` |
-| Two same-named symbols: which is which | `puck references <name> --declarations`, then narrow with `--containing <namespace-or-type>` |
-| What a file or tree declares, members, base lists, attributes, crefs | `puck declarations --members <path>` (add `--kind`, `--name`, `--base`, `--attribute`, `--doc`); parse-only, so it needs no build and sees uncompiled files, but proves no usage |
-| Literal, config or non-C# content | `content-search` |
-| Whether a refactor still compiles | Build the affected project |
-| `.puck` DSL name resolution (state, prototype, placement, camera names, imports) | Neither verb parses `.puck`; use `puck lint` (`PUCK_LINT_00x`) and the DSL's LSP, see `puck-dsl` |
+| Inventory C# declarations in a file or directory | `puck declarations <path> --members` reads syntax, including files outside a project. |
+| Find compiled uses, including aliases and extension calls | `puck references <name> --containing <type>` resolves symbols in the loaded solution. Use `--no-doc` when evaluating executable uses. |
+| Trace an inheritance or dispatch family | Use `--derived`, `--implementers` or `--overrides` with `puck references`. Narrow same-named members with `--containing`. |
 
-## Start the CLI from a clean checkout
+From the checkout, use the lane's CLI. A semantic search needs a restored workspace. When load fails, report the failure and repair the workspace before claiming absence. `--allow-partial` leaves the result incomplete. A syntax inventory also checks files outside the compiler's closure. Neither a text match nor a declaration is a semantic use.
 
-Run `src/Puck.Cli/bin/Release/net11.0/Puck.Cli.exe <verb> <arguments>` from the
-repository root, or the same verb through your own copy of the checkout's CLI
-build, naming that copy's `Puck.Cli.exe` (or `dotnet <copy>/Puck.Cli.dll`) by its
-literal path, never through a variable
-([verification](../verification/SKILL.md#run-verbs-from-your-own-cli-copy)
-says how and why). `dotnet run` on the project locks its build output, so it is
-not a substitute for the copy.
+For a rename or deletion, inspect the symbol group the reference was resolved against. Interface calls can appear under the interface and construction under the constructor. [CLI reference](../../../docs/reference/cli.md#puck-referencessemantic-symbol-queries)
 
-`references` loads the whole solution. A fresh worktree is unrestored, and the
-load then fails with exit 2 and a message counting the projects that carry no
-`obj/project.assets.json`: run `dotnet restore Puck.slnx -nodeReuse:false` at the
-worktree root and retry. `declarations` needs neither a restore nor a build.
+## Route adjacent work
 
-## Evidence rules
-
-- Inventory a family with `declarations`, then query named symbols one at a
-  time. An empty-name `references "" --contains --containing <family>` can
-  retain gigabytes of workspace and reference state while searching every
-  matching member; narrowing the containing name does not make that broad
-  query cheap. Use `search` for a textual family inventory.
-- `references` loads a project graph and resolves symbols. Narrowing with
-  `--project` changes the closure and therefore the question.
-- Read the definition on each `ref` line: it is the resolved symbol, which is
-  not always the one queried. Constructing a type reports under its constructor,
-  and an interface-dispatched call reports under the interface. `--strict` keeps
-  only the queried symbol's own group, so it hides every construction site.
-- Documentation `cref` locations count as references; `--no-doc` drops them. A
-  symbol whose only references are crefs is a dead-code candidate.
-- A symbol that looks unused by name can be used through an extension method or
-  a `using` alias, and one that looks used can be a name collision. Check the
-  member, not only the containing type (`AllocatorExtensions` has no references
-  while its `Alloc` method has many).
-- Rename safety: a text count undercounts, because a `using Alias = ...;`
-  hides the type's name at its uses. Take the `references` list for the rename.
-- **Build the affected projects after a rename or a delete.** The compiler is
-  the full check, and `references` cannot see a file no project compiles.
-- `references` cannot see files no project compiles (the quarantined
-  `experimental/` trees, file-based apps). "Zero references" means zero compiled
-  references: pair a deletion decision with `puck search -M 0 -l <name>`.
-- `declarations` parses syntax without a build and can see those files, but it
-  matches names and cannot prove semantic usage. A missing path is an error
-  (exit 2), never an empty inventory: report the error, never an empty result.
-- A partial workspace load is not a clean answer. Use `--allow-partial` only
-  when explicitly accepting and reporting incomplete evidence.
-- Inspect ambiguity and resolved-definition output before acting on a short
-  symbol name. Several `partial` declarations of one type report one line each.
-- `references`/`declarations` parse the C# project graph only; nothing in
-  `Puck.Cli`'s analysis verbs parses `.puck`. Treat a `.puck` name question as
-  out of scope rather than assuming a text search is the only fallback.
-
-## Load the full reference selectively
-
-Read [references/complete-reference.md](references/complete-reference.md) for
-exact flags and output, solution/project closure traps, documentation behavior,
-generated and inactive-code limits, verified edge cases, and the Release-mode
-file-based Roslyn app fallback.
-
-## Related skills
-
-| Question | Skill |
+| Skill | For |
 |---|---|
-| Literal, config or non-C# text; exhaustive file lists | `content-search` |
-| `.puck` name diagnostics, `puck lint` | `puck-dsl` |
-| Whether a deletion or rename also leaves stale docs | `boy-scout` |
+| [content-search](../content-search/SKILL.md) | Text, regex, and file discovery. |
+| [puck-dsl](../puck-dsl/SKILL.md) | Authored .puck symbols and import scope. |
+| [verification](../verification/SKILL.md) | Rebuilding affected callers and confirming provenance. |

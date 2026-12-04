@@ -139,8 +139,8 @@ The guarantee and its limits are in the
   `SdfProgramBuilder.SampledValues` in
   [`src/Puck.SignedDistance`](../../../../src/Puck.SignedDistance/), and the
   enum doc in [`SdfFieldShapes.cs`](../../../../src/Puck.SignedDistance/SdfFieldShapes.cs).
-- The `SampledRegion` lane layout and the bake's table: the sampled rows in
-  [the sync pairs](../../../../.claude/skills/rendering/references/sync-pairs.md).
+- The `SampledRegion` lane layout and the bake table: start at `SdfIsaHlsl` and
+  `SdfKernelInterfaces` in [Puck.SdfVm.Model](../../../../src/Puck.SdfVm.Model/).
 - The frame's mesh bake: [the bake](frame-rendering.md#the-bake),
   `SdfMeshPathBake` in [`src/Puck.SdfVm`](../../../../src/Puck.SdfVm/), and
   its lattice and contouring, `SdfSampledLattice` and `SdfDualContouring`, in

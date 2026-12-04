@@ -704,7 +704,7 @@ normal. The phase is the pass block's `flowClock`, which the host integrates
 from the presented tick and writes only for a program that carries a flow,
 so a settled capture holds still and a still world's views keep standing.
 Authoring and frames are in
-[the surface reference](../../../../.claude/skills/sdf-authoring/references/surface.md#flow).
+[`CreationCanonicalizer`](../../../../src/Puck.World.Authoring/Authoring/CreationCanonicalizer.cs).
 
 ## Screen lights and the CRT material
 

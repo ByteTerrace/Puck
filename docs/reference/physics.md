@@ -684,7 +684,7 @@ at the hole is never caught climbing the ropes splayed round it. Every reader ma
 grown by `FixedNetSpec.Extent`: the reach, or for a net with an opening twice its
 longer half axis. `physics.nets` counts its work, `parting-steps` the steps a net
 took while parting or closing. The World's host is a placement's
-`net` facet ([the facet](../../.claude/skills/puck-world/references/documents-render.md#a-placements-net-facet)).
+`net` facet ([the facet](../../src/Puck.World.Schema/WorldPlacement.cs)).
 
 ## Bounded local perception
 
