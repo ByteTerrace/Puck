@@ -48,6 +48,10 @@ public static class SdfCaptureWork {
     /// (<see cref="SdfMeshRegionStore.OwesUploadCopies"/>), staged after the packs whether or not a view of the residency
     /// renders (<see cref="SdfWorldPasses.ReadsPrepared"/>): at most one a frame.</summary>
     public static readonly WorkKind CopiesStaged = new(name: "sdf.captures.copies-staged", unit: "residencies", workClass: WorkClass.Pacing);
+    /// <summary>Counts the uploads a frame opened for a retirement that waits on one
+    /// (<see cref="SdfWorldTables.RetirementOwesUpload"/>), staged after the packs and the minimum whether or not a view of
+    /// the residency renders (<see cref="SdfWorldPasses.ReadsPrepared"/>).</summary>
+    public static readonly WorkKind RetirementsStaged = new(name: "sdf.captures.retirements-staged", unit: "residencies", workClass: WorkClass.Pacing);
 
     /// <summary>Counts the residencies whose background GPU work a frame's upkeep stepped (<see cref="SdfGpuWork.Pump"/>):
     /// against <see cref="Held"/>, the upkeep visits only a residency with a completed job, a client's offer, a new
@@ -68,5 +72,5 @@ public static class SdfCaptureWork {
     public static readonly WorkKind ContentStill = new(name: "sdf.captures.content-still", unit: "captures", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the process's capture counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, Pumped, ContentHeld, ContentRefit, ContentStill]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, RetirementsStaged, Pumped, ContentHeld, ContentRefit, ContentStill]);
 }

@@ -803,11 +803,13 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// frames may pack beside others (<see cref="SdfWorldResidency.PacksBeside"/>) pack as the partitions of one fork of
     /// the pool's frame class, one residency a partition, and the rest pack here in turn. A partition touches only its
     /// own residency (<see cref="SdfWorldResidency.RunPack"/>), so the residencies' packed state is the same whichever
-    /// thread ran each. Then stages every residency the frame's minimum served (<see cref="StageMinimum"/>), and one
+    /// thread ran each. Then stages every residency the frame's minimum served (<see cref="StageMinimum"/>), every one
+    /// whose retirement waits on an upload (<see cref="StageOwedRetirements"/>), and one
     /// residency while the shared mesh region owes copies only an upload carries (<see cref="StageOwedCopies"/>).</remarks>
     public void ReadsPrepared(in FrameContext context, JobPool? jobs) {
         if (m_packsPending.Count > 0) { PackPending(context: in context, jobs: jobs); }
         StageMinimum(context: in context);
+        StageOwedRetirements(context: in context);
         StageOwedCopies(context: in context);
     }
 
@@ -830,6 +832,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             if (residency is { IsReleased: false, IsParked: false }) { _ = residency.Stage(context: in context); }
         }
         m_minimumServed.Clear();
+    }
+    // Invariant: a retirement that waits for an upload carrying its unbinding (SdfWorldTables.RetirementOwesUpload: a
+    // retired irradiance table, replaced light masks) gets that upload within a frame, whether or not a view renders the
+    // residency. A pack moves the binding without uploading it, and a residency a still view reads through a portal or a
+    // sky is packed every frame for its reader, which keeps it from the rated minimum's turn, while its view stands and
+    // stages nothing; without this the retired buffer stays held and the residency's background work stays unbound. Enforced
+    // here, after the packs, for every residency whatever captured it: the host's rides the same door as any other's.
+    private void StageOwedRetirements(in FrameContext context) {
+        foreach (var residency in m_residencies.Keys) {
+            if ((residency is not { IsReleased: false, IsParked: false, Tables.RetirementOwesUpload: true }) || !residency.Stage(context: in context)) { continue; }
+            SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.RetirementsStaged);
+        }
     }
     // Invariant: the copies the shared mesh region owes that only an upload's opening records (a probe scene's chunks and
     // root, a compaction's moves, a grown region's carry; SdfMeshRegionStore.OwesUploadCopies) reach the queue within a
