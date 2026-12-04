@@ -1,8 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
-using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.Shaders;
 using Puck.SignedDistance;
@@ -213,16 +211,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
         // No geometry or indirect lighting needs to settle before testing which instance owns the rendered view.
         var frame = (Capture(source: scene.FrameSource) with { EnableCadenceGate = true, IndirectTier = SdfIndirectTier.Off, Program = new SdfProgramBuilder().Build() });
         var gpu = new FakeGpuDevice();
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = gpu }),
-            StepTicks: 0UL,
-            TargetHeight: 36U,
-            TargetWidth: 64U
-        );
+        var context = SdfTestFrames.Context(device: gpu, height: 36U, width: 64U);
         using var residency = new SdfWorldResidency(
             frameSource: new FixedFrameSource(frame: frame),
             height: 36U,

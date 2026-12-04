@@ -168,11 +168,7 @@ public sealed class SdfShadeDispatchTests {
         const int SplitViews = 4;
         const int PassesPerView = 12;
 
-        var builder = new SdfProgramBuilder();
-        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
-
-        builder.Sphere(radius: 1f, material: material);
-        var program = builder.Build();
+        var program = SdfTestFrames.UnitSphere();
         var gpu = new FakeGpuDevice();
         var ledger = new GpuWorkLedger(framesInFlight: SdfWorldTables.FrameRingSize, name: "gpu.sdf-tables.light-selection");
         var cache = new GpuPassPipelineCache();

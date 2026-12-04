@@ -46,7 +46,9 @@
         <Compile Include="../Shared/RefusingGpuDevice.cs" Link="RefusingGpuDevice.cs" />
         <Compile Include="../Shared/SdfEncodingTrades.cs" Link="SdfEncodingTrades.cs" />
         <Compile Include="../Shared/SdfTestPipelines.cs" Link="SdfTestPipelines.cs" />
+        <Compile Include="../Shared/SdfTestFrames.cs" Link="SdfTestFrames.cs" />
         <Compile Include="../Shared/SdfTestView.cs" Link="SdfTestView.cs" />
+        <Compile Include="../Shared/SdfTestSettling.cs" Link="SdfTestSettling.cs" />
         <Compile Include="../Shared/ShippedWorldDocuments.cs" Link="ShippedWorldDocuments.cs" />
         <Compile Include="../Shared/SpirvEdits.cs" Link="SpirvEdits.cs" />
         <Compile Include="../Shared/UploadModelGpu.cs" Link="UploadModelGpu.cs" />

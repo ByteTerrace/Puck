@@ -1,7 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
-using Puck.Hosting;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -30,18 +29,7 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
                 width: Extent
             )
         );
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         TestLiveness.Until(
             step: () => view.Produce(context: in context),
@@ -108,18 +96,7 @@ public sealed partial class SdfPassAllocationLawTests : SdfWorldPassesTestBase {
                 width: Extent
             )
         );
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         TestLiveness.Until(
             step: () => view.Produce(context: in context),

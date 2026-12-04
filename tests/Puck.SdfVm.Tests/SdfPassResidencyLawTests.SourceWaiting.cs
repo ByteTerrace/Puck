@@ -1,4 +1,3 @@
-using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Testing;
 using Xunit;
@@ -30,18 +29,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
                 width: Extent
             )
         );
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         _ = view.Produce(context: in context);
         Assert.Contains(expectedSubstring: BuildReason, actualString: view.Residency.NotReadyReason);

@@ -15,9 +15,6 @@ internal sealed class SdfTestView : IDisposable {
     public const string EnvironmentInstance = "world.environment";
     public const string Instance = "world";
 
-    private const int SettleFrames = 200_000;
-    private const int StandFrames = 4096;
-
     private readonly IGpuDeviceContext m_device;
     private readonly uint m_extent;
 
@@ -120,11 +117,11 @@ internal sealed class SdfTestView : IDisposable {
     public void SettleLighting(in FrameContext context) {
         var frameContext = context;
 
-        TestLiveness.Within(
-            frames: SettleFrames,
-            step: () => (Produce(context: in frameContext) && !Residency.MeshIrradiance.Settling),
-            building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
-            reason: () => $"The irradiance volume never settled within {SettleFrames} frames: {Residency.MeshIrradiance.Describe()}"
+        SdfTestSettling.SettleLighting(
+            produce: () => Produce(context: in frameContext),
+            reason: () => $"The irradiance volume never settled within {SdfTestSettling.SettleFrames} frames: {Residency.MeshIrradiance.Describe()}",
+            whileSettlingOnly: true,
+            residencies: Residency
         );
     }
     // Produces frames until the residency is at rest: no mesh arriving (its bake, landing and copies done) and the
@@ -135,30 +132,26 @@ internal sealed class SdfTestView : IDisposable {
         var frameContext = context;
 
         TestLiveness.Within(
-            frames: SettleFrames,
+            frames: SdfTestSettling.SettleFrames,
             step: () => (Produce(context: in frameContext) && !Residency.MeshesArriving && (Residency.MeshIrradiance.MeasurementPending() is null)),
             building: () => (Residency.MeshIrradiance.HostWorking || (Residency.Tables?.MeshesPacking ?? false)),
-            reason: () => $"The residency never came to rest within {SettleFrames} frames: meshes arriving {Residency.MeshesArriving}; {Residency.MeshIrradiance.Describe()}"
+            reason: () => $"The residency never came to rest within {SdfTestSettling.SettleFrames} frames: meshes arriving {Residency.MeshesArriving}; {Residency.MeshIrradiance.Describe()}"
         );
     }
     // Produces frames until the view has stood a converged period in a row and its irradiance volume has settled
-    // (modeled on TemporalRig.StandConverged).
+    // (SdfTestSettling.StandConverged).
     public void StandConverged(in FrameContext context) {
         var frameContext = context;
         var node = Runtime.NodeOf(instance: Instance)!;
-        var standing = 0U;
+        var rendered = 0UL;
 
-        TestLiveness.Within(
-            frames: StandFrames,
-            step: () => {
-                var rendered = node.FrameCounter;
-
+        SdfTestSettling.StandConverged(
+            produce: () => {
+                rendered = node.FrameCounter;
                 _ = Produce(context: in frameContext);
-                standing = ((node.FrameCounter == rendered) ? (standing + 1U) : 0U);
-                return ((standing >= SdfWorldPackage.ConvergedRenders) && !Residency.MeshIrradiance.Settling);
             },
-            building: () => (Residency.MeshIrradiance.Settling && Residency.MeshIrradiance.HostWorking),
-            reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Residency.MeshIrradiance.Describe()} | {Residency.Tables?.MeshStore.Describe()} |{Residency.Tables?.GpuWork.Describe()}"
+            stood: () => (node.FrameCounter == rendered),
+            residencies: Residency
         );
     }
 }

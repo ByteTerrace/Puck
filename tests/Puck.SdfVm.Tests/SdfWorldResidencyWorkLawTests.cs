@@ -1,10 +1,7 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.SignedDistance;
-using Puck.Abstractions.Counting;
 using Puck.Testing;
 using Xunit;
 
@@ -105,33 +102,7 @@ public sealed class SdfWorldResidencyWorkLawTests {
 
         public Rig() {
             var gpu = new FakeGpuDevice(clock: m_clock);
-            var builder = new SdfProgramBuilder();
-
-            builder.Sphere(
-                material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-                radius: 1f
-            );
-
-            var frame = new SdfFrame(
-                Program: builder.Build(),
-                ProgramChanged: false,
-                Time: 0f,
-                Views: [new SdfViewSnapshot(
-                    Camera: CameraSnapshot.LookAt(
-                        fieldOfViewRadians: 1f,
-                        position: new Vector3(x: 0f, y: 0f, z: -5f),
-                        target: Vector3.Zero,
-                        viewportHeight: Extent,
-                        viewportWidth: Extent
-                    ),
-                    Region: new NormalizedRect(
-                        Height: 1f,
-                        Width: 1f,
-                        X: 0f,
-                        Y: 0f
-                    )
-                )]
-            ) {
+            var frame = SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent) with {
                 // A source supplies its lights and sky; a frame left without them builds the defaults again in each copy
                 // the dresser takes, which is no cost of counting.
                 Lights = SdfEnvironmentFixture.ShadowedDirectional(),
@@ -146,18 +117,7 @@ public sealed class SdfWorldResidencyWorkLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            m_context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = gpu,
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            m_context = SdfTestFrames.Context(device: gpu, extent: Extent);
         }
 
         public SdfWorldResidency Node { get; }

@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Abstractions.Waiting;
-using Puck.Hosting.Jobs;
 using Puck.Testing;
 using Xunit;
 
@@ -91,18 +90,10 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         rig.Render();
 
-        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
-        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var account = SdfTestMemory.Account();
+        var segments = SdfTestMemory.Segments();
 
-        account.Record(reading: GpuMemoryReading.Read(
-            estimated: false,
-            readings: [
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(4L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXLocal], Usage: null),
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(64L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXNonLocal], Usage: null),
-            ],
-            segments: segments,
-            serial: 1UL
-        ));
+        SdfTestMemory.Budget(account: account, segments: segments, localBudget: (4L << 30));
 
         var limit = account.ReadAdmission(pool: PhysicalMemory.Device).Limit!.Value;
         var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);
@@ -148,18 +139,10 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         rig.Render();
 
-        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
-        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var account = SdfTestMemory.Account();
+        var segments = SdfTestMemory.Segments();
 
-        account.Record(reading: GpuMemoryReading.Read(
-            estimated: false,
-            readings: [
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(1L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXLocal], Usage: null),
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(64L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXNonLocal], Usage: null),
-            ],
-            segments: segments,
-            serial: 1UL
-        ));
+        SdfTestMemory.Budget(account: account, segments: segments, localBudget: (1L << 30));
 
         var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);
         // One job's buffer is larger than the whole pool.
@@ -186,21 +169,13 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         rig.Render();
 
-        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L << 30));
-        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var account = SdfTestMemory.Account();
+        var segments = SdfTestMemory.Segments();
         var ledger = new GpuDeviceMemoryWork(backend: "law", owners: account.DeviceOwners(backend: "law"));
 
         ledger.BeginDevice(device: 0x1, segments: segments);
 
-        account.Record(reading: GpuMemoryReading.Read(
-            estimated: false,
-            readings: [
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(4L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXLocal], Usage: null),
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(64L << 30)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXNonLocal], Usage: null),
-            ],
-            segments: segments,
-            serial: 1UL
-        ));
+        SdfTestMemory.Budget(account: account, segments: segments, localBudget: (4L << 30));
         // Lower the device budget below fixed owners' total so lighting steps to its floor rung and the pool is over limit.
         using var fixedOwner = account.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: "law.fixed", pool: PhysicalMemory.Device);
         var selector = new SdfResidencySelector(account: account, pool: PhysicalMemory.Device, time: rig.Gpu.Clock);

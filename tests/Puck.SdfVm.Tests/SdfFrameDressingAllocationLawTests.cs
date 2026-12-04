@@ -1,8 +1,6 @@
 using System.Numerics;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -102,16 +100,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
             m_primed = true;
         }
 
-        private SdfFrame Make() => new(Program: m_program!, ProgramChanged: false, Time: 0f, Views: [new SdfViewSnapshot(
-            Camera: CameraSnapshot.LookAt(
-                fieldOfViewRadians: 1f,
-                position: new Vector3(x: 0f, y: 0f, z: -5f),
-                target: Vector3.Zero,
-                viewportHeight: Extent,
-                viewportWidth: Extent
-            ),
-            Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
-        )]) {
+        private SdfFrame Make() => SdfTestFrames.Of(program: m_program!, extent: Extent) with {
             DynamicTransforms = m_transforms!,
             MovedTransforms = m_moved,
             MeshDraws = m_draws,
@@ -153,18 +142,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            Context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = gpu,
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            Context = SdfTestFrames.Context(device: gpu, extent: Extent);
         }
 
         public SdfWorldResidency Residency { get; }

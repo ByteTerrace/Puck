@@ -194,9 +194,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         readback.Read(destination: bytes);
         return bytes;
     }
-    private static FrameContext LiveContext(IGpuDeviceContext device) => new(AccumulatorTicks: 0, DeltaTicks: 0,
-        ElapsedTicks: 0, FrameDeltaTicks: 0, StepTicks: 0, TargetWidth: 4, TargetHeight: 4,
-        Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = device }));
+    private static FrameContext LiveContext(IGpuDeviceContext device) => SdfTestFrames.Context(device: device, extent: 4);
     private static RenderGraphInstance LiveInstance() => new(Name: "feed", ExternalPackage: "test.live-pixels", Passes: 1,
         Reads: [], Refresh: RenderGraphRefresh.EveryFrame) { OutputExtent = new(Height: 4, Width: 4) };
 

@@ -103,9 +103,7 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
         new(device: gpu, extent: Extent, hostsOnDirectX: false, pipelines: pipelines,
             residency: new SdfWorldResidency(frameSource: new CapturingFrameSource(capture: capture), height: Extent,
                 kernels: (kernels ?? SdfTestPipelines.Kernels()), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
-    private static FrameContext GridContext(UploadModelGpu gpu) => new(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0,
-        Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = gpu }),
-        StepTicks: 0, TargetHeight: Extent, TargetWidth: Extent);
+    private static FrameContext GridContext(UploadModelGpu gpu) => SdfTestFrames.Context(device: gpu, extent: Extent);
     // The distinct render grids the frame's passes of the plan recorded: each pass block's imageExtent, read through the
     // interface its pass binds (the sky's for the sky and the composite, the resolve's for the resolve, the world's for the
     // rest). The display pass's optical interface is the output's, not a render grid, and what the residency records
