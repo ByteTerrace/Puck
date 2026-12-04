@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -49,10 +50,26 @@ public sealed record BuildStamp(string? Revision, string Tree) {
     public string? MismatchWith(string directory) {
         if (!Known || (SourceTreeStamp.CheckoutAbove(start: directory) is not { } checkout)) { return null; }
 
-        return (SourceTreeStamp.TryRead(checkout: checkout, head: out var head, reason: out _, tree: out var tree)
-            ? SourceTreeStamp.Mismatch(builtRevision: Revision, builtTree: Tree, head: head, tree: tree)
-            : null);
+        return (TryReadCheckout(checkout: checkout, stamp: out var expected, reason: out _) ? MismatchWith(expected: expected) : null);
     }
+
+    /// <summary>Reads the stamp a build of the current checkout must carry.</summary>
+    /// <param name="checkout">The root of a Git checkout.</param>
+    /// <param name="stamp">The checkout's current build stamp, or <see langword="null"/> on failure.</param>
+    /// <param name="reason">Why the stamp could not be read, or empty on success.</param>
+    /// <returns>Whether Git named the checkout's build inputs.</returns>
+    public static bool TryReadCheckout(string checkout, [NotNullWhen(returnValue: true)] out BuildStamp? stamp, out string reason) {
+        var read = SourceTreeStamp.TryRead(checkout: checkout, head: out var head, reason: out reason, tree: out var tree);
+        stamp = (read ? new BuildStamp(Revision: head, Tree: tree) : null);
+        return read;
+    }
+
+    /// <summary>Compares this executable's stamp with the stamp its source checkout requires.</summary>
+    /// <param name="expected">The stamp derived from the checkout.</param>
+    /// <returns>Why the build cannot stand for the checkout, or <see langword="null"/> when they match.</returns>
+    public string? MismatchWith(BuildStamp expected) => (Known
+        ? SourceTreeStamp.Mismatch(builtRevision: Revision, builtTree: Tree, head: expected.Revision!, tree: expected.Tree)
+        : $"binaries have no build stamp, tree at {expected}");
 
     /// <summary>Returns the stamp's spelling: the commit's first twelve digits and <c>clean</c> or
     /// <c>dirty:&lt;fingerprint&gt;</c>, or <c>unknown</c>.</summary>

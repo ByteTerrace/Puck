@@ -79,12 +79,20 @@ public static class WorldArtifactBuild {
     /// machine's build lease, or <see langword="null"/> for <see cref="CliLease.DefaultWait"/>.</param>
     /// <param name="cancellationToken">Cancels the build and its waits.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) =>
-        TryResolve(
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) {
+        BuildStamp? expected = null;
+        if (CliGit.HasOwnGitEntry(repositoryRoot: repositoryRoot) && !BuildStamp.TryReadCheckout(checkout: repositoryRoot, stamp: out expected, reason: out error)) {
+            artifact = null;
+            error = $"could not identify the checkout for the Puck.World build: {error}";
+            return false;
+        }
+
+        if (!TryResolve(
             cancellationToken: cancellationToken,
             artifact: out artifact,
             builder: null,
             error: out error,
+            expected: expected,
             leaseRoot: () => CliLease.RootAsync(cancellationToken: cancellationToken, checkout: repositoryRoot).GetAwaiter().GetResult(),
             logDirectory: logDirectory,
             repositoryRoot: repositoryRoot,
@@ -93,7 +101,20 @@ public static class WorldArtifactBuild {
             timeout: timeout,
             verb: verb,
             wait: wait
-        );
+        )) { return false; }
+
+        if (expected is null) { return true; }
+        if (!BuildStamp.TryReadCheckout(checkout: repositoryRoot, stamp: out var current, reason: out var reason)) {
+            error = $"could not verify the Puck.World build against its checkout: {reason}";
+        } else {
+            error = BuildStamp.OfExecutable(entryAssembly: artifact.Path).MismatchWith(expected: current) ?? string.Empty;
+        }
+        if (error.Length == 0) { return true; }
+
+        artifact.Dispose();
+        artifact = null;
+        return false;
+    }
     /// <summary>Resolves the World a verb boots: the build a caller names with <c>--world-artifact</c> (a producer-built
     /// package's entry assembly, say), used as given, or else the build of the checkout's current sources.</summary>
     /// <param name="named">The entry assembly the caller named, or <see langword="null"/> for the checkout's build.</param>
@@ -210,7 +231,8 @@ public static class WorldArtifactBuild {
     /// it, and the lease is held only for the build and its publication.</param>
     /// <param name="spirv">Whether the build carries Vulkan SPIR-V (<c>-p:PuckShaderSpirvEnabled=true</c>), which
     /// keys it apart from a Direct3D 12 build of the same sources.</param>
-    public static bool TryResolve(string verb, string repositoryRoot, WorldArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) {
+    /// <param name="expected">The checkout stamp this artifact must carry, or <see langword="null"/> for a build of a frozen tree.</param>
+    public static bool TryResolve(string verb, string repositoryRoot, WorldArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, BuildStamp? expected = null) {
         cancellationToken.ThrowIfCancellationRequested();
         var queue = Stopwatch.StartNew();
         var limit = (wait ?? CliLease.DefaultWait);
@@ -222,6 +244,7 @@ public static class WorldArtifactBuild {
 
         var keyed = WorldArtifactKey.TryCompute(
             buildArguments: Command(spirv: spirv),
+            expected: expected,
             key: out var key,
             reason: out var unkeyed,
             repositoryRoot: repositoryRoot,
@@ -331,6 +354,10 @@ public static class WorldArtifactBuild {
                     error = "the checkout's sources changed while building Puck.World; the build was discarded.";
                     return false;
                 }
+                if ((expected is not null) && (BuildStamp.OfExecutable(entryAssembly: Path.Combine(staging, ArtifactName)).MismatchWith(expected: expected) is { } stale)) {
+                    error = $"the Puck.World build was discarded: {stale}";
+                    return false;
+                }
 
                 artifact = store.Publish(
                     cancellationToken: cancellationToken,
@@ -377,7 +404,7 @@ public static class WorldArtifactBuild {
             if (!keyed) { return false; }
             var (currentRoots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
             return (!WorldArtifactKey.TryCompute(
-                buildArguments: Command(spirv: spirv),
+                buildArguments: Command(spirv: spirv), expected: expected,
                 key: out var currentKey, reason: out _, repositoryRoot: repositoryRoot, roots: currentRoots
             ) || (currentKey != key));
         }

@@ -3141,10 +3141,10 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   after `world.wait bakes` and `world.wait residency` (60 s on a place's first side, 15 s on the others, 240 s for the
   pass). Each capture is listed in its run's `captures` with its path, a `partial` flag when a wait released unsettled,
   and the waits' answers; a capture the pass's time ran out before is listed as not taken.
-- **Where a run starts.** The World boots paused, and a windowed World waits with authority held, at most ten minutes, until its
-  settled stamp (`world.benchmark settled`) reads settled, so a run measures a settled world rather than the boot's bake; one
-  still moving at the bound plays anyway and its run's `settledAtStart` names what stood. A remote client settles the same way
-  once its body is delivered. The route is then armed before the first tick: `--at <tick>` names the tick
+- **Where a run starts.** A windowed World boots paused and waits up to ten minutes for its `world.benchmark settled` stamp.
+  A remote client settles the same way once its body is delivered. The route requires the same stamp at the first chapter's
+  opening. A timeout or a partial opening leaves the route unrun and names what is still moving. On a paused boot the route is
+  armed before the first tick. `--at <tick>` names the tick
   the first chapter's first line lands at (otherwise four ticks after the boot), and every line then lands on the same
   absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
   run` is `attached`, and its state hashes are informational and never compared. `--loops <n>` (1..16) plays the route
