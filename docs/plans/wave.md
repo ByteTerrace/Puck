@@ -31,7 +31,12 @@ By its end:
    - **Lead machine: the cold bake.** The fresh debug world, moon included,
      baked from an empty store on the RTX 4070 in about a minute per backend,
      from roughly half an hour today, with the World's own memory inside its
-     bar and no mesh released only to be restored.
+     bar and no mesh released only to be restored. The minute is a forcing
+     figure for the debug world, not a law for every scene. A bigger scene
+     such as the gallery can earn its time (owner). A bake is judged by its
+     cost per unit of content (seconds per group, per million fine samples,
+     per triangle landed) and by its waste: time spent waiting on admission,
+     an idle GPU, work done twice. Content justifies time; waiting never does.
    - **RTX 2060: a far world costs a far tier.** A world seen only in the sky
      or through a window holds no full residency; its far product builds from
      the coarsest bake levels.
@@ -42,6 +47,11 @@ A finding that serves none of these is fixed at its cause if it is a flaw
 (general health), or goes to [open items](open-items.md).
 
 ## Each machine's first moves
+
+At the restart, every machine first takes a quiet reading on its own
+hardware (owner): the same worlds, the same route, the same window, after
+the defects that could skew a reading are fixed (the tip crash first). Those
+readings are the baseline every leap is judged against.
 
 Every lead starts these from the rows below without waiting to be briefed,
 and reports at the first landing window. Only the lead merges into
@@ -73,7 +83,8 @@ the owner column names the branch where work has begun.
 |---|---|---|---|
 | 1 | A green Azure validation run on `lead/winter`, then a deploy and `main`. The lead produces the player channel's mesh cache sets before pushing `main` | lead | nothing |
 | 1 | The official world's clean player install, run alone and against the hosted authority | RTX 2060 | a green deploy |
-| 2 | The hosted world admits seats again once the withdrawal boundary is sound: the frame-provenance design reshaped by its two reviews (viewer-relative windows before the relay is deleted, static products shared by input digest, one wire stream per disclosure class), then a remote seat across a custody-keeping checkpoint restore | Steam Machine, `steam/provenance-2` and `lead/sharing-design` | the owner's ruling ([for the owner](owner.md#decide)) |
+| 2 | Viewer-relative windows: a short design section, then the build ([the owner's ruling](disclosure/frame-provenance.md#the-owners-ruling), step 2) | a lane on the lead machine | nothing |
+| 2 | The hosted world admits seats again once the withdrawal boundary is sound: frame provenance's steps 1–3, revised for both reviews, after the viewer-relative windows and the lead's readings; then static products shared by input digest and one wire stream per disclosure class; then a remote seat across a custody-keeping checkpoint restore | Steam Machine, `steam/provenance-2` | the viewer-relative windows |
 | 2 | Two disclosure defects the sharing review found, real whatever the ruling: `WorldDisclosureClass` ignores the policy generation, so after a policy edit a session can follow another's old-generation mirror; and far products are keyed by instance only, so a restricted sky can draw a product built from an unfiltered residency | unassigned | nothing |
 | 2 | Return custody for direct links: the 2060's direct-only design (its answers to K1–K10) reviewed by Codex before any code; the open question whether a remote client's seat is minted by the authority it joins | RTX 2060, `p2060/custody-design` | Codex's review |
 | 2 | Cross-family reviews of landed silent-invariant work: the blend algebra's new skips (`SegmentGuard`, `JoinLeavesAccumulator`, the generated interval reader), the far-disclosure door (`WorldScreenBinder.Availability.cs`, the far and infinity binders, `TransferResolution.cs`) and the admission stack | lead machine, Codex or Antigravity | nothing |
