@@ -1194,7 +1194,7 @@ could know it. The plan runs serially in this order:
    restores nothing, so no unlocked restore can rewrite a lock file the first
    step passed; CI pairs the same locked restore with a `--no-restore` build.
 3. `bootstrap`: `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo`,
-   the compile CI runs over the one [C# file app](../development/contributing.md#c-file-apps).
+   the compile CI runs over the Azure bootstrap [C# file app](../development/contributing.md#c-file-apps).
    A file-based build reads `-nodeReuse:false` as its project, so it takes the
    SDK's switch instead, which leaves no build server behind.
 4. `copy CLI`: copy the freshly built CLI into the run's own directory.

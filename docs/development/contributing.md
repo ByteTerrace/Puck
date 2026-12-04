@@ -17,7 +17,7 @@ Harness settings a tool reads from the project are versioned: `.claude/settings.
 - **PowerShell 7 (`pwsh`).** The hooks in `.claude/settings.json` run through it; without it every shell command and edit reports a hook error. Windows PowerShell is not `pwsh`.
 - **`libmsquic` on Linux.** World networking is QUIC only, and .NET loads `libmsquic.so.2` at run time (Windows ships it). Without it every networked host refuses with `ListenEndpointUnavailableException`. Install it from Microsoft's package feed; on a read-only root such as SteamOS, extract the feed's `.deb` into your home directory and add its library directory to `LD_LIBRARY_PATH`.
 - **The Khronos validation layer on Linux**, for `--debug-layers` on Vulkan (otherwise `ErrorLayerNotPresent`). On a read-only root, extract the distribution's package into your home directory and put its manifest, with an absolute `library_path`, in `~/.local/share/vulkan/explicit_layer.d`.
-- **The global `puck` tool**, installed from the checkout as [the CLI reference](../reference/cli.md#installing-the-checkouts-cli-on-path) describes. `puck --version` warns when the installed tool's commit differs from the checkout's, so reinstall after pulling. The agents' MCP server does not use it: `.claude/hooks/puck-mcp.ps1` runs the checkout's own Release build ([the MCP adapter](../../src/Puck.Mcp/README.md)).
+- **The global `puck` tool**, installed from the checkout as [the CLI reference](../reference/cli.md#installing-the-checkouts-cli-on-path) describes. `puck --version` warns when the installed tool's commit differs from the checkout's, so reinstall after pulling. The agents' MCP server does not use it: `.claude/hooks/puck-mcp.ps1` runs the checkout's own Release build of `src/Puck.Cli`, falling back to the main checkout's when the worktree has none ([the MCP adapter](../../src/Puck.Mcp/README.md)).
 - **Claude Code.** Trust the folder when asked; the plugin marketplace entry loads only in a trusted project. Keep every project setting in `.claude/settings.json`; the only home setting is `{"permissions":{"defaultMode":"auto"}}`. The repository commits no `CLAUDE.md` at any level, because Claude Code reads `AGENTS.md` only when no Claude memory file exists; likewise no `GEMINI.md` exists for Antigravity.
 - **Codex.** Install the CLI (`npm install -g @openai/codex`), sign in (`codex login`) and install the Claude Code plugin `codex@openai-codex`, which `.claude/settings.json` offers. Trust the project, then open `/hooks` in the checkout and trust each definition in `.codex/hooks.json`; a changed definition is skipped until trusted again. Probe the hooks with `git --no-pager push --dry-run origin HEAD:main`, which a lane must refuse. Run `puck agents link` in each checkout and worktree (`--check` inspects it) so `.agents/skills` links to `.claude/skills`. A worktree's common Git and lease directories may lie outside it: find them with `git rev-parse --path-format=absolute --git-common-dir` and grant those paths in the permission profile.
 - **Antigravity.** Install its CLI, sign in, and write the home settings below. [Orchestration](../../.claude/skills/orchestration/SKILL.md#antigravity-lanes) holds the launch. The committed `.agents/hooks.json`, `.agents/skills.json` and `.agents/plugins.json` supply hooks, skills and the `puck` MCP server; a bare `.agents/mcp_config.json` is not discovered.
@@ -82,20 +82,23 @@ Write `/` in authored paths, configuration, stored path identities and path outp
 
 Per-user state and caches live in one directory, `Puck` under local application data (`%LOCALAPPDATA%/Puck`, `~/.local/share/Puck`), found by `PuckUserDirectory`. Each owner keeps one subdirectory:
 
-| Subdirectory | Owner | Bound |
-|---|---|---|
-| `world` | The game's state root: profiles and replays (`--state-dir` replaces it) | none for state; its `pipelines` cache is bounded like `shaders` |
-| `pipelines` | Each device's driver pipeline cache (`--cache-dir` replaces it) | 8 files per backend |
-| `projections` | Content-addressed prototype bodies shared by projection recipients | 4096 objects, 256 MiB |
-| `compiled-worlds` | The compiled worlds boots derive | 1024 files, 256 MiB |
-| `world-builds` | The shared Release builds of `Puck.World` the CLI gates run | 4 builds |
-| `law-trees` | Proof clones and locks for `puck laws prove` | 2 clones |
-| `compilations` | The `.puck` compile cache the game and CLI share | 1024 files, 256 MiB |
-| `shaders` | The shader compile cache ([freshness](../reference/shaders.md#freshness)) | 4096 files, 1 GiB |
-| `meshes` | Baked meshes shared by every World and worktree, one directory per bake identity (`SdfMeshStore`) | 8 GiB of whole sets, 64 identities |
-| `corpora` | The emulator batteries' fetched conformance corpora | none: a fixed set |
+| Subdirectory | Owner |
+|---|---|
+| `world` | The game's state root: profiles and replays (`--state-dir` replaces it) |
+| `pins` | The pins file a World saves and restores per source (`WorldPinsCommandModule`) |
+| `pipelines` | Each device's driver pipeline cache (`--cache-dir` replaces it) |
+| `projections` | Content-addressed prototype bodies shared by projection recipients |
+| `compiled-worlds` | The compiled worlds boots derive |
+| `compilations` | The `.puck` compile cache the game and CLI share |
+| `derived` | Derived products (`DerivedBytes`: the AGB BIOS, Rust addons) and code identity records (`CodeIdentity`) |
+| `shaders` | The shader compile cache ([freshness](../reference/shaders.md#freshness)) |
+| `meshes` | Baked meshes shared by every World and worktree, one directory per bake identity (`SdfMeshStore`) |
+| `world-builds` | The shared Release builds of `Puck.World` the CLI gates run (`WorldArtifactStore`) |
+| `law-trees` | Proof clones and locks for `puck laws prove` |
+| `corpora` | The emulator batteries' fetched conformance corpora |
+| `player` | The player install the launcher's setup writes when no channel subscription sits beside it |
 
-Every bound follows `CacheRetention`: least recently used out, by each entry's last write time, which reading an entry refreshes. A writer trims past its bound, never removes the entry it is using or one another process holds open, and removes set-shaped caches (`meshes`) a whole set at a time. Every cache is content-addressed, so an eviction costs a derivation, never a different answer. `puck shaders cache prune` applies the policy with an age bound.
+Each cache declares its bound in code as a `CacheBound`. Every bound follows `CacheRetention`: least recently used out, by each entry's last write time, which reading an entry refreshes. A writer trims past its bound, never removes the entry it is using or one another process holds open, and removes set-shaped caches (`meshes`) a whole set at a time. Every cache is content-addressed, so an eviction costs a derivation, never a different answer. `puck shaders cache prune` applies the policy with an age bound.
 
 ## Temporary directories
 
@@ -111,7 +114,12 @@ On Windows a long worktree path runs close to `MAX_PATH` (CS2012 names a file a 
 
 ## C# file apps
 
-Repository automation is `puck` verbs (`puck --help`), never scripts. The one C# file app, `src/Puck.Azure.Resources/bootstrap.cs`, is an identity-team operation run outside CI; it declares `#:property PuckProvider=Azure` so PUCKARCH009 admits its Azure SDK. It follows the project code's formatting, keeps its package versions pinned, starts children through `ProcessStartInfo.ArgumentList`, and finds the checkout through the linked `build/RepositoryPaths.cs`, never from a compiler source path. Compile it without running it:
+Repository automation is `puck` verbs (`puck --help`), never scripts. Two C# files also run as file apps:
+
+- `src/Puck.Azure.Resources/bootstrap.cs`, an identity-team operation run outside CI. It declares `#:property PuckProvider=Azure` so PUCKARCH009 admits its Azure SDK.
+- `build/CandidateCliInstall.cs`, which the `setup-puck` action runs to install the candidate CLI before any CLI exists. The same source compiles into `Puck.Cli.Release`.
+
+A file app follows the project code's formatting, keeps its package versions pinned, starts children through `ProcessStartInfo.ArgumentList`, and finds the checkout through the linked `build/RepositoryPaths.cs`, never from a compiler source path. Compile the bootstrap without running it:
 
 ```sh
 MSBUILDDISABLENODEREUSE=1 dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release
@@ -243,9 +251,9 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 - With Windows PowerShell's `Start-Process -PassThru`, read `$child.Handle` before waiting, or `ExitCode` can come back null.
 - The .NET host picks the SDK from the nearest `global.json`, and with none rolls to the newest installed, preview included. A verb that builds a scratch project outside the checkout pins it with `CliScratchDirectories.PinSdk` and runs the SDK from that directory.
 - An MSBuild SDK that generates a project of its own (the Azure.Functions.Sdk writes `obj/azure_functions/azure_functions.g.csproj`) needs its version in `global.json`'s `msbuild-sdks`, or an MSBuild node that never resolved it fails intermittently with MSB4236.
-- The .NET 11 JIT can emit GC info that reports a pointer live in a callee-saved register across an inline P/Invoke, ending the process with `Internal CLR error. (0x80131506)` on an innocent allocator's stack. `DirectXCommandListRecorder.RecordBackBuffer` carries `[MethodImpl(MethodImplOptions.NoOptimization)]` for it. Remove the attribute only after checking a heap dump's jitted code with SOS `!u -gcinfo` shows no callee-saved register live after an inline P/Invoke's call.
+- The .NET 11 JIT can emit GC info that reports a pointer live in a callee-saved register across an inline P/Invoke, ending the process with `Internal CLR error. (0x80131506)` on an innocent allocator's stack. `DirectXCommandListRecorder.RecordBackBuffer` carries `[MethodImpl(MethodImplOptions.NoOptimization)]` for it ([the defect and how to check a build](../upstream/dotnet-jit-inline-pinvoke-gc-info.md)).
 - An access violation in `MimallocAllocator.mi_malloc` is first a question of which thread loaded mimalloc: a thread that reuses the exited loader's TEB faults in `mi_thread_init` ([memory plan](../plans/memory-pooling.md#mimalloc-integration)). `MimallocAllocator` loads it on its own owner thread. Otherwise look for heap misuse with `--debug-allocator`.
-- Windows Smart App Control blocks freshly built unsigned assemblies (`FileLoadException 0x800711C7`), including a file app's Debug build; a blocked dependency shows as `WorldJsonContext` failing to initialize. Event 3077 in `Microsoft-Windows-CodeIntegrity/Operational` confirms it. Rebuilding doesn't help; the machine's owner turns it off.
+- Windows Smart App Control blocks freshly built unsigned assemblies (`FileLoadException 0x800711C7`), including a file app's never-seen Debug build, so build or run those with `-c Release`; a blocked dependency shows as `WorldJsonContext` failing to initialize. Event 3077 in `Microsoft-Windows-CodeIntegrity/Operational` confirms it. Rebuilding doesn't help; the machine's owner turns it off.
 - A Cosmocc toolchain may leave `C_INCLUDE_PATH` in the shell, which breaks every emscripten compile of `Puck.World.Browser` with libc header collisions. Remove it before building that project.
 - Docker Desktop's service may be set to manual start: when `docker version` shows no server, start Docker Desktop before building the actors image (`docker build --file src/Puck.Actors/Dockerfile --tag puck/web-actors:local .`).
 
@@ -295,9 +303,10 @@ The verification skill holds how to tell [a flake from a failure](../../.claude/
 - A comment earns its place by stating what the code cannot and a reader would act on wrongly without: an invariant, a sign convention or unit, a packing layout, an external specification or hardware citation, or a coupling the compiler cannot check, naming the other side. Delete a comment that loses nothing the code and history can't recover. Never write dates, commit references, citations of plans, reviews or conversations, accounts of a defect or its fix, changelogs, commented-out designs, capitals for emphasis, or counts and line numbers that drift. `puck scan --only comment-smells` classifies offenders.
 - `*Options` denotes configuration-bound data. Command-module conventions are documented on `ICommandModule`, and the headless/presentation split on `WorldBootComposition`.
 - CA1502, CA1505 and CA1506 are design signals: simplify real coupling, never add a facade to move a metric.
-- A strictly versioned format (a checkpoint or journal version, a replay tape version, a magic, a `puck.<name>.vN` schema) writes its version in its header and refuses any other by name before changing state. A layout change raises the version to a value it never had. The network wire is the exception: `WireIdentityGenerator` derives `WorldWire.Identity` from the source of every project that sets `PuckWireSource`, so nothing is bumped and a peer of another build is refused at the handshake.
+- A strictly versioned format (a checkpoint or journal version, a replay tape version, a magic, a `puck.<name>.vN` schema) writes its version in its header and refuses any other by name before changing state. A layout change raises the version to a value it never had. The network wire is the exception: `WireIdentityGenerator` derives `WorldWire.Identity` from the source of every project that sets `PuckWireSource`, so nothing is bumped and a peer of another build is refused at the handshake. A project whose types cross the wire sets `PuckWireSource` in its project file. Nothing checks that a new one did, so name the property in the change that adds such a project.
 - A listener takes its address from configuration and defaults to loopback (NET001). Because msquic on Windows opens its UDP port on every interface and the firewall asks once per executable path, every locally started process that may listen runs under `dotnet <assembly>.dll`, never a per-worktree apphost: `Directory.Build.targets` points `dotnet test` and `dotnet run` there, and test assemblies refuse to run under their apphost (exit 87).
-- [`Puck.Analyzers`](../../src/Puck.Analyzers/README.md) holds the build's other exact rules: ENV001, INTEROP001, HASH001, the OUTCOME, STALE, DOOR, WAIT, HOT and CACHE families.
+- A call through an unmanaged function pointer may not use a signature that mentions a type parameter except behind a pointer (INTEROP001): call through a closed signature, or cast the entry point to a view that passes the value as `T*`. Declaring or passing a generic signature is fine.
+- [`Puck.Analyzers`](../../src/Puck.Analyzers/README.md) holds the build's other exact rules: ENV001, HASH001, the OUTCOME, STALE, DOOR, WAIT, HOT and CACHE families.
 - Derive descriptor counts, pool sizes, strides and capacities from the data that defines them.
 - .NET 11 is the only target. Measure before keeping a hand optimization or claiming a performance gain.
 

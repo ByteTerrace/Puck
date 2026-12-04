@@ -8,13 +8,13 @@ External actions are pinned to full commit SHAs with their version in a comment,
 
 | Workflow | What it does |
 |---|---|
-| `artifacts.yml` (**Build .NET artifacts**) | On Windows: installs the pinned SDK in a directory of its own with `wasm-tools`, restores in locked mode, builds Release with warnings as errors, packs the NuGet packages (`puck nuget pack --no-build`), publishes the Functions payload and `Puck.World` as a framework-dependent ReadyToRun artifact, prewarms the AGB BIOS and Rust addon caches (`puck prewarm`), compiles `worlds/` into the package, boots the official world headless from it, and archives the compiled outputs with their test manifest (`puck artifacts capture`). |
-| `browser.yml` | Publishes the WebAssembly payload (Mono AOT) beside the solution build, since it is the longest step, and runs it under the Node harness. Its `stage` input selects one job; the harness only reports. |
+| `artifacts.yml` (**Build release artifacts**) | On Windows: installs the pinned SDK in a directory of its own with `wasm-tools`, restores in locked mode, builds Release with warnings as errors, packs the NuGet packages (`puck nuget pack --no-build`), publishes the Functions payload and `Puck.World` as a framework-dependent ReadyToRun artifact, prewarms the AGB BIOS and Rust addon caches (`puck prewarm`), compiles `worlds/` into the package, boots the official world headless from it, and archives the compiled outputs with their test manifest (`puck artifacts capture`). |
+| `browser.yml` (**Build the WebAssembly payload**) | Publishes the WebAssembly payload (Mono AOT) beside the solution build, since it is the longest step, and runs it under the Node harness. Its `stage` input selects one job; the harness only reports. |
 | `build.yml` (**Test compiled solution**) | Restores the archive on four Windows runners and runs one round-robin shard of the test assemblies each (`puck artifacts test-windows --shard <i> --shards <n>`), two at a time, with the CPU selection (`--filter-not-trait Category=Gpu`) and without the `BuildTree` laws, which need an `obj` tree. Every assembly runs and measures line coverage; a shard names each failure. |
-| `verify.yml` (**Verify runtime artifacts**) | Runs the HGB and AGB emulator batteries on Linux (informational: a failing ROM shows red and holds nothing), the Linux world tests (`puck artifacts test-world`), `puck docs links` over the whole corpus, the generated-file checks (`schema`, `registry`, `shaders generate`, `shaders function-memory`, `wasm-stdlib`, `architecture`, `branding`, each `--check`), and the cross-host shader comparison below. |
-| `pack.yml` | Installs the candidate CLI package on clean Windows and Linux runners and exercises it (`puck nuget smoke`). |
-| `docs.yml` | Builds the API reference with DocFX from a design-time build, with no CLI and no Azure credentials, using exactly the arguments `puck docs build` runs. |
-| `format.yml`, `format-submit.yml` | [Automatic PR formatting](#automatic-pr-formatting). |
+| `verify.yml` (**Verify runtime behavior**) | Runs the emulator batteries on Linux (the HGB battery is informational: a failing ROM shows red and fails nothing, while an AGB failure fails its job), the Linux world tests (`puck artifacts test-world`), `puck docs links` over the whole corpus, the generated-file checks (`schema`, `registry`, `shaders generate`, `wasm-stdlib`, `architecture` and `branding`, each with `--check`, and `shaders function-memory --tree src/Puck.SdfVm/Assets/Shaders/Sdf`), and the cross-host shader comparison below. |
+| `pack.yml` (**Verify package installation**) | Installs the candidate CLI package on clean Windows and Linux runners and exercises it (`puck nuget smoke`). |
+| `docs.yml` (**Build API documentation**) | Builds the API reference with DocFX from a design-time build, with no CLI and no Azure credentials, using exactly the arguments `puck docs build` runs. |
+| `format.yml` (**Check source formatting**), `format-submit.yml` (**Apply formatting**) | [Automatic PR formatting](#automatic-pr-formatting). |
 
 The **Check line coverage** job merges every shard's coverage (`puck artifacts coverage`) and writes the uncovered lines to `coverage.txt`. The coverage target is suspended during the refactoring campaign, so the job reports and holds nothing. Code only a GPU, a real mouse or a foreground window reaches is excluded in one list, `build/CoverageHardwareOnly.txt`; the `Puck.*.Post` batteries are not instrumented.
 
@@ -24,28 +24,7 @@ The shader compiler cache's key lives in the `shader-cache` action: a hash of ev
 
 The Azure graph also builds the actors container image and the host release on Linux, assembles the application bundle from the producers' Functions payload, browser payload and documentation site, and compiles the Bicep infrastructure once after linting it ([Bicep conventions](../../src/Puck.Azure.Resources/README.md#bicep-sources)). No deployment job compiles Puck or rebuilds an image, and a missing artifact fails rather than starting a fallback build.
 
-```mermaid
-flowchart LR
-    source[Source commit] --> managed[Compile and publish .NET artifacts]
-    source --> browser[Publish the WebAssembly payload]
-    source --> docs[Generate the API documentation]
-    source --> images[Build the actors image]
-    managed --> tests[Solution tests, four shards]
-    managed --> runtime[Runtime and package verification]
-    managed --> bundle[Assemble application bundle]
-    managed --> host[Build and rehearse the host release]
-    browser --> bundle
-    docs --> bundle
-    images --> containers[Verify the image]
-    managed --> infra[Compile infrastructure]
-    infra --> deploy[Deploy to Azure production]
-    bundle --> deploy
-    containers --> deploy
-    host --> deploy
-    deploy --> player[Publish the player channel]
-```
-
-A push to `main` deploys once the artifacts build (including the published World's startup check), the infrastructure compiles, the application bundle assembles, the host release builds and rehearses, and the actors image verifies. While test requirements are suspended, the test shards, runtime verification, package installation, the browser harness and coverage run beside the deploy and report; a red one holds nothing. While the canaries and the determinism manifest are quarantined, CI runs neither, and the hosted runners have no GPU for them anyway.
+A push to `main` deploys once the artifacts build (including the published World's startup check), the infrastructure compiles, the application bundle assembles, the host release builds and rehearses, and the actors image verifies. While test requirements are suspended, the test shards, runtime verification, package installation, the browser harness and coverage run beside the deploy and report; a red one holds nothing. The `player` job publishes the player channel after a deploy. While the canaries and the determinism manifest are quarantined, CI runs neither, and the hosted runners have no GPU for them anyway.
 
 The SDK pin is `global.json`'s, with roll-forward disabled, and every workflow installs it through `setup-dotnet`. Upgrade the SDK and the lock files together with `puck locks --update` across the whole solution, and update the Dockerfile's SDK image tag in the same change. The Functions app builds with the Azure Functions MSBuild SDK, which `global.json` pins and which supports .NET 11.
 
@@ -118,11 +97,11 @@ gh workflow run publish.yml --ref main -f packages=ByteTerrace.Puck.Maths -F pub
 gh workflow run publish.yml --ref main -f packages=all -F publish=true
 ```
 
-`puck nuget gate` checks the source commit belongs to `main`'s history, and `puck nuget prepare` selects exactly the requested IDs. An omitted internal dependency must already be on NuGet.org at the shared version, or preparation fails naming it; the workflow never widens a selection. The `nuget-release` artifact holds the selected packages and a `release.json` of version, commit, checksums and dependencies, which the publisher verifies and uploads in dependency order without rebuilding. Before the first upload it reserves the tag `v<Version>` at that commit, so a different commit needs a new version. Retry with GitHub's rerun; to publish another batch at the same version after `main` moved, dispatch from the tag (`--ref v1.2.0`). Uploads are not transactional: a retry skips versions already published.
+`puck nuget gate` checks the source commit belongs to `main`'s history, and `puck nuget prepare` selects exactly the requested IDs. An omitted internal dependency must already be on NuGet.org at the shared version, or preparation fails naming it; the workflow never widens a selection. The `nuget-release` artifact holds the selected packages and a `release.json` of version, commit, checksums and dependencies, which the publisher verifies and uploads in dependency order, without rebuilding, once the test, verification, documentation and browser jobs pass. Before the first upload it reserves the tag `v<Version>` at that commit, so a different commit needs a new version. Retry with GitHub's rerun; to publish another batch at the same version after `main` moved, dispatch from the tag (`--ref v1.2.0`). Uploads are not transactional: a retry skips versions already published.
 
 [NuGet Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) exchanges the job's OIDC token for a short-lived key, so no API key is stored. Setup the YAML cannot do:
 
-- The `NuGet` environment and the Trusted Publishing policy agree on this repository, `publish.yml` and the environment name; its deployment rules allow `main` and `v*` tags, and `v*` tags are protected against change and deletion.
+- The `NuGet` environment and the ByteTerrace Trusted Publishing policy agree on this repository, `publish.yml` and the environment name. The policy is scoped to `ByteTerrace.Puck.*` and allows new packages as well as new versions for a first release. The environment's deployment rules allow `main` and `v*` tags, and `v*` tags are protected against change and deletion.
 - Branch protection requires the build, package and verification jobs and the formatting check.
 
 Hosted validation proves no GPU behaviour or end-user install. [`puck qualify`](qualification.md) qualifies the published World on a GPU machine, and `puck canary self-update` exercises a signed local install, update and rollback with development keys.
@@ -151,7 +130,7 @@ Every Azure run's `player-caches` job runs `puck world caches status worlds/offi
 
 `Puck.Cli.Azure` contributes the `azure` release host and the `puck azure` verbs (`--help` lists them). Install it locally with `dotnet publish src/Puck.Cli.Azure -c Release -o extensions/Puck.Cli.Azure`; CI installs the run's `cli-azure-extension` artifact through `setup-puck`. `puck azure` reads and writes the checkout's `artifacts/` by their place in the checkout, wherever it runs from.
 
-**Identity.** The `Puck` GitHub environment supplies `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` for the one CI identity, `bytrcidpzzz`. The identity team creates it, its federation, its constrained Owner delegation and its Graph grants with [`bootstrap.cs`](../../src/Puck.Azure.Resources/README.md#bootstrap-process), outside CI; CI never changes them. CI refreshes its OIDC login before each long phase, because a cached token does not outlive the GitHub assertion (`AADSTS700024`). The optional `WORLD_MCP` environment variable holds the [remote MCP policy](../../src/Puck.Azure.Resources/README.md#remote-mcp); after a deploy, `puck azure test-world-mcp` checks it with the operator's own token.
+**Identity.** The `Puck` GitHub environment supplies `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` for the one CI identity, `bytrcidpzzz`. The identity team creates it, its federation, its delegated roles and its Graph grants outside CI; the [bootstrap process](../../src/Puck.Azure.Resources/README.md#bootstrap-process) holds that deployment access contract. CI refreshes its OIDC login before each long phase, because a cached token does not outlive the GitHub assertion (`AADSTS700024`). The optional `WORLD_MCP` environment variable holds the [remote MCP policy](../../src/Puck.Azure.Resources/README.md#remote-mcp); after a deploy, `puck azure test-world-mcp` checks it with the operator's own token.
 
 **Infrastructure.** `puck azure build-infrastructure` compiles offline from the pattern modules in `src/Puck.Azure.Resources/avm`. Trusted builds then run `puck azure check-template-specs`, which refuses a pattern whose pinned Template Spec version is unpublished or differs from its source; `puck azure publish-template-specs` (the owner or the lead) publishes or republishes one. One concurrency lock covers reconcile and deploy, and a run first checks its commit is still the branch tip and every artifact's hash. The reconcile records a what-if plan, refuses any resource deletion, and is skipped when the compiled template and parameters hash to the identity the last successful `puck-production-platform` deployment recorded; a change made in Azure by hand needs a manual run with `full-reconcile` (`deploy-infrastructure --full`). Before the apply, `FrontDoorRuleOrders` moves live Front Door rules out of the orders the template declares, since Front Door refuses two rules at one order.
 

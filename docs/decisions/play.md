@@ -205,8 +205,7 @@ layers and event stings, Hi-Fi Rush's generous judged windows.
 **Namespace normalization runs once, last, tree-wide.**
 
 **The verification rules the game earned** govern all repository work: every
-durable artifact declares its own falsifier, never write a status column,
-security claims default the other way, and verify by running and by content.
+durable artifact declares its own falsifier, security claims default the other way, and verify by running and by content.
 
 ## In-world consoles
 

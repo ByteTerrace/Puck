@@ -633,6 +633,16 @@ through the MCP entry point) and `puck world release rehearse --install`. It
 does not prove the systemd units, the firewall rules or the host package
 install; the first deploy after a change to `WorldHostInstall` does.
 
+**A world's address names the world, never where it runs.** `play` is the
+default entry alias. Under `puck.byteterrace.com`, `w-<id>` is reserved for
+permanent world addresses and `h-<id>` for hosting services; a friendly world
+name is an alias. A world keeps its identity when it moves or is restored, and
+an independent clone gets a new one. Region, owner and subscription tier live
+in metadata and resource tags, so a change of placement or ownership renames
+nothing. DNS alone does not select a world on a shared host: connection
+information still carries the federation address and the expected server
+identity.
+
 ## Vendor binaries
 
 A closed component from another company enters a Puck build only where its

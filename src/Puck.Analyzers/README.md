@@ -82,11 +82,17 @@ assembly is not held to the rule. The marks are `build/ReplacementAttributes.cs`
 linked into every project like the GPU mark. STALE002 keeps them complete across
 assemblies: a member that reaches a replacement and is reached by dispatch has
 the mark on the member it overrides or implements, and a public member of a type
-that hands out the root carries it. STALE003 holds a method that assigns a field
+that hands out the root carries it. The roots are types, not instances: a call
+that replaces a shadow server's arena counts against a capture of the live one.
+A read that can only name an instance the call leaves alone is suppressed at the
+read, with its reason (`ArenaSearch.StepJob`, whose search owns its arena).
+STALE003 holds a method that assigns a field
 a property serves (the live pointer, as `WorldServer.Arena` serves `m_arena`)
 outside a constructor to the mark. A replacement reached through a delegate, an
-event, reflection, a constructor or a framework interface, and a capture held in
-another object's field, are outside what the rule sees. Like every warning,
+event, reflection, a constructor or a framework interface, a capture held in
+another object's field, and, across assemblies, a replacement reached through an
+unmarked public member of a type that does not hand out the root, are outside
+what the rule sees. Like every warning,
 STALE001 fails the build under `TreatWarningsAsErrors`
 ([hazards](../../docs/development/hazards.md#a-reference-captured-across-a-replacement)).
 
