@@ -347,6 +347,12 @@ public sealed record SdfFrame(
     private SdfLights? m_defaultLights;
     private SdfSky? m_defaultSky;
 
+    /// <summary>Returns the index of a view in <see cref="Views"/>, clamped into the views the frame carries: a reader
+    /// that asks for a view past the last (a view whose frame lost a view since) reads the last one.</summary>
+    /// <param name="view">The view's index; a negative index reads the first view.</param>
+    /// <returns>The clamped index; zero when the frame carries no view.</returns>
+    public int ViewIndex(int view) => Math.Clamp(value: view, min: 0, max: Math.Max(val1: 0, val2: (Views.Count - 1)));
+
     // The geometry and identities the composition publishes beside the program's (Compose, PickMap, ProgramDelta).
     private struct Composition {
         public ISdfPickMap? PickMap;

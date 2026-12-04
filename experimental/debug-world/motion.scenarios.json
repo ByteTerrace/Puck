@@ -2,7 +2,7 @@
   "schema": "puck.motion.scenarios.v1",
   "layout": "motion",
   "settle": 45,
-  "pose": [32, 0, -30, 0],
+  "pose": [-116, 0, 18, 0],
   "scenarios": [
     {
       "name": "walk-start",
@@ -65,7 +65,7 @@
       "name": "turn-in-place",
       "note": "Suited, beside the height poles. Turn pressed with no forward; the world-axes camera shows the body turning against a fixed frame.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.fly 0 0 0 1 0 0 1.5" }
       ],
@@ -84,7 +84,7 @@
       "name": "jump",
       "note": "Suited, in front of a height pole (a tick every 0.5 m, a yellow one every metre). A held jump from standing: crouch and takeoff, the apex height against the pole and the landing.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press jump 1 0.6" }
       ],
@@ -94,7 +94,7 @@
       "name": "jump-double",
       "note": "Suited, in front of a height pole. A second jump pressed in the air spends the last jump and fires the boot jets.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press jump 1 0.5" },
         { "at": 14, "run": "body.press jump 1 0.3" }
@@ -116,7 +116,7 @@
       "name": "flight-takeoff",
       "note": "Suited, beside the height poles. Flight mode switched on and rise held from standing: the lift-off, the climb against the poles and the pose changing to flight.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press flight 1 0.2" },
         { "at": 10, "run": "body.fly 0 0 1 0 0 0 2" },
@@ -129,7 +129,7 @@
       "name": "flight-hover",
       "note": "Suited, beside the height poles. Rise released at tick 60 after a climb: the hover, the exhaust and the idle sway.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press flight 1 0.2" },
         { "at": 10, "run": "body.fly 0 0 1 0 0 0 1.5" },
@@ -142,7 +142,7 @@
       "name": "flight-cruise",
       "note": "Suited, over the grid and the poles. Forward in flight after a climb: the body pitched into the cruise, the legs trailing.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press flight 1 0.2" },
         { "at": 10, "run": "body.fly 0 0 1 0 0 0 1.2" },
@@ -156,7 +156,7 @@
       "name": "flight-descent",
       "note": "Suited, beside the height poles. Descend held from a hover: the drop out of the hover pose and the legs reaching for the ground.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press flight 1 0.2" },
         { "at": 10, "run": "body.fly 0 0 1 0 0 0 1.5" },
@@ -170,7 +170,7 @@
       "name": "flight-landing",
       "note": "Suited, beside the height poles. The touchdown of a descent and the settle on the ground in flight mode.",
       "form": "suited",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press flight 1 0.2" },
         { "at": 10, "run": "body.fly 0 0 1 0 0 0 1" },
@@ -241,7 +241,7 @@
       "name": "pilot-turn-in-place",
       "note": "Pilot, beside the height poles. Turn pressed with no forward.",
       "form": "pilot",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.fly 0 0 0 1 0 0 1.5" }
       ],
@@ -251,7 +251,7 @@
       "name": "pilot-jump",
       "note": "Pilot, in front of a height pole. The one jump she has: takeoff, apex height against the pole and landing.",
       "form": "pilot",
-      "pose": [32, 0, -38, 0],
+      "pose": [-116, 0, 10, 0],
       "steps": [
         { "at": 0, "run": "body.press jump 1 0.6" }
       ],
@@ -262,7 +262,7 @@
       "note": "Pilot, on the contact course (the course layout swaps the front camera for one behind and above). Walks up a 0.30 m step and off it again: the foot clearing the edge, the body rising and the planted feet at two heights.",
       "form": "pilot",
       "layout": "motion-course",
-      "pose": [60, 0, -37, 0],
+      "pose": [-88, 0, 11, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3.2" }
       ],
@@ -273,7 +273,7 @@
       "note": "Pilot, on the contact course. Walks up and down the 30 degree ramp: the soles aligning to the slope and the planted feet on it.",
       "form": "pilot",
       "layout": "motion-course",
-      "pose": [60, 0, -55.4, 0],
+      "pose": [-88, 0, -7.4, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 4" }
       ],
@@ -284,7 +284,7 @@
       "note": "Pilot, on the contact course. Walks up the six-step stair, across the landing and down the five steps beyond.",
       "form": "pilot",
       "layout": "motion-course",
-      "pose": [60, 0, -63, 0],
+      "pose": [-88, 0, -15, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3" }
       ],
@@ -295,7 +295,7 @@
       "note": "Suited, on the contact course (the course layout swaps the front camera for one behind and above). Walks up a 0.15 m step and off it again.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -30, 0],
+      "pose": [-88, 0, 18, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3.2" }
       ],
@@ -306,7 +306,7 @@
       "note": "Suited, on the contact course. Walks up a 0.30 m step, the tallest riser she climbs, and off it again.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -37, 0],
+      "pose": [-88, 0, 11, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3.2" }
       ],
@@ -317,7 +317,7 @@
       "note": "Suited, on the studio platform (0.3 m tall, 3 m radius). Walks onto it, across and off the far side.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [48, 0, -41, 0],
+      "pose": [-100, 0, 7, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 5" }
       ],
@@ -328,7 +328,7 @@
       "note": "Suited, on the contact course. Walks up and down the 15 degree ramp: the soles aligning to the slope and the body's pitch and lean on it.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -44.5, 0],
+      "pose": [-88, 0, 3.5, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 5" }
       ],
@@ -339,7 +339,7 @@
       "note": "Suited, on the contact course. Walks up and down the 30 degree ramp.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -55.4, 0],
+      "pose": [-88, 0, -7.4, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 4" }
       ],
@@ -350,7 +350,7 @@
       "note": "Suited, on the contact course. Runs up and over the 15 degree ramp: grounded across the crest and descent.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -43.5, 0],
+      "pose": [-88, 0, 4.5, 0],
       "steps": [
         { "at": 0, "run": "body.press run 1 3" },
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3" }
@@ -362,7 +362,7 @@
       "note": "Suited, on the contact course. Walks up the six-step stair (0.17 m risers, 0.3 m treads), across the landing and down the five steps beyond.",
       "form": "suited",
       "layout": "motion-course",
-      "pose": [60, 0, -63, 0],
+      "pose": [-88, 0, -15, 0],
       "steps": [
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 3" }
       ],

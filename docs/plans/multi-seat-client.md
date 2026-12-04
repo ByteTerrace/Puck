@@ -414,8 +414,8 @@ exits without sending `SessionRequest.Leave`.
   session and authenticates as `<issuer domain>/<subject>/<session>`, retaining
   that identity across socket reconnects within one run while isolating separate
   runs and windows.
-- On `WorldPeerHost`, a transferred federated human (`IsRemoteHuman &&
-  IsAuthorityTransferred`) was retired only on an explicit forwarded
+- On `WorldPeerHost`, a transferred federated human (`RemoteHuman &&
+  AuthorityTransferred`) was retired only on an explicit forwarded
   `SessionRequest.Leave`; a client that exited or crashed closed its
   `ObserveTraveler` and `IntentStream` lanes while leaving its traveller body
   active and holding a `networkPlayers` slot and exclusive `Drive` grant.

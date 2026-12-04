@@ -246,11 +246,11 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             var first = walls[0];
             var places = target.Events.PlacesAt(point: first);
 
-            _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $" firstWall=({((double)first.X):0.00},{((double)first.Y):0.00},{((double)first.Z):0.00}) in {((places.Count == 0) ? "none" : places[0])}");
+            _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $" firstWall={VectorText.Compact(decimals: 2, padded: true, parenthesised: true, value: first)} in {((places.Count == 0) ? "none" : places[0])}");
         }
         if (path) {
             foreach (var node in route) {
-                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {population.NavigationDomainName(index: node.Domain)}:{node.Cell} ({((double)node.Position.X):0.00},{((double)node.Position.Y):0.00},{((double)node.Position.Z):0.00})");
+                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {population.NavigationDomainName(index: node.Domain)}:{node.Cell} {VectorText.Compact(decimals: 2, padded: true, parenthesised: true, value: node.Position)}");
             }
         }
 
@@ -287,7 +287,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 separator: ",",
                 values: assignment.Rows
             ))}]{string.Concat(values: assignment.Selectors.Select(selector: static select =>
-                $" select({select.Name}{((select.Avatar is { } avatar) ? $" avatar={avatar}" : string.Empty)} {select.BodyState}:{string.Join(separator: ",", values: select.Cases.Select(selector: static selectCase => $"{selectCase.Value}={selectCase.Row}"))}{((select.Otherwise is { } otherwise) ? $" otherwise={otherwise}" : string.Empty)})"))}";
+                $" select({select.Name}{((select.Avatar is { } avatar) ? $" avatar={avatar}" : string.Empty)} {select.BodyState}:{string.Join(separator: ",", values: select.Cases.Select(selector: static selectCase => $"{selectCase.Value}={selectCase.Row}"))}{((select.Otherwise is { } otherwise) ? $" otherwise={otherwise}" : string.Empty)}{((select.Resident is { } resident) ? $" resident={string.Join(separator: ",", values: resident)}" : string.Empty)})"))}";
     // A gamepad's battery and accessories text for world.devices, or null without a manager or a report.
     private string? DescribeGamepadStatus(InputDeviceId device) =>
         (((gamepads is not null) &&
@@ -561,7 +561,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             var acceleration = authored.UniformAcceleration;
 
             return string.Create(CultureInfo.InvariantCulture,
-                $"[world.gravity: solver {authored.Solver} uniform=({acceleration.X:0.#####},{acceleration.Y:0.#####},{acceleration.Z:0.#####}) G={authored.GravitationalConstant:0.#####} softening={authored.SofteningLength:0.#####} sources={authored.Attractors.Count} points={(authored.Points?.Count ?? 0)} areas={(authored.Areas?.Count ?? 0)}]");
+                $"[world.gravity: solver {authored.Solver} uniform={VectorText.Compact(decimals: 5, parenthesised: true, value: acceleration)} G={authored.GravitationalConstant:0.#####} softening={authored.SofteningLength:0.#####} sources={authored.Attractors.Count} points={(authored.Points?.Count ?? 0)} areas={(authored.Areas?.Count ?? 0)}]");
         }
         var compiled = Population.CompiledGravity;
         var statistics = Population.GravityStatistics;
@@ -611,11 +611,11 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             var authoredArea = authored.Areas![area.AuthoredIndex];
             var bounds = authoredArea.Bounds switch {
                 WorldGravityAreaBounds.SphereBounds sphere => $"sphere(r={sphere.Radius:0.#####})",
-                WorldGravityAreaBounds.BoxBounds box => $"box(half=({box.HalfExtents.X:0.#####},{box.HalfExtents.Y:0.#####},{box.HalfExtents.Z:0.#####}))",
+                WorldGravityAreaBounds.BoxBounds box => $"box(half={VectorText.Compact(decimals: 5, parenthesised: true, value: box.HalfExtents)})",
                 _ => "unknown",
             };
             var acceleration = authoredArea.Acceleration switch {
-                WorldGravityAreaAcceleration.Directional directional => $"directional({directional.Value.X:0.#####},{directional.Value.Y:0.#####},{directional.Value.Z:0.#####})",
+                WorldGravityAreaAcceleration.Directional directional => $"directional{VectorText.Compact(decimals: 5, parenthesised: true, value: directional.Value)}",
                 WorldGravityAreaAcceleration.Radial radial => $"radial({radial.Magnitude:0.#####})",
                 WorldGravityAreaAcceleration.Axial axial => $"axial({axial.Magnitude:0.#####})",
                 WorldGravityAreaAcceleration.Planar planar => $"planar({planar.Magnitude:0.#####})",
@@ -665,7 +665,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[world.gravity: solver {authored.Solver} uniform=({uniform.X:0.#####},{uniform.Y:0.#####},{uniform.Z:0.#####}) G={authored.GravitationalConstant:0.#####} softening={authored.SofteningLength:0.#####} | sources {sourceRows} | areas {areaDescription} | orbits {orbitDescription} evaluated={orbitStatistics.EvaluationCount} riding={orbitStatistics.RiderCount} joining={orbitStatistics.JoiningCount} | tide {tideDescription} | compiled={compiled.Attractors.Length} static source(s), {compiled.Areas.Length} area(s) last globalTargets={targetCount} nodes={statistics.TreeNodeCount} exact={statistics.ExactSourceEvaluations} approximate={statistics.ApproximatedNodeEvaluations} represented={statistics.ApproximatedSourceCount} m2m={statistics.MultipoleToMultipoleTranslations} m2l={statistics.MultipoleToLocalTranslations} l2l={statistics.LocalToLocalTranslations} local={statistics.LocalExpansionEvaluations} deferred={statistics.DeferredLocalExpansionEvaluations} areaTargets={areaStatistics.TargetCount} areaActive={areaStatistics.ActiveAreaCount} areaEvaluations={areaStatistics.EvaluationCount} areaMatches={areaStatistics.MatchCount} surfaceQueries={areaStatistics.SurfaceQueryCount}]"
+            handler: $"[world.gravity: solver {authored.Solver} uniform={VectorText.Compact(decimals: 5, parenthesised: true, value: uniform)} G={authored.GravitationalConstant:0.#####} softening={authored.SofteningLength:0.#####} | sources {sourceRows} | areas {areaDescription} | orbits {orbitDescription} evaluated={orbitStatistics.EvaluationCount} riding={orbitStatistics.RiderCount} joining={orbitStatistics.JoiningCount} | tide {tideDescription} | compiled={compiled.Attractors.Length} static source(s), {compiled.Areas.Length} area(s) last globalTargets={targetCount} nodes={statistics.TreeNodeCount} exact={statistics.ExactSourceEvaluations} approximate={statistics.ApproximatedNodeEvaluations} represented={statistics.ApproximatedSourceCount} m2m={statistics.MultipoleToMultipoleTranslations} m2l={statistics.MultipoleToLocalTranslations} l2l={statistics.LocalToLocalTranslations} local={statistics.LocalExpansionEvaluations} deferred={statistics.DeferredLocalExpansionEvaluations} areaTargets={areaStatistics.TargetCount} areaActive={areaStatistics.ActiveAreaCount} areaEvaluations={areaStatistics.EvaluationCount} areaMatches={areaStatistics.MatchCount} surfaceQueries={areaStatistics.SurfaceQueryCount}]"
         );
     }
     // The world.parked readout: every entity index currently PARKED (see WorldPopulation.Entry.Parked), its

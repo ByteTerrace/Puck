@@ -5,122 +5,48 @@ description: "Scopes cleanup when finishing a Puck change: stale citations, link
 
 # Boy scout
 
-A change leaves every file it passes through at least as correct as it found it,
-without growing beyond what a reviewer can still see as one change. This is a
-restraint on scope, not permission to manufacture cleanup work, commits or
-artifacts. The user's current instruction outranks this file.
+A change leaves every file it passes through at least as correct as it found it, without growing beyond what a reader can see as one change.
 
-## Three tiers, decided by one question
+## Three tiers
 
-For each thing you notice that your change did not set out to address, ask:
-did my change create it, reveal it, or merely walk past it?
+For each thing your change did not set out to address, ask whether your change created it, revealed it, or walked past it:
 
 | Tier | What qualifies | What you do |
 |---|---|---|
-| **Owed** | Staleness your change creates or reveals: a line citation your insertion moved, a doc, skill, comment or test that states the behavior you changed, a link or anchor your rename breaks, a name your deletion orphans | Fix it in the same change, wherever it lives, even outside the directory you started in |
-| **In passing** | A small wrongness in a file you are already editing whose fix changes no behavior: a typo in prose you touch, a comment contradicted by the line beside it, a dead link | Fix it in the same change when it is a line or two |
-| **Found** | Everything else: a defect in another area, dead code elsewhere, a stale document you are not touching, anything whose fix would change observable behavior | Fix it in this change when it is within reach, as its own commit when it is outside the change's subject. When it is out of reach (too large, another lane's files, a behavior change in an area you do not own), hand it back as work with its file, line and failing case, which the lead routes to a lane the same session |
+| **Owed** | Staleness your change creates or reveals: a moved line citation, a doc, skill, comment or test stating the behaviour you changed, a link your rename breaks, a name your deletion orphans | Fix it in the same change, wherever it lives |
+| **In passing** | A small wrongness in a file you're editing whose fix changes no behaviour: a typo, a comment the next line contradicts, a dead link, a stale or duplicated passage, a test pinning internals | Fix or delete it in the same change |
+| **Found** | Everything else: a defect in another area, dead code elsewhere, anything whose fix changes observable behaviour | Fix it when within reach, in its own commit; otherwise hand it back with file, line and failing case |
 
-A defect is a problem whoever introduced it, and "pre-existing" excuses nothing
-(AGENTS.md). The tiers decide where a fix goes, never whether a defect within
-reach is left: a one-line fix to a file outside your change is made, in its own
-commit. A note alone drops the finding, so a finding is fixed or handed back
-as work, never only noted.
+"Pre-existing" excuses nothing (AGENTS.md); the tiers decide where a fix goes, never whether a reachable defect is left. Beyond the tiers:
 
-Three kinds of finding have a fixed rule beyond the Found tier:
-
-- **Anything in `worlds/standard/` or `worlds/debug/labs/`**, by AGENTS.md's
-  "the labs and the standard set the bar": these documents are the examples
-  authors copy, so a document you open there is read whole and left at the bar
-  (modularity, correctness, performance, taste), whatever your change set out
-  to do. The tiers do not apply there. What you see is fixed, in its own commit
-  when it is outside your subject. A lead routes such a finding to a lane the
-  same session.
-
-- **Duplicate code**, by AGENTS.md's vigilance against duplication: a second
-  implementation, copied logic or parallel helper you read or touch is
-  refactored to one in the same change, with every caller fixed. Only a
-  duplicate too large for the change is recorded, in the refactoring packet
-  with its file and line, and it is dispatched in the next wave. "Code first,
-  verification after" defers verification, never this.
-- **An engine gap**, by AGENTS.md's probe rule: a limit of the engine that
-  your work had to sculpt or tune around (detail the bake cannot hold, lighting
-  no author value controls). It is never only recorded. Fix it when it is in
-  your scope; otherwise stop working around it, hand it back with its
-  evidence, and say that it goes to the front of its owning plan's order, so
-  the lead puts it there in the same landing.
+- **A document in `worlds/standard/` or `worlds/debug/labs/`** that you open is left at the bar whatever your change set out to do (AGENTS.md, "The labs and the standard set the bar").
+- **Duplicate code** you read or touch is refactored to one in the same change; one too large goes into the refactoring packet with its file and line.
+- **An engine gap** your work had to sculpt around is fixed in scope, or handed back to go to the front of its owning plan.
 
 ## Every code change owns a documentation audit
 
-Before calling a code change done, state its contract delta (names, behavior,
-inputs, outputs, errors, units, layouts, commands, configuration, procedures)
-and search for every surface that teaches it, beyond the edited directory, by
-the old and new names (or the existing symbol/concept when no name changes) (`puck search -M 0 -l`, see `content-search`; for a C#
-symbol, `puck references`, see `symbol-analysis`):
-
-- XML API documentation on the changed members;
-- inline comments stating an invariant, layout, unit or cross-language pair;
-- READMEs and `docs/` (the CLI reference `docs/reference/cli.md` for a verb);
-- docfx inputs under `docs/api/` (landing, navigation, configuration); the
-  generated pages `docs/api/api/` and `docs/api/_site/` are git-ignored build
-  output of `puck docs build`, never edited by hand;
-- agent material: the owning skill, its references or evals, `AGENTS.md`;
-- authored `.puck` sources and consumers that compile them. The owner rules
-  cartridge JSON twins out of source control; remove reliance on a saved copy
-  and check fresh compilation and semantic round trips.
-- Report any surface you could not synchronize, including a file another lane owns.
-
-Update the authoritative home and let other surfaces link to it. A
-behavior-preserving private refactor can finish the audit with no
-documentation diff; do not touch nearby docs to show you looked, and keep no
-persistent checklist. The evidence for the audit goes in the commit message or
-the hand-back, never in a file kept for it.
+State the change's contract delta (names, behaviour, inputs, outputs, errors, units, layouts, commands, configuration) and search for every surface that teaches it, by old and new names (`puck search -M 0 -l`; `puck references` for a C# symbol): XML docs, comments stating an invariant or layout, READMEs and `docs/` (`docs/reference/cli.md` for a verb), docfx inputs under `docs/api/`, the owning skill and `AGENTS.md`, and `.puck` sources. Update the one authoritative home and delete copies elsewhere. Report a surface you couldn't update. A behaviour-preserving private refactor may owe no documentation diff.
 
 ## What a fix owes
 
-- An owed or in-passing fix rides the primary change's verification: a doc fix
-  its link check (`puck docs links`, which also checks heading anchors and
-  backticked file names), an XML comment the build, a code fix a build and the
-  lead's run of it. `puck docs citations` checks the console-verb tokens that
-  skills and XML docs cite. Without `--enumeration` (a verb list recorded from
-  a booted World's `world.affordances`, which the tree does not hold) it builds
-  and boots `Puck.World` headless and windowed over
-  `worlds/official`, so the lead runs it; a lane asks for the
-  run, or passes an enumeration file the lead recorded and handed it.
-- **A fix that changes observable behavior is never incidental.** Exception
-  types, return values, accepted inputs and formatted output are their own
-  change, in a commit of their own. When a comment and the code disagree,
-  correct the comment to the code only if the code's current behavior is the
-  contract; otherwise fix the behavior in its own change or hand the
-  discrepancy back as work for its owner, with file, line and failing case.
-- **Every fact you remove keeps a home or is recorded stale.** Before deleting
-  or moving text, check that each claim it makes still lives somewhere true;
-  search for incoming links and anchors to what you moved.
-- A documentation-only task does not authorize code changes. A lane commits
-  its work as [`delegate`](../delegate/SKILL.md) says; outside a lane, nothing
-  here authorizes a commit the user did not ask for.
+- An owed or in-passing fix rides the change's verification: `puck docs links` for docs, the build for XML comments. `puck docs citations` boots a World unless given `--enumeration <file>`, so it is the lead's.
+- A fix that changes observable behaviour is its own commit. When a comment and the code disagree, correct the comment only if the code is the contract; otherwise fix the behaviour or hand it back.
+- Before deleting or moving text, check each claim it makes lives somewhere true or is stale, and fix incoming links.
+- A documentation-only task authorizes no code changes.
 
 ## Boundaries
 
-- Never clean another session's uncommitted files; report a problem in them.
-  Stage explicit paths so a bulk add cannot sweep them into your commit.
-- Machine-written artifacts (generated schemas, API pages, ISA
-  headers) are regenerated by their verb, never edited.
-- A text-search hit that merely contains a string is not a license to edit it.
-- A formatting sweep is its own change. Format touched files with
-  `puck format --file-list <json>`, a JSON array of paths.
-- Before any fix outside the owed tier, ask: would the reviewer of the primary
-  change wonder why this edit is here? If yes, make it its own commit (or hand
-  it back as work), never part of the primary change's diff.
+- Never clean another session's uncommitted files; stage explicit paths.
+- Generated artifacts are regenerated by their verb, never edited.
+- A formatting sweep is its own change (`puck format --file-list <json>`).
+- If the reader of the primary change would wonder why an edit is there, it goes in its own commit.
 
 ## Related skills
 
 | Question | Skill |
 |---|---|
-| Find old-name occurrences in docs, comments and configs | `content-search` |
-| Find C# callers and orphans of a renamed or deleted symbol | `symbol-analysis` |
+| Old-name occurrences in docs, comments and configs | `content-search` |
+| C# callers and orphans of a renamed or deleted symbol | `symbol-analysis` |
 | Which checks show the change works | `verification` |
-| A recorded behavior bug: the owning subsystem | `puck-world`, `puck-dsl`, `rendering` or the area's own skill |
 
-[Writing documentation](../../../docs/development/documentation.md) owns prose,
-titles, filenames, README ownership and navigation.
+[Writing documentation](../../../docs/development/documentation.md) owns prose, titles and page homes.

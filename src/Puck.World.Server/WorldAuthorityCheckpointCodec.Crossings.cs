@@ -19,20 +19,11 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <returns><see langword="true"/> when the bytes decoded exactly.</returns>
     public static bool TryDecodeCrossingArrival(ReadOnlySpan<byte> bytes, out WorldCrossingArrival? arrival, out string reason) {
-        var reader = new WireReader(bytes: bytes);
-        var decoded = WorldCrossingArrival.Read(reader: ref reader);
+        var decoded = WireRecordSupport.TryDecode(bytes: bytes, value: out WorldCrossingArrival read, failure: out var failure);
 
-        if (!reader.TryFinish(failure: out var failure)) {
-            arrival = null;
-            reason = $"crossing arrival: {failure}";
-
-            return false;
-        }
-
-        arrival = decoded;
-        reason = string.Empty;
-
-        return true;
+        arrival = (decoded ? read : null);
+        reason = (decoded ? string.Empty : $"crossing arrival: {failure}");
+        return decoded;
     }
     /// <summary>Encodes one crossing-log entry: its sequence, its tick, and its record.</summary>
     /// <param name="entry">The entry to encode.</param>
@@ -65,20 +56,11 @@ public static partial class WorldAuthorityCheckpointCodec {
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <returns><see langword="true"/> when the bytes decoded exactly.</returns>
     public static bool TryDecodeCrossingRecord(ReadOnlySpan<byte> bytes, out WorldCrossingRecord? record, out string reason) {
-        var reader = new WireReader(bytes: bytes);
-        var decoded = WorldCrossingRecord.Read(reader: ref reader);
+        var decoded = WireRecordSupport.TryDecode(bytes: bytes, value: out WorldCrossingRecord read, failure: out var failure);
 
-        if (!reader.TryFinish(failure: out var failure)) {
-            record = null;
-            reason = $"crossing record: {failure}";
-
-            return false;
-        }
-
-        record = decoded;
-        reason = string.Empty;
-
-        return true;
+        record = (decoded ? read : null);
+        reason = (decoded ? string.Empty : $"crossing record: {failure}");
+        return decoded;
     }
     /// <summary>Decodes one crossing-log entry encoded by <see cref="EncodeCrossingEntry"/>.</summary>
     /// <param name="bytes">The encoded entry.</param>

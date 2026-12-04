@@ -125,7 +125,7 @@ public sealed class MotionClearance : IMotionClearance {
         var eyeRadius = (WorldCameraPrograms.SeatFraming(views: m_definition.Views)?.ClearanceOp?.EyeRadius.Literal ?? 0f);
 
         if (m_field.Overlap(center: fixedEye, radius: FixedQ4816.FromDouble(value: eyeRadius))) {
-            return $"the eye ({Format(point: eye)}) is inside geometry or within {eyeRadius.ToString(provider: CultureInfo.InvariantCulture)} m of it, {Nearest(point: eye)}";
+            return $"the eye {new VectorText(decimals: 2, padded: true, value: eye)} is inside geometry or within {eyeRadius.ToString(provider: CultureInfo.InvariantCulture)} m of it, {Nearest(point: eye)}";
         }
 
         var offset = (target - eye);
@@ -143,7 +143,7 @@ public sealed class MotionClearance : IMotionClearance {
 
         var point = (eye + ((offset / length) * ((float)((double)hit.Distance))));
 
-        return $"the line from the eye ({Format(point: eye)}) to the aim point ({Format(point: target)}) meets geometry {((double)hit.Distance).ToString(format: "0.00", provider: CultureInfo.InvariantCulture)} m out at ({Format(point: point)}), {Nearest(point: point)}";
+        return $"the line from the eye {new VectorText(decimals: 2, padded: true, value: eye)} to the aim point {new VectorText(decimals: 2, padded: true, value: target)} meets geometry {((double)hit.Distance).ToString(format: "0.00", provider: CultureInfo.InvariantCulture)} m out at {new VectorText(decimals: 2, padded: true, value: point)}, {Nearest(point: point)}";
     }
     /// <inheritdoc/>
     public IReadOnlyList<string> Check(MotionPlannedScenario scenario, IReadOnlyList<MotionStillResult> stills, IReadOnlyList<string> cameras) {
@@ -171,7 +171,6 @@ public sealed class MotionClearance : IMotionClearance {
         return problems;
     }
 
-    private static string Format(Vector3 point) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{point.X:0.00}, {point.Y:0.00}, {point.Z:0.00}");
     // Names the placement whose geometry lies nearest a point, built only when something is blocked.
     private string Nearest(Vector3 point) {
         var best = default(WorldPlacement);

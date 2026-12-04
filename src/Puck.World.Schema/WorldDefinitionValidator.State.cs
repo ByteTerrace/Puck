@@ -1192,7 +1192,7 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.name '{space.Name}' length {space.Name.Value.Length} exceeds the maximum of {StateSpace.MaxNameLength}.");
             }
 
-            _ = space.Identity.TryValidate(
+            _ = space.TryValidate(
                 path: path,
                 refusals: errors
             );
@@ -1589,9 +1589,9 @@ public static partial class WorldDefinitionValidator {
 
         if (
             row.GatesDrive &&
-            (row.Capacity is null)
+            !row.IsKeyed
         ) {
-            errors.Add(item: $"{path} ('{row.Name}') declares gatesDrive without a capacity — a drive gate is read per body (one cell keyed by the body's entity index), which only a keyed (table) row can carry; a slot has no ONE body to gate.");
+            errors.Add(item: $"{path} ('{row.Name}') declares gatesDrive on a slot row — a drive gate is read per body (one cell keyed by the body's entity index), which only a keyed (table) row can carry; a slot has no ONE body to gate.");
         }
 
         // Evicts is the row's own overflow policy: drop-oldest instead of refuse. It reads exactly one bound —
@@ -1800,6 +1800,8 @@ public static partial class WorldDefinitionValidator {
             if (row.Kind == CellKind.Vector) {
                 if ((resolvedSpace is not null) && (cell.Value.AsVector.Length != resolvedSpace.Identity.Dimensions)) {
                     errors.Add(item: $"{StateCellPath(index: cellIndex, path: path)}.vector dimensions {cell.Value.AsVector.Length} must match space '{resolvedSpace.Name}' dimensions {resolvedSpace.Identity.Dimensions}.");
+                } else if ((resolvedSpace is not null) && !StateVector.TryCreate(components: cell.Value.AsVector.Span, error: out var admission, metric: resolvedSpace.Metric, vector: out _)) {
+                    errors.Add(item: $"{StateCellPath(index: cellIndex, path: path)}.vector is not admitted by space '{resolvedSpace.Name}': {admission}");
                 }
 
                 if (cell.Advance is not null) {

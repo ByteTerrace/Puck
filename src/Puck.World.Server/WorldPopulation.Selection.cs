@@ -24,7 +24,7 @@ public sealed partial class WorldPopulation {
         if (WorldRowSelector.Match(registers: new StagedRegisters(Claim: ClaimOf(bodyIndex: bodyIndex), Counter: counter, Selectors: selectors), selectors: selectors) is { } selected) {
             return selected;
         }
-        if ((bodyIndex < definition.Population.LocalSeats) || ((((uint)bodyIndex) < ((uint)m_entries.Length)) && m_entries[bodyIndex].IsRemoteHuman)) { return definition.DefaultSeatKit; }
+        if ((bodyIndex < definition.Population.LocalSeats) || ((((uint)bodyIndex) < ((uint)m_entries.Length)) && m_entries[bodyIndex].Admission.RemoteHuman)) { return definition.DefaultSeatKit; }
         var rows = ResolveRows(assignment: definition.Assignment, resolve: name => checked((byte)definition.Kits.ToList().FindIndex(match: kit => (kit.Name == name))));
 
         return definition.Kits[SelectRow(bodyIndex, definition.Assignment, rows, definition.Kits.Count)].Name;

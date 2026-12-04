@@ -408,13 +408,14 @@ owns the captured inventory and current resource limitations.
 ## Production deployment
 
 The [Azure workflow](../../docs/development/ci.md#azure-production-deployment) deploys the primary
-world, the debug world (`debug`), as a pinned row on a single regular VMSS worker. QUIC requires
+world, the official world (`official`), as a pinned row on a single VMSS worker, at Spot priority
+while `compute.spot` is set in `main.bicepparam`. QUIC requires
 UDP ingress and Linux `libmsquic`; Container Apps does not expose UDP. The silo
 uses its own managed identity, private blob container, and persistent federation
 key. The host test (`puck azure test-world-host`) boots the primary world from an installed host
 release, verifies its QUIC key and checkpoint, boots it again through the MCP shape, and verifies
-recovery against the same store. The deployment
-contract above owns resource names, grants, and operator setup.
+recovery against the same store. The Azure workflow's page owns resource names, grants, and
+operator setup.
 
 Hosted neighbour definitions must already be composed and use canonical world
 file names. `puck world prepare` prepares the primary world and its references with the

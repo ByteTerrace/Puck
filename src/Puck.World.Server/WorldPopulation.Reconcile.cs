@@ -56,9 +56,9 @@ public sealed partial class WorldPopulation {
     // The live table: each change is the population's own.
     private readonly struct LiveSlots(WorldPopulation population, List<WorldPeerEventEntry>? admitted, List<WorldPeerEventEntry>? disconnected) : ISlots {
         public bool IsActive(int index) => population.m_entries[index].Active;
-        public string? PlacementOf(int index) => population.m_entries[index].PlacementId;
-        public bool IsRemoteHuman(int index) => population.m_entries[index].IsRemoteHuman;
-        public bool IsTransferred(int index) => population.m_entries[index].IsAuthorityTransferred;
+        public string? PlacementOf(int index) => population.m_entries[index].Admission.PlacementId;
+        public bool IsRemoteHuman(int index) => population.m_entries[index].Admission.RemoteHuman;
+        public bool IsTransferred(int index) => population.m_entries[index].Admission.AuthorityTransferred;
         public int SimulatedCount {
             get => population.m_simulatedCount;
             set => population.m_simulatedCount = value;
@@ -174,7 +174,7 @@ public sealed partial class WorldPopulation {
 
             for (var index = 0; (index < capacity); index++) {
                 Active[index] = population.m_entries[index].Active;
-                Placement[index] = population.m_entries[index].PlacementId;
+                Placement[index] = population.m_entries[index].Admission.PlacementId;
                 Replaced[index] = false;
             }
 
@@ -190,10 +190,10 @@ public sealed partial class WorldPopulation {
             : population.m_entries[index].Active);
         public string? PlacementOf(int index) => (forecast.Copied
             ? forecast.Placement[index]
-            : population.m_entries[index].PlacementId);
+            : population.m_entries[index].Admission.PlacementId);
         // Neither changes during a reconcile.
-        public bool IsRemoteHuman(int index) => population.m_entries[index].IsRemoteHuman;
-        public bool IsTransferred(int index) => population.m_entries[index].IsAuthorityTransferred;
+        public bool IsRemoteHuman(int index) => population.m_entries[index].Admission.RemoteHuman;
+        public bool IsTransferred(int index) => population.m_entries[index].Admission.AuthorityTransferred;
         public int SimulatedCount {
             get => forecast.SimulatedCount;
             set => forecast.SimulatedCount = value;
@@ -589,7 +589,7 @@ public sealed partial class WorldPopulation {
 
     // Grows or shrinks one inhabited placement's live census to `desired`: growth claims the highest free slots in
     // document order (HighestFreeSlot's own remarks — the first body admitted always lands at the highest index), and
-    // shrink retires the lowest surviving index that is not currently a seat's own claimed body (Entry.IsRemoteHuman)
+    // shrink retires the lowest surviving index that is not currently a seat's own claimed body (Admission.RemoteHuman)
     // — since admission always fills the highest slot first, the lowest index is always the first one admitted, and
     // skipping a human-occupied one here is what keeps a possessed inhabitant standing through a shrink instead of
     // being torn out from under its player. Shared by the structural (literal-count) pass and the cell-driven counts,

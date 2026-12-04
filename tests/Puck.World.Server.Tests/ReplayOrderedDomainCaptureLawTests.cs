@@ -71,9 +71,7 @@ public sealed class ReplayOrderedDomainCaptureLawTests {
 
         _ = tape.StopRecording();
 
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-
-        var snapshot = WorldReplaySnapshot.Read(stream: stream);
+        var snapshot = tape.Read(name: name);
         var kinds = snapshot.Ticks
             .SelectMany(selector: static tick => tick.Authority)
             .Select(selector: static entry => entry.GetType().Name)

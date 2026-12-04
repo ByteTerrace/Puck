@@ -27,12 +27,12 @@ public sealed partial class WorldGrants {
     private bool EligibleOperator(Principal principal) {
         if (principal.Kind == PrincipalKind.Seat) { return (((uint)principal.Index) < ((uint)m_localSeatCount)); }
         // Federated sessions identify a namespace, never one authenticated subject.
-        if ((principal.Kind != PrincipalKind.Peer) || (m_host is null) || !Host.IsLivePeer(principal: principal) ||
-            (Host.Population.PeerAdmissionTier(bodyIndex: principal.Index) != WorldDisclosureTier.Replica)) { return false; }
-        var identity = Host.Population.PeerIdentity(bodyIndex: principal.Index);
+        if ((principal.Kind != PrincipalKind.Peer) || (m_host is null) || !Host.IsLivePeer(principal: principal)) { return false; }
+        var admission = Host.Population.Admission(bodyIndex: principal.Index);
 
-        return (WorldAdmissionDoor.TryMatchEntry((m_authorityDefinition ?? Host.Definition).Admission, identity.Domain,
-            identity.Subject, Host.Population.PeerAdmissionTrust(bodyIndex: principal.Index), out var verdict) &&
+        return ((admission.Tier == WorldDisclosureTier.Replica) &&
+            WorldAdmissionDoor.TryMatchEntry((m_authorityDefinition ?? Host.Definition).Admission, admission.IdentityDomain,
+            admission.IdentitySubject, admission.Trust, out var verdict) &&
             (verdict.Tier == WorldDisclosureTier.Replica));
     }
 
@@ -200,15 +200,23 @@ public sealed partial class WorldGrants {
         PreparedAuthorityTransition.TryPrepare(this, actor, current, candidate,
             candidate.Grants.Where(predicate: row => !WorldTick.IsDocumentChannelRow(grant: row)).Select(selector: WithoutAuthoredConsent).ToArray(), [], true,
             out prepared, out reason, reset: true);
-    internal PreparedAuthorityTransition PrepareRestore(WorldGrantsCheckpoint checkpoint, WorldDefinition definition, Principal actor, bool resetSessionEpochs = false) {
+    // A captured transport is not a restored connection, so every peer generation no live connection holds loses its
+    // rows before the graph is validated; releasedPeerRows hands them back, by grantee, for what a park keeps of them
+    // (WorldPopulation.KeepRestoredParkAuthority).
+    internal PreparedAuthorityTransition PrepareRestore(WorldGrantsCheckpoint checkpoint, WorldDefinition definition, Principal actor,
+        out IReadOnlyDictionary<Principal, IReadOnlyList<WorldGrant>> releasedPeerRows, bool resetSessionEpochs = false) {
         if (!IsOperator(principal: actor)) { throw new InvalidOperationException(message: "Restoring authority requires an operator."); }
         var proposed = new WorldGrants(host: m_host, population: m_population, routeTransition: static (_, _, _) => { }, seatCount: m_localSeatCount) { m_proposal = true };
+        var released = new Dictionary<Principal, IReadOnlyList<WorldGrant>>();
 
         proposed.RestoreRaw(checkpoint: checkpoint, resetSessionEpochs: resetSessionEpochs);
-        // A captured transport is not a restored connection. Remove retired generations before validating the graph.
         foreach (var peer in proposed.AuthorityPrincipals().Where(predicate: p => ((p.Kind == PrincipalKind.Peer) && (m_host is not null) && !Host.IsLivePeer(principal: p))).ToArray()) {
-            foreach (var row in proposed.Rows(principal: peer)) { proposed.RemoveGrant(row.Grantee, row.Capability, row.Subject); }
+            var rows = proposed.Rows(principal: peer);
+
+            foreach (var row in rows) { proposed.RemoveGrant(row.Grantee, row.Capability, row.Subject); }
+            released[peer] = rows;
         }
+        releasedPeerRows = released;
         if (!PreparedAuthorityTransition.TryPrepare(this, actor, m_authorityDefinition, definition, [], [], true,
             out var prepared, out var reason, checkpoint: proposed.Capture(), resetSessionEpochs: resetSessionEpochs)) {
             throw new InvalidOperationException(message: reason);

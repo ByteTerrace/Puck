@@ -164,9 +164,11 @@ the standard skin from `worlds/standard/skin.puck`. Each shared value has one
 home in that package, referenced rather than restated.
 
 **Recovery is authored per world.** A body that leaves the playable space is
-stood back up by a rule the world authors: the valley's `fall-recovery` rule
-(`worlds/debug/valley.puck`) poses a body that falls under the recovery floor
-back on the sector it left. The engine supplies the pose operation, never a
+stood back up by a rule the world authors: the standard's `fallRecovery`
+(`worlds/standard/recovery.puck`) stands a body that falls under the recovery
+floor at a spawn, and a world that wants the sector it left lays the depths with
+`fallDepths` and writes its own rule, as the old debug valley did (prior art in
+`experimental/debug-world/valley.puck`). The engine supplies the pose operation, never a
 catch-all floor.
 
 **No world runs inside another.** Worlds link by federation; modules nest at
@@ -203,8 +205,7 @@ layers and event stings, Hi-Fi Rush's generous judged windows.
 **Namespace normalization runs once, last, tree-wide.**
 
 **The verification rules the game earned** govern all repository work: every
-durable artifact declares its own falsifier, never write a status column,
-security claims default the other way, and verify by running and by content.
+durable artifact declares its own falsifier, security claims default the other way, and verify by running and by content.
 
 ## In-world consoles
 
@@ -362,9 +363,11 @@ properly." Wiring is explicit and in two places a world owns: its library (one
 list of `portalEntry` rows, whose references and destinations the module
 derives) and each portal's starting entry, or none for a mirror. A world starts
 no destination its library does not name. The gallery wires nothing, so its
-portals are mirrors and the gallery booted alone starts only itself; the debug
-world wires its showcase worlds as a consumer of the module
-(`worlds/debug/destinations.puck`), not as something the gallery bakes in.
+portals are mirrors and the gallery booted alone starts only itself; a world
+wires its showcase worlds as a consumer of the module (the old debug world did,
+in `experimental/debug-world/destinations.puck`, prior art; the fresh debug world
+passes empty `portalLibrary` and `portalWiring` to `galleryStand`), not as
+something the gallery bakes in.
 
 **A library is one list (the owner's ruling).** The owner asked: "Why two lists?
 Are they effectively a single list?" An entry is either one destination or a

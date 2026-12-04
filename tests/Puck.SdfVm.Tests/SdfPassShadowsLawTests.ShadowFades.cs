@@ -23,9 +23,7 @@ public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
         using var view = new SdfTestView(device: gpu, extent: Extent, hostsOnDirectX: false, pipelines: pipelines,
             residency: new SdfWorldResidency(frameSource: new FixedFrameSource(frame: Frame() with { Lights = lights }), height: Extent,
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
-        var frame = new FrameContext(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = gpu }),
-            StepTicks: 0, TargetHeight: Extent, TargetWidth: Extent);
+        var frame = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         TestLiveness.Until(step: () => view.Produce(context: in frame), reason: () => view.NotReadyReason,
             wait: view.Residency.WaitPipelineBuilds);

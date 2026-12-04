@@ -120,7 +120,7 @@ public sealed partial class WorldMachineHost {
         var captures = new List<(string Name, Func<byte[]> Capture)>(capacity: m_instances.Count);
 
         foreach (var (name, instance) in m_instances.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal)) {
-            if ((withheld?.Contains(item: name) != true) && (instance.Lease is MachineLease.Running { Runtime: IMachineCheckpointRuntime runtime })) {
+            if ((withheld?.Contains(item: name) != true) && (instance.Lease is MachineLease.Running { Kind: WorldMachineCheckpointKind.Running, Runtime: IMachineCheckpointRuntime runtime })) {
                 captures.Add(item: (name, runtime.BeginCaptureCheckpoint()));
             }
         }

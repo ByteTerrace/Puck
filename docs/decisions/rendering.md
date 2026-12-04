@@ -1044,7 +1044,7 @@ noon, Direct3D 12: the walk's visits fell from 7.3 to 3.9 a pixel
 **The floor of what a surface already receives.** The view's cutoff is a share
 of display white, so in a lit room every face that reaches the cutoff is
 walked, though its light is a tiny share of what the surface already receives.
-On the 2060 at gallery-root, once screens and emitter faces joined the one list,
+On the 2060 in the gallery root (`worlds/gallery/gallery.puck`), once screens and emitter faces joined the one list,
 the walk made about 16 visits a pixel in the hall and toybox, 14 to 16 of them
 faces: the gallery's panels (`worlds/standard/panel.puck`: 1.0 by 0.6 m of glass
 at 3,000 nits emissive under dark paint) and marquees reach several metres under

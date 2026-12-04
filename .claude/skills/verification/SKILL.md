@@ -5,528 +5,140 @@ description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale
 
 # Verification
 
-How to show a change works, which binary to run, and how to read a result.
-Puck is pre-release ([AGENTS.md](../../../AGENTS.md#puck-is-pre-release)):
-verification is running the change, not defending what landed before it.
-[Contributing § Verification](../../../docs/development/contributing.md#verification)
-describes the suites and the toolchain hazards, and the
-[CLI reference](../../../docs/reference/cli.md) owns each verb's flags. When
-this file and the code disagree, the code wins. What the owner says in a
-session overrides this skill and is written into it in that session.
-
-Three of the owner's rulings in AGENTS.md shape everything below:
-
-- **Test requirements are lifted for the refactoring campaign.** No test,
-  suite, coverage target, gate or red-leg proof is required of a change or
-  holds one back. Suites, coverage, red legs and focused tests are optional
-  tools.
-- **Code first, verification after.** A lane builds what it touched and runs
-  the checks that read its tree. It boots no World, headless or windowed, so
-  every run, look or feel check reaches the lead as a verification request.
-  Boots, windowed runs, benchmarks, look critics and broad tests are the lead's
-  batch pass over many landed changes.
-- **Live worlds vs. prior art** (AGENTS.md, "Puck's purpose"). The old debug
-  world and its `basis: "debug"` fixtures sit in `experimental/debug-world/` as
-  reference and are never compiled, booted or tested. Every compile, boot, test,
-  sweep and benchmark names the fresh debug world (`worlds/debug/debug.puck`), a
-  gallery root (`worlds/gallery/gallery.puck` or a variant), the official world
-  (`worlds/official/official.puck`), a lab under `worlds/debug/labs/`, or a test
-  world based on them.
+How to show a change works, which binary to run, and how to read a result. Verification means running the change. [Contributing](../../../docs/development/contributing.md#verification) describes the suites and toolchain hazards, and the [CLI reference](../../../docs/reference/cli.md) owns each verb's flags; where this file and the code disagree, the code wins. Tests are optional tools while test requirements are lifted (AGENTS.md, "The code outranks its tests"). Every compile, boot, test, sweep and benchmark names the fresh debug world, a gallery root, the official world, a lab, or a world based on them, never `experimental/`.
 
 ## The landing bar
 
-Steps 1 and 2 make a lane ready for a batch. Step 3 governs any test the lane
-writes or breaks; running tests is part of readiness only where the brief
-names them. Steps 4 and 5 need a windowed World, so the lead's batch pass
-reads them once over the merged batch
-([orchestration](../orchestration/SKILL.md#land-in-batches)); a lane never
-runs them to prove its own change, and never re-runs a check for confidence.
-A check beyond the build uses load-independent evidence and only the scenarios
-the change reaches.
+A lane is ready for a batch after steps 1 and 2. Steps 3 and 4 need a windowed World, so the lead reads them once over the merged batch ([orchestration](../orchestration/SKILL.md#land-in-batches)).
 
-1. A zero-warning, zero-error Release build of what the change touched
-   (`dotnet build <project> -c Release -nodeReuse:false`; a coding lane never
-   builds `Puck.slnx`, and the integration lane builds it when the merge reaches
-   shared projects), on the lane's head with the integration branch's
-   current tip merged in. A build or check that passed before the integration
-   branch moved says nothing about the merged head: merge the tip, then build
-   and run again.
-2. The checks that read the tree on that merged head (`puck compile
-   --validate`, schema and shader checks, or the verb's own output for a tool
-   change). The change seen running (a console answer, a count, a log line, a
-   look, a feel) goes to the lead as a verification request, with what to run
-   and what decides it ([delegate](../delegate/SKILL.md#build-and-run)). The
-   commit body says what you ran.
-3. Tests kept honest: write one only where running cannot show the behavior and
-   it will outlive the next rewrite; a test the change breaks is updated or
-   deleted in the same change (a refactor deletes one that stops compiling).
-   Run a test you wrote, once, to see it pass; other tests the change reaches
-   are the batch pass's unless the brief names them.
-4. Frame time held, for a change that reaches the running World (simulation,
-   presentation, physics, rendering, addons, world documents): each bar device
-   holds the frame bar at its own highest quality (AGENTS.md, "The bars"), and
-   that is the owner's floor, not a goal. The budgets are 16.7 ms (60 FPS) for
-   the RTX 4070 at 2560 by 1440 and the RTX 2060 at 1920 by 1080, and 22.2 ms
-   (45 FPS) for the Steam Deck at its own panel in its native configuration.
-   Until the other devices are tested, the bar read on the lead machine is the
-   RTX 4070 at 2560 by 1440 against 16.7 ms.
-   - A frame-bar verdict comes only from a real-time route played in motion:
-     `puck benchmark` with a `--world` and a `--route` that world carries (a
-     lab's, since neither the gallery root nor the fresh debug world carries a
-     route yet), in the lead's quiet window once per batch. It
-     never comes from `puck sweep --tour`, whose lockstep and held captures make
-     [no frame-time reading](../../../docs/plans/benchmark.md#why-the-tour-is-slow-and-static).
-   - The verdict names the device, the size, the backend and the topology it
-     measured, and covers nothing else. `puck benchmark` opens each device's
-     frame-bar size (`--frame-bar`, from the device profile) and `bench frames`
-     that size by default; on the 4070 a reading at another `--width` and
-     `--height`, or from `bench startup` (which keeps 1280 by 720, since it
-     times boot), is not a bar reading. The remote topology is read by `puck
-     benchmark --remote local` (or the standing set's `remote` leg) against a
-     listening World on the same machine; the debug world's delivery to it is
-     still refused, by name
-     ([open items](../../../docs/plans/open-items.md#the-benchmark)).
-   - A coding lane has no GPU leg, so its commit body names the workload its
-     change adds (the area to walk, the `player.move` in a `world.at` script)
-     for the batch's route.
-   - The frame bar decides the batch's fix work, not whether a change lands: a
-     frame over its device's budget that a change caused goes to a fix lane,
-     and the culprit is bisected out, whatever else passed. A reported speed-up
-     is measured in frame time, never inferred from one phase: a tick that fell
-     by three quarters can still be several frames late.
-   - A reading at 7 to 8 FPS whatever the load, with the GPU idle and `wait` or
-     `begin` near 100 ms, is the compositor's fallback for a powered-off
-     display, not the frame
-     ([the hazard](../../../docs/development/contributing.md#hardware-and-toolchain-cautions));
-     `world.gpu-timing timeline` shows where the queue's work and its idle gaps
-     fall.
-5. The player's body seen, for a change that reaches what draws bodies (stamps,
-   clips, fades, cameras, portals): the lead patrols the area in a windowed
-   World with its bakes settled (`world.patrol <x0> <z0> <x1> <z1> <step>`,
-   then `world.wait until <tick>` and `world.patrol`). The patrol poses body 0
-   at each point of the grid, picks the centre of the third-person view
-   (`world.view.pick primary 0.5 0.5` names `body=0`), and flags `OFF BODY` and
-   `STALL` points. `[world.straddle: ...]` in the log names every body drawn
-   clipped at a door. A body that vanishes away from any portal turns the batch
-   red. The coding lane names the area to patrol.
+1. A zero-warning, zero-error Release build of what the change touched (`dotnet build <project> -c Release -nodeReuse:false`), on the lane's head with the integration tip merged in. A coding lane never builds `Puck.slnx`.
+2. The checks that read the tree on that head (`puck compile --validate`, schema and shader checks, or the verb's own output for a tool change). What must be seen running goes to the lead as a verification request ([delegate](../delegate/SKILL.md#build-and-run)). The commit body says what ran.
+3. **Frame time held**, for a change that reaches the running World. Each device holds its own frame bar (AGENTS.md, "The bars"); until other devices are tested, the lead machine reads the RTX 4070 at 2560×1440 against 16.7 ms.
+   - A frame-bar verdict comes only from a real-time route in motion: `puck benchmark` with a `--world` and a `--route` it carries, in the lead's quiet window, never from `puck sweep --tour` (lockstep, [no frame-time reading](../../../docs/plans/benchmark.md#why-the-tour-is-slow-and-static)). It names its device, size, backend and topology, and covers nothing else; on the 4070 a reading at another `--width`/`--height`, or from `bench startup`, is not a bar reading. The remote topology is `puck benchmark --remote local` against a listening World on the same machine.
+   - A coding lane names the workload its change adds (the area to walk, the moves to script) for the batch's route.
+   - The frame bar decides the batch's fix work, not whether a change lands: a frame over budget that a change caused goes to a fix lane. A speed-up is measured in frame time, never inferred from one phase.
+   - A reading of 7 to 8 FPS whatever the load, GPU idle, with `wait` or `begin` near 100 ms, is the compositor's fallback for a powered-off display ([the hazard](../../../docs/development/contributing.md#hardware-and-toolchain-cautions)).
+4. **The player's body seen**, for a change that reaches what draws bodies (stamps, clips, fades, cameras, portals): the lead patrols the area in a settled windowed World with `world.patrol <x0> <z0> <x1> <z1> <step>`, which poses body 0 at each grid point, picks the view's centre and flags `OFF BODY` and `STALL`; then `world.wait until <tick>` and `world.patrol` read the results ([running](../puck-world/references/running.md)). `[world.straddle: ...]` names bodies drawn clipped at a door. A body that vanishes away from any portal turns the batch red.
 
-Gates, parity, canaries, counters, baselines and `puck laws prove` are tools to
-use when they pay for themselves, never preconditions. Which review a change
-gets, and when, is
-[review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)'s, and no
-review blocks a landing.
+Gates, parity, canaries, counters and baselines are tools to use when they pay, never preconditions, and no review blocks a landing.
 
-### Running `puck test` and coverage
-
-`puck test` boots a World, so it is the lead's:
-`puck test <source> --filter '<test-name-or-glob>' --reproduce --jobs 1`.
-A change to simulation state stays deterministic, and `--reproduce` shows it.
-The worker model, the replay restore, `--keep`, `timing.json`, sweep profiling
-and the coverage procedure are in
-[test-running.md](references/test-running.md#running-puck-test).
+`puck test` boots a World, so it is the lead's: `puck test <source> --filter '<name-or-glob>' --reproduce --jobs 1`. The worker model, replay restore, `--keep` and coverage are in [test-running.md](references/test-running.md#running-puck-test).
 
 ## Readings and measurement
 
-Every reading (a timing, a count, a capture, a memory figure) names the window
-it was taken in and whether the world was settled (the owner's ruling). This
-section owns the definition of settled; every other page links here. A world
-is settled when:
+Every reading names its window and whether the world was settled. This section owns the definition of settled. A world is settled when:
 
-- its bakes are done (the `[sdf.mesh-bake] done` line has printed);
+- its bakes are done (`[sdf.mesh-bake] done` has printed);
 - every residency has landed (`world.residency` reads `all-landed`);
-- the shade programs are specialized (`world.shaders.tier` shows no program
-  `compiling`);
-- the lighting has converged (`SdfMeshIrradiance.MeasurementPending`, the
-  answer the edit loop's `lit` stage reads too): nothing left to trace or
-  relight and no history fill owed, or, under a lighting that moves faster
-  than the volume settles (a day clock, a star crossing the lighting grid),
-  its geometry settled and its relight within its age bound
-  ([what counts as a lighting change](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
+- the shade programs are specialized (`world.shaders.tier` shows nothing `compiling`);
+- the lighting has converged (`SdfMeshIrradiance.MeasurementPending`), or under fast-moving lighting its geometry is settled and its relight within its age bound ([lighting changes](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
 - the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
 
-A reading taken before all of these hold is marked partial and names what was
-still moving. Timing, capture and memory readings are never compared
-across windows or across settled states: a before-and-after pair comes from one
-window, both settled. A deterministic, load-independent count may be compared
-across builds and runs when both sides were taken at the same settled state
-with the same endpoints; that is how the counter comparisons below work.
-The World's one `settled` answer (`WorldMeasurementState`, implementing
-`IMeasurementState`) computes those five conditions and stamps `host.frames`,
-`world.gpu-timing`, `world.probe`, captures and `world.benchmark` readings
-`settled` or `partial(<what is still moving>)`.
+`WorldMeasurementState` computes these and stamps readings `settled` or `partial(<what is still moving>)`. Timing, capture and memory readings are never compared across windows or settled states. A deterministic count may be compared across builds when both sides were taken at the same settled state with the same endpoints.
 
-The tools enforce this, so no agent has to remember it (the owner's ruling,
-AGENTS.md "Measurement is reliable and predictable"). Every reading carries
-one stamp, `Puck.Hosting.ReadingProvenance`: the commit the binaries were
-built from and whether the build inputs were dirty, the checkout's distance
-behind the integration branch, the machine and device profile, the foreign
-load (CPU other processes used over the window), and whether the subject was
-settled at both ends. [Reading provenance](../../../docs/reference/cli.md#reading-provenance)
-lists where it prints. Read the stamp before the number:
+Every reading carries a `Puck.Hosting.ReadingProvenance` stamp: the commit and whether its inputs were dirty, the distance behind the integration tip, the machine and profile, the foreign load, and settledness ([where it prints](../../../docs/reference/cli.md#reading-provenance)). Read the stamp before the number:
 
-- A reading whose stamp starts `PARTIAL (not a verdict)` is no evidence for
-  or against anything. Name it partial with its reasons, and take it again in
-  a quiet, settled window.
-- A wall time is compared only by `puck measure`, which interleaves before and
-  after, excludes partial pairs, refuses two sides whose stamps differ in
-  anything but the build, and reports the spread across at least two usable
-  pairs. A single run's timing, and two runs set side by side, are never a
-  verdict; `puck benchmark compare` and `--against` compare counts only.
-- A binary built from another tree is refused, not run: a test assembly exits
-  86 at startup with `binaries built at X, tree at Y`, and a verb refuses such
-  a `--world-artifact` by name. Build again (an unchanged project compiles
-  nothing) and rerun; never work around the refusal.
-- Two instruments that observe one quantity and disagree are an instrument
-  error, never a reading: `puck benchmark idle` fails when the allocation trace
-  sampled nothing while the frame thread's allocated-bytes counter moved.
+- `PARTIAL (not a verdict)` is no evidence; take it again settled and quiet.
+- A wall time is compared only by `puck measure` ([timing requests](references/timing-requests.md)): alternating paired runs under the quiet lease, partial pairs excluded, two sides refused when their stamps differ in anything but the build, and the spread reported over at least two usable pairs. A single run, or two set side by side, is never a verdict; `puck benchmark compare` and `--against` compare counts only.
+- A binary built from another tree is refused (`binaries built at X, tree at Y`, exit 86). Rebuild and rerun; never work around it.
+- Two instruments that observe one quantity and disagree are an instrument error, never a reading.
 
-A comparison also holds everything else fixed: the same document, camera,
-resolution, quality settings
-([graphics options](../../../src/Puck.World/README.md#graphics-options)),
-backend and build configuration before and after, reported with the result.
+A comparison holds the document, camera, resolution, [quality settings](../../../src/Puck.World/README.md#graphics-options), backend and build configuration fixed, and reports them.
 
-Judge a performance change by code, disassembly and load-independent counts;
-counts are what a lane lands on. Wall-clock and GPU timing are evidence read
-beside those counts, never alone, and run on a quiet machine: the lead keeps
-every agent's builds, tests and GPU legs off the machine while one runs
-([the rule](../../../docs/decisions/rendering.md#the-pipeline-foundation)). The
-owner's frame-time floor (landing bar step 4) is the one wall-clock reading that
-decides the batch's fix work, and it is read on the benchmark route in the
-lead's quiet window; it does not hold a landing back. The tools that read the
-counts are in
-[contributing](../../../docs/development/contributing.md#performance-changes).
-
-A change that is not about performance still owes a cost check when it puts
-work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule
-evaluation, a recorder): the running world's allocated bytes and the counts of
-the work it adds per tick, from a headless boot. The lane names the path in
-its hand-back as a verification request and the lead reads them. The comparison
-with the previous tip is the batch's: its counter sweep reports every counter
-that moved more than 10%, and its per-tick allocation reading (`host.frames`'
-frame thread allocated bytes per iteration, which the sweep's after-collection
-memory signal cannot show) is compared tip against tip
-([orchestration](../orchestration/SKILL.md#coding-lanes-and-the-integration-lane)).
-A change can pass every correctness check and review while re-serializing a
-whole definition every tick; one allocation reading per tick shows it.
-
-### Timing requests
-
-A lane names a timing question in its hand-back, and the lead files it with
-`puck measure request` (frozen before and after World artifacts, the command,
-numeric JSON-pointer metrics and `--decides`) and runs it in its quiet window.
-Choosing a metric that tracks the change, the build-lease and artifact-retention
-rules and the Git Bash pointer hazard are in
-[timing-requests.md](references/timing-requests.md).
+Judge a performance change by code, disassembly and load-independent counts; wall-clock and GPU timing are read beside counts, never alone, on a quiet machine ([the counting tools](../../../docs/development/contributing.md#performance-changes)). A change that puts work on a per-tick or per-frame path (delivery, disclosure, snapshot, rule evaluation, a recorder) names that path in its hand-back, and the lead reads its allocated bytes and per-tick work counts from a headless boot; one allocation reading per tick catches a whole definition re-serialized every tick. A lane's timing question is filed by the lead and run in its quiet window ([timing-requests.md](references/timing-requests.md)).
 
 ### Settling and counter scope
 
-For settled mesh comparisons, `world.wait bakes` finishes CPU bake and contour
-work, and `world.wait ready` finishes renderer startup; neither proves GPU mesh
-landing. After route warmup has produced its actual program, pause authority and
-use `world.wait residency 20` before the measured interval (the deadline in
-seconds is required). The wait finishes the required geometry upload's fence,
-without converging lighting or draining changing pose uploads. Pin counter
-endpoints to command drains at the first measured tick and lastTick+1, with
-opening reads before authored commands; direct paused reads can include extra
-presentation work before resume. Arm the presentation observer only for
-measured ticks so paused settling frames do not create duplicate samples.
-Canopy coverage also needs actual position and image inspection; a matching
-replay can faithfully walk outside its intended load. A sweep warms and
-measures frame signals with ordinary display-paced presentation; its capture
-tour enables lockstep separately. Do not enable still-capture lighting
-convergence before a normal frame window: it can relight the complete probe set
-every frame and exhaust the call before any signal is read.
-
-For per-tick headless counter comparisons, check the counter's scope first.
-`FixedStaticContactWork.Process` sums every solver in the process, whereas the
-registered rule counters belong to the boot server. `world.rate pause` pauses
-only the boot instance; neighboring worlds keep ticking. List them with
-`world.instance.status` and pause each through `world.rate pause instance:<name>`
-before the measured interval when comparing only the boot world's work. Use
-`world.at` for identical counter endpoints in both builds and compare deltas,
-not totals that include neighboring worlds' earlier work.
+- `world.wait bakes` finishes CPU bake and contour work and `world.wait ready` renderer startup; neither proves GPU mesh landing. After route warmup, pause authority and `world.wait residency 20` (the deadline is required) before the measured interval.
+- Pin counter endpoints to command drains at the first measured tick and lastTick+1, reading before authored commands. Arm the presentation observer only for measured ticks.
+- Don't enable still-capture lighting convergence before a normal frame window: it can relight every probe each frame.
+- Check a counter's scope: `FixedStaticContactWork.Process` sums every solver in the process, while rule counters belong to the boot server. `world.rate pause` pauses only the boot instance; list others with `world.instance.status` and pause each with `world.rate pause instance:<name>`. Compare deltas from `world.at` endpoints, not totals.
 
 ## A look change
 
-A change to how a place looks is verified against
-[the visual bar](../../../docs/game/art/README.md#the-visual-bar), not by "it
-renders": no invalid pixels and backend agreement are necessary and never
-enough. A look is judged only on a settled scene
-([readings](#readings-and-measurement)); a capture taken before is partial and
-carries no verdict. Read the scene from the world before judging any pixel:
+A look is verified against [the visual bar](../../../docs/game/art/README.md#the-visual-bar), only on a settled scene. Read the scene from the world before judging a pixel:
 
-1. `body.where` (position, facts) and the place guide (`worlds/gallery/README.md`
-   or `<place>.md`) for what stands there and its reference panels.
-2. `world.view.pick <x> <y>` over every region of the frame (normalized
-   coordinates): it names the placement, prototype and material under a pixel.
-   No region is named from its colour or shape: glacier lumps have been read
-   as clouds until picks named them. Pick does not yet report volumes, so a
-   region it passes through is checked against the place guide's volume
-   exhibits (`shape-volume-flow`, `shape-volume-cloud`, `motion-volume` in
-   `worlds/gallery/shapes.md`) before anyone calls it a hole or a defect: the
-   gallery's dark volume exhibit has been reported as a "black blob" more than
-   once, by partners and by the lead who routed it.
-3. The authored intent: the placement's `.puck` source and its comments, and
-   the state that drives it (`world.state`, the day: `world.state day`).
+1. `body.where` and the place guide (`worlds/gallery/README.md` or `<place>.md`) for what stands there and its references.
+2. `world.view.pick <x> <y>` over every region: it names the placement, prototype and material. Pick does not report volumes yet, so check a region it passes through against the place guide's volume exhibits before calling it a hole (the gallery's dark volume exhibit is often misread as a black blob).
+3. The authored intent: the placement's `.puck` source and the state driving it (`world.state`).
 4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
-5. Only then judge the capture (`puck_capture_frame`, settled at a held sun for
-   a comparison) against the reference panel, heading by heading, and write
-   the verdict with the picks that support it.
+5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks.
 
-The lead judges a look change's captures this way against the reference
-(AGENTS.md: the leads and the owner are the only judges of a look, since a lane
-boots no World). The builder's part is the geometry: `puck mesh preview` shows
-the creation's shape on the CPU with no World, and the lane hands the lead the
-captures it wants taken as verification requests. A second judge is for a
-milestone or a real doubt, when the lead or the brief calls for it
-([who judges](../../../docs/game/art/README.md#the-visual-bar)), not a step
-every look change passes; then the judge is a reader that did not build the
-change (the `look-critic` agent or a fresh `reviewer`) given the captures, the
-picks and the reference, never the builder's own account. The probe rule in
-AGENTS.md ("Puck's purpose") holds the round limit, the stop at an engine limit
-and when a creation that still misses the bar may land; such a verdict stays a
-fail. Any other look change that misses the bar (a global lighting retune, a
-palette pass) does not land on relative improvement alone.
+The lead judges; the builder shows geometry with `puck mesh preview` and requests the captures it wants. A second judge (the `look-critic` agent or a fresh `reviewer`, given captures, picks and reference, never the builder's account) is for a milestone or a real doubt. A look change that misses the bar does not land on relative improvement alone, except under the probe rule, and then its verdict stays a fail.
 
 ## Run verbs from your own CLI copy
 
-Build `src/Puck.Cli` in Release in your worktree, copy
-`src/Puck.Cli/bin/Release/net11.0/` to a directory only your lane uses
-(`<worktree>/.claude/scratch/<lane>-cli/`), and run its `Puck.Cli.exe <verb>` (or `dotnet
-<copy>/Puck.Cli.dll <verb>`) from the worktree root, writing the program's literal path out
-(AGENTS.md; the build's own `Puck.Cli.exe` sits in that output directory), never computed.
-Never run the globally installed `puck` on PATH: it is
-another build of another head. Refresh the copy after a change the CLI reaches
-and after every merge of the integration tip: a copy older than the merge
-rejects documents that use new schema members, and one that accepts them can
-still bake with old evaluator code, so a stale copy's previews show defects the
-head does not have. A preview, audit or bake count in a hand-back names the
-commit its CLI copy was built from.
-A generator verb (`schema`, `registry`, `vocabulary`, `locks`, `baselines`,
-`branding`) run without `--check` rewrites the files it owns; `--check` only
-reports drift. Restore a fresh worktree once
-(`dotnet restore Puck.slnx -nodeReuse:false`) before its first build with
-`--no-restore` or `puck references`: both fail on an unrestored tree.
-On Windows, refresh the private CLI only after any lease command hosted by that copy has exited: the lease
-process itself keeps its loaded DLLs locked while the child build runs. Copy after lease completion, or host
-the build lease from another CLI copy.
-Copy portable output into a fresh destination, or copy its contents when
-refreshing an existing one. PowerShell `Copy-Item <output-directory>
--Destination <existing-directory> -Recurse` nests the output directory and
-leaves stale DLLs at the destination root. Check the entry DLL before launch;
-publish any queued runner's artifact pointer only after the copy finishes.
+Build `src/Puck.Cli` in Release in your worktree, copy `src/Puck.Cli/bin/Release/net11.0/` into a fresh directory only your lane uses (`<worktree>/.claude/scratch/<lane>-cli/`), and run its `Puck.Cli.exe <verb>` from the worktree root by its literal path. Never run the `puck` on PATH: it is another build. Refresh the copy after every merge of the tip and every change the CLI reaches, since a stale copy rejects new schema members or bakes with old code. A reading in a hand-back names the commit its CLI was built from.
 
-When `puck schema` reports missing XML documentation, do not accept the resulting
-removal of schema descriptions: on the restricted Windows harness the generator's
-XML reader can fail to load files that are present and parseable. Check the files
-beside the CLI and rerun under normal file access before checking in output.
-
-A scratch repository for CLI experiments needs its own `Puck.slnx` (and a
-`git init`), or the verb silently uses the shared `.claude/leases` and joins
-the live queue.
+- A generator verb (`schema`, `registry`, `vocabulary`, `locks`, `baselines`, `branding`) without `--check` rewrites the files it owns.
+- Restore a fresh worktree once (`dotnet restore Puck.slnx -nodeReuse:false`) before `--no-restore` builds or `puck references`.
+- On Windows, refresh the copy only after any lease hosted by it has exited: the lease keeps its DLLs locked. PowerShell `Copy-Item <dir> -Destination <existing-dir> -Recurse` nests the directory and leaves stale DLLs; copy into a fresh destination.
+- When `puck schema` reports missing XML documentation under the restricted harness, don't accept the removed descriptions: rerun with normal file access.
+- A scratch repository for CLI experiments needs its own `Puck.slnx` and `git init`, or the verb joins the live lease queue.
 
 ## Boot every World with `--devices none`
 
-The lead boots the Worlds that verify a change (a lane boots none, AGENTS.md).
-A World an agent boots passes `--devices none`: the stdin recipe,
-a scratch `.puck` world, and a World you drive over MCP, which you start with
-the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute
-path; it boots the build of your current sources, building it first when no run
-has) instead of a hand-written boot line. That tool passes `--devices none`, its own state directory and
-`--control`, holds the GPU lease for a windowed World until it exits, and
-returns the `processId` to name on every call; `host.log` reads the World's
-stderr lines, and `puck_world_stop` ends it and releases the lease. Without
-`--devices none` the World opens the owner's pads and reads the owner's
-keyboard and mouse through its window, so the owner's presses drive your run. The ruling, what the
-flag does and the verbs that pass it themselves are in
-[the `puck-world` skill](../puck-world/references/running.md#an-agents-world-opens-no-physical-device).
-Drive a verification World with scripted input only (`player.signal`, `body.*`,
-schedule rows); a stderr naming a `[gamepad]` or `[gameinput]` device means the
-flag was missed.
+A World an agent boots passes `--devices none`, or it reads the owner's pads, keyboard and mouse. Start Worlds through the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute path), which builds the current sources, passes `--devices none` and `--control`, holds the GPU lease for a windowed World, and returns the `processId` for every call; `host.log` reads its stderr and `puck_world_stop` ends it ([details](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)). Drive it with scripted input only; a `[gamepad]` or `[gameinput]` line in stderr means the flag was missed.
 
-`puck_world_start` builds through the checkout's `bin` and `obj` directories and publishes into the
-[World build store](../../../docs/reference/cli.md#where-the-world-artifact-is-built) (`CliCheckoutBuildLock`).
-Do not overlap that start with another build of projects sharing its dependencies: the compiler can
-refuse a locked intermediate DLL (CS2012). Wait for `started` or `refused` before building again;
-once started, the World runs from the store and no longer locks the checkout.
+`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped by its PID once readings are in.
 
 ## Build before you test
 
-A `git archive <commit> | tar -x` tree (a bisect's or an old commit's) has no
-`.git`. The World build key reads such a tree's files from its own disk
-(`CheckoutContent`), never through an enclosing repository, so `puck test` run
-from the tree builds and reuses that tree's own World. `puck bench world` needs
-no build, since it runs the tree's own build in process.
+- A failed build leaves old binaries in place. Run only after a build that exited 0 after your last edit; never pass `--no-build` otherwise.
+- Pass `-nodeReuse:false` to build, msbuild, restore, pack and publish, never to `dotnet test` or `dotnet run` (build first, then `--no-build`). Focus xUnit with `--filter-method`, `--filter-class` or `--filter-trait Name=Value`.
+- A `git archive` tree has no `.git`; `puck test` from it builds and reuses that tree's own World.
+- With `--artifacts-path`, give `puck format` the same closure (`ArtifactsPath` and `UseArtifactsOutput=true`).
+- Don't edit the tree while a run reads it. Read output and exit status; exit 0 is not a verdict.
+- MSBuild rebuilds by file time: a file copied back over a mutant keeps its old time. Commit the fix as WIP before injecting a fault, restore with `git restore`, rebuild, and confirm the freshly built assembly loaded.
+- A Windows build meant for a Vulkan run passes `-p:PuckShaderSpirvEnabled=true`, or SPIR-V outputs are removed.
 
-When a brief isolates build outputs with `--artifacts-path`, give semantic
-formatting that same closure: set `ArtifactsPath` to its absolute directory and
-`UseArtifactsOutput=true` in the environment of `puck format`. Otherwise its
-MSBuild query can skip built projects as having an untrustworthy Release closure
-because it looks in the default `bin` and `obj` directories.
-
-- A failed build leaves the previous binaries in place, so a test or run after
-  it measures old code. Run only after a build that exited 0 following your
-  last edit; never pass `--no-build` otherwise.
-- The shared Claude and Codex environment sets `MSBUILDDISABLENODEREUSE=1`.
-  Keep the hook in all three tools until a probe establishes effective inheritance;
-  Antigravity has no project env block. Explicit command overrides still matter.
-  Pass `-nodeReuse:false` (or `-nr:false`) to build, msbuild, restore, pack and publish: a reused MSBuild node
-  outlives the build and holds memory (`puck host load` counts them as
-  `reuseNodes`). Never pass it to `dotnet test`: Microsoft.Testing.Platform
-  rejects it (the exact text and exit status vary by version). Build with the flag,
-  then run `dotnet test --project <project> --no-build`. The xUnit runner
-  selects a focused test with `--filter-method "<fully-qualified-method>"`,
-  a class with `--filter-class "<class-or-glob>"`, or a trait with
-  `--filter-trait Name=Value`. See the
-  [focused test example](../../../docs/development/contributing.md#engine-changes-and-verification-coverage).
-  `dotnet run` forwards `-nodeReuse:false` to the application, which can reject it.
-  Build separately with that flag, then use `dotnet run --no-build`. A file-based
-  app takes no MSBuild switch at all
-  ([C# file apps](../../../docs/development/contributing.md#c-file-apps)).
-- Do not edit the source tree while a canary, parity or test run reads it.
-- Read a command's output and exit status: an exit code of 0 is not a verdict.
-- MSBuild rebuilds by file time. A file copied back over a mutant keeps its
-  older time, so the build keeps the mutated assembly although `git diff` shows
-  the source restored. Commit the fix as WIP before injecting the fault, so the
-  injected fault is the only uncommitted edit; then restore it with `git restore
-  <file>` (or touch the copied-back file), rebuild,
-  and confirm the test host loaded the freshly built assembly, using its
-  write time or path or a diagnostic in the output; `git diff` and exit 0 alone
-  prove neither. `puck laws prove
-  <law> --fix <revision>` proves a law against its fix in its own clone and
-  never touches your tree.
-
-A Windows project build intended for a Vulkan run must pass
-`-p:PuckShaderSpirvEnabled=true` explicitly, including a private World artifact.
-A custom test traversal outside `tests/` needs the same flag because it does not
-inherit `tests/Directory.Build.rsp`; a Windows project build otherwise removes
-SPIR-V outputs. CPU shader tests use a fake device but
-still read the compiled bytecode, so missing fixtures cause failures and can leave
-asynchronous package tests waiting. Building both bytecode formats uses no GPU.
-
-## Writing a test
-
-Write one only where running cannot show the behavior and the test will outlive
-the next rewrite (landing bar step 3).
-
-Prefer type enforcement when the compiler can hold the contract: a required,
-non-null parameter checks every call site, where a law that scans source with a
-regular expression misses some. When a scan law misses a real site, replace it
-with the type and delete the scan; a law that cannot fail at a real site pins
-nothing. The virtual clock for device-free residency laws, the xUnit v3 skip
-exception, the honesty practices and the scratch-repository rule are in
-[test-running.md](references/test-running.md#writing-a-test).
-
-## The companion custody model check
-
-A change to the companion custody protocol (the model, its specification, or an engine
-transition) is made in the model first, and `CompanionCustodyModelLawTests` with
-`CompanionCustodyRefinementLawTests` are its evidence when the brief asks or running cannot show it.
-The explicit `Category=ModelCheck` command and the refinement filter are in
-[the leases and leaks reference](references/leases-and-leaks.md#the-companion-custody-model-check).
+Prefer type enforcement to a test when the compiler can hold the contract: a required parameter checks every call site, where a source-scanning law misses some. When a scan law misses a real site, replace it with the type and delete the law ([writing a test](references/test-running.md#writing-a-test)). A change to the companion custody protocol is made in the model first ([the model check](references/leases-and-leaks.md#the-companion-custody-model-check)).
 
 ## What uses the GPU
 
-GPU legs are the lead's (AGENTS.md); a lane holds none, and takes `puck lease
-heavy` only for a heavy law its brief grants.
+GPU legs are the lead's; a lane takes `puck lease heavy` only for a heavy law its brief grants. GPU work is any windowed or offscreen `Puck.World` run and any test run that can select a device law (`[Trait("Category", "Gpu")]`, [device laws](../../../docs/development/contributing.md#device-laws)); beside another GPU job, run suites with `--filter-not-trait Category=Gpu`. `puck docs citations` boots the official world unless given `--enumeration <file>`; `puck docs links` only reads files. A World with `host.presentation: none` uses no GPU.
 
-GPU work is a windowed or offscreen `Puck.World` run (every verb that starts one takes
-the GPU lease through its World launch), and any test run that can select a device law.
-Device laws are the test classes marked `[Trait("Category", "Gpu")]`
-([device laws](../../../docs/development/contributing.md#device-laws)), in the assemblies of
-`HostProcesses.DeviceTestAssemblies`; a full run of one of those suites is GPU work
-even though most of it is CPU. Beside another GPU job, run suites with
-`--filter-not-trait Category=Gpu`. `puck docs citations` boots `Puck.World`
-over `worlds/official` (headless, then windowed) to read its help
-vocabulary, so it is GPU work, run by the lead, unless given `--enumeration <file>`; `puck docs links` only reads files and runs at any
-time. A World run with effective `host.presentation: none` uses no GPU.
-
-- One GPU job per GPU at a time; two GPU-bound jobs contend for the device and
-  time out. CPU work, builds included, runs beside a GPU job.
-- Ask the machine with `puck host load`: it names the process holding the GPU
-  (`GPU busy (Puck.World 4242)`) or prints `GPU idle`, and `--watch` prints each
-  transition once. It never counts itself. A process search of your own
-  (`Get-Process`, `pgrep`, `tasklist | findstr`) matches its own command line:
-  exclude its PID before concluding another job is running, and never skip or
-  postpone a granted leg on that match alone. `puck host load` names a running
-  `Puck.World` as holding the GPU only when its arguments open a device
-  (`WorldDevices.OpensDevice`): a headless one (`--headless true`) is not counted,
-  and neither holds the lease. Read the process's command line, and let the lease
-  (`puck_world_start` waits for it) decide.
-- Stop only the processes you started, by the PIDs you recorded.
-- A sandboxed process inventory can omit machine-wide jobs, including a lease
-  holder visible outside that sandbox. An empty `Get-Process` result there
-  does not prove a holder exited; inspect it with machine-wide visibility
-  before diagnosing stale metadata. Let `puck lease` own recovery.
-
-A windowed World driven by a stdin script spells its backend `--backend directx` or `--backend vulkan` (`auto` picks), waits for bakes with `world.wait bakes <s>` where `<s>` is 1 to 600, and is stopped by its PID once its readings are in: a windowed World has been seen running long past `--exit-after-seconds`.
+- One GPU job per GPU at a time; CPU work runs beside it.
+- Ask the machine with `puck host load` (`GPU busy (Puck.World 4242)` or `GPU idle`). A process search of your own matches its own command line, and a headless World holds no lease; let the lease decide.
+- Stop only processes you started, by the PIDs you recorded. Let `puck lease` own recovery.
 
 ### Leases and admission
 
-The [lease reference](../../../docs/reference/cli.md#puck-leaseshared-machine-work)
-owns how leases queue, share slots and admit a start. What an agent needs on every run:
+The [lease reference](../../../docs/reference/cli.md#puck-leaseshared-machine-work) owns how leases queue and admit:
 
-- A lane adds no memory check or GPU lease around a verb that boots a World: every World the CLI starts
-  goes through one launch that admits the start, waits boundedly and refuses what can never fit.
-- A heavy `puck` verb admits itself: `gate`, `affected`, a multi-world `test`, and the verbs that bake or
-  trace in their own process (`mesh audit`, `mesh preview`, `mesh scene`) take the heavy lease and host
-  admission before their work, wait boundedly (`--wait`, two hours by default, a stderr line naming the
-  blocker) and refuse with exit 2. Never wrap one in `puck lease heavy`; run beneath one, it nests and
-  does not wait on itself.
-- What `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is still for: a command that is not a
-  `puck` verb (a hand `dotnet build`, a CPU-heavy `dotnet test` suite), once per suite run and never a
-  batch under one hold, and `--exclusive` for a timing leg. A focused GPU law on a small fixture takes
-  `puck lease gpu --kind Step` alone.
-- Without `--wait` a held lease refuses at once and runs nothing, so read a leased command's exit code and
-  its first lines, never only a filtered tail.
-- A timing measurement is the lead's, under `puck lease quiet`.
+- Every World the CLI starts is admitted by one launch path; add no lease or memory check around it.
+- Heavy `puck` verbs (`gate`, `affected`, multi-world `test`, `mesh audit`, `mesh preview`, `mesh scene`) admit themselves, wait boundedly and refuse with exit 2; never wrap them in `puck lease heavy`.
+- `puck lease heavy --holder <leg> --wait 7200 -- <command...>` is for a command that is not a `puck` verb (a hand build, a CPU-heavy suite), once per run; `--exclusive` for a timing leg. A focused GPU law takes `puck lease gpu --kind Step`.
+- Without `--wait` a held lease refuses at once; read the exit code and first lines.
+- Timing is the lead's, under `puck lease quiet`.
 
-[The leases and leaks reference](references/leases-and-leaks.md#leases-and-admission) holds the full
-procedure: the GPU and heavy lease commands, the build lease wait, time boxes, protocol refusals and
-forwarding a script through a lease on Windows.
+The full procedure is in [leases and leaks](references/leases-and-leaks.md#leases-and-admission).
 
 ## Flake or failure
 
-Re-run a failed leg once, alone, with nothing else running on the GPU and no
-heavy build beside it.
+Re-run a failed leg once, alone, with nothing else on the GPU and no heavy build beside it.
 
-- **Flake:** the first failure was a timeout, a bind or listener wait, a
-  readiness wait or a temporary-directory teardown error, and the leg passes
-  alone. Report it as a flake with the original failure message.
-- **Failure:** the leg fails again, or the first failure was a wrong value: a
-  pixel or tile verdict, a state hash, a counted work line, a refusal reason, a
-  content assertion, a validation-layer message. Never re-run a wrong value
-  hoping for green, whatever ran beside it. If the change meant to move that
-  value, update the check; otherwise fix the code.
+- **Flake:** the first failure was a timeout, a bind or readiness wait, or a teardown error, and the leg passes alone. Report it as a flake with the original message.
+- **Failure:** it fails again, or the first failure was a wrong value (a pixel verdict, a state hash, a work count, a refusal reason, an assertion, a validation message). Never re-run a wrong value hoping for green. Decide from the code whether the code or the check is wrong (AGENTS.md, "The code outranks its tests").
 
-Before stopping a hung test host or World process, capture its managed stacks
-with an existing `dotnet-stack report -p <pid>`. The optional installation is
-owner-only [machine setup](../../../docs/development/contributing.md#setting-up-a-machine).
+Before stopping a hung process, capture its managed stacks with `dotnet-stack report -p <pid>` where installed (installing it is owner-only [machine setup](../../../docs/development/contributing.md#setting-up-a-machine)).
 
 ## Checking for a leak
 
-A leak shows as memory that climbs across repetitions of one action, read after a full collection
-(`host.memory collect`), never from a long session's working set. The lead drives one World from a
-stdin script, warms up, repeats the cycle 10 to 20 times, and compares the floor across checkpoints.
-The nine-step method, with the driver-mapped memory, allocator and heap-walk readings, is in
-[the leases and leaks reference](references/leases-and-leaks.md#checking-for-a-leak).
+A leak is memory that climbs across repetitions of one action, read after a full collection (`host.memory collect`), never from a long session's working set. Drive one World from a stdin script, warm up, repeat the cycle 10 to 20 times and compare the floor ([the method](references/leases-and-leaks.md#checking-for-a-leak)).
 
 ## Branches
 
-`git log A..B` lists commits reachable from B and not from A. It says nothing
-about where B branched or whether A is an ancestor of B: a lane cut from an
-older tip and one cut from the current tip can list the same commits. Check a
-base with `git merge-base --is-ancestor <base> <head>` and its exit status, and
-count how far behind it is with `git rev-list --count <base>..<integration tip>`.
+`git log A..B` says nothing about ancestry. Check a base with `git merge-base --is-ancestor <base> <head>` and its exit status, and count how far behind with `git rev-list --count <base>..<integration tip>`.
 
 ## Route adjacent work
 
-| Skill | Route there for |
+| Skill | For |
 |---|---|
 | [`orchestration`](../orchestration/SKILL.md) | Coordinating lanes, landings and machines. |
-| [`review-passes`](../review-passes/SKILL.md) | A review pass in either mode, and verifying a review-and-fix pass's fixes. |
-| [`maths-laws`](../maths-laws/SKILL.md) | The Maths law suite's tiers and structural completeness. |
+| [`review-passes`](../review-passes/SKILL.md) | Review passes and verifying a review-and-fix pass. |
+| [`maths-laws`](../maths-laws/SKILL.md) | The Maths law suite. |
 | [`gaming-bricks`](../gaming-bricks/SKILL.md) | The emulator suites. |
-| [`rendering`](../rendering/SKILL.md) | Captures, parity and GPU counters for render work. |
-| [`puck-world`](../puck-world/SKILL.md) | Running `Puck.World`, stdin scripts, replays and `puck test` worlds. |
-| [`tooling`](../tooling/SKILL.md) | Host admission, leases and the CLI's build architecture. |
+| [`rendering`](../rendering/SKILL.md) | Captures, parity and GPU counters. |
+| [`puck-world`](../puck-world/SKILL.md) | Running `Puck.World`, stdin scripts, replays and test worlds. |
+| [`tooling`](../tooling/SKILL.md) | Host admission, leases and the CLI's build. |

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Protocol;
 using Puck.World.Server;
 
@@ -99,7 +100,7 @@ public sealed partial class WorldStateCommandModule {
                     var normalized = topology.Footprint();
                     var origin = ((compiled is null)
                         ? "none"
-                        : $"({((double)compiled.Origin.X):0.####},{((double)compiled.Origin.Y):0.####},{((double)compiled.Origin.Z):0.####})"
+                        : $"{VectorText.Compact(decimals: 4, parenthesised: true, value: compiled.Origin)}"
                     );
 
                     lines.Add(item: $"[world.topology '{topology.Name}' kind={topology.Kind} cells={(compiled?.CellCount ?? ((topology.Kind == TopologyKind.Hex)

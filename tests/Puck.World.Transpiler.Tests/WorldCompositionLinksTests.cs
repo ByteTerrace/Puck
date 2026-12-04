@@ -284,10 +284,10 @@ public sealed class WorldCompositionLinksTests {
                     shapes [{ id: 0, type: "Box", position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: "Union", smooth: 0 }],
                     behavior { faces [{ name: "portal", shapeId: 0 }] }
                   } }]
-                  placements { rows [{
+                  placements [{
                     id: "arch1", prototypeId: arch, position [0, 0, 0], yawDegrees: 0, scale: 1,
                     faceSources [{ face: "portal", source { "$type": "none" } }]
-                  }] }
+                  }]
                 }
                 module parlorRoom() {
                   spawn arrival { at [3m, 0m, 4m] yaw: 90deg }

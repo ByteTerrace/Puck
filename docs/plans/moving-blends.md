@@ -379,7 +379,7 @@ the surface the cutter actually reaches, and resolves the conflict with step 5.
 The gap was first written up as a glacier that melts by sinking and carries
 no relief. Neither holds today. The glacier is the standard
 template `glacierMass` (`worlds/standard/water.puck`), placed by
-`worlds/debug/water-scenery.puck`. Its ice is rounded serac blocks and snow
+`experimental/debug-world/water-scenery.puck` (prior art). Its ice is rounded serac blocks and snow
 caps with swept crevasses cut out of them, and it shrinks by
 `sizeBy: state.glacierLength` about its head, so the toe retreats as the whole
 creation scales. Relief on a creation that moves as a whole already works: the

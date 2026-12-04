@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Confinement;
@@ -31,21 +32,39 @@ public static class SetupInstall {
         _ = AtomicFile.WriteAllBytesIfChanged(path: Path.Combine(path1: installRoot, path2: InstallLayout.StubConfigFileName),
             bytes: new StubConfiguration(AppExecutableFileName: InstallLayout.ExecutableFileName(name: start)).Serialize());
     }
-    /// <summary>Returns the command line that starts a version through the stub: its world and its prewarmed caches, as
-    /// the player build's record names them, relative to the version's directory, where the stub starts it.</summary>
+    /// <summary>Reads the command line that starts a version through the stub: its world and its prewarmed caches, as
+    /// the player build's record names them, relative to the version's directory, where the stub starts it. The player
+    /// build always writes <c>world</c> into its record, so a record without one is malformed and names no command.</summary>
     /// <param name="installRoot">The install root.</param>
     /// <param name="version">The installed version.</param>
-    /// <returns>The command line.</returns>
-    public static string StartCommand(string installRoot, string version) {
-        var world = "worlds/official";
+    /// <param name="command">The command line, or <see langword="null"/> when this returns <see langword="false"/>.</param>
+    /// <param name="refusal">Why the version's record names no world, as a clause that follows the version, or <see langword="null"/> when this returns <see langword="true"/>.</param>
+    /// <returns>Whether the record named a world to start.</returns>
+    public static bool TryStartCommand(string installRoot, string version, [NotNullWhen(returnValue: true)] out string? command, [NotNullWhen(returnValue: false)] out string? refusal) {
         var cache = Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName;
+        string? world;
 
         try {
             var record = JsonNode.Parse(utf8Json: File.ReadAllBytes(path: Path.Combine(path1: Path.Combine(path1: installRoot, path2: InstallLayout.VersionsDirectoryName, path3: version), path2: PlayerRecordName)));
 
-            world = ((string?)record?["world"] ?? world);
+            world = (string?)record?["world"];
             cache = ((string?)record?["cacheDirectory"] ?? cache);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
-        return $"\"{Path.Combine(path1: installRoot, path2: InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub"))}\" --world {world} --cache-dir {cache}";
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) {
+            command = null;
+            refusal = $"its {PlayerRecordName} cannot be read: {exception.Message}";
+
+            return false;
+        }
+        if (string.IsNullOrEmpty(value: world)) {
+            command = null;
+            refusal = $"its {PlayerRecordName} names no world";
+
+            return false;
+        }
+
+        refusal = null;
+        command = $"\"{Path.Combine(path1: installRoot, path2: InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub"))}\" --world {world} --cache-dir {cache}";
+
+        return true;
     }
 }

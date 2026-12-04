@@ -164,6 +164,10 @@ internal static class ConstructProbes {
             Pointer: "/placements",
             Source: Doc(body: "placements {\n    placement \"p\" {\n    }\n}")
         )],
+        ["presenting"] = [new(
+            Pointer: "/placements/rows/1/presentationFrame",
+            Source: Doc(body: "placements { placement \"frame\" {} }\npresenting \"frame\" { placements { placement \"inside\" {} } }")
+        )],
         ["placement"] = [new(
             Pointer: "/placements/rows/0",
             Source: Doc(body: """

@@ -65,6 +65,7 @@ public static partial class ArenaVectorTransforms {
 
         if (!VectorTransforms.TryMix(
             destination: destination,
+            metric: into.Metric,
             refusal: out var code,
             sum: sumLease.Span,
             vectors: vectors,

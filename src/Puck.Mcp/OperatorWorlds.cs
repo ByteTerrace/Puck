@@ -87,6 +87,9 @@ public sealed record OperatorWorldStart(Process? Process, string? Build, IDispos
 internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider clock) : IDisposable {
     // Admission includes the fair GPU queue: six twenty-minute verification lanes can exceed a thirty-minute cap.
     internal const int MaxStartSeconds = 7200;
+    // The world a start boots when it names none: the gallery, the composition every change is proven on (AGENTS.md,
+    // "Puck's purpose").
+    internal const string DefaultDocument = "worlds/gallery/gallery.puck";
     /// <summary>The prefixes of the environment variables a start may hand its World (<c>environment</c>): the GPU
     /// drivers' and their compilers' debug and profiling switches (Mesa's RADV and ACO, the Vulkan loader's layers, AMD's
     /// tools), which are read from the environment alone. No other variable passes, so a start cannot redirect the World's
@@ -177,7 +180,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         string? cacheDirectory = null;
         string? captureTool = null;
         string? checkoutArgument = null;
-        var document = "worlds/debug";
+        var document = DefaultDocument;
         string? holder = null;
         string? lane = null;
         var ownerPlay = false;

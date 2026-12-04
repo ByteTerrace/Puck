@@ -35,7 +35,8 @@ public sealed record RestBody(int BodyIndex, WorldPrototype Creation, Vector3 Or
 public sealed record RestGroupKey(UInt128 Digest, string Label);
 /// <summary>
 /// A world's presentation at rest, composed offline as a World composes its frame (<see cref="WorldSceneEmitter"/> through
-/// <see cref="SdfCompositionFrameSource"/>), with no device: one body per creation look, standing unturned at rest, so
+/// <see cref="SdfCompositionFrameSource"/>), with no device: one body per creation look that no earlier body keeps
+/// resident beside its own (<see cref="WorldRowAssignment.ResidentBeside"/>), standing unturned at rest, so
 /// the program and transforms a World's first frame bakes are those its groups are planned from. It names each bake
 /// group and each shape instruction by its body's motion owner and authored rest offset.
 /// </summary>
@@ -145,8 +146,20 @@ public sealed class RestScene {
         for (var slot = 0; (slot < file.Length); slot++) {
             state[slot] = WorldBodyStateReads.Presented(kind: file[slot].Kind, raw: WorldActionStateLane.InitialRaw(definition: in file[slot]));
         }
+        // A look a stood body keeps resident beside the one it wears is planned and baked on that body, as in a World, so
+        // it is not stood again: each creation's groups are planned once.
+        var resident = new HashSet<string>(comparer: StringComparer.Ordinal);
+
         for (var look = 0; ((look < looks.Count) && (look < WorldDefinitionRows.MaxLookRows)); look++) {
-            if (looks[look].Source is not WorldLookSource.Creation) { continue; }
+            if ((looks[look].Source is not WorldLookSource.Creation) || ((looks[look].Name.Reference is null) && resident.Contains(item: looks[look].Name.Value))) { continue; }
+            if (WorldCreationInstances.FormCreation(creations: definition.Creations, look: looks[look]) is not null) {
+                foreach (var kept in definition.LookAssignment.ResidentBeside(look: looks[look].Name.Value)) {
+                    if (looks.FirstOrDefault(predicate: row => (row.Name.Reference is null) && string.Equals(a: row.Name.Value, b: kept, comparisonType: StringComparison.Ordinal)) is { } row &&
+                        (WorldCreationInstances.FormCreation(creations: definition.Creations, look: row) is not null)) {
+                        _ = resident.Add(item: kept);
+                    }
+                }
+            }
             entries.Add(item: new EntitySnapshot(
                 Active: true,
                 BodyColor: Vector3.One,

@@ -27,7 +27,7 @@ public static partial class WorldConstructs {
             Grammar: "presenting \"placement\" { … }",
             Keyword: "presenting",
             Members: [QuotedName("presentationFrame", "The placement whose presentation includes these rows."),
-                Body("The document statements and template calls that emit the rows.")],
+                Body("The document statements and template calls that emit the rows.", lowering: "Tags each emitted row with the named frame.")],
             RootArm: WorldRootArm.CompileTime,
             Shape: WorldConstructShape.Block,
             Sugar: WorldConstructSugar.None,

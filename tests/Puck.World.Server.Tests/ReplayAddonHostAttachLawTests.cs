@@ -63,8 +63,7 @@ public sealed class ReplayAddonHostAttachLawTests {
 
         Assert.Null(@object: result.VerifyFault);
 
-        using var persistedStream = File.OpenRead(path: result.Path);
-        var persisted = WorldReplaySnapshot.Read(stream: persistedStream);
+        var persisted = WorldReplaySnapshot.ReadFile(path: result.Path);
 
         // This factory deliberately does NOT self-attach (the same shape NullAddonHost's own callers rely on) —
         // Drive itself must be the one that attaches it. The returned instance is captured so the assertion below

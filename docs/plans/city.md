@@ -290,7 +290,7 @@ the city, and is fixed in the engine, never sculpted around:
 The city's owner (the RTX 2060 session) builds every authoring lane. Engine
 lanes are the 4070's, routed by the lead from the gaps above.
 
-- **C1. Blockout and portal:** `worlds/debug/city.puck`, its districts'
+- **C1. Blockout and portal:** `experimental/debug-world/city.puck` (prior art), its districts'
   blockout and navigation, the painting row, the destination and the
   benchmark chapter.
 - **C2. The citizen:** `worlds/standard/citizen.puck`, the schedule rules,

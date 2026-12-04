@@ -5,7 +5,7 @@ controls and release handling. It covers fixed-step pumping, backend switching,
 console sessions, release manifests and signatures, content staging, update
 application, rollout selection, and the
 [stub's](../../src/Puck.Launcher.Stub/README.md) release record selection: the
-failure schedules of [the updater policy plan](../../docs/plans/updater-policy.md)
+failure schedules of [the install record](../../docs/reference/install-record.md)
 are laws in `UpdateInstallTransactionTests.Policy.cs`.
 
 `UpdateInstallTransactionTests` uses signed manifests, persisted replay state and

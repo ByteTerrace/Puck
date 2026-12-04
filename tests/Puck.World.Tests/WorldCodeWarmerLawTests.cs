@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Jobs;
 using Xunit;
 
 namespace Puck.World.Tests;
@@ -60,7 +61,9 @@ public sealed class WorldCodeWarmerLawTests {
 
         Assert.True(condition: thread.Join(timeout: TimeSpan.FromMinutes(minutes: 5)));
         Assert.True(condition: background);
-        Assert.Equal(actual: priority, expected: ThreadPriority.Lowest);
+        // The warmer runs in the background scheduling class; Linux carries the class as the thread's nice value and
+        // batch policy, which Thread.Priority does not read.
+        Assert.Equal(actual: priority, expected: (OperatingSystem.IsLinux() ? ThreadPriority.Normal : HostThreads.PriorityOf(threadClass: HostThreadClass.Background)));
         Assert.StartsWith(expectedStartString: "[world.warm] prepared 2 method(s)", actualString: error.ToString());
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Start(entry: null!, error: error));
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Start(entry: typeof(Specimens).Assembly, error: null!));

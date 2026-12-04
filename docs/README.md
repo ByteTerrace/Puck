@@ -27,7 +27,7 @@ required reading for using the engine libraries.
 | Doc | Answers |
 |---|---|
 | [docs/project-map.md](project-map.md) | What each `Puck.*` project is for and how they layer. Its layering block is generated (`puck architecture --map`) and checked (`--check`); never hand-edit it. |
-| [docs/development/contributing.md](development/contributing.md) | How to find code and verify a change, hardware and toolchain cautions, conventions. Read it before touching GPU or emulator code. |
+| [docs/development/contributing.md](development/contributing.md) | Machine setup, the edit-and-run loops, how to verify a change, hardware and toolchain cautions, conventions. Read it before touching GPU or emulator code. |
 | [docs/overview.md](overview.md), [docs/architecture/README.md](architecture/README.md) | What the engine does and how its runtime boundaries fit together. |
 | [docs/architecture/worlds.md](architecture/worlds.md), [src/Puck.World.Server/README.md](../src/Puck.World.Server/README.md) | How worlds are represented and run: documents, authoritative simulation, the server. |
 | [docs/plans/README.md](plans/README.md) | Proposed engineering work, including [runtime and delivery](plans/runtime-and-delivery.md) and [machines and cartridges](plans/machines-and-cartridges.md). |

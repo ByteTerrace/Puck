@@ -1,7 +1,3 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -134,33 +130,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
             m_gpu = new FakeGpuDevice(clock: m_clock);
             Displayed = displayed;
 
-            var builder = new SdfProgramBuilder();
-
-            builder.Sphere(
-                material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-                radius: 1f
-            );
-
-            var frame = new SdfFrame(
-                Program: builder.Build(),
-                ProgramChanged: false,
-                Time: 0f,
-                Views: [new SdfViewSnapshot(
-                    Camera: CameraSnapshot.LookAt(
-                        fieldOfViewRadians: 1f,
-                        position: new Vector3(x: 0f, y: 0f, z: -5f),
-                        target: Vector3.Zero,
-                        viewportHeight: Extent,
-                        viewportWidth: Extent
-                    ),
-                    Region: new NormalizedRect(
-                        Height: 1f,
-                        Width: 1f,
-                        X: 0f,
-                        Y: 0f
-                    )
-                )]
-            ) {
+            var frame = SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent) with {
                 Lights = SdfEnvironmentFixture.ShadowedDirectional(),
                 Sky = new SdfSky(),
                 Parking = parking,
@@ -181,18 +151,7 @@ public sealed class SdfWorldPassesHostParkingLawTests {
                 host: Host,
                 resolve: name => ((name == RoutedInstance) && (Routed is { } routed)) ? new SdfWorldView(Residency: routed, View: 0) : null
             );
-            m_context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = m_gpu,
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            m_context = SdfTestFrames.Context(device: m_gpu, extent: Extent);
         }
 
         public SdfWorldResidency Host { get; }

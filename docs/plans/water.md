@@ -1,5 +1,8 @@
 # The water feature
 
+Paths under `experimental/debug-world/` name the old debug world, prior art that
+nothing builds; its places are rebuilt in the gallery, the labs and the standard.
+
 The debug world's water as one feature with one owner: a glacier on the
 north-west rim melts over three hours into a lake, the lake's outlet falls to
 the valley floor, the river runs to the pool and drains into an aquifer that
@@ -223,7 +226,7 @@ counter or a state reading named here, never by watching the arc in real time.
 ### The arc's proof is a scenario
 
 The simulation half of done is the claims below, read by running
-`puck test worlds/debug/water-arc-tests.puck` and `water-chain-tests.puck`,
+`puck test experimental/debug-world/water-arc-tests.puck` (prior art, no longer run) and `puck test worlds/debug/water-chain-tests.puck`,
 with `--reproduce` showing two runs agree. The scenarios are the instrument
 that reads the claims, not a gate: a deliberate correction to the chain
 re-records what it changes. The claims, each read from a probe at a
@@ -325,7 +328,7 @@ stages 1 and 5 on Vulkan) run from one script on the merged head, reviewed
 view by view against the art pack's panels and the table above, with the
 arc's claims read from its scenario, the counts within budget and the frame
 bar read by [the one recipe](streaming-and-memory.md#how-the-bars-are-read).
-The series is a tour in `worlds/debug/sweep.json`, so `puck sweep --tour`
+The series is a tour in the old debug world's `experimental/debug-world/sweep.json` (prior art), so `puck sweep --tour`
 repeats it; its captures and contact sheet are evidence in the closing change's
 commit, never committed files.
 
@@ -356,7 +359,7 @@ is the third.
 
 **Check.** The rim view at stages 1, 2 and 4; `creation stats` for the glacier's bake groups; counts.
 
-**As built.** The glacier is one tongue of ice (`glacierMass`, in `worlds/debug/glacier-site.puck`) filling a U-shaped trough that runs down a ridge behind the lake to its back shore at the ridge's own mean slope (the ridge `glacierRidge`, the trough and two grooves `valleyCuts`, the moraine banked on both lips `valleyMounds`, all the north-west wall's own rock in a warm palette; the sector's relief stays out of every cut through `terrainCarveMask`, so the ice lies on the floor and against the walls the cut puts there). The ice is one convex tongue, widest in the basin and narrowing down the ramp to three lobes standing in the lake, its crest proud of the moraine's lips: rows of bent slabs across the flow, each an arc concave up-glacier, merged into one body with low blue risers on the tongue and slots between the icefall's rows (a pale lip over deeper blue walls and a cobalt floor); snow lenses on every up-facing plane that thin to nothing before their edges; splaying crevasses in from the margins; a snowfield névé that climbs into the head wall and feathers over its lip, opened by lens crevasses and a bergschrund; grit along both margins and a moraine stripe down the flow; a scalloped toe, wet at the waterline, with a portal at its foot; and a low relief that melts every face into one skin. A melt channel runs down the tongue and falls into the lake, its water and the churn where it and the portal meet the lake a second, smooth creation (`glacierMass` with `meltPalette`) that shrinks with the ice. Nothing in the ice moves but its size. It melts by shrinking with `glacierLength` about its head, so the volume is `glacier`'s and the toe retreats up the trough as the ice thins; what is left bare at T is the scoured trough, its grooves and the moraine. The lake is the body of water the bowl holds (`lakeSurface`): a cylinder whose top slides with `lakeLevel`, intersected with the bowl's own ellipsoid, so the water ends where the bowl's floor rises to the level and no side stands bare. The floor under it is a lining laid in the same ellipsoid (`lakeStones`' `beds`), so the stones lie on the authored bowl whatever the terrain's relief leaves of it; the cobbles gather in clusters and the boulders heap on the bank, and the breeze over it is calm. The lake’s mix of slow drift and faster outlet flow comes from its authored `flow.region`. Lane A3 owns the falls ribbon.
+**As built.** The glacier is one tongue of ice (`glacierMass`, in `experimental/debug-world/glacier-site.puck`) filling a U-shaped trough that runs down a ridge behind the lake to its back shore at the ridge's own mean slope (the ridge `glacierRidge`, the trough and two grooves `valleyCuts`, the moraine banked on both lips `valleyMounds`, all the north-west wall's own rock in a warm palette; the sector's relief stays out of every cut through `terrainCarveMask`, so the ice lies on the floor and against the walls the cut puts there). The ice is one convex tongue, widest in the basin and narrowing down the ramp to three lobes standing in the lake, its crest proud of the moraine's lips: rows of bent slabs across the flow, each an arc concave up-glacier, merged into one body with low blue risers on the tongue and slots between the icefall's rows (a pale lip over deeper blue walls and a cobalt floor); snow lenses on every up-facing plane that thin to nothing before their edges; splaying crevasses in from the margins; a snowfield névé that climbs into the head wall and feathers over its lip, opened by lens crevasses and a bergschrund; grit along both margins and a moraine stripe down the flow; a scalloped toe, wet at the waterline, with a portal at its foot; and a low relief that melts every face into one skin. A melt channel runs down the tongue and falls into the lake, its water and the churn where it and the portal meet the lake a second, smooth creation (`glacierMass` with `meltPalette`) that shrinks with the ice. Nothing in the ice moves but its size. It melts by shrinking with `glacierLength` about its head, so the volume is `glacier`'s and the toe retreats up the trough as the ice thins; what is left bare at T is the scoured trough, its grooves and the moraine. The lake is the body of water the bowl holds (`lakeSurface`): a cylinder whose top slides with `lakeLevel`, intersected with the bowl's own ellipsoid, so the water ends where the bowl's floor rises to the level and no side stands bare. The floor under it is a lining laid in the same ellipsoid (`lakeStones`' `beds`), so the stones lie on the authored bowl whatever the terrain's relief leaves of it; the cobbles gather in clusters and the boulders heap on the bank, and the breeze over it is calm. The lake’s mix of slow drift and faster outlet flow comes from its authored `flow.region`. Lane A3 owns the falls ribbon.
 
 ### A3. The falls on the face
 
@@ -398,7 +401,7 @@ As [W3](#w3-the-presentation-particle-pool): the splash at the plunge pocket and
 
 ### P1. The tour and the budget
 
-**Outcome.** The full-arc capture series as rows of `worlds/debug/sweep.json`: `water.speed 60`, the five stages at their ticks, the seven views, exposure pinned, lockstep on; the counts of the budget table read at the pool, the falls and the lake; `host.frames` read by the lead's quiet window.
+**Outcome.** The full-arc capture series as rows of the old debug world's `experimental/debug-world/sweep.json` (prior art): `water.speed 60`, the five stages at their ticks, the seven views, exposure pinned, lockstep on; the counts of the budget table read at the pool, the falls and the lake; `host.frames` read by the lead's quiet window.
 
 **Check.** `puck sweep --tour` reports every water stop; the contact sheet reviewed against the art pack.
 
@@ -513,7 +516,7 @@ as unions. A creation that blends other than by union collides as its composed
 field (`WorldColliderSet.CollidesAsField`), so a body walks the banks and the
 bed as drawn, and a body the cuts cannot reach reads the patch's ground box
 analytically (`FixedFieldPartition`). The debug world authors the course once (`riverLegs`,
-`worlds/debug/water-site.puck`): the channel, the water, the bridge and the
+`experimental/debug-world/water-site.puck`): the channel, the water, the bridge and the
 two basins' wall openings all read it, and the pool's and the plunge basin's
 openings sit where the course crosses their walls (`riverCrossing`).
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
+using Puck.Maths;
 using Puck.Overlays;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -26,6 +27,7 @@ public sealed partial class WorldInspectorText {
 
     private readonly char[] m_chars = new char[(InspectorWriter.MaxLines * (InspectorWriter.MaxLineChars + 1))];
     private readonly char[] m_scratch = new char[4096];
+    private readonly char[] m_materialName = new char[SdfPickResult.MaterialNameCapacity];
 
     private int m_length;
     private int m_lines;
@@ -69,19 +71,22 @@ public sealed partial class WorldInspectorText {
             handler: $"[world.inspect: seat={(snapshot.Slot + 1)} hit={(surfaced ? "surface" : "none")}") && Line(text: scratch[..written]));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
             handler: $"placement={(target?.Placement ?? "none")} body={(target?.BodyIndex ?? -1)} prototype={(target?.Prototype ?? "none")}") && Line(text: scratch[..written], lines: NameLines));
+        ReadOnlySpan<char> materialName = (((hit is { } picked) && picked.TryWriteMaterialName(destination: m_materialName, written: out var materialLength))
+            ? m_materialName.AsSpan(start: 0, length: materialLength)
+            : "none");
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
-            handler: $"material={(hit?.MaterialName ?? "none")} index={(surfaced ? hit.GetValueOrDefault().Material : -1)}") && Line(text: scratch[..written], lines: NameLines));
+            handler: $"material={materialName} index={(surfaced ? hit.GetValueOrDefault().Material : -1)}") && Line(text: scratch[..written], lines: NameLines));
         _ = (((point is { } position)
             ? scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
-                handler: $"point={position.X:0.###},{position.Y:0.###},{position.Z:0.###} normal={normal.X:0.###},{normal.Y:0.###},{normal.Z:0.###} distance={distance:0.###}")
+                handler: $"point={VectorText.Compact(decimals: 3, value: position)} normal={VectorText.Compact(decimals: 3, value: normal)} distance={distance:0.###}")
             : scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
                 handler: $"point=unavailable normal=unavailable distance={distance:0.###}")) && Line(text: scratch[..written]));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
             handler: $"selection={(snapshot.Selection ?? "none")}") && Line(text: scratch[..written], lines: NameLines));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
-            handler: $"camera={camera.Position.X:0.###},{camera.Position.Y:0.###},{camera.Position.Z:0.###} forward={camera.Forward.X:0.###},{camera.Forward.Y:0.###},{camera.Forward.Z:0.###}") && Line(text: scratch[..written]));
+            handler: $"camera={VectorText.Compact(decimals: 3, value: camera.Position)} forward={VectorText.Compact(decimals: 3, value: camera.Forward)}") && Line(text: scratch[..written]));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
-            handler: $"up={camera.Up.X:0.###},{camera.Up.Y:0.###},{camera.Up.Z:0.###} fov={float.RadiansToDegrees(radians: (2 * MathF.Atan(x: camera.TanHalfFieldOfView))):0.###}") && Line(text: scratch[..written]));
+            handler: $"up={VectorText.Compact(decimals: 3, value: camera.Up)} fov={float.RadiansToDegrees(radians: (2 * MathF.Atan(x: camera.TanHalfFieldOfView))):0.###}") && Line(text: scratch[..written]));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,
             handler: $"simulation-tick={snapshot.SimulationTick} presentation-tick={snapshot.PresentationTick}") && Line(text: scratch[..written]));
         _ = (scratch.TryWrite(provider: CultureInfo.InvariantCulture, charsWritten: out written,

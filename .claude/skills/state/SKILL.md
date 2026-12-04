@@ -136,7 +136,7 @@ evaluation, and an operand resolving its own address. Holding declared addresses
 `OutcomeDiscardAllowlist` names the host bool entries; the analyzer cannot prove a stored bool is read or an explicit
 fault arm is correct. See [the outcome and host contract](../../../docs/reference/state/hosting.md#outcomes-analyzer)
 and [the behavior examples](../../../docs/reference/state/rules.md#rule-fault-examples). The
-[remaining work](../../../docs/plans/rule-faults.md) includes body-target generations, proposal-owned host scratch
+[remaining work](../../../docs/plans/open-items.md#rule-faults) includes body-target generations, proposal-owned host scratch
 and the source-read timing choice; these are not guarantees the current implementation makes.
 
 Action and shaping gates use the same `GateToken` programs, `RuleCompiler.CompileGate` Boolean
@@ -400,7 +400,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   `WorldStateDisclosure` statics and `WorldStateReadView` remain until the
   plan's step 6; bodies are disclosed spatially by `WorldObserverDisclosure`
   beside both ([disclosure plan](../../../docs/plans/disclosure.md)).
-- Rule-fault follow-ups are in [the rule-faults plan](../../../docs/plans/rule-faults.md),
+- Rule-fault follow-ups are in [the rule-faults packet](../../../docs/plans/open-items.md#rule-faults),
   evaluation cost in [the job-system memo](../../../docs/plans/engine-job-system.md#rule-evaluation-stays-serial).
 
 ## Verify

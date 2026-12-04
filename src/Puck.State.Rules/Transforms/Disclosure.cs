@@ -130,6 +130,8 @@ public static partial class ArenaTransforms {
                     break;
                 case ArenaTransform.Remember value:
                     Write(row: value.IntoRowOrdinal, read: true); Vector(source: value.From); break;
+                case ArenaTransform.Point value:
+                    Write(row: value.IntoRowOrdinal); break;
                 case ArenaTransform.SetRay value:
                     Write(row: value.RowOrdinal, read: true); break;
                 case ArenaTransform.Shuffle value:

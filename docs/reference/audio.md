@@ -46,8 +46,8 @@ A world names its score, tunes and patches by rows (`music`, `tunes`,
 referenced document's canonical bytes. `WorldAssetRowLoader` reads the source
 beside the world document that authored the row
 ([paths a document names](../architecture/worlds.md#paths-a-document-names)),
-so a fixture three directories below the repository root names the debug world's tune as
-`../../../worlds/debug/tunes/ambient-tune.audio.json`, and a
+so a fixture three directories below the repository root names the debug world's press tune as
+`../../../worlds/debug/tunes/press-bed.audio.json`, and a
 fixture-only score sits beside the fixture.
 
 `VoiceBabbler` is the same tier's third primitive: `ComputeTriggerTicks`
@@ -246,8 +246,8 @@ changes character spacing independently. Playback ends by three quarters of
 the character interval and tapers its final 48 frames. `formantThousandths`
 controls synthesis only; an authored sample carries its own formants.
 
-The gallery guide keeps synthesis; the map sign uses the committed sample
-bank under `worlds/debug/voices/`. Those six assets were created from the
+The old debug world's guide kept synthesis and its map sign used a committed
+sample bank (prior art in `experimental/debug-world/voices/`). Those six assets were created from the
 repository's synth through `WorldSpeechRenderer`/`audio.render`, with no
 external recording or licensing dependency. See the bank's README for the
 reproduction recipe. Live speech and `audio.render` resolve both sources

@@ -1,8 +1,3 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
-using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
-using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -31,7 +26,7 @@ public sealed class SdfViewsReadinessLawTests {
                 }
             },
         };
-        var source = new FixedFrameSource(frame: Frame(program: Sphere()));
+        var source = new FixedFrameSource(frame: Frame(program: SdfTestFrames.UnitSphere()));
         var films = true;
 
         using var residency = new SdfWorldResidency(
@@ -46,18 +41,7 @@ public sealed class SdfViewsReadinessLawTests {
         // Disposed before the residency, so a failing assertion releases the held build instead of leaving the
         // residency's disposal waiting on it.
         using var opener = new GateOpener(gate: gate);
-        var context = new FrameContext(
-            AccumulatorTicks: 0UL,
-            DeltaTicks: 0UL,
-            ElapsedTicks: 0UL,
-            FrameDeltaTicks: 0UL,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                [typeof(IGpuDeviceContext)] = gpu,
-            }),
-            StepTicks: 0UL,
-            TargetHeight: Extent,
-            TargetWidth: Extent
-        );
+        var context = SdfTestFrames.Context(device: gpu, extent: Extent);
 
         TestLiveness.Until(
             reason: () => residency.NotReadyReason,
@@ -99,36 +83,7 @@ public sealed class SdfViewsReadinessLawTests {
         Assert.Equal(actual: residency.CopyLiveProgramWords(), expected: source.Frame.Program.CopyWords());
     }
 
-    private static SdfProgram Sphere() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return builder.Build();
-    }
-    private static SdfFrame Frame(SdfProgram program) => new(
-        Program: program,
-        ProgramChanged: false,
-        Time: 0f,
-        Views: [new SdfViewSnapshot(
-            Camera: CameraSnapshot.LookAt(
-                fieldOfViewRadians: 1f,
-                position: new Vector3(x: 0f, y: 0f, z: -5f),
-                target: Vector3.Zero,
-                viewportHeight: Extent,
-                viewportWidth: Extent
-            ),
-            Region: new NormalizedRect(
-                Height: 1f,
-                Width: 1f,
-                X: 0f,
-                Y: 0f
-            )
-        )]
-    );
+    private static SdfFrame Frame(SdfProgram program) => SdfTestFrames.Of(program: program, extent: Extent);
 
     private sealed class GateOpener(ManualResetEventSlim gate) : IDisposable {
         public void Dispose() => gate.Set();

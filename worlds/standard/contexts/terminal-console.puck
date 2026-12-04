@@ -144,10 +144,10 @@ function terminalConsoleOverlay(count, toggleSources, closeSources, enterSources
 }
 
 // The consoles of a terminalPlay world's first `count` terminals (a terminal past them has no console, so the console
-// key does nothing there): bodies 0 to `seats` - 1 seeded and up to `capacity` keyed, and the local seats 1 to `seats`
-// typing (a step's input events are read for a literal seat). `keysPerStep` bounds the characters a seat's line takes
-// in one step.
-template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep = 16) {
+// key does nothing there): a body's `terminalConsoleAt` cell is written when it first opens a console. The local seats 1
+// to `seats` type (a step's input events are read for a literal seat, so a visitor's seat has no typing rule: open-items
+// "A rule sweeps one owner's input events"). `keysPerStep` bounds the characters a seat's line takes in one step.
+template terminalConsole(console, count, seats = 4, keysPerStep = 16) {
   let shown = {
     greeting ["type help for the commands"]
     unknown ["not a command here; type help"]
@@ -176,7 +176,9 @@ template terminalConsole(console, count, seats = 4, capacity = 16, keysPerStep =
       }
     ]
     world {
-      table terminalConsoleAt capacity(capacity) {
+      // The cells of the typing seats' bodies are declared, since each typing rule below reads its seat's body by a
+      // literal key; any other body takes its cell when it first opens a console.
+      table terminalConsoleAt {
         for body in range(0, seats) {
           [body] = 0
         }

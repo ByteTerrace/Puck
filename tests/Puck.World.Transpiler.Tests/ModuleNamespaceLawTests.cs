@@ -214,12 +214,12 @@ public sealed class ModuleNamespaceLawTests {
                   }
                 }
               }
-              looks {
-                rows [{
+              looks [
+                {
                   name: "fin", scale: 1, source: creation(prototypeId: fin)
                   motion { cues [], replayFrames: false, secondsPerFrame: 0 }
-                }]
-              }
+                }
+              ]
             }
 
             use swimmer as a()

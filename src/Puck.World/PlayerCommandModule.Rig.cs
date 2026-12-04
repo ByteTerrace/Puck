@@ -1,7 +1,7 @@
 using System.Globalization;
-using System.Numerics;
 using System.Text;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Client;
 
 namespace Puck.World;
@@ -17,7 +17,6 @@ internal sealed partial class PlayerCommandModule {
         format: "0.00",
         provider: CultureInfo.InvariantCulture
     );
-    private static string Point(Vector3 value) => $"({Scalar(value: value.X)}, {Scalar(value: value.Y)}, {Scalar(value: value.Z)})";
     private CommandResult RigHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
@@ -103,9 +102,9 @@ internal sealed partial class PlayerCommandModule {
 
         foreach (var effector in state.Effectors) {
             _ = line.Append(value: $" effector:{effector.Name} weight={Scalar(value: effector.Weight)} planted={effector.Contact} target={((effector.Target is { } target)
-                ? Point(value: target)
+                ? new VectorText(decimals: 2, padded: true, value: target).ToString()
                 : "none")}{((effector.Align is { } align)
-                ? $" align={Scalar(value: align)} normal={Point(value: effector.Normal)}"
+                ? $" align={Scalar(value: align)} normal={new VectorText(decimals: 2, padded: true, value: effector.Normal)}"
                 : string.Empty)} applied={Scalar(value: effector.Applied)} error={((effector.Error is { } error) ? Scalar(value: error) : "none")}");
 
             if (effector.Bones < Puck.World.Authoring.CreationEffectorDocument.MinChainBones) {
@@ -116,7 +115,7 @@ internal sealed partial class PlayerCommandModule {
         if (state.Shape is { } shape) {
             _ = line.Append(value: ((shape.Index < 0)
                 ? $" shape:{shape.Name} none"
-                : $" shape:{shape.Name} parent={(shape.Parent ?? "root")} delta={Point(value: shape.Delta)} turn={Scalar(value: shape.TurnRadians)}"));
+                : $" shape:{shape.Name} parent={(shape.Parent ?? "root")} delta={new VectorText(decimals: 2, padded: true, value: shape.Delta)} turn={Scalar(value: shape.TurnRadians)}"));
         }
 
         // The seat's guess layer, the pose its own view alone draws; the drivers above are the shared pose every other

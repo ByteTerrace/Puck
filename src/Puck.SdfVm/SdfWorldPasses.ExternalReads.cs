@@ -63,7 +63,7 @@ public sealed partial class SdfWorldPasses {
             if (!Fold(hash: ref hash, images: images, read: view.Residency.ScreenRead(reads: reads, screen: tables.ScreenOfSlot(slot: screen), view: view.View))) { return null; }
         }
         if (sampled == ExternalReads.Sky) {
-            foreach (var binding in (frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].SkyViews ?? [])) {
+            foreach (var binding in (view.SnapshotIn(frame: frame).SkyViews ?? [])) {
                 if (!Fold(hash: ref hash, images: images, read: (((binding.Producer is { } producer) && (reads is not null)) ? reads.IndexOf(producer: producer) : -1))) { return null; }
             }
         }
@@ -103,7 +103,7 @@ public sealed partial class SdfWorldPasses {
         foreach (var screen in BitWords.Members(mask: sampled)) {
             if ((view.Residency.ScreenProducerOf(screen: tables.ScreenOfSlot(slot: screen), view: view.View) is { } producer) && !Stands(producer: producer, stands: in stands)) { return false; }
         }
-        foreach (var binding in (frame.Views[Math.Min(val1: view.View, val2: (frame.Views.Count - 1))].SkyViews ?? [])) {
+        foreach (var binding in (view.SnapshotIn(frame: frame).SkyViews ?? [])) {
             if ((binding.Producer is { } producer) && !Stands(producer: producer, stands: in stands)) { return false; }
         }
         return true;

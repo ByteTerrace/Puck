@@ -12,8 +12,8 @@ and what each is working on). Update both when the team changes.
 
 | Session | Machine | For |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | stands in for a consumer: the clean player install, readings against the 2060's bar, a second judge of looks, and code on its own branch |
-| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the Linux and RADV bring-up, then runs and benchmarks on that platform |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end, and the weaker target: each pushed tip checked against its own bars from its clean player install |
+| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD, Vulkan only) | the networking and wire areas end to end, client/server play included, and another OS and GPU family: each pushed tip checked on its platform and joined to the lead's authority as a remote client |
 
 **A partner session's working habits.** A fresh partner session does not know Puck's tooling, so
 the lead's first brief to it names these habits, and the partner re-reads them at each session

@@ -184,7 +184,7 @@ Proposals run serially on the tick thread under the authority gate and never
 straddle snapshot publication. Host preflight scratch remains host-owned;
 queued arms retain source values and host bindings but do not yet retain a
 body target's population generation. These limits and the source-read timing
-choice remain in [the open rule-fault work](../../plans/rule-faults.md).
+choice remain in [the open rule-fault work](../../plans/open-items.md#rule-faults).
 
 ### Outcomes analyzer
 

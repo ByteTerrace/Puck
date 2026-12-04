@@ -265,10 +265,10 @@ test "the vehicles keep to the loop as they lap it" {
   expect {
     absolute(bodyPosition(body, 3, x)) < 14
     absolute(bodyPosition(body, 3, z)) < 10
-    (absolute(bodyPosition(body, 3, x)) > 9) or (absolute(bodyPosition(body, 3, z)) > 5)
+    absolute(bodyPosition(body, 3, x)) > 9 or absolute(bodyPosition(body, 3, z)) > 5
     absolute(bodyPosition(body, 2, x)) < 14
     absolute(bodyPosition(body, 2, z)) < 10
-    (absolute(bodyPosition(body, 2, x)) > 9) or (absolute(bodyPosition(body, 2, z)) > 5)
+    absolute(bodyPosition(body, 2, x)) > 9 or absolute(bodyPosition(body, 2, z)) > 5
   }
 }
 

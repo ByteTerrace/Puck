@@ -43,15 +43,18 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
-**The current goal (the owner's ruling):** frame rate and iteration time had
-the previous week, so this campaign works on other open items, especially
-coupled areas, and solves these three fully with the whole team before
-anything else:
+**The focus (the owner's ruling)** is four areas: networking, cross-world
+composition, the `.puck` language's quality and ergonomics, and general
+health, where every bug or fundamental flaw found is fixed at its cause with
+the engine's long-term health and performance in mind
+([AGENTS.md](../../AGENTS.md#change-is-the-default)). The current wave's goals
+are in [the wave plan](wave.md). Within the focus:
 
-1. **The ship path:** [failing tests to route](#failing-tests-to-route)
-   green, then [the release](#the-release) on Azure with its cache sets, then
-   each partner on a clean player install running alone and against the
-   hosted authority.
+1. **The ship path, part of networking:** [the release](#the-release) on
+   Azure with its cache sets, then each partner on a clean player install
+   running alone and against the hosted authority. Tests stay suspended (the
+   owner's ruling), so a red test is a defect fixed at its cause, never a
+   release gate.
 2. **Networked play** (M1 and M2, [Next](#next) item 4): a seat on another
    machine plays the gallery root as it plays locally, a hosted world
    delivered whole to a client, generated replication records,
@@ -65,8 +68,14 @@ anything else:
    split screen works in networked play, so one to four seats on one machine
    join a hosted authority together, each with its own pane, alongside
    everyone else on that server. The official world meets all of it.
-3. **Cross-world composition:** avatar modules that travel (item 16),
-   transfers and federation, and the mechanisms under the portal-reached labs.
+3. **Cross-world composition:** the moon world as its own package, avatar
+   modules that travel (item 16), and transfers and federation. Portals from
+   the gallery to the labs wait for world linking, which the owner and agents
+   will pair on (the owner's ruling).
+4. **The `.puck` language:** its quality and ergonomics. Spellings that help
+   authors stay and lower to one canonical form (AGENTS.md, "Ergonomic is
+   optimal"); a row's kind may be written as an annotation (`table x: Fixed`)
+   or with `toFixed(...)`, and only a contradiction between them is refused.
 
 **What the three machines are proving (the owner's ruling):** the worlds
 concept, for real. Modules are flexible and reusable by different authors,
@@ -87,61 +96,79 @@ gallery's modules and the standard alongside `worlds/official/official.puck`
 and the labs under `worlds/debug/labs/`. Nothing in `src/`, `tests/` or
 `worlds/` imports from `experimental/`.
 
-Memory and state handling ([Next](#next) item 8,
-[residency](#residency-and-streaming), the scratch context) run beside the
-three. Frame time, bake time and look work wait unless they block one of the
-three; when other work exposes one, it is fixed at its cause, never run as
-its own campaign. Before a finding or a partner's report becomes a lane, the
+General health covers memory and state handling ([Next](#next) item 8,
+[residency](#residency-and-streaming), the scratch context), frame time,
+bake time and looks: each is fixed at its cause when work exposes it, never
+run as its own campaign. Before a finding or a partner's report becomes a lane, the
 lead checks it against this list. The newest report doesn't set the order.
 
-**To continue where the last lead stopped**, in order:
+**To continue where the last lead stopped**, in order. Every session,
+lead or partner, may be fresh and on a new account, with nothing carried
+over but this repository:
 
-1. Read AGENTS.md, then load the orchestration skill. Fast-forward the main
-   checkout to `origin/lead/winter` (the session-start provenance hook names a
-   mismatch), and work from a worktree on `lead/winter`.
-2. Check in on the areas in flight. Each machine owns its areas through to
-   their done line:
-   - **Client/server play** (the Steam Machine partner,
-     [the partners](#the-partners)): [Next](#next) item 4.
-   - **The consumer leg of M1** (the RTX 2060 partner): a player build of
-     the official world, joined to a hosted authority.
-   - **On the lead machine:** the official world, the failing suites, and the
-     stopped lanes' work below, in the goal's order.
-   - Ask each partner for its state with `SendMessage`, and merge what they
-     have pushed.
-   - **Stopped at the owner's reset**, each pushed and waiting on a brief:
-     `lane/official-world`; multi-seat (a design only, with no branch; its
-     step 2 design is the member proof in
-     [a multi-seat client](#a-multi-seat-client), and the four-seat test must use the official world's admission,
-     not a benchmark-staged row), `lane/withdrawal-door` (the scene-proof
-     generation fix is done; the withdrawal reset is unbuilt),
-     `lane/memory-floor` (priority placement in the mesh region; its laws
-     have not run), `lane/quiet-readings` (unbuilt past one project),
-     `lane/dsl-defects` (the transpiler suite down to 9 failures, each
-     needing a language decision), and `lane/sdfvm-red` (the shared fake
-     GPU's handle fix; its render-grid and memory-budget test changes need
-     checking for workarounds). The remaining red suites are Abstractions,
-     DirectX, Shaders, SignedDistance, World.Client, World.Games,
-     World.Presentation and World.Silo, plus the CLI and World test projects
-     the earlier compile error kept from building.
-3. Run the [verification debts](#verification-debts) that run now, in one
-   windowed pass of the labs and the gallery root, and send each failure to a
-   lane.
-4. Make `main` green ([failing tests to route](#failing-tests-to-route)), then
-   start [Next](#next) from the top as lane slots free. Use the
-   [gallery benchmark](benchmark.md#what-the-lead-runs) to judge changes in
-   motion.
+1. Fetch, check that the main checkout holds no unpushed work, and detach
+   it at `origin/lead/winter`, so the session reads the current rules; work
+   from a worktree on `lead/winter` (a partner works on its own branch).
+   Then read AGENTS.md, load the orchestration skill and read its
+   [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
+   the process this team runs by. Find your machine in
+   [the partners](#the-partners) table (the RTX 4070 machine is the lead),
+   find the other sessions with `ListAgents`, and start your machine's first
+   moves in [the wave](wave.md).
+2. Work from [the wave plan](wave.md), already written: its three goals and
+   each machine's first moves, which every lead starts without waiting to be
+   briefed. Name the landing times in your first message to the partners,
+   and land in fixed windows with one combined check.
+3. Three lane branches stopped mid-work at an owner's reset, each ending in a
+   WIP commit; none was rejected:
+   - `lane/withdrawal-door`: its finished first commit (a scene proof stands
+     only in the generation it was issued under) has landed; the withdrawal
+     reset in its second is started but unbuilt, and the hosted world admits
+     no one until it is done.
+   - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
+     reads, tied to `puck measure`, so the verb review (step 5) decides it.
+   - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
+     fix. It conflicts with the tip on a row's kind annotation, which the
+     owner settled: both `table x: Fixed` and `toFixed(...)` are accepted and
+     lower to one form, and only a contradiction is refused. Land its fixes on
+     that rule, dropping any the transpiler work since already covers.
+4. Fix the defect the last windowed boots of the gallery found, which the
+   owner agreed after talking it through:
+   - **The menu rules are refused every tick** (`world.rule.failures` counts
+     thousands of `MutationRejected` within minutes). Per-player rows mint a
+     player's cell on its first write, and growing a row re-lays out the whole
+     arena: `StateArena.ReservationWork` prices that at about 1.6 million units
+     in the gallery, `WorldRuleHost.AdmitGrowth` doubles it for rollback, the
+     growth is refused, and the rule retries every tick. The fix at the cause
+     makes growth cost what it adds: growing one row touches only that row,
+     never relocating every column. Reserving room for the player ceiling at
+     layout can then be an authored option, not the fix. Then check that a
+     `row[$each]` text row mints per body in the live gallery.
+   - **The moon world is its own package** (the owner's direction), owned by
+     neither the gallery nor the debug world: the moon world, rebuilt from its
+     prior art in `experimental/debug-world/`, and the shared frame now in
+     `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
+     destination. The gallery's own moon view was removed (the owner agreed),
+     since the gallery links no other world until world linking.
+5. An agent goes through the `puck` verbs: keep what the team uses (`test
+   --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
+   what does not pull its weight with its docs and tests, fixing AGENTS.md
+   and orchestration wherever they rely on a deleted verb. `puck measure`'s
+   queue held only failed, withdrawn or old answers, and `puck landing
+   handback` went unused.
+6. Read the Azure release run started on the final tip, fix what is red, and
+   push to `main` when it is green. The host release ships only the official
+   package ([the release](#the-release)). Then work [Next](#next) inside the
+   focus, judging changes in motion with the
+   [gallery benchmark](benchmark.md#what-the-lead-runs).
 
-**Focus.** The CPU, GPU and memory foundation and what the owner has placed
-within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
-(engine flaws and performance, the avatar modules, the state solvers and the
-rules engine, client/server play, the hurdles a platform bring-up meets, clean
-small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
-puts proof on the gallery root and the labs. The
+**Proof.** [The debug world's standing](../../AGENTS.md#pucks-purpose) puts
+proof on the gallery, the official world, the fresh debug world and the labs.
+The
 [gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
-**Lanes.** AGENTS.md sets the limit: five lanes on the lead machine and four
-on each partner, Codex and Antigravity counted with Claude and given coding
+**Lanes.** AGENTS.md sets the limit (three lanes on the lead machine, two on
+each partner), Codex and Antigravity counted with Claude and given coding
 lanes as well as reviews. The non-Claude lanes
 alternate between Codex and Antigravity, and orchestration holds the
 [Codex](../../.claude/skills/orchestration/SKILL.md#codex-lanes) and
@@ -191,14 +218,15 @@ Steam Machine, RADV (`steam-machine` profile: 1920×1080, 60 FPS, 6 GiB device /
   its bar at 60 FPS at 1920×1080 with 6 GiB device and 8 GiB host memory.
 
 Older readings that still frame the bars:
-- **City simulation** (`worlds/debug/city.puck`, 1,920 citizens and 100
+- **City simulation** (`experimental/debug-world/city.puck`, prior art, 1,920 citizens and 100
   vehicles, headless): the quiet RTX 2060 read about 22.5 Hz against 30
   before the CPU work on the authority's step ([the CPU frame](#the-cpu-frame),
-  item 6), and has not been read since.
-- **The moon:** `world.benchmark run moon` flies the round trip, but not
-  continuously yet. The valley's exposure blows out above about 1,500 m, the
-  valley drops out of view below at the seam, and the crossing stalls
-  ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)).
+  items 3 and 14), and has not been read since.
+- **The moon:** the round trip flew only in the old debug world (prior art),
+  and not continuously: the valley's exposure blew out above about 1,500 m,
+  the valley dropped out of view below at the seam, and the crossing stalled
+  ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)). The
+  moon package (the wave's goal 3) rebuilds it.
 - **The last release on Azure** predates every change of this campaign. The
   player channel is held with no mesh cache set ([the release](#the-release)).
 
@@ -206,12 +234,16 @@ Older readings that still frame the bars:
 
 Two partner machines own full areas and validate and benchmark changes so the
 lead machine's GPU is not the bottleneck. Each is a remote Claude session the
-lead messages by name (`SendMessage`; `ListAgents` shows whether it is connected):
+lead messages by name (`SendMessage`). Sessions can start on new accounts
+with new names, so a lead finds them with `ListAgents` by the machine each
+names, and the session names below are the last ones seen. Nothing in the
+plan depends on an earlier session: every lead works from this file and
+[the wave](wave.md).
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
-| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | first, bringing Puck's GPU path up on it; then runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | the networking and wire areas end to end, client/server play included; each pushed tip checked on Linux, AMD and RADV and joined to the lead's authority as a remote client; bringing Puck's GPU path up on it; runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
 and on RADV, so platform bring-up hurdles it meets come first
@@ -224,8 +256,9 @@ alone and joined to a remote host. Until it does, the partners take their
 baseline readings of `worlds/gallery/gallery.puck` from a local Release
 build of the integration branch, labelled as developer builds.
 
-Hand a partner a pushed branch and a brief with the exact checks and
-conditions, and have it report before and after under the same conditions,
+A partner verifies the pushed tip after each landing, never individual
+branches ([work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team)).
+A before-and-after reading is taken under the same conditions,
 with the clock, the render scale and the settled state recorded. A partner
 cannot see the text of the owner's permission prompts.
 
@@ -238,19 +271,20 @@ the full text):
   first and does nothing until the lead answers. A partner once packaged the
   gallery by copying `worlds/` with the debug world deleted, and booted an
   authority by hand when its MCP start was refused. Both were reversed.
-- **Work only on the current goal** (Start here, above). Before acting on a
-  finding, check it against the three items; frame, bake and look work wait.
+- **Work inside the focus** (Start here, above, and [the wave](wave.md)).
+  Before acting on a finding, check it against the wave's goals; a flaw found
+  along the way is fixed at its cause under general health.
 - **Timing only under a quiet lease.** A reading taken without one is marked
   "no verdict".
 - **Never compile, validate, boot or test `experimental/debug-world/`** or any
   other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
-- **Lanes:** each partner runs up to AGENTS.md's cap of four. Every lane
-  branches from the integration tip, never from another unmerged lane's
-  branch. Stacked branches carry unreviewed work into whichever one merges
-  first: an always-on arrival ground test reached the tip that way, through a
-  tooling branch built on the arrivals branch. A lane that needs another
-  lane's work waits for it to merge.
+- **Lanes:** each partner runs up to AGENTS.md's partner cap. Every lane
+  branches from the integration tip, except one whose brief names a
+  dependency on another unmerged lane: it starts from that lane's branch, and
+  the two land in the same window, so no unnamed work rides along (an
+  always-on arrival ground test once reached the tip unnoticed through a
+  tooling branch built on the arrivals branch).
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
   `lead/winter` checked out and builds its own work on `p2060/*` or
@@ -270,19 +304,19 @@ the full text):
   openings change (level-3 painting openings feed the irradiance volume)
   is merged; its before and after timings were taken outside a quiet window
   and wait for a quiet re-reading.
-- **Steam Machine:** client/server play. `--authority-namespace` is merged.
-  `lane/wire-records` (generated wire codecs for every checkpoint section, a
-  domain cap on every list, and the seat's own body sent as its difference
-  from the continuation the owner holds) waits to
-  merge; its verification runs (a headless gallery-root boot, a checkpoint
-  round-trip state hash, own-body prediction over a remote seat) are the
-  lead's. A loopback join of gallery-root showed four red steps: the visitor spawns at the world origin,
-  driving moves the remote body almost nowhere (both the RTX 2060's, on
-  `p2060/remote-join`), the client draws no gallery geometry, and a plain
-  `--connect` without the namespace is refused. The client draws the gallery
-  once its routed scene has baked; what kept it from settling was its own boot
-  world's residency, which no seat read but which kept baking and holding
-  memory until the host residency parked like any other (`steam/host-residency`).
+- **Steam Machine:** client/server play. `--authority-namespace` is merged,
+  and so is the wire-records lane (generated wire codecs for every checkpoint
+  section, a domain cap on every list, and the seat's own body sent as its
+  difference from the continuation the owner holds); its verification runs (a
+  headless boot of the gallery root, `worlds/gallery/gallery.puck`, a
+  checkpoint round-trip state hash, own-body prediction over a remote seat)
+  are the lead's. A loopback join of the gallery root showed four red steps.
+  Two have merged fixes that no live join has confirmed yet: a remote human
+  now arrives at the world's seat spawns rather than its origin, and the
+  client draws the gallery once its routed scene has baked, now that its own
+  boot world's residency parks like any other. Driving still moved the remote
+  body almost nowhere, and a plain `--connect` without the namespace was
+  refused.
   The self-admit work is merged; the workarounds it left (filtered mesh runs
   composing before admission, and a `lease quiet` that cannot hold an
   MCP-started World) are proper-fix work.
@@ -398,15 +432,27 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 
 ### The release
 
-The Azure release keeps running while the gallery is the focus, and a red run
-is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
+The Azure release is part of networking, and a red run is fixed as ordinary
+work; until Puck leaves greenfield the lead deploys from `lead/winter`
+whenever that helps, without asking ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
-and `AzureCommand.HostedWorldSource`), which composes the gallery package's
+and `CliPaths.OfficialWorld`), which composes the gallery package's
 modules. The
 hosted store's world identity changed with it, so the first deploy of this
 change starts the official world on a fresh store. A deploy recovers from
 whatever its predecessor left
-([CI](../development/ci.md#world-maintenance-and-recovery)). To run a release:
+([CI](../development/ci.md#world-maintenance-and-recovery)).
+
+The host release ships only the official package. `world host build`
+(`WorldHostCommand`) copies `worlds/official` into a flat `worlds/`, so every
+official machine, which names its cartridge under `../gallery/cartridges/`, is
+hosted with no cartridge (the silo now checkpoints such a machine as empty
+rather than refusing). The fix plans the host release from `WorldShipment.Of`,
+as `world player` does: every package the composition reads, laid out under
+`worlds/<package>/`, with the silo's document directory and the Azure layout
+following it.
+
+To run a release:
 
 1. Run the bulk window on the head, and produce each backend's cache set for
    the commit being pushed
@@ -433,7 +479,9 @@ whatever its predecessor left
 
 ### Failing tests to route
 
-Making `main` green comes first. Triage each failure by cause: update a test to
+Tests stay suspended (the owner's ruling, because agents take them as gospel
+and stop refactoring), so these failures gate nothing. Each is still a
+defect fixed at its cause under general health. Triage each failure by cause: update a test to
 the behaviour it now meets, and delete it only when the behaviour it pins is
 gone. Then run full-solution Release verification across the remaining
 projects, and push `main` once a bulk window and the Azure release pass.
@@ -523,8 +571,8 @@ On the labs and the gallery root:
   (`ContentAddressedLruCache`), and pinned-exposure tier stills comparing
   specialized and interpreted shading.
 
-Items 1 to 9 below were written against the retired debug world
-(`worlds/debug/debug.puck`), which is never compiled, booted or validated
+Items 1 to 9 below were written against the old debug world, now prior art
+in `experimental/debug-world/`, which is never compiled, booted or validated
 (`AGENTS.md`); port any unmoved subject into `worlds/gallery/gallery.puck`,
 a lab under `worlds/debug/labs/`, or `worlds/standard/` and run the check there
 instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
@@ -549,7 +597,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 2. **The readings that rank [Next](#next).** On a quiet machine, with no lane
    building:
    - The frame bar:
-     `puck lease quiet --wait 600 -- puck benchmark --route debug --backend directx vulkan`
+     `puck lease quiet --wait 600 -- puck benchmark --route gallery --backend directx vulkan`
      (its window defaults to 2560 by 1440).
    - The frame thread, during that route:
      `dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time`, and
@@ -627,7 +675,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
    a backend at 2560 by 1440 with `--debug-layers`, bakes and lighting
    settled, `world.cadence off`, `world.rates off`, `world.gpu-timing on`:
    - `world.gpu-timing` at the stage standing, at the hall's level 0 and on
-     the lawn, then over `world.benchmark run debug`: `sdf.world$surface`
+     the lawn, then over `world.benchmark run gallery`: `sdf.world$surface`
      (under 1.2 ms), `sdf.world$views-probes` (under 0.8 ms), and
      `sdf.world$resolve` moving and standing, each beside the frame's total.
    - The shadow classes change no image: `world.rate pause`,
@@ -710,16 +758,17 @@ one says so:
 
 - **M1: the hosted world is served on Azure and the RTX 2060 plays in it as a
   consumer.** It is met when a release installed through the launcher joins
-  the hosted authority, shows the served world (`gallery-root` and its
-  composition) there, and meets the 2060's own bars.
+  the hosted authority, shows the served world (the official world,
+  `worlds/official`, which composes the gallery package) there, and meets the
+  2060's own bars.
 - **M2: four-player split screen on the RTX 4070, all four seats joined to
   one remote host.** It is met when one client process carries four seats,
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**Before the list: make `main` green.** The failures in
-[failing tests to route](#failing-tests-to-route) are triaged by cause, and
-`main` is pushed once a bulk window and the Azure release pass. Lighting that
+**Before the list:** `main` is pushed once a bulk window and the Azure
+release pass; the failures in [failing tests to route](#failing-tests-to-route)
+are fixed at their causes but gate nothing. Lighting that
 reports and converges truthfully is item 11, the gallery's frame time items 7
 and 10, and the one native-capture gap left, the one-command showcase take, is
 in [media and capture](#media-and-capture).
@@ -813,7 +862,7 @@ and is reached through a portal on level 3 of the gallery:
      artist), and every look value is authored in the standard package, never
      baked into the engine. It fills the [water](#water) packet's engine gaps
      5, 6 and 9 where the scene needs them.
-  2. **Then the loop**, which the debug world started (`worlds/debug/water*.puck`,
+  2. **Then the loop**, which the debug world started (the prior-art `experimental/debug-world/water*.puck`,
      the source to port from): melt feeds the fall, the fall feeds evaporation,
      evaporation feeds the weather.
 - **See-through lens, and its lab** (the owner's request): a view a player turns
@@ -917,7 +966,7 @@ and is reached through a portal on level 3 of the gallery:
 - **Curvature-driven paint draws per triangle:** `surface.curvature` is constant across a triangle (the gradient of
   linearly interpolated normals). So paint driven by curvature draws triangle-shaped patches: barkFace's collar and
   age, and weathering's `edge`. A smooth curvature, from the field or interpolated per vertex, fixes all of them.
-- **Dense forest lab:** the debug world's forest (`worlds/debug/forest*.puck`
+- **Dense forest lab:** the debug world's forest (the prior-art `experimental/debug-world/forest*.puck`
   and `forest.md`, with [dense landscapes](#dense-landscapes)) as a forest
   dense enough to stress instancing, streaming, shadows, foliage and its
   memory bar. It gets its own benchmark route, built on the gallery routes'
@@ -1078,8 +1127,9 @@ each engine piece is proven in the lab before the exhibit uses it.
     readings, the field queries' build order, the cold-bake churn with a
     `gc-verbose` trace deciding the collector's settings, and the tick's
     crowd costs. Success line: the frame thread under 3 ms in the gallery at
-    2560 by 1440, and the city's headless authority at 30 Hz on the quiet
-    RTX 2060.
+    2560 by 1440, and a crowded world's headless authority at 30 Hz on the
+    quiet RTX 2060 (the city that read it is prior art; a live crowd lab
+    takes its place).
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling; owned
     by the lead machine's Claude lane). Per-family-member verdict caches,
@@ -1168,7 +1218,7 @@ measured.**
 26. [high, before the hosted world admits players] [Security review](#security-review):
     the write door's remaining leaks, then
     [disclosure](disclosure.md#the-build-order)'s next steps and what
-    [rule faults](rule-faults.md) lists as not built.
+    [rule faults](#rule-faults) lists as not built.
 27. [high] [Edit to running](#edit-to-running-hot-reload-and-boot):
     [the authoring loop](iteration/authoring-loop.md#build-order)'s step 5.
 28. [high] [Residency and streaming](#residency-and-streaming):
@@ -1359,8 +1409,10 @@ Open calls, each with its sides:
 - **A companion's wait at a door** while its hop home stays pending: the
   player may wait for it, or goes on alone and is told
   ([custody protocol](companion-redesign.md#10-owner-calls)).
-- **Transmission's looks and the Steam Deck's budgets**, each with the
-  design's choice first ([the plan's calls](transmission.md#the-owners-calls)).
+- **The Steam Deck's transmission budgets**, with the design's choice first
+  ([the plan's calls](transmission.md#the-owners-calls)). Transmission's
+  looks are authored values, never an owner call (AGENTS.md, Authors rule):
+  the lead sets them and the owner corrects them as art lead.
 - **The streaming plan's two questions**, which have defaults and block no
   step: how pressure feels on a turn, and what a character shows at its floor
   ([the plan](streaming-and-memory.md#the-owners-questions)).
@@ -1607,8 +1659,8 @@ parity across machines, and the unbuilt steps above.
   rental handheld's screen. The portals' panels join
   the controls once the library is wired (`panelControls`).
 - [high] **Cross-machine `gallery-quick` prediction and authority clock lag.**
-  On a Steam Machine seat playing `gallery-quick` against a `gallery-root`
-  authority on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
+  On a Steam Machine seat playing `gallery-quick` against an authority serving
+  the gallery root (`worlds/gallery/gallery.puck`) on the RTX 4070 (`puck benchmark serve` and `--pair-bundle`), every
   correction lands in the carriers, every restore is inexact, and the
   authority's clock falls behind the seat's. Fix client prediction and
   authority/client clock sync until prediction and correction counters hold on
@@ -1616,8 +1668,8 @@ parity across machines, and the unbuilt steps above.
 
 - [high, M1] **A player's seat in the hosted world, seen on the deployment.** A
   closed rewind group admits a signed-in player's party as a guest
-  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests),
-  [design note](closed-group-players.md)), and a law boots a silo, its issuer and
+  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests)),
+  and a law boots a silo, its issuer and
   a client in one process to show the join, a capture with the player present,
   the restore and the client's rejoin
   (`WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`).
@@ -1626,8 +1678,11 @@ parity across machines, and the unbuilt steps above.
   and its seat's body arrives in the hosted world. That deploy resets the
   hosted store, since the checkpoint layout and the federation wire key both
   moved.
-- [medium] What the guest design leaves unbuilt, each named in
-  [the design note](closed-group-players.md#where-the-guarantee-stops):
+- [medium] What the guest design leaves unbuilt. Where its guarantee stops by
+  design: a player is who the issuer's sign-in says; what a group's rules gave
+  a guest ends with its body; a client offline past the reconnect grace comes
+  back to a new body at the spawn; a restore taken mid-hop inside the group is
+  refused at capture; and code inside the silo is trusted. Unbuilt:
   - A client whose issuer replaces its root mid-run is told its session ended
     and must be started again (`IssuedKeySigningOracle`). Carrying the running
     client over to a session under the new root needs the boot authority to
@@ -1930,7 +1985,7 @@ This packet holds the defects beside the memo.
   - [low] `WorldSessionSceneEmitter` and `WorldAdjacencySceneEmitter` still
     allocate the avatar material arrays.
 - [high] Kit bodies' advance stays serial, and it is most of the creature
-  garden's tick (`worlds/debug/garden-crowd.puck`, the parallel tick's forcing
+  garden's tick (the prior-art `experimental/debug-world/garden-crowd.puck`, the parallel tick's forcing
   workload), so the per-partition kit transaction, not the rigid step (T2),
   carries the parallel tick's main gain. A kit body's advance is one arena
   transaction on the one journal: `BeginKitStep` opens a scope, validation
@@ -2471,8 +2526,7 @@ Remaining detailed findings and smaller cuts in this area:
   (`SdfMeshPathBake`'s `Keeps` and `Place`), and the landing stage may judge
   its error in clamped units, several times more lenient than the field's.
 - [medium] The bake closure reaches code that decides no content, so editing it
-  moves the store identity: `CameraSnapshot` and `SweptBox`,
-  `CodeDerivedTable`, and a group's `Outcome` text literals, which only the
+  moves the store identity: `CameraSnapshot`, `CodeDerivedTable`, and a group's `Outcome` text literals, which only the
   done line reads. A field the bake's code only writes (a counter set in the
   constructor) still moves the constructor's IL. Make them stop types or
   values the report words (`SdfMeshBakeReport`), with a scratch-edit check
@@ -3362,7 +3416,7 @@ frame and the pixel-pass gap at locked clocks.
   have the door refuse it while recording. GPU lifetimes are a review-only
   hazard class.
 - [medium] **One Direct3D 12 device hang on the RTX 2060, undiagnosed.** A
-  benchmark route (`world.benchmark run debug loops 2`, 1920 by 1080,
+  benchmark route on the old debug world (`world.benchmark run debug loops 2`, 1920 by 1080,
   `world.device-profile rtx2060`) lost its device once with
   `DXGI_ERROR_DEVICE_HUNG` in loop 2's garden painting chapter, and later
   routes have not repeated it. If it recurs, keep the World's stderr log and
@@ -3405,7 +3459,7 @@ frame and the pixel-pass gap at locked clocks.
 - [medium · unconfirmed] The World descriptor set is one per ring slot,
   rewritten in place when the binding revision moves
   (`SdfWorldTables.WorldSet`), on the argument that no revision changes
-  mid-frame; `ScreenContent` bumps the revision in two places not shown to run
+  mid-frame; `SdfWorldTables.ScreenContent.cs` bumps the revision in two places not shown to run
   only between frames. Prove it or move the bump to the frame boundary.
 - [medium · unconfirmed] Vulkan's GI trace fell behind on a running debug
   World (`[sdf.mesh-gi] behind`, relit far under needed) and printed no `done`
@@ -3616,7 +3670,7 @@ item 1).
   luma steps, along depth and ink edges, through glass and beside it; every
   pixel near glass holds a complete glass window there
   ([glass](../rendering/sdf/handbook/frame-rendering.md#glass-after-the-opaque-image)).
-  Recipe: gallery-root,
+  Recipe: the gallery root (`worlds/gallery/gallery.puck`),
   `view.override camera look 52 10.65 18.4 59.7 8 27 74`, day held,
   temporal on, simulation paused, a 17-frame presented burst, whose range
   line and map count it. Judge the still region alone: a capture's changed-pixel
@@ -3635,6 +3689,15 @@ item 1).
   lift held open at level 3. No far-shadow, GI or screen refresh is proved
   responsible. Re-measure it with the display on at a quiet cadence, refresh
   holds active, on both backends.
+- [medium] Five changes [the temporal stability study](rendering/temporal-study.md#the-ranked-changes)
+  ranked, none built, each with its check there: a shadow ray per screen cell
+  for traced ranged lights (the probe-sized orange floor patches with
+  sawtooth edges; a cheaper first step stores a fractional light share per
+  probe); brightness-weighted taps in the moving resolve only; restarting a
+  still pixel's window when a light that reaches it moves while its draw does
+  not (confirm the defect first); naming the views limiter by a GPU capture
+  before cutting its live registers; and ramping a probe's relight, only if a
+  day-cycle burst shows the pulses.
 
 ### Standing passes
 
@@ -3920,7 +3983,7 @@ intent is in its guide.
   product the release accepts that carries no paints.
 - [high] The caldera water fails its reference
   ([caldera pack](../game/art/caldera-water-pack/README.md), intent in
-  `worlds/debug/debug.md#water`). The glacier (`glacierMass`) is rebuilt as
+  the prior-art `experimental/debug-world/debug.md#water`). The glacier (`glacierMass`) is rebuilt as
   one convex tongue of arc-bent slabs under snow lenses with layered slots, a
   lobed scalloped toe and a melt channel, and awaits its look critic; the falls are a flat translucent
   slab with visible tile seams and an opaque white impact disc; the pool is
@@ -4027,7 +4090,7 @@ these are the defects it does not.
   A4's outcome does not name it yet.
 - [high] Small stones and grooves in a wall sector bake at the sector's coarse
   cell, so the north-west wall's trough floor and moraine ridges
-  (`worlds/debug/glacier-site.puck`) read as hard facets from the valley
+  (the prior-art `experimental/debug-world/glacier-site.puck`) read as hard facets from the valley
   floor. The lake's stones are creations of their own for that reason, at a
   preview cost of about 650,000 triangles for the cobbles and boulders. A near
   cell for the trough, or a creation of its own for the cradle, would carry
@@ -4049,7 +4112,7 @@ these are the defects it does not.
   stage 4, so stages 4 and 5 look alike and the stage ticks need revisiting;
   the river groups' vertex count is unshown; a dark strip at the river-pool
   junction is unconfirmed.
-- [medium] The debug-world arc scenario (`worlds/debug/water-arc-tests.puck`)
+- [medium] The debug-world arc scenario (the prior-art `experimental/debug-world/water-arc-tests.puck`)
   ran for hours without a verdict; the chain-only twin passes in minutes. Run
   the arc at `water.speed` if the chain's numbers are speed-invariant, or
   profile what the full world ticks that the chain does not.
@@ -4131,7 +4194,7 @@ door frames. Nothing of the plan is built.
   it lands out of those frames. The fall and the pair were two paintings each in
   `worlds/gallery/painting-room.puck`, led back into the gallery through a `self`
   reference, and held the row-clipping sweep stops (`portal-rows-*`) that
-  `worlds/debug/portal-rows.puck` still stands a witness for.
+  the prior-art `experimental/debug-world/portal-rows.puck` still stands a witness for.
 - [medium] A door on a row whose position reads a state cell fires where the
   row first stood: the face catalog caches its frame (`WorldFaceCatalog`).
   Step 1 fixes it, and its lane first writes the scenario that fails today.
@@ -4299,7 +4362,7 @@ Federation and transfers:
   [valley and moons](valley-and-moons.md#phases)' phase 6 says held input
   carries exactly once. Carry it through the seat's existing command path,
   never a second input route.
-  The seam walk's routes (`worlds/debug/walkthrough-tests.puck`) press the
+  The seam walk's routes (the prior-art `experimental/debug-world/walkthrough-tests.puck`) press the
   stick again every 15 ticks to get across, so the instrument cannot show
   this defect or a regression after it is fixed: when it lands, a hold-once
   leg per crossing replaces the re-press.
@@ -4429,7 +4492,7 @@ grow:
   Decide each cap from the shard and interest design above, and give ingress
   a per-connection bound that refuses by name.
 - [high] Two tick passes follow the awake population, not the bodies that
-  moved. On `worlds/debug/garden-throng.puck` (10,008 bodies, every one
+  moved. On the prior-art `experimental/debug-world/garden-throng.puck` (10,008 bodies, every one
   awake, about 2,500 advancing a tick under its kits' autonomy cadence)
   `world.tick.fact-slots` reads about 10,100 a tick and
   `world.tick.perception-points` about 20,100.
@@ -4716,7 +4779,7 @@ findings are answered in decision 3a. Then the researcher brief's priorities
 - [medium] Bound aggregate retained bytes across worlds, guests and compiled
   modules, and give a single native WAT conversion or compilation a CPU
   deadline or a peak-workspace bound
-  ([priorities](../development/security-review-reference.md#independent-review-priorities)).
+  ([priorities](../development/security-review.md#independent-review-priorities)).
   `WasmModuleLoader` uses only the LRU's entry capacity, and `AddonInstance`
   retains its module after store disposal, so eviction cannot release a
   module's byte charge while a guest holds it.
@@ -4886,11 +4949,50 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   The sheet also proves a firing closes its own gate in two shapes only
   (`RuleResponse.ClosesItself`); a transition written another way is priced as
   firing every tick.
-- [medium] **Expose constraint solving and stream/sketch primitives in the rules
-  and state language.** `Puck.Maths` already provides `BooleanSatisfiability`
-  and `BottomKSketch`. Constraint solving is designed and exposed with the
-  first puzzle-style table; event-stream patterns and set sketches wait for a
-  live consumer.
+- [medium] **Finite solves past the three built plans.** `solveFinite`
+  compiles to compatibility, assignment and knapsack plans
+  ([decision](../decisions/state-and-language.md#finite-solves-keep-the-structure-that-makes-them-cheap)).
+  Open:
+  - Read repair against a cold solve on target hardware, in the lead's quiet
+    window: the formation lab's dense 16-by-64 case, with unchanged inputs,
+    one occupied target closed, broad closures, infeasibility and exhaustion,
+    reporting p50, p95 and p99, missed tick deadlines, allocations and the
+    solver counters. On the headless fixture repair spent 145 solver
+    operations against 2,584 but its p95 was worse, so repair is not promoted
+    on its median or its work count. A cold or warm choice made from local
+    timing must never change which optimum is published.
+  - The compatibility model has no objective: unary costs per value would turn
+    its search into branch and bound over the same propagation. Decide it with
+    an author who has the problem.
+  - A typed constraint model shared across the three waits for a second
+    independent workload; it keeps the kinds, objective order and dependencies,
+    and comes with a compiler explanation and a law that turns a qualifying
+    model into a non-qualifying one. It keeps `allDifferent`, reachability and
+    arithmetic bounds as distinct operations rather than opaque predicates, and
+    a lexicographic objective ("most cover, then least movement") as an exact
+    tuple, never a packed difference. Models maintained in a chain link in
+    dependency order: `ArenaSearch.ResolveStampRows` drops installed jobs'
+    output rows from the stamps, so copying it unchanged would lose a
+    downstream model's read of an upstream one's output. Asynchronous solving,
+    if it comes, binds each proposal to the versions of every input it read
+    and rechecks them before publishing.
+  - `Puck.Maths`' `BooleanSatisfiability` and `BottomKSketch` are not exposed:
+    event-stream patterns and set sketches wait for a live consumer.
+- [medium] **A misspelled member read is silent.** Reading a member a
+  compile-time object lacks yields nothing (`DocumentLowering.ReadIndex`
+  returns the absent member as null), and a dotted name whose head resolves
+  to nothing lowers to its own text (the `MemberAccessExpressionNode` arm's
+  last `return`), so `look.fil` or `lookStaton.aim` fails late or not at all.
+  CUE, Nickel, Pkl and KCL all refuse a field their schema lacks. Make the
+  read refuse with the nearest names (`DocumentNearestNames` already ranks
+  them), mark an intended optional read with `??` (`look.fill ?? 1`), and
+  sweep `worlds/` for reads that rely on absence (`puck migrate` can rewrite
+  them and prove the document unchanged). A declared shape (`type Look =
+  { aim: Point, halfHeight: m, fill: number = 1 }`, compile-time only, lowered
+  to nothing) is the second step, reusing the binder annotation grammar the
+  template and function parameters now share. Check: a misspelled member read
+  of a `let` object refuses with the right name suggested, and every world
+  under `worlds/` compiles to the same document after the sweep.
 - [low] `puck registry --check` reported two unclassified document members at
   its last reading, `navigation.areaTypes` and `navigation.profiles[].exclude`.
 - [medium] The syntax tree's walks are generated from one description of a
@@ -4922,12 +5024,55 @@ what they leave open:
   classifies fields by name and holds no compound dimension, so a speed or an
   angular rate field (`moveSpeed`, a sky layer's `spin`) admits no unit. Deriving
   each field's dimension from the model (`WorldModelShape`) rather than its name
-  would let a field declare `m/s` and close the name heuristics.
+  would let a field declare `m/s` and close the name heuristics. The same
+  table can carry a local length: an anchored offset is in a creation's local
+  unit `u` and a placement's scale in `m/u`, so a station camera that scales an
+  already scaled offset is a dimension error (PUCK025) rather than a view that
+  sits in the wrong place.
 - [medium] An ambient audio bed (`WorldSpeaker.Bed`) is a sphere with its own
   centre and radius, so it cannot name a place's box as a navigation domain does
   (`region`). A bed that names a placement's region needs a box envelope (the
   listener's distance to the box) in the mixer; no residency region exists yet,
   and one takes the same reference when it is built.
+
+### Rule faults
+
+Owner: state lane · medium · Next: the queued arm's body generation.
+
+What the [rule-fault design](../decisions/state-and-language.md#rule-faults)
+leaves unbuilt, differing or unmeasured. The reference owns
+[outcomes and absence](../reference/state/expressions.md#constant-folding-and-faults),
+[journaled firings](../reference/state/rules.md#make-a-firing-atomic) and
+[the install boundary](../reference/state/hosting.md#the-install-boundary).
+
+- [medium] A queued arm keeps its source outcomes and host bindings but not a
+  body target's population generation, so a body index reused by an install
+  can silently retarget the arm. `WorldRuleHost.ProposedPairLive`'s
+  generation check does not cover queued arms. Carry the identity and check it
+  at delivery. Check: a queued body delivery across an install that retires
+  and replaces its target.
+- [medium] Host preflight scratch stays on `WorldRuleHost`, outside the
+  evaluator's proposal, and relies on serial host reuse. Move per-firing
+  scratch into the proposal. Check: after a nested firing and after a refused
+  preflight, no proposed unit or binding survives into the next firing.
+- [medium] When a queued arm reads its sources differs from the design.
+  `RuleEvaluator.ProposeEffects` reads `IRuleEffect.Sources` in the preflight
+  loop after every reversible effect and the continuation, so
+  `emitCue(key: x); x = 5` reads 5; the design read each source just before
+  its arm's authored position. Choose the author contract and make the
+  evaluator, the reference (which describes the late read) and the
+  spelling-equivalence examples agree. Either timing keeps one source read
+  reused at delivery.
+- [low] Unmeasured: `WorldRuleHost.ProposedPairLive` materializes the arena
+  when common effects queue a document row and the option has a neighbour
+  candidate, and every option with a candidate walks placements for the
+  cell-driven forecast. Count allocations and decision work on an
+  effects-heavy headless run to decide whether it needs work. Measure
+  `StateExpressionKernels` on `Literal`, `Direct` and `ComputedKey` for
+  `DependentChain` and `IndependentEvaluations`, with successful, absent,
+  faulted and short-circuited variants, allocations and the return
+  convention's disassembly, on Windows and Linux; timings go to the lead's
+  quiet window.
 
 ### Maths
 
@@ -5601,7 +5746,7 @@ that stops compiling.
   `SdfKernelHeaderReadLawTests`, `SdfLightAndSkyLayoutLawTests`,
   `SdfPassBindingLawTests`; SignedDistance `SdfEncodingProbeLawTests`; Shaders
   `ShaderRegisterBindingLawTests`, `ShaderFrameBlockLawTests`), and the
-  classes verbs run by name (`EntraWorldAuthenticatorTests`,
+  classes verbs run by name (`EntraSignInTests`,
   `WorldSiloDefinitionLawTests`, `WorldSiloLifecycleLawTests`).
 - Find what removed live run directories during one concurrent CPU run:
   `Puck.World.Tests` and `Puck.World.Silo.Tests` crashed at exit because their
@@ -5850,9 +5995,8 @@ validation that makes the skill suites believable.
   `hub-and-saves.md`'s M1 narrative; `acceptance-laws.md`'s implemented
   fixtures; `machines-and-cartridges.md`'s "In place:" status;
   `editor.md`'s red-leg law tests; and reference moves owed:
-  `records-and-pools.md` sections 1 to 4 to `docs/reference/state`,
-  `updater-policy.md`, editor E5 and E9, the demand tiers' invariants, and
-  water's "as built" sections.
+  `records-and-pools.md` sections 1 to 4 to `docs/reference/state`, editor E5
+  and E9, the demand tiers' invariants, and water's "as built" sections.
 - [low] The hazard detectors' follow-ups: mark the next replaceable family (a
   GPU device lost and recreated is the likely one); triage `puck scan --only
   clones` below its heaviest thirty clusters; a C# and HLSL formula pair has
@@ -5896,7 +6040,7 @@ their lane order; this packet keeps the single duplicates and leads.
 - Two rule vocabularies spell an engine enum the same way: `WorldKinematicsVocabulary` and `WorldNetVocabulary`
   (`Puck.World.Schema`) each keep a name array in enum order with `All`, `TryResolve` by `Array.IndexOf` and `KindOf`. One
   generic name table over the enum (names, resolve, kind) serves both and the next reading a rule takes.
-- Go and Reversi (`worlds/debug/go.puck`, `reversi.puck`) are whole documents of the gallery's board game room, so the board
+- Go and Reversi (the prior-art `experimental/debug-world/go.puck`, `reversi.puck`) are whole documents of the gallery's board game room, so the board
   games lab (`worlds/debug/labs/board-games.puck`) cannot stand them: each imports the gallery's shape catalog, derives its
   body slots from `galleryPopulation` and the other tables' counts, grants `Drive` over those absolute body indices and
   stands at level-2 coordinates. Making each a game station's game (as chess is, on the station's holodeck) lets the lab
@@ -5923,12 +6067,9 @@ their lane order; this packet keeps the single duplicates and leads.
   (`PuckPrinter.Writer.TestGivenItems`, `TestWhenItems`, `TestExpectItems`), a trivia case and an expansion
   (`WorldDocumentEmitter.GivenLines`, `WhenLines`, `ExpectLines`). One generic loop node over the block's item type,
   with one parser and one expansion, replaces the three.
-- Operand source syntax has two printers: `ExpressionSpelling.PrintSyntax` (atoms printed by a callback, a nesting
-  check) and `PrintSourceNode`, the `SyntaxNode.Print` path for source nodes, so every new source node (`SourceList`,
-  `SourceLet`) is printed twice. One printer with the atom callback serves both. The other walks already ride
-  `MapSourceChildren`/`SourceChildren`; `PuckSyntaxRewriter.RewriteOperandSyntax` and
-  `PuckLinter.CollectOperandReferences` still switch over every node because each child's form differs, which a
-  form-aware child walk would fold in too.
+- Operand source syntax prints through one printer (`ExpressionSpelling.PrintSource`), but two walks still switch
+  over every source node because each child's form differs: `PuckSyntaxRewriter.RewriteOperandSyntax` and
+  `PuckLinter.CollectOperandReferences`. A form-aware child walk would fold both in.
 - `DocumentScope.TryLowerBindingAt` answers a let placed at a position as a `DeepClone` of its memo, outside the
   budget's copy door (`DocumentEvaluationBudget.Take`), so the copy is charged only by the caller's `Adopt` and drops
   the `NoteWrittenBeside` records the door carries. Answering the memo borrowed and letting `LowerValue` take it would
@@ -5964,7 +6105,7 @@ their lane order; this packet keeps the single duplicates and leads.
   else. Both now price areas through `NavigationCostProfile`. `FindPath` becomes `FindRoute`
   confined to one domain with the domain's own expansion and path budgets, which deletes the
   per-domain search arrays; non-shared routes then keep off walls as shared ones do. Check the
-  volume-domain budgets (`worlds/debug/navigation.puck` and the World Games navigation laws) against
+  volume-domain budgets (the prior-art `experimental/debug-world/navigation.puck` and the World Games navigation laws) against
   `FindRoute`'s horizontal heuristic before landing it.
 
 - Two memory-gated queues in the mesh bake, each holding work off the workers until the memory account has room:
@@ -6283,7 +6424,7 @@ shell, each usable alone, each named for what it does.
   move put back as chess puts back an illegal arrangement. Its checks: a dealt pile stacks and rests (the settled reading
   equals the piles), a legal physical move is accepted, an illegal one is refused and put back, under `--reproduce`.
 - [high] The debug world's cards stand always (`patienceStationCards(holodeck: false)` in
-  worlds/debug/game-station-deck.puck): its bodies below the deck are numbered from it (go-tests, alchemy-tests and
+  the prior-art experimental/debug-world/game-station-deck.puck): its bodies below the deck are numbered from it (go-tests, alchemy-tests and
   the other tables' literal body indices, the companion, fuzzer and traversal lets in shapes.puck), so a pool deck would
   renumber them. Moving those readers onto placement keys lets the debug world's deck be a pool too. It matters because
   card bodies cost every body sweep: each deck is 54 bodies, and rules sweeping `$bodies` price per body
@@ -6464,7 +6605,7 @@ and calibration, delivered cues, haptics) and the standard package's judge.
   owns.
 - The debug tooling has no Go and Tour pages: the bard holds the squeeze of
   both triggers (the lead's call), and the standard's pad declares no other
-  modifier, so `worlds/debug/controls.puck` authors no trigger page. Bringing
+  modifier, so the prior-art `experimental/debug-world/controls.puck` authored no trigger page. Bringing
   them back needs a chord of their own: another modifier, or a context that
   holds them. A small authored-controls lane.
 - [medium] The art pack's chase view shows the torso and the left upper arm
@@ -6624,7 +6765,7 @@ the model.
   scan code, keys sinking on press and the next expected key glowing. Order:
   the keyboard's press animation, the tutor, program switching, then lighting
   a real RGB keyboard's keys on the device-output path.
-- The press ([design](../game/press.md), `worlds/debug/press.puck`) is the first
+- The press ([design](../game/press.md), prior art in `experimental/debug-world/press.puck`) is the first
   typing place, and what it does not do yet is listed there: the stick does
   not fill with set words, and one seat plays. The lamp loop
   (`LampLegendDriver`) has not been run against a lamp array. The text paints'
@@ -6639,6 +6780,15 @@ the model.
   seat and a visitor's body at a terminal cannot type into it. Let one rule
   sweep every player's step events (each event bound with its owner), as
   `$players` sweeps their bodies.
+- [medium] A text paint takes one literal cell key (`menuScreenPaints(key: "0")`,
+  and a screen's `{state.row.key}` placeholder refuses `$body`), so a worn
+  screen's glass shows the first seat's menu text on every body that wears it.
+  Let a text paint read the cell of the body wearing the screen, as
+  `$players` reads a row per body.
+- [medium] The gallery's wonder module (`worlds/gallery/building/wonder.puck`,
+  `wonderAskBodies`) still seeds its per-body rows by the world's `seats` and caps
+  them at `players`, the shape `worlds/standard/player-rows.puck` replaces; key
+  them as the standard's rows are keyed (a gallery document, so its own pass).
 - [low] The terminal console closes only on the backtick: Escape opens the
   menu ([play decisions](../decisions/play.md#the-game)), which the console's
   controls do not offer. Decide whether Escape should also close an open console
@@ -6717,7 +6867,7 @@ wiring, dormancy and cost.
 
 Owner: play lane · ordinary · Next: the marker drawn in the world. Lock-on
 (`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`) are
-built and wired into the debug world (`worlds/debug/targeting.puck`).
+built and were wired into the old debug world (prior art in `experimental/debug-world/targeting.puck`).
 
 - [high] A mark is drawn in the world only by the companion flying to it. The
   standard wants an authored marker at each mark and ping (a wisp or pin
@@ -7005,7 +7155,7 @@ content on the owner's call.
 - The granary board ([granaries.md](../../worlds/debug/granaries.md)): the
   live feed's accounts are all one kind, so every live piece deals one look;
   the pieces are dealt placements, so a seated player cannot pick one up.
-- [low] The rate range's lane (`worlds/debug/range.puck`, `laneX`) spawns
+- [low] The rate range's lane (the prior-art `experimental/debug-world/range.puck`, `laneX`) spawns
   beside the river's centreline and `range-walker-10`'s loop crosses the
   bank; move the lane onto open ground.
 - [low] The alchemy recipe book's last lines run behind the brass rail at the

@@ -5,7 +5,7 @@ namespace Puck.World.Browser.Tests;
 
 public sealed class BrowserCostReportLawTests {
     private static byte[] ExpensiveDocument() {
-        var effects = Enumerable.Range(count: RuleCapacity.MaxEffectsPerRule, start: 0)
+        var effects = Enumerable.Range(count: 256, start: 0)
             .Select(selector: static _ => ((ActionEffect)new ActionEffect.AddState(State: "count", Value: 1m)))
             .ToArray();
         var definition = new WorldDefinition(

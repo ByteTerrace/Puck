@@ -1036,8 +1036,8 @@ cites correct lines whose conclusion this lane's reading narrows.
 Every other **[checked]** citation holds at the cited lines: the `src/` files
 named in sections 1 to 3 of the catalogue, `docs/plans/companion-redesign.md`,
 `docs/plans/hub-and-saves.md`, `docs/plans/disclosure.md`,
-`docs/plans/mmo-foundations.md`, `docs/development/hazards.md:286-289`,
-`docs/development/security-review-reference.md:143` and
+`docs/plans/mmo-foundations.md`, `docs/development/hazards.md` (recorded versus derived),
+`docs/development/security-review.md` (local findings) and
 `docs/reference/attestation.md`. Two holding citations are narrower than their
 prose: `src/Puck.World.Server/WorldAdjacencyFields.cs` declares the
 local arrays, while the copy into them is the pinned snapshot path; and
@@ -1062,7 +1062,7 @@ Code and documents opened at this tree:
 `docs/plans/mmo-foundations/attacks.md`, `docs/plans/companion-redesign.md`,
 `docs/plans/hub-and-saves.md`, `docs/plans/disclosure.md`,
 `docs/plans/open-items.md`, `docs/decisions/companions.md`,
-`docs/development/hazards.md`, `docs/development/security-review-reference.md`,
+`docs/development/hazards.md`, `docs/development/security-review.md`,
 `docs/reference/attestation.md`, `src/Puck.World.Schema/` (`WorldIdentity*.cs`,
 `WorldAdmission.cs`, `WorldAdmissionDoor.cs`, `WorldCounterpartAttestation.cs`,
 `WorldSessionResolver.cs`, `WorldStateDisclosure.cs`, `WorldObserverDisclosure.cs`,
@@ -1093,8 +1093,8 @@ Code and documents opened at this tree:
 `src/Puck.World/` (`Program.cs`, `IdentityCommandModule.cs`,
 `WorldOwnedWorldRegistration.cs`, `WorldConnectionAuthentication.cs`,
 `WorldBootComposition.cs`), `src/Puck.Azure.Resources/main.bicepparam`,
-`worlds/debug/debug.puck`, `worlds/debug/garden.puck`,
-`worlds/debug/night.puck`, `worlds/standard/companions.puck`, and the history
+`worlds/debug/debug.puck`, `experimental/debug-world/garden.puck`,
+`experimental/debug-world/night.puck` (prior art), `worlds/standard/companions.puck`, and the history
 of companion-v1 (a lane branch since deleted from the remote) against the integration branch of that time (since landed and deleted).
 
 ---

@@ -78,7 +78,7 @@ The debug world authors these: its paintings and arrival frames carry
 the night field step from `Glimpsed`, the hearth from `Watched`, the
 standard citizen and vehicle kits carry a far tier, and the toybox's twelve
 decks and the range's three televisions carry an attention
-(`worlds/gallery/building/toybox.puck`, `worlds/debug/range.puck`). The device
+(`worlds/gallery/building/toybox.puck`, the prior-art `experimental/debug-world/range.puck`). The device
 row's three machines author none: the machine debugger drives them from bodies
 no human occupies.
 
@@ -118,7 +118,7 @@ Each step names the check that shows it worked.
    reads this world's ticks one by one; lapse the pair as one unit when both
    stand below their bars. Check: `world.rate` on the moon reads lapsed ticks
    while nobody stands near either side of the seam, and
-   `worlds/debug/moon-seam-tests.puck` still reproduces.
+   the prior-art `experimental/debug-world/moon-seam-tests.puck` still reproduces.
 2. **A lapsed body coasts by its producer's law.** A lapsed body stands where
    it stood. A curve follower's station has an exact closed form already
    (`WorldPopulation`'s `AdvanceCurveArc`, which carries its remainder); a
@@ -155,15 +155,14 @@ Each step names the check that shows it worked.
 
 Timing is taken only in the lead's quiet window; none is reported here.
 
-- **Shed ticks on the debug route**, on the RTX 4070 and the RTX 2060, against
-  the clean window's figures
-  ([the 4070's report](measurements/2026-11-25-window.md)). What decides it:
+- **Shed ticks on a benchmark route**, on the RTX 4070 and the RTX 2060, before
+  and after a world lapses, in one quiet window each. What decides it:
   the route's shed count per chapter and the per-world step time in the run
   report's `frameThread.worlds`.
-- **The standalone city's tick**, with a player in it, against the same
-  report's city section.
-- **The authority's tick rate on the debug route against a remote authority**,
+- **The city's tick**, with a player in it and with none, once the city stands
+  as a live world of its own ([the city](city.md)).
+- **The authority's tick rate on the gallery route against a remote authority**,
   on the RTX 2060, before and after the toybox's decks follow attention. What
-  decides it: the ticks the authority completes a second through the "city
-  painting" chapter, and each toybox deck's `segments` and `busyMs` over it
+  decides it: the ticks the authority completes a second through a chapter that
+  leaves the toybox, and each toybox deck's `segments` and `busyMs` over it
   (`machine.state`).

@@ -1,6 +1,6 @@
 ---
 name: specialist
-description: "Opus 5.5 judgement lane: diagnosing a defect whose cause is unknown, a design call across projects, code whose correctness rests on an invariant, an area fix pass (review-and-fix), a stalled cheaper lane, and, while principal is not routed, the strongest-judgement work at xhigh or max effort. Not for findings-only review (reviewer) or specified work (implementer)."
+description: "Opus 5.5 judgement lane: diagnosing a defect whose cause is unknown, a design call across projects, code whose correctness rests on an invariant, an area fix pass (review-and-fix), a stalled cheaper lane, and, the strongest-judgement work at xhigh or max effort before it escalates to principal. Not for findings-only review (reviewer) or specified work (implementer)."
 model: claude-opus-5-5
 effort: high
 isolation: worktree

@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: d21-monitor-re-armed-on-an-ended-log
-context:
-  history_file: history.jsonl

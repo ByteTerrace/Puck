@@ -352,9 +352,7 @@ public sealed class LightGunLawTests {
             var machine = MachineState(fixture: fixture);
             var sensed = Sensed(fixture: fixture);
 
-            using var file = File.OpenRead(path: tape.PathFor(name: name));
-
-            return (WorldReplaySnapshot.Read(stream: file), tape.Verify(name: name).Primary, machine, sensed);
+            return (tape.Read(name: name),tape.Verify(name: name).Primary, machine, sensed);
         }
 
         var recorded = Record(stream: aims);

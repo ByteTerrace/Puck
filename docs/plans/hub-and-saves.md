@@ -781,7 +781,7 @@ it with a durable rename, and a directory the write created is flushed too. A
 crash at any point leaves the previous image or the new one, never a torn one,
 and an image the host has acknowledged is on the disk. A bare `File.Move` is
 not that: it omits the write-through the rename needs
-([the launcher's durable publication](updater-policy.md#durable-publication-u04-u05)
+([the launcher's durable publication](../reference/install-record.md#durable-publication-u04-u05)
 gives the ordering and the reason), so the image store builds no second file
 publication. Each directory also holds at most one `image.refused`, the last
 image a restore set aside, kept as evidence and overwritten by the next
@@ -836,8 +836,8 @@ measured the parts by encoding the same checkpoint with a part emptied:
 
 | World | Image | Embedded definition | Undo base identical | Arena section | Population entries | Addon bytes |
 |---|---|---|---|---|---|---|
-| `worlds/debug/garden.puck` | 886,298 | 353,491 | yes | 14,115 | 32 | 0 |
-| `worlds/debug/night.puck` | 323,333 | 310,314 | yes | 10,186 | 0 | 0 |
+| `experimental/debug-world/garden.puck` (prior art) | 886,298 | 353,491 | yes | 14,115 | 32 | 0 |
+| `experimental/debug-world/night.puck` (prior art) | 323,333 | 310,314 | yes | 10,186 | 0 | 0 |
 | `worlds/debug/debug.puck` | 35,106,108 | 13,017,151 | no (a second 13 MB) | 706,342 | 557 | 1,360,199 |
 
 The derived documents are 40% of the garden's image, 96% of the night's and

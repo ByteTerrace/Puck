@@ -605,7 +605,7 @@ path; `SdfWorldTables.Dispose` and `IGpuSurfaceUpload.DisposeCompleted` wait for
 flight retires into its runtime's `GpuImageLeases.RetiredBuilds`, which `DrainDisposals` waits out before the device
 goes. A package recorder never sees a fence: a result its recording captured (a readback, a publication, a
 submission's shading identities) lives in a `RenderGraphSlotResults` and is read only when the node reports the slot
-complete (`IRenderGraphPackageReadback.Completed`), which the node does from `WaitSlot` as it reuses the slot or as
+complete (`IRenderGraphSlotObserver.Completed`), which the node does from `WaitSlot` as it reuses the slot or as
 soon as an owed slot's fence reads signaled (`ShaderPipelineRenderNode.PollReadbacks`), and before it disposes a
 retired graph whose submissions completed. Buffers a recording replaced retire at that slot's next completion
 (`SdfMeshOcclusion.Completed`). A reusable slot fence reads signaled after an abandoned submission and after a loss's
@@ -2449,7 +2449,7 @@ banks, coalescing, waits) and how to read it is
 ```text
 world.cadence off      # a still scene otherwise skips frames and reads near zero
 world.rates off        # far or small work (far cascade, small windows, screens, bodies) otherwise updates at least 30 or 15 times a second, far bodies and tiny windows down to 5
-world.debug-view rates # tint each rated item by its tier; world.rates lists each one's size and tier (worlds/debug/range.md)
+world.debug-view rates # tint each rated item by its tier; world.rates lists each one's size and tier (the prior-art experimental/debug-world/range.md)
 world.counters gpu     # per-pass counted work: dispatches, shape evaluations, texels, uploads
 world.gpu-timing on    # per-pass timestamps; `world.gpu-timing timeline` orders each node's latest span on the queue's clock with the idle gap before it; every readout opens with the adapter's graphics clock over its window and the render scale, and a clock under 80% of the maximum (vsync lets the driver idle a light scene) means the milliseconds read high
 world.budget           # program words, instances, scopes, segments
@@ -2836,8 +2836,8 @@ counts in `sdf.transforms`, never in `records.posed`.
   authored desktop capture source (a desktop graph and the screen it produces
   for) with `source.color`, and removes that screen's `padPointer`. Offscreen
   hosting alone still tries to open the authored capture source. Today only the
-  debug world authors one (`worlds/debug/desktop.puck`), and it waits until the
-  owner restores debug-world validation. Use a private copy of
+  old debug world authored one (prior art in `experimental/debug-world/desktop.puck`);
+  no live world does. Use a private copy of
   the whole package with the same entry filenames: a renamed wrapper changes
   document identity, so a back-reference into the package can instantiate a
   second copy of the world. Keep device-machine screens intact and disclose the

@@ -234,7 +234,7 @@ public sealed partial class WorldBody {
         var comSuffix = (IsRigid
             ? string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $" com=({com.X:0.00}, {com.Y:0.00}, {com.Z:0.00})"
+                handler: $" com={new VectorText(decimals: 2, padded: true, value: com)}"
             )
             : string.Empty
         );
@@ -249,7 +249,7 @@ public sealed partial class WorldBody {
         var tetherSuffix = ((TetherLength is { } ropeLength)
             ? string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $" tether={((double)ropeLength):0.00} anchor=({((double)TetherAnchorPointOrLocalOffset.X):0.00}, {((double)TetherAnchorPointOrLocalOffset.Y):0.00}, {((double)TetherAnchorPointOrLocalOffset.Z):0.00})"
+                handler: $" tether={((double)ropeLength):0.00} anchor={new VectorText(decimals: 2, padded: true, value: TetherAnchorPointOrLocalOffset)}"
             )
             : string.Empty
         );
@@ -264,7 +264,7 @@ public sealed partial class WorldBody {
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[body.where: body:{index} pos=({position.X:0.00}, {position.Y:0.00}, {position.Z:0.00}) yaw={CompassDegrees(radians: yaw):0}° pitch={CompassDegrees(radians: pitch):0}° roll={CompassDegrees(radians: roll):0}° facts={BodyFactVocabulary.Describe(facts: Facts)} home=({home.X:0.00}, {home.Y:0.00}, {home.Z:0.00}) scale={scale:0.00} vel=({planarVelocity.X:0.00}, {verticalVelocity:0.00}, {planarVelocity.Z:0.00}){wearSuffix}{comSuffix}{carrySuffix}{tetherSuffix}{asleepSuffix} timers=({timerSuffix}){DescribeSweepRefusal()}{DescribeProducerFault()}]"
+            handler: $"[body.where: body:{index} pos={new VectorText(decimals: 2, padded: true, value: position)} yaw={CompassDegrees(radians: yaw):0}° pitch={CompassDegrees(radians: pitch):0}° roll={CompassDegrees(radians: roll):0}° facts={BodyFactVocabulary.Describe(facts: Facts)} home={new VectorText(decimals: 2, padded: true, value: home)} scale={scale:0.00} vel=({planarVelocity.X:0.00}, {verticalVelocity:0.00}, {planarVelocity.Z:0.00}){wearSuffix}{comSuffix}{carrySuffix}{tetherSuffix}{asleepSuffix} timers=({timerSuffix}){DescribeSweepRefusal()}{DescribeProducerFault()}]"
         );
     }
     /// <summary>Enqueues a timed scripted segment onto the tape: while it is live it drives the avatar with

@@ -15,11 +15,11 @@ than its brief is finished on a cheaper model.
 ruling): a cheap model (Sonnet `implementer`, Haiku `scout`, Antigravity's Hydrogen) does whatever it
 does well; Opus (`specialist`) and Antigravity's Carbon take the hard coding problems, bugs and the
 work that needs the strongest judgement; Codex and Antigravity are used liberally beside them for
-diagnosis, second opinions and implementation. AGENTS.md sets the lead machine's cap and how its
-non-Claude slots alternate between Codex and Antigravity, and which models are not routed.
+diagnosis, second opinions and implementation. AGENTS.md sets the lead machine's cap, the floor of one Codex and one
+Antigravity lane whenever there is coding work, and which models are escalations.
 
 Every family implements. Choose the model and effort per lane by the factors that matter for it
-(AGENTS.md, "Models are chosen intelligently, never religiously"), and state the one-line reason in
+(AGENTS.md, "Models are chosen for the work"), and state the one-line reason in
 the brief:
 
 - how hard and open the work is;
@@ -65,7 +65,7 @@ lead routes by those descriptions; the table holds what they leave out:
 | `reviewer` | Opus 5.5 | high | none | `delegate`, `review-passes`, `content-search`, `symbol-analysis` |
 | `look-critic` | Opus 5.5 | high | none | none |
 | `specialist` | Opus 5.5 | high | own | `delegate` |
-| `principal` | Fable 5.2 | high | own | `delegate` (not routed for now, AGENTS.md) |
+| `principal` | Fable 5.2 | high | own | `delegate` (an escalation, not a default, AGENTS.md) |
 
 - A brief with a known cause or a specified result goes to `implementer` even when it is large;
   length alone is no reason for a stronger role.
@@ -103,7 +103,7 @@ when the check ends, and leaves one running only when the owner asks to play or 
 
 ## Codex models
 
-Codex runs any model but Astra (`gpt-6.2-astra`, not routed for now, AGENTS.md); Sol (`gpt-6.2-sol`)
+Codex runs any model; Astra (`gpt-6.2-astra`) is an escalation, not a default (AGENTS.md). Sol (`gpt-6.2-sol`)
 is the default, a peer of `specialist` and `implementer` for implementation, diagnosis,
 invariant-heavy work and review. Pass the model and effort on every launch
 ([review-passes](../../review-passes/SKILL.md#before-launching)). Sol takes `low` to `max`, defaults to

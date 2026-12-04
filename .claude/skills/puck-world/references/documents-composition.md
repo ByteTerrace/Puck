@@ -103,8 +103,9 @@ subject names them:
   same way: the mirrors' interpolation endpoints, `IWorldStampSource.Carries`
   for the stamp pool's followers, gait drivers and effectors and for the
   catalog avatars, while the chase boom is translation-invariant and turns
-  through `CrossView` for a turning pair. The debug world's Wonderland
-  paintings (`worlds/debug/wonderland.puck`) are the live example.
+  through `CrossView` for a turning pair. The old debug world's Wonderland
+  paintings (prior art in `experimental/debug-world/wonderland.puck`) showed it;
+  no live world carries the example yet.
   A window's session source may author `ripple` (`WorldOpeningRipple`, refused off
   `projection: window`) and `windowAdaptation` (share of the destination's own
   exposure applied before the viewer applies the rest, in `[0, 1]`, neutral `0`,
@@ -299,8 +300,8 @@ A present list is what replaces, empty included: `.puck` lowers a list only wher
 `placements { policy { … } }` leaves `rows` absent and keeps the rows beneath it, and `rows []` clears them.
 A rule's `effects` whose effects all carry `key` is such a keyed list too, so a document that restates a basis rule
 refuses when two of its effects write one key (`claim-expire`'s `boneHolder[0]` and `reporter[0]`, "the basis list
-carries it more than once"). Refine a document over a basis by expanding only the rows that change (the garden's
-`pondFlocks` in `worlds/debug/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
+carries it more than once"). Refine a document over a basis by expanding only the rows that change (the old garden's
+`pondFlocks`, prior art in `experimental/debug-world/garden-crowd.puck`), never by expanding the whole template again. In `.puck`, a row
 drops with `placement "arrival" { $drop: true }`.
 A creation's shapes refine the same way, by `id` or `name`: `shape Box "visor" { scale [...] }` in a document that
 names a basis or imports changes only the scale of the imported creation's `visor`, and an unnamed, unkeyed `shapes`
@@ -368,7 +369,7 @@ Whether arrivals then push one another apart is the seat kit's `bodyContact` (`S
 `Overlap`), which the standard player module sets through `player(..., bodyContact:)`. The standard's
 `spread-arrivals.puck` turns on a metre's spread, the ground test and the anchor fallback for a world that imports it.
 A traveller another authority hands over already placed (a `Mapped` or `Posed` transfer arrival, recorded as
-`WorldPeerEventEntry.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
+`WorldAdmissionFacts.ArrivalPlaced`) is no arrival: it lands where `WorldTransferEscrow.Land` puts it, and no option,
 `withoutSpawns: Refuse` included, applies to it. A `Spawn` transfer arrival, which is how a network join reaches its
 authority, takes the policy, refusal included, even though it is recorded as `AuthorityTransferred`. The choice reads
 only authority state and the recorded `ArrivalPlaced`, so a replayed admission (`ApplyPeerAdmitted`) lands where the
@@ -421,8 +422,8 @@ cursor, key hints, icons, binding bar, play wheel, camera feel and editor) as a
 document, as the Moth imports the standard's `inputs.puck` and `quality.puck`;
 the debug world's `controls.puck` refines the standard with its console commands.
 A world that imports no theme draws the engine's neutral theme. The standard's
-`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, and the debug world's
-`shapes.puck` and `studio.puck` are module libraries whose templates the
+`skies.puck` and `camera.puck`, `worlds/games/chess.puck`, the gallery's
+`shapes.puck` and the Moth lab's `motion-studio.puck` are module libraries whose templates the
 importing file expands; a template can emit rules and rows, but an `enum` it
 emits does not fold its members, so the importing source declares enums itself. The quarantined
 `standard.puck` library and the island built on it are prior art. Absent means

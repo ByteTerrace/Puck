@@ -71,9 +71,7 @@ public sealed class SdfReactivityDeviceLawTests {
             hostsOnDirectX: (target == ShaderTarget.Dxil), packages: packages, pipelines: pipelines, root: "world", set: set,
             runtime: out var runtime, refusal: out var refusal), userMessage: refusal?.Message);
         using var running = runtime!;
-        var context = new FrameContext(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0, StepTicks: 0,
-            TargetWidth: Extent, TargetHeight: Extent,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = device }));
+        var context = SdfTestFrames.Context(device: device, extent: Extent);
         var index = 0L;
 
         void Produce() {

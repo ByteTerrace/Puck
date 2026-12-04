@@ -21,10 +21,10 @@ namespace Puck.World.Server.Tests;
 /// </summary>
 /// <remarks>
 /// The moved seat is a LOCAL one (never a peer-range body), and row-a keeps a second occupant so it is never emptied
-/// by the crossing: landing a transfer into the PEER range marks the entry <c>IsRemoteHuman</c> regardless of its
+/// by the crossing: landing a transfer into the PEER range marks the entry <c>RemoteHuman</c> regardless of its
 /// intent source (<c>WorldServer.TryAdmitVerifiedParticipant</c>'s reserved-slot arm always calls
 /// <c>WorldPopulation.TryAdmitRemotePeerAt</c>), and <c>WorldPopulation.Restore</c> correctly parks a captured
-/// non-parked <c>IsRemoteHuman</c> entry with a grace deadline — genuinely correct restart semantics (the socket
+/// non-parked <c>RemoteHuman</c> entry with a grace deadline — genuinely correct restart semantics (the socket
 /// that fed it is gone), but a deliberate DIVERGENCE from an uninterrupted comparison object once that grace
 /// expires, since nothing here ever disconnects the uninterrupted side. Combining that with a multi-thousand-tick
 /// identical-trajectory comparison needs either a shorter tail than the compiled grace or a synchronized disconnect
@@ -245,14 +245,14 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
     }
     /// <summary>Scenario (i)'s own trade-off, resolved: a PEER-range crossing (never reached by the local-seat
     /// scenario above) restores its destination entry PARKED (<c>WorldPopulation.Restore</c>'s own rule for a
-    /// captured non-parked <c>IsRemoteHuman</c> row), which would diverge a multi-thousand-tick pose comparison
+    /// captured non-parked <c>RemoteHuman</c> row), which would diverge a multi-thousand-tick pose comparison
     /// against an uninterrupted object nothing ever disconnects — UNLESS the restored side resumes immediately,
-    /// matching a genuine reconnect that follows right behind a restart. <see cref="WorldPopulation.TryResumeParkedPeer"/>
-    /// (P2e item 3) makes that the third option beside a synchronized disconnect or a tail shorter than the
+    /// matching a genuine reconnect that follows right behind a restart. <see cref="WorldPopulation.ResumeParkedPeer"/>
+    /// makes that the third option beside a synchronized disconnect or a tail shorter than the
     /// compiled grace: resume before comparing, so the pose divergence a NEVER-reconnecting peer would introduce
     /// never enters the tail at all — proven over the full 5000 ticks below.
     /// <para><b>The byte-identical second-checkpoint half does NOT extend the same way</b>, and this is not a
-    /// checkpoint-completeness gap: <c>TryResumeParkedPeer</c> bumps <c>WorldPopulation</c>'s own revision counter
+    /// checkpoint-completeness gap: <c>ResumeParkedPeer</c> bumps <c>WorldPopulation</c>'s own revision counter
     /// exactly once, because a genuine reconnect IS one more population-state event than the uninterrupted object's
     /// timeline ever has — nothing disconnected it, so nothing ever resumes it. The captured Revision is honest on
     /// both sides; they legitimately differ by the one real event that occurred on only one of them. Asserted
@@ -273,7 +273,9 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
         );
         var destinationEntry = checkpointB.Population.Entries.Single(predicate: e => (e.Index == peerSlot)).Admission;
 
-        Assert.True(condition: destinationEntry.IsRemoteHuman);
+        var destinationFacts = destinationEntry.Facts;
+
+        Assert.True(condition: destinationFacts.RemoteHuman);
         Assert.False(condition: destinationEntry.Parked);
 
         var decodedA = HostRoundtripFixture.EncodeDecode(checkpoint: checkpointA);
@@ -292,20 +294,27 @@ public sealed class WorldAuthorityCheckpointHostRoundtripLawTests {
         Assert.True(condition: restoredB.Server.Population.IsParked(index: peerSlot));
 
         // The restore released the parked generation's rows (a parked peer's authority never survives the
-        // connection it belonged to), so model the genuine reconnect the way the admission door's resume arm now
-        // does: resume the body, then re-mint the entry's own admission templates through the ordinary grant door.
+        // connection it belonged to), so model the genuine reconnect the way a traveller's own door does
+        // (WorldGrants.TryResumeTransferredPeer): its credential names the body, which resumes in place, then the
+        // entry's own admission templates are re-minted through the ordinary grant door. The arrival door admitted
+        // it under the source authority with no subject, which names no one player, so an ordinary connection's
+        // identity match never takes it.
         var restoredPeerHeld = restoredB.Server.Grants.Held(grantee: Principal.Peer(
             index: peerSlot,
-            generation: destinationEntry.Generation
+            generation: destinationFacts.Generation
         ));
 
         Assert.Empty(collection: restoredPeerHeld);
-        Assert.True(condition: restoredB.Server.Population.TryResumeParkedPeer(
-            identityDomain: destinationEntry.IdentityDomain,
-            identitySubject: destinationEntry.IdentitySubject,
-            admissionTrust: destinationEntry.AdmissionTrust,
-            admitted: out var resumedEntry
+        Assert.True(condition: destinationFacts.AuthorityTransferred);
+        Assert.Empty(collection: destinationFacts.IdentitySubject);
+        Assert.False(condition: restoredB.Server.Population.TryFindParkedPeer(
+            identityDomain: destinationFacts.IdentityDomain,
+            identitySubject: destinationFacts.IdentitySubject,
+            admissionTrust: destinationFacts.Trust,
+            index: out _
         ));
+        var resumedEntry = restoredB.Server.Population.ResumeParkedPeer(index: peerSlot);
+
         Assert.False(condition: restoredB.Server.Population.IsParked(index: peerSlot));
 
         var remintedRows = 0;

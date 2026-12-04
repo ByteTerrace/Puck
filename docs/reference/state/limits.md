@@ -116,8 +116,7 @@ A few rules apply to every limit on this page:
 |---|---|---|---|
 | Rule work per tick | a share of the tick period on the slowest device | `WorldSimulationDefaults.DefaultRulePercent`, `WorldRuleTimePricing` | [Rule analysis, scheduling, and work budgets](analysis.md#the-budget) |
 | Firings in one iterating sweep | Every binding, or the rule's `maxFirings` (at least 1) | `Rule.MaxFirings` | [Rules and firing](rules.md#bound-how-many-bindings-fire) |
-| Top-level effects per rule | 256 | `RuleCapacity.MaxEffectsPerRule` | [Rules and firing](rules.md) |
-| Effects in a transaction or its `onFailure` list | 256 | `RuleCapacity.MaxTransactionEffects` | [Rules and firing](rules.md#recover-from-a-refused-step) |
+| Effects in a compiled list | maximum array length | `Array.MaxLength` | [Rules and firing](rules.md) |
 | Gate nesting depth | 64 | `RuleCapacity.MaxPredicateNesting` | [Rules and firing](rules.md#read-a-compile-refusal) |
 | Gate tokens | 1,024 | `RuleCapacity.MaxPredicateTokens` | [Rules and firing](rules.md#read-a-compile-refusal) |
 | Evaluations one trace captures | 256 | `RuleEvaluator.MaxTraceEvaluations` | [Rules and firing](rules.md#trace-a-rule-and-read-the-refusal-ledger) |

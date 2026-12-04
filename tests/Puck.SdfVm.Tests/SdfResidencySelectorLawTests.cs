@@ -3,6 +3,7 @@ using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 using Puck.Testing;
 using Xunit;
+using static Puck.SdfVm.Tests.SdfTestMemory;
 
 namespace Puck.SdfVm.Tests;
 
@@ -19,24 +20,14 @@ public sealed class SdfResidencySelectorLawTests {
     private const long Mebibyte = (1L << 20);
 
     private static (MemoryAccount Account, GpuDeviceMemoryWork Ledger, GpuMemorySegments Segments) Discrete() {
-        var account = new MemoryAccount(availablePhysicalBytes: static () => null, installedPhysicalBytes: (64L * Gibibyte));
+        var account = Account();
         var ledger = new GpuDeviceMemoryWork(backend: "law", owners: account.DeviceOwners(backend: "law"));
-        var segments = GpuMemorySegments.FromDirectX(profile: default);
+        var segments = Segments();
 
         ledger.BeginDevice(device: Device, segments: segments);
 
         return (account, ledger, segments);
     }
-    private static void Budget(MemoryAccount account, GpuMemorySegments segments, long localBudget, ulong serial) =>
-        account.Record(reading: GpuMemoryReading.Read(
-            estimated: false,
-            readings: [
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)localBudget), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXLocal], Usage: null),
-                new GpuSegmentReading(AvailableForReservation: null, Budget: ((ulong)(64L * Gibibyte)), CurrentReservation: null, Segment: segments[GpuMemorySegments.DirectXNonLocal], Usage: null),
-            ],
-            segments: segments,
-            serial: serial
-        ));
 
     [Fact]
     public void FourResidenciesGrantsSumUnderTheLimitAtEveryStepOfAFallingBudget() {

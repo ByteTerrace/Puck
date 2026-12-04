@@ -1613,8 +1613,8 @@ The job system overlaps nothing with the frame's views: the tick is a fork the
 frame thread joins inside the step, before produce, so no input latency is
 added and no tick runs under a produce. The pipelined simulation worker the
 tick-to-produce memo first proposed, and its tick record, are withdrawn with
-it. That is what this memo builds. Whether a world's tick may run on a thread
-of its own is a separate question, and it is open
+it. That is what this memo builds. A world's tick runs on a thread of its
+own, a separate question that is settled and built
 ([open question 7](#open-questions)). The one host loop that memo delivered stays (`Puck.Launcher.HostLoop`, one
 shell over `WorldHostStep`, the client's arrival-form interpolation fraction).
 That fraction already adds about half a step of presentation latency against
@@ -1656,13 +1656,11 @@ step that meets it.
    body, and so move hash under T2; the step re-records them.
 6. Whether the built change-set closure matches a full retrace on a windowed
    World after a wall is removed and after a draw moves; B1's check reads it.
-7. Where the tick runs. This memo keeps the tick ahead of produce on the
-   frame thread and forks its partitions from there, and it forks nothing
-   across world instances. [The tick on its own thread](tick-thread.md)
-   answers the question: the in-process authority executes each tick on a
-   step thread, the frame presents the last tick the loop collected, and every
-   world instance's tick is handed over in a wave that T4 later forks. That
-   memo states the determinism invariant and what enforces it, the frame
+7. Where the tick runs: answered and built.
+   [The tick on its own thread](tick-thread.md#the-steps) moved it: the
+   in-process authority executes each tick on a step thread, the frame
+   presents the last tick the loop collected, and every world instance's tick
+   is handed over in a wave that T4 later forks. That memo states the determinism invariant and what enforces it, the frame
    thread's readers of simulation state and where each moves, and the time
    from input to display. Two things in this plan follow from it. The tick's
    forks and the frame's forks will overlap, each in its own `JobClass`, so

@@ -37,7 +37,9 @@
         <Compile Include="../Shared/FakeGpuDevice.cs" Link="FakeGpuDevice.cs" />
         <Compile Include="../Shared/RefusingGpuDevice.cs" Link="RefusingGpuDevice.cs" />
         <Compile Include="../Shared/SdfTestPipelines.cs" Link="SdfTestPipelines.cs" />
+        <Compile Include="../Shared/SdfTestFrames.cs" Link="SdfTestFrames.cs" />
         <Compile Include="../Shared/SdfTestView.cs" Link="SdfTestView.cs" />
+        <Compile Include="../Shared/SdfTestSettling.cs" Link="SdfTestSettling.cs" />
         <Compile Include="../Shared/ShippedWorldDocuments.cs" Link="ShippedWorldDocuments.cs" />
         <Compile Include="../Shared/SpirvEdits.cs" Link="SpirvEdits.cs" />
         <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />
@@ -61,6 +63,7 @@
         <Compile Include="../Shared/World/Fixtures.cs" Link="World/Fixtures.cs" />
         <Compile Include="../Shared/World/NoNeighbours.cs" Link="World/NoNeighbours.cs" />
         <Compile Include="../Shared/World/PerUserRootScan.cs" Link="World/PerUserRootScan.cs" />
+        <Compile Include="../Shared/World/ReplayRoundTrip.cs" Link="World/ReplayRoundTrip.cs" />
         <Compile Include="../Shared/World/HostRowFixture.cs" Link="World/HostRowFixture.cs" />
         <Compile Include="../Shared/World/Laws.cs" Link="World/Laws.cs" />
         <Compile Include="../Shared/World/NarrationPaths.cs" Link="World/NarrationPaths.cs" />

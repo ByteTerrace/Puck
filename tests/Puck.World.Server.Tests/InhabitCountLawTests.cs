@@ -93,27 +93,23 @@ public sealed class InhabitCountLawTests {
             ]),
         });
     }
-    // The exact fixed-point offset InhabitantSpawn (WorldPopulation.Step.cs) materializes for one ordinal of a Disc
-    // region — reproduced here (not exposed by the production type) so a law can assert an admitted body landed
-    // exactly where the region's own deterministic fill sequence says it must, never merely "somewhere new". The
-    // region's SampleCount is authored (DistributionSampleCount), so it governs the fan regardless of how many
-    // bodies are actually live — ordinal k's offset never moves as the live count grows or shrinks.
+    // The exact fixed-point offset one ordinal of a Disc region takes: point `ordinal` of a sunflower disc of the
+    // region's authored SampleCount (DistributionSampleCount) within its radius, turned by the fill sequence's angle,
+    // so a law can assert an admitted body landed exactly where the region's own deterministic fill says it must,
+    // never merely "somewhere new". SampleCount governs the fan regardless of how many bodies are live, so ordinal
+    // k's offset never moves as the live count grows or shrinks.
     private static FixedVector3 ExpectedOffset(int ordinal) {
-        var radius = FixedQ4816.FromDouble(value: 2.0);
-        var fraction = (FixedQ4816.FromInteger(value: ((2L * ordinal) + 1L)) / FixedQ4816.FromInteger(value: (2L * DistributionSampleCount)));
-        var angle = WorldSequenceSampling.FixedAngle(
+        var (x, z) = LowDiscrepancy.Sunflower(
+            angle: WorldSequenceSampling.FixedAngle(index: ordinal, sequence: Fill),
             index: ordinal,
-            sequence: Fill
+            scale: (FixedQ4816.FromDouble(value: 2.0) / FixedQ4816.Sqrt(value: FixedQ4816.FromInteger(value: DistributionSampleCount)))
         );
-        var r = (radius * FixedQ4816.Sqrt(value: fraction));
-
-        var (sin, cos) = FixedQ4816.SinCos(angle: angle);
         var center = FixedVector3.FromVector3(value: CourtCenter);
 
         return new FixedVector3(
-            X: (center.X + (r * cos)),
+            X: (center.X + x),
             Y: center.Y,
-            Z: (center.Z + (r * sin))
+            Z: (center.Z + z)
         );
     }
     // The court's own inhabitants, in ADMISSION order (highest body index first — see HighestFreeSlot's own
@@ -212,7 +208,7 @@ public sealed class InhabitCountLawTests {
 
         // Marks the last-admitted inhabitant as a connected remote human's own body: a hard disconnect (grace 0,
         // authored above) fully tears the slot down, and re-admitting it as a remote human at the same index sets
-        // Entry.IsRemoteHuman — the same field IsHumanOccupied reads for a live federated seat's own claimed body —
+        // the entry's remote-human mark — the same field IsHumanOccupied reads for a live federated seat's own claimed body —
         // while restoring its inhabited PlacementId, so the population still counts it toward the court's census.
         Assert.True(condition: population.TryCaptureTransferredEntity(
             index: lastAdmitted,
@@ -227,7 +223,7 @@ public sealed class InhabitCountLawTests {
         Assert.False(condition: population.IsActive(index: lastAdmitted));
 
         population.ApplyPeerAdmitted(
-            peer: (captured with { Source = IntentSource.Live, PlacementId = CourtPlacementId, RemoteHuman = true }),
+            peer: (captured with { Source = IntentSource.Live, Admission = captured.Admission with { PlacementId = CourtPlacementId, RemoteHuman = true } }),
             grantTemplates: []
         );
 

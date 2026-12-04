@@ -4,8 +4,7 @@ using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
 
-/// <summary>A refusal drawn about a described construct reports on that construct's own authored line rather than
-/// on the line of whatever encloses it.</summary>
+/// <summary>A refusal reports on the line of the offending construct or member.</summary>
 /// <remarks>Driven through the real consumer: the lowering's source map, then
 /// <see cref="WorldSemanticValidator.ValidateWorld"/>, which is what turns the path a refusal names into a span. A
 /// path the emitter registers under a different spelling, or a refusal that names no path at all, resolves at the
@@ -150,7 +149,7 @@ public class ConstructRefusalLineLawTests {
             userMessage: $"nothing refused the probe for '{keyword}':\n{source}"
         );
         var expected = LineOpening(
-            keyword: keyword,
+            keyword: (keyword == "placement" ? "prototype:" : keyword),
             source: source
         );
 

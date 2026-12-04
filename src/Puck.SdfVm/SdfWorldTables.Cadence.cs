@@ -187,7 +187,7 @@ public sealed partial class SdfWorldTables {
     // A view's selected lights and occluder mask, selected together once for each frame, epoch and exposure: the exposure
     // is the one the view's pass block carries (SdfFrameBlock.Write), which the selection holds point lights to.
     private ViewInputs MasksOf(SdfFrame frame, int view) {
-        var index = Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1));
+        var index = frame.ViewIndex(view: view);
         var inputs = ViewInputsOf(index: index);
         var exposure = (PassValues.Exposures?.MultiplierOf(view: index) ?? 1f);
 
@@ -261,7 +261,7 @@ public sealed partial class SdfWorldTables {
     private ViewInputs FitOf(SdfFrame frame, int view) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
-        var index = Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1));
+        var index = frame.ViewIndex(view: view);
         var inputs = ViewInputsOf(index: index);
 
         if (!ReferenceEquals(objA: inputs.Frame, objB: frame) || (inputs.Epoch != m_viewInputsEpoch)) {
@@ -276,7 +276,7 @@ public sealed partial class SdfWorldTables {
         var inputs = FitOf(frame: frame, view: view);
         var values = PassValues;
         var exposures = (values.Exposures?.Revision ?? 0L);
-        var clamped = Math.Clamp(value: view, min: 0, max: (frame.Views.Count - 1));
+        var clamped = frame.ViewIndex(view: view);
         // Read first: the shadows decide the frame's upload here, and the revision follows that decision.
         var cascades = CascadesOf(frame: frame, view: clamped);
         var shadows = ShadowContentRevisionOf(view: clamped);

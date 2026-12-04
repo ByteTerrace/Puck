@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
+using Puck.Maths;
 using Puck.SdfVm;
 
 namespace Puck.Cli.Mesh;
@@ -112,7 +113,7 @@ public static partial class MeshAuditLines {
         }
         var extent = (mesh.PositionHigh - mesh.PositionLow);
 
-        line.Append(provider: CultureInfo.InvariantCulture, handler: $"; extent {extent.X:0.###}x{extent.Y:0.###}x{extent.Z:0.###} m; region {SdfMeshRegion.PlacedBytesOf(mesh: mesh)} B");
+        line.Append(provider: CultureInfo.InvariantCulture, handler: $"; extent {new VectorText(decimals: 3, parenthesised: false, separator: "x", value: extent)} m; region {SdfMeshRegion.PlacedBytesOf(mesh: mesh)} B");
 
         var clusters = 0;
         var clustered = 0;

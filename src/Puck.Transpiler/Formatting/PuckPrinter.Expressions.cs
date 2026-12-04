@@ -6,10 +6,14 @@ namespace Puck.Transpiler.Formatting;
 
 public static partial class PuckPrinter {
     private sealed partial class Writer {
+        private bool m_measuringChain;
+
         // A call's parenthesized argument list: as its author broke it, or one argument a line, each but the last
         // keeping its comma, when it does not fit on one.
         private void ArgumentList(IReadOnlyList<ArgumentNode> arguments, int level, bool multiLine = false) {
-            multiLine = (multiLine && KeepsAuthoredLayout(arguments: arguments, level: level));
+            multiLine = (multiLine && (m_measuringChain
+                ? HasArgumentComments(arguments: arguments)
+                : KeepsAuthoredLayout(arguments: arguments, level: level)));
 
             var everyLine = (!multiLine && (arguments.Count > 0) && !FitsOnOneLine(print: () => ArgumentList(arguments: arguments, level: level)));
 
@@ -39,7 +43,7 @@ public static partial class PuckPrinter {
 
             var onOwnLine = arguments.Count(predicate: static argument => argument.Trivia.OnNewLine);
             var keeps = (
-                arguments.Any(predicate: static argument => ((argument.Trivia.Leading.Count > 0) || (argument.Trivia.Trailing is not null))) ||
+                HasArgumentComments(arguments: arguments) ||
                 (onOwnLine == arguments.Count) ||
                 ((onOwnLine == 0) && arguments.Take(count: (arguments.Count - 1)).All(predicate: argument => (Capture(expression: argument.Value, level: level).IndexOf(value: '\n') < 0)))
             );
@@ -47,6 +51,19 @@ public static partial class PuckPrinter {
             m_keepsLayout[arguments] = keeps;
 
             return keeps;
+        }
+        private static bool HasArgumentComments(IReadOnlyList<ArgumentNode> arguments) =>
+            arguments.Any(predicate: static argument => ((argument.Trivia.Leading.Count > 0) || (argument.Trivia.Trailing is not null)));
+
+        // Argument breaks are a layout the chain itself may cause. Measure the same operands on either pass,
+        // independently of those breaks, while retaining argument comments.
+        private string MeasureChain(Action print) {
+            m_measuringChain = true;
+            try {
+                return Capture(print: print);
+            } finally {
+                m_measuringChain = false;
+            }
         }
         // Whether an operator chain, written on one line with no layout of its author's inside it, is wider than the
         // line and breaks cleanly with no call operand overflowing a line of its own. Such a chain breaks after its
@@ -60,7 +77,7 @@ public static partial class PuckPrinter {
                 return false;
             }
 
-            var text = Capture(print: () => Unparenthesized(expression: binary, level: level));
+            var text = MeasureChain(print: () => Unparenthesized(expression: binary, level: level));
             var parentheses = (binary.Parenthesized ? 2 : 0);
 
             if ((text.IndexOf(value: '\n') >= 0) || (((Column() + text.Length) + parentheses) <= LineWidth)) {
@@ -84,7 +101,7 @@ public static partial class PuckPrinter {
                 var parenthesize = ((index == 0)
                     ? (Precedence(@operator: operand) < precedence)
                     : (Precedence(@operator: operand) <= precedence));
-                var operandText = Capture(expression: operand, level: operandLevel);
+                var operandText = MeasureChain(print: () => Expression(expression: operand, level: operandLevel));
                 var extra = ((parenthesize && !operand.Parenthesized) ? 2 : 0);
 
                 if (((startColumn + operandText.Length) + extra) > LineWidth) {

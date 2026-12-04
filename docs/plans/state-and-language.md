@@ -149,8 +149,8 @@ distinct instantiation. What remains:
   pressing a channel. The operands exist: an expectation reads a body's
   position and facts as a rule does (`bodyPosition(body, 0, x)`,
   `fact(body, 0, Grounded)`), which is how
-  [the walkthrough](walkthrough.md)'s routes state arrival
-  (`worlds/debug/walkthrough-tests.puck`). What is missing is the shorter
+  the walkthrough's route segments state arrival
+  (the prior-art `experimental/debug-world/walkthrough-tests.puck`). What is missing is the shorter
   spelling over them (a step that says "at this stop" or "walk to" in place of
   six comparisons), a surface gap and not an engine one.
 - The browser host cannot run a leg (no command ingress, no acting principal,
@@ -443,7 +443,7 @@ a `compareValue` over an expression evaluating both arms, where `when level < 3`
 lowers to `compareState`, so the rule program and its price change with the
 spelling. Together they block one shared
 seat-input template across Go, Alchemy, Reversi, the card table, the granaries
-and chess (`worlds/debug/go.puck` around `:1153` and its siblings).
+and chess (the prior-art `experimental/debug-world/go.puck` and its siblings).
 
 - Folding is a defect, not a design: an expression whose operands are all
   compile-time constants folds before lowering, a ternary on a constant
@@ -614,7 +614,7 @@ ticked; the [open items](open-items.md#next) rank the work packets drawn from it
 
 - C1: the charged-operation, failed-work, and report inventory above feeds
   [S10 step 7](#s10--the-state-review).
-- [Remaining rule-fault work](rule-faults.md): queued body-target generations,
+- [Remaining rule-fault work](open-items.md#rule-faults): queued body-target generations,
   proposal-owned host scratch, the source-read timing choice and measurements.
 - Per-key versions for keyed sweeps
   ([the state-of-the-art audit](state-of-the-art/audit.md#14-rule-scheduling-re-judges-every-key)).

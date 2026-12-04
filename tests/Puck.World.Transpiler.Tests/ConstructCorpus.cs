@@ -55,6 +55,8 @@ internal static class ConstructCorpus {
 
         ["transform/observe"] = Transform(call: "observe(row: deck)"),
         ["transform/transfer"] = Transform(call: "transfer(from: deck, to: bag)"),
+        ["transform/copyRow"] = Transform(call: "copyRow(row: bag, from: deck)"),
+        ["transform/solveFinite"] = Transform(call: "solveFinite(variables: [{ into: hp, domain: 3 }], relations: [])"),
         ["transform/setRay"] = Transform(call: "setRay(row: deck, from: a, direction: north, pattern: p, value: 1)"),
         ["transform/pushRay"] = Transform(call: "pushRay(pool: tokens, cell: cell, value: kind, from: mover.cell, topology: board, direction: east, pattern: pushable, pushPattern: push, stopPattern: stop, empty: 0)"),
         ["transform/shuffle"] = Transform(call: "shuffle(row: deck, draw: rng)"),
@@ -74,6 +76,8 @@ internal static class ConstructCorpus {
         ["domain/keysOf"] = Document(body: "state {\n    world {\n        table deck {\n            a = 1\n        }\n        pile stock of deck {\n            a\n        }\n    }\n}"),
         ["domain/cellsOf"] = Document(body: "state {\n    world {\n        grid board dimensions(width: 2, depth: 2)\n    }\n}"),
         ["domain/ring"] = Document(body: "state {\n    world {\n        row {\n            name: \"hist\"\n            kind: Int\n            domain: ring(capacity: 8)\n        }\n    }\n}"),
+        ["domain/tally"] = Document(body: "state { world { row { name: \"counts\" kind: Int domain: tally(capacity: 8) } } }"),
+        ["domain/window"] = Document(body: "state { world { row { name: \"hist\" kind: Int domain: window(capacity: 8, monoid: Sum) } } }"),
 
         ["topology/grid"] = Document(body: "state {\n    world {\n        grid board dimensions(width: 2, depth: 2)\n    }\n}"),
         ["topology/ring"] = Topology(call: "ring(name: \"wheel\", origin: [0, 0, 0], cellSize: 1, width: 8)"),

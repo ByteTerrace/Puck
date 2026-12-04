@@ -276,6 +276,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // Refreshed by CompileFixedTables on a swap/rebuild, on the SAME "boot-time constant, live for future
     // disconnects only" terms the rest of this section already reads under.
     private CompiledTickDuration m_reconnectGraceTicks;
+    // The authored bodies.reconnect: what a matching reconnect resumes and what a lapsed park does. Read at each
+    // disconnect, resume and expiry, on the same "live for future events only" terms as the grace above.
+    private WorldReconnect m_reconnect = WorldReconnect.Neutral;
     // The remote-human admission cap (the document's networkPlayers): the most remote humans the instance admits. It
     // counts humans only, never a census bot, inhabitant or companion, and is a CEILING, never a boot reservation.
     // Refreshed by CompileFixedTables on a swap/rebuild.
@@ -548,27 +551,18 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         public FixedVector3? PrefetchedGoal;
         public required int Index { get; init; }
         public required WorldActionStateLane Lane { get; init; }
-        // The occupant's implicit procedural rig, separate from its authority-local slot. Explicit authored looks can
-        // override it, but an authority handoff preserves it.
-        // The occupant's accumulated arrival turn (WorldFrameIsometry.AccumulateTurn): zero for an occupant that has made
-        // no mapped arrival, carried and advanced by every authority transfer. A route describes it so an observer
-        // turns its view by the change.
-        public FixedQ4816 TravelTurn { get; set; }
         public required WorldTargetDesignation[] Designations { get; set; }
-        // Bumped every time this peer slot transitions inactive -> active. Never reset on disconnect.
-        public int Generation { get; set; }
-        // True when this entity-table occupant arrived through authority transfer rather than the destination's own
-        // census/inhabitant authoring. Population edits must not reseed it; replay and abort carry this bit explicitly.
-        public bool IsAuthorityTransferred { get; set; }
-        // True when the transfer placed the occupant itself (a mapped or posed arrival), so the bodies.arrivals policy
-        // chose nothing for it; replay reads it back from the PeerAdmitted event to choose as the live admission did.
-        public bool IsArrivalPlaced { get; set; }
-        // Whether this slot is bound to a REMOTE-ADMITTED human connection (Server.WorldPeerHost's Hello door), as
-        // opposed to a locally-simulated census stand-in. Set by TryAdmitRemotePeer/ApplyPeerAdmitted, cleared by
-        // ApplyPeerDisconnected — SetSimulatedCount skips a slot carrying it exactly like an inhabited one, so a
-        // world.population edit can never silently reassign or deactivate a connected human's body.
-        public bool IsRemoteHuman { get; set; }
-        public WorldDisclosureTier AdmissionTier { get; set; }
+        // How the occupant was admitted: the one value a peer event and a checkpoint carry, so neither copies it field
+        // by field. Its generation is bumped every time the slot turns active and never reset. RemoteHuman marks a
+        // slot bound to a remote-admitted human connection (Server.WorldPeerHost's Hello door) rather than a census
+        // stand-in, which SetSimulatedCount skips exactly like an inhabited one, so a world.population edit never
+        // reassigns or deactivates a connected human's body. PlacementId is the placement row a peer inhabits (null for
+        // a plain census peer or an empty slot): the back-reference the frame source and anchor resolver look up by,
+        // set and cleared by ReconcileInhabitants. AuthorityTransferred marks an occupant that arrived from another
+        // authority, which population edits never reseed. IdentityDomain, IdentitySubject and Trust are the verified
+        // admission identity RemintPeerAdmissionGrants re-authorizes against, cleared everywhere the installed
+        // baseline is.
+        public WorldAdmissionFacts Admission = WorldAdmissionFacts.Empty;
         // Kind is fixed at construction (LocalSeat for slots 0..3, NetworkPeer thereafter) and never changes: an
         // inhabitant is a NetworkPeer distinguished by its PlacementId, not a kind flip.
         public required PopulationKind Kind { get; init; }
@@ -595,18 +589,17 @@ public sealed partial class WorldPopulation : IWorldCarriers {
             Active = false;
             Parked = false;
             ParkedUntilTick = null;
-            IsAuthorityTransferred = false;
-            IsArrivalPlaced = false;
-            PlacementId = null;
+            ParkStands = false;
+            ParkedGrants = [];
             SelectedKit = -1;
             SelectedLook = -1;
+            // The generation, turn and tier outlive the occupant.
+            Admission = (clearAdmission
+                ? (Admission with { AuthorityTransferred = false, ArrivalPlaced = false, PlacementId = null, RemoteHuman = false, IdentityDomain = string.Empty, IdentitySubject = string.Empty, Trust = null })
+                : (Admission with { AuthorityTransferred = false, ArrivalPlaced = false, PlacementId = null }));
             if (!clearAdmission) { return; }
-            IsRemoteHuman = false;
             AdmissionInstalledGrantTemplates = [];
             AdmissionRevokedKeys.Clear();
-            IdentityDomain = string.Empty;
-            IdentitySubject = string.Empty;
-            AdmissionTrust = null;
         }
 
         // The stable cross-authority incarnation/epoch and the local generation whose occupant owns it. The stamp
@@ -618,7 +611,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // occupant spawns, so an install that later removes the role never changes the identity its title names.
         public bool Titled { get; set; }
         // PARK-WITH-GRACE: set by DeactivateSeat/ApplyPeerDisconnected instead of tearing the entry down immediately.
-        // While Parked, Active (and, for a peer, IsRemoteHuman) STAY true
+        // While Parked, Active (and, for a peer, Admission.RemoteHuman) STAY true
         // and Body stays retained (pose/state intact, still in the sim/collider set) — a disconnected body reads
         // IsHumanOccupied exactly as an occupied one does (the owner's occupancy ruling: parked stays targetable,
         // CC continues offline). Cleared by TryResumeParkedSeat on a matching re-Join, or by ReclaimExpiredParks
@@ -634,10 +627,13 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // participates in that arithmetic at all — the NEVER case is assigned directly, with no addition performed,
         // and every reader must unwrap it explicitly before doing arithmetic.
         public long? ParkedUntilTick { get; set; }
-        // The placement row this peer inhabits (null for a plain census peer or an empty slot) — the back-reference the
-        // frame source and anchor resolver look up by, and the flag that marks a peer as an inhabitant. Set/cleared by
-        // ReconcileInhabitants.
-        public string? PlacementId { get; set; }
+        // Whether this park's grace already ran out and bodies.reconnect's expiry left the body standing (Stand, or
+        // Arrival once it moved): ParkedUntilTick stays null and no sweep re-stamps it, unlike a park whose null deadline
+        // is a rate-0 world's never. Cleared with the park.
+        public bool ParkStands { get; set; }
+        // The rows this parked generation held when it disconnected, kept as templates over its own index when
+        // bodies.reconnect resumes Grants, and granted again when it resumes. Empty under every other policy.
+        public IReadOnlyList<WorldAdmissionGrant> ParkedGrants { get; set; } = [];
         public PressOutcome PressOutcome { get; set; }
         public FixedVector3 SpawnPosition { get; set; }
         public FixedQ4816 SpawnYaw { get; set; }
@@ -647,20 +643,12 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // inhabitant activation, which never carries a verified remote identity). Updated after initial admission
         // and every rebuild re-authorization from successful grant-door outcomes only; an authored-but-rejected row
         // is not a revocation candidate. Read back only by WorldGrants.RemintPeerAdmissionGrants before the rebuild
-        // wipes the live table. Cleared alongside IsRemoteHuman on every teardown path.
+        // wipes the live table. Cleared alongside Admission.RemoteHuman on every teardown path.
         public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates { get; set; } = [];
         // Explicit runtime revocations inferred at each rebuild from baseline templates absent in the live table.
         // Kept separately from the moving installed-row baseline so temporarily removing/re-adding a policy row does not
         // forget a revocation, and cleared when a later live snapshot shows the row was explicitly granted back.
         public HashSet<(WorldCapability Capability, GrantSubject Subject)> AdmissionRevokedKeys { get; set; } = [];
-        // The verified admission identity's own (Domain, Subject) for THIS connection — set at TryAdmitRemotePeer,
-        // restored by ApplyPeerAdmitted during replay, and cleared everywhere the installed baseline is cleared.
-        // RemintPeerAdmissionGrants uses these claim names WITH AdmissionTrust's exact mode and pinned identity
-        // against the candidate policy, rather than trusting stored templates or selecting another proof mode.
-        public string IdentityDomain { get; set; } = string.Empty;
-        public string IdentitySubject { get; set; } = string.Empty;
-
-        public WorldAdmissionTrustIdentity? AdmissionTrust { get; set; }
 
         public string DesignationRefusal { get; set; } = string.Empty;
         // The most recent body.motion refusal reason (empty on the last switch's success) — the synchronous

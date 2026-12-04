@@ -467,7 +467,7 @@ public sealed partial class WorldPersistence {
         population.ValidateCheckpoint(checkpoint: checkpoint.Population);
         WorldTick.ValidateFederatedInputs(server.FederatedInputs, restoredDefinition.Population.Capacity);
         foreach (var input in server.FederatedInputs) {
-            if (!checkpoint.Population.Entries.Any(predicate: entry => ((entry.Index == input.Index) && (entry.Admission.Generation == input.Principal.Generation) && entry.Admission.IsRemoteHuman))) {
+            if (!checkpoint.Population.Entries.Any(predicate: entry => ((entry.Index == input.Index) && (entry.Admission.Facts.Generation == input.Principal.Generation) && entry.Admission.Facts.RemoteHuman))) {
                 throw new ArgumentException(message: "federated input checkpoint does not name its admitted peer generation");
             }
         }
@@ -554,7 +554,7 @@ public sealed partial class WorldPersistence {
             Host.Population.ValidateCheckpoint(checkpoint: checkpoint.Population);
         }
 
-        var restoredAuthorityTransition = Host.GrantTable.PrepareRestore(checkpoint.Grants, restoredDefinition, Principal.World, resetSessionEpochs);
+        var restoredAuthorityTransition = Host.GrantTable.PrepareRestore(checkpoint.Grants, restoredDefinition, Principal.World, out var releasedPeerRows, resetSessionEpochs);
         var restoredInput = WorldInputRuntime.PrepareRestore(Host, restoredDefinition, (server.Input ?? WorldInputRuntimeCheckpoint.Empty));
 
         // Stage guest decoding and execution before adopting any authority state.
@@ -639,26 +639,12 @@ public sealed partial class WorldPersistence {
         Host.Input.BindRestoredBodies();
         restoredAuthorityTransition.Install();
 
-        // A restored parked PEER generation is released right here, not at its grace deadline: the connection that
-        // occupied it did not survive the restore and peer body-resume does not exist, so — exactly as the
-        // PeerDisconnected arm argues — its rows and exclusive reservations would only refuse live acquirers while
-        // nothing could ever exercise them (forever, at rate 0). The body's own park-with-grace is untouched, and a
-        // local seat's rows are untouched (a seat can be resumed onto). Same ordinary Revoke door, same loud lines.
-        for (var index = 0; (index < Host.Population.Capacity); index++) {
-            if (
-                !Host.Population.IsParked(index: index) ||
-                !Host.Population.IsAdmittedPeer(bodyIndex: index)
-            ) {
-                continue;
-            }
-
-            foreach (var row in Host.GrantTable.Rows(principal: Host.Population.PeerPrincipal(index: index))) {
-                Host.GrantTable.ApplyRevoke(
-                    grant: row,
-                    actor: Principal.Console
-                );
-            }
-        }
+        // A restored parked peer generation lost its rows in PrepareRestore, not at its grace deadline: the connection
+        // that occupied it did not survive the restore, so, as the PeerDisconnected arm argues, its rows and exclusive
+        // reservations would only refuse live acquirers while nothing could exercise them. What a disconnect would
+        // have kept of them is kept from the released rows, so a resume grants what it would have. The body's own
+        // park-with-grace is untouched, and a local seat's rows are untouched (a seat can be resumed onto).
+        Host.Population.KeepRestoredParkAuthority(rows: principal => (releasedPeerRows.TryGetValue(key: principal, value: out var rows) ? rows : []));
 
         Host.InputHold.Restore(checkpoint: checkpoint.InputHold);
         Host.Events.Restore(checkpoint: checkpoint.EventFeed);
@@ -667,7 +653,7 @@ public sealed partial class WorldPersistence {
         foreach (var entry in checkpoint.Population.Entries) {
             if (
                 !bindHomeSeats ||
-                entry.Admission.IsRemoteHuman ||
+                entry.Admission.Facts.RemoteHuman ||
                 (entry.Tail.Profile is not { } projection) ||
                 (Host.HomeSeatIdentity(
                     id: projection.Id,

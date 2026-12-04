@@ -2388,6 +2388,28 @@ public static partial class WorldDefinitionValidator {
         } else if (select.Otherwise is not null) {
             errors.Add(item: $"{path}.otherwise needs an avatar guard: without one every body would take it, a chess piece included.");
         }
+        // A resident set keeps forms planned and baked beside a body's worn look: a look's alone, since a kit has no form.
+        if (select.Resident is { } resident) {
+            if (rowNoun != "look") {
+                errors.Add(item: $"{path}.resident names looks a body keeps resident, which only a look selector carries.");
+            } else {
+                var named = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+                for (var index = 0; (index < resident.Count); index++) {
+                    if (!named.Add(item: resident[index])) {
+                        errors.Add(item: $"{path}.resident[{index}] repeats look '{resident[index]}'.");
+                    }
+                    RequireDeclared(
+                        declaredSet: rowNames,
+                        errors: errors,
+                        field: "",
+                        path: $"{path}.resident[{index}]",
+                        rowNoun: rowNoun,
+                        value: resident[index]
+                    );
+                }
+            }
+        }
         if (string.IsNullOrEmpty(value: select.BodyState)) {
             if ((select.Avatar is null) || (select.Otherwise is null)) {
                 errors.Add(item: $"{path}.bodyState is required.");

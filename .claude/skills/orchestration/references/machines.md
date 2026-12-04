@@ -80,7 +80,7 @@ never an owner question (the owner's ruling).
   3. Each reader sorts every page and large section into keep, shrink (with a target size), merge or
      delete before writing fix findings.
   4. Every finding is checked against the code by the lead, or by a second reader of another family
-     where one pays and the foundation's no-standing-review ruling allows it.
+     where one pays, since no standing review passes run (AGENTS.md).
   5. One lane applies the result; the lead reviews its diff.
 
   The report states each area's reader count, because consensus on findings is not coverage of pages.

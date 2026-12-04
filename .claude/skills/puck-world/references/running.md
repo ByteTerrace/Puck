@@ -212,8 +212,8 @@ worktree boot falls back to the committed test cartridges.
   `materialName=` palette entry). `world.patrol stop` clears every armed
   `world.at` line, not only the patrol's.
 - **Capture motion on exact ticks.** `puck motion` does it for the Moth in one
-  command, but it boots the debug world (its `motion` layout is
-  `studio.puck`'s), so it is held; the procedure under it runs on any World.
+  command, in the Moth lab's motion studio (`worlds/debug/labs/moth.puck`); the
+  procedure under it runs on any World.
   Calls over MCP land wherever the World has stepped to, so a script whose inputs and stills must land on exact ticks
   is armed in one line with `world.at` and waited for with `world.wait until
   <tick>`; `world.lockstep on` makes a windowed World's presentation repeat
@@ -238,8 +238,9 @@ worktree boot falls back to the committed test cartridges.
   naming the kind, the tick and the place, on a stick held while the body goes nowhere or a step out of its path's
   places ([the plan](../../../../docs/plans/benchmark.md#the-route-is-places-played-by-an-authored-seat-program-stage-4)).
   Run a lab's own routes (`labs/climbing.puck`'s `climb-wall` and `climb-net`, `labs/tree.puck`'s `tree-walk`), for
-  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`; the debug world's `debug`
-  and `seams` routes (`worlds/debug/benchmark-route.puck`) are held.
+  example `puck benchmark --headless --world worlds/debug/labs/tree.puck --route tree-walk`. The old debug world's
+  `debug` and `seams` routes are prior art in `experimental/debug-world/benchmark-route.puck`,
+  which nothing runs.
 - **A device profile is data, selected by adapter.** A world's `render.devices` rows (the standard's, in
   `worlds/standard/quality.puck`) each name a device's quality tier, an optional `table` of its own in place of that
   tier's preset (`WorldDeviceProfile.TableIn`), and memory bars. A windowed or offscreen boot selects the row whose
@@ -276,18 +277,19 @@ worktree boot falls back to the committed test cartridges.
   and the capture tour (each still pinned to a named tick, lockstep on,
   framing and reseeding pinned beside the motion with `world.at`, and every
   eventual answer checked), and a new signal or tour stop is a row of
-  `worlds/debug/sweep.json`. The walkthrough is route stops: a stop's `route`
-  plays a `test` block of the held `worlds/debug/walkthrough-tests.puck` (seat 1's
+  `worlds/debug/sweep.json`. A tour stop's `route` plays a `test` block (seat 1's
   controller program, in first person, from a spawn point to an arrival box)
   and its `captures` take a still at each exhibit beside its plaque and its
-  prototype's mesh audit; `puck test --reproduce` plays the same block headless
-  ([the plan](../../../../docs/plans/walkthrough.md)). `--cache-dir` lets fresh owned Worlds share a
+  prototype's mesh audit; `puck test --reproduce` plays the same block headless.
+  The only such blocks are the prior-art `experimental/debug-world/walkthrough-tests.puck`,
+  and the benchmark's exhibits route replaces route stops
+  ([the plan](../../../../docs/plans/benchmark.md#the-exhibits-routes-steps)). `--cache-dir` lets fresh owned Worlds share a
   writable lane scratch cache; omitted, it uses the per-user cache. Cache work
   counts are recorded, while exact boot comparisons select cache-independent
   counters. Whatever it could not measure
   (a closed attachment, a spent `--timeout-seconds`, a metric a rule reads that the
   answer lacks) is reported unmeasured and fails the run like red
-  ([CLI reference](../../../../docs/reference/cli.md#puck-sweepthe-debug-worlds-sweep)).
+  ([CLI reference](../../../../docs/reference/cli.md#puck-sweepa-worlds-sweep)).
 
 After an attached sweep tour, check `body.where 0` and `world.rate` before another
 reproduction: the tour leaves authority paused and the seat in its final

@@ -616,10 +616,10 @@ public sealed class WorldRuleExtensionLawTests {
     [Fact]
     public void RealisticTickBudgetRejectsAValidButPathologicallyExpensiveProgram() {
         // Admission holds the realistic tick to the budget: what recurs, plus the dearest answer one line gives one
-        // change. Here one write of the shared counter reopens every binding of a sweep whose firings are each as
-        // heavy as a rule may be, so that one answer alone is past the budget.
+        // change. Here one write of the shared counter reopens every binding of a sweep. All those firings together
+        // put the answer past the budget.
         var effects = Enumerable.Range(
-            count: RuleCapacity.MaxEffectsPerRule,
+            count: 256,
             start: 0
         )
             .Select(selector: static _ => ((ActionEffect)new ActionEffect.AddState(

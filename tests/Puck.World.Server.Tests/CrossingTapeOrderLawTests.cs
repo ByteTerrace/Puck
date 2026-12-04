@@ -154,9 +154,7 @@ public sealed partial class CrossingTapeOrderLawTests {
         );
         // The authority entries of the recording, described, in tape order.
         public string[] Described(string name) {
-            using var stream = File.OpenRead(path: Tape.PathFor(name: name));
-
-            return [.. WorldReplaySnapshot.Read(stream: stream).Ticks.SelectMany(selector: static tick => tick.Authority).Select(selector: static entry => WorldReplayEntryDescriber.Describe(
+            return [.. Tape.Read(name: name).Ticks.SelectMany(selector: static tick => tick.Authority).Select(selector: static entry => WorldReplayEntryDescriber.Describe(
                 entry: entry
             ))];
         }
@@ -314,7 +312,7 @@ public sealed partial class CrossingTapeOrderLawTests {
     private static (bool AuthorityTransferred, bool RemoteHuman, WorldMobilityIdentity? Mobility, int MobilityGeneration, bool Parked, long? ParkedUntilTick)? Restored(WorldServer server) {
         foreach (var entry in server.Population.Capture().Entries) {
             if (entry.Index == 0) {
-                return (entry.Admission.IsAuthorityTransferred, entry.Admission.IsRemoteHuman, entry.Admission.Mobility, entry.Admission.MobilityGeneration, entry.Admission.Parked, entry.Admission.ParkedUntilTick);
+                return (entry.Admission.Facts.AuthorityTransferred, entry.Admission.Facts.RemoteHuman, entry.Admission.Mobility, entry.Admission.MobilityGeneration, entry.Admission.Parked, entry.Admission.ParkedUntilTick);
             }
         }
 
@@ -359,11 +357,7 @@ public sealed partial class CrossingTapeOrderLawTests {
         Assert.NotNull(@object: rollback);
         _ = scenario.Tape.StopRecording();
 
-        WorldReplaySnapshot snapshot;
-
-        using (var stream = File.OpenRead(path: scenario.Tape.PathFor(name: name))) {
-            snapshot = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var snapshot = scenario.Tape.Read(name: name);
 
         var replayed = new List<(bool, bool, WorldMobilityIdentity?, int, bool, long?)?>();
 

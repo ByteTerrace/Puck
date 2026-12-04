@@ -51,7 +51,7 @@ internal sealed class SdfShadeSubmission {
 /// that skipped or stood, or a residency the recorder has since followed away from, never receives another recording's
 /// identities. Used by one thread at a time: the frame thread, or the fork partition recording the residency's views
 /// (<see cref="IRenderGraphPackageRecorder.RecordingDomain"/>), which records every recorder of that residency.</summary>
-public sealed class SdfShadeSlots {
+public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
     private readonly RenderGraphSlotResults<SdfShadeSubmission> m_slots;
 
     /// <summary>Initializes a new instance of the <see cref="SdfShadeSlots"/> class.</summary>

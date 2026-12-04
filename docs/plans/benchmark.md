@@ -105,7 +105,7 @@ puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/world
 
 A launch of a self-contained build starts its own host
 (`WorldLaunchRequest.SelfContainedHost`), as a player's stub does. A run typed by
-hand into the player build's console (`world.benchmark run debug`) writes its
+hand into the player build's console (`world.benchmark run gallery`) writes its
 `run.json` under the World's state directory; `puck benchmark fold <run.json>`
 folds it into a report and summary whose conditions are the ones the World
 recorded for itself.
@@ -115,13 +115,14 @@ takes `frameBar: "auto"` (or a profile's name), which passes `--frame-bar`.
 
 ### The moon round trip and the four-seat route
 
-The moon route is the debug world's own `routes` row named `moon`
-(`worlds/debug/moon-route.puck`), played by the standard's walk-and-fly seat
+The moon route is a `routes` row named `moon` (the old debug world's, prior art
+in `experimental/debug-world/moon-route.puck`; no live world authors it yet),
+played by the standard's walk-and-fly seat
 program `flier`: its first chapter boards the ship at the pad, flies up through the sky
 seam into the moon's world and lands; its second flies back across the seam and
 lands on the pad. Its `fly` steps hold the program's rise and boost controls,
 so the flight loads the seam, the moon's residency and the sky as a player's
-does. The instrument plays it in the same World as the debug route.
+does. The instrument plays it in the same World as the world's other routes.
 
 The four-seat route plays one route on four seats of one client against one
 authority. `world.benchmark run <route> seats <n>` names the slot today, and
@@ -181,14 +182,14 @@ a still. Everything that makes it slow and static follows from that:
   simulation when the display is slower than it
   (`WorldLockstepCommandModule`'s description). The CLI reference says of
   lighting convergence that it "can turn a short warmup into minutes".
-- **Settling.** Each of the tour's 79 stops (`worlds/debug/sweep.json`) runs
+- **Settling.** Each of the old debug world's tour's 79 stops (prior art, `experimental/debug-world/sweep.json`) runs
   its reset lines, waits for bakes, arms its steps, waits its settle ticks and
   takes a settled `world.screenshot`, which by its own description "holds
   presentation from the frame it is armed in and lets temporal views converge
   over the held frame, which hides what changes from frame to frame".
   Authority is paused between the coordinator's calls (`SweepRun`).
-- **Routes built for stills.** The route segments in
-  `worlds/debug/walkthrough-tests.puck` stand at a gallery display's console
+- **Routes built for stills.** The route segments in the old debug world's
+  walkthrough (prior art, `experimental/debug-world/walkthrough-tests.puck`) stand at a gallery display's console
   and rest 26 ticks after each step of its list, so a still can be taken at the
   rest. They are controller programs, and they are not play.
 - **No frame reading at all.** The CLI reference says a route stop's
@@ -211,8 +212,8 @@ time.
 
 The same idea has been built four times, each with its own plan format and
 its own parsers: the tour's route stops (`SweepRoute`), the window
-(`FrameBenchmarks`), the tape-driven forest route (`puck motion --route`,
-`worlds/debug/forest.route.json`) and the motion scenarios. One benchmark
+(`FrameBenchmarks`), the tape-driven forest route (`puck motion --route`, whose
+prior-art file is `experimental/debug-world/forest.route.json`) and the motion scenarios. One benchmark
 replaces the first three.
 
 ## What Puck already has
@@ -329,7 +330,9 @@ from them. In this order:
    portal, the painting room and its paintings, the wonderland threshold, the
    machines and the mouse hole beyond it, the stairs, the lift, each lift
    landing and gallery level, the board room and the valley's areas. Places are
-   region placements (`place-*` in `worlds/debug/places.puck`): a placement's
+   region placements of the standard's `place` carrier (`worlds/standard/place.puck`;
+   the old debug world's list of them is prior art in
+   `experimental/debug-world/places.puck`): a placement's
    region facet, the sensing volume `WorldEventFeed` watches for enter and
    exit and rules read as occupancy, is a sphere or an oriented box
    (`WorldPlacementRegion.ShapeAt`, contained by `FixedSpatialShape.Contains`,
@@ -341,8 +344,10 @@ from them. In this order:
    benchmark reads it at each chapter's start and end and every pose sample:
    a chapter reports `startPlaces`, `endPlaces` and `placesVisited`, and every
    hitch its `places`.
-2. **Navigation** (built). The debug world authors surface navigation domains
-   over its walkable spaces (`worlds/debug/navigation.puck`): the ground
+2. **Navigation** (built). A world authors surface navigation domains
+   over its walkable spaces (the standard's `domains` module, `worlds/standard/domains.puck`,
+   holds the walker's; the old debug world's layout is prior art in
+   `experimental/debug-world/navigation.puck`): the ground
    around the spawn with the hall's level 0 and Wonderland, the valley floor,
    each upper gallery level and each storey's stairwell as two domains, one
    per flight, because the switchback stairs repeat every storey and one
@@ -364,9 +369,11 @@ from them. In this order:
    action and waits until the world carries the body into a place (the lift
    arriving at a level). Paces and actions are the program's words, not the
    engine's. However a source spells a route (`let`, functions, `for`, `map`),
-   it lowers to these rows. The debug world authors two routes in
-   `worlds/debug/benchmark-route.puck`: `debug`, the owner's walk and one pass
-   over each seam, and `seams`, each crossing at each pace.
+   it lowers to these rows. The gallery authors its routes in
+   `worlds/gallery/route.puck` (`gallery`, `gallery-quick` and `net-button`),
+   and the old debug world authored two in `experimental/debug-world/benchmark-route.puck`
+   (prior art): `debug`, the owner's walk and one pass over each seam, and
+   `seams`, each crossing at each pace.
 4. **An authored seat program plays it** (built). A `seatPrograms` row
    (`WorldSeatProgram`) is an ordered list of operations, each driving an input
    source: `move` deflects a stick toward the step's steering point in the
@@ -425,9 +432,9 @@ Each step's check, run headless unless named:
 |---|---|
 | Places | `body.place` names the stage, the hall's entrance, the lobby, the east wing's portal and the wonderland threshold at the owner's waypoints; a benchmark hitch lists its place, and a chapter its places visited |
 | Navigation | `world.navigation` lists each domain with its compiled and clear cell counts; `world.navigation route place-stage <place>` returns a route to every place with `walls=0/<samples>`; the bake's cost is read from `world.navigation` and `host.memory` |
-| Goals and the seat program | Built: `puck benchmark --headless --route debug --loops 2` arrives in every chapter of both loops with no wall contact, the stage chapter under the boot's shed ticks and the Wonderland chapter with the body at a quarter scale; the same chapter takes the same ticks in both loops. Open: a `test` playing a route as one seat step is written (`route.play`, `worlds/debug/tree-walk-tests.puck`) and its first headless run is owed; the same accepted input per chapter tick headless and live |
+| Goals and the seat program | Built on the old debug world (prior art): `puck benchmark --headless --route debug --loops 2` arrives in every chapter of both loops with no wall contact, the stage chapter under the boot's shed ticks and the Wonderland chapter with the body at a quarter scale; the same chapter takes the same ticks in both loops. Open: a `test` playing a route as one seat step is written (`route.play`, `worlds/debug/tree-walk-tests.puck`) and its first headless run is owed; the same accepted input per chapter tick headless and live |
 | Failure | Built: a driven contact fails a chapter naming it (`wall at tick <t> in <place>: a driven wall contact at (x, y, z), normal (…), on step <n> (…)`), and a body that steps out of its path's places fails naming the place it entered |
-| The owner watches | A windowed `puck benchmark --route debug --loops 2`, both backends, every chapter arriving. A lane's windowed Direct3D 12 run played the first five chapters to arrival in the ticks the headless runs take, with 39 to 104 ticks shed in each |
+| The owner watches | A windowed `puck benchmark --route gallery --loops 2`, both backends, every chapter arriving. A lane's windowed Direct3D 12 run played the first five chapters to arrival in the ticks the headless runs take, with 39 to 104 ticks shed in each |
 
 What exists and is reused: the region facet and the places a document declares
 (`WorldPlacementRegion`, `WorldPlaces`, which `WorldEventFeed`'s occupancy
@@ -581,7 +588,7 @@ through the delivered-only driver: the Wonderland chapter at a quarter scale,
 the crossing into the garden's own instance and the lift included. That is the
 whole read path a remote run uses, on the debug world's geometry.
 
-Against an authority in a second process (`puck benchmark --route debug --remote
+Against an authority in a second process (`puck benchmark --route gallery --remote
 local --headless`), the pair stages a `basis` delta that keeps the world's
 authored `authorityNamespace`, `networkPlayers` and `Presentation`-tier
 `Visitor` admission (adding only the pair's `SignsDirectly` key row), waits for
@@ -597,7 +604,7 @@ painting`, `the city painting` and `the lift`) with `topology.kind` equal to
 | The driver reads only the delivery | Built. `Puck.World.Client` holds the driver and builds under the architecture gate; a headless in-process `world.benchmark run debug` arrives in every chapter |
 | A remote traveller's input drives its body | Built. A headless World started with `--connect` to a second headless World embodies the world's seat kit, drives its seat's body through `WorldSeatBindings`, and reads back through `body.where` |
 | The driver against a second process | Built. A headless pair on `worlds/minimal` (`--route walk`, one seat and `--seats 4`) arrives with `run.json`'s `topology.kind` `remote` and `bodyDelivered` true |
-| The debug world against a second process | Built. A headless pair on `worlds/debug` (`--route debug --remote local --headless`) arrives in all seven chapters at `Presentation` disclosure |
+| The debug world against a second process | Built on the old debug world (prior art), not yet on the gallery. A headless pair on `worlds/debug` (`--route debug --remote local --headless`) arrives in all seven chapters at `Presentation` disclosure |
 | `puck benchmark` starts the pair | Built. `BenchmarkCommand.Remote.Stage` stages the delta and key, boots the companion, and waits until the seat's routed mirror holds both its body and its opening document before arming the route |
 | The Azure deployment | The lead's run with the deployment's `world-authentication.json` (`--remote <ip:port> --authentication-config-file`), once the debug world can be delivered; a player signs in at the silo's issuer, and `--remote issued` is the same flow on one machine |
 
@@ -862,7 +869,7 @@ bar uses one reading:
   machine prewarmed, and never a source build or a cold bake. `puck benchmark`
   is a developer tool and no part of the player build, so it does not run
   there. The run is
-  `world.benchmark run debug` typed into the player build's console, an
+  `world.benchmark run gallery` typed into the player build's console, an
   attached run whose frame statistics are as valid as any and whose hashes are
   informational. Its `run.json` names the table it ran (`rtx2060`). Nothing
   yet folds a `run.json` written outside `puck benchmark` into a report that
@@ -1131,10 +1138,12 @@ a reference only where it is itself correct.
 | **A seat driver reads only what its seat's client was delivered.** | `WorldSeatDriver` and `WorldSeatSenses` live in `Puck.World.Client`, which the architecture gate forbids from referencing `Puck.World.Server`, so neither can name an authority's object | The navigation the senses are handed is compiled by the composition root, from the delivered document alone; nothing checks that a later change keeps it so |
 | **The same intent at any frame rate.** | `WorldClient.AdvanceSeatViews` integrates look on fixed ticks and `ArmSeat` pins each line to a tick | Pointer look lands between ticks, so a recorded chapter sums pointer motion per tick |
 
-## The debug world's route
+## The old debug world's route
 
-The debug world's routes are authored in `worlds/debug/benchmark-route.puck`
-and played by the standard's `walker` seat program. `debug` is the owner's walk
+The gallery's routes are in `worlds/gallery/route.puck`. The old debug world's
+were authored in `experimental/debug-world/benchmark-route.puck` (prior art),
+played by the standard's `walker` seat program, and the route below is the design
+a rebuilt debug world's route follows. `debug` was the owner's walk
 from two walks of the world: the stage into the hall and its lobby, the nave
 into the painting room and back to the lobby,
 into Wonderland through the big painting to the machines and out through the
@@ -1186,12 +1195,12 @@ stage 7, before the fold deletes the tour that inspects it today.
 | The tour's settled-still baselines | Nothing replaces them in the benchmark. A still of a place is not evidence of how the place looks in play, and equality with an older still is not a goal |
 | Exhibit stills judged against plaques, with the mesh audit beside them | Kept as the `exhibits` route's capture pass: a presented series while the walker stands at each exhibit, so shimmer at rest shows. The judgement stays against the plaque's intent |
 | Route stops and `SweepRoute` | Deleted at stage 10, after the exhibits route replaces the inspection they carry; `world.benchmark` already plays the same `test` blocks |
-| `puck bench frames` and `--window`, `worlds/debug/measure-water.json` | Deleted at stage 10. The window's readings are the benchmark's report, a settled stop is a chapter that stands, and the `boot` window is the report's `boot` span over the first rendered iterations. The seam walk's tick-pinned segments and their window plan are already gone: the seam walk is the `seams` route |
-| `puck motion --route` and `worlds/debug/forest.route.json` | Deleted. The forest becomes a chapter, its paired comparison is `puck measure`'s, and its workload check is the comparer's |
+| `puck bench frames` and `--window`, and the water plan (prior art, `experimental/debug-world/measure-water.json`) | Deleted at stage 10. The window's readings are the benchmark's report, a settled stop is a chapter that stands, and the `boot` window is the report's `boot` span over the first rendered iterations. The seam walk's tick-pinned segments and their window plan are already gone: the seam walk is the `seams` route |
+| `puck motion --route` and the forest route (prior art, `experimental/debug-world/forest.route.json`) | Deleted. The forest becomes a chapter, its paired comparison is `puck measure`'s, and its workload check is the comparer's |
 | Lockstep, `world.at` and the settled `world.screenshot` | Kept as engine mechanisms. `puck motion --reproduce` is the one tool that compares stills exactly, for a change that claims to change nothing (rule 4). It is not part of the benchmark and no landing waits on it |
 | `puck sweep`'s headless leg and scenarios | Unchanged |
 | `puck bench startup` and `puck bench world` | Unchanged; they measure a boot and an idle tick, which are not a route |
-| [The walkthrough plan](walkthrough.md) | Folded into this one at stage 0. Its open steps (coverage from the document, captures from the program's rests, a segment per row, the inspection pass, more defects made mechanical) are stage 7 |
+| The walkthrough plan | Folded into this one. Its open steps are [the exhibits route's steps](#the-exhibits-routes-steps), stage 7 |
 
 ## Options weighed
 
@@ -1238,11 +1247,47 @@ closes it:
 | 4. The route in the document | World and language; headless | [Places, navigation, goal chapters played by an authored seat program, and their failures](#the-route-is-places-played-by-an-authored-seat-program-stage-4), in that order; then the `routes` section's chapter and capture identity, waypoint coverage and the numeric pose samples, the per-tick accepted-input and state hash sequence, the seat-started bindable run, and a recorded walkthrough reduced to goals | Each step's check in that section; a denied seat action, a seat 2 chapter and a step at a portal boundary each give the same accepted input sequence headless and live; a chapter that arrives after a shortcut or after looking away is a changed workload, and an intentional content edit that keeps its waypoints is comparable |
 | 5. The results panel | UI | The published table and retained series on the UI overhaul's runtime collections | An imported panel shows a newly authored route's chapter names and a variable number of rows with no C# change |
 | 6. Motion and presentation samples | World client | A recording sink on `WorldSeatMotionTrace`; `WorldPresentationProbe` under display pacing with numeric samples | A hitch older than 240 frames is in the report; a smooth authored dash and a rest are not called stalls or jumps; a run at twice and at half the tick rate both read complete coverage |
-| 7. The exhibits route | Debug world authoring and CLI | The walkthrough plan's open steps: coverage derived from the document's exhibits, a rest per exhibit, a presented series judged against the plaque, the inspection pass over every creation, plaque fit and floor light patches made mechanical | Adding an exhibit to the row it is derived from turns coverage amber with its name until a chapter rests at it; each mechanical check lights at a defect the owner flagged by hand |
+| 7. The exhibits route | Debug world authoring and CLI | [The exhibits route's steps](#the-exhibits-routes-steps): coverage derived from the document's exhibits, a rest per exhibit, a presented series judged against the plaque, the inspection pass over every creation, plaque fit and floor light patches made mechanical | Adding an exhibit to the row it is derived from turns coverage amber with its name until a chapter rests at it; each mechanical check lights at a defect the owner flagged by hand |
 | 8. Displayed time and presentation admission | Platform and backends | [Per-present-attempt record, input-to-display latency, unified swap-chain admission on both backends, and Linux/Steam Deck display timing](#presentation-timing-and-admission-stage-8) | On a captured Windows run the attempt record agrees with PresentMon by present and interval, with production avoided, submits accepted and display drops kept apart and old-chain answers closed as unknown on Vulkan recreation; admission renders no frame without a slot without increasing input-to-display latency while keeping ticks, input and shutdown alive; where a host gives no display-first-pixel signal the column is absent and named as a capability |
 | 9. Artifacts in motion | Rendering and capture; a GPU leg | The watched pass's ring and triggers; the capture pass; the bounded capture store; the four detectors | Each detector stays quiet on the clean moving and animated controls and flags exactly its own injected defect at its index and tile; a late surface seen only on a cold first crossing is in the watched run's evidence when a warm rerun does not show it; a full capture store refuses and counts, and a timed run's iterations are unchanged by it |
 | 10. The fold | CLI | The deletions of [the table above](#what-the-existing-instruments-become), after stages 3, 4, 7 and 9 | Every tour stop and inspection maps to a chapter, a rest or a recorded decision that it no longer pulls its weight; the boot span is read over the first rendered iterations and a missing reading shows unmeasured; `puck search` for `SweepRoute` and for the retired `sweep --tour` and `bench frames --window` forms finds nothing |
 | 11. A reference metric, if needed | Rendering | FLIP or CGVQM of a mark's presented series against a matched reference | Decided by stage 9's controls and known positives: built when the detectors miss a known artifact or more than half of a route's top candidates are judged false |
+
+### The exhibits route's steps
+
+Stage 7 replaces the sweep's walkthrough route stops (`SweepRoute`,
+`puck sweep --tour`; [the CLI reference](../reference/cli.md#puck-sweepa-worlds-sweep)),
+whose segments are `test` blocks played through seat 1's own bindings in first
+person, each judged by its `expect` lines' arrival box. What they carried, and
+what the route must still do:
+
+1. **Coverage from the document.** The exhibits are the spawn points named
+   after the gallery's catalog entries (`gallerySpawns` in
+   `worlds/gallery/shapes.puck`) and the world's places. The report names
+   every exhibit no chapter rested at, as amber per unvisited exhibit.
+2. **Rests from the program.** A capture falls at the last tick of every rest
+   the seat program holds (the stick back at zero for a settle's ticks),
+   framed on the nearest exhibit, so retiming a chapter moves its captures
+   with it. The old tour chose tick offsets by hand and reported a walker that
+   missed its exhibit as `off course`.
+3. **One chapter a display or a place, chained by spawn points**: each
+   display from its console through its list, then the stairs and the lift as
+   chapters that cross levels by walking, then each outdoor place. Check:
+   every chapter arrives headless under `puck test --reproduce`, and coverage
+   is clean.
+4. **The inspection pass over every creation**: each prototype with a rig or
+   an `inhabit` stood, idle then walking, and each static creation in its own
+   framing; coverage counts creations as well as places.
+5. **More defects made mechanical.** A plaque line fits its pane: lay each
+   exhibit's copy out as the surface text does (`WorldSurfaceTexts`) and report
+   one whose paint's `fit` shrinks it below a readable em or past
+   `SdfSurfaceTextLayout.MaxGlyphs`. Light patches on a floor: compare the
+   indirect debug view of the floor in front of neighbouring exhibits and flag
+   a patch brighter than its neighbours by more than a set ratio. The mesh
+   audit's topology defects (a flipped triangle, an open or non-manifold edge,
+   an uncovered crossing red; a fold amber) stay beside each exhibit's capture,
+   as the tour's audit rules had them. Check: each lights at the stills the
+   owner flagged by hand and goes out when the defect is fixed.
 
 ## Open questions and their owners
 
@@ -1402,4 +1447,4 @@ the time a frame was displayed; `host.frames` reads only the first, and stage
 
 ---
 
-[Plans](README.md) · [Open items](open-items.md#the-benchmark) · [The walkthrough](walkthrough.md) · [Streaming and memory](streaming-and-memory.md#the-seam-walk) · [Decisions](../decisions/engine-design.md#the-scripted-walkthrough)
+[Plans](README.md) · [Open items](open-items.md#the-benchmark) · [Streaming and memory](streaming-and-memory.md#the-seam-walk) · [Decisions](../decisions/engine-design.md#the-scripted-walkthrough)

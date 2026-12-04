@@ -415,7 +415,7 @@ public static partial class AzureCommand {
             "--engine",
             browserEngine,
             "--worlds",
-            RepositoryPaths.Resolve(relativePath: HostedWorldSource)
+            RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld)
         );
         await PuckAsync(
             "official",
@@ -433,7 +433,7 @@ public static partial class AzureCommand {
         await PuckAsync(
             "world",
             "prepare",
-            RepositoryPaths.Resolve(relativePath: HostedWorldSource),
+            RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld),
             "--output",
             Path.Combine(
                 path1: output,

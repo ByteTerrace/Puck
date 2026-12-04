@@ -48,31 +48,39 @@ public sealed class WorldSessionObservation : IDisposable {
     );
 
     /// <summary>Gets the authority's current proof about the scene inputs this observation's stream is handed, or
-    /// <see langword="null"/> while it is handed none a viewer may share: it has ended or stopped observing, or its
-    /// admission discloses less than a <see cref="WorldDisclosureTier.Replica"/>. Issued at each delivery
+    /// <see langword="null"/> while it is handed none a viewer may share: it has ended or stopped observing, its
+    /// admission discloses less than a <see cref="WorldDisclosureTier.Replica"/>, or the stream has cut since the proof
+    /// was issued and no delivery of the new generation has issued another. Issued at each delivery
     /// (<see cref="WorldSceneProof"/>). Read on the thread that steps the observed world.</summary>
-    public WorldSceneProof? SceneProof => (CanObserve ? m_sceneProof : null);
+    /// <remarks>A proof stands only in the generation it was issued under (<see cref="WorldSceneProof.Generation"/>):
+    /// whatever the stream lost at a cut, a proof from before it says nothing about what it is handed after.</remarks>
+    public WorldSceneProof? SceneProof => ((CanObserve && (m_sceneProof is { } proof) && (proof.Generation == StreamGeneration)) ? proof : null);
 
     private WorldSceneProof? m_sceneProof;
 
+    // The generation of the stream the proof is issued for; -1 before a sink attaches, which no proof is issued under.
+    private long StreamGeneration => (m_sink?.Generation ?? -1L);
+
     // Issues the stream's proof for the delivery it has just been handed at an authority tick: the current proof stands
-    // while its identity and its standing beside a whole reader hold, and is closed for a new one otherwise. A row no
-    // scene reads never moves the identity, so it never refuses sharing.
+    // while its identity, its standing beside a whole reader and the stream's generation hold, and is closed for a new
+    // one otherwise. A row no scene reads never moves the identity, so it never refuses sharing.
     internal void SettleSceneProof(ulong tick) {
         var scene = (CanObserve ? View.SceneIdentity : null);
         if (scene is not { } identity) {
             CloseSceneProof(end: tick);
             return;
         }
+        var generation = StreamGeneration;
         var whole = RedactsNoBody(server: m_server);
         var shares = (whole && (identity == m_server.WholeSceneIdentity()));
         var content = (shares || (whole && View.ReadsSceneInputsWhole));
-        if ((m_sceneProof is { } held) && (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
+        if ((m_sceneProof is { } held) && (held.Generation == generation) && (held.Scene == identity) && (held.SharesAuthority == shares) && (held.SharesContent == content)) { return; }
         var previous = m_sceneProof;
         m_sceneProof?.Close(end: tick);
-        // A run of content-sharing proofs continues across the identity changes its varying placements make.
-        var contentFirst = ((content && (previous is { SharesContent: true } run)) ? run.ContentFirst : tick);
-        m_sceneProof = new WorldSceneProof(contentFirst: contentFirst, first: tick, scene: identity, server: m_server, sharesAuthority: shares, sharesContent: content);
+        // A run of content-sharing proofs continues across the identity changes its varying placements make, within one
+        // generation: a cut starts the run again.
+        var contentFirst = ((content && (previous is { SharesContent: true } run) && (run.Generation == generation)) ? run.ContentFirst : tick);
+        m_sceneProof = new WorldSceneProof(contentFirst: contentFirst, first: tick, generation: generation, scene: identity, server: m_server, sharesAuthority: shares, sharesContent: content);
         if (((previous?.SharesAuthority ?? !shares) != shares) || ((previous?.SharesContent ?? !content) != content)) {
             m_server.Output.Narrate(channel: "world.session", text: (shares
                 ? $"[world.session: {Session.Describe()} is handed its world's whole scene; a window may draw it from that world's residency]"

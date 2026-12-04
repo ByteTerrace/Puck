@@ -1642,8 +1642,10 @@ laws exercise that boundary.
   form leaves the frame (nothing is left to hold), and at a piece the
   region refused, as above. The pool side is
   `WorldCreationInstances.Forms.cs`: a body keeps the form its look wears,
-  every other form its look assignment's selectors can choose
-  (`Registration.FormChosen`, for as long as the body stays), every form
+  every other form of a look selector's `resident` set naming that look
+  (`WorldRowAssignment.ResidentBeside`, `Registration.FormChosen`, for as
+  long as the body stays; a body wearing a look no set names keeps no
+  dormant form), every form
   the bake still draws (`SdfMeshForm.Drawn`), and any form playing its
   authored leave effect. A switch between kept forms only names another
   form: no registration comes or goes, so the program is not composed

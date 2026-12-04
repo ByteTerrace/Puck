@@ -33,7 +33,14 @@ bindingOverlays [
   }
 ]
 
-typingPlay(music: score, bench: [0, 0, 0], words: [["ash", "ash"], ["ember", "ember"]], perWave: 2, respawnSeconds: 0.2, leaveSources: ["keyboard.tab"])
+typingPlay(
+  music: score,
+  bench: [0, 0, 0],
+  words: [["ash", "ash"], ["ember", "ember"]],
+  perWave: 2,
+  respawnSeconds: 0.2,
+  leaveSources: ["keyboard.tab"]
+)
 
 test "sitting starts a run and a typed word scores" {
   when {

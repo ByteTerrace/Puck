@@ -151,9 +151,7 @@ template klondikeGame() {
   rule "solitaireKlondike-gather" {
     forEach: solitaireTable
     zones: map(kdGather, z => kdZones[z])
-    when (solitaireTable[$each] == 1 and
-      klondikeStage[$each] == 1 and
-      count($zones[klondikeGatherStep[$each]]) > 0)
+    when solitaireTable[$each] == 1 and klondikeStage[$each] == 1 and count($zones[klondikeGatherStep[$each]]) > 0
     klondikeFaceDownOf[$each][zone($zones[klondikeGatherStep[$each]], first)] = 1
     draw $zones[klondikeGatherStep[$each]] to klondikeStockOf[$each]
   }
@@ -170,7 +168,7 @@ template klondikeGame() {
 
   rule "solitaireKlondike-gather-reset" {
     forEach: solitaireTable
-    when solitaireTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeGatherStep[$each] != 0
+    when solitaireTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeGatherStep[$each]
     klondikeGatherStep[$each] = 0
   }
 
@@ -220,7 +218,7 @@ template klondikeGame() {
 
   rule "solitaireKlondike-deal-reset" {
     forEach: solitaireTable
-    when solitaireTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeDealStep[$each] != 0
+    when solitaireTable[$each] == 1 and klondikeStage[$each] == 0 and klondikeDealStep[$each]
     klondikeDealStep[$each] = 0
   }
 
@@ -236,7 +234,10 @@ template klondikeGame() {
   // and a foundation give up only their last card.
   rule "solitaireKlondike-source" {
     forEach: solitaireTable
-    when klondikeAsked(2) and klondikeFrom[$each] >= 2 and klondikeFrom[$each] <= 8 and $zones[klondikeFrom[$each]][klondikeCard[$each]] == 1
+    when (klondikeAsked(2) and
+      klondikeFrom[$each] >= 2 and
+      klondikeFrom[$each] <= 8 and
+      $zones[klondikeFrom[$each]][klondikeCard[$each]] == 1)
     zones: kdZonesOf(kdColumns)
     klondikeSourceOk[$each] = match(solitaireRun, $zones[klondikeFrom[$each]])[klondikeCard[$each]]
     klondikeRunLength[$each] = match(solitaireLength, $zones[klondikeFrom[$each]], prefix)[klondikeCard[$each]]
@@ -258,7 +259,8 @@ template klondikeGame() {
     when klondikeAsked(2) and klondikeSourceOk[$each] == 1 and klondikeTo[$each] >= 2 and klondikeTo[$each] <= 8
     zones: kdZonesOf(kdColumns)
     klondikeTargetOk[$each] = (
-      count($zones[klondikeTo[$each]]) == 0 ? (solitaireRank[klondikeCard[$each]] == 13) : (
+      count($zones[klondikeTo[$each]]) == 0 ? (solitaireRank[klondikeCard[$each]] == 13) :
+      (
         (solitaireRank[zone($zones[klondikeTo[$each]], last)] == solitaireRank[klondikeCard[$each]] + 1) *
         (solitaireSuit[zone($zones[klondikeTo[$each]], last)] % 2 != solitaireSuit[klondikeCard[$each]] % 2)
       )
@@ -297,12 +299,19 @@ template klondikeGame() {
     zones: kdZonesOf(concat([1], kdColumns, kdFoundations))
     when klondikeMoveReady[$each] == 1 and klondikeRequest[$each] != klondikeApplied[$each]
     transaction {
-      transform transfer(from: $zones[klondikeFrom[$each]], to: $zones[klondikeTo[$each]], selector: Slice, key: klondikeCard[$each])
+      transform transfer(
+        from: $zones[klondikeFrom[$each]],
+        to: $zones[klondikeTo[$each]],
+        selector: Slice,
+        key: klondikeCard[$each]
+      )
       klondikeMoves[$each] = klondikeMoves[$each] + 1
       klondikeBusy[$each] = 1
-      klondikeScore[$each] = maximum(0, klondikeScore[$each] + (
-        klondikeFrom[$each] >= 10 ? -15 : (klondikeTo[$each] >= 10 ? 10 : (klondikeFrom[$each] == 1 ? 5 : 0))
-      ))
+      klondikeScore[$each] = maximum(
+        0,
+        klondikeScore[$each] +
+          (klondikeFrom[$each] >= 10 ? -15 : (klondikeTo[$each] >= 10 ? 10 : (klondikeFrom[$each] == 1 ? 5 : 0)))
+      )
       klondikeResult[$each] = 1
       klondikeApplied[$each] = klondikeRequest[$each]
     }

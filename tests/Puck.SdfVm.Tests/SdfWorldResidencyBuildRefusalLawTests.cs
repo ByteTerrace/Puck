@@ -1,10 +1,6 @@
-using System.Numerics;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.Shaders;
-using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
 
@@ -337,33 +333,7 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
         private readonly FixedFrameSource m_source;
 
         public Rig() {
-            var builder = new SdfProgramBuilder();
-
-            builder.Sphere(
-                material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-                radius: 1f
-            );
-
-            var frame = new SdfFrame(
-                Program: builder.Build(),
-                ProgramChanged: false,
-                Time: 0f,
-                Views: [new SdfViewSnapshot(
-                    Camera: CameraSnapshot.LookAt(
-                        fieldOfViewRadians: 1f,
-                        position: new Vector3(x: 0f, y: 0f, z: -5f),
-                        target: Vector3.Zero,
-                        viewportHeight: Extent,
-                        viewportWidth: Extent
-                    ),
-                    Region: new NormalizedRect(
-                        Height: 1f,
-                        Width: 1f,
-                        X: 0f,
-                        Y: 0f
-                    )
-                )]
-            );
+            var frame = SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent);
 
             Gpu = new FakeGpuDevice(trackObjects: true);
             Faults = new GpuCreationFaults();
@@ -376,21 +346,7 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            m_context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = new FaultingDevice(
-                        faults: Faults,
-                        gpu: Gpu
-                    ),
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            m_context = SdfTestFrames.Context(device: new FaultingDevice(faults: Faults, gpu: Gpu), extent: Extent);
         }
 
         public ref readonly FrameContext Context => ref m_context;
@@ -441,15 +397,7 @@ public sealed class SdfWorldResidencyBuildRefusalLawTests {
             );
         }
         // Replaces the frame's program with an equal one built again: a new program is a changed build input.
-        public void ChangeProgram() {
-            var builder = new SdfProgramBuilder();
-
-            builder.Sphere(
-                material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-                radius: 1f
-            );
-            m_source.Frame = (m_source.Frame with { Program = builder.Build() });
-        }
+        public void ChangeProgram() => m_source.Frame = (m_source.Frame with { Program = SdfTestFrames.UnitSphere() });
         public void Dispose() => Node.Dispose();
         // Produces frames that change no build input, each presenting nothing new unless the node is ready.
         public void ProduceUnchanged(int frames) {

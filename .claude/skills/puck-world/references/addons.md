@@ -77,7 +77,7 @@ and a text guest's exports and imports are checked when it mounts. A guest's
 grants are authored rows like any other: each imported module may author its
 own, since grant rows compose by their `(grantee, capability, subject)` triple.
 
-The guide's exhibit copy is authored in `worlds/debug/guide.puck`, not in its
+The guide's exhibit copy is authored in the prior-art `experimental/debug-world/guide.puck`, not in its
 WAT: `guideCopy` lowers to `guideExhibits`, whose `<ordinal>-title` and
 `<ordinal>-note` cells follow the manifest's region order. `ReadStateText`
 completions carry `Applied` (10), unlike an Ask's allowed-hold verdict (1–3).

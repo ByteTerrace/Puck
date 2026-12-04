@@ -23,9 +23,8 @@ shows and joins the work; it does not do the work of each world in turn.
 
 ## The whole frame as one architecture
 
-The clean window on both machines
-([the RTX 4070's](measurements/2026-11-25-window.md)) reads one shape from
-three sides. The GPU binds on both machines, with the main view's passes at
+A clean measurement window on both machines, taken on the old debug world,
+read one shape from three sides. The GPU binds on both machines, with the main view's passes at
 15 to 16 ms on the RTX 4070 and 21 to 25 ms on the RTX 2060. The frame thread
 scales with the worlds and views a client holds: hiding the session windows
 halves produce. And every pass does all of its work for every pixel on every
@@ -601,7 +600,7 @@ across a benchmark chapter and divided by the frames.
       derivation reads only what `Freeze` took on the owning thread. A version
       that landed requested fields a step later and held the body meanwhile
       made residency state a checkpoint does not carry, and
-      `puck test worlds/debug/city-tests.puck --reproduce` diverged at its
+      `puck test experimental/debug-world/city-tests.puck --reproduce` (a prior-art test world, no longer run) diverged at its
       first tick; that version is gone. `physics.navigation.field-waits`
       counts the reads that held a step.
     - **A tick's own forks run across the workers.** Built. The step thread

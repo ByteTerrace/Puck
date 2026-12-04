@@ -38,6 +38,7 @@
 //   lensFov    Fixed, the field of view the step asks for, in radians, eased on `lens-zoom`
 
 import "ink"
+import "player-rows"
 
 // The lens's see-through look, laid over a surface's own program. Its compose phase takes the light the surface's own
 // program gave it and washes `wash` of it toward `tint` times its brightness, dims it to `fill`, and adds `glow` where
@@ -83,8 +84,7 @@ let lensSteps = [
   { fov: 0.26 }
 ]
 
-// The lens. `seats` sizes the rows' seeded cells (bodies 0 to seats - 1), and a visitor's body takes a cell when it first
-// uses the lens, up to `capacity`. `eyePoint` is the eye in the body's frame (a body faces -Z), at the face and within
+// The lens. A body's cells are written when it first uses the lens. `eyePoint` is the eye in the body's frame (a body faces -Z), at the face and within
 // the standard chase camera's first-person hide radius of its head, so the body fades out of the lens's view; `near` the
 // framing's own near plane, which keeps the head out of view while it fades; `skin` how far past a wall's far side the cut
 // reaches, `radius` and `spread` the cleared volume's radius at the eye and its widening a metre (a cylinder a little
@@ -93,7 +93,7 @@ let lensSteps = [
 // the lens shows wears and `shadeMode` whether it is laid over each surface's own (`Wrap`) or replaces it (`Replace`).
 // `ease` times the framing in and out and each change of wall, `zoom` each change of field of view: `frequency` hertz and
 // `damping` ratio (1 never overshoots).
-template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = [0, 1.66, -0.12], near = 0.12, skin = 0.08, radius = 1.1, spread = 0.02, reach = 60, hold = 0.6, look = lensLook, shadeMode = "Wrap", ease = {
+template seeThroughLens(steps = lensSteps, eyePoint = [0, 1.66, -0.12], near = 0.12, skin = 0.08, radius = 1.1, spread = 0.02, reach = 60, hold = 0.6, look = lensLook, shadeMode = "Wrap", ease = {
   frequency: 3
   damping: 1
 }, zoom = { frequency: 2.4, damping: 1 }, toggleKeys = ["keyboard.v", "gamepad.leftStickPress"], inKeys = [
@@ -115,33 +115,21 @@ template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = 
 
   state {
     world {
-      table lens capacity(capacity) {
-        for s in range(0, seats) {
-          $"{s}" = 0
-        }
-      }
-      table lensLevel capacity(capacity) {
-        for s in range(0, seats) {
-          $"{s}" = 1
-        }
-      }
-      row {
-        name: "lensFov"
-        kind: "Fixed"
-        capacity: capacity
-        dynamics {
-          row: "lens-zoom"
-        }
-        cells: map(range(0, seats), s => { key: $"{s}", value: $"{steps[0].fov}" })
-      }
+      table lens
+      table lensLevel
     }
   }
+  playerRow(name: "lensFov", kind: "Fixed", ease: "lens-zoom")
 
-  // A press of the lens channel turns the presser's lens on or off; it comes back on at the step it was left on.
+  // A press of the lens channel turns the presser's lens on or off; it comes back on at the step it was left on. A
+  // body's first press also gives it the first step's field of view, so its framing starts there.
   rule "lens-toggle" {
     when channel(each, lens) >= 1
     mode: Edge
     forEach: $players
+    if isAbsent(lensFov[$each]) {
+      lensFov[$each] = steps[0].fov
+    }
     lens[$each] = 1 - (lens[$each] ?? 0)
   }
 
@@ -162,9 +150,9 @@ template seeThroughLens(steps = lensSteps, seats = 4, capacity = 16, eyePoint = 
   // Each step's field of view, written once when the step changes; the row's dynamics ease the view onto it.
   for (step, index) in steps {
     rule $"lens-zoom-{index + 1}" {
-      when lensLevel[$each] == (index + 1) and lensFov[$each] != step.fov
+      when (lensLevel[$each] ?? 1) == (index + 1) and (lensFov[$each] ?? 0) != step.fov
       mode: Level
-      forEach: lensLevel
+      forEach: $players
       lensFov[$each] = step.fov
     }
   }

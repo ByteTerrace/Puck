@@ -57,11 +57,7 @@ public sealed class HistoryScrubLawTests {
         Assert.Contains(expectedSubstring: "re-drive MATCH", actualString: saved.Output, comparisonType: StringComparison.Ordinal);
         Assert.True(condition: harness.Tape.Verify(name: "kept-tape").Passing);
 
-        WorldReplaySnapshot tape;
-
-        using (var stream = File.OpenRead(path: harness.Tape.PathFor(name: "kept-tape"))) {
-            tape = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var tape = harness.Tape.Read(name: "kept-tape");
 
         Assert.Equal(expected: "world.history", actual: tape.ForkedFrom?.ParentName);
         Assert.Equal(expected: 30UL, actual: (tape.StartTick + ((ulong)tape.ForkedFrom!.Value.Tick)));
@@ -87,7 +83,7 @@ public sealed class HistoryScrubLawTests {
                 seats: WorldEmbodiedSeats.None,
                 stateRoot: new WorldStateRoot(path: m_state.RootPath)
             );
-            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(history: harness.History, instances: m_instances)]);
+            Registry = new CommandRegistry(modules: [new WorldHistoryCommandModule(history: harness.History, instances: m_instances)], authority: new ConsoleOperates());
 
             var router = new InputRouter(
                 bindings: new NoBindings(),

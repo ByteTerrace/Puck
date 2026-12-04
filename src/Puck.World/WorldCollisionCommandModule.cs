@@ -48,11 +48,11 @@ internal sealed class WorldCollisionCommandModule(WorldServer server, IServerLin
         ),
             WorldCollider.Capsule capsule => string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"capsule endpoint=({capsule.Endpoint.X:0.##},{capsule.Endpoint.Y:0.##},{capsule.Endpoint.Z:0.##}) r={capsule.Radius:0.##}"
+            handler: $"capsule endpoint={VectorText.Compact(decimals: 2, parenthesised: true, value: capsule.Endpoint)} r={capsule.Radius:0.##}"
         ),
             WorldCollider.Box box => string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"box half=({box.HalfExtents.X:0.##},{box.HalfExtents.Y:0.##},{box.HalfExtents.Z:0.##}) rotation=({box.Rotation.X:0.##},{box.Rotation.Y:0.##},{box.Rotation.Z:0.##},{box.Rotation.W:0.##})"
+            handler: $"box half={VectorText.Compact(decimals: 2, parenthesised: true, value: box.HalfExtents)} rotation=({box.Rotation.X:0.##},{box.Rotation.Y:0.##},{box.Rotation.Z:0.##},{box.Rotation.W:0.##})"
         ),
             WorldCollider.FromCreation fromCreation => $"fromCreation creation={fromCreation.PrototypeId}",
             _ => throw new ArgumentOutOfRangeException(
@@ -103,7 +103,7 @@ internal sealed class WorldCollisionCommandModule(WorldServer server, IServerLin
 
         return new CommandResult(Output: string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"[world.collision.probe: ({x:0.###}, {y:0.###}, {z:0.###}) distance={((double)distance):0.000} material={material} gradient=({((double)gradient.X):0.000}, {((double)gradient.Y):0.000}, {((double)gradient.Z):0.000}) up={upMode}]"
+            handler: $"[world.collision.probe: {new VectorText(decimals: 3, x: x, y: y, z: z)} distance={((double)distance):0.000} material={material} gradient={new VectorText(decimals: 3, padded: true, value: gradient)} up={upMode}]"
         ));
     }
     private static string RequirementName(WorldContactRequirement requirement) {
@@ -131,7 +131,7 @@ internal sealed class WorldCollisionCommandModule(WorldServer server, IServerLin
 
             rows.Add(item: string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"body:{index} mass={((double)body.RigidMass):0.###} v=({((double)body.RigidVelocity.X):0.###},{((double)body.RigidVelocity.Y):0.###},{((double)body.RigidVelocity.Z):0.###}) w=({((double)body.RigidAngularVelocity.X):0.###},{((double)body.RigidAngularVelocity.Y):0.###},{((double)body.RigidAngularVelocity.Z):0.###}) resting={(body.Resting
+                handler: $"body:{index} mass={((double)body.RigidMass):0.###} v={VectorText.Compact(decimals: 3, parenthesised: true, value: body.RigidVelocity)} w={VectorText.Compact(decimals: 3, parenthesised: true, value: body.RigidAngularVelocity)} resting={(body.Resting
                 ? 1
                 : 0)}"
             ));

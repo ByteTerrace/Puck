@@ -9,6 +9,7 @@ using Puck.Cli.Host;
 using Puck.Cli.Sweep;
 using Puck.Commands;
 using Puck.Hosting.Telemetry;
+using Puck.Maths;
 using Puck.World;
 
 namespace Puck.Cli.Bench;
@@ -592,7 +593,7 @@ public static partial class BenchmarkCommand {
                 // place is framed from within its walls (yaw 0 faces -Z, 90 faces -X).
                 var (dx, dz) = (yaw switch { 0 => (0.0, -1.0), 90 => (-1.0, 0.0), 180 => (0.0, 1.0), _ => (1.0, 0.0) });
                 var reach = ((dx != 0.0) ? half[0] : half[2]);
-                var aim = live.Run(string.Create(CultureInfo.InvariantCulture, $"view.override camera look {(center[0] - (dx * CaptureInset * reach)):0.###} {center[1]:0.###} {(center[2] - (dz * CaptureInset * reach)):0.###} {(center[0] + (dx * reach)):0.###} {(center[1] - CaptureDrop):0.###} {(center[2] + (dz * reach)):0.###}"), 30);
+                var aim = live.Run(string.Create(CultureInfo.InvariantCulture, $"view.override camera look {new VectorText(decimals: 3, parenthesised: false, separator: " ", x: (center[0] - (dx * CaptureInset * reach)), y: center[1], z: (center[2] - (dz * CaptureInset * reach)))} {new VectorText(decimals: 3, parenthesised: false, separator: " ", x: (center[0] + (dx * reach)), y: (center[1] - CaptureDrop), z: (center[2] + (dz * reach)))}"), 30);
                 var bakes = live.Run($"world.wait bakes {settle}", settle + 10);
                 var resident = live.Run($"world.wait residency {settle}", settle + 10);
                 var shot = live.Run($"world.screenshot {CommandEcho.Quote(path)} presented 1", 30);

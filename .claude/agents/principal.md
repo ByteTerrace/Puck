@@ -1,6 +1,6 @@
 ---
 name: principal
-description: "Fable 5.2 lane, not routed for now (AGENTS.md; specialist at xhigh or max takes its work): work where the strongest judgement changes the outcome (a design memo or review, breaking a spiral, a hard diagnosis). Specified work: implementer."
+description: "Fable 5.2 lane, an escalation rather than a default (AGENTS.md): work where the strongest judgement changes the outcome (a design memo or review, breaking a spiral, a hard diagnosis). Specified work: implementer."
 model: claude-fable-5-2
 effort: high
 isolation: worktree

@@ -15,7 +15,13 @@ destinations [
 
 state {
   world [
-    { name: "day", kind: "Fixed", value: "0", advance { perSecondNumerator: 1, perSecondDenominator: 1440 }, follows { destination: "leader" } }
+    {
+      name: "day"
+      kind: "Fixed"
+      value: "0"
+      advance { perSecondNumerator: 1, perSecondDenominator: 1440 }
+      follows { destination: "leader" }
+    }
     { name: "pulls", kind: "Int", value: 0, follows { destination: "leader" } }
   ]
 }

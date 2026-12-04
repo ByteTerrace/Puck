@@ -207,6 +207,12 @@ public static partial class RuleCompiler {
                     mix: mix,
                     ruleName: ruleName
                 );
+            case StateTransform.VectorPoint point:
+                return ResolveVectorPointTransform(
+                    context: context,
+                    point: point,
+                    ruleName: ruleName
+                );
             case StateTransform.Mean mean:
                 return ResolveVectorMeanTransform(
                     context: context,

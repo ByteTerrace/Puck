@@ -554,7 +554,7 @@ that firing. Each arm's captured host binding is restored for preflight and
 delivery, and `EffectFiring.Values` carries the same outcomes at both calls.
 The arm evaluates no expression at delivery. A source fault rewinds the whole
 firing before commit; an absent source is a value the arm handles. The
-[remaining rule-fault work](../../plans/rule-faults.md) records the unresolved
+[remaining rule-fault work](../../plans/open-items.md#rule-faults) records the unresolved
 choice between this timing and reading sources at the arm's authored position.
 
 The following sequence shows one firing that queued arms:
@@ -652,7 +652,7 @@ then `onFailure` runs in the firing's own scope, and the firing commits with
 - Arms queued inside a failed savepoint are discarded with it.
 - Inside a transaction, removing a cell the row doesn't hold is submitted and
   refused, so a step that can't do its work rolls the savepoint back.
-- A transaction holds 1 to 256 effects, and its `onFailure` at most 256.
+- A transaction needs at least one effect in its main branch.
   Transactions never nest, directly or through an intervening `if`.
 
 `transaction` is the only way to scope a partial failure. There is no implicit
@@ -735,7 +735,9 @@ on `$tick >= cell` and removes the cell after handling it.
 
 Two kinds of cell change what a write means. A write to a cell the row doesn't
 hold mints the cell with the operand, so `setState` and `addState` land the same
-value there (an add starts from zero). A write to a cell under a trait lands on
+value there (an add starts from zero); a text write mints the same way, so a rule
+that copies or writes a line into `row[$each]` needs no cell seeded for the body
+first. A write to a cell under a trait lands on
 the value a reader sees: an add to an advancing cell adds to its displayed value
 and rebases its clock, and a write to a cycling cell addresses its stored phase.
 [Row and cell behavior](traits.md) describes the traits.
@@ -966,9 +968,9 @@ covers what a host does with each call.
 - **No reordering.** Evaluation order is document order. The compiler doesn't
   reorder rules, and it doesn't infer invariants such as "these flags are
   exclusive."
-- **Bounded rules.** A rule holds at most 256 top-level effects and 256 effects
-  per transaction branch. A gate compiles to at most 1,024 tokens nested at
-  most 64 deep, and an expression can share up to 64 subprograms.
+- **Bounded rules.** The journal limits the writes in one firing. A gate
+  compiles to at most 1,024 tokens nested at most 64 deep, and an expression
+  can share up to 64 subprograms.
 - **A bounded tick.** A document's rules are priced statically at their worst
   case, and the whole sheet, converted to time with each device's calibration, must
   stay within the tick's rule budget (`WorldRuleTimePricing`); the

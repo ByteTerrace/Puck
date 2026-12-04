@@ -2,31 +2,35 @@
 // its importers templates and emits no document.
 //
 //   import "../standard/timers"
-//   lapsingFlag(name: "stun", keys: range(0, 4), gatesDrive: true)   // a hold a rule starts per body
+//   lapsingFlag(name: "stun", gatesDrive: true)                      // a hold a rule starts per body
 //   repeatingTimer(name: "bell", period: 8s, cue: "lab.bell")         // a clock that strikes every eight seconds
 //
 // Each waits on a deadline its gate reads against `$tick` (`$tick >= <name>Until[$each]`), which the rule engine judges
 // only when the deadline comes due: a sweep wakes the one binding whose deadline it is, so a thousand idle flags cost
 // nothing a tick (docs/reference/state/analysis.md).
 
-// A flag per key that lapses by itself. `<name>On[k]` reads 1 from when a rule starts it until its time is up, and
-// `<name>Until[k]` holds the tick it lapses at. A rule starts the flag for key `k` with
+// A flag per body that lapses by itself. `<name>On[b]` reads 1 from when a rule starts it until its time is up, and
+// `<name>Until[b]` holds the tick it lapses at. A body's cells are written when a rule first starts its flag
+// (player-rows.puck), so a flag per body needs no list of bodies; `keys` names the bodies whose cells exist from the
+// start, for a rule or a test that reads one of them by a literal key. A rule starts the flag for body `b` with
 //
-//   <name>On[k] = 1
-//   schedule <name>Until[k] in 2s
+//   <name>On[b] = 1
+//   schedule <name>Until[b] in 2s
 //
 // and `<name>-lapse` writes it back to 0 on that tick; starting it again before then moves the deadline. With
 // `gatesDrive: true` the flag is a drive hold: while a body's cell (keyed by its index) reads 1, the body's drive and
 // action intents are refused, so a rule can stun a body, freeze it for a cutscene or lock it out for a while.
 // `visibility` is both rows' row visibility (who may read them), or null for every reader.
-template lapsingFlag(name, keys, capacity = 16, gatesDrive = false, visibility = null) {
+template lapsingFlag(name, keys = [], gatesDrive = false, visibility = null) {
   state {
     world {
       for row in [$"{name}On", $"{name}Until"] {
         row {
           name: row
           kind: "Int"
-          capacity: capacity
+          domain {
+            $type: "keys"
+          }
           cells: map(keys, k => { key: $"{k}", value: 0 })
           if gatesDrive and row == $"{name}On" {
             gatesDrive: true
@@ -42,7 +46,7 @@ template lapsingFlag(name, keys, capacity = 16, gatesDrive = false, visibility =
   rule $"{name}-lapse" {
     when $"{name}On"[$each] == 1 and $tick >= $"{name}Until"[$each]
     mode: Level
-    forEach: $"{name}On"
+    forEach: $players
     $"{name}On"[$each] = 0
   }
 }

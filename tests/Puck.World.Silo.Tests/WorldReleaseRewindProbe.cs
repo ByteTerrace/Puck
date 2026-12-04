@@ -706,7 +706,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             admitted: out _,
             identityDomain: "probe",
             identitySubject: "player",
-            admissionTrust: restoredAlpha.Server.Population.PeerAdmissionTrust(bodyIndex: PeerSlot)
+            admissionTrust: restoredAlpha.Server.Population.Admission(bodyIndex: PeerSlot).Trust
         )));
         Assert.False(condition: restoredAlpha.Server.Population.IsParked(index: PeerSlot));
         Assert.Equal(

@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Globalization;
 
+using Puck.Maths;
 using Puck.World.Server;
 
 namespace Puck.Cli.Reach;
@@ -71,7 +72,7 @@ public static class ReachCommand {
                         break;
                     }
 
-                    Console.Out.WriteLine(value: $"  {Name(kind: finding.Kind)} {finding.Subject} at {WorldWalkReach.Point(at: finding.At)}: {finding.Detail}");
+                    Console.Out.WriteLine(value: $"  {Name(kind: finding.Kind)} {finding.Subject} at {new VectorText(decimals: 2, value: finding.At)}: {finding.Detail}");
                     shown++;
                 }
             }

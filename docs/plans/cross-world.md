@@ -7,7 +7,10 @@ another, a body carried between authorities) is built out fully and proven
 working in the debug world, never left as plumbing that only a test reaches.
 
 This page is the feature's plan: the five interactions, what each is made of,
-the check that shows each working, and what is left. The settled design is in
+the check that shows each working, and what is left. The interactions marked
+built were built and checked on the old debug world, now prior art in
+`experimental/debug-world/`; each is rebuilt in a live world (the moon
+package first, the wave's goal 3) before it counts as built again. The settled design is in
 [the decision register](../decisions/worlds-and-federation.md#reading-and-acting-across-worlds);
 the world model it rests on is [Worlds and federation](../architecture/worlds.md#the-idea-in-plain-terms).
 
@@ -44,13 +47,14 @@ own program, through the taped mutation door every submission uses
 | # | Interaction | State | Check |
 |---|---|---|---|
 | 1 | A world reads another's published value | Built: followed rows; the moon's `day` follows the debug world's | `world.state.cell.set day $value 0.75` on the debug world; `world.state day instance:<moon>` reads 0.75 within a tick; `follows-tests.puck --reproduce` passes |
-| 2 | A door onto another world opened in play | Built in part: `portal.open`, `portal.gate`, a door bound to its opener, the far world's socket and a lease on each side, all on followed rows, authored as the standard's agreement template (`worlds/standard/agreement.puck`); two doors, the moon painting in the painting wing (`moonDoor`) and a standing frame on the launch field (`valleyDoor`), each with its own socket on the moon; a shut door holds no session | `worlds/debug/moon-door-tests.puck --reproduce`: a press on a door's step gives `<door>Offer` 1, the moon's `<door>Grant` 1 and `<door>Open` 1; walking in lands the seat at that door's socket on the moon; a closed door holds the body at the wall |
+| 2 | A door onto another world opened in play | Built in part: `portal.open`, `portal.gate`, a door bound to its opener, the far world's socket and a lease on each side, all on followed rows, authored as the standard's agreement template (`worlds/standard/agreement.puck`); two doors, the moon painting in the painting wing (`moonDoor`) and a standing frame on the launch field (`valleyDoor`), each with its own socket on the moon; a shut door holds no session | `experimental/debug-world/moon-door-tests.puck --reproduce` (prior art): a press on a door's step gives `<door>Offer` 1, the moon's `<door>Grant` 1 and `<door>Open` 1; walking in lands the seat at that door's socket on the moon; a closed door holds the body at the wall |
 | 3 | A body across a joined seam keeps its own looks | Not built | A seat crossing a joined ground seam is drawn with its creation look in the boot scene (a capture), and the neighbour's bodies inside the band are drawn as themselves |
 | 4 | Crossing pre-start | Not built; the window's second residency is the RTX 2060 memory lane's | `world.residency` before and after a crossing names no residency created on the crossing frame; the crossing frames' produce in a quiet window |
 | 5 | Acting across worlds | Built: the moon beacon switch beside the moon painting lights the moon's beacon by the moon's own rule | A seat's press at the switch: debug `moonBeacon` 1, the moon's `moonBeacon` 1 and `beaconPower` 40000; a capture through the moon painting or on the moon's pad shows the lit lamp |
 
 Each interaction also has to survive the remote topology
-(`puck benchmark --route debug --remote local`). A followed row lives on the
+(`puck benchmark --route gallery --remote local`, or the route of the world
+under test). A followed row lives on the
 authority side, so a remote client reads the follower's row like any other;
 the remote leg is owed (below).
 
@@ -263,7 +267,7 @@ In the order they matter:
   crossing into the moon's socket in motion from both doors, the beacon lit through the
   painting and on the moon's pad, and the moon's sun after `day` is written in
   the valley.
-- The remote topology: `puck benchmark --route debug --remote local` with the
+- The remote topology: `puck benchmark --route gallery --remote local` with the
   door and the beacon exercised against the remote authority.
 - A windowed pass over the planetoid field for feel: the chase camera through a
   walk round home, over the cube's edges and round the ring's tube; a launch

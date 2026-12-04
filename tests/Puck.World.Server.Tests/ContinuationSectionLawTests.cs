@@ -177,10 +177,7 @@ public sealed class ContinuationSectionLawTests {
                     userMessage: $"{name} does not reach the section's digest"
                 );
 
-                var reader = new WireReader(bytes: bytes);
-                var read = TSection.Read(reader: ref reader);
-
-                Assert.True(condition: reader.TryFinish(failure: out var failure), userMessage: $"{name} does not read back: {failure}");
+                Assert.True(condition: WireRecordSupport.TryDecode(bytes: bytes, value: out TSection read, failure: out var failure), userMessage: $"{name} does not read back: {failure}");
                 Assert.True(condition: bytes.AsSpan().SequenceEqual(other: Encode(section: in read)), userMessage: $"{name} reads back as another value");
                 Fields++;
             }
@@ -232,7 +229,7 @@ public sealed class ContinuationSectionLawTests {
         Assert.Equal(expected: steady, actual: Fold(image: entry with { Tail = entry.Tail with { ContactFieldObservationCurrent = false } }));
         Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Body = entry.Body with { Motion = entry.Body.Motion with { InMedium = !entry.Body.Motion.InMedium } } }));
         Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Body = entry.Body with { Pose = entry.Body.Pose with { Yaw = (entry.Body.Pose.Yaw + FixedQ4816.One) } } }));
-        Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Admission = entry.Admission with { TravelTurn = FixedQ4816.FromRawBits(value: 1L) } }));
+        Assert.NotEqual(expected: steady, actual: Fold(image: entry with { Admission = entry.Admission with { Facts = entry.Admission.Facts with { TravelTurn = FixedQ4816.FromRawBits(value: 1L) } } }));
 
         var asleep = entry with { Body = entry.Body with { Clocks = entry.Body.Clocks with { AsleepSinceTick = 5UL } } };
 

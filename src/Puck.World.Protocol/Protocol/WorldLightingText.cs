@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.SignedDistance;
 
 namespace Puck.World.Client;
@@ -41,10 +42,7 @@ public static class WorldLightingText {
     private static string Describe(BindableAngle? value, string change = "lighting-visible") => Describe(value: value?.Value, change: change);
     private static string Describe(BindableDirection? direction, string change = "lighting-visible") => ((direction is { } value)
         ? ((value.Literal is { } literal)
-            ? string.Create(
-                provider: CultureInfo.InvariantCulture,
-                handler: $"{literal.X:0.####},{literal.Y:0.####},{literal.Z:0.####}"
-            )
+            ? VectorText.Compact(decimals: 4, value: literal).ToString()
             : ((value.Keys is not null) ? $"{value} class={change}" : value.ToString()))
         : "default"
     );
@@ -71,10 +69,7 @@ public static class WorldLightingText {
     );
     private static string Describe(BindableVector3? vector, string change = "lighting-visible") => ((vector is { } value)
         ? ((value.Literal is { } literal)
-            ? string.Create(
-                provider: CultureInfo.InvariantCulture,
-                handler: $"{literal.X:0.####},{literal.Y:0.####},{literal.Z:0.####}"
-            )
+            ? VectorText.Compact(decimals: 4, value: literal).ToString()
             : ((value.Keys is not null) ? $"{value} class={change}" : value.ToString()))
         : "default"
     );

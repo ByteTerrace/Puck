@@ -408,17 +408,19 @@ function terrainBandMaskWith(band, slope, altitude, curvature, breakupValue, jit
     band.slope[0],
     band.slope[1],
     max(band.slopeWidth, 0.5)
-  ) : 1) * (terrainNamed(band.altitude) ? shadeRange(
-  terrainWrap(altitude + breakupValue * jitter[1], band.period),
-  band.altitude[0],
-  band.altitude[1],
-  max(band.altitudeWidth, footprint)
-) : 1) * (terrainNamed(band.curvature) ? shadeRange(
-  curvature + breakupValue * jitter[2],
-  band.curvature[0],
-  band.curvature[1],
-  band.curvatureWidth
-) : 1)
+  ) : 1) *
+  (terrainNamed(band.altitude) ? shadeRange(
+    terrainWrap(altitude + breakupValue * jitter[1], band.period),
+    band.altitude[0],
+    band.altitude[1],
+    max(band.altitudeWidth, footprint)
+  ) : 1) *
+  (terrainNamed(band.curvature) ? shadeRange(
+    curvature + breakupValue * jitter[2],
+    band.curvature[0],
+    band.curvature[1],
+    band.curvatureWidth
+  ) : 1)
 
 // Evaluates one `terrainBand` mask in [0, 1]: one shade expression, read by a ground's shading and a scatter program alike.
 function terrainBandMask(band, slope, altitude, curvature, position, breakup = terrainBreakup, footprint = 0) = terrainBandMaskWith(

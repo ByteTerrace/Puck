@@ -138,11 +138,7 @@ public sealed class GuestLedgerReplayLawTests {
         Assert.True(condition: stop.Verdict!.Match, userMessage: stop.Verdict.Describe());
 
         // The shadow has no boundary. Its ledger equals the live world's on every recorded tick.
-        WorldReplaySnapshot recorded;
-
-        using (var stream = File.OpenRead(path: tape.PathFor(name: name))) {
-            recorded = WorldReplaySnapshot.Read(stream: stream);
-        }
+        var recorded = tape.Read(name: name);
         var replayed = new WorldTransferTableCounts[recorded.Ticks.Count];
         var bounded = false;
 

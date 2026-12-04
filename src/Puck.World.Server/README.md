@@ -1106,7 +1106,7 @@ since a placement's ordinal can carry a different row reference after a
 reorder without its overall count changing. Growth claims the highest free
 slot in document order (mirroring the literal path); shrink retires the
 lowest surviving index that is not a seat's own claimed body
-(`Entry.IsRemoteHuman`), so a possessed inhabitant never gets torn out from
+(`Entry.Admission.RemoteHuman`), so a possessed inhabitant never gets torn out from
 under its player. The resolved count clamps to the tighter of the world's
 peer capacity and the distribution's own sample count, echoing the clamp on
 the `world.placement` narration channel (`count <n> of <cell> (clamped by
@@ -1834,13 +1834,15 @@ the transfer drain.
 
 A disconnected seat or peer does not drop its body on the spot—it PARKS
 (`Entry.Parked`/`ParkedUntilTick`) for `bodies.reconnectGraceSeconds` (converted to ticks at compile),
-retained pose/state and all, before `ReclaimExpiredParks` tears it down; a
-matching re-Join resumes the retained body instead of minting a fresh one.
+retained pose/state and all, before `ReclaimExpiredParks` does what
+`bodies.reconnect.expiry` says (remove it by default, or leave it standing,
+or move it to an arrival); a matching re-Join takes it back as
+`bodies.reconnect.resume` says (the retained body by default).
 The park defers the BODY only: a disconnecting peer generation's grant rows are
 released at the `PeerDisconnected` event itself (and a checkpoint restore
 releases a restored park's at `RestoreCheckpoint`); a verified-identity
-reconnect that resumes the parked body re-mints its admission templates
-through the ordinary `PeerAdmitted` event.
+reconnect that resumes the parked body re-mints its admission templates, less
+its runtime revocations, through the ordinary `PeerAdmitted` event.
 See [references/session-lifecycle.md](../../.claude/skills/puck-world/references/session-lifecycle.md)
 for the full contract.
 
@@ -2286,7 +2288,7 @@ reads only the images of those placement-read rows, and a write that leaves a ro
 disclosed content as it was keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
 and `world.counters world.disclosure` its monotonic totals.
 
-A remote-admitted body is tagged `WorldPopulation.Entry.IsRemoteHuman`
+A remote-admitted body is tagged `WorldAdmissionFacts.RemoteHuman` on its entry
 (`IsAdmittedPeer` reads it) so `world.population`'s census lever can never
 silently reassign or deactivate a connected human's body—see "The entity
 table" above.

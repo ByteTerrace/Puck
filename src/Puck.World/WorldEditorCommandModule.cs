@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Client;
 using Puck.World.Protocol;
 using Puck.World.Server;
@@ -52,7 +53,6 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
         format: "0.####",
         provider: CultureInfo.InvariantCulture
     );
-    private static string Format(Vector3 value) => $"{Format(value: value.X)},{Format(value: value.Y)},{Format(value: value.Z)}";
     private static string ModeName(WorldEditorGridMode mode) => mode switch {
         WorldEditorGridMode.Follow => "follow",
         WorldEditorGridMode.Plane => "plane",
@@ -75,7 +75,7 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
             .Field(key: "seat", value: PlayerRoster.DisplayNumber(slot: slot))
             .Field(key: "visible", value: grid.Visible)
             .Field(key: "mode", value: ModeName(mode: grid.Mode))
-            .Field(key: "pitch", value: Format(value: grid.Pitch.Value))
+            .Field(key: "pitch", value: VectorText.Compact(decimals: 4, value: grid.Pitch.Value).ToString())
             .Field(key: "plane", value: Format(value: grid.PlaneY))
             .Close());
     }

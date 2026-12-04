@@ -90,9 +90,14 @@ public sealed class FormatProjectionLawTests {
         return result.Value!;
     }
 
+    // The spelling-equivalence corpus spells each claim a second way on purpose (SpellingEquivalenceCorpusTests), a way
+    // the printer may rewrite to the first; its sources are still held to formatting's fixed point below.
+    private const string SpellingCorpus = "tests/Puck.World.Transpiler.Tests/SpellingEquivalence/";
+
     public static TheoryData<string> Sources() => TrackedPuckSources.Under();
+    public static TheoryData<string> PrintedSources() => new(values: TrackedPuckSources.Paths().Where(predicate: static path => !path.StartsWith(comparisonType: StringComparison.Ordinal, value: SpellingCorpus)));
     // A committed source is the printer's own output, so `puck format` on a clean checkout writes nothing.
-    [MemberData(nameof(Sources))]
+    [MemberData(nameof(PrintedSources))]
     [Theory]
     public void ACommittedSourceIsAlreadyWhatThePrinterPrints(string relativePath) {
         var (_, source) = Read(relativePath: relativePath);

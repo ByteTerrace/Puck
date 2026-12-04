@@ -1,8 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
-using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.SignedDistance;
 using Puck.Testing;
@@ -29,42 +27,14 @@ public abstract partial class SdfWorldPassesTestBase {
 
         return builder.Build();
     }
-    protected static SdfFrame Frame() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return new SdfFrame(
-            Program: builder.Build(),
-            ProgramChanged: false,
-            Time: 0f,
-            Views: [new SdfViewSnapshot(
-                Camera: CameraSnapshot.LookAt(
-                    fieldOfViewRadians: 1f,
-                    position: new Vector3(x: 0f, y: 0f, z: -5f),
-                    target: Vector3.Zero,
-                    viewportHeight: Extent,
-                    viewportWidth: Extent
-                ),
-                Region: new NormalizedRect(
-                    Height: 1f,
-                    Width: 1f,
-                    X: 0f,
-                    Y: 0f
-                )
-            )]
-        ) {
-            // This fixture installs ordinary view/cache factories only. Environment laws add their actual producer
-            // and explicitly enable Sky; a finite solve must never pretend an absent producer supplied its map.
-            IndirectSources = SdfIndirectSources.Direct | SdfIndirectSources.Feedback | SdfIndirectSources.Emission,
-            // The views read only the coarsest level, so a view's first lighting traces that far window, not every probe
-            // of all three: these laws count the passes, buffers and pools a change runs, which no finer level changes.
-            IndirectLevels = 1,
-        };
-    }
+    protected static SdfFrame Frame() => SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: Extent) with {
+        // This fixture installs ordinary view/cache factories only. Environment laws add their actual producer
+        // and explicitly enable Sky; a finite solve must never pretend an absent producer supplied its map.
+        IndirectSources = SdfIndirectSources.Direct | SdfIndirectSources.Feedback | SdfIndirectSources.Emission,
+        // The views read only the coarsest level, so a view's first lighting traces that far window, not every probe
+        // of all three: these laws count the passes, buffers and pools a change runs, which no finer level changes.
+        IndirectLevels = 1,
+    };
 
     protected sealed class CapturingFrameSource(Func<SdfFrame> capture) : ISdfFrameSource {
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) =>
@@ -80,8 +50,6 @@ public abstract partial class SdfWorldPassesTestBase {
                 }
             };
         }
-        return new(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0, FrameDeltaTicks: 0,
-            Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = gpu }),
-            StepTicks: 0, TargetHeight: Extent, TargetWidth: Extent);
+        return SdfTestFrames.Context(device: gpu, extent: Extent);
     }
 }

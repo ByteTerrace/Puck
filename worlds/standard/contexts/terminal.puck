@@ -101,12 +101,13 @@ function terminalCamera(name, anchor, centre, halfHeight, fill = 0.5, tilt = 0, 
       { $type: "anchor", subject: anchor }
       {
         $type: "offset"
-        value: (centre + (((out * cosine((tilt * pi / 180))) + ([0, 1, 0] * sine((tilt * pi / 180)))) *
-          terminalDistance(
-            halfHeight,
-            fill,
-            fieldOfView
-          )))
+        value: (centre +
+          (((out * cosine((tilt * pi / 180))) + ([0, 1, 0] * sine((tilt * pi / 180)))) *
+            terminalDistance(
+              halfHeight,
+              fill,
+              fieldOfView
+            )))
       }
       { $type: "lookAt", subject: anchor, targetOffset: centre }
       { $type: "fieldOfView", fieldOfViewRadians: (fieldOfView * pi / 180) }
@@ -173,10 +174,11 @@ function pointerCapture(tapSources = ["mouse.button1"], restingPage = "base", sc
 
 // Whether `body`, standing at (px, py, pz), stands within `r` of a terminal's `at` on the ground plane and `h` of it up or
 // down, and holds every register the terminal `needs`: one rule expression, its needs folded at compile time.
-function terminalIn(terminal, body, px, py, pz, r, h) = reachedFrom(terminal.at, px, py, pz, r, h) and all(
-  terminal.conditions,
-  need => (bodyState(body, need.register) >= need.atLeast)
-)
+function terminalIn(terminal, body, px, py, pz, r, h) = reachedFrom(terminal.at, px, py, pz, r, h) and
+  all(
+    terminal.conditions,
+    need => (bodyState(body, need.register) >= need.atLeast)
+  )
 // The registers terminalIn folds for a terminal: its `needs`, or, for a terminal with none, the module's own `terminal`
 // register, which is never below 0, so every terminal's fold has a term and reads true when nothing is needed.
 function terminalConditions(terminal) = ((length(terminal.needs) == 0) ? [{ register: "terminal", atLeast: 0 }] :
@@ -193,8 +195,9 @@ function terminalPartOf(part, count) = range((part * terminalPart), minimum(((pa
 // that falls short stands in no terminal's reach, so the context button does nothing there and a terminal it is engaged
 // with lets it go. `margin` widens the reach a body must leave before it stops being in it, so standing on the edge
 // does not flicker. `near` is the framing's near plane, which cuts away the engaged body where it stands between the
-// terminal's camera and what it frames. `seats` sizes the cells (bodies 0 to seats - 1 are seeded; a visitor's body
-// takes a cell when it first engages, up to `capacity`).
+// terminal's camera and what it frames. A body's cells (`terminalAt`, `terminalNear`) are written when it first stands
+// in a terminal's reach, so a visitor's body is held exactly as a local seat's is. `seats` is the count of local seats
+// whose console typing is read (terminal-console.puck).
 //
 // The terminals' controls come with pointer capture (`pointerCapture`), listed after them so a seat engaged at a
 // terminal keeps the terminal's controls while its pointer rests on the terminal's own glass; `restingPage` is the page
@@ -204,7 +207,7 @@ function terminalPartOf(part, count) = range((part * terminalPart), minimum(((pa
 // terminals carry it (null for all), so a world whose later terminals show no console keeps none for them.
 // `scrollSources` (the wheel) are the terminal's and pointer capture's `scroll`, which a screen's rules read to scroll
 // what it shows.
-template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near = 0, seats = 4, capacity = 16, tapSources = [
+template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near = 0, seats = 4, tapSources = [
   "mouse.button1"
 ], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"], restingPage = "base", console = null, consoleSources = [
   "keyboard.backtick"
@@ -220,7 +223,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
   let needy = filter(range(0, count), i => (length(gated[i].needs) > 0))
 
   if console != null {
-    terminalConsole(console: console, count: consoled, seats: seats, capacity: capacity)
+    terminalConsole(console: console, count: consoled, seats: seats)
     // Listed ahead of the terminal's own row, so the console's controls win while it is open.
     bindingOverlays [
       terminalConsoleOverlay(
@@ -244,11 +247,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
     ]
     world {
       for name in ["terminalAt", "terminalNear", "terminalPosed"] {
-        table $"{name}" capacity(capacity) {
-          for seat in range(0, seats) {
-            [seat] = 0
-          }
-        }
+        table $"{name}"
       }
       // Each terminal's `at`, keyed by its number, so the reach a body keeps reads the one terminal it is near.
       for (axis, a) in ["X", "Y", "Z"] {
@@ -267,7 +266,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
   // writes, only when a body crosses a reach.
   rule "terminal-near" {
     forEach: $players
-    local near = terminalNear[$each]
+    local near = terminalNear[$each] ?? 0
     local px = bodyPosition(each, x)
     local py = bodyPosition(each, y)
     local pz = bodyPosition(each, z)
@@ -311,7 +310,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
     }
     local entered = first(parts, part => $"first{part}" > 0, part => $"first{part}", 0)
     local target = kept ? near : entered
-    when terminalNear[$each] != target
+    when near != target
     mode: Level
     terminalNear[$each] = target
   }
@@ -320,7 +319,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
   // `terminal-pose` carries the change to the body.
   rule "terminal-use" {
     forEach: $players
-    local target = (terminalAt[$each] != 0) ? 0 : terminalNear[$each]
+    local target = ((terminalAt[$each] ?? 0) != 0) ? 0 : (terminalNear[$each] ?? 0)
     when channel(each, interact) >= 1
     mode: Edge
     terminalAt[$each] = target
@@ -330,8 +329,8 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
   // `terminalAt` write nothing else.
   rule "terminal-pose" {
     forEach: $players
-    local at = terminalAt[$each]
-    when terminalPosed[$each] != at
+    local at = terminalAt[$each] ?? 0
+    when (terminalPosed[$each] ?? 0) != at
     mode: Level
     terminalPosed[$each] = at
     if at == 0 {
@@ -354,7 +353,7 @@ template terminalPlay(terminals, radius = 1.6, height = 2, margin = 0.25, near =
   }
   rule "terminal-drift" {
     forEach: $players
-    when terminalAt[$each] and terminalNear[$each] != terminalAt[$each]
+    when terminalAt[$each] and (terminalNear[$each] ?? 0) != terminalAt[$each]
     mode: Level
     terminalAt[$each] = 0
   }

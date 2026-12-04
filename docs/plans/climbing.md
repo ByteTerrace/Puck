@@ -61,7 +61,7 @@ Rule 7's search, by capability. Each row is a system this plan uses rather than 
 | A gauge on screen | a `hud` panel's `Gauge` element bound to a state row |
 
 The standard package already had `crawlHold`, which the pond's spiders use to climb a den wall onto its ceiling
-(`worlds/debug/garden-tests.puck`). That is a heading-framed creature driven square at its wall; a seat's climb
+(the prior-art `experimental/debug-world/garden-tests.puck`). That is a heading-framed creature driven square at its wall; a seat's climb
 asks more of the same system.
 
 ## What the hold system lacked for a seat

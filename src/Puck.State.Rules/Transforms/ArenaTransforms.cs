@@ -59,6 +59,13 @@ public static partial class ArenaTransforms {
             moved: out moved,
             refusal: out refusal
         ),
+            ArenaTransform.Point point => TryPoint(
+            binding: in binding,
+            context: in context,
+            moved: out moved,
+            point: point,
+            refusal: out refusal
+        ),
             ArenaTransform.Copy copy => TryCopy(
             binding: in binding,
             context: in context,

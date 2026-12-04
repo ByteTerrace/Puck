@@ -14,11 +14,7 @@ namespace Puck.World.Server.Tests;
 /// wrong tick reports MISMATCH at its first tick.
 /// </summary>
 public sealed class ReplayArmingLawTests {
-    private static WorldReplaySnapshot ReadTape(string path) {
-        using var stream = File.OpenRead(path: path);
-
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
+    private static WorldReplaySnapshot ReadTape(string path) => WorldReplaySnapshot.ReadFile(path: path);
 
     [Fact]
     public void AMidRunArmReDrivesCleanFromItsFirstTick() {

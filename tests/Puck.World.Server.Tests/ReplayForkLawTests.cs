@@ -29,22 +29,8 @@ public sealed class ReplayForkLawTests {
         ),
         actor: Principal.Seat(slot: 0)
     );
-    private static WorldReplaySnapshot ReadTape(WorldReplayTape tape, string name) {
-        using var stream = File.OpenRead(path: tape.PathFor(name: name));
-
-        return WorldReplaySnapshot.Read(stream: stream);
-    }
-    private static WorldReplaySnapshot RoundTrip(WorldReplaySnapshot recording) {
-        using var buffer = new MemoryStream();
-
-        WorldReplaySnapshot.Write(
-            recording: recording,
-            stream: buffer
-        );
-        buffer.Position = 0L;
-
-        return WorldReplaySnapshot.Read(stream: buffer);
-    }
+    private static WorldReplaySnapshot ReadTape(WorldReplayTape tape, string name) => tape.Read(name: name);
+    private static WorldReplaySnapshot RoundTrip(WorldReplaySnapshot recording) => Puck.World.Testing.ReplayRoundTrip.Through(recording: recording);
     // One live tick the way WorldServerStepShell drives it: recorded input into the doors, the step, the close.
     private static void ShellStep(WorldFixture fixture, WorldReplayTape tape) {
         tape.DriveStep(() => fixture.Step());

@@ -91,8 +91,31 @@ and access setup described in the [checklist](./CHECKLIST.md) and bootstrap belo
 The identity team runs [bootstrap.cs](./bootstrap.cs) from this directory with
 .NET 11 and its operator credentials. It creates the CI identity and federation,
 authors its constrained Owner delegation and Graph grants, and prepares the
-groups, custom roles, Azure DevOps connection and Template Specs. Application CI
-consumes this setup. See the [deployment access contract](../../docs/development/ci.md#azure-production-deployment).
+groups, custom roles, Azure DevOps connection and Template Specs. It refuses to
+run inside CI, and one-time repairs are an operator's, outside the repository,
+never workflow steps. The [Azure workflow](../../docs/development/ci.md#azure-production-deployment)
+consumes this setup under the deployment access contract:
+
+- Bootstrap delegates an explicit set of deployment roles to service principals
+  (the CI identity included) and the application user group. The set excludes
+  Owner, Contributor and access administrator roles, and covers the custom World
+  Store role before the silo identity exists. Existing Owner assignments are
+  updated in place.
+- The CI identity holds ACR Repository Contributor at resource-group scope, so
+  the image jobs can push before platform reconciliation. That grant is CI's
+  alone; runtime pull grants stay repository-specific.
+- Application deployment references the CI identity as existing. Within the
+  bootstrap delegation it assigns itself the declared data roles on App
+  Configuration, Key Vault, ACR and the publishing containers; runtime
+  assignments keep their resource scopes and ABAC conditions. CI never creates
+  the identity, changes its federation, or manages its Owner condition or Graph
+  grants.
+- Reconciling the declared application permission assignments needs Microsoft
+  Graph's `Application.Read.All` and `AppRoleAssignment.ReadWrite.All`, which
+  Azure Owner does not provide. Bootstrap declares them beside
+  `Application.ReadWrite.OwnedBy` and `GroupMember.Read.All`, and the
+  infrastructure deployment checks the Graph grants before changing resources
+  ([Microsoft's requirements](https://learn.microsoft.com/en-us/graph/api/serviceprincipal-post-approleassignedto?view=graph-rest-1.0)).
 
 The script header lists its required platform arguments. For the existing Puck
 GitHub environment, also supply:

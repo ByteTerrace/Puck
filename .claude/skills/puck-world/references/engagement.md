@@ -816,8 +816,10 @@ device refuse any other path by name, and a machine with no folders keeps its
 authored content. An admitted path is mounted in its folder's own spelling, so
 `machine.content` marks it mounted however the operation spelled it. A
 machine whose authored content file is absent boots with no cartridge (named
-once on stderr, `screen.state … no cartridge`), never refusing the world; an
-operation naming absent content is refused. Other machine preparation failures
+once on stderr, `screen.state … no cartridge`), never refusing the world, and a
+checkpoint records it as an `Empty` row with no runtime image
+(`WorldMachineCheckpointKind.Empty`); an operation naming absent content is
+refused. Other machine preparation failures
 stay on the named instance as `Refused` (`WorldMachineHost.TryPrepareInstances`),
 with one narration at commit and the reason in its screen's text decal,
 `screen.state`, `machine.state` and `world.status`; the other machines still boot.
@@ -827,7 +829,7 @@ it keeps running from memory. No verb lists a hard-coded set or scans outside
 the authored folders. The shipped cartridges sit in the package that loads them,
 one folder per forge target (the gallery's games under `worlds/gallery/cartridges/cgb/`,
 `dmg/`, `agb/` and `deck/`; the test cartridges under `worlds/debug/cartridges/`),
-and the debug world's device row (`worlds/debug/devices.puck`, `devices.md`) lists
+and the old debug world's device row (prior art in `experimental/debug-world/devices.puck` and `devices.md`) lists
 each device's shipped folder, then its `roms/` folder. Provider operations, a
 swap among them, are refused while `replay.record` runs (`WhileRecording`).
 

@@ -764,7 +764,7 @@ public sealed partial class WorldTick {
 
                     foreach (var stale in Host.GrantTable.StalePeerGenerations(
                         index: peer.BodyIndex,
-                        currentGeneration: peer.Generation
+                        currentGeneration: peer.Admission.Generation
                     )) {
                         Host.Input.Reset(stale);
                         foreach (var row in Host.GrantTable.Rows(principal: stale)) {
@@ -809,12 +809,16 @@ public sealed partial class WorldTick {
                 // templates fail to survive the gap. It rides this event, so replay re-drives the identical
                 // revocations through the identical door at the identical tick, with no separate tape entry.
                 foreach (var peer in disconnected.Entries) {
-                    Host.Input.Reset(Principal.Peer(peer.BodyIndex, peer.Generation));
+                    Host.Input.Reset(Principal.Peer(peer.BodyIndex, peer.Admission.Generation));
                     Host.Population.ApplyPeerDisconnected(
                         peer: in peer,
-                        tick: Host.NextInputTick
+                        tick: Host.NextInputTick,
+                        revokedGrants: disconnected.RevokedGrants
                     );
-                    if (!Host.Population.IsActive(index: peer.BodyIndex)) {
+                    // Asked of the generation, not the index: a reconnect under bodies.reconnect's Fresh retires its
+                    // parked body live and may already have admitted the new arrival at the same index by the time
+                    // this event drains, where a replay finds the index empty.
+                    if (!(Host.Population.IsActive(index: peer.BodyIndex) && (Host.Population.OccupantPrincipal(index: peer.BodyIndex) == peer.Identity))) {
                         Host.TransferEscrow.RetireDepartedPeer(peer: peer.Identity);
                     }
                     if (!Host.ReplaysInput) { Host.ClosePeerTransport(principal: peer.Identity); }

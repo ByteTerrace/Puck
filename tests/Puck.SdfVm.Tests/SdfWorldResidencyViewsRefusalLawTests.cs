@@ -149,16 +149,6 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
         }
     }
 
-    private static SdfProgram Sphere() {
-        var builder = new SdfProgramBuilder();
-
-        builder.Sphere(
-            material: builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One)),
-            radius: 1f
-        );
-
-        return builder.Build();
-    }
     // A residency over a fake driver that fails the views kernel's creation while Fails holds, counting every creation by
     // name.
     private sealed class Rig : IDisposable {
@@ -181,7 +171,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
                 },
             };
 
-            Source = new SwitchingFrameSource(frame: Frame(program: Sphere()));
+            Source = new SwitchingFrameSource(frame: Frame(program: SdfTestFrames.UnitSphere()));
             Residency = new SdfWorldResidency(
                 frameSource: Source,
                 height: Extent,
@@ -190,18 +180,7 @@ public sealed class SdfWorldResidencyViewsRefusalLawTests {
                 pipelines: SdfTestPipelines.Cache(),
                 width: Extent
             );
-            Context = new FrameContext(
-                AccumulatorTicks: 0UL,
-                DeltaTicks: 0UL,
-                ElapsedTicks: 0UL,
-                FrameDeltaTicks: 0UL,
-                Host: new HostContext(capabilities: new Dictionary<Type, object> {
-                    [typeof(IGpuDeviceContext)] = gpu,
-                }),
-                StepTicks: 0UL,
-                TargetHeight: Extent,
-                TargetWidth: Extent
-            );
+            Context = SdfTestFrames.Context(device: gpu, extent: Extent);
         }
 
         public FrameContext Context;

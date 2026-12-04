@@ -24,10 +24,6 @@ public abstract partial class SdfWorldPassesTestBase {
         private const int SettledFrames = 8;
         // The most uploads one shadow redraw is spread over (SdfMeshOcclusion.MaxSlices), which bounds a first redraw.
         private const int MostShadowShares = 256;
-        // The most frames the volume's first lighting, or a relight, may take to settle. Each frame is a round trip of the
-        // probe service's jobs (the rig waits out host work between frames), and a first lighting traces and relights every
-        // probe of the window at the jobs' unmeasured prior rates.
-        private const int SettleFrames = 200_000;
         private readonly UploadModelGpu m_gpu;
 
         private readonly FrameContext m_context;
@@ -94,10 +90,9 @@ public abstract partial class SdfWorldPassesTestBase {
                     root: "world", runtime: out var runtime, set: set), userMessage: refusal?.Message);
                 Runtime = runtime!;
                 // A paced display shows each frame for one refresh of a fixed signal at its rate.
-                m_context = new FrameContext(AccumulatorTicks: 0, DeltaTicks: 0, ElapsedTicks: 0,
-                    FrameDeltaTicks: ((displayHertz > 0) ? (Puck.Maths.FixedTickConversion.TicksPerSecond / ((ulong)displayHertz)) : 0UL),
-                    Host: new HostContext(capabilities: new Dictionary<Type, object> { [typeof(IGpuDeviceContext)] = m_gpu }),
-                    StepTicks: 0, TargetHeight: Extent, TargetWidth: Extent, DisplayHertz: displayHertz, GridHertz: displayHertz);
+                m_context = SdfTestFrames.Context(device: m_gpu, height: Extent, width: Extent, displayHertz: displayHertz) with {
+                    FrameDeltaTicks = ((displayHertz > 0) ? (Puck.Maths.FixedTickConversion.TicksPerSecond / ((ulong)displayHertz)) : 0UL),
+                };
                 // The pipelines build on the thread pool, so the rig waits on them under the liveness bound.
                 TestLiveness.Until(step: () => {
                     Produce();
@@ -175,25 +170,18 @@ public abstract partial class SdfWorldPassesTestBase {
         // frames it is granted: each publication renders the view again (SdfWorldTables.UpdateTablesSignature).
         // The frames bound it, not the clock: after each frame the rig waits out the volume's host work (a scene build, the
         // worker between device jobs), so a volume that never settles fails the law within them however the pool runs.
-        public void SettleLighting() => TestLiveness.Within(frames: SettleFrames, step: () => {
-            Produce();
-            return !(Selected.MeshIrradiance.Settling || (Second?.MeshIrradiance.Settling ?? false));
-        }, building: () => (Selected.MeshIrradiance.HostWorking || (Second?.MeshIrradiance.HostWorking ?? false)),
-            reason: () => $"The irradiance volume's lighting never settled within {SettleFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.MeshIrradiance.DescribeCache()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}");
-        // Produces frames until the view has stood a converged period of frames in a row and the irradiance volume is
-        // not settling, within StandFrames: waits out settling host work between frames so frame counts, never
-        // thread-pool timing, decide when the view stands.
-        public void StandConverged() {
-            var standing = 0U;
-
-            TestLiveness.Within(frames: StandFrames, step: () => {
+        public void SettleLighting() => SdfTestSettling.SettleLighting(
+            produce: () => {
                 Produce();
-                standing = (Stood() ? (standing + 1U) : 0U);
-                return ((standing >= SdfWorldPackage.ConvergedRenders) && !Selected.MeshIrradiance.Settling && !(Second?.MeshIrradiance.Settling ?? false));
-            }, building: () => ((Selected.MeshIrradiance.Settling && Selected.MeshIrradiance.HostWorking) || ((Second?.MeshIrradiance.Settling ?? false) && Second.MeshIrradiance.HostWorking)),
-                reason: () => $"The view never stood {SdfWorldPackage.ConvergedRenders} frames in a row within {StandFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}");
-        }
-        private const int StandFrames = 4096;
+                return true;
+            },
+            reason: () => $"The irradiance volume's lighting never settled within {SdfTestSettling.SettleFrames} frames: {Selected.MeshIrradiance.Describe()} | {Selected.MeshIrradiance.DescribeCache()} | {Selected.Tables?.MeshStore.Describe()} |{Selected.Tables?.GpuWork.Describe()}",
+            whileSettlingOnly: false,
+            residencies: [Selected, Second]);
+        // Produces frames until the view has stood a converged period of frames in a row and the irradiance volume is
+        // not settling: waits out settling host work between frames so frame counts, never thread-pool timing, decide
+        // when the view stands.
+        public void StandConverged() => SdfTestSettling.StandConverged(produce: () => Produce(), stood: Stood, residencies: [Selected, Second]);
         // Whether the latest frame let the view's previous output stand.
         public bool Stood() => (World.FrameCounter == m_rendered);
         // Refuses the next frame's render submission, after its passes recorded: the residency's table upload is the

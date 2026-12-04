@@ -6,8 +6,7 @@
 
         The source compiles once per version of itself, not once per build node. An inline (RoslynCodeTaskFactory) task
         compiles in every node that runs it by starting a cold C# compiler process, about 2.6 s a node under load, and a
-        no-op build of src/Puck.World paid that on most nodes along its critical path (docs/development/contributing.md,
-        "Edit to running"). PuckCompileBuildTasks compiles the source with the build's own Csc task (the compiler
+        no-op build of src/Puck.World paid that on most nodes along its critical path. PuckCompileBuildTasks compiles the source with the build's own Csc task (the compiler
         server, when one is running) into obj/build-tasks/<hash>/ beside this file, where <hash> names the source's write
         time and the toolset (MSBuild's version and directory, which hold the references), and every node loads that one
         assembly. An edited, checked-out or restored source has a new write time and so names a new directory: a node

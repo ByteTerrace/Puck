@@ -226,7 +226,7 @@ pins each review finding against it. One release record,
 attempts, identity-bound proofs, rejections, revocations and the state generation
 floor; only `InstallTransaction` writes it, one durable commit per transition, and
 an unproven version is never a rollback target. A current version without a valid
-install record refuses launch ([the plan](../../../../docs/plans/updater-policy.md)).
+install record refuses launch ([the install record](../../../../docs/reference/install-record.md)).
 Replay reservation precedes the durable recovery intent; interruption between
 them needs a fresh signed release. `UpdateRecoveryHardeningTests` and
 `UpdateInstallTransactionTests` cover these boundaries, including killed processes.

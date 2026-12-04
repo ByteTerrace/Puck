@@ -410,7 +410,7 @@ public sealed partial class WorldServer {
             ? "none"
             : string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"({((double)normal.X):0.###},{((double)normal.Y):0.###},{((double)normal.Z):0.###})"
+                handler: $"{VectorText.Compact(decimals: 3, parenthesised: true, value: normal)}"
             )
         );
 

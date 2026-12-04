@@ -35,7 +35,7 @@ public sealed partial class WorldReplaySnapshot {
         foreach (var entry in checkpoint.Population.Entries) {
             if (
                 (entry.Index < WorldBodiesLimits.LocalSeatCount) &&
-                !entry.Admission.IsRemoteHuman
+                !entry.Admission.Facts.RemoteHuman
             ) {
                 seats.Add(item: new WorldReplaySeat(
                     Profile: entry.Tail.Profile,

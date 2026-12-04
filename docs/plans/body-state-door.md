@@ -907,7 +907,7 @@ by the sample and the recompute below.
 
 **Where the proof stops.** The recompute checks the ticks a scenario replays.
 Every step runs the go, chess and garden tests; a step that moves locomotion
-or input sections also runs `worlds/debug/walkthrough-tests.puck`, whose
+or input sections also runs `experimental/debug-world/walkthrough-tests.puck` (prior art), whose
 routes drive a seat by its controller program. A write shape no scenario runs
 is covered by the compiler, not by the recompute. The sample bounds a stale
 section, slot or segment to one rotation of the population's capacity, and a

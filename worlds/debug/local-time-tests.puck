@@ -12,7 +12,11 @@ bodies {
 state {
   body [{ name: "pace", kind: Counter, initial: 1 }]
   world {
-    row { name: "panelRate", kind: Fixed, value: 0.5 }
+    row {
+      name: "panelRate"
+      kind: Fixed
+      value: 0.5
+    }
   }
 }
 
@@ -25,7 +29,7 @@ placements {
       net: ropeNet with {
         columns: 3, rows: 3, origin [0, 0, 0], across [2, 0, 0], up [0, 2, 0]
         localTimeRate: speed
-        opening: { by: 1, centerAcross: 1, centerUp: 1, halfWidth: 0.5, halfHeight: 0.5, openSeconds: 4 }
+        opening { by: 1, centerAcross: 1, centerUp: 1, halfWidth: 0.5, halfHeight: 0.5, openSeconds: 4 }
       }
     }
   }

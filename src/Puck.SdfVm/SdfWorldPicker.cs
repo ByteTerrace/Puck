@@ -133,7 +133,7 @@ public sealed class SdfWorldPicker {
             m_view = view;
         }
         var frame = view?.Residency.Frame;
-        var cut = ((frame is not null) ? frame.Views[Math.Min(val1: view!.Value.View, val2: (frame.Views.Count - 1))].CutRevision : 0);
+        var cut = ((frame is not null) ? view!.Value.SnapshotIn(frame: frame).CutRevision : 0);
 
         if ((m_cut != cut) || !Follows(program: frame?.Program) || !ReferenceEquals(objA: m_map, objB: frame?.PickMap)) {
             // A copy recorded against the earlier program, map or cut is never published; the latest request, if

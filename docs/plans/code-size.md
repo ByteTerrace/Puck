@@ -609,7 +609,11 @@ checkpoint form re-records what it invalidates in the same change.
    exact quantised form. The mask and the exact form are built with the
    generator in step 3 and reach the body wire in
    [replication's step 3](replication.md#the-build-order); this step is that
-   plan's step 7.
+   plan's step 7, which records what of it is built.
+   *Measured so far:* field writes and reads in `Puck.World.Server` and
+   `Puck.World.Protocol`, counted as `writer.`/`w.` `Write…(` and `reader.`/`r.`
+   `Read…(` calls in the source, went from 655 and 513 to 610 and 475 when the
+   grant records moved to the generator; step 3's halving is still to come.
    *Check:* no hand-written `Write…` or `Read…` method over the wire types
    remains outside the declared escapes; bytes per entity per tick on a
    federation link, read from the counters before and after, fall; state

@@ -150,13 +150,15 @@ shade template surfaceFbmFace(filterScale) {
 }
 shade template surfaceRidgedFace(filterScale) {
   surface {
-    albedo: material.albedo * (0.45 + 0.75 * shadeRidged(
-      surface.position * 3,
-      uint(11),
-      octaves: 5,
-      pixel: surface.footprint * 3,
-      filterScale: filterScale
-    ))
+    albedo: material.albedo *
+      (0.45 +
+        0.75 * shadeRidged(
+          surface.position * 3,
+          uint(11),
+          octaves: 5,
+          pixel: surface.footprint * 3,
+          filterScale: filterScale
+        ))
   }
 }
 

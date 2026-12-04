@@ -224,7 +224,8 @@ function shellSouthWall(level) = {
   x1: ((level >= wingLevel) ? wingWest : galleryWidth)
 }
 let shaftTop = galleryCeiling[3]
-function shaftOpening(car, level) = let box = liftShaftBox(car) in {
+function shaftOpening(car, level) = let box = liftShaftBox(car) in
+{
   a0: box.z0, a1: box.z1, y0: 0, y1: minimum(galleryStorey, (shaftTop - (galleryStorey * level)))
 }
 template shellWalls(level, has) {
@@ -382,7 +383,10 @@ function shellFloorPieces(level, flaw, wells = []) = boundsCutAll(
 // bays long and 2.5 m in from the balcony edges: one over the tree's crown and one three bays either side of it. West of
 // the wing the roof starts at the terrace's wall, which stands a wall's thickness south of the nave's edge, so the
 // bridge's piece reaches south to that wall's inner face.
-let skylights = map([-3, 0, 3], n => { x0: (bayX((treeBay + n)) - arcadePitch), x1: (bayX((treeBay + n)) + arcadePitch) })
+let skylights = map(
+  [-3, 0, 3],
+  n => { x0: (bayX((treeBay + n)) - arcadePitch), x1: (bayX((treeBay + n)) + arcadePitch) }
+)
 let skylightSouth = (naveSouth + 2.5)
 let skylightNorth = (naveNorth - 2.5)
 let skylightHalf = ((skylightNorth - skylightSouth) / 2)
@@ -445,16 +449,41 @@ template shellLiftShaft(car) {
   for (x, side) in [left, (right - shaftPost)] {
     let pane = (x + (shaftPost / 2))
     for (z, end) in [liftFront, backPost] {
-      boundsBox(label: $"post-{side}-{end}", x0: x, x1: (x + shaftPost), y0: 0, y1: shaftTop,
-        z0: z, z1: (z + shaftPost), slot: shellTrim, bevel: 0.03)
+      boundsBox(
+        label: $"post-{side}-{end}",
+        x0: x,
+        x1: (x + shaftPost),
+        y0: 0,
+        y1: shaftTop,
+        z0: z,
+        z1: (z + shaftPost),
+        slot: shellTrim,
+        bevel: 0.03
+      )
     }
     for (ring, n) in shaftRings {
-      boundsBox(label: $"ring-side-{side}-{n}", x0: x, x1: (x + shaftPost), y0: ring[0], y1: ring[1],
-        z0: liftFront, z1: liftShaftBack, slot: shellTrim)
+      boundsBox(
+        label: $"ring-side-{side}-{n}",
+        x0: x,
+        x1: (x + shaftPost),
+        y0: ring[0],
+        y1: ring[1],
+        z0: liftFront,
+        z1: liftShaftBack,
+        slot: shellTrim
+      )
     }
     for n in range(1, length(shaftRings)) {
-      boundsBox(label: $"glass-side-{side}-{n}", x0: (pane - (shaftGlass / 2)), x1: (pane + (shaftGlass / 2)),
-        y0: shaftRings[(n - 1)][1], y1: shaftRings[n][0], z0: (liftFront + shaftPost), z1: backPost, slot: shellGlass)
+      boundsBox(
+        label: $"glass-side-{side}-{n}",
+        x0: (pane - (shaftGlass / 2)),
+        x1: (pane + (shaftGlass / 2)),
+        y0: shaftRings[(n - 1)][1],
+        y1: shaftRings[n][0],
+        z0: (liftFront + shaftPost),
+        z1: backPost,
+        slot: shellGlass
+      )
     }
   }
   // The hall-side wing meets the arcade pier so the balcony guard runs up to the shaft at every upper landing.
@@ -470,15 +499,30 @@ template shellLiftShaft(car) {
   )
   for (z, face) in [liftFront, backPost] {
     for (ring, n) in shaftRings {
-      boundsBox(label: $"ring-cross-{face}-{n}", x0: (left + shaftPost), x1: (right - shaftPost),
-        y0: ring[0], y1: ring[1], z0: z, z1: (z + shaftPost), slot: shellTrim)
+      boundsBox(
+        label: $"ring-cross-{face}-{n}",
+        x0: (left + shaftPost),
+        x1: (right - shaftPost),
+        y0: ring[0],
+        y1: ring[1],
+        z0: z,
+        z1: (z + shaftPost),
+        slot: shellTrim
+      )
     }
   }
   let rearPane = (backPost + (shaftPost / 2))
   for n in range(1, length(shaftRings)) {
-    boundsBox(label: $"glass-back-{n}", x0: (left + shaftPost), x1: (right - shaftPost),
-      y0: shaftRings[(n - 1)][1], y1: shaftRings[n][0], z0: (rearPane - (shaftGlass / 2)),
-      z1: (rearPane + (shaftGlass / 2)), slot: shellGlass)
+    boundsBox(
+      label: $"glass-back-{n}",
+      x0: (left + shaftPost),
+      x1: (right - shaftPost),
+      y0: shaftRings[(n - 1)][1],
+      y1: shaftRings[n][0],
+      z0: (rearPane - (shaftGlass / 2)),
+      z1: (rearPane + (shaftGlass / 2)),
+      slot: shellGlass
+    )
   }
   // Each landing's front: the door's jambs and header, glass either side, the panel over it to the next floor's beam,
   // and the sill across the opening.
@@ -788,7 +832,10 @@ let shellRings = concat(
 let shellBand = 0.16
 template shellBands(has) {
   // The shaft beams cross the facade at the storeys. Stop the cream bands at the posts so they never cover a pane.
-  let liftCuts = map((has.lifts ? galleryLifts : []), car => (liftShaftBox(car) with { x0: galleryEast, x1: (galleryWidth + shellBand) }))
+  let liftCuts = map(
+    (has.lifts ? galleryLifts : []),
+    car => (liftShaftBox(car) with { x0: galleryEast, x1: (galleryWidth + shellBand) })
+  )
   for strip in filter(shellRings, ring => (ring.axis == "x")) {
     boundsBox(
       label: $"band-{strip.id}",
@@ -813,8 +860,17 @@ template shellBands(has) {
       z1: (strip.a1 + shellBand),
     }
     for piece in boundsCutAll([box], (((strip.at == galleryWidth) and (strip.y1 < shaftTop)) ? liftCuts : [])) {
-      boundsBox(label: $"band-{piece.id}", x0: piece.x0, x1: piece.x1, y0: piece.y0, y1: piece.y1,
-        z0: piece.z0, z1: piece.z1, slot: shellCream, rounding: 0.08)
+      boundsBox(
+        label: $"band-{piece.id}",
+        x0: piece.x0,
+        x1: piece.x1,
+        y0: piece.y0,
+        y1: piece.y1,
+        z0: piece.z0,
+        z1: piece.z1,
+        slot: shellCream,
+        rounding: 0.08
+      )
     }
   }
 }

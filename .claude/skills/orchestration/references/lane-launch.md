@@ -24,7 +24,7 @@ worktree agent, whatever the agent's branch holds.
 
 The lead drives Worlds through the `puck` MCP tools (`puck_world_start`, `puck_exec`,
 `puck_world_stop`): they take the GPU lease for a windowed World, tie its lifetime to the session,
-and need no stdin script. A lane starts no World; it may read and capture the live World through the
+and need no stdin script. A lane starts no World (an Antigravity lane's granted headless boot aside); it may read and capture the live World through the
 same server.
 
 The lead's local agents can build on an unpushed lane head, so a dependent lane starts there before
@@ -54,7 +54,8 @@ must carry:
   build in the foreground, and to name workspace-relative paths only.
 - The lead copies shared inputs into the lane's worktree, watches the lane log and the worktree for
   stalls ([no bad loops](../SKILL.md#no-bad-loops)), and copies a findings file out before removing the worktree.
-- No brief grants an Antigravity lane a World while AGENTS.md holds that a lane boots no World.
+- An Antigravity lane whose work needs a World boots it headless through the `puck_operator` tools
+  when its brief grants it (AGENTS.md); no other lane boots one.
 
 ## Codex lanes
 
