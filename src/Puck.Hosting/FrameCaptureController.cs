@@ -224,7 +224,7 @@ public sealed class FrameCaptureController : IDisposable {
                 session.Sink.Consume(frame: new CaptureFrame(
                     FrameIndex: session.CapturedFrameCount,
                     Surface: captured,
-                    TimestampTicks: context.ElapsedTicks
+                    TimestampTicks: context.RenderTicks
                 ));
                 session.CapturedFrameCount++;
             } catch (Exception exception) {

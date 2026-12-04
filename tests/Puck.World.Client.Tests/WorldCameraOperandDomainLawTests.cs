@@ -3,7 +3,6 @@ using Puck.Abstractions.Cameras;
 using Puck.Assets.Documents;
 using Puck.Maths;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Xunit;
 
 namespace Puck.World.Client.Tests;
@@ -87,8 +86,7 @@ public sealed class WorldCameraOperandDomainLawTests {
             mirror: mirror,
             program: definition.Cameras[0].Rig
         ).Resolve(
-            anchor: in Origin,
-            clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f)
+            anchor: in Origin
         );
     }
     private static void AssertBuildsACamera((Vector3 Eye, Vector3 Target, float FovRadians) pose, string context) {
@@ -204,8 +202,7 @@ public sealed class WorldCameraOperandDomainLawTests {
             mirror: world.Mirror,
             views: views
         ).Resolve(
-            anchor: in Origin,
-            clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f)
+            anchor: in Origin
         ).FovRadians;
 
         Assert.Equal(expected: 1f, actual: Chase(), tolerance: 1e-6f);

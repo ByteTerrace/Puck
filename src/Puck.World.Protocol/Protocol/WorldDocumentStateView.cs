@@ -372,8 +372,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     }
     /// <summary>Applies one snapshot's cell writes (<see cref="WorldSnapshot.FieldCells"/>): a field write to the cells
     /// a field row is read from, and a document row's cells (a write naming a row) to the arena the view reads every
-    /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write moved, so the owner refreshes the mirror slots bound
-    /// to it (<see cref="WorldStateMirror.RefreshRows"/>) or notes them for its next refresh. A write naming a field or
+    /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write
+    /// moved, so the owner refreshes the mirror slots bound to it in the image's refresh
+    /// (<see cref="WorldStateMirror.Advance"/>). A write naming a field or
     /// a cell the delivered lattice does not hold is ignored. It allocates nothing unless the delivered lattice changed
     /// shape, which starts every field's cells at zero until the next full snapshot writes them.</summary>
     /// <param name="deltas">The snapshot's cell writes.</param>
@@ -521,7 +522,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         Array.Fill(array: m_bodyStateMoved, value: true);
     }
     /// <summary>Names each body-state row a value moved since the last call, so the owner refreshes the mirror slots
-    /// bound to it (<see cref="WorldStateMirror.RefreshRows"/>), and forgets them.</summary>
+    /// bound to it in the image's refresh (<see cref="WorldStateMirror.Advance"/>), and forgets them.</summary>
     /// <param name="moved">Receives the catalog ordinal of each moved row; at least <see cref="MaxMovedBodyState"/>
     /// long.</param>
     /// <returns>How many ordinals <paramref name="moved"/> received.</returns>

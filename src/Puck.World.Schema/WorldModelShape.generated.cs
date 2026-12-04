@@ -3227,6 +3227,7 @@ public static partial class WorldModelShape {
                 M("trail", typeof(global::Puck.World.WorldCameraTrail), typeof(global::Puck.World.WorldCameraProgram), "Trail", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Trail),
                 M("shade", typeof(global::Puck.World.Authoring.ShadeReference), typeof(global::Puck.World.WorldCameraProgram), "Shade", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Shade),
                 M("shadeMode", typeof(global::System.Nullable<global::Puck.SignedDistance.SdfShadeOverride>), typeof(global::Puck.World.WorldCameraProgram), "ShadeMode", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).ShadeMode),
+                M("clock", typeof(global::System.Nullable<global::Puck.World.WorldCameraClock>), typeof(global::Puck.World.WorldCameraProgram), "Clock", Read | Write, static value => ((global::Puck.World.WorldCameraProgram)value).Clock),
                 M("anchorOp", typeof(global::Puck.World.WorldCameraProgramOp.Anchor), typeof(global::Puck.World.WorldCameraProgram), "AnchorOp", None),
                 M("blendOp", typeof(global::Puck.World.WorldCameraProgramOp.Blend), typeof(global::Puck.World.WorldCameraProgram), "BlendOp", None),
                 M("clampPitchOp", typeof(global::Puck.World.WorldCameraProgramOp.ClampPitch), typeof(global::Puck.World.WorldCameraProgram), "ClampPitchOp", None),

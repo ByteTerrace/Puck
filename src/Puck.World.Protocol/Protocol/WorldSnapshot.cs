@@ -116,7 +116,10 @@ public readonly record struct EntitySnapshot(
 /// consumes this and produces intents, commands, and session requests in return.</summary>
 /// <param name="Tick">The simulation tick this snapshot reports.</param>
 /// <param name="Revision">The declared-set/palette revision; a change drives the client program rebuild.</param>
-/// <param name="StepTicks">The engine ticks the reported step advanced by — the client's easer-decay delta.</param>
+/// <param name="StepTicks">The engine ticks the authority's clock advanced since the image before this one in its stream:
+/// one step's width at full rate, the whole sampled interval from a stream sampled at a cadence, zero for a sampled
+/// stream's image at the tick it already sent. The interval a reader's interpolation and easers span; one tick's width
+/// comes from the world's simulation rate instead.</param>
 /// <param name="Entries">The active entries this tick (one <see cref="EntitySnapshot"/> per drawn body). The memory is
 /// borrowed scratch the next snapshot overwrites: a consumer copies what it keeps.</param>
 /// <param name="Authority">The authority identity every entry belongs to.</param>

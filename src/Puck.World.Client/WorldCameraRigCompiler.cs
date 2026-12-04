@@ -713,13 +713,10 @@ public static class WorldCameraRigCompiler {
             }
         }
 
-        public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock) {
+        public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor) {
             Refresh(reference: in anchor);
 
-            return m_rig.Resolve(
-                anchor: in anchor,
-                clock: in clock
-            );
+            return m_rig.Resolve(anchor: in anchor);
         }
     }
 }
