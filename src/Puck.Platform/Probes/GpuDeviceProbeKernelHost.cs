@@ -8,27 +8,29 @@ using Puck.Maths;
 namespace Puck.Platform.Probes;
 
 /// <summary>
-/// The kernel host on the render device itself, for a host whose rings never leave it: a view export and every probe
-/// output are images of the render device, so a kernel reads and writes them on the render device's own queue and
-/// nothing is shared between devices. <see cref="Signal"/> runs on the device's submission thread (the render thread):
-/// it collects each run whose previous cycle has retired, publishing its reading, then records and submits a cycle for
-/// every kernel whose trigger ring has published since it last ran. It never waits on the GPU.
-/// <para>Ordering, with no fence between devices: a ring's producer publishes a slot only after the submission that
-/// wrote it has reached the queue, and a cycle is submitted to the same queue after it, so the barriers the cycle
-/// records order its reads after those writes (a pipeline barrier's first synchronization scope holds every command
-/// earlier in the queue's submission order). A cycle's output slot is published as it is submitted, so every frame that
-/// samples it is submitted after it, behind the barrier that leaves the slot in
+/// The kernel host on the render device itself, on Direct3D 12 (<c>.dxil</c>) and Vulkan (<c>.spv</c>) alike: a view
+/// export and every rendered probe's output are images of the render device, so a kernel reads and writes them on the
+/// render device's own queue with nothing shared between devices unless a socket reads a camera-triggered probe's shared
+/// ring. <see cref="Signal"/> runs on the device's submission thread (the render thread): it collects each run whose
+/// previous cycle has retired, publishing its reading, then records and submits a cycle for every kernel whose trigger
+/// ring has published since it last ran. It never waits on the GPU.
+/// <para>Ordering: a same-device ring's producer publishes a slot only after the submission that wrote it has reached
+/// the queue, and a cycle is submitted to the same queue after it, so the barriers the cycle records order its reads
+/// after those writes (a barrier's first synchronization scope holds every command earlier in the queue's submission
+/// order); when a socket reads a shared ring written on a camera graph's device, the cycle queues a GPU wait on that
+/// ring's shared fence (<see cref="ProbeKernelInput.Ring.SharedFence"/>). A cycle's output slot is published as it is
+/// submitted, so every frame that samples it is submitted after it, behind the barrier that leaves the slot in
 /// <see cref="GpuImageLayout.ShaderReadOnly"/>. A read slot stays acquired until the cycle has retired, so its producer
 /// cannot write it again under the read.</para>
 /// <para>Lifetime: a ring's owner may release its images while a run still holds the ring. Each image it carries is
-/// destroyed only through the device's retirement (<see cref="GpuDeviceRetirement"/>), after the queue work already
-/// submitted against it, and reads a zero handle from then on; a cycle treats such a socket as unbound and such an
-/// output as gone, recording nothing against it.</para>
-/// <para>Kernel ABI: the SPIR-V the build compiles under <see cref="ProbeKernelBindings"/>, descriptor set 0: the kind's
-/// config and the frame constants (<c>{ float time; float deltaTime; uint frame; uint boundMask; }</c>) as constant
-/// buffers, each socket register as a sampled image, the accumulators (cleared each cycle) and the channels then
-/// confidence as storage buffers, and the output as a storage image. An unbound socket reads a cleared one-texel image,
-/// so a kernel tells it apart only by <c>boundMask</c>.</para>
+/// destroyed only through the device's retirement (<see cref="GpuDeviceRetirement"/>) or after its held slot releases,
+/// after the queue work already submitted against it, and a retired local image reads a zero handle from then on; a cycle
+/// treats such a socket as unbound and such an output as gone, recording nothing against it.</para>
+/// <para>Kernel ABI: the DXIL or SPIR-V the build compiles under <see cref="ProbeKernelBindings"/>, group 0: the kind's
+/// config (<c>b0</c>) and the frame constants (<c>b1</c>, <c>{ float time; float deltaTime; uint frame; uint boundMask; }</c>)
+/// as constant buffers, the accumulators (<c>u2</c>, cleared each cycle) and the channels then confidence (<c>u3</c>) as
+/// storage buffers, the output (<c>u4</c>) as a storage image, and each socket register (<c>t8…</c>) as a sampled image.
+/// An unbound socket reads a cleared one-texel image, so a kernel tells it apart only by <c>boundMask</c>.</para>
 /// </summary>
 public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
     private readonly IGpuDeviceContext m_device;
@@ -40,7 +42,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
     /// <summary>Initializes a new instance of the <see cref="GpuDeviceProbeKernelHost"/> class on a device.</summary>
     /// <param name="device">The render device, which the host records and submits on from its submission thread.</param>
     /// <param name="bytecodeExtension">The extension, with its dot, of the kernel bytecode the device runs:
-    /// <c>.spv</c> on a Vulkan device.</param>
+    /// <c>.dxil</c> on a Direct3D 12 device or <c>.spv</c> on a Vulkan device.</param>
     /// <exception cref="ArgumentNullException"><paramref name="device"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="bytecodeExtension"/> is empty.</exception>
     public GpuDeviceProbeKernelHost(IGpuDeviceContext device, string bytecodeExtension) {
@@ -158,6 +160,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
         private readonly int m_registers = ProbeKernelInput.RegisterCount(inputs: request.Inputs);
         private readonly long m_startTimestamp = Stopwatch.GetTimestamp();
         private readonly List<(ISharedSlotRing Ring, int Slot)> m_held = [];
+        private readonly List<GpuExternalWait> m_waits = [];
 
         private volatile bool m_detached;
         private volatile bool m_ended;
@@ -312,7 +315,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
 
                 if (
                     (inputs[index] is ProbeKernelInput.Ring { Images: { } images } ring) &&
-                    ring.Slots.TryAcquireLatest(fenceValue: out _, slot: out var acquired, version: out _)
+                    ring.Slots.TryAcquireLatest(fenceValue: out var fenceValue, slot: out var acquired, version: out _)
                 ) {
                     // A ring whose images its owner released reads as unbound.
                     if (images[acquired].ImageHandle == 0) {
@@ -322,6 +325,9 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
                     }
 
                     m_held.Add(item: (ring.Slots, acquired));
+                    if ((fenceValue != 0UL) && (ring.SharedFence is { } sharedFence)) {
+                        m_waits.Add(item: new GpuExternalWait(Fence: sharedFence, Value: fenceValue));
+                    }
                     registers[index] = (images[acquired].ImageHandle, images[acquired].ImageViewHandle, ring.ImageLayout);
                     boundMask |= (1u << index);
                 }
@@ -367,7 +373,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
                 }
             }
 
-            recorder.ClearStorageBuffer(commandBufferHandle: command, bufferHandle: objects.Accumulate.BufferHandle, sizeBytes: Objects.AccumulateBytes);
+            recorder.ClearComputeBuffer(commandBufferHandle: command, bufferHandle: objects.Accumulate.BufferHandle, sizeBytes: Objects.AccumulateBytes);
             recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, pipelineHandle: objects.AccumulatePipeline.Handle);
             recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: command, descriptorSetHandle: objects.Set, group: 0, pipelineLayoutHandle: objects.AccumulatePipeline.LayoutHandle);
             recorder.Dispatch(commandBufferHandle: command, groupCountX: objects.Width.CeilingDivide(divisor: GroupSide), groupCountY: objects.Height.CeilingDivide(divisor: GroupSide), groupCountZ: 1);
@@ -394,6 +400,10 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             GpuReadbackCopy.Record(recorder: recorder, commandBuffer: command, source: objects.Channels, sourceAccess: GpuAccess.ShaderWrite,
                 sourceStage: GpuStage.ComputeShader, destination: objects.Readback, sizeBytes: objects.Channels.SizeBytes);
             recorder.EndCommandBuffer(commandBufferHandle: command);
+            foreach (var wait in m_waits) {
+                services.QueueSubmitter.AddExternalWait(wait: wait);
+            }
+            m_waits.Clear();
             services.QueueSubmitter.Submit(commandBufferHandles: [command], fence: m_fence!);
 
             // Every frame that samples the slot is submitted after this cycle, on this queue.
@@ -435,6 +445,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             }
 
             m_held.Clear();
+            m_waits.Clear();
         }
     }
 
@@ -486,7 +497,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
             try {
                 AccumulatePipeline = Pipeline(bytecode: request.AccumulateBytecode, entry: request.AccumulateEntry, layout: layout, module: ModuleName(entry: request.AccumulateEntry, extension: bytecodeExtension, request: in request));
                 FinalizePipeline = Pipeline(bytecode: request.FinalizeBytecode, entry: request.FinalizeEntry, layout: layout, module: ModuleName(entry: request.FinalizeEntry, extension: bytecodeExtension, request: in request));
-                Constants = Own(item: services.BufferFactory.CreateHostVisible(name: Name(part: "config"), sizeBytes: (ulong)IGpuBindings.ConstantBufferBytes(blockBytes: (uint)request.Constants.Length), usage: GpuBufferUsage.Uniform));
+                Constants = Own(item: services.BufferFactory.CreateHostVisible(name: Name(part: "config"), sizeBytes: (ulong)IGpuBindings.ConstantBufferBytes(blockBytes: Math.Max(val1: (uint)request.Constants.Length, val2: 1U)), usage: GpuBufferUsage.Uniform));
                 Frame = Own(item: services.BufferFactory.CreateHostVisible(name: Name(part: "frame"), sizeBytes: (ulong)IGpuBindings.ConstantBufferBytes(blockBytes: 16), usage: GpuBufferUsage.Uniform));
                 Accumulate = Own(item: services.BufferFactory.CreateDeviceLocal(name: Name(part: "accumulate"), sizeBytes: AccumulateBytes, usage: GpuBufferUsage.Storage));
                 Channels = Own(item: services.BufferFactory.CreateDeviceLocal(name: Name(part: "channels"), sizeBytes: (ulong)((request.ChannelCount + 1) * sizeof(float)), usage: GpuBufferUsage.Storage));
@@ -494,7 +505,9 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
                 Output = Own(item: services.ImageFactory.Create(format: outputFormat, height: Height, name: Name(part: "output"), usage: (GpuImageUsage.Sampled | GpuImageUsage.Storage), width: Width));
                 Filler = Own(item: services.ImageFactory.Create(format: GpuPixelFormat.R8G8B8A8Unorm, height: 1, name: Name(part: "unbound socket"), usage: (GpuImageUsage.Sampled | GpuImageUsage.Storage), width: 1));
                 Commands = Own(item: services.CommandPoolFactory.Create(name: Name(part: "commands")));
-                Constants.Write<byte>(data: request.Constants.Span);
+                if (!request.Constants.IsEmpty) {
+                    Constants.Write<byte>(data: request.Constants.Span);
+                }
                 Constants.Write<byte>(data: new byte[(int)(Constants.SizeBytes - (ulong)request.Constants.Length)], destinationOffsetBytes: (ulong)request.Constants.Length);
                 m_pool = services.Bindings.CreatePool(name: Name(part: "descriptors"), sizes: GpuDescriptorPoolSizes.ForGroups(groups: [group]));
                 Set = services.Bindings.AllocateSet(descriptorSetLayoutHandle: AccumulatePipeline.GroupLayoutHandles[0], name: Name(part: "set"), poolHandle: m_pool);

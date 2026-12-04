@@ -187,12 +187,11 @@ public sealed partial class WorldScreenBinder {
             m_targetDevice.RemoveDependent();
         }
     }
-    // A view export or probe output slot on a host that shares no surfaces (!m_exportsSurfaces), whose probe kernels run
-    // on the render device itself: an image of the render device that nothing shares. Its writer orders every write by its
-    // place on the queue, so a write completes without a fence. Disposing it hands the image to the device's retirement,
-    // which destroys it once the queue work already submitted against it has finished; its handles read zero from then on,
-    // which a kernel cycle recorded later checks for (GpuDeviceProbeKernelHost) rather than record against a destroyed
-    // image.
+    // A view export or probe output slot whose producer and reader share the render device (GpuDeviceProbeKernelHost):
+    // an image of the render device that nothing shares across devices. Its writer orders every write by its place on the
+    // queue, so a write completes without a fence. Disposing it hands the image to the device's retirement, which destroys
+    // it once the queue work already submitted against it has finished; its handles read zero from then on, which a kernel
+    // cycle recorded later checks for rather than record against a destroyed image.
     private sealed class DeviceLocalImage(IGpuImage image, GpuDeviceRetirement retirement) : IGpuExportableImage {
         private IGpuImage? m_image = image;
 
@@ -225,11 +224,12 @@ public sealed partial class WorldScreenBinder {
             }
         }
     }
-    // Provisions a probe's ring of the requested extent: on a host whose kernels run on the render device, images of the
-    // render device the kernel writes on its queue; otherwise shared simultaneous-access targets on the render adapter and
-    // the shared fence the kernel signals from its own device. Returns the refusal that leaves the probe dark, or null.
+    // Provisions a probe's ring of the requested extent: images of the render device that GpuDeviceProbeKernelHost writes
+    // on the render device's own queue, or — only when the probe's kernel runs on a camera graph's separate Direct3D 11
+    // device (feed.Shared) — shared simultaneous-access targets on the render adapter and the shared fence that camera
+    // kernel signals. Returns the refusal that leaves the probe dark, or null.
     private string? ProvisionProbeRing(IGpuDeviceContext deviceContext, ProbeFeed feed, int width, int height) {
-        if (!m_exportsSurfaces) {
+        if (!(feed.Shared && m_exportsSurfaces)) {
             var local = new IGpuExportableImage[SharedTargetCount];
 
             for (var index = 0; (index < local.Length); index++) {
@@ -305,7 +305,10 @@ public sealed partial class WorldScreenBinder {
             TargetFormat: GpuPixelFormat.R8G8B8A8Unorm,
             SharedTargetHandles: targets.SharedHandles,
             Slots: slots,
-            SharedFenceHandle: targets.ProducerFenceHandle
+            SharedFenceHandle: targets.ProducerFenceHandle,
+            Images: targets.RenderImages,
+            SharedFence: targets.WaitableFence,
+            ReaderSlots: targets
         );
 
         return null;
@@ -408,6 +411,7 @@ public sealed partial class WorldScreenBinder {
     // of the slot, and starts again on a new ring once a frame of the current spans completes into the image.
     private static ProbeKernelInput.Ring? ReadyRing(ViewExportFeed feed, IGpuExportableImage image, in DeliveryLatch latch) {
         var local = (image is DeviceLocalImage);
+        var onRenderDevice = (image is not ImportedViewExport);
 
         feed.Withheld = false;
         if (
@@ -438,7 +442,7 @@ public sealed partial class WorldScreenBinder {
                 SharedTargetHandles: [image.SharedHandle],
                 Slots: feed.Slots,
                 Width: ((int)feed.Width),
-                Images: (local ? [image] : null),
+                Images: (onRenderDevice ? [image] : null),
                 ImageLayout: GpuImageLayout.External
             );
             feed.InputGeneration = image;
@@ -446,43 +450,14 @@ public sealed partial class WorldScreenBinder {
 
         return feed.Input;
     }
-    // Opens the render adapter's kernel host the first time a probe asks for it.
-    private bool TryOpenRenderedKernels(long adapterLuid, [NotNullWhen(true)] out IProbeKernelHost? host, out string fault) {
-        if (m_renderedKernels is { } open) {
-            host = open;
-            fault = "";
-
-            return true;
-        }
-        if (!m_probeKernelHosts.TryOpen(
-            adapterLuid: adapterLuid,
-            fault: out fault,
-            host: out var opened
-        )) {
-            host = null;
-
-            return false;
-        }
-
-        m_renderedKernels = opened;
-        host = opened;
-
-        return true;
-    }
-    // Opens the kernel host on the render device the first time a probe asks for it, on a host that shares no surfaces
-    // with a device of the kernels' own. It runs SPIR-V on a Vulkan device; the Direct3D 12 host always shares surfaces.
+    // Opens GpuDeviceProbeKernelHost on the render device the first time a rendered probe asks for it, running DXIL on
+    // Direct3D 12 and SPIR-V on Vulkan.
     private bool TryOpenDeviceKernels([NotNullWhen(true)] out IProbeKernelHost? host, out string fault) {
         if (m_renderedKernels is { } open) {
             host = open;
             fault = "";
 
             return true;
-        }
-        if (m_hostsOnDirectX) {
-            host = null;
-            fault = "the build compiles no probe kernel for a Direct3D 12 render device, which shares surfaces with a kernel device of its own";
-
-            return false;
         }
         if (m_probeDevice is not { } device) {
             host = null;
@@ -492,7 +467,7 @@ public sealed partial class WorldScreenBinder {
         }
 
         var opened = new GpuDeviceProbeKernelHost(
-            bytecodeExtension: ShaderBytecode.FileExtension(hostsOnDirectX: false),
+            bytecodeExtension: ShaderBytecode.FileExtension(hostsOnDirectX: m_hostsOnDirectX),
             device: device
         );
 
@@ -502,12 +477,12 @@ public sealed partial class WorldScreenBinder {
 
         return true;
     }
-    // Wakes the render adapter's kernel host, when one is open, so every kernel whose trigger published runs.
+    // Runs every rendered kernel whose trigger ring published since it last ran.
     private void SignalRenderedKernels() => m_renderedKernels?.Signal();
-    // The factory a view export's image is created on the render device through: an image of the render device alone on
-    // a host that shares no surfaces, whose kernels read it on the render device; otherwise a shared texture its kernels'
-    // own device opens (SharedExportFactory).
-    private Func<IGpuDeviceContext, IGpuExportableImage> ExportFactory(uint width, uint height) => (m_exportsSurfaces
+    // The factory a view export's image is created on the render device through: a device-local image of the render device
+    // whenever every reader runs on the render device itself (the normal case), or a shared Direct3D 12 texture only when
+    // a camera-triggered probe on a Direct3D 11 camera graph retains the view.
+    private Func<IGpuDeviceContext, IGpuExportableImage> ExportFactory(uint width, uint height, bool shared) => ((shared && m_exportsSurfaces)
         ? SharedExportFactory(height: height, width: width)
         : device => DeviceLocalImage.Create(
             device: device,

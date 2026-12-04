@@ -3,7 +3,6 @@ using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Platform;
-using Puck.Platform.Probes;
 using Puck.Hosting;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -62,12 +61,8 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     // simulation state or duplicating pose math here.
     private readonly ISdfAnchorSource m_anchors;
     private readonly ICameraCaptureService m_cameraCapture;
-    private readonly IProbeKernelHostService m_probeKernelHosts;
-    // The D3D12-host GPU capture transport: on the Direct3D 12 host, window/monitor captures AND the shared webcam
-    // publish GPU-side into shared simultaneous-access textures the screens sample directly (no CPU round trip); the
-    // Vulkan host keeps the CPU path.
-    // The factory is non-null only on the D3D12 host, and the render adapter LUID is resolved once from the render device
-    // context at the first publish (the device does not exist at construction), so capture feeds open on the render GPU.
+    // Whether the host backend is Direct3D 12: selects how cross-device camera and desktop-capture surfaces are allocated
+    // and sampled, how HDR desktop captures convert, and which bytecode extension GpuDeviceProbeKernelHost loads.
     private readonly bool m_hostsOnDirectX;
     // The host's paper-white level, which an HDR capture's room glow is measured against.
     private readonly double m_paperWhiteNits;
@@ -100,18 +95,17 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     public WorldImageProducers Producers => m_producers;
 
     // Whether the host exports shared Direct3D 12 surfaces, on either backend (a Direct3D 12 host samples them directly, a
-    // Vulkan host imports them), on a platform that has them. A capture rides the GPU transport only where this holds, and
-    // a probe kernel runs on a device of its own only where this holds; otherwise on the render device.
+    // Vulkan host imports them), for producers and readers on a separate Direct3D 11 device: the shared webcam, desktop
+    // window/monitor captures, a camera-triggered probe's output ring, or a view export retained by a camera-triggered
+    // probe. Same-device view exports and rendered probes stay on the render device on every host.
     [System.Runtime.Versioning.SupportedOSPlatformGuard("windows10.0.10240")]
     private readonly bool m_exportsSurfaces;
-    // The backend-neutral surface-transfer factory — the Vulkan host's camera GPU tier imports its shared camera
-    // targets through it (the D3D12 host samples its own resources directly and never calls it for the camera).
-    // Null on a headless boot, which composes no presenter and never publishes.
     private readonly INativeImageCaptureService m_windowCapture;
 
-    // On the Vulkan host, the camera GPU tier's headless Direct3D 12 device the targets are allocated on — pinned to the render adapter's LUID so the
-    // platform's D3D11 decode device and the Vulkan render device both reach the same physical memory. Each target set
-    // made on it is a dependent, so retiring it disposes the device only once the last of their images is released.
+    // On the Vulkan host, the headless Direct3D 12 device opened on demand when a Direct3D 11 producer or reader (a camera
+    // stream, a desktop capture, or a camera-triggered probe) needs shared textures and fences on the render adapter's
+    // LUID. Never opened when only same-device views and rendered probes run. Each shared set made on it is a dependent, so
+    // retiring it disposes the device only once the last of their images is released.
     private DisposeAfterDependents<IDisposable>? m_cameraTargetDevice;
     // The exporter over m_cameraTargetDevice, made with it.
     private IGpuSurfaceExporter? m_cameraTargetExporter;
@@ -217,8 +211,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     /// <param name="screens">The world's diegetic screens (<see cref="WorldDefinition.Screens"/>).</param>
     /// <param name="cameraCapture">The platform webcam service (CPU tier) the camera screens share one session of.</param>
     /// <param name="windowCapture">The platform compositor window-capture service.</param>
-    /// <param name="probeKernels">The platform service that opens the render adapter's probe kernel host, which runs a
-    /// probe whose trigger reads a rendered source.</param>
     /// <param name="cameras">The world's placeable cameras a View (jumbotron) screen resolves its camera name against.</param>
     /// <param name="anchors">The entity anchor source used by anchored cameras (the client's snapshot-fed view).</param>
     /// <param name="stamps">The compiled creation-look pool supplying authored entity parts.</param>
@@ -242,13 +234,13 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
     /// <param name="domains">The guard that holds the last valid value of a session view's bound value and reports its
     /// transitions.</param>
     /// <param name="screenMaterials">The boot definition's screen materials, which the screens name; absent is none.</param>
-    /// <param name="surfaceExports">The host's shared-surface exporters, which the camera, capture and view-export GPU
-    /// routes allocate through, or <see langword="null"/> on a platform with none.</param>
+    /// <param name="surfaceExports">The host's shared-surface exporters, which cross-device camera, capture and
+    /// camera-probe routes allocate through, or <see langword="null"/> on a platform with none.</param>
     /// <param name="feed">The published values every screen's machine output and clock, and every session a screen or an
     /// infinity layer observes, are read from.</param>
     /// <param name="client">The client whose delivered definition is the boot world's.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public WorldScreenBinder(IReadOnlyList<WorldScreen> screens, WorldPresentationFeed feed, WorldClient client, ICameraCaptureService cameraCapture, INativeImageCaptureService windowCapture, IProbeKernelHostService probeKernels, IReadOnlyList<WorldCamera> cameras, ISdfAnchorSource anchors, WorldCreationInstances stamps, WorldPerceptionAnchor perception, Func<IOverlayPredicateEvaluator> facts, WorldSpeechClock speech, bool hostsOnDirectX, PlayerRoster roster, WorldValueDomainGuard domains, WorldRenderProbe? renderProbe = null, bool alwaysFillsCaptures = false, IReadOnlyList<IWorldImageProducer>? producers = null, double paperWhiteNits = DisplayOutput.SdrWhiteNits, IReadOnlyList<WorldScreenMaterial>? screenMaterials = null, IGpuSurfaceExportProvider? surfaceExports = null) {
+    public WorldScreenBinder(IReadOnlyList<WorldScreen> screens, WorldPresentationFeed feed, WorldClient client, ICameraCaptureService cameraCapture, INativeImageCaptureService windowCapture, IReadOnlyList<WorldCamera> cameras, ISdfAnchorSource anchors, WorldCreationInstances stamps, WorldPerceptionAnchor perception, Func<IOverlayPredicateEvaluator> facts, WorldSpeechClock speech, bool hostsOnDirectX, PlayerRoster roster, WorldValueDomainGuard domains, WorldRenderProbe? renderProbe = null, bool alwaysFillsCaptures = false, IReadOnlyList<IWorldImageProducer>? producers = null, double paperWhiteNits = DisplayOutput.SdrWhiteNits, IReadOnlyList<WorldScreenMaterial>? screenMaterials = null, IGpuSurfaceExportProvider? surfaceExports = null) {
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: screens);
         m_domains = domains;
@@ -257,7 +249,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         ArgumentNullException.ThrowIfNull(argument: client);
         ArgumentNullException.ThrowIfNull(argument: cameraCapture);
         ArgumentNullException.ThrowIfNull(argument: windowCapture);
-        ArgumentNullException.ThrowIfNull(argument: probeKernels);
         ArgumentNullException.ThrowIfNull(argument: cameras);
         ArgumentNullException.ThrowIfNull(argument: anchors);
         ArgumentNullException.ThrowIfNull(argument: stamps);
@@ -274,7 +265,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
             TimeSpan.FromSeconds(seconds: 2)
         );
         m_windowCapture = windowCapture;
-        m_probeKernelHosts = probeKernels;
         m_cameras = cameras;
         m_screenMaterials = (screenMaterials ?? []);
         m_anchors = anchors;

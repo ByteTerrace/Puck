@@ -9,7 +9,6 @@ using Puck.Hosting;
 using Puck.Input;
 using Puck.Maths;
 using Puck.Platform;
-using Puck.Platform.Probes;
 using Puck.SdfVm;
 using Puck.Testing;
 using Puck.World.Client;
@@ -695,15 +694,15 @@ public sealed class WorldScreenBinderLawTests {
         Assert.False(condition: binder.TryGetViewExport(cameraName: "cam", fault: out _, generation: out _, ring: out _));
     }
     [Fact]
-    public void ADirectXHostThatSharesNoSurfacesOpensNoKernelHost() {
+    public void ADirectXHostOpensItsDeviceKernelHostForDxil() {
         using var scene = new BinderScene(options: new BinderOptions(HostsOnDirectX: true));
         var binder = scene.Binder;
 
         // A frame over screens that show nothing external converts no capture fill until a HUD frame names a webcam.
         binder.ReconcileScreens(materials: [], screens: [scene.Rows[0]]);
         scene.Present(context: scene.Frame(device: new FakeGpuDevice { AdapterLuid = 7L }));
-        Assert.False(condition: binder.TryGetRenderedKernelHost(fault: out var fault, host: out _));
-        Assert.StartsWith(actualString: fault, expectedStartString: "the build compiles no probe kernel for a Direct3D 12 render device");
+        Assert.True(condition: binder.TryGetRenderedKernelHost(fault: out _, host: out var host));
+        Assert.Equal(actual: host.BytecodeExtension, expected: ".dxil");
         binder.RetainFrameSource(seat: 1, source: WorldImageProducerSettings.SourceOf(id: WorldImageProducerSettings.CameraId, settings: new WorldCameraSettings()));
         scene.Present(context: scene.Frame(device: new FakeGpuDevice { AdapterLuid = 7L }));
     }
@@ -985,7 +984,6 @@ public sealed class WorldScreenBinderLawTests {
                 feed: Feed,
                 hostsOnDirectX: options.HostsOnDirectX,
                 perception: new WorldPerceptionAnchor(),
-                probeKernels: new NullProbeKernelHostService(),
                 renderProbe: RenderProbe,
                 producers: options.Producers,
                 screenMaterials: boot.ScreenMaterials,

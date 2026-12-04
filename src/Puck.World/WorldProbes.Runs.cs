@@ -92,7 +92,7 @@ internal sealed partial class WorldProbes {
     // Every deep check the document's own shallow validator left behind the kind vocabulary: a non-optional socket
     // is bound, a bound name is a declared socket, a strobePair socket binds only a camera Infrared source, the
     // trigger socket binds a camera source (the camera graph hosts the kernel) or a view or probe source with no camera
-    // socket anywhere (the render adapter's own host runs it) — this is what decides which host a kernel attaches to —
+    // socket anywhere (the render device's own host runs it) — this is what decides which host a kernel attaches to —
     // the output.of socket is bound regardless of its own optionality, and a `probe` socket names a probe whose kind
     // declares an output. Returns the trigger socket's bound sensor (null for a rendered trigger), the seat a
     // NON-seat-relative row's single instance resolves against (every camera socket named its own seat, so the
@@ -184,7 +184,7 @@ internal sealed partial class WorldProbes {
             camera: out var triggerCamera,
             source: triggerSource
         )) {
-            // A rendered trigger (a view export or another probe's output) runs on the render adapter's own kernel host,
+            // A rendered trigger (a view export or another probe's output) runs on the render device's own kernel host,
             // which opens no camera.
             if (triggerSource is not (WorldScreenSource.View or WorldScreenSource.Probe)) {
                 throw new InvalidOperationException(message: $"{path}.inputs['{triggerSocket.Name}'] is the trigger socket; it must bind a camera, a view or a probe source.");
@@ -195,7 +195,7 @@ internal sealed partial class WorldProbes {
                     camera: out _,
                     source: source
                 )) {
-                    throw new InvalidOperationException(message: $"{path}.inputs['{socketName}'] binds a camera, but trigger socket '{triggerSocket.Name}' reads a rendered source; a kernel on the render adapter opens no camera.");
+                    throw new InvalidOperationException(message: $"{path}.inputs['{socketName}'] binds a camera, but trigger socket '{triggerSocket.Name}' reads a rendered source; a kernel on the render device opens no camera.");
                 }
             }
 
@@ -433,7 +433,8 @@ internal sealed partial class WorldProbes {
         if (rowInfo.Manifest.Output is not null) {
             m_screens.DeclareProbeOutput(
                 external: WorldCaptureFills.IsExternalProbe(probe: rowInfo.Row, rowOf: RowOf),
-                id: instance.OutputRingKey
+                id: instance.OutputRingKey,
+                shared: (rowInfo.TriggerSensor is not null)
             );
         }
         if (rowInfo.Row.Inputs is { } inputs) {
@@ -458,6 +459,7 @@ internal sealed partial class WorldProbes {
                 ) {
                     m_screens.RetainViewExport(
                         cameraName: view.CameraName,
+                        shared: (rowInfo.TriggerSensor is not null),
                         world: m_world
                     );
                     instance.ViewExports.Add(item: view.CameraName);
@@ -485,6 +487,7 @@ internal sealed partial class WorldProbes {
         foreach (var cameraName in instance.ViewExports) {
             m_screens.ReleaseViewExport(
                 cameraName: cameraName,
+                shared: (instance.RowInfo.TriggerSensor is not null),
                 world: m_world
             );
         }
@@ -803,9 +806,10 @@ internal sealed partial class WorldProbes {
                     Height: ringOutput.Height,
                     Format: ringOutput.TargetFormat,
                     SharedTargetHandles: ringOutput.SharedTargetHandles,
-                    Slots: ringOutput.Slots,
+                    Slots: (ringOutput.ReaderSlots ?? ringOutput.Slots),
                     SharedFenceHandle: ringOutput.SharedFenceHandle,
-                    Images: ringOutput.Images
+                    Images: ringOutput.Images,
+                    SharedFence: ringOutput.SharedFence
                 ), ringGeneration, (ringOutput.Width, ringOutput.Height), null, false);
             case WorldScreenSource.View view:
                 if (!m_screens.TryGetViewExport(
@@ -922,7 +926,7 @@ internal sealed partial class WorldProbes {
             !File.Exists(path: accumulatePath) ||
             !File.Exists(path: finalizePath)
         ) {
-            instance.Fault = $"probe kind '{manifest.Name}' has no precompiled kernel bytecode beside its source for its host's device; the build writes '{Path.GetFileName(path: accumulatePath)}' and '{Path.GetFileName(path: finalizePath)}' (DXBC on Windows, SPIR-V where the build compiles SPIR-V)";
+            instance.Fault = $"probe kind '{manifest.Name}' has no precompiled kernel bytecode beside its source for its host's device; the build writes '{Path.GetFileName(path: accumulatePath)}' and '{Path.GetFileName(path: finalizePath)}' (DXIL and DXBC on Windows, SPIR-V where the build compiles SPIR-V)";
 
             return;
         }

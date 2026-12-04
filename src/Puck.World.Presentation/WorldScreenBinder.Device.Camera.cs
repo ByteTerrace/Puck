@@ -1347,12 +1347,12 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
     // lifetime (so a producer close or a reattach cannot destroy the texture or the shared fence while an
     // already-submitted renderer frame still samples it). All methods run on the render thread except the ring's
     // producer-side checks.
-    private sealed class SharedTargetRing {
+    private sealed class SharedTargetRing : ISharedSlotRing {
         private readonly SharedRingFence? m_fence;
         private readonly IReadOnlyList<IGpuExportableImage> m_images;
-        private readonly GpuImportedSurface[]? m_importedSurfaces;
         private readonly IGpuSurfaceImport[]? m_imports;
         private readonly Action<int> m_release;
+        private readonly IGpuImage[] m_renderImages;
         private readonly nint[] m_sharedHandles;
         private readonly ISharedSlotRing m_stream;
         // The binder's headless device the images were made on (the Vulkan host's), or null when they were made on the
@@ -1367,24 +1367,41 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
         /// <summary>Gets the ring's exportable target images' shared handles, in slot order — fixed for the life of
         /// the set, so a per-frame reader never re-derives them.</summary>
         public IReadOnlyList<nint> SharedHandles => m_sharedHandles;
+        /// <summary>Gets the ring's images on the render device in slot order, directly or imported.</summary>
+        public IReadOnlyList<IGpuImage> RenderImages => m_renderImages;
         /// <summary>Gets the shared fence handle the producer signals, or zero when it keeps the CPU wait.</summary>
         public nint ProducerFenceHandle => (m_fence?.ProducerHandle ?? 0);
+        /// <summary>Gets the render device's waitable shared fence, or <see langword="null"/> when none is held.</summary>
+        public IGpuSharedFence? WaitableFence => m_fence?.Waitable;
         /// <summary>Gets why the render device cannot wait on the ring's shared fence, or empty when it can (or the ring
         /// has none).</summary>
         public string FenceRefusal => (m_fence?.Refusal ?? "");
+        /// <inheritdoc/>
+        public int LatestSlot => (m_retired ? -1 : m_stream.LatestSlot);
+        /// <inheritdoc/>
+        public long Version => m_stream.Version;
 
         public SharedTargetRing(IReadOnlyList<IGpuExportableImage> images, GpuImportedSurface[]? importedSurfaces, IGpuSurfaceImport[]? imports, SharedRingFence? fence, ISharedSlotRing ring, DisposeAfterDependents<IDisposable>? targetDevice) {
             m_fence = fence;
             m_images = images;
-            m_importedSurfaces = importedSurfaces;
             m_imports = imports;
             m_stream = ring;
             m_release = Release;
+            m_renderImages = new IGpuImage[images.Count];
             m_sharedHandles = new nint[images.Count];
             m_targetDevice = targetDevice;
 
             for (var index = 0; (index < images.Count); index++) {
                 m_sharedHandles[index] = images[index].SharedHandle;
+                m_renderImages[index] = (((importedSurfaces is not null) && (index < importedSurfaces.Length))
+                    ? Surface.SameDeviceImage(
+                        format: images[index].Format,
+                        height: images[index].Height,
+                        imageHandle: importedSurfaces[index].ImageHandle,
+                        imageViewHandle: importedSurfaces[index].ImageViewHandle,
+                        width: images[index].Width
+                    )
+                    : images[index]);
             }
 
             targetDevice?.AddDependent();
@@ -1410,7 +1427,8 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
             m_fence?.Dispose();
             m_targetDevice?.RemoveDependent();
         }
-        private void Release(int slot) {
+        /// <inheritdoc/>
+        public void Release(int slot) {
             m_stream.Release(slot: slot);
             --m_outstanding;
 
@@ -1421,26 +1439,46 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
                 DisposeResources();
             }
         }
+        /// <inheritdoc/>
+        public bool TryAcquireLatest(out int slot, out ulong fenceValue, out long version) {
+            if (
+                m_retired ||
+                !m_stream.TryAcquireLatest(
+                    fenceValue: out fenceValue,
+                    slot: out slot,
+                    version: out version
+                )
+            ) {
+                slot = -1;
+                fenceValue = 0UL;
+                version = 0L;
 
-        public nint Handle(int slot) {
+                return false;
+            }
+
             if (
                 (slot < 0) ||
                 (slot >= m_images.Count)
             ) {
-                return 0;
+                m_stream.Release(slot: slot);
+                slot = -1;
+                fenceValue = 0UL;
+                version = 0L;
+
+                return false;
             }
 
-            return (((m_importedSurfaces is { } surfaces) && (slot < surfaces.Length))
-                ? surfaces[slot].ImageViewHandle
-                : m_images[slot].ImageViewHandle
-            );
+            ++m_outstanding;
+
+            return true;
         }
+
+        public nint Handle(int slot) => (((slot >= 0) && (slot < m_renderImages.Length))
+            ? m_renderImages[slot].ImageViewHandle
+            : 0);
         // The image view of the latest published slot, for a read that submits no GPU work; zero before the first
         // publication and once retired.
-        public nint LatestHandle() => (m_retired
-            ? 0
-            : Handle(slot: m_stream.LatestSlot)
-        );
+        public nint LatestHandle() => Handle(slot: LatestSlot);
         public void Retire() {
             m_retired = true;
 
@@ -1451,37 +1489,18 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
         // Acquires the latest published slot: the lease's Image names the slot's image on the render device, the ring's own
         // texture on the Direct3D 12 host and the import of it on a Vulkan host.
         public bool TryAcquire(out GpuImageLease frame) {
-            if (
-                m_retired ||
-                !m_stream.TryAcquireLatest(
-                    fenceValue: out var fenceValue,
-                    slot: out var slot,
-                    version: out var version
-                )
-            ) {
+            if (!TryAcquireLatest(fenceValue: out var fenceValue, slot: out var slot, version: out var version)) {
                 frame = default;
 
                 return false;
             }
 
-            if (
-                (slot < 0) ||
-                (slot >= m_images.Count)
-            ) {
-                m_stream.Release(slot: slot);
-                frame = default;
-
-                return false;
-            }
-
-            ++m_outstanding;
-
-            var handle = Handle(slot: slot);
+            var renderImage = m_renderImages[slot];
 
             // The producer published the value its write signals; the submission that samples this lease waits for it
             // on the GPU. Zero means the write finished before publication.
             frame = new GpuImageLease(
-                ImageViewHandle: handle,
+                ImageViewHandle: renderImage.ImageViewHandle,
                 Publication: new ReferenceRevision(Owner: new ByReference<object>(m_stream), Revision: version),
                 Release: m_release,
                 ReleaseToken: slot,
@@ -1489,10 +1508,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
                     ? m_fence!.WaitFor(value: fenceValue)
                     : default)
             ) {
-                Image = Surface.SameDeviceImage(
-                    imageHandle: ((m_importedSurfaces is { } surfaces) ? surfaces[slot].ImageHandle : m_images[slot].ImageHandle),
-                    imageViewHandle: handle, width: m_images[slot].Width, height: m_images[slot].Height,
-                    format: m_images[slot].Format),
+                Image = renderImage,
             };
 
             return true;
@@ -1518,6 +1534,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
             ? 0
             : m_exported!.SharedHandle
         );
+        public IGpuSharedFence? Waitable => m_waitable;
         public string Refusal { get; }
 
         [SupportedOSPlatform("windows10.0.10240")]

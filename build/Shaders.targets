@@ -83,7 +83,7 @@
     <!-- One output a stage source and enabled target, written beside the source as <stem>.spv or <stem>.dxil with a
          <stem>.<target>.hash sidecar. -->
     <ItemGroup>
-        <_PuckExistingShaderBytecode Include="$(MSBuildProjectDirectory)/Assets/Shaders/**/*.spv;$(MSBuildProjectDirectory)/Assets/Shaders/**/*.dxil" />
+        <_PuckExistingShaderBytecode Include="$(MSBuildProjectDirectory)/Assets/Shaders/**/*.spv;$(MSBuildProjectDirectory)/Assets/Shaders/**/*.dxil;$(MSBuildProjectDirectory)/Assets/Probes/**/*.spv;$(MSBuildProjectDirectory)/Assets/Probes/**/*.dxil" />
         <PuckShaderOutput Include="@(VertexShaderSource -> '%(RootDir)%(Directory)%(Filename).spv')" Condition="'$(PuckShaderSpirvEnabled)' == 'true'">
             <Stage>Vertex</Stage>
             <Backend>Spirv</Backend>
@@ -115,12 +115,19 @@
             <SourcePath>$([System.IO.Path]::ChangeExtension('%(FullPath)', '.hlsl'))</SourcePath>
         </PuckShaderOutput>
         <!-- A kernel-class probe's source, one @(ProbeKernelSource) item per entry point (its Entry metadata): SPIR-V as
-             <stem>.<entry>.spv beside the source, under the probe kernel bindings (ProbeKernelBindings), for a host on a
-             Vulkan device, and on Windows cs_5_0 DXBC as <stem>.<entry>.dxbc for a host on a Direct3D 11 device
-             (CompileDirect3D11Kernels below). Both are named by ProbeKindManifest.KernelBytecodePath. -->
+             <stem>.<entry>.spv and on Windows DXIL as <stem>.<entry>.dxil beside the source, under ProbeKernelBindings,
+             for the render device's own host (GpuDeviceProbeKernelHost on Vulkan and Direct3D 12), plus on Windows
+             cs_5_0 DXBC as <stem>.<entry>.dxbc for a camera graph's Direct3D 11 device (CompileDirect3D11Kernels
+             below). All three are named by ProbeKindManifest.KernelBytecodePath. -->
         <PuckShaderOutput Include="@(ProbeKernelSource -> '%(RootDir)%(Directory)%(Filename).%(Entry).spv')" Condition="'$(PuckShaderSpirvEnabled)' == 'true'">
             <Stage>Compute</Stage>
             <Backend>Spirv</Backend>
+            <SourcePath>%(RootDir)%(Directory)$([System.IO.Path]::GetFileNameWithoutExtension('%(Filename)')).hlsl</SourcePath>
+            <KernelEntry>%(Entry)</KernelEntry>
+        </PuckShaderOutput>
+        <PuckShaderOutput Include="@(ProbeKernelSource -> '%(RootDir)%(Directory)%(Filename).%(Entry).dxil')" Condition="'$(PuckComputeShaderDxilEnabled)' == 'true' and '$(_PuckShaderHostBuildsDxil)' == 'true'">
+            <Stage>Compute</Stage>
+            <Backend>Dxil</Backend>
             <SourcePath>%(RootDir)%(Directory)$([System.IO.Path]::GetFileNameWithoutExtension('%(Filename)')).hlsl</SourcePath>
             <KernelEntry>%(Entry)</KernelEntry>
         </PuckShaderOutput>
@@ -184,7 +191,7 @@
          project's) would otherwise stand beside the current DXIL, stale against its source. -->
     <Target Name="PuckRemoveUnbuiltSpirv" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(PuckShaderSpirvEnabled)' != 'true'">
         <ItemGroup>
-            <_PuckUnbuiltSpirv Include="$(OutDir)Assets/Shaders/**/*.spv" />
+            <_PuckUnbuiltSpirv Include="$(OutDir)Assets/Shaders/**/*.spv;$(OutDir)Assets/Probes/**/*.spv" />
         </ItemGroup>
         <Delete Files="@(_PuckUnbuiltSpirv)" Condition="'@(_PuckUnbuiltSpirv)' != ''" />
     </Target>
