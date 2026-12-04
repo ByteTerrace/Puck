@@ -5,7 +5,8 @@ using Xunit;
 namespace Puck.State.Tests;
 
 /// <summary>CONTRACT UNDER TEST: retained undo turns span ordinary scopes without leaving one open, restore in
-/// newest-first order, participate in the arena hash and checkpoint, and are cleared by relayout.</summary>
+/// newest-first order, participate in the arena hash and checkpoint, retain only what a rewind can still restore (so
+/// every history a live arena reaches round-trips through its checkpoint), and are cleared by relayout.</summary>
 public sealed class ArenaUndoLawTests {
     [Fact]
     public void AnArenaWithoutUndoReservesNothingAndHashesWithoutAllocation() {
@@ -331,6 +332,77 @@ public sealed class ArenaUndoLawTests {
         arena.RestoreScope(image: start);
         Assert.False(condition: arena.TryRewindGroup(group: "play", reason: out reason));
         Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "newest turn");
+    }
+    // A turn grows a keyed row and retains its new positions; then the row changes from outside the group, a scope
+    // restore shrinking it back to its starting room or a write outside every pass minting another member, which ends
+    // every turn the group holds. A later turn is still rewindable. A checkpoint of that state restores into a fresh
+    // arena exactly: the same hash, the later turn rewinds to the same state in both, and the ended one refuses in both.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UndoRoundTripsAfterItsRowIsShrunkOrRewrittenFromOutsideTheGroup(bool shrink) {
+        var section = new StateSection(Rows: [
+            new StateRow(Name: ArenaFixture.Name(value: "score"), Kind: CellKind.Int, Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))]),
+            new StateRow(Name: ArenaFixture.Name(value: "tokens"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance),
+        ]);
+        var catalog = StateCatalog.Compile(section: section);
+
+        Assert.True(condition: catalog.TryResolve(handle: out var score, lane: StateLane.Document, name: "score"));
+        Assert.True(condition: catalog.TryResolve(handle: out var tokens, lane: StateLane.Document, name: "tokens"));
+        StateArena Build() {
+            var built = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+
+            built.ConfigureUndo(plans: [new ArenaUndoPlan(Depth: 4, Name: "play", Rows: [score.Ordinal, tokens.Ordinal])]);
+            return built;
+        }
+        void Write(StateArena target, bool pass, Action write) {
+            if (pass) {
+                target.BeginUndoTurn(group: "play");
+                target.BeginUndoPass(group: "play");
+            }
+            var mark = target.BeginScope();
+
+            write();
+            target.Commit(mark: mark);
+            if (pass) {
+                target.EndUndoPass(group: "play");
+                target.CommitUndoTurn(group: "play");
+            }
+        }
+        void Mint(StateArena target, string name) {
+            var key = target.Keys.Intern(name: ArenaFixture.Name(value: name));
+
+            Assert.True(condition: target.TryWriteOrMint(rowOrdinal: tokens.Ordinal, key: key, value: CellValue.Int(value: 1L), evicted: out _, reason: out var reason), userMessage: reason);
+        }
+        var arena = Build();
+        var start = arena.CaptureScope(rows: new HashSet<int> { tokens.Ordinal });
+
+        Write(target: arena, pass: true, write: () => {
+            for (var index = 0; (index < 9); index++) { Mint(target: arena, name: $"t{index}"); }
+        });
+        Assert.True(condition: (arena.Layout[tokens.Ordinal].CellCapacity > start.Capacities[0]));
+        if (shrink) {
+            arena.RestoreScope(image: start);
+            Assert.Equal(expected: start.Capacities[0], actual: arena.Layout[tokens.Ordinal].CellCapacity);
+        } else {
+            Write(target: arena, pass: false, write: () => Mint(target: arena, name: "outside"));
+        }
+        Write(target: arena, pass: true, write: () => Assert.True(condition: arena.TryWrite(key: ArenaFixture.SlotKey(catalog: catalog), operand: 7L, reason: out var reason, rowOrdinal: score.Ordinal, write: StateWriteKind.Set), userMessage: reason));
+
+        var hash = arena.ComputeHash();
+        var undo = arena.ExportUndoSnapshot();
+        var fresh = Build();
+
+        fresh.RestoreSnapshot(snapshot: arena.CaptureSnapshot());
+        Assert.True(condition: fresh.TryImportUndoSnapshot(reason: out var imported, snapshot: undo), userMessage: imported);
+        Assert.Equal(expected: hash, actual: fresh.ComputeHash());
+        foreach (var target in (StateArena[])[arena, fresh]) { Assert.True(condition: target.TryRewindGroup(group: "play", reason: out var rewound), userMessage: rewound); }
+        Assert.Equal(expected: arena.ComputeHash(), actual: fresh.ComputeHash());
+        foreach (var target in (StateArena[])[arena, fresh]) {
+            Assert.False(condition: target.TryRewindGroup(group: "play", reason: out var refused));
+            Assert.Contains(actualString: refused, comparisonType: StringComparison.Ordinal, expectedSubstring: "newest turn");
+        }
+        Assert.Equal(expected: arena.ComputeHash(), actual: fresh.ComputeHash());
     }
     [Fact]
     public void PendingTurnRoundTripsThroughTypedSnapshot() {

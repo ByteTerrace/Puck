@@ -11,7 +11,11 @@ namespace Puck.State;
 //   when a layout is built whole again (a checkpoint restore).
 // - What reads a slot of the moved row follows it: the arena's cell, key, presence and vector storage is copied, and
 //   the journal (below the entry being rewound), the change window and the undo groups holding the row re-address
-//   only that row's entries. Row-local column buffers are indexed from the row's own start and only resize.
+//   only that row's entries through one IArenaEntryMap. Row-local column buffers are indexed from the row's own start
+//   and only resize.
+// - A shrink drops the positions past the row's new capacity, and each holder resolves an entry the map drops: the
+//   journal never holds one (it throws), the change window reports the row opaque, and an undo group's turns can no
+//   longer all be restored, so the group loses them (ArenaUndoGroup.Lose). No holder keeps a position no row owns.
 // - Inside a scope a step is journalled with the placement it left (ArenaJournal.RecordPlacement), and a rewind puts
 //   that placement back through the same step, so a rewind restores exactly: every later step was rewound first, so
 //   the slots it left are still a gap or the section's end. A placement change outside a scope is never rewound by
@@ -111,24 +115,23 @@ public sealed partial class StateArena {
     }
 
     // The deterministic work of one step, charged in growth units: what the row's cells and components cost to copy or
-    // clear and to own, the reindex and the re-addressed entries of a move, and the step's share of the backing copies
-    // its growth of a section makes due (BackingCopiesPerSlot).
+    // clear and to own, the reindex of a move, the entries a move or a shrink re-addresses, and the step's share of the
+    // backing copies its growth of a section makes due (BackingCopiesPerSlot).
     private long WorkOf(in ArenaPlacementStep step) {
         var (from, to) = (step.From, step.To);
         var dimensions = (long)m_layout[step.Row].Dimensions;
         long cells;
         long components;
-        var entries = UndoWorkOf(moves: step.Moves, row: step.Row);
+        var remaps = Remaps(step: step);
+        var entries = (UndoWorkOf(remaps: remaps, row: step.Row) + (remaps ? (JournalRemapLength + m_windowEntries.Count) : 0L));
 
         if (step.Moves) {
             // The old slots are released and the new ones owned, written and reindexed.
             cells = (from.CellCapacity + (3L * to.CellCapacity));
             components = (to.CellCapacity * dimensions);
-            entries += (((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length) + m_windowEntries.Count);
         } else {
             cells = (2L * Math.Abs(value: (to.CellCapacity - from.CellCapacity)));
             components = (Math.Max(val1: 0L, val2: (to.CellCapacity - from.CellCapacity)) * dimensions);
-            entries += ((to.CellCapacity < from.CellCapacity) ? m_windowEntries.Count : 0L);
         }
         var cellGain = Math.Max(val1: 0L, val2: ((long)to.CellSlotCount - from.CellSlotCount));
         var vectorGain = Math.Max(val1: 0L, val2: ((long)to.VectorByteCount - from.VectorByteCount));
@@ -236,11 +239,10 @@ public sealed partial class StateArena {
                 for (var position = 0; (position < kept); position++) { InvalidateVectorNorm(slot: (to.CellStart + position)); }
             }
             ReleaseCells(start: from.CellStart, count: from.CellCapacity);
-            RemapRowEntries(from: from.CellStart, length: from.CellCapacity, row: row, to: to.CellStart);
         } else if (to.CellCapacity < from.CellCapacity) {
             ReleaseCells(start: (to.CellStart + to.CellCapacity), count: (from.CellCapacity - to.CellCapacity));
-            ReleaseWindowEntries(row: row, start: to.CellStart, capacity: to.CellCapacity);
         }
+        if (Remaps(step: step)) { RemapRowEntries(row: row, map: new ArenaRowStepMap(from: from.CellStart, kept: kept, length: from.CellCapacity, to: to.CellStart)); }
         AcquireCells(count: (to.CellCapacity - kept), dimensions: dimensions, start: (to.CellStart + kept), vectorStart: (to.VectorByteStart + (kept * dimensions)));
         m_layout.Place(step: step);
         m_vectorSectionBytes += VectorSectionShare(capacity: (to.CellCapacity - from.CellCapacity), row: row);
@@ -285,27 +287,32 @@ public sealed partial class StateArena {
     // The slack a built arena's storage starts with when a row can grow, so the first resizes are paid ahead.
     private static int BackingLength(int used, bool grows) => (grows ? checked(used + Math.Max(val1: 64, val2: (used / 4))) : used);
 
-    // A moved row's entries follow it: the journal below the entry being rewound, the change window, and the
-    // retained turns of the undo groups holding the row.
-    private void RemapRowEntries(int row, int from, int length, int to) {
-        var map = new ArenaRowMoveMap(from: from, length: length, to: to);
-
-        m_journal.Remap(count: ((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length), map: map);
-        for (var index = 0; (index < m_windowEntries.Count); index++) { m_windowEntries[index] = map.Map(entry: m_windowEntries[index]); }
+    // Whether a step re-addresses or drops positions recorded against its row: a move or a shrink does, a growth in
+    // place does not.
+    private static bool Remaps(in ArenaPlacementStep step) => (step.Moves || (step.To.CellCapacity < step.From.CellCapacity));
+    // The journal entries a change of room re-addresses: those below the entry a rewind is restoring, else all.
+    private int JournalRemapLength => ((m_restoreJournalLimit >= 0) ? m_restoreJournalLimit : m_journal.Length);
+    // A row's recorded entries follow its change of room: the journal below the entry being rewound, the change
+    // window, and the retained turns of the undo groups holding the row.
+    private void RemapRowEntries(int row, ArenaRowStepMap map) {
+        m_journal.Remap(count: JournalRemapLength, map: map);
+        RemapWindow(map: map);
         if (m_undo is not null) {
             foreach (var group in m_undo.Values) {
                 if (group.Contains(row: row)) { group.Remap(map: map); }
             }
         }
     }
-    // A shrunk row's window entries past its capacity name positions it no longer has: the window reports the row
-    // opaque instead.
-    private void ReleaseWindowEntries(int row, int start, int capacity) {
+    // The change window's entries follow a change of placement read in the layout as it stood before. A position the
+    // change drops leaves the window no record of what its row held, so the window reports the row opaque instead.
+    private void RemapWindow<TMap>(TMap map) where TMap : struct, IArenaEntryMap {
         for (var index = (m_windowEntries.Count - 1); (index >= 0); index--) {
             var entry = m_windowEntries[index];
 
-            if ((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (m_layout.RowOf(column: entry.Column, index: entry.Index) == row) && ((entry.Index - start) >= capacity)) {
-                WindowOpaque(row: row);
+            if (map.TryMap(entry: entry, mapped: out var mapped)) {
+                m_windowEntries[index] = mapped;
+            } else {
+                WindowOpaque(column: entry.Column, index: entry.Index);
                 m_windowEntries.RemoveAt(index: index);
             }
         }
@@ -334,7 +341,7 @@ public sealed partial class StateArena {
     }
 
     // Replaces the layout whole (a checkpoint restore): every row is placed afresh, gaps reclaimed, and everything
-    // that addressed a slot is re-addressed or reset.
+    // that addressed a slot is re-addressed, reset, or resolved as a shrink resolves a dropped position.
     private void InstallReservation(ArenaLayout next) {
         var previous = m_layout;
         var numbers = new long[BackingLength(grows: next.Grows, used: next.CellSlotCount)];
@@ -358,15 +365,8 @@ public sealed partial class StateArena {
             if (source.CellStart != target.CellStart) { BumpRowGeneration(row: row); }
         }
         var map = new ArenaLayoutMap(next: next, previous: previous);
-        m_journal.Remap(count: m_restoreJournalLimit >= 0 ? m_restoreJournalLimit : m_journal.Length, map: map);
-        for (var index = m_windowEntries.Count - 1; index >= 0; index--) {
-            var entry = m_windowEntries[index];
-            var row = previous.RowOf(column: entry.Column, index: entry.Index);
-            if ((ArenaColumns.Space(column: entry.Column) == ArenaIndexSpace.Cell) && (entry.Index - previous[row].CellStart >= next[row].CellCapacity)) {
-                WindowOpaque(column: ArenaColumn.MemberCount, index: row);
-                m_windowEntries.RemoveAt(index: index);
-            } else { m_windowEntries[index] = map.Map(entry: entry); }
-        }
+        m_journal.Remap(count: JournalRemapLength, map: map);
+        RemapWindow(map: map);
         if (m_undo is not null) {
             foreach (var group in m_undo.Values) {
                 group.Remap(map: map);

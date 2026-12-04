@@ -311,9 +311,14 @@ public sealed class ArenaJournal {
     }
 
     // Re-addresses the first count entries for a change of placement; a rewind in progress names the entries below
-    // the one it is restoring.
+    // the one it is restoring. Inside a scope a row's room only grows, and a rewind shrinks it back only after every
+    // entry recorded since the growth was rewound, so no change of room drops a position the journal still holds.
     internal void Remap<TMap>(TMap map, int count) where TMap : struct, IArenaEntryMap {
-        for (var index = 0; (index < count); index++) { m_entries[index] = map.Map(entry: m_entries[index]); }
+        for (var index = 0; (index < count); index++) {
+            if (!map.TryMap(entry: m_entries[index], mapped: out m_entries[index])) {
+                throw new InvalidOperationException(message: "A change of room dropped a position the open journal still holds.");
+            }
+        }
     }
     /// <summary>Records one row's change of room: the capacity it held, and its placement, which a rewind puts back
     /// exactly.</summary>

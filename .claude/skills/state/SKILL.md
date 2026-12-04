@@ -192,7 +192,19 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
   the changed rows alone; the host judges it through `StateArena.GrowthAdmission`.
   An arena's `ArenaLayout` is its own (`TryClaim`), so nothing outside the arena
   may cache a `CellStart` across a growth; hashes and checkpoints read logical
-  positions (`ArenaLayout.Compact` for a checkpoint's addresses).
+  positions (`ArenaLayout.Compact` for a checkpoint's addresses). A move or a
+  shrink re-addresses through one `IArenaEntryMap` (`ArenaRowStepMap`,
+  `ArenaLayoutMap`), whose `TryMap` answers false for a position the shrink
+  drops; each holder resolves that itself (the journal throws, the window goes
+  opaque, an undo group loses its turns).
+- **Retained undo holds only what a rewind can still restore.** A rewind stops
+  at a group's newest unrewindable turn, so a turn stops being rewindable only
+  through `ArenaUndoGroup.Lose`, which marks every turn the group holds and
+  sheds their entries (the ring keeps its count, so rewinds answer as before).
+  A write outside the turn, a scope restore, an abandoned turn that wrote and a
+  shrink that drops a retained position all reach it. That is what keeps an
+  exported history importable: no entry addresses a position or holds a value
+  its row can no longer take, and `ValidateUndoSnapshot` refuses one that does.
 - **Addressing shortcuts change only the path, never the value.** Tick-path
   callers read by ordinal and interned key through one entry point; name-keyed
   entry points serve read-backs and validators
@@ -387,6 +399,7 @@ its scope validation is in `WorldDefinitionValidator.BodyGates.cs`. No body gate
 | A planned cell read answers what the unplanned read answers | the one door `StateArena.TryReadPlannedNumber`, which alone builds (`CellReadPlan`'s constructor is internal to `Puck.State`) and reads a plan, and reads its cached slot only while the plan names this arena, row and declared key, the row's current `ArenaSlotMap` and that map's `Version`, which every change to the map (a set, a removal, a clear) moves. `RowStructureVersion` is not the guard: it moves at commit, and a member can leave and another take its slot inside an open scope. A writer that moves a key's slot without passing through the map breaks it; nothing refuses one. `CellReadPlanLawTests` |
 | A board's value planes answer its storage | the stamp beside each `BitmapIndex` against `StateArena.RowGeneration`: the per-position door (`BumpGeneration`) sets the lane a Number or Presence write changed and restamps only planes that stood before it, the whole-row door (`BumpRowGeneration`) leaves them stale for `TryReadBoardPlanes` to reload, and construction and `Adopt` install them again. A writer that changes a board cell without moving the generation breaks it, as it breaks every generation-keyed cache |
 | Side state rewinds with the arena | `IJournalParticipant`, recorded through `ArenaJournal.RecordParticipant`, which throws with no scope open |
+| Retained undo holds only what a rewind can restore | `ArenaUndoGroup.Lose`, the one door a turn stops being rewindable through (a segment's `Rewindable` is set only by its `Reset`), reached by `InvalidateUndo`, `RetainWrite`, `CancelPending` and a remap whose `TryMap` drops a position; `ValidateLiveUndo` refuses an imported history that breaks it; `ArenaUndoLawTests.UndoRoundTripsAfterItsRowIsShrunkOrRewrittenFromOutsideTheGroup` |
 | A nested clock's epoch never stands before its parent's, so it reads its parent's true line | `StateArena.SettleNested`, run before the store by the two arena doors that move a row's line (`TryWriteLive` for a slot write, `TrySettleRedeclared` for a redeclaration) over `StateCatalog.NestedClocks`. A new arena writer that moves an advancing slot's base or epoch without passing one of them breaks it; nothing refuses such a writer |
 | Latch lifecycle writes stay outside firings | `RuleLatch` writers take the journal and refuse inside a scope |
 | A transform reads no names while it runs | `RuleCompiler.TryResolveTransform` resolves to an `ArenaTransform` of ordinals |

@@ -300,6 +300,15 @@ another group's rewind changes one of them, or when a scoped replay restores
 one. That protection means a rewind never
 overwrites a newer, unrelated edit.
 
+Since a rewind stops at the newest turn it can't rewind, a turn that becomes
+unrewindable takes every older turn of the group with it. The group then keeps
+nothing those turns overwrote (`ArenaUndoGroup.Lose`, the one place a turn stops
+being rewindable), and the same happens when a change of a row's room drops a
+position a turn retained, as a scoped replay that shrinks a grown row back does.
+The ring keeps its count, so the group answers every later rewind and refusal
+as before; what it retains is only what a rewind can still restore, which is
+also what lets its checkpoint import again.
+
 After a successful rewind, the group is skipped for the rest of that simulation
 tick, including any later group evaluation at the same tick, so the turn you
 took back doesn't replay immediately. The evaluator also drops its
@@ -340,8 +349,9 @@ The ring and any unfinished turn are part of the arena's state hash and its
 [checkpoint](arena.md#checkpoints). `StateArena.ExportUndoSnapshot` exports
 them as an
 `ArenaUndoSnapshot`, `ValidateUndoSnapshot` checks one against the configured
-plans without changing the arena, and `TryImportUndoSnapshot` restores it. A
-relayout, which rebuilds the arena for a changed declaration set, drops all
+plans without changing the arena, and `TryImportUndoSnapshot` restores it.
+Validation refuses a history that retains anything in a turn no rewind can
+reach. A relayout, which rebuilds the arena for a changed declaration set, drops all
 retained history.
 
 `RuleEvaluator.EvaluateGroups` configures the host's undo plans from the

@@ -93,7 +93,11 @@ Growing a row moves only that row (`StateArena.PlaceRow`, the one door a row's
 placement changes through). The row grows in place when its slots end where the
 arena's cell section ends, and otherwise moves to the end, leaving a gap no row
 owns; every other row keeps its slots and its generation. The journal, the
-change window and the undo groups re-address only the moved row's entries. A
+change window and the undo groups re-address only the moved row's entries,
+through one rule (`IArenaEntryMap`). A shrink, which a scope restore or a
+rewind makes, drops the positions past the row's new capacity: the change
+window reports the row opaque, an undo group holding one loses its turns
+([rule groups](rule-groups.md#rewind-a-turn)), and the journal never holds one. A
 checkpoint carries the compact placement a fresh build would give the same
 capacities, and restoring one reclaims the gaps. The arena's backing storage
 grows by doubling, so a resize is paid ahead by the growth that makes it due
