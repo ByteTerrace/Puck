@@ -1,5 +1,10 @@
 # MMO foundations: synthesis
 
+This page is a record of a research round, kept as evidence and not
+maintained; what it settled is stated in
+[the worlds and federation register](../worlds-and-federation.md), which
+outranks it.
+
 The synthesis memo of the MMO foundations round. It
 weighs the five research records (Puck as it is, seams, custody, economy and
 persistence, kept in the repository's history and cited here by memo and
@@ -390,8 +395,8 @@ before play, and a mixed-domain operation is refused by name at the door. The
 Settlement abstraction guarantees one door per domain and nothing about two
 domains; lane B names the three mechanisms an exchange would need (a common
 escrow authority, independent ledgers with enforceable conditional exchange, or
-deliberately limited bilateral credit, the round\'s custody.md memo) and the condition
-none of them survives ("either domain can invent balances", the round\'s custody.md memo)
+deliberately limited bilateral credit, the round's custody.md memo) and the condition
+none of them survives ("either domain can invent balances", the round's custody.md memo)
 **[opened]**
 ([B1](synthesis-attacks.md#b1-the-sock-puppet-settlement-domain); Codex R1).
 
@@ -449,11 +454,11 @@ the domain accepts, at effects that bypass the door, and at the issuer itself:
 an issuer that equivocates or restores its own store is detected by the
 receipts its counterparties hold, never prevented, because prevention needs a
 common final decision outside the issuer, which this memo does not propose
-(the round\'s custody.md memo: receipts "do not automatically prevent double spending
+(the round's custody.md memo: receipts "do not automatically prevent double spending
 before witnesses compare views") **[opened]**. When a domain's store is
 restored, economic decisions, consumption and refusal high-water marks sit
 outside gameplay rollback, and the issuer reconciles against its
-counterparties' receipts or withdraws its namespace (the round\'s custody.md memo)
+counterparties' receipts or withdraws its namespace (the round's custody.md memo)
 **[opened]**.
 
 **Decided: a failed or cheating issuer.** The engine fails closed: an
@@ -586,7 +591,7 @@ behind the settlement door ([decision 3](#decision-3-custody-of-owned-things)).
 A reward paid for a claim is its own class, not progress: signed evidence plus
 an issuer-kept redemption id the door consumes once within a named redemption
 domain, so two places that both accept one signed clear cannot each credit it
-(Codex R3; the round\'s custody.md memo). 4d is the remote path: when federation adoption
+(Codex R3; the round's custody.md memo). 4d is the remote path: when federation adoption
 is built, it is built as signed submissions and never as the unsigned adoption
 that exists today for colocated seats, and the submission signs (authority,
 package, fact), because the only verified fact about a federated arrival is its
@@ -984,7 +989,7 @@ attributed by the witness and forfeits a match-entry reservation at the
 settlement door; and a hash mismatch is "an invalid history" until the
 referee's replay names the peer whose signed hash disagrees with the
 deterministic run (Codex R6; [B12](synthesis-attacks.md#b12-the-c2-witness-has-no-step);
-Argon 6; the round\'s economy.md memo, "Evidence of agreement on one history ... A
+Argon 6; the round's economy.md memo, "Evidence of agreement on one history ... A
 signature alone proves no delivery time" **[opened]**). The witness is a
 vouched role and a step of its own. Without one, two friends on a LAN duel
 under a prior agreement that a stall is a draw. C2 cannot hold hidden state,
@@ -1048,7 +1053,7 @@ carries a not-after instant, so a key stolen on a date revokes what it signed
 after that date and keeps the honest history before it; and a claim's
 acceptance time is the receiver's recorded tick-boundary decision, never the
 claim's own date, so a thief cannot back-date past the revocation
-(the round\'s custody.md memo, "a fresh signature after compromise cannot be made old
+(the round's custody.md memo, "a fresh signature after compromise cannot be made old
 merely by claiming an earlier timestamp" **[opened]**;
 [B10](synthesis-attacks.md#b10-the-snapshots-three-edges)). External status
 becomes a recorded decision at a tick boundary so replay does not refetch
@@ -1156,11 +1161,11 @@ engine enum.
 | Currency and stackable goods | Issuer-kept record moved by escrow; units are created only at the settlement door, and an award by any other authority is a unique redemption against a prefunded budget the door delegated (3c) | Amounts split and merge; one body per incarnation says nothing about supply; a signed balance is ruled out by the attestation reference; an award id deduplicates a retry and not a re-issue, so who may cause creation must be bounded | Closes A1 and A7 double-spend at that issuer and B5's minting by a non-issuer; A8 needs durable consumed ids; issuer inflation is a trust decision; a right never crosses domains until a later round builds exchange ([decision 3](#decision-3-custody-of-owned-things)) |
 | Unique tradeable items | Issuer-kept record (title at the issuer) moved by escrow and custody; tradeable or bound is each class's declaration, bound by default ([decision 3](#decision-3-custody-of-owned-things)) | A sale changes the owner, which companion custody never does; craft, split, destroy and restore must consume prior rights | Same as currency; A7 when crossing uniqueness is enforced |
 | Table stakes | A reservation at the settlement door, all of a hand's inputs under one domain, one terminal decision per hand, accepted only from the vouched table authority the reservation names | A partial landing is wrong for an all-or-nothing wager; recall cannot refund a committed loss; a mixed-domain hand has no atomic commit | Closes A3's refund-by-restart, A7's reuse and B3's self-vouched dealer; not A4 or A5 |
-| Reward paid for a claim (a first clear's chest, a quest's gold) | Signed evidence plus an issuer-kept redemption id, consumed once at the door within a named redemption domain; a deliberately repeatable reward is a new authorised event | Evidence is copyable and harmless; the payment is not, and two places that both accept one clear would each credit it (the round\'s custody.md memo) | Closes R3's double redemption and B21's refund re-run; reusable access stays in the progress row |
+| Reward paid for a claim (a first clear's chest, a quest's gold) | Signed evidence plus an issuer-kept redemption id, consumed once at the door within a named redemption domain; a deliberately repeatable reward is a new authorised event | Evidence is copyable and harmless; the payment is not, and two places that both accept one clear would each credit it (the round's custody.md memo) | Closes R3's double redemption and B21's refund re-run; reusable access stays in the progress row |
 | Appearance | Unsigned, cosmetic only; an issuer-kept entitlement reference when scarce or sold | Ordinary authored looks are freely copyable; exclusive custody of them adds outages and protects nothing | Leaves A1 within a non-economic scope by choice |
 | Progress a world gates on (clears, unlocks, levels, experience) | Signed claim with provenance from the world that granted it, with an issuer-qualified predicate and a sequence; whose record a level is (one issuer's, a filtered per-world claim, or the player's own) is the standard package's authored choice ([decision 4](#decision-4-value-across-trust-boundaries)) | A copied non-exclusive claim for the same subject is harmless; a reader applies its own policy per issuer | Closes A1 and A2 for what others issue; an authorised issuer can still lie within its predicate; A9 |
 | Progress nothing gates on | Unsigned, cosmetic only | Nothing to protect | Leaves A1 by choice |
-| Reputation, two kinds | Collections and achievements: signed claims per issuer, kept per issuer, merged monotonically (best value, union) by the reader over the issuers its policy accepts, never by the document; current standing: an issuer-versioned claim the reader replaces by the newest version per issuer, with a freshness rule, so a decrease takes effect; never spendable | The studied merge is one operator over its own characters (the round\'s persistence.md memo); across issuers a best-value merge hands the value to the least trusted issuer, and a mandatory maximum lets a player keep an old high claim against a penalty | As progress; B7 and R9 closed by the reader's filter and the version rule |
+| Reputation, two kinds | Collections and achievements: signed claims per issuer, kept per issuer, merged monotonically (best value, union) by the reader over the issuers its policy accepts, never by the document; current standing: an issuer-versioned claim the reader replaces by the newest version per issuer, with a freshness rule, so a decrease takes effect; never spendable | The studied merge is one operator over its own characters (the round's persistence.md memo); across issuers a best-value merge hands the value to the least trusted issuer, and a mandatory maximum lets a player keep an old high claim against a penalty | As progress; B7 and R9 closed by the reader's filter and the version rule |
 | Machine save RAM | Unsigned, forkable personal data; a competitive result exists only when the run executes on an authority the player does not host, which issues the claim | A save is legitimately forkable; a tape the player signed proves nothing, since replay proves execution only when someone other than the authority holds the inputs | Local persistence addresses crash A3; B18 closed by moving the run, not by signing it |
 | Companions | Issuer-kept (home's title) moved by custody, as built; a scarce companion's title and the protocol's home role both move to the settlement domain, the player's host becomes a custodian, and recall is the issuer's decision at the owner's request | The protocol fences bodies; home is the player's host, so trust stops there (A7); a title at one authority and a recall at another is one right split in two (B17) | Closes a sender's forgery; leaves home forging until the title moves |
 | Characters | The identity document is the player's unsigned data, holding references to issuer-kept records, the signed claims and the receipts it carries; the body is a titled incarnation under the custody protocol (H14); where a settlement domain requires single presence, the active seat is that domain's right, consumed at landing and released at departure; outside a domain parallel presence is accepted and earns nothing settled | A human seat has control, reconnect and admission rules a companion lacks; a home that titles its own body is A7's attacker, so one seat across hostile homes cannot be home's rule (B4, R5) | A1 for the document's own numbers until every gated number is one of the classes above |
@@ -1278,9 +1283,9 @@ that owns the right, as a recorded decision taken at its own tick boundary from
 a host clock it trusts, delivered to the simulation as an input and replayed
 as data; that a party never declares its counterparty's deadline; and that the
 record names which clock may not serve ("Simulation ticks on a paused player
-host cannot serve as a shared economic deadline", the round\'s custody.md memo;
+host cannot serve as a shared economic deadline", the round's custody.md memo;
 "Penalties cannot safely depend on an opponent's unsupported assertion of a
-timeout", the round\'s economy.md memo) **[opened]**. Never assumes wall clock in
+timeout", the round's economy.md memo) **[opened]**. Never assumes wall clock in
 simulation state (rule 4) or a timeout as proof of abort. Today: the transfer
 escrow's lease on the destination's own clock for bodies, and nothing for
 value.
@@ -1602,7 +1607,7 @@ became of them.
   terminal decision is a signed receipt both parties hold on a non-evicting
   row; two receipts for one right and version prove equivocation; the
   abstraction states that this detects and never prevents, and names the
-  restore contract (the round\'s custody.md memo); who bears the loss is
+  restore contract (the round's custody.md memo); who bears the loss is
   decided in [decision 3](#decision-3-custody-of-owned-things) (the engine
   freezes the issuer's rights; the domain authors the reconciliation). Checks 3
   (receipts) and 3 (restore).
@@ -1727,7 +1732,7 @@ became of them.
 - **R3** (copyable progress treated as harmless without the reward-redemption
   class). **Accepted.** The classes table gains "Reward paid for a claim":
   signed evidence plus an issuer-kept redemption id consumed once within a
-  named redemption domain, with the round\'s custody.md memo cited; B21's refund takes the
+  named redemption domain, with the round's custody.md memo cited; B21's refund takes the
   same path.
 - **R4** (write-through can acknowledge an award that never reached disk).
   **Accepted.** Decision 4 quotes `Decide`'s accept-after-narrated-save path
@@ -1811,7 +1816,7 @@ became of them.
   progress settle at issuers not on that desktop". The memo cites
   `GeneratorEngine.Streams.cs:5-7` for the fold's inputs (document seed,
   instance identity, site descriptor), and the review's own evidence
-  (the round\'s seams.md memo) confirms that reading.
+  (the round's seams.md memo) confirms that reading.
 - **10** (an "offline inbox as a bounded evicting row" evicts rather than
   refuses; the silo has no account catalog). **Rejected as a finding against
   this memo**, which has no option 6c of that shape (its 6c is a participant
@@ -1828,7 +1833,7 @@ became of them.
   as the first revision's calls 6 and 7 (now decided in
   [decision 3](#decision-3-custody-of-owned-things)); the second was asked
   because it is a product question with an engineering consequence, and not because
-  the round\'s economy.md memo raises it (that passage classes unique tradeable
+  the round's economy.md memo raises it (that passage classes unique tradeable
   equipment and does not ask about binding; the persistence record's
   soulbound and account-bound citations are the nearest evidence). Call 2 now
   states the engineering each answer implies.
@@ -1840,4 +1845,4 @@ became of them.
 
 ---
 
-[Plans](../../plans/README.md) · MMO foundations · [Attacks on the synthesis](synthesis-attacks.md) · [Attacks](attacks.md) · Persistence · Custody · Seams · Economy · Puck as it is · [The world model](../../architecture/worlds.md)
+[Decisions](../README.md) · [Worlds and federation](../worlds-and-federation.md) · [Attacks on the synthesis](synthesis-attacks.md) · [Attacks](attacks.md) · [The world model](../../architecture/worlds.md)

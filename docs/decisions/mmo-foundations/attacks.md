@@ -1,5 +1,9 @@
 # Attacks on the world model
 
+This page is a record of a research round, kept as evidence and not
+maintained; what the round settled is stated in
+[the worlds and federation register](../worlds-and-federation.md).
+
 A critique and attack catalogue of the world model, written for a reader who
 has read [the idea in plain terms](../../architecture/worlds.md#the-idea-in-plain-terms)
 and nothing else. It feeds the MMO foundations round;
@@ -669,4 +673,4 @@ Each question names the attack that raises it and the lane the round assigned
 
 ---
 
-[Plans](../../plans/README.md) · MMO foundations · [The world model](../../architecture/worlds.md)
+[Decisions](../README.md) · [Worlds and federation](../worlds-and-federation.md) · [Synthesis](synthesis.md) · [Attacks on the synthesis](synthesis-attacks.md) · [The world model](../../architecture/worlds.md)

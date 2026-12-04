@@ -617,7 +617,7 @@ gives the player a second place to look.
    cover, release and reacquire the view, and cross the Gallery lab
    portal mid-clip. Inspect the saved clip and confirm that old control
    and mark references go stale. [Point designation](../../../../worlds/debug/point-designation-tests.puck) ·
-   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes) ·
+   [Shape-mounted volumes](../../../../worlds/gallery/shapes.md) (the `motion-volume` exhibit) ·
    [View mapping](../../../reference/commands.md) ·
    [Capture and recording](../../../reference/recording.md)
 4. **Prove it in the companion lab and on the route.** The lead should
@@ -1345,7 +1345,7 @@ player's points of interest.
    with an authored unlock. The unlock should survive. Each mark should
    follow its own host's target and clear on departure.
    [Current driver](../../../../worlds/standard/addons/companion.wat) ·
-   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes)
+   [Shape-mounted volumes](../../../../worlds/gallery/shapes.md) (the `motion-volume` exhibit)
 
 ### Panel audit
 
@@ -1538,7 +1538,7 @@ Gallery and valley. Judge motion and light once the scene has settled.
    A portal crossing during an excursion should drop the source mark and
    resolve a valid cue on arrival. [Existing driver](../../../../worlds/standard/addons/companion.wat) ·
    [Point designation](../../../../worlds/debug/point-designation-tests.puck) ·
-   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes) ·
+   [Shape-mounted volumes](../../../../worlds/gallery/shapes.md) (the `motion-volume` exhibit) ·
    [Gallery lighting](../../../../worlds/gallery/building/look.puck)
 4. Connect a short authored line to speech and its light aperture. Capture
    onset, vowel, release and a punctuation rest in a presented pass. Repeat
