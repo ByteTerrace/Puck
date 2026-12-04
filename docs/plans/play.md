@@ -2,6 +2,38 @@
 
 Remaining gameplay, population, audio, finder, MCP and federation packages for the reference game in `worlds/debug`. Settled choices live in [play decisions](../decisions/play.md) and design in [the reference game design](../game/design.md). Most packages below stay dormant until the core fundamentals (frame bar, networking, composition, language) settle.
 
+## The forcing artifact
+
+The debug world, the proving ground and
+[forcing world](state-and-language.md#the-forcing-world) that
+[runtime and delivery](runtime-and-delivery.md) ships as the product, is
+played: by a group the finder assembled from several source authorities, in a
+place dense with creatures, with an agent authoring one place through MCP
+while the humans walk through it. The party crosses the debug world's place
+boundaries and seams, plays its cabinets and its chess, go and card tables, and
+leaves with a replay tape; a few thousand creatures are densely packed on the
+ground and in water at the three frame-rate bars (60 FPS on the RTX 2060, 60 on
+the RTX 4070, 45 on the Steam Deck, every frame at the highest quality), with
+per-body scale consistent across every seam; two friends and compatible
+strangers accept their roles and activity, enter from different source
+authorities, lose a member, reconnect, backfill, and finish together; a
+Participant-profile agent plays with nothing but perception and actuation, and
+an Operator-profile session edits a place live and captures the composed frame
+that proves the edit arrived. The quilt, the island and the One World are not
+the forcing artifact and are not re-admitted; what they prove that the debug
+world cannot yet show is ported into the debug world first.
+
+**Check:** `puck_world_start` boots `worlds/debug` and reads no bracketed
+stderr line; `puck_exec` lines read `world.imports` and stand a seat in each
+place with `body.pose spawn:<place>`; a `puck sweep` signal runs group
+authority, recipient consent, and qualified membership across two
+authenticated authorities with both streams drained and a control for every
+claim; the acceptance playthrough runs end to end through real authenticated
+processes and reports rendered whole-frame cost at the creature workload on each
+bar; the Participant agent completes the run without reaching exec, files, the
+framebuffer, or the tape by any tool name or profile argument; the Operator's
+captured PNG returns from `FrameCaptureRequest.Completion`.
+
 ## Active / near-term packages
 
 - **Playthrough substrate remainder:** remove the per-operand catalog walk and add `chance` level hidden operands. *Check:* the `chance` operands' discriminating cases through `puck_exec` on the debug world.
@@ -52,7 +84,8 @@ conservative box. A presentation bound never feeds a contact or a grade.
 - **Signal widening:** rewrite quarantined `four-corners-sharded` federation scenarios as `puck sweep` signals on `worlds/debug`, add binding-destination escalation witness (refusing non-privileged administrative verb bindings with control), and add live signals for WASM addon HUD+replay continuation, region-conditioned music, and movement/seam frame captures.
 - **Frames envelope ratification:** one frame document shape (root, sibling, body-parented) with analytic interval proofs over angular speed, min feature size, mass ratio, kit speed envelopes, and symmetric adjacency overlap.
 - **Neighbour tape & ghosts:** hoist neighbour-field derivation to delivery, tape per-tick neighbour records pinned at tick start, add read-only ghosts, and carry per-entity scale on `WorldSnapshot`.
-- **Content wave:** port remaining missing experimental capabilities into `worlds/debug` modules (studio prologue, arena spawners/bosses, arcade hearth, plaza/market/dive/kart/jump places) and delete quarantined originals once successor signals exist. *Check:* every ported feature runs as a `puck sweep` signal or a `puck_world_start` capture.
+- *The population's check* (signal widening, frames and the neighbour tape, built against the [engine job system](engine-job-system.md)'s partitions, since a few thousand creatures at the three bars is a sizing input to it): each proof's positive and discriminating legs as `puck sweep` signals; a debug-world run at the acceptance workload with rendered whole-frame cost on each bar; the falsifiers do not fire (density-dependent unbounded perception work, slot reuse inheriting another creature's memories, duplicate hearsay increasing corroboration, checkpoint divergence, incompatible followers borrowing a narrow route, split and replan bursts breaking the frame budget).
+- **Content wave:** port remaining missing experimental capabilities into `worlds/debug` modules (studio prologue, arena spawners/bosses, arcade hearth, plaza/market/dive/kart/jump places) and delete quarantined originals once successor signals exist. *Check:* the forcing artifact's boot check on the debug world; every ported feature runs as a `puck sweep` signal or a `puck_world_start` capture.
 
 ## Dormant packages (after fundamentals)
 
