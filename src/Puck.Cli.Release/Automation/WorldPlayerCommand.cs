@@ -207,14 +207,7 @@ public static class WorldPlayerCommand {
             var composed = WorldPrepareCommand.Compose(primary: entry);
             var shipment = WorldShipment.Of(composed: composed, tree: worldsRoot);
 
-            Console.WriteLine(value: $"{Verb}: the entry reads {shipment.Packages.Count} package(s) of {CliPaths.ToDisplay(fullPath: worldsRoot)} ({string.Join(separator: ", ", values: shipment.Packages.Select(selector: static root => Path.GetFileName(path: root)))}) and {shipment.Files.Count} loose file(s); compiling {shipment.Sources.Count} source(s) into worlds/.");
-            if (CompileCommand.Create().Parse(args: [
-                .. shipment.Sources,
-                "--tree", worldsRoot, "--output", Path.Combine(path1: output, path2: "worlds"),
-                .. shipment.Copy.SelectMany(selector: static path => (string[])["--copy", path]),
-            ]).Invoke() != 0) {
-                throw new InvalidOperationException(message: "compiling the packages the entry reads failed; its errors are above.");
-            }
+            shipment.Lay(destination: Path.Combine(path1: output, path2: "worlds"), tree: worldsRoot, verb: Verb);
             if (worldsOnly) {
                 Console.WriteLine(value: $"{Verb}: --worlds-only: {CliPaths.ToDisplay(fullPath: output)}/worlds holds the packages the entry reads; the engine, caches and boots are not built, so {MarkerName} says the folder is incomplete.");
                 return 0;

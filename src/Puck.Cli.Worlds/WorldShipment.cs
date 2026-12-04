@@ -25,6 +25,25 @@ public sealed record WorldShipment(IReadOnlyList<string> Packages, IReadOnlyList
     /// the loose files.</summary>
     public IReadOnlyList<string> Copy => [.. Packages, .. Files];
 
+    /// <summary>Lays the shipment out in the authored layout: compiles the world sources among the files the composition
+    /// read into documents, and copies the packages and loose files as they stand, each at its place relative to
+    /// <paramref name="tree"/> (<c>puck compile --tree</c>). A player build and a host release both ship the packages
+    /// their entry reads this way.</summary>
+    /// <param name="tree">The authored worlds directory the shipment was planned against (<see cref="Of"/>).</param>
+    /// <param name="destination">The folder that receives the layout: the shipped <c>worlds/</c> directory.</param>
+    /// <param name="verb">The verb narrating the build.</param>
+    /// <exception cref="InvalidOperationException">The compile refused; its errors are on standard error.</exception>
+    public void Lay(string tree, string destination, string verb) {
+        Console.WriteLine(value: $"{verb}: the entry reads {Packages.Count} package(s) of {CliPaths.ToDisplay(fullPath: tree)} ({string.Join(separator: ", ", values: Packages.Select(selector: static root => Path.GetFileName(path: root)))}) and {Files.Count} loose file(s); compiling {Sources.Count} source(s) into {CliPaths.ToDisplay(fullPath: destination)}.");
+        if (CompileCommand.Create().Parse(args: [
+            .. Sources,
+            "--tree", tree, "--output", destination,
+            .. Copy.SelectMany(selector: static path => (string[])["--copy", path]),
+        ]).Invoke() != 0) {
+            throw new InvalidOperationException(message: "compiling the packages the entry reads failed; its errors are above.");
+        }
+    }
+
     /// <summary>Plans the shipment of a composition.</summary>
     /// <param name="composed">The composition (<see cref="WorldPrepareCommand.Compose"/>).</param>
     /// <param name="tree">The authored worlds directory the build mirrors: the parent of the packages.</param>
@@ -69,5 +88,37 @@ public sealed record WorldShipment(IReadOnlyList<string> Packages, IReadOnlyList
             throw new InvalidDataException(message: $"The composition reads {Path.GetRelativePath(relativeTo: Environment.CurrentDirectory, path: shipped)}, which lies outside the worlds directory {Path.GetRelativePath(relativeTo: Environment.CurrentDirectory, path: tree)} the build mirrors.");
         }
         return new WorldShipment(Files: files, Packages: [.. packages.Order(comparer: StringComparer.Ordinal)], Sources: sources);
+    }
+
+    /// <summary>Plans the shipment of several world entries that share one worlds directory: the union of what each
+    /// entry's composition reads, so a package two entries read ships once.</summary>
+    /// <param name="entries">Each entry, as <see cref="WorldPrepareCommand.TryResolvePrimary"/> takes it: a package folder
+    /// (its manifest names the entry), or a world source or document inside one.</param>
+    /// <param name="tree">The authored worlds directory the build mirrors: the parent of the packages.</param>
+    /// <returns>The shipment.</returns>
+    /// <exception cref="InvalidDataException">An entry names no world, an entry cannot be composed, or a composition read
+    /// a file outside <paramref name="tree"/> that a build would have to ship.</exception>
+    public static WorldShipment OfEntries(IReadOnlyList<string> entries, string tree) {
+        ArgumentNullException.ThrowIfNull(argument: entries);
+
+        var shipments = new List<WorldShipment>();
+
+        foreach (var named in entries) {
+            var primary = Path.GetFullPath(path: named);
+
+            if (!WorldPrepareCommand.TryResolvePrimary(primary: primary, entry: out var entry, reason: out var reason)) {
+                throw new InvalidDataException(message: $"--entry {named}: {reason}");
+            }
+
+            shipments.Add(item: Of(composed: WorldPrepareCommand.Compose(primary: entry), tree: tree));
+        }
+
+        static IReadOnlyList<string> Union(IEnumerable<IReadOnlyList<string>> lists) => [.. lists.SelectMany(selector: static list => list).Distinct(comparer: PuckPaths.Comparer).Order(comparer: StringComparer.Ordinal)];
+
+        return new WorldShipment(
+            Files: Union(lists: shipments.Select(selector: static shipment => shipment.Files)),
+            Packages: Union(lists: shipments.Select(selector: static shipment => shipment.Packages)),
+            Sources: Union(lists: shipments.Select(selector: static shipment => shipment.Sources))
+        );
     }
 }
