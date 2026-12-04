@@ -150,8 +150,9 @@ public sealed partial class WorldScreenBinder {
     // made again when its frame source is another.
     private SdfWorldResidency? SessionResidencyOf(SessionFeed feed) {
         // The sole private-residency allocation door, shared by a session's own view and its nested cameras. It makes
-        // nothing while the mirror holds content delivered under wider access than the viewer has now (ContentAccess).
-        if (!Available(feed: feed) || !feed.Content.MayMake(access: feed.Route.Access.Level)) { return null; }
+        // nothing while the mirror holds content delivered under wider access than the viewer has now (ContentAccess), nor
+        // for a window waiting on its world's far product (FarWindowOf).
+        if (!DrawsOwn(feed: feed) || !Available(feed: feed) || !feed.Content.MayMake(access: feed.Route.Access.Level)) { return null; }
         var source = OwnSourceOf(feed: feed);
         var name = feed.RegistrationName;
 
@@ -191,7 +192,8 @@ public sealed partial class WorldScreenBinder {
                     objB: view.Source
                 ) ||
                 feed.Home ||
-                (feed.Route.Window is not null)
+                (feed.Route.Window is not null) ||
+                !DrawsOwn(feed: feed)
             ) {
                 m_releasedViews.Add(item: name);
             }

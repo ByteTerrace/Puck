@@ -1984,8 +1984,8 @@ with a `missed` line naming the key the store lacked. The stored product is a li
 account, whose planes are let go while no view draws it. The derivation's tables are native and charged to one
 workspace owner, and a refusal makes the product wait and ask again rather than fail. A product is derived from a
 residency the presentation holds anyway, found at one door (`WorldScreenBinder.FarSourceOf`): the boot world's own, or
-the routed scene of the world's endpoint (a door's glass onto it, or a seat presented there) when the sky view's
-session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
+the routed scene of the world's endpoint (a door's glass onto it seen large, or a seat presented there) when the sky
+view's session is proven to share that world's whole scene. A sky view of such a world draws its fallback until the product
 is built and makes no residency of its own. A view of a world no residency here holds draws its fallback while the
 store is read; only on a miss does it draw that world whole once, its residency demanding the far tier, build the
 product from it, then swap to it. The publishing world authors what it shows (`render.farProduct`: the cell, and the
@@ -1995,6 +1995,27 @@ smallest part kept), since a far look is the author's choice.
 one static draw per piece (`WorldFarProductEmitter`), so the residency plans no bake group and bakes nothing; the
 world's session emitter only dresses the frame with that world's sky, lights and exposure, measured from the fitted
 camera (`WorldSessionSceneEmitter.ViewPointOf`). A view that draws geometry alone nests no view of its world's sky.
+
+**A window seen small draws the product too.** A door's glass or a screen showing another world through a window
+projection would otherwise join that world's scene and hold its whole residency however small the glass stands on the
+display. A window session that authors `farProductBelow` (`WorldScreenSource.Session.FarProductBelow`, display pixels)
+draws the shown world's far product while its whole glass spans fewer pixels than that, measured as its mesh demand is
+(`WindowDemandOf`, over the share of the glass the fit covers, so turning away from a door does not switch it), and
+joins the world's scene once it spans more, returning to the product only under three-quarters of the threshold, so a
+viewer standing at it does not switch it every frame. The product is the one the world's sky views draw, kept by world
+(`WorldScreenBinder.FarProductOf`), so a window never derives a second one. While it draws the product its own
+residency composes the product alone, dressed with the world's sky, lights and exposure through the window's fit, and
+opens none of that world's screens; while the store is read for the product the window draws nothing. A window that
+authors nothing never switches, which is the neutral default; the standard portal glass carries the value as
+`portalOf`'s `farBelow`, and the moon door sets it (`worlds/moon/link.puck`). Only a window whose session is proven
+handed the world's whole scene switches: the product holds every static placement of the world, which a session handed
+less may not be shown. The switch is decided at one place (`WorldScreenBinder.FarWindowOf`), read before a window joins
+or shares any scene, which holds the invariant that a window under its threshold holds no residency of the world it
+shows once the store has answered for that world's version. Where it stops: while the store misses the version and no
+sky layer draws the world whole to derive it, the window draws the world whole, so the product is derived from the
+residency it joins, once per store. A threshold is in pixels of glass, not of the product's cells: the product's cell
+and least size are the world's choice for its farthest viewers, and what it leaves out is seen through a window from
+the counterpart's distance, so an author sets the threshold by how the switch reads.
 
 **The hand-over is the seam.** A sky view across a seam shows the far product; crossing the seam moves the seat into
 that world, whose own residency draws it. Both draw the same meshes (the product is built from the drawn ones), and

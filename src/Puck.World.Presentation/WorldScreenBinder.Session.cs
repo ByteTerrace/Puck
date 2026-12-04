@@ -418,6 +418,21 @@ public sealed partial class WorldScreenBinder {
         public WorldScreenProjection Projection { get; } = projection;
         public WorldScreenResolution? Resolution { get; } = resolution;
         public float WindowAdaptation => ((Projection == WorldScreenProjection.Window) ? Hosted.Source.WindowAdaptation : 0f);
+        // The display pixels under which the window draws its world's far product, or null for a session that never does.
+        public float? FarBelow => ((Projection == WorldScreenProjection.Window) ? Hosted.Source.FarProductBelow : null);
+        // What the window draws of its world, settled every frame (FarWindowOf): the world itself, its far product (Far),
+        // or nothing while the product is read. A window that may draw the product starts waiting, so no frame before its
+        // first settle joins its world's scene.
+        public FarWindow FarDraw { get; set; } = (((projection == WorldScreenProjection.Window) && (hosted.Source.FarProductBelow is not null))
+            ? FarWindow.Waits
+            : FarWindow.Whole);
+        // Whether the glass was last measured below its threshold (FarWindowOf's hysteresis), starting below it.
+        public bool FarHeld { get; set; } = true;
+        // Whether the window would join its world's scene but for its threshold, so its world's product is wanted.
+        public bool FarWants { get; set; }
+        // The product the window draws, and the one its own frame source was built to draw (null for the world itself).
+        public SdfFarProduct? Far { get; set; }
+        public SdfFarProduct? SourceFar { get; set; }
 
         // The session the screen observes as, replaced by the authority when the destination ends it and admits
         // another; null once the destination refused another.

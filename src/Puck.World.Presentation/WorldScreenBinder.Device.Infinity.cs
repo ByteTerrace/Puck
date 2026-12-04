@@ -266,7 +266,9 @@ public sealed partial class WorldScreenBinder {
         string instance, WorldObservedSession? hosted, IReadOnlyList<string>? prototypes, SdfFarProduct? far) {
         var name = ((root.Name == WorldViewGraphs.WorldInstance) ? planned.Name : ((root.Name + Puck.State.GeneratedName.Joiner) + planned.Name));
         var emitter = new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs,
-            onlyPrototypes: (((far is not null) || (planned.Spec.Kind == InfinityViewKind.Far)) ? new HashSet<string>(collection: (((far is null) ? prototypes : null) ?? []), comparer: StringComparer.Ordinal) : null)) {
+            onlyPrototypes: ((far is not null)
+                ? FarDresserPrototypes
+                : ((planned.Spec.Kind == InfinityViewKind.Far) ? new HashSet<string>(collection: (prototypes ?? []), comparer: StringComparer.Ordinal) : null))) {
             SkyLayers = SkyLayers,
             Session = Settings,
         };

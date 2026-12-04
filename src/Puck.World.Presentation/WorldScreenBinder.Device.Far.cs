@@ -10,8 +10,8 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 // What each world shows of itself to a far viewer (SdfFarProduct), one product per world a sky view asks for
-// (InfinityViewSpec.FarProduct), answered once per version of that world's definition and shared by every sky view that
-// asks for it. The mesh library's store keeps a product under the name of the world's plan (SdfFarProduct.Take), so each
+// (InfinityViewSpec.FarProduct) or a window may draw while its glass is small (FarWindowOf), answered once per version of
+// that world's definition and shared by every sky view and window that asks for it. The mesh library's store keeps a product under the name of the world's plan (SdfFarProduct.Take), so each
 // version is first named and read: from the frame of a residency the presentation holds of the world anyway, or, for a
 // world none holds, from a probe that composes the world's frame on the CPU and makes no residency. A stored product is
 // installed straight away, with no bake and no far tier, and the log line of each says whether it was stored or derived.
@@ -57,7 +57,8 @@ public sealed partial class WorldScreenBinder {
     private long m_farStored;
     private long m_farMisses;
     // The worlds the current plans draw from their far product, each with the session its latest plan observes it
-    // through (InfinityRoot.FarWants), gathered each reconcile. The boot world builds its product only when it declares
+    // through (InfinityRoot.FarWants), and the worlds windows may draw from theirs (WantWindowFarProducts), gathered each
+    // reconcile. The boot world builds its product only when it declares
     // render.farProduct or is among them: a world nothing views from afar builds none.
     private readonly Dictionary<string, WorldObservedSession?> m_farWanted = new(comparer: StringComparer.Ordinal);
 
@@ -133,6 +134,7 @@ public sealed partial class WorldScreenBinder {
                 m_farWanted[instance] = ((hosted is null) ? null : Observations.Current(token: hosted.Token));
             }
         }
+        WantWindowFarProducts();
         if ((Observations.BootEndpoint is { } boot) && BootOffersFarProduct(mirror: boot.Mirror)) {
             PublishFarProduct(instance: WorldDefinitionLoader.BootInstanceName, hosted: null);
         }
@@ -331,7 +333,7 @@ public sealed partial class WorldScreenBinder {
                     break;
                 }
             }
-            if (drawn) { continue; }
+            if (drawn || WindowDraws(product: product)) { continue; }
             m_retiredFarProducts.RemoveAt(index: at);
             product.Dispose();
         }

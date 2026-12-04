@@ -328,12 +328,19 @@ public sealed partial class WorldScreenBinder {
     /// records of its stream and of the fan-out it holds from), and each frame the residency may draw (<c>frame</c>,
     /// captured this frame, and <c>packed</c>, the one its tables hold) with its stamp (stream, generation, first and last
     /// tick, image revision and the lag mark) and whether the proofs covered
-    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>.</summary>
+    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>, or <c>far</c> for a
+    /// window drawing its world's far product and <c>far-waits</c> for one waiting on the store for it.</summary>
     /// <param name="index">The engine screen-surface index.</param>
     /// <returns>The readout, or <see langword="null"/> when the index carries no session projection.</returns>
     public string? DescribeFrameDoor(int index) {
         if (!m_slots.TryGetValue(key: index, value: out var slot) || (slot.Session is not { } feed)) { return null; }
-        if (!feed.Home && (feed.Route.Window is null)) { return "door=own"; }
+        if (!feed.Home && (feed.Route.Window is null)) {
+            return feed.FarDraw switch {
+                FarWindow.Product => "door=far",
+                FarWindow.Waits => "door=far-waits",
+                _ => "door=own",
+            };
+        }
         if (feed.FrameSharedAt < 0L) { return "door=unjudged"; }
         var builder = new StringBuilder();
         _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"door={(feed.FrameShared ? "covered" : "refused")}@frame:{feed.FrameSharedAt}");

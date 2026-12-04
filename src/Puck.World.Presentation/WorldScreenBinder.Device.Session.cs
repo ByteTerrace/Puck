@@ -10,25 +10,31 @@ public sealed partial class WorldScreenBinder {
     // The frame source a session renders through a residency of its own, built the first time it needs one: one
     // WorldSessionSceneEmitter composed through its own SdfCompositionFrameSource, which the session's instance renders
     // under the slot's own name, and the destination's render envelope sized by what the session discloses. Building it
-    // measures the destination's whole scene, so a session that never renders its own residency never pays for it.
+    // measures the destination's whole scene, so a session that never renders its own residency never pays for it. A
+    // window drawing its world's far product (FarWindowOf) composes that product alone, its session emitter only dressing
+    // the frame with the world's sky, lights and exposure through the window's fit, as a sky layer drawing a product does
+    // (CreateInfinity); it measures no envelope, since it holds none of the world.
     private SdfCompositionFrameSource OwnSourceOf(SessionFeed feed) {
         if (feed.FrameSource is { } built) {
             return built;
         }
 
+        var far = feed.Far;
         var emitter = new WorldSessionSceneEmitter(
             domains: m_domains,
             mirror: feed.Mirror,
             effectiveCameraName: feed.EffectiveCamera,
-            jobs: m_stamps.Jobs
+            jobs: m_stamps.Jobs,
+            onlyPrototypes: ((far is null) ? null : FarDresserPrototypes)
         ) { SkyLayers = SkyLayers, Session = Settings, ViewName = feed.RegistrationName, WindowAdaptation = feed.WindowAdaptation };
         var frameSource = new SdfCompositionFrameSource(
             dresser: emitter,
-            emitters: [emitter],
+            emitters: ((far is null) ? [emitter] : [new WorldFarProductEmitter(product: far)]),
             storage: SdfCompositionFrameSource.ProcessStorage
         );
 
         feed.FrameSource = frameSource;
+        feed.SourceFar = far;
         feed.Emitter = emitter;
         feed.Content.Made();
         emitter.Film = views => FilmFeed(
@@ -47,7 +53,7 @@ public sealed partial class WorldScreenBinder {
         // that gap for ordinary authored session screens. The candidate-aware emitter
         // measurement is load-bearing: returning the construction capacity for every candidate would make
         // WorldRenderEnvelope compare the ceiling to itself and admit every mutation.
-        if (Observations.EnvelopeOf(instance: feed.InstanceName) is { } envelope) {
+        if ((far is null) && (Observations.EnvelopeOf(instance: feed.InstanceName) is { } envelope)) {
             feed.EnvelopeRegistration?.Dispose();
             feed.EnvelopeRegistration = envelope.Configure(
                 // The envelope sizes the observer's view from what the candidate's admission discloses this viewer,
@@ -124,8 +130,15 @@ public sealed partial class WorldScreenBinder {
             var audience = (!boot ? (byte)0 : (viewer != 0) ? viewer : (!whole ? OverlayAudienceOf(feed: feed, presenter: presenter) : (byte)0));
             var home = (boot && (whole || (audience != 0)));
             var joins = ((whole && !home) ? endpoint : null);
+            // A window that would join its world's scene draws that world's far product instead while its glass is small
+            // (FarWindowOf), and then joins and shares no scene.
+            var far = ((joins is not null) ? FarWindowOf(feed: feed) : FarWindow.Whole);
 
-            var shared = ((home || (joins is not null)) ? null : SharedSceneOf(feed: feed));
+            feed.FarWants = ((joins is not null) && (feed.FarBelow is not null));
+            if (far != FarWindow.Whole) { joins = null; }
+            SettleFar(draw: far, far: ((far == FarWindow.Product) ? FarProductOf(instance: feed.InstanceName) : null), feed: feed);
+
+            var shared = ((home || (joins is not null) || (far != FarWindow.Whole)) ? null : SharedSceneOf(feed: feed));
 
             feed.Home = home;
             feed.Audience = audience;
@@ -230,6 +243,7 @@ public sealed partial class WorldScreenBinder {
         feed.EnvelopeRegistration = null;
         feed.FrameSource?.Dispose();
         feed.FrameSource = null;
+        feed.SourceFar = null;
     }
     // An infinity layer's residency, holding content delivered under wider access than the layer has now, goes with
     // every job it submitted.
