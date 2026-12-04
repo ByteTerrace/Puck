@@ -3724,12 +3724,15 @@ retirement.
   ([decision](../decisions/runtime-and-delivery.md#the-player-channel)). Next:
   a set sized to what each target asks, and an install taking only its own
   backend's set, weighed against a mesh being a cache a player could derive.
-- [high] **The producing account cannot yet write the channel's store**:
-  `puck world caches produce --host azure` signs in as the owner's Azure CLI
-  account, which has no data role on the official-content container (azcopy
-  403). The owner grants it once ([CI](../development/ci.md#the-player-channel)
-  has the command); a GPU runner in CI would write under the publishing
-  identity.
+- [high] **The first cache-set upload is unproven.** `puck world caches
+  produce --host azure` signs in as the owner's Azure CLI account. That
+  account holds Storage Blob Data Contributor on the official-content
+  container, limited to `public/puck/official/releases`, granted by hand
+  outside the Bicep so the owner can remove it
+  ([CI](../development/ci.md#the-player-channel)). The deployment is in the
+  `byteterrace-mpn` subscription, not the CLI's default. The first `produce`
+  from the commit pushed to `main` proves the upload. A GPU runner in CI would
+  write under the publishing identity instead.
 - [high, M1] **The next release from `main`**: no release has passed its
   public probe, and no player build has reached the 2060 through the hosted
   channel ([the release](#the-release);

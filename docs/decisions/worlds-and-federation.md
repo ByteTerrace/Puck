@@ -547,7 +547,12 @@ replay records. A read with it activates its destination through the path a
 door takes, with no start path of its own. A door or a screen starts what
 it opens onto whatever `starts` says, since a window is opened and closed by its
 own state and attention, and a traveller's crossing always starts where it
-goes.
+goes. Windows keep that rule rather than obeying `starts` (owner), and what a
+window costs is the author's to trade. Every mechanism that bounds a window's
+cost is an authored option with a neutral default: drawing its world from a far
+product below a size (`farProductBelow`), its refresh rate, its tiers. Most
+authors accept a trade of quality for performance once they are given the
+choice, so the engine gives it and does not decide for them.
 
 **Options weighed.**
 

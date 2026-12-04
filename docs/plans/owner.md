@@ -4,11 +4,7 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-- **The player channel's mesh cache sets.** The lead produces them from the commit pushed to `main`. Open items records that the producing Azure account lacks a data role on the official-content container, so the upload fails. If that is still true, granting the role is yours: [the player channel](../development/ci.md#the-player-channel).
-
-- **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.
-
-- **Whether a screen or door window obeys `starts`.** A followed row, a sky view and a seam now start nothing by themselves: they read their destination only while something else runs it, unless the author sets `starts` (the RTX 2060's ruling in [worlds and federation](../decisions/worlds-and-federation.md)). A screen or a door's glass still starts its destination whatever `starts` says. Making windows obey it too would change how the gallery's windows behave, so it waits for you.
+Nothing waits on the owner's decision.
 
 ## Review
 
