@@ -2098,18 +2098,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var factor = m_factor;
         var side = (factor + 1);
         var (cellsX, cellsY) = ((m_samplesX - 1), (m_samplesY - 1));
-        var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
-        var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
-        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
 
-        for (var cz = lowZ; (cz <= highZ); cz++) {
-            for (var cy = lowY; (cy <= highY); cy++) {
-                for (var cx = lowX; (cx <= highX); cx++) {
-                    if (m_cellBlocks[(cx + (cellsX * (cy + (cellsY * cz))))] is not (var block and >= 0)) { continue; }
+        foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
+            if (m_cellBlocks[(cx + (cellsX * (cy + (cellsY * cz))))] is not (var block and >= 0)) { continue; }
 
-                    m_blockSlots[((((block * side) * side) * side) + ((x - (cx * factor)) + (side * ((y - (cy * factor)) + (side * (z - (cz * factor)))))))] = slot;
-                }
-            }
+            m_blockSlots[((((block * side) * side) * side) + ((x - (cx * factor)) + (side * ((y - (cy * factor)) + (side * (z - (cz * factor)))))))] = slot;
         }
     }
     // The widest stride a measured cell interpolates any of its fine samples at: its own, or twice it for a two-round cell
@@ -2562,20 +2555,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_finiteValues = finite;
     }
     // Sets the bit, in a plane laid out as m_cellMarks', of every coarse cell whose closed box holds the fine sample at
-    // (x, y, z): the cell it lies in, and along each axis it lies on a face of, the cell beyond that face too.
+    // (x, y, z) (HoldersOf).
     private void MarkHolders(Span<ulong> plane, int x, int y, int z) {
-        var (lowX, highX) = HoldersAlong(at: x, cells: (m_samplesX - 1));
-        var (lowY, highY) = HoldersAlong(at: y, cells: (m_samplesY - 1));
-        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
-
-        for (var cz = lowZ; (cz <= highZ); cz++) {
-            for (var cy = lowY; (cy <= highY); cy++) {
-                var row = ((cy + ((m_samplesY - 1) * cz)) * m_cellRowWords);
-
-                for (var cx = lowX; (cx <= highX); cx++) {
-                    plane[(row + (cx >> 6))] |= (1UL << (cx & 63));
-                }
-            }
+        foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
+            plane[CellWord(x: cx, y: cy, z: cz)] |= (1UL << (cx & 63));
         }
     }
     // Whether a coarse cell whose closed box holds the fine sample at (x, y, z) lies in MarkCells' mixed plane, where values
@@ -2583,22 +2566,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // CloseSample keeps the plane a superset as it closes samples.
     private bool HeldByMixed(int x, int y, int z) {
         var mixed = CellPlane(plane: MixedPlane);
-        var (lowX, highX) = HoldersAlong(at: x, cells: (m_samplesX - 1));
-        var (lowY, highY) = HoldersAlong(at: y, cells: (m_samplesY - 1));
-        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
 
-        for (var cz = lowZ; (cz <= highZ); cz++) {
-            for (var cy = lowY; (cy <= highY); cy++) {
-                var row = ((cy + ((m_samplesY - 1) * cz)) * m_cellRowWords);
-
-                for (var cx = lowX; (cx <= highX); cx++) {
-                    if (((mixed[(row + (cx >> 6))] >> (cx & 63)) & 1UL) != 0UL) { return true; }
-                }
-            }
+        foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
+            if (((mixed[CellWord(x: cx, y: cy, z: cz)] >> (cx & 63)) & 1UL) != 0UL) { return true; }
         }
 
         return false;
     }
+    // The word of a plane laid out as m_cellMarks' that holds coarse cell (x, y, z)'s bit, x & 63.
+    private int CellWord(int x, int y, int z) => (((y + ((m_samplesY - 1) * z)) * m_cellRowWords) + (x >> 6));
     // The first and last of `count` closed spans `span` wide, laid end to end from zero, that hold place `at`, given
     // at / span as `quotient`.
     private static (int Low, int High) SpansHolding(int at, int quotient, int span, int count) =>
@@ -2606,6 +2582,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The first and last coarse cell along one axis whose closed span holds a fine coordinate.
     private (int Low, int High) HoldersAlong(int at, int cells) =>
         SpansHolding(at: at, count: cells, quotient: ((int)m_byFactor.Divide(value: (uint)at)), span: m_factor);
+    // The coarse cells whose closed box holds the fine sample at (x, y, z): the cell it lies in and, along each axis it
+    // lies on a face of, the cell beyond that face too.
+    private BoxCells3.RangeCells HoldersOf(int x, int y, int z) {
+        var (lowX, highX) = HoldersAlong(at: x, cells: (m_samplesX - 1));
+        var (lowY, highY) = HoldersAlong(at: y, cells: (m_samplesY - 1));
+        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
+
+        return BoxCells3.Range(high: (highX, highY, highZ), low: (lowX, lowY, lowZ));
+    }
 
     // The most sign blocks a refined cell splits into along each axis, so one word holds a bit for each of its blocks.
     private const int MostSignBlocks = 4;
@@ -2730,27 +2715,20 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var value = MeasuredValue(slot: slot);
             var (readsInside, readsOutside) = ((value < 0f), !(value < SureInside));
             var (x, y, z) = FineCoordinates(key: m_fineKeys[slot]);
-            var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
-            var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
-            var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
 
-            for (var cz = lowZ; (cz <= highZ); cz++) {
-                for (var cy = lowY; (cy <= highY); cy++) {
-                    for (var cx = lowX; (cx <= highX); cx++) {
-                        var index = listed.BinarySearch((cx + (cellsX * (cy + (cellsY * cz)))));
+            foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
+                var index = listed.BinarySearch((cx + (cellsX * (cy + (cellsY * cz)))));
 
-                        if (index < 0) { continue; }
+                if (index < 0) { continue; }
 
-                        var side = blocks[index].Side;
-                        var (blockLowX, blockHighX) = SignBlocksAlong(at: (x - (cx * factor)), side: side);
-                        var (blockLowY, blockHighY) = SignBlocksAlong(at: (y - (cy * factor)), side: side);
-                        var (blockLowZ, blockHighZ) = SignBlocksAlong(at: (z - (cz * factor)), side: side);
-                        var holding = SignBlockRange(highX: blockHighX, highY: blockHighY, highZ: blockHighZ, lowX: blockLowX, lowY: blockLowY, lowZ: blockLowZ);
+                var side = blocks[index].Side;
+                var (blockLowX, blockHighX) = SignBlocksAlong(at: (x - (cx * factor)), side: side);
+                var (blockLowY, blockHighY) = SignBlocksAlong(at: (y - (cy * factor)), side: side);
+                var (blockLowZ, blockHighZ) = SignBlocksAlong(at: (z - (cz * factor)), side: side);
+                var holding = SignBlockRange(highX: blockHighX, highY: blockHighY, highZ: blockHighZ, lowX: blockLowX, lowY: blockLowY, lowZ: blockLowZ);
 
-                        if (readsInside) { inside[index] |= holding; }
-                        if (readsOutside) { outside[index] |= holding; }
-                    }
-                }
+                if (readsInside) { inside[index] |= holding; }
+                if (readsOutside) { outside[index] |= holding; }
             }
         }
 
@@ -4270,17 +4248,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         if (m_signKnown.Length == 0) { return; }
 
         var (cellsX, cellsY) = ((m_samplesX - 1), (m_samplesY - 1));
-        var (lowX, highX) = HoldersAlong(at: x, cells: cellsX);
-        var (lowY, highY) = HoldersAlong(at: y, cells: cellsY);
-        var (lowZ, highZ) = HoldersAlong(at: z, cells: (m_samplesZ - 1));
         var reach = 0;
 
-        for (var cz = lowZ; (cz <= highZ); cz++) {
-            for (var cy = lowY; (cy <= highY); cy++) {
-                for (var cx = lowX; (cx <= highX); cx++) {
-                    reach = Math.Max(val1: reach, val2: CoarsestStride(cell: (cx + (cellsX * (cy + (cellsY * cz))))));
-                }
-            }
+        foreach (var (cx, cy, cz) in HoldersOf(x: x, y: y, z: z)) {
+            reach = Math.Max(val1: reach, val2: CoarsestStride(cell: (cx + (cellsX * (cy + (cellsY * cz))))));
         }
 
         var (lastX, lastY, lastZ) = ((cellsX * m_factor), (cellsY * m_factor), ((m_samplesZ - 1) * m_factor));

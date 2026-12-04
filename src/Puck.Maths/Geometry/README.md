@@ -26,7 +26,7 @@ the contract for the folder.
 | `CurveOrderedIndex` | `sealed class` | A set of slots kept in Hilbert order of their grid cells, re-sorted only for slots that joined or changed cell; ties by slot, so the order is a pure function of members and cells. |
 | [`LayerSequence`](#layersequence) | `readonly record struct` | Layered index spaces (the generalized figurate numbers), with constant-time index → layer lookup. |
 | [`ModularTransform`](#modulartransform) | `readonly record struct` | An exact element of the modular group, acting on the hyperbolic plane. The one object beneath the other three motions. |
-| `BoxCells3` | `static` | Bounded 3D grid cell addressing (`IndexOf`, `Clamp`) and first-cell box deduplication (`IsFirstVisit`). |
+| `BoxCells3` | `static` | Bounded 3D grid cell addressing (`IndexOf`, `Clamp`), first-cell box deduplication (`IsFirstVisit`), and an allocation-free walk over an inclusive box of cells (`Range`). |
 
 ---
 
