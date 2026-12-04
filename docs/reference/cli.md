@@ -3113,10 +3113,23 @@ Rot markers fail the run, each read from current state with nothing recorded:
 - a path to a concrete entry under `.claude/scratch/`, `.claude/jobs/`,
   `.codex/jobs/` or `AppData/Local/Temp`, outside a fenced block (the directory
   alone, or a placeholder such as `<lane>-*`, states the convention);
-- a code span naming a branch that exists neither locally nor on a remote,
-  where a branch name opens with a remote or a namespace an existing branch
-  uses (`lane/`), or extends a family of existing names (`worktree-agent-…`);
-  not checked when no remote-tracking branch exists;
+- a branch name that HEAD's merge history shows and no current ref holds
+  (landed and deleted), matched against namespaces and remote prefixes read from
+  current refs and HEAD's merge subjects (an absent branch never seen in history
+  is reported as an advisory instead); not checked when no remote-tracking
+  branch exists;
+- a table column headed `Status`, or a non-first column headed `State`, on any
+  corpus page;
+- done work left in `docs/plans/`: a checked task box (`[x]`) or a done marker
+  (`done`, `landed`, `merged`, `shipped`, `built`, `closed`, `complete`, `fixed`)
+  in a heading, table cell, list item, or bold or parenthesised paragraph opener
+  (bare table cells match only the done verbs, and an open-work qualifier
+  directly beside the marker exempts it);
+- a sentence of at least 20 words repeated across two or more corpus pages
+  (after normalizing link targets, emphasis and whitespace outside code spans,
+  skipping fences and generated sections), reported once per group at its first
+  location; when specific documents are named, the whole corpus is still indexed
+  and only groups touching a named document are reported;
 
 Dates and SHAs count in fenced blocks too; scratch paths in a fenced block
 are example commands and tool output. Each failure

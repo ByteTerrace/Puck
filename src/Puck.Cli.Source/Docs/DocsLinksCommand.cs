@@ -35,10 +35,6 @@ public static class DocsLinksCommand {
         options: RegexOptions.Compiled,
         pattern: @"\[[^\]]*\]\(([^)\s]+)\)"
     );
-    private static readonly Regex Backticked = new(
-        options: RegexOptions.Compiled,
-        pattern: "`([^`]+)`"
-    );
     private static readonly Regex RootedPath = new(
         options: RegexOptions.Compiled,
         pattern: @"^(src|docs|tests|build|\.claude)/[A-Za-z0-9._/\-]+\.[A-Za-z0-9]+$"
@@ -51,12 +47,6 @@ public static class DocsLinksCommand {
         options: RegexOptions.Compiled | RegexOptions.IgnoreCase,
         pattern: @"^[a-z][a-z0-9+.\-]*:"
     );
-    // CommonMark's ATX heading: up to three spaces of indent, one to six '#', then a space or the end of the line;
-    // an optional closing run of '#' after a space is not part of the text.
-    private static readonly Regex AtxHeading = new(
-        options: RegexOptions.Compiled,
-        pattern: @"^ {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$"
-    );
     private static readonly Regex InlineImage = new(
         options: RegexOptions.Compiled,
         pattern: @"!\[[^\]]*\]\([^)]*\)"
@@ -68,11 +58,6 @@ public static class DocsLinksCommand {
     private static readonly Regex HtmlTag = new(
         options: RegexOptions.Compiled,
         pattern: @"</?[A-Za-z][^>]*>"
-    );
-    // Emphasis delimiters render as no text; an underscore inside a word (snake_case) is literal and survives.
-    private static readonly Regex EmphasisDelimiter = new(
-        options: RegexOptions.Compiled,
-        pattern: @"\*+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])"
     );
     private static readonly Regex BackslashEscape = new(
         options: RegexOptions.Compiled,
@@ -115,7 +100,7 @@ public static class DocsLinksCommand {
     }
     private static IEnumerable<Citation> Citations(string line) {
         // A code span is literal text, never a link: `a[b](c)` inside backticks cites nothing.
-        foreach (Match match in MarkdownLink.Matches(input: Backticked.Replace(
+        foreach (Match match in MarkdownLink.Matches(input: MarkdownSyntax.Backticked().Replace(
             input: line,
             replacement: string.Empty
         ))) {
@@ -143,7 +128,7 @@ public static class DocsLinksCommand {
             }
         }
 
-        foreach (Match match in Backticked.Matches(input: line)) {
+        foreach (Match match in MarkdownSyntax.Backticked().Matches(input: line)) {
             var token = match.Groups[1].Value;
 
             if (RootedPath.IsMatch(input: token)) {
@@ -198,7 +183,7 @@ public static class DocsLinksCommand {
                     input: segment,
                     replacement: string.Empty
                 );
-                segment = EmphasisDelimiter.Replace(
+                segment = MarkdownSyntax.EmphasisDelimiter().Replace(
                     input: segment,
                     replacement: string.Empty
                 );
@@ -253,7 +238,7 @@ public static class DocsLinksCommand {
                 continue;
             }
 
-            var heading = AtxHeading.Match(input: line);
+            var heading = MarkdownSyntax.AtxHeading().Match(input: line);
 
             if (!heading.Success) {
                 continue;
@@ -274,7 +259,7 @@ public static class DocsLinksCommand {
         return anchors;
     }
 
-    public static int Run(string repositoryRoot, string[] documents) {
+    public static int Run(string repositoryRoot, string[] documents, bool namedSubset = false) {
         var started = Stopwatch.GetTimestamp();
         var fileNameIndex = BuildFileNameIndex(repositoryRoot: repositoryRoot);
 
@@ -345,6 +330,9 @@ public static class DocsLinksCommand {
         var advisories = new List<string>();
         var checkedCount = 0;
         var codeCitations = new DocsCodeCitations(repositoryRoot: repositoryRoot);
+        var duplicates = new DocsRot.DuplicateSentences();
+        var indexedForDuplicates = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var requestedDocuments = (namedSubset ? new HashSet<string>(comparer: StringComparer.Ordinal) : null);
 
         foreach (var document in documents) {
             var documentPath = Path.Combine(
@@ -368,9 +356,28 @@ public static class DocsLinksCommand {
                 value: "tests/"
             ));
             var durable = DocsCorpus.IsDurable(relativePath: relative);
+            var plan = DocsCorpus.IsPlan(relativePath: relative);
             var corpus = DocsCorpus.IsDocument(relativePath: relative);
             var lines = File.ReadAllLines(path: documentPath);
             var fence = new MarkdownFence();
+
+            _ = requestedDocuments?.Add(item: relative);
+
+            if (corpus && indexedForDuplicates.Add(item: relative)) {
+                duplicates.AddDocument(
+                    document: relative,
+                    lines: lines
+                );
+            }
+
+            if (corpus) {
+                foreach (var (lineNumber, category, message) in DocsRot.DocumentLines(
+                    lines: lines,
+                    plan: plan
+                )) {
+                    failures.Add(item: (category, $"{document}:{lineNumber}: {message}"));
+                }
+            }
 
             var locations = codeCitations.Check(document: document, lines: lines);
 
@@ -400,9 +407,27 @@ public static class DocsLinksCommand {
                     failures.Add(item: (category, $"{document}:{lineNumber}: {message}"));
                 }
 
+                HashSet<string>? reportedBranches = null;
+
+                if (corpus && plan) {
+                    foreach (var (branchName, isFailure, branchMessage) in rot.PlanBranches(
+                        code: code,
+                        line: line
+                    )) {
+                        reportedBranches ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                        if (reportedBranches.Add(item: branchName)) {
+                            if (isFailure) {
+                                failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchMessage}"));
+                            } else {
+                                advisories.Add(item: $"{document}:{lineNumber}: {branchMessage}");
+                            }
+                        }
+                    }
+                }
+
                 // A fenced block is an example or a transcript; neither its spans nor its links are citations.
                 if (code) { continue; }
-                foreach (Match span in Backticked.Matches(input: line)) {
+                foreach (Match span in MarkdownSyntax.Backticked().Matches(input: line)) {
                     var content = span.Groups[1].Value;
 
                     if (DocsSymbols.CitedName(span: content) is { } name) {
@@ -422,8 +447,15 @@ public static class DocsLinksCommand {
                         }
                     }
 
-                    if (corpus && (rot.Branch(span: content) is { } branchMessage)) {
-                        failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchMessage}"));
+                    if (corpus && (rot.Branch(span: content) is { } branchFinding)) {
+                        reportedBranches ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                        if (reportedBranches.Add(item: content)) {
+                            if (branchFinding.IsFailure) {
+                                failures.Add(item: ("branch", $"{document}:{lineNumber}: {branchFinding.Message}"));
+                            } else {
+                                advisories.Add(item: $"{document}:{lineNumber}: {branchFinding.Message}");
+                            }
+                        }
                     }
                 }
 
@@ -511,6 +543,35 @@ public static class DocsLinksCommand {
             }
         }
 
+        // Always index the whole corpus for duplicates; when documents were named, report only groups touching them.
+        if (DocsCorpus.TryEnumerate(
+            documents: out var corpusDocuments,
+            error: out _,
+            repositoryRoot: repositoryRoot
+        )) {
+            foreach (var corpusDocument in corpusDocuments) {
+                if (!indexedForDuplicates.Add(item: corpusDocument)) {
+                    continue;
+                }
+
+                var fullPath = Path.Combine(
+                    path1: repositoryRoot,
+                    path2: corpusDocument
+                );
+
+                if (File.Exists(path: fullPath)) {
+                    duplicates.AddDocument(
+                        document: corpusDocument,
+                        lines: File.ReadAllLines(path: fullPath)
+                    );
+                }
+            }
+        }
+
+        foreach (var (category, message) in duplicates.Findings(filterDocuments: requestedDocuments)) {
+            failures.Add(item: (category, message));
+        }
+
         var elapsed = Stopwatch.GetElapsedTime(startingTimestamp: started);
         var byCategory = failures.GroupBy(keySelector: static failure => failure.Category)
             .OrderBy(
@@ -580,10 +641,16 @@ public static class DocsLinksCommand {
             the code spells in a string literal under src/ (a protocol revision); a commit SHA, a
             run of 7 to 40 hex characters on a line that speaks of commits, merges or tips; a path
             to a concrete entry under .claude/scratch/, a jobs/ directory or AppData/Local/Temp; a
-            code span naming a branch (shaped like an existing one, or called a branch) that exists
-            neither locally nor on a remote. These policy checks apply only to corpus pages.
+            branch name (derived from current refs and HEAD's merge history) that landed in history
+            and no ref holds (an absent branch never seen in history is an advisory); a Status or
+            non-first State table column on any corpus page; done work left in docs/plans/ (a done
+            word in a heading, list item, table cell or bold/parenthesised paragraph opener, or a
+            checked [x] task box); and any sentence of at least 20 words duplicated across two or
+            more corpus pages (link targets, emphasis and whitespace normalized in memory; generated
+            sections and fences skipped, reported once per group).
+            These policy checks apply only to corpus pages.
             A line citation in a durable corpus page is advisory: cite a symbol instead.
-            Nothing is recorded: every check reads the current tree and refs.
+            Nothing is recorded: every check reads the current tree, refs and HEAD's merge history.
             Branch names are not checked when no remote-tracking branch exists.
 
             Every prose path:line, path:start-end and path#Lline citation is checked against HEAD,
@@ -618,6 +685,7 @@ public static class DocsLinksCommand {
 
                 return Run(
                     documents: documents,
+                    namedSubset: true,
                     repositoryRoot: repositoryRoot
                 );
             }
