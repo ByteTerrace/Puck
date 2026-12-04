@@ -560,14 +560,6 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
 
         return true;
     }
-    // Splices ` instance:<name>` just inside a bracketed echo's closing ']' — the same surgery WithPerceptionAnchor
-    // uses for anchor=body:<n>, reused here because an instance-targeted read has no perception anchor to report but
-    // still owes the caller which instance answered.
-    private static string WithInstanceTag(string text, string instanceName) => CommandEcho.SpliceTag(
-        prefix: WorldArgs.InstanceTokenPrefix,
-        text: text,
-        value: instanceName
-    );
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {

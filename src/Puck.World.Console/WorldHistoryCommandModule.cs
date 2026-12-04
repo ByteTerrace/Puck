@@ -354,9 +354,7 @@ public sealed partial class WorldHistoryCommandModule(IWorldConsoleAuthority aut
             row: row
         );
 
-        return ((WorldDefinitionLoader.IsBootInstance(name: row.Name) || string.IsNullOrEmpty(value: result.Output))
-            ? result
-            : (result with { Output = CommandEcho.SpliceTag(prefix: WorldArgs.InstanceTokenPrefix, text: result.Output, value: row.Name) }));
+        return (result with { Output = WorldArgs.TagInstance(instance: row.Name, text: result.Output) });
     }
     private static CommandResult Run(CommandContext context, WorldInstance row, WorldHistory history, WireArgs args) {
         var operates = Operates(context: context);

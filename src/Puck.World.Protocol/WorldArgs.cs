@@ -90,6 +90,16 @@ public static class WorldArgs {
         return true;
     }
 
+    /// <summary>Tags a bracketed echo with the running instance that answered it: <c> instance:&lt;name&gt;</c> spliced
+    /// just inside its closing bracket (<see cref="CommandEcho.SpliceTag(string, string, string)"/>), the token a script
+    /// copies back to address the same instance. The boot instance's echo, and an echo for no instance, are returned
+    /// unchanged.</summary>
+    /// <param name="text">The bracketed echo.</param>
+    /// <param name="instance">The answering instance's name, or <see langword="null"/> for none.</param>
+    /// <returns>The tagged echo, or <paramref name="text"/> unchanged.</returns>
+    public static string TagInstance(string text, string? instance) => (((instance is null) || WorldDefinitionLoader.IsBootInstance(name: instance) || string.IsNullOrEmpty(value: text))
+        ? text
+        : CommandEcho.SpliceTag(prefix: InstanceTokenPrefix, text: text, value: instance));
     /// <summary>The reserved trailing-token prefix every instance-addressed verb shares (case-insensitive match): the
     /// one a schedule row names its world with.</summary>
     public const string InstanceTokenPrefix = WorldScheduleCommands.WorldTokenPrefix;

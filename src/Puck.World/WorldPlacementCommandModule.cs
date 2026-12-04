@@ -587,18 +587,8 @@ internal sealed partial class WorldPlacementCommandModule(WorldServer server, Wo
 
         return (error is null);
     }
-    // Splices ` instance:<name>` just inside a bracketed echo's closing ']' — the same surgery
-    // PlayerCommandModule.WithInstanceTag uses, so a script can tell which instance answered. A no-op for the boot
-    // instance (null): its own echoes carry no tag.
-    private static string WithInstanceTag(string text, WorldInstance? instance) =>
-        ((instance is not null)
-            ? CommandEcho.SpliceTag(
-                prefix: WorldArgs.InstanceTokenPrefix,
-                text: text,
-                value: instance.Name
-            )
-            : text
-        );
+    // Tags an answer with the named instance that gave it (WorldArgs.TagInstance); the boot world's (null) carries none.
+    private static string WithInstanceTag(string text, WorldInstance? instance) => WorldArgs.TagInstance(instance: instance?.Name, text: text);
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {

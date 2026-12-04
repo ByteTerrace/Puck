@@ -53,11 +53,8 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
 
     // One row's reload in flight: the row and its door's pending reload.
     private readonly record struct RowReload(WorldInstance Row, WorldReloadDoor.Pending Pending) {
-        public bool Boot => WorldDefinitionLoader.IsBootInstance(name: Row.Name);
         // A row's answer as the verb prints it: the boot row's as it stands, another row's tagged with its name.
-        public CommandResult Tagged(CommandResult result) => ((Boot || string.IsNullOrEmpty(value: result.Output))
-            ? result
-            : (result with { Output = CommandEcho.SpliceTag(prefix: WorldArgs.InstanceTokenPrefix, text: result.Output, value: Row.Name) }));
+        public CommandResult Tagged(CommandResult result) => (result with { Output = WorldArgs.TagInstance(instance: Row.Name, text: result.Output) });
     }
 
     /// <summary>The verb's forms: every running row, or the one a trailing <c>instance:</c> token names.</summary>

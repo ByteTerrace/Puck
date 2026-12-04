@@ -28,13 +28,6 @@ public sealed class WorldSeatAuthorityRouter {
     /// changed since the last delivery. A claim published while nothing subscribes owes no edge.</summary>
     public event Action<int>? RouteChanged;
 
-    // Splices ` instance:<name>` just inside a bracketed echo's closing ']' — the same surgery the world's own
-    // instance-addressed verbs use, so a routed answer reports which instance answered.
-    private static string WithInstanceTag(string text, string instanceName) => CommandEcho.SpliceTag(
-        prefix: WorldArgs.InstanceTokenPrefix,
-        text: text,
-        value: instanceName
-    );
     // Records a published claim change: the presentation watch moves at once, and the edge waits for the presentation
     // thread's next delivery.
     private void Owe(int slot) {
@@ -206,22 +199,9 @@ public sealed class WorldSeatAuthorityRouter {
         }
 
         var routed = default(CommandResult);
-        var tag = ((tagInstance && !WorldDefinitionLoader.IsBootInstance(name: route.Endpoint.Identity))
-            ? route.Endpoint.Identity
-            : null
-        );
+        var tag = (tagInstance ? route.Endpoint.Identity : null);
 
-        void Complete(QueryAnswer answer) {
-            var text = ((tag is { } instanceName)
-                ? WithInstanceTag(
-                    text: answer.Text,
-                    instanceName: instanceName
-                )
-                : answer.Text
-            );
-
-            routed = new CommandResult(Output: text) { IsError = answer.Refused };
-        }
+        void Complete(QueryAnswer answer) => routed = new CommandResult(Output: WorldArgs.TagInstance(instance: tag, text: answer.Text)) { IsError = answer.Refused };
 
         route.Endpoint.Submissions.Query(
             completion: Complete,

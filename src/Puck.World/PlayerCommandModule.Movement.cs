@@ -1185,9 +1185,9 @@ internal sealed partial class PlayerCommandModule {
                 query: new WorldQuery.PlayerWhere(Index: instanceBody)
             );
 
-            return new CommandResult(Output: WithInstanceTag(
-                text: instanceAnswer.Text,
-                instanceName: instance.Name
+            return new CommandResult(Output: WorldArgs.TagInstance(
+                instance: instance.Name,
+                text: instanceAnswer.Text
             )) {
                 IsError = instanceAnswer.Refused,
             };
@@ -1303,7 +1303,7 @@ internal sealed partial class PlayerCommandModule {
                 query: new WorldQuery.PlayerPlace(Index: instanceBody)
             );
 
-            return new CommandResult(Output: WithInstanceTag(text: instanceAnswer.Text, instanceName: instance.Name)) { IsError = instanceAnswer.Refused };
+            return new CommandResult(Output: WorldArgs.TagInstance(instance: instance.Name, text: instanceAnswer.Text)) { IsError = instanceAnswer.Refused };
         }
 
         if (instanceTarget.EffectiveCount > 1) {
