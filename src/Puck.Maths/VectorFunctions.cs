@@ -51,6 +51,18 @@ public static class VectorFunctions {
         y: rotation.Y,
         z: rotation.Z
     ));
+    /// <summary>Returns the largest component of <paramref name="value"/>: a box's longest side from its extent, or a
+    /// lattice's coarsest spacing from its cell. The float twin of <see cref="FixedVector3.MaxComponent"/>.</summary>
+    /// <param name="value">The vector.</param>
+    /// <returns><c>Max(X, Max(Y, Z))</c> by <see cref="MathF.Max(float, float)"/>, which answers NaN when any component
+    /// is NaN.</returns>
+    public static float MaxComponent(Vector3 value) => MathF.Max(x: value.X, y: MathF.Max(x: value.Y, y: value.Z));
+    /// <summary>Returns the smallest component of <paramref name="value"/>: a lattice's finest spacing from its cell, or
+    /// a box's shortest side from its extent.</summary>
+    /// <param name="value">The vector.</param>
+    /// <returns><c>Min(X, Min(Y, Z))</c> by <see cref="MathF.Min(float, float)"/>, which answers NaN when any component
+    /// is NaN.</returns>
+    public static float MinComponent(Vector3 value) => MathF.Min(x: value.X, y: MathF.Min(x: value.Y, y: value.Z));
     /// <summary>Reduces an angle onto <c>(−π, π]</c>.</summary>
     /// <typeparam name="T">The IEEE 754 floating-point type.</typeparam>
     /// <param name="radians">The angle in radians.</param>

@@ -11,25 +11,30 @@ namespace Puck.World;
 
 // What each world shows of itself to a far viewer (SdfFarProduct), one product per world a sky view asks for
 // (InfinityViewSpec.FarProduct), answered once per version of that world's definition and shared by every sky view that
-// asks for it. The mesh library's store keeps a product under the name of what it is derived from, so a product is derived
-// (clustered and levelled) only where the store holds none, and the log line of each says which: a shipped cache or an
-// earlier run on the machine makes it a read.
+// asks for it. The mesh library's store keeps a product under the name of the world's plan (SdfFarProduct.Take), so each
+// version is first named and read: from the frame of a residency the presentation holds of the world anyway, or, for a
+// world none holds, from a probe that composes the world's frame on the CPU and makes no residency. A stored product is
+// installed straight away, with no bake and no far tier, and the log line of each says whether it was stored or derived.
 //
-// A product is taken from one residency of its world, its source, found at one door (FarSourceOf): the boot world's own
-// residency, or the residency of the scene the presentation renders that world's endpoint with (a door's glass onto it,
-// or a seat presented there), so a world resident anyway makes no second residency for its product. While the product is
-// owed the source's bake demands the world's far tier (SdfMeshPathBake.FarDemand) beside what its views demand, and the
-// product is taken once that tier has landed, so a world's residency demand is the union of its views' and a sky view
-// demands only that world's far tier. A sky view of a world with a source draws its fallback until the product is built.
-// Only a world no residency here holds is drawn by the sky view's own residency until then, and that residency demands
-// the far tier alone (its views see the world a few pixels wide), so it is the product's source; it goes once the view
-// draws the product. A world nothing views from afar and whose document offers none builds no product.
+// Only a version the store misses is derived. A product is then taken from one residency of its world, its source, found
+// at one door (FarSourceOf): the boot world's own residency, or the residency of the scene the presentation renders that
+// world's endpoint with (a door's glass onto it, or a seat presented there), so a world resident anyway makes no second
+// residency for its product. While the product is owed the source's bake demands the world's far tier
+// (SdfMeshPathBake.FarDemand) beside what its views demand, and the product is taken once that tier has landed, so a
+// world's residency demand is the union of its views' and a sky view demands only that world's far tier. A sky view of a
+// world with a source draws its fallback until the product is built. A sky view of a world no residency holds draws its
+// fallback while the store is read, and on a miss is drawn by its own residency until the product is built; that
+// residency demands the far tier alone (its views see the world a few pixels wide), so it is the product's source; it
+// goes once the view draws the product. A world nothing views from afar and whose document offers none builds no product.
 //
-// Invariant: a far entry draws only a product built from the document version its source residency's world holds now.
-// Enforced at the one door that hands a product to the plan, FarProductOf, which answers only a product whose version is
-// its source mirror's current one; the plan replaces an entry whose product is no longer that answer (ReplanInfinity,
+// Invariant: a far entry draws only a product built from the document version its source's world holds now. Enforced at
+// the one door that hands a product to the plan, FarProductOf, which answers only a product whose version is its source
+// mirror's current one; the plan replaces an entry whose product is no longer that answer (ReplanInfinity,
 // InfinityInputsMoved). The viewer's own mirror of the world is not asked: two mirrors of one world receive an install
 // at different moments, and the product follows the residency it is built from.
+//
+// Invariant: a bake carries far demand only while a product is derived from it. Enforced by HoldFarTier, the only writer
+// of SdfMeshPathBake.FarDemand, which PublishFarProduct calls with options only for a version the store missed.
 //
 // Invariant: a product's claim on its mesh is released once, after the last plan that draws it has let it go. A product
 // leaves its state only through Retire, and ReleaseRetiredFarProducts, run each reconcile, disposes a retired product
@@ -41,12 +46,16 @@ public sealed partial class WorldScreenBinder {
 
     private readonly Dictionary<string, FarProductState> m_farProducts = new(comparer: StringComparer.Ordinal);
     private readonly List<SdfFarProduct> m_retiredFarProducts = [];
-    // Moves whenever any product installs, so a root planned before it replans once (InfinityInputsMoved).
+    // Moves whenever any product installs or the store misses one, so a root planned before it replans once
+    // (InfinityInputsMoved).
     private long m_farVersion;
-    // The builds started, and of those that kept a product, how many this process derived and how many the store answered.
+    // The store reads and builds started; of the products kept, how many this process derived and how many the store
+    // answered; and how many reads the store missed.
+    private long m_farReads;
     private long m_farBuilds;
     private long m_farDerived;
     private long m_farStored;
+    private long m_farMisses;
     // The worlds the current plans draw from their far product, each with the session its latest plan observes it
     // through (InfinityRoot.FarWants), gathered each reconcile. The boot world builds its product only when it declares
     // render.farProduct or is among them: a world nothing views from afar builds none.
@@ -78,14 +87,24 @@ public sealed partial class WorldScreenBinder {
         return null;
     }
     // Whether a view of a world draws its fallback rather than the world whole until the world's product is built: a
-    // residency the presentation holds anyway is its source (FarSourceOf), and no build has yet finished for the version
-    // that residency's world holds, after which a build that kept nothing leaves the view drawing the world whole.
-    private bool FarWaits(string instance, WorldObservedSession? hosted) =>
-        ((FarSourceOf(hosted: hosted, instance: instance) is { } source)
-            && !(m_farProducts.TryGetValue(key: instance, value: out var state) && (state.BuiltFor == source.Mirror.Document.Version)));
+    // residency the presentation holds anyway is its source (FarSourceOf), or no residency holds the world and the store
+    // has not yet answered for the version its mirror holds, and no build has yet finished for that version, after which a
+    // build that kept nothing leaves the view drawing the world whole. A sky view already drawing the world whole keeps
+    // drawing it while a later version is read.
+    private bool FarWaits(string instance, WorldObservedSession? hosted) {
+        var resident = FarSourceOf(hosted: hosted, instance: instance);
+
+        if ((resident?.Mirror ?? hosted?.Mirror) is not { } mirror) { return false; }
+
+        var version = mirror.Document.Version;
+        var state = m_farProducts.GetValueOrDefault(key: instance);
+
+        if ((state is not null) && (state.BuiltFor == version)) { return false; }
+        return ((resident is not null) || ((state?.MissedFor != version) && (FarLayerSourceOf(instance: instance) is null)));
+    }
     // Sets the far demand a world's product owes on the bake of the residency it is taken from, letting go of the demand
     // it set on any other: the only writer of SdfMeshPathBake.FarDemand, so a residency demands the far tier only while a
-    // product is owed from it. A null residency lets go of every demand the state set.
+    // product is derived from it. A null residency lets go of every demand the state set.
     private static void HoldFarTier(FarProductState state, SdfWorldResidency? residency, SdfFarProductOptions? options) {
         if (!ReferenceEquals(objA: state.Held, objB: residency) && (state.Held is { IsReleased: false } held)) { held.MeshPathBake.FarDemand = null; }
         state.Held = residency;
@@ -102,9 +121,9 @@ public sealed partial class WorldScreenBinder {
         return null;
     }
 
-    // Builds each product whose source's far tier has landed and whose world's version it does not hold, installs each
-    // build that finished, and lets go of the far demand of every world no plan asks for. Runs once a reconcile, on the
-    // frame thread, before the roots follow their inputs.
+    // Reads each product whose world's version the store has not answered for, builds each the store missed whose source's
+    // far tier has landed, installs each read or build that finished, and lets go of the far demand and the probe of every
+    // world no plan asks for. Runs once a reconcile, on the frame thread, before the roots follow their inputs.
     private void PublishFarProducts() {
         if ((m_renderProbe is { } probe) && (probe.FarProducts is null)) { probe.FarProducts = DescribeFarProducts; }
         ReleaseRetiredFarProducts();
@@ -121,7 +140,10 @@ public sealed partial class WorldScreenBinder {
             if (instance != WorldDefinitionLoader.BootInstanceName) { PublishFarProduct(instance: instance, hosted: hosted); }
         }
         foreach (var (instance, state) in m_farProducts) {
-            if (!m_farWanted.ContainsKey(key: instance) && (instance != WorldDefinitionLoader.BootInstanceName)) { HoldFarTier(options: null, residency: null, state: state); }
+            if (!m_farWanted.ContainsKey(key: instance) && (instance != WorldDefinitionLoader.BootInstanceName)) {
+                HoldFarTier(options: null, residency: null, state: state);
+                state.ReleaseProbe();
+            }
         }
     }
     private void PublishFarProduct(string instance, WorldObservedSession? hosted) {
@@ -132,52 +154,39 @@ public sealed partial class WorldScreenBinder {
 
         var resident = FarSourceOf(hosted: hosted, instance: instance);
         var source = (resident ?? FarLayerSourceOf(instance: instance));
+        var mirror = (source?.Mirror ?? hosted?.Mirror);
 
         // A residency of the world appearing or going changes whether its views wait for the product (FarWaits).
         if (state.Resident != (resident is not null)) {
             state.Resident = (resident is not null);
             m_farVersion++;
         }
-        if (source is { } found) { state.Source = found.Mirror; }
-        if (state.Building is { } building) {
-            if (!building.IsCompleted) { return; }
-            state.Building = null;
-            if (building.IsCompletedSuccessfully) {
-                state.RetrySeconds = 0;
-                // The product of the version before is let go whether or not this version kept one.
-                Retire(state: state);
-                if (building.Result is { } built) {
-                    state.Product = built;
-                    state.Revision = state.BuildingRevision;
-                    if (built.Derived) { m_farDerived++; } else { m_farStored++; }
-                    Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} {built}]"));
-                }
-            } else if ((building.Exception is { } refusal) && (HostMemoryRefusedException.Of(exception: refusal) is { } refused)) {
-                // The account had no room for the product's workspace: nothing was kept, and the product is asked again
-                // after a wait, as a bake's group is readmitted, rather than marked built with nothing to show.
-                state.RetrySeconds = ExponentialBackoff.Next(ceiling: FarRetryCeilingSeconds, current: state.RetrySeconds, first: FarRetrySeconds);
-                state.RetryAt = (Stopwatch.GetTimestamp() + (state.RetrySeconds * Stopwatch.Frequency));
-                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} waits {state.RetrySeconds} s for memory: {refused.Message}]"));
-                return;
-            } else if (building.Exception is { } fault) {
-                state.Fault = fault.GetBaseException().Message;
-                EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: {instance} build failed: {state.Fault}]");
-            }
-            state.BuiltFor = state.BuildingRevision;
-            // Every finished build moves the version, so a view waiting on it replans: to the product, or to the world
-            // whole when the build kept nothing.
-            m_farVersion++;
+        if (mirror is not null) { state.Source = mirror; }
+        if (!InstallRead(instance: instance, state: state) || !InstallBuild(instance: instance, state: state)) { return; }
+        // One answer a version: a version read or built, whether or not it kept anything, is not asked again until the
+        // world changes, and nothing is demanded for it.
+        if ((mirror is null) || !mirror.Document.Version.IsDelivered || (state.BuiltFor == mirror.Document.Version)) {
+            HoldFarTier(options: null, residency: null, state: state);
+            state.ReleaseProbe();
+            return;
         }
-        // One build a version: a version whose build failed or kept nothing is not built again until the world changes, and
-        // its source demands nothing more for it.
-        if ((source is not ({ } mirror, { } residency)) || (state.BuiltFor == mirror.Document.Version)) {
+        if (Stopwatch.GetTimestamp() < state.RetryAt) { return; }
+
+        var version = mirror.Document.Version;
+        var options = OptionsOf(render: mirror.Definition.Render);
+
+        if (state.MissedFor != version) {
+            // The version is named and read before anything is baked for it, so a stored product costs no bake.
+            HoldFarTier(options: null, residency: null, state: state);
+            ReadFarProduct(hosted: hosted, instance: instance, mirror: mirror, options: options, source: source?.Residency, state: state);
+            return;
+        }
+        state.ReleaseProbe();
+        if (source is not ({ } sourceMirror, { } residency)) {
             HoldFarTier(options: null, residency: null, state: state);
             return;
         }
-        var options = OptionsOf(render: mirror.Definition.Render?.FarProduct);
-
         HoldFarTier(options: options, residency: residency, state: state);
-        if (Stopwatch.GetTimestamp() < state.RetryAt) { return; }
         // The product reads the residency until it is taken: one the sight judges, or one parked, is wanted meanwhile, so it
         // neither parks with its far tier unbaked nor stays parked while the product is owed.
         if (residency.Sighted || residency.IsParked) { residency.Want(consumer: instance, why: "far-product"); }
@@ -185,16 +194,126 @@ public sealed partial class WorldScreenBinder {
         // parked with its bake stopped, or holding a group under its far tier would leave out or coarsen what it owes.
         if (residency.IsParked || residency.MeshesArriving || (residency.Frame is not { } frame) || !residency.MeshPathBake.FarTierLanded()) { return; }
         var bake = residency.MeshPathBake;
-        var inputs = SdfFarProduct.Take(bake: bake, frame: frame, options: options);
 
-        if (inputs is null) { return; }
+        if (SdfFarProduct.Take(bake: bake, frame: frame, options: options) is not { } inputs) { return; }
 
         var library = MeshLibrary;
         var identity = bake.Identity.Value;
 
-        state.BuildingRevision = mirror.Document.Version;
+        state.BuildingRevision = sourceMirror.Document.Version;
         state.Building = Task.Run(function: () => SdfFarProduct.Build(identity: identity, inputs: inputs, library: library));
         m_farBuilds++;
+    }
+    // Names a world's product from a frame of it and reads it from the store, on a worker: the frame of the residency the
+    // product would be taken from, or, for a world no residency holds, of the state's probe, which composes the world on
+    // the CPU and makes no residency. A world observed through a session that may show it nothing is not probed.
+    private void ReadFarProduct(string instance, WorldObservedSession? hosted, WorldSessionMirror mirror, SdfFarProductOptions options, SdfWorldResidency? source, FarProductState state) {
+        if ((MeshLibrary is not { } library) || (m_viewPipelines is null)) {
+            // Nothing could be read: the version is derived, as a miss is.
+            Missed(instance: instance, key: null, state: state, version: mirror.Document.Version);
+            return;
+        }
+
+        SdfFrame? frame;
+
+        if (source is not null) {
+            state.ReleaseProbe();
+            frame = source.Frame;
+        } else {
+            if ((hosted is null) || (AccessOf(observation: hosted.Observation) == WorldSessionAccess.None)) { return; }
+            state.Probe ??= new FarProbe(emitter: new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs) {
+                SkyLayers = SkyLayers,
+                Session = Settings,
+            });
+            frame = state.Probe.Capture();
+        }
+        if ((frame is null) || (SdfFarProduct.Take(frame: frame, options: options) is not { } inputs)) { return; }
+
+        // The identity the product is kept under: its source's bake's, or for a world no residency holds, the one the
+        // residency a miss makes would bake under (InfinityResidencyOf starts it from the same kernels).
+        var kernels = ((source is not null) ? null : ViewKernels());
+        var identity = (source?.MeshPathBake.Identity.Value);
+
+        state.ReadingRevision = mirror.Document.Version;
+        state.Reading = Task.Run(function: () => {
+            var key = inputs.Key;
+            var held = SdfFarProduct.Read(identity: (identity ?? SdfMeshStore.IdentityOf(kernels: kernels!).Value),
+                inputs: inputs, library: library, product: out var product);
+
+            return new FarRead(Held: held, Key: key, Product: product);
+        });
+        m_farReads++;
+    }
+    // Installs the store's answer once its read finished: a stored product, or a version the store holds no product for
+    // (Missed). Returns whether the state may go on to its next step: no read is in flight, and the account refused none
+    // whose wait still runs.
+    private bool InstallRead(string instance, FarProductState state) {
+        if (state.Reading is not { } reading) { return true; }
+        if (!reading.IsCompleted) { return false; }
+        state.Reading = null;
+        state.ReleaseProbe();
+        if (reading.IsCompletedSuccessfully) {
+            var read = reading.Result;
+
+            state.RetrySeconds = 0;
+            if (!read.Held) {
+                Missed(instance: instance, key: read.Key, state: state, version: state.ReadingRevision);
+                return true;
+            }
+            Retire(state: state);
+            if (read.Product is { } product) { Install(instance: instance, product: product, revision: state.ReadingRevision, state: state); }
+            state.BuiltFor = state.ReadingRevision;
+            m_farVersion++;
+            return true;
+        }
+        if (Refused(fault: reading.Exception, instance: instance, state: state)) { return false; }
+        // A read that failed is answered as a miss: the version is derived.
+        Missed(instance: instance, key: null, state: state, version: state.ReadingRevision);
+        return true;
+    }
+    // Installs a build once it finished. Returns whether the state may go on to its next step, as InstallRead does.
+    private bool InstallBuild(string instance, FarProductState state) {
+        if (state.Building is not { } building) { return true; }
+        if (!building.IsCompleted) { return false; }
+        state.Building = null;
+        if (building.IsCompletedSuccessfully) {
+            state.RetrySeconds = 0;
+            // The product of the version before is let go whether or not this version kept one.
+            Retire(state: state);
+            if (building.Result is { } built) { Install(instance: instance, product: built, revision: state.BuildingRevision, state: state); }
+        } else if (Refused(fault: building.Exception, instance: instance, state: state)) {
+            return false;
+        } else if (building.Exception is { } fault) {
+            state.Fault = fault.GetBaseException().Message;
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: {instance} build failed: {state.Fault}]");
+        }
+        state.BuiltFor = state.BuildingRevision;
+        // Every finished build moves the version, so a view waiting on it replans: to the product, or to the world
+        // whole when the build kept nothing.
+        m_farVersion++;
+        return true;
+    }
+    private void Install(string instance, SdfFarProduct product, WorldDocumentVersion revision, FarProductState state) {
+        state.Product = product;
+        state.Revision = revision;
+        if (product.Derived) { m_farDerived++; } else { m_farStored++; }
+        Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} {product}]"));
+    }
+    // Records that the store holds no product of a version, which is then derived; views waiting on the read replan.
+    private void Missed(string instance, UInt128? key, FarProductState state, WorldDocumentVersion version) {
+        state.MissedFor = version;
+        m_farMisses++;
+        m_farVersion++;
+        Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} {((key is { } named) ? $"key={named:x32} " : string.Empty)}missed: derived from its far tier]"));
+    }
+    // Whether a read or build failed because the account had no room for it: nothing was kept, and it is asked again after
+    // a wait, as a bake's group is readmitted, rather than marked answered with nothing to show.
+    private static bool Refused(AggregateException? fault, string instance, FarProductState state) {
+        if ((fault is null) || (HostMemoryRefusedException.Of(exception: fault) is not { } refused)) { return false; }
+        state.RetrySeconds = ExponentialBackoff.Next(ceiling: FarRetryCeilingSeconds, current: state.RetrySeconds, first: FarRetrySeconds);
+        state.RetryAt = (Stopwatch.GetTimestamp() + (state.RetrySeconds * Stopwatch.Frequency));
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.far: {instance} waits {state.RetrySeconds} s for memory: {refused.Message}]"));
+        return true;
     }
     // Takes a state's product out of it, to be released once no plan draws it.
     private void Retire(FarProductState state) {
@@ -217,43 +336,83 @@ public sealed partial class WorldScreenBinder {
             product.Dispose();
         }
     }
-    // Releases every product's claim, at the binder's end, after the residencies that drew them are gone.
+    // Releases every product's claim, at the binder's end, after the residencies that drew them are gone: a read or build
+    // still running releases the product it answers when it finishes.
     private void DisposeFarProducts() {
-        foreach (var state in m_farProducts.Values) { Retire(state: state); }
+        foreach (var state in m_farProducts.Values) {
+            Retire(state: state);
+            state.ReleaseProbe();
+            _ = state.Reading?.ContinueWith(continuationAction: static read => read.Result.Product?.Dispose(), continuationOptions: TaskContinuationOptions.OnlyOnRanToCompletion);
+            _ = state.Building?.ContinueWith(continuationAction: static build => build.Result?.Dispose(), continuationOptions: TaskContinuationOptions.OnlyOnRanToCompletion);
+        }
         foreach (var product in m_retiredFarProducts) { product.Dispose(); }
         m_retiredFarProducts.Clear();
         m_farProducts.Clear();
     }
-    private static SdfFarProductOptions OptionsOf(WorldFarProduct? render) => ((render is null)
-        ? new SdfFarProductOptions()
-        : new SdfFarProductOptions(Cell: render.Cell, MinimumSize: render.MinimumSize));
+    // What a world's product keeps, as its document offers it, at the far distance the world is planned at: its own, never
+    // a viewer's (SdfFarProductOptions.FarDistance).
+    private static SdfFarProductOptions OptionsOf(WorldRenderDefaults? render) {
+        var far = ((render is null) ? SdfFrame.DefaultFarDistance : WorldRenderFarDistance.Resolve(defaults: render));
+
+        return ((render?.FarProduct is not { } offered)
+            ? new SdfFarProductOptions(FarDistance: far)
+            : new SdfFarProductOptions(Cell: offered.Cell, FarDistance: far, MinimumSize: offered.MinimumSize));
+    }
     private string DescribeFarProducts() {
-        if (m_farProducts.Count == 0) { return $"far products: none, builds={m_farBuilds}"; }
-        var lines = new List<string> { string.Create(provider: CultureInfo.InvariantCulture, handler: $"far products: {m_farProducts.Count}, builds={m_farBuilds} derived={m_farDerived} stored={m_farStored}") };
+        if (m_farProducts.Count == 0) { return $"far products: none, reads={m_farReads} builds={m_farBuilds}"; }
+        var lines = new List<string> { string.Create(provider: CultureInfo.InvariantCulture, handler: $"far products: {m_farProducts.Count}, reads={m_farReads} missed={m_farMisses} builds={m_farBuilds} derived={m_farDerived} stored={m_farStored}") };
 
         foreach (var (instance, state) in m_farProducts.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal)) {
             lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
-                handler: $"  {instance}: version={state.Revision.Sequence} {(((object?)state.Product) ?? "none")}{((state.Building is null) ? string.Empty : " building")}{((state.Fault is null) ? string.Empty : $" fault={state.Fault}")}"));
+                handler: $"  {instance}: version={state.Revision.Sequence} {(((object?)state.Product) ?? "none")}{((state.Reading is null) ? string.Empty : " reading")}{((state.Probe is null) ? string.Empty : " probing")}{((state.Building is null) ? string.Empty : " building")}{((state.Fault is null) ? string.Empty : $" fault={state.Fault}")}"));
         }
         return string.Join(separator: Environment.NewLine, values: lines);
     }
+    // The store's answer for a version: whether it holds the product, and the product when it holds one with triangles.
+    private readonly record struct FarRead(UInt128 Key, bool Held, SdfFarProduct? Product);
+    // A composition of a world no residency holds, made only to name its far product: its frames are composed on the CPU
+    // and drawn by nothing, so it bakes and uploads nothing.
+    private sealed class FarProbe(WorldSessionSceneEmitter emitter) : IDisposable {
+        private readonly SdfCompositionFrameSource m_source = new(dresser: emitter, emitters: [emitter], storage: SdfCompositionFrameSource.ProcessStorage);
+
+        // The world's frame once its program is built for its content, or null while it builds.
+        public SdfFrame? Capture() {
+            var frame = m_source.CaptureFrame(deltaSeconds: 0f, height: 1u, interpolationAlpha: 0f, width: 1u);
+
+            return ((m_source.Waiting is null) ? frame : null);
+        }
+        public void Dispose() {
+            m_source.Dispose();
+            emitter.Dispose();
+        }
+    }
     private sealed class FarProductState {
         public SdfFarProduct? Product { get; set; }
-        // The mirror of the world the source residency draws, whose document version the product is judged by.
+        // The mirror of the world the product is named from, whose document version the product is judged by.
         public WorldSessionMirror? Source { get; set; }
         // The residency whose bake holds the product's far demand (HoldFarTier), and whether the source is a residency
         // the presentation holds anyway rather than a sky view's own (FarSourceOf).
         public SdfWorldResidency? Held { get; set; }
         public bool Resident { get; set; }
-        // The definition revision the product was built from, the one its build is building from, and the last one a
-        // build finished for (whether or not it kept anything).
+        // The composition that names the product of a world no residency holds, while its read is owed.
+        public FarProbe? Probe { get; set; }
+        // The definition revision the product was built from, the one its read and its build are answering for, the last
+        // one a read or build finished for (whether or not it kept anything), and the last one the store missed.
         public WorldDocumentVersion Revision { get; set; }
+        public WorldDocumentVersion ReadingRevision { get; set; }
         public WorldDocumentVersion BuildingRevision { get; set; }
         public WorldDocumentVersion BuiltFor { get; set; }
+        public WorldDocumentVersion? MissedFor { get; set; }
+        public Task<FarRead>? Reading { get; set; }
         public Task<SdfFarProduct?>? Building { get; set; }
         public string? Fault { get; set; }
-        // The wait after the account last refused the build's workspace, and the timestamp it ends at.
+        // The wait after the account last refused a read or build, and the timestamp it ends at.
         public long RetrySeconds { get; set; }
         public long RetryAt { get; set; }
+
+        public void ReleaseProbe() {
+            Probe?.Dispose();
+            Probe = null;
+        }
     }
 }

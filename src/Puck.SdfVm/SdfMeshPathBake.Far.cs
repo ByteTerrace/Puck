@@ -1,25 +1,28 @@
+using Puck.Maths;
+
 namespace Puck.SdfVm;
 
-// The far tier: what a far product (SdfFarProduct) reads of the world this bake draws. While a product is owed from the
-// bake's residency (FarDemand), every group the product can read (a static, opaque, undisplaced group) is demanded at
-// least at its far tier (SdfMeshTier.Far): the coarser of its floor and the rung under half the product's cell, its
-// coarsest rung where its box stays under the product's least size. That demand joins the views' demand as one more
-// demand point would, the finer of the two winning (DemandedTierOf), so a residency's demand is the union of its views'
-// and a far viewer's, and a far viewer's never asks more than the far tier.
+// The far tier: what a far product (SdfFarProduct) derives from when the store holds none. While a product is owed from
+// the bake's residency (FarDemand), every group a product reads (SdfFarProduct.Reads) is demanded at least at its far tier
+// (SdfMeshTier.Far): the coarser of its floor and the rung under half the product's cell, its coarsest rung where its box
+// stays under the product's least size. That demand joins the views' demand as one more demand point would, the finer of
+// the two winning (DemandedTierOf), so a residency's demand is the union of its views' and a far viewer's, and a far
+// viewer's never asks more than the far tier. A product the store holds is read before any demand is set (its name is
+// the world's plan, SdfFarProduct.Take), so a bake carries far demand only while a product is derived from it.
 //
 // Invariant: a product is taken only once every group it reads draws a mesh at its far tier or finer, or the detail has
 // settled against the far demand (FarTierLanded), so a group a view left at a coarser rung (one out of every view's
 // frustum) enters a product at that rung only where the budget held its far tier back. Enforced at the one door that
-// hands a product its inputs, the presentation's PublishFarProduct, which asks FarTierLanded first.
+// hands a product a bake's meshes, the presentation's PublishFarProduct, which asks FarTierLanded first.
 public sealed partial class SdfMeshPathBake {
     // The far product the bake's residency owes, or null; whether it moved since the tier decisions last attended to it.
     private SdfFarProductOptions? m_farDemand;
     private int m_farDemandMoved;
 
     /// <summary>Gets or sets the far product the bake's residency owes (<see cref="SdfFarProduct"/>): while set, every
-    /// static, opaque, undisplaced group is demanded at least at its far tier (<see cref="SdfMeshTier.Far"/>) beside the
-    /// tier its views ask; <see langword="null"/>, the default, demands nothing past the views'. Set it on the frame's
-    /// thread; a plan made on another thread reads it as it stands.</summary>
+    /// group a product reads is demanded at least at its far tier (<see cref="SdfMeshTier.Far"/>) beside the tier its
+    /// views ask; <see langword="null"/>, the default, demands nothing past the views'. Set it on the frame's thread; a
+    /// plan made on another thread reads it as it stands.</summary>
     public SdfFarProductOptions? FarDemand {
         get => Volatile.Read(location: ref m_farDemand);
         set {
@@ -32,10 +35,9 @@ public sealed partial class SdfMeshPathBake {
     // The far tier a group is demanded at while a product is owed, held to its rungs, or null for a group no product reads
     // or with none owed.
     private int? FarTierOf(SdfMeshBakeGroup group) {
-        if ((FarDemand is not { } far) || group.Dynamic || group.Glass || (group.Displacement is not null)) { return null; }
+        if ((FarDemand is not { } far) || !SdfFarProduct.Reads(group: group)) { return null; }
 
-        var extent = (group.PlannedHigh - group.PlannedLow);
-        var tier = SdfMeshTier.Far(cell: far.Cell, coarsest: group.CoarsestTier, floor: group.FloorTier, longestExtent: MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)), minimumSize: far.MinimumSize);
+        var tier = SdfMeshTier.Far(cell: far.Cell, coarsest: group.CoarsestTier, floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (group.PlannedHigh - group.PlannedLow)), minimumSize: far.MinimumSize);
 
         return SdfMeshTier.Clamp(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), tier: tier);
     }
@@ -80,18 +82,15 @@ public sealed partial class SdfMeshPathBake {
         return true;
     }
 
-    // Names each mesh a listed group shows, or keeps as the floor of its shape, by the group's shape and the material
-    // ids its triangles carry: what identifies the mesh to a far product whatever tier it was baked at
-    // (SdfFarProduct.Take). Takes the gate; on the frame's thread.
-    internal void DescribeShown(Dictionary<SdfMesh, SdfFarSource> into) {
+    // Names the mesh each listed group a far product places draws (SdfFarProduct.Places), by the group's selector, with
+    // the offset its draws add to its triangles' ids (FrameAccess.MaterialOf): what a far product's derivation places at
+    // the plan's placements of that group, whatever tier it was baked at (SdfFarProduct.Take). A group drawing nothing, or
+    // a mesh no offset carries onto its own ids, is left out. Takes the gate; on the frame's thread.
+    internal void DescribeShown(Dictionary<int, SdfFarShown> into) {
         using (EnterGate(site: SdfMeshBakeReport.Gate.Observe)) {
             foreach (var group in m_groups) {
-                if (group.Retired) { continue; }
-
-                var source = new SdfFarSource(Materials: group.MaterialOrder, Shape: group.Shape);
-
-                if (group.Shown is { } shown) { into[shown] = source; }
-                if (group.CurrentFloor is { } floor) { into[floor] = source; }
+                if (group.Retired || !group.Listed || !SdfFarProduct.Places(group: group) || (group.Shown is not { } shown)) { continue; }
+                if (group.ShownNumbering.ShiftTo(to: group.MaterialOrder) is { } shift) { into[group.Selector] = new SdfFarShown(Mesh: shown, Shift: shift); }
             }
         }
     }

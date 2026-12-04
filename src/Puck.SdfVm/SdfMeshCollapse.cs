@@ -113,7 +113,7 @@ public static class SdfMeshCollapse {
     public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
-        var cell = MathF.Max(x: mesh.BakeCell.X, y: MathF.Max(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z));
+        var cell = VectorFunctions.MaxComponent(value: mesh.BakeCell);
 
         if (!mesh.HasNormals || !mesh.Members.IsEmpty || !(cell > 0f) || (mesh.TriangleCount < 4)) {
             return mesh;
@@ -230,9 +230,7 @@ public static class SdfMeshCollapse {
         clusters = 0;
         order = null;
 
-        var extent = (mesh.PositionHigh - mesh.PositionLow);
-
-        if ((MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)) < ClusterExtent) || (mesh.TriangleCount < (2 * ClusterTriangles))) { return null; }
+        if ((VectorFunctions.MaxComponent(value: (mesh.PositionHigh - mesh.PositionLow)) < ClusterExtent) || (mesh.TriangleCount < (2 * ClusterTriangles))) { return null; }
         using var held = mesh.Hold();
         var positions = held.Positions.Span;
         var indices = held.Indices.Span;
@@ -271,7 +269,7 @@ public static class SdfMeshCollapse {
                     high = Vector3.Max(value1: high, value2: centroids[sorted[at]]);
                 }
                 var size = (high - low);
-                var longest = MathF.Max(x: size.X, y: MathF.Max(x: size.Y, y: size.Z));
+                var longest = VectorFunctions.MaxComponent(value: size);
 
                 if (longest < ClusterSide) { continue; }
                 largest = cluster;
