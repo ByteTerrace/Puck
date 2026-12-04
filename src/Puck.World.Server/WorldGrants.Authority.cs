@@ -70,22 +70,20 @@ public sealed partial class WorldGrants {
         }
         // A changed admission policy re-authorizes every connected peer in this same transition, whatever door brought
         // the change (a mutation, an undo, a narrow install): the rows it takes are validated with the rest, and the
-        // install door mints what the new policy grants once the transition installs (ReauthorizePeers).
-        // Sessions are admitted under federated-authority rows alone and keep no record of which, so a change to those
-        // rows ends every session, as a reset does, and each observing screen admits again under the new policy.
+        // install door mints what the new policy grants once the transition installs (ReauthorizePeers). Each session is
+        // re-decided against the row that admitted it in the same transition (SessionAdmissionChanges), and the install
+        // door ends or re-mints it once the transition installs (ReauthorizeSessions).
         IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peers = null;
-        var endsSessions = false;
+        IReadOnlyList<SessionReadmission>? sessions = null;
 
         if ((m_host is not null) && !WorldJsonContext.Default.SameForm(left: current?.Admission, right: candidate.Admission)) {
             peers = CapturePeerRows();
-            if (PeerAdmissionRemovals(candidate: candidate, peerRows: peers) is { Count: > 0 } taken) { removes = [.. removes, .. taken]; }
-            endsSessions = !WorldJsonContext.Default.SameForm(left: FederatedRows(current?.Admission), right: FederatedRows(candidate.Admission));
-            if (endsSessions && (SessionRows() is { Count: > 0 } sessionRows)) { removes = [.. removes, .. sessionRows]; }
-        }
-        return PreparedAuthorityTransition.TryPrepare(this, actor, current, candidate, adds, removes, grantsWrite, out prepared, out reason, peerRows: peers, endsSessions: endsSessions);
+            var taken = new List<WorldGrant>(collection: PeerAdmissionRemovals(candidate: candidate, peerRows: peers));
 
-        static IReadOnlyList<WorldAdmissionEntry> FederatedRows(IReadOnlyList<WorldAdmissionEntry>? rows) =>
-            (rows ?? []).Where(predicate: static row => (row?.Mode == WorldAdmissionTrustMode.FederatedAuthority)).ToArray();
+            sessions = SessionAdmissionChanges(candidate: candidate, removes: taken);
+            if (taken.Count > 0) { removes = [.. removes, .. taken]; }
+        }
+        return PreparedAuthorityTransition.TryPrepare(this, actor, current, candidate, adds, removes, grantsWrite, out prepared, out reason, peerRows: peers, sessions: sessions);
     }
 
     private bool TryPrepareAuthority(Principal actor, WorldDefinition? current, WorldDefinition? candidate,
@@ -217,7 +215,7 @@ public sealed partial class WorldGrants {
         out PreparedAuthorityTransition? prepared, out string reason) =>
         PreparedAuthorityTransition.TryPrepare(this, actor, current, candidate,
             candidate.Grants.Where(predicate: row => !WorldTick.IsDocumentChannelRow(grant: row)).Select(selector: WithoutAuthoredConsent).ToArray(), [], true,
-            out prepared, out reason, reset: true, peerRows: CapturePeerRows(), endsSessions: true);
+            out prepared, out reason, reset: true, peerRows: CapturePeerRows());
     // A captured transport is not a restored connection, so every peer generation no live connection holds loses its
     // rows before the graph is validated; releasedPeerRows hands them back, by grantee, for what a park keeps of them
     // (WorldPopulation.KeepRestoredParkAuthority).
@@ -288,31 +286,41 @@ public sealed partial class WorldGrants {
         private bool m_installed;
 
         private PreparedAuthorityTransition(WorldGrants owner, WorldDefinition? candidate, IReadOnlyList<WorldGrant> adds, IReadOnlyList<WorldGrant> removes, bool reset, WorldGrantsCheckpoint? checkpoint, bool resetSessionEpochs,
-            IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peerRows, bool endsSessions) {
+            IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peerRows, IReadOnlyList<SessionReadmission>? sessions) {
             m_owner = owner; m_candidate = candidate; m_adds = adds; m_removes = removes; m_reset = reset; m_checkpoint = checkpoint;
             m_resetSessionEpochs = resetSessionEpochs;
-            PeerRows = peerRows;
-            EndsSessions = endsSessions;
+            m_peerRows = peerRows;
+            m_sessions = sessions;
         }
 
-        /// <summary>Gets the rows each connected peer held before this transition, by body index, when the transition
-        /// re-authorizes peers (a reset, or a changed admission policy); <see langword="null"/> otherwise. The install door
-        /// hands them to <see cref="ReauthorizePeers"/> once the document installs.</summary>
-        internal IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? PeerRows { get; }
-        /// <summary>Gets whether the transition took every live session's rows (a reset, or a change to the
-        /// federated-authority rows), so the install door ends the sessions (<see cref="EndSessions"/>) once the document
-        /// installs.</summary>
-        internal bool EndsSessions { get; }
+        // The rows each connected peer held before this transition, by body index, when it re-authorizes peers (a reset,
+        // or a changed admission policy), and what a changed admission policy decided for each session an admission row
+        // admitted (SessionAdmissionChanges), whose taken rows this transition removes.
+        private readonly IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? m_peerRows;
+        private readonly IReadOnlyList<SessionReadmission>? m_sessions;
+
+        /// <summary>Finishes what this transition decided for the principals an admission section admitted, once the
+        /// candidate document stands: each re-authorized peer is minted what the candidate's admission still grants it
+        /// (<see cref="ReauthorizePeers"/>), each re-decided session ends or takes its row's grants
+        /// (<see cref="ReauthorizeSessions"/>), and a reset ends every session (<see cref="EndSessions"/>). Every door
+        /// that installs a document transition calls it after <see cref="Install"/>, narrow installs included, so a
+        /// change to the admission section re-authorizes alike whichever door carried it; for a transition that changes
+        /// no admission and resets nothing it does nothing.</summary>
+        internal void Reauthorize() {
+            if (m_peerRows is { } peers) { m_owner.ReauthorizePeers(candidate: m_candidate!, priorPeerRows: peers); }
+            if (m_sessions is { } sessions) { m_owner.ReauthorizeSessions(changes: sessions); }
+            if (m_reset) { m_owner.EndSessions(); }
+        }
 
         internal static bool TryPrepare(WorldGrants owner, Principal actor, WorldDefinition? current, WorldDefinition? candidate,
             IReadOnlyList<WorldGrant> adds, IReadOnlyList<WorldGrant> removes, bool grantsWrite,
             out PreparedAuthorityTransition? prepared, out string reason, bool reset = false, WorldGrantsCheckpoint? checkpoint = null, bool resetSessionEpochs = false,
-            IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peerRows = null, bool endsSessions = false) {
+            IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>>? peerRows = null, IReadOnlyList<SessionReadmission>? sessions = null) {
             prepared = null;
             if (!owner.TryValidateAuthority(actor, current, candidate, adds, removes, grantsWrite, out var ordered, out reason,
                 reset: reset, restore: (checkpoint is not null), checkpoint: checkpoint)) { return false; }
             prepared = new(adds: ordered, candidate: candidate, checkpoint: checkpoint, owner: owner, removes: removes, reset: reset, resetSessionEpochs: resetSessionEpochs,
-                peerRows: peerRows, endsSessions: endsSessions);
+                peerRows: peerRows, sessions: sessions);
             return true;
         }
         internal void Install() {

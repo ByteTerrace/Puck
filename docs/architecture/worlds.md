@@ -783,7 +783,9 @@ untrusted principal: its rows are metered and it cannot hold a wildcard.
 
 A session's authority lives exactly as long as the session. `EndSession` revokes every row it holds
 and retires its epoch, so a submission still naming it is refused as `world.session.stale`, and a
-reused ordinal carries a later epoch. A rebuild ends every session. A checkpoint holds the live
+reused ordinal carries a later epoch. A rebuild ends every session. A session remembers which
+`admission` row admitted it, so a live admission change ends only the sessions whose row is gone
+or now discloses another tier, and a narrowed row takes only the grants it no longer mints. A checkpoint holds the live
 sessions and each ordinal's last epoch. Restoring replaces that timeline's allocator exactly,
 so replaying the same admission mints the same principal; epochs from the discarded future do not
 leak into it. Admission, embodiment and ending ride the replay tape as server events, and a tape armed while

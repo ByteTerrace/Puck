@@ -47,6 +47,9 @@ public sealed class WorldInfinityViewScene : ISdfFrameDresser {
 
     /// <inheritdoc/>
     public SdfGlyphAtlas? GlyphAtlas => m_inner.GlyphAtlas;
+    /// <summary>Gets the shown world's own far distance, which its bake plans at before the first frame; the layer's
+    /// far distance ends its views' march alone.</summary>
+    public float FarDistance => m_inner.FarDistance;
     /// <inheritdoc/>
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => m_inner.ScreenDecals;
     /// <summary>Gets or sets what films the shown world's camera screens and fits their sky after its consuming
@@ -81,8 +84,11 @@ public sealed class WorldInfinityViewScene : ISdfFrameDresser {
         }
         FitSkyViews?.Invoke(m_fittedViews, dressed.Sky, width, height);
 
-        // The layer's one frame, written again for each capture from the inner dresser's.
-        return m_frameWriter.Write(content: (dressed.Content with { Views = m_fittedViews }), settings: (dressed.Settings with { FarDistance = m_spec.FarDistance }));
+        // The layer's one frame, written again for each capture from the inner dresser's. Its march ends at the layer's
+        // far distance, while its bake plans the world at the world's own (SdfFrame.PlanDistance), as every residency
+        // of the world does.
+        return m_frameWriter.Write(content: (dressed.Content with { Views = m_fittedViews }),
+            settings: (dressed.Settings with { FarDistance = m_spec.FarDistance, PlanDistance = dressed.PlanDistance }));
     }
 
     private readonly SdfFrame.Writer m_frameWriter = new();

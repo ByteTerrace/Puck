@@ -4,8 +4,8 @@ using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
-/// <summary>One admitted session as a checkpoint carries it: the principal it acts as, the verdict's templates, the
-/// body an embodiment assigned it, whether its observer has already ended (its end then applies at the next step), and
+/// <summary>One admitted session as a checkpoint carries it: the principal it acts as, the verdict's templates and the
+/// row that admitted it, the body an embodiment assigned it, whether its observer has already ended (its end then applies at the next step), and
 /// the input its viewer last forwarded, which the rules read until the next forward replaces it. The presses kept since
 /// the last settled step are not carried: every step settles them before it closes, so none stands at a checkpoint
 /// boundary. The rows a session holds ride the grant tables beside every other grantee's.</summary>
@@ -16,6 +16,8 @@ namespace Puck.World.Server;
 /// <param name="ObserverEnded">Whether the session's observer faulted or detached itself, so it acts no more.</param>
 /// <param name="Tier">The entitlement retained from admission.</param>
 /// <param name="Input">The input the session's viewer last forwarded.</param>
+/// <param name="Admission">The identity of the admission row that admitted the session, or <see langword="null"/> for a
+/// session no row admitted.</param>
 [WireRecord(Check = nameof(CheckSession))]
 public sealed partial record WorldSessionCheckpoint(
     [WireSent] Principal Session,
@@ -24,7 +26,8 @@ public sealed partial record WorldSessionCheckpoint(
     [WireSent] int BodyGeneration,
     [WireSent] bool ObserverEnded,
     [WireSent] PlayerIntent Input,
-    [WireSent] WorldDisclosureTier Tier = WorldDisclosureTier.Frames
+    [WireSent] WorldDisclosureTier Tier = WorldDisclosureTier.Frames,
+    [WireSent] WorldAdmissionTrustIdentity? Admission = null
 ) {
     private static void CheckSession(ref WireReader reader, in WorldSessionCheckpoint session) {
         if (session.Session.Kind != PrincipalKind.Session) {
