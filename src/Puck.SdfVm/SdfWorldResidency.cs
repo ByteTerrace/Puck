@@ -743,6 +743,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_packFrame = frame;
         m_packContext = context;
         m_tables!.Jobs = jobs;
+        // Before any view of the frame binds the World set: shared lighting reduced from a withdrawn source binds neutral.
+        m_tables.SettleLightingPublications(latch: (context.Latch.IsLatched ? context.Latch : DeliveryLatch.Capture()));
         m_pack = PackStage.Begun;
         return true;
     }

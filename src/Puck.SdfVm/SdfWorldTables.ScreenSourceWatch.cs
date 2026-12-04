@@ -1,4 +1,5 @@
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Presentation;
 using Puck.Maths;
 
 namespace Puck.SdfVm;
@@ -13,6 +14,7 @@ public sealed partial class SdfWorldTables {
         private readonly ReferenceRevision[] m_sources = new ReferenceRevision[MaxScreenSurfaces];
         private readonly ReferenceRevision[] m_renderedSources = new ReferenceRevision[MaxScreenSurfaces];
         private readonly byte[] m_renderedMappings = new byte[(MaxScreenSurfaces * ScreenMappingStride)];
+        private readonly DeliveryLabelUnion m_labels = new();
         private UInt128 m_tainted;
         private UInt128 m_renderedScreens;
         private UInt128 m_renderedTainted;
@@ -21,16 +23,21 @@ public sealed partial class SdfWorldTables {
         public UInt128 Screens { get; private set; }
         // Whether a source this observation read held unfilled external content.
         public bool Tainted => (m_tainted != UInt128.Zero);
+        // The union of the labels of every source this observation read: what a reduction recorded from it is made of,
+        // and so the label its publication carries (EnvironmentPublication.Label). Public when it read none.
+        public DeliveryLabel Label => m_labels.Build();
 
         public void Clear() {
             foreach (var screen in BitWords.Members(mask: Screens)) { m_sources[screen] = default; }
             Screens = UInt128.Zero;
             m_tainted = UInt128.Zero;
+            m_labels.Clear();
         }
         public void Read(int screen) => Screens |= BitWords.Bit(index: screen);
-        public void Observe(int screen, ReferenceRevision publication, bool tainted) {
+        public void Observe(int screen, ReferenceRevision publication, bool tainted, DeliveryLabel label) {
             m_sources[screen] = publication;
             if (tainted) { m_tainted |= BitWords.Bit(index: screen); }
+            m_labels.Add(label: in label);
         }
         // The screens, a bit each, whose reading differs from the last render's.
         public UInt128 ChangedScreens() {

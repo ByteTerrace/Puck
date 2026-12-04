@@ -165,12 +165,12 @@ public sealed class WorldScreenBinderLawTests {
         Assert.True(actual[1].Available);
         Assert.True(actual[2].Available);
 
-        var epochBefore = actual[1].Epoch;
+        var routeBefore = actual[1].Route;
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
         AssertMatches();
         Assert.False(actual[1].Available);
-        Assert.NotEqual(epochBefore, actual[1].Epoch);
+        Assert.False(routeBefore.Allows(latch: DeliveryLatch.Capture()));
     }
     [Fact]
     public void AFramesOnlyObservationNeverCreatesPrivateGeometryOrFallsBackToTheRoot() {

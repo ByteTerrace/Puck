@@ -2189,7 +2189,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
         SubmitTiming(fence: slot.Fence!, slot: slotIndex);
         if (exported is not null) {
             if (DefersExportCompletion) {
-                OweExportCompletion(image: exported);
+                OweExportCompletion(image: exported, label: job.BindingLabel);
             } else {
                 exportValue = exported.CompleteWrite();
                 exportWritten = true;
