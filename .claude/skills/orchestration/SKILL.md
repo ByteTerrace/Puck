@@ -30,8 +30,9 @@ on another:
    channel when no set matches the build's bake identity. When the run is green, the integration
    branch goes to `main` under AGENTS.md's standing exception, and the lead watches the release to
    the end. A red pipeline is fixed on the integration branch as ordinary work, and the pipeline is
-   kept fast. The release builds the official world (`worlds/official`, importing the gallery), and
-   while the gallery is the focus a red release run is not chased (AGENTS.md, "Puck's purpose").
+   kept fast. The release builds the official world (`worlds/official`, importing the gallery). Until
+   Puck leaves greenfield the lead also deploys from the integration branch whenever that helps,
+   without asking (AGENTS.md).
 4. **The consumer machine.** Each release's player build goes to a partner machine that stands in for
    a consumer, which plays it locally and against the hosted server as a player meets the game: local
    games first, then the MMO they reveal. Its readings come back through its session, judged against
@@ -57,9 +58,10 @@ Moth lab's motion studio carries a set). Where a procedure below names a batch's
 runs on those worlds.
 
 **Winding down.** When the owner says to let the lanes wrap up naturally, the lead starts no new
-lane and sends the running lanes nothing: each finishes its brief as written, and the lead merges
-each one as it hands back (the owner's ruling, after a lead messaged its lanes to stop early). The
-machine stays winding down until the owner says otherwise: findings a lane, partner or review hands in
+lane and sends the running lanes nothing: each finishes its brief as written (the owner's ruling, after a lead
+messaged its lanes to stop early), and what has handed back by the cutoff
+([work as one team](#work-as-one-team)) lands in one batch. The machine stays winding down until the
+owner says otherwise, and a fresh session starts out of it: findings a lane, partner or review hands in
 are recorded as open work, never turned into new lanes, and a new lane starts only when the owner
 explicitly asks for that lane (the owner's ruling, after a lead read "take care of the rest" as leave
 to restart lanes).
@@ -218,8 +220,7 @@ by the model whose judgement fits it, weighing Puck-native combinations (signed 
 the source, derived products identified from their inputs, behaviour as authored programs,
 change-proportional work, portals and nested views) beside borrowed techniques. A synthesis that
 shapes much later work gets one findings-only review by another family than its author, run beside
-the first build lane; while the foundation is the only focus that review is by a family other than
-the author's (Codex or Antigravity).
+the first build lane, by a family other than the author's (Codex or Antigravity).
 
 **Bases.** Verify a base claim with `git merge-base --is-ancestor <base> <integration-head>`,
 checking its exit status, and count the commits behind with
@@ -294,10 +295,10 @@ and measures on its own hardware without waiting for a lane or a direct command,
 its machine, and it stays responsive to the lead and the owner while its lanes work: a long run goes
 in the background. Its GPU legs take `puck lease gpu`, so its own run and a lane's never hold the GPU
 at once. Beside its own runs, each partner runs up to AGENTS.md's partner cap of lanes, research and
-documentation lanes included. Each lane branches from the integration tip, never from another
-unmerged lane's branch, so no lane carries another's unreviewed work into a merge. The lead
-briefs a fresh partner session with the current state, the channel protocol and these limits, and
-launches no partner work until the owner has agreed it.
+documentation lanes included. Each lane branches from the integration tip, except a lane whose
+brief names a dependency on another unmerged lane: it starts from that lane's branch, and the two
+land in the same window. A fresh partner session reads [the wave plan](../../../docs/plans/wave.md)
+and starts its machine's first moves without waiting to be briefed.
 
 **A session owns its machine's Worlds** (the owner's ruling). The session leading a machine owns
 every World running on it. A World no live lane is using, including one an earlier session or a
@@ -349,9 +350,9 @@ waiting on it.
   [`boy-scout`](../boy-scout/SKILL.md) skill; a brief says so.
 - Fresh eyes come as area fix passes
   ([review-passes](../review-passes/SKILL.md#when-a-lane-gets-a-review)), scheduled by risk and
-  churn: the areas a milestone changed most and those a silent invariant guards. While the foundation
-  is the only focus, no standing cross-family pass runs (AGENTS.md, "Structural change is the aim");
-  only the single review where one pays.
+  churn: the areas a milestone changed most and those a silent invariant guards. No standing
+  cross-family pass runs (AGENTS.md, "The focus is four areas"); only the single review where one
+  pays.
 - The reviewer of a review-only change gets the diff and the author's claim, not the author's
   reasoning, and tries to break it. A class caught twice gets a check or a structure, which retires
   its review. Passes never trade one agent's taste for another's.
@@ -375,8 +376,8 @@ waiting on it.
 A lane is ready when its code is written, it has merged the integration tip, and on that merged head
 it built what it touched and ran the checks that read its tree, its duplicate scan and
 `puck docs links` ([delegate](../delegate/SKILL.md#finish)), with its commit body saying what it ran.
-A ready lane joins the next batch and is held for nothing else: not another lane, not its review,
-not a window. A lane that cannot land alone is a dependency named in its brief. While the campaign
+A ready lane joins the next landing window's batch and is held for nothing else: not another lane, not its review,
+not a measurement window. A lane that cannot land alone is a dependency named in its brief. While the campaign
 lifts test requirements, a failed or unrun test does not by itself block integration; a red check on
 the integration branch is the next piece of work, not a reason to stop landing.
 

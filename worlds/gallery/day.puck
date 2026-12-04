@@ -1,12 +1,10 @@
-// The debug world's time of day: the standard's day cycle (skies.puck) under the system's sun (moon-frame.puck's
-// `sunStar`, the star that is a place of its own in sun.puck), a 24-minute day that starts at ten in the morning, with
-// the noon sun 46 degrees up toward +x and -z. This document owns the debug world's sun: the hall and every other
-// place here are lit by it. A 24-minute day turns the sun a
+// The gallery's time of day: the standard's day cycle (skies.puck) under the system's sun (moon-frame.puck's
+// `sunStar`), a 24-minute day that starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
+// This document owns the gallery's sun: the hall and every other place here are lit by it. A 24-minute day turns the sun a
 // quarter of a degree a second, slow enough to watch the shadows creep and fast enough that a session sees a sunset.
 // At night a deep-blue moon of 6 lux, brighter than a real full moon so the valley reads, lights it opposite the sun,
-// under a night sky of 1 nit and its stars; the hall's exposure floor drops with the day to meet it (gallery/gallery.puck). The
-// moon that hangs in that sky is the moon's own world (moon.puck), which a painting and the launch field's ship reach.
-// debug.md's "Time of day" gives the levers: write `day` to move the time, and its advance to hold the sun.
+// under a night sky of 1 nit and its stars; the hall's exposure floor drops with the day to meet it (gallery/gallery.puck).
+// Write `day` to move the time, and its advance to hold the sun.
 
 import "../standard/skies"
 import "moon-frame"
@@ -17,9 +15,8 @@ exports {
   actions [day]
 }
 
-// The air thins as the viewer climbs toward the sky seam (launch.puck's `altitude` clock, a view clock over the seam's
-// height): the day's gradient gives way to the void and stars the moon's own sky draws (moon.puck), and the clouds
-// drop out below, so the sky at the seam is the sky past it.
+// The air thins as the viewer climbs (the `altitude` view clock): the day's gradient gives way to the void and the
+// space stars, and the clouds drop out below.
 let airFade = {
   clock: altitude
   keys [
@@ -93,25 +90,9 @@ dayCycle(
   starBrightness: spaceStarBrightness,
   starSeed: spaceStarSeed,
   starOpacity: starsByHeight,
-  // The moon: the moon's own world, seen from where the viewer stands in the frame the two worlds share, so it hangs
-  // where the sky seam will put a ship and grows as the ship climbs toward it. Only its ground is drawn, so the
-  // valley's air, stars and sun show round it and the clouds drift across it.
+  // The gallery links no other world, so its sky shows no moon; a world that links the moon's own package adds the
+  // moon's view here.
   bodies: [
-    {
-      $type: "view"
-      name: "moon"
-      destination: "moon"
-      attention: Glimpsed
-      anchor: debugOrigin
-      follow: true
-      coverage: true
-      bound { center [0, 0, 0], radius: (moonRadius + 30) }
-      farDistance: 7000
-      scale: 1
-      refresh: 1
-      shadows: false
-      fallback: "#00000000"
-    }
     // The sun's companion (moon-frame.puck's `companionStar`) on its turn about the sun (the `pair` clock, which
     // sun-watch.puck adopts from the sun's world), drawn over the sun's disc where the two meet.
     starDisc(of: companionStar, name: "companion", color: companionStar.color)

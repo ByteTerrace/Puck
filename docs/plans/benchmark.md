@@ -105,7 +105,7 @@ puck benchmark --world-artifact <install>/Puck.World.dll --world <install>/world
 
 A launch of a self-contained build starts its own host
 (`WorldLaunchRequest.SelfContainedHost`), as a player's stub does. A run typed by
-hand into the player build's console (`world.benchmark run debug`) writes its
+hand into the player build's console (`world.benchmark run gallery`) writes its
 `run.json` under the World's state directory; `puck benchmark fold <run.json>`
 folds it into a report and summary whose conditions are the ones the World
 recorded for itself.
@@ -432,9 +432,9 @@ Each step's check, run headless unless named:
 |---|---|
 | Places | `body.place` names the stage, the hall's entrance, the lobby, the east wing's portal and the wonderland threshold at the owner's waypoints; a benchmark hitch lists its place, and a chapter its places visited |
 | Navigation | `world.navigation` lists each domain with its compiled and clear cell counts; `world.navigation route place-stage <place>` returns a route to every place with `walls=0/<samples>`; the bake's cost is read from `world.navigation` and `host.memory` |
-| Goals and the seat program | Built: `puck benchmark --headless --route debug --loops 2` arrives in every chapter of both loops with no wall contact, the stage chapter under the boot's shed ticks and the Wonderland chapter with the body at a quarter scale; the same chapter takes the same ticks in both loops. Open: a `test` playing a route as one seat step is written (`route.play`, `worlds/debug/tree-walk-tests.puck`) and its first headless run is owed; the same accepted input per chapter tick headless and live |
+| Goals and the seat program | Built on the old debug world (prior art): `puck benchmark --headless --route debug --loops 2` arrives in every chapter of both loops with no wall contact, the stage chapter under the boot's shed ticks and the Wonderland chapter with the body at a quarter scale; the same chapter takes the same ticks in both loops. Open: a `test` playing a route as one seat step is written (`route.play`, `worlds/debug/tree-walk-tests.puck`) and its first headless run is owed; the same accepted input per chapter tick headless and live |
 | Failure | Built: a driven contact fails a chapter naming it (`wall at tick <t> in <place>: a driven wall contact at (x, y, z), normal (…), on step <n> (…)`), and a body that steps out of its path's places fails naming the place it entered |
-| The owner watches | A windowed `puck benchmark --route debug --loops 2`, both backends, every chapter arriving. A lane's windowed Direct3D 12 run played the first five chapters to arrival in the ticks the headless runs take, with 39 to 104 ticks shed in each |
+| The owner watches | A windowed `puck benchmark --route gallery --loops 2`, both backends, every chapter arriving. A lane's windowed Direct3D 12 run played the first five chapters to arrival in the ticks the headless runs take, with 39 to 104 ticks shed in each |
 
 What exists and is reused: the region facet and the places a document declares
 (`WorldPlacementRegion`, `WorldPlaces`, which `WorldEventFeed`'s occupancy
@@ -588,7 +588,7 @@ through the delivered-only driver: the Wonderland chapter at a quarter scale,
 the crossing into the garden's own instance and the lift included. That is the
 whole read path a remote run uses, on the debug world's geometry.
 
-Against an authority in a second process (`puck benchmark --route debug --remote
+Against an authority in a second process (`puck benchmark --route gallery --remote
 local --headless`), the pair stages a `basis` delta that keeps the world's
 authored `authorityNamespace`, `networkPlayers` and `Presentation`-tier
 `Visitor` admission (adding only the pair's `SignsDirectly` key row), waits for
@@ -604,7 +604,7 @@ painting`, `the city painting` and `the lift`) with `topology.kind` equal to
 | The driver reads only the delivery | Built. `Puck.World.Client` holds the driver and builds under the architecture gate; a headless in-process `world.benchmark run debug` arrives in every chapter |
 | A remote traveller's input drives its body | Built. A headless World started with `--connect` to a second headless World embodies the world's seat kit, drives its seat's body through `WorldSeatBindings`, and reads back through `body.where` |
 | The driver against a second process | Built. A headless pair on `worlds/minimal` (`--route walk`, one seat and `--seats 4`) arrives with `run.json`'s `topology.kind` `remote` and `bodyDelivered` true |
-| The debug world against a second process | Built. A headless pair on `worlds/debug` (`--route debug --remote local --headless`) arrives in all seven chapters at `Presentation` disclosure |
+| The debug world against a second process | Built on the old debug world (prior art), not yet on the gallery. A headless pair on `worlds/debug` (`--route debug --remote local --headless`) arrives in all seven chapters at `Presentation` disclosure |
 | `puck benchmark` starts the pair | Built. `BenchmarkCommand.Remote.Stage` stages the delta and key, boots the companion, and waits until the seat's routed mirror holds both its body and its opening document before arming the route |
 | The Azure deployment | The lead's run with the deployment's `world-authentication.json` (`--remote <ip:port> --authentication-config-file`), once the debug world can be delivered; a player signs in at the silo's issuer, and `--remote issued` is the same flow on one machine |
 
@@ -869,7 +869,7 @@ bar uses one reading:
   machine prewarmed, and never a source build or a cold bake. `puck benchmark`
   is a developer tool and no part of the player build, so it does not run
   there. The run is
-  `world.benchmark run debug` typed into the player build's console, an
+  `world.benchmark run gallery` typed into the player build's console, an
   attached run whose frame statistics are as valid as any and whose hashes are
   informational. Its `run.json` names the table it ran (`rtx2060`). Nothing
   yet folds a `run.json` written outside `puck benchmark` into a report that

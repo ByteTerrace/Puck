@@ -31,7 +31,8 @@ a defect at its named cause (rule 7 and "the proper fix").
 ## Build and run
 
 - Build only the projects you touch (`dotnet build <project> -c Release -m:2 -nodeReuse:false`).
-  A lane boots no World, headless or windowed: it writes the code and hands off, and the lead builds,
+  A lane boots no World, headless or windowed, unless it is an Antigravity lane whose brief grants a
+  headless boot through the `puck_operator` tools (AGENTS.md): it writes the code and hands off, and the lead builds,
   runs and judges it in real time. Beyond the build, run only the checks that read your tree
   (`puck compile --validate`, schema and shader checks) and a focused law you wrote, once, to see it
   pass. `puck mesh preview` (a one-creation CPU preview, no World) is allowed. No `puck test` (it

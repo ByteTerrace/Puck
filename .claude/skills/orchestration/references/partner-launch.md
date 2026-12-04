@@ -64,9 +64,9 @@ AGENTS.md sets Antigravity's place beside Claude's agents and Codex. Its models 
   `git worktree remove` deletes ignored files without asking. Shared inputs that live only in ignored
   scratch are lost to another machine, so while lanes consume them the lead pushes them to a
   temporary `backup/` branch, deleted once the work lands.
-- **Worlds.** No brief grants an Antigravity lane a World while AGENTS.md holds that a lane boots no
-  World; whether the owner's earlier agreement to grant renderer lanes one returns is the owner's
-  call. Should it return, the brief says to read each `puck_operator` tool's input schema
+- **Worlds.** An Antigravity lane whose work needs a World boots it headless through the
+  `puck_operator` tools when its brief grants it (AGENTS.md, the owner's ruling). Such a brief says
+  to read each `puck_operator` tool's input schema
   (`<appDataDir>/mcp/puck_operator/<toolName>.json`) before its first `call_mcp_tool`, to pass `world`
   on every call, and to wait for a start with `puck_world_start_wait` `timeoutMs` 60000 or more.
 - **Setup.** The home policy is the block contributing records; login and trust material stay local.

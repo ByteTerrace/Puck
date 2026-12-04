@@ -43,15 +43,18 @@ can act from this section and [Next](#next) alone.
 
 ### Start here
 
-**The current goal (the owner's ruling):** frame rate and iteration time had
-the previous week, so this campaign works on other open items, especially
-coupled areas, and solves these three fully with the whole team before
-anything else:
+**The focus (the owner's ruling)** is four areas: networking, cross-world
+composition, the `.puck` language's quality and ergonomics, and general
+health, where every bug or fundamental flaw found is fixed at its cause with
+the engine's long-term health and performance in mind
+([AGENTS.md](../../AGENTS.md#change-is-the-default)). The current wave's goals
+are in [the wave plan](wave.md). Within the focus:
 
-1. **The ship path:** [failing tests to route](#failing-tests-to-route)
-   green, then [the release](#the-release) on Azure with its cache sets, then
-   each partner on a clean player install running alone and against the
-   hosted authority.
+1. **The ship path, part of networking:** [the release](#the-release) on
+   Azure with its cache sets, then each partner on a clean player install
+   running alone and against the hosted authority. Tests stay suspended (the
+   owner's ruling), so a red test is a defect fixed at its cause, never a
+   release gate.
 2. **Networked play** (M1 and M2, [Next](#next) item 4): a seat on another
    machine plays the gallery root as it plays locally, a hosted world
    delivered whole to a client, generated replication records,
@@ -65,8 +68,14 @@ anything else:
    split screen works in networked play, so one to four seats on one machine
    join a hosted authority together, each with its own pane, alongside
    everyone else on that server. The official world meets all of it.
-3. **Cross-world composition:** avatar modules that travel (item 16),
-   transfers and federation, and the mechanisms under the portal-reached labs.
+3. **Cross-world composition:** the moon world as its own package, avatar
+   modules that travel (item 16), and transfers and federation. Portals from
+   the gallery to the labs wait for world linking, which the owner and agents
+   will pair on (the owner's ruling).
+4. **The `.puck` language:** its quality and ergonomics. Spellings that help
+   authors stay and lower to one canonical form (AGENTS.md, "Ergonomic is
+   optimal"); a row's kind may be written as an annotation (`table x: Fixed`)
+   or with `toFixed(...)`, and only a contradiction between them is refused.
 
 **What the three machines are proving (the owner's ruling):** the worlds
 concept, for real. Modules are flexible and reusable by different authors,
@@ -87,11 +96,10 @@ gallery's modules and the standard alongside `worlds/official/official.puck`
 and the labs under `worlds/debug/labs/`. Nothing in `src/`, `tests/` or
 `worlds/` imports from `experimental/`.
 
-Memory and state handling ([Next](#next) item 8,
-[residency](#residency-and-streaming), the scratch context) run beside the
-three. Frame time, bake time and look work wait unless they block one of the
-three; when other work exposes one, it is fixed at its cause, never run as
-its own campaign. Before a finding or a partner's report becomes a lane, the
+General health covers memory and state handling ([Next](#next) item 8,
+[residency](#residency-and-streaming), the scratch context), frame time,
+bake time and looks: each is fixed at its cause when work exposes it, never
+run as its own campaign. Before a finding or a partner's report becomes a lane, the
 lead checks it against this list. The newest report doesn't set the order.
 
 **To continue where the last lead stopped**, in order:
@@ -104,22 +112,21 @@ lead checks it against this list. The newest report doesn't set the order.
    each machine's first moves, which every lead starts without waiting to be
    briefed. Name the landing times in your first message to the partners,
    and land in fixed windows with one combined check.
-3. Land what [the wave plan](wave.md) lists as waiting, in one window:
-   the 2060's admission-facts branch (one record across tapes and
-   checkpoints, a format change) when the 2060 pushes it. Three lane branches
-   stopped mid-work at an owner's reset, each ending in a WIP commit; none was
-   rejected, and each is compared with the current tree before anything else:
-   - `lane/withdrawal-door`: its first commit (a scene proof stands only in
-     the generation it was issued under) is finished and lands after a check;
-     the withdrawal reset in its second is started but unbuilt, and the
-     hosted world admits no one until it is done.
+3. Three lane branches stopped mid-work at an owner's reset, each ending in a
+   WIP commit; none was rejected:
+   - `lane/withdrawal-door`: its finished first commit (a scene proof stands
+     only in the generation it was issued under) has landed; the withdrawal
+     reset in its second is started but unbuilt, and the hosted world admits
+     no one until it is done.
    - `lane/quiet-readings`: quiet stamps on timing readings and shared lease
-     reads, tied to `puck measure`, so the verb review (step 6) decides it.
+     reads, tied to `puck measure`, so the verb review (step 5) decides it.
    - `lane/dsl-defects`: eleven compiler and printer fixes and a decompile
-     fix. The transpiler suite was made green on another path since, so check
-     which fixes are already covered and land the rest.
-4. Fix the two defects the last windowed boots of the gallery found. The owner
-   wants both settled on the lead machine after talking them through:
+     fix. It conflicts with the tip on a row's kind annotation, which the
+     owner settled: both `table x: Fixed` and `toFixed(...)` are accepted and
+     lower to one form, and only a contradiction is refused. Land its fixes on
+     that rule, dropping any the transpiler work since already covers.
+4. Fix the defect the last windowed boots of the gallery found, which the
+   owner agreed after talking it through:
    - **The menu rules are refused every tick** (`world.rule.failures` counts
      thousands of `MutationRejected` within minutes). Per-player rows mint a
      player's cell on its first write, and growing a row re-lays out the whole
@@ -130,31 +137,27 @@ lead checks it against this list. The newest report doesn't set the order.
      never relocating every column. Reserving room for the player ceiling at
      layout can then be an authored option, not the fix. Then check that a
      `row[$each]` text row mints per body in the live gallery.
-   - **The moon in the gallery's sky is refused at boot**: `worlds/gallery/day.puck`
-     names destination `moon`, which no live world declares; the moon world
-     exists only in `experimental/debug-world/`. The owner's direction: the
-     moon world is its own package, owned by neither the gallery nor the debug
-     world. That package holds the moon world and the shared frame now in
-     `worlds/gallery/moon-frame.puck`, and the worlds that show the moon link
-     it as a destination. The gallery stays isolated until world linking, so its sky
-     entry waits or moves.
-5. Go through the `puck` verbs with the owner: keep what the team uses
-   (`test --reproduce`, `compile --validate`, `docs links`, `lease`), and
-   delete what does not pull its weight with its docs and tests. `puck
-   measure`'s queue held only failed, withdrawn or old answers, and `puck
-   landing handback` went unused.
-6. `main` is held until the dedup branches land and an Azure validation run
-   on `lead/winter` is green; none has been green yet. The host release ships
-   only the official package ([the release](#the-release)). Then start
-   [Next](#next) from the top, judging changes in motion with the
+   - **The moon world is its own package** (the owner's direction), owned by
+     neither the gallery nor the debug world: the moon world, rebuilt from its
+     prior art in `experimental/debug-world/`, and the shared frame now in
+     `worlds/gallery/moon-frame.puck`. Worlds that show the moon link it as a
+     destination. The gallery's own moon view was removed (the owner agreed),
+     since the gallery links no other world until world linking.
+5. An agent goes through the `puck` verbs: keep what the team uses (`test
+   --reproduce`, `compile --validate`, `docs links`, `lease`), and delete
+   what does not pull its weight with its docs and tests, fixing AGENTS.md
+   and orchestration wherever they rely on a deleted verb. `puck measure`'s
+   queue held only failed, withdrawn or old answers, and `puck landing
+   handback` went unused.
+6. Read the Azure release run started on the final tip, fix what is red, and
+   push to `main` when it is green. The host release ships only the official
+   package ([the release](#the-release)). Then work [Next](#next) inside the
+   focus, judging changes in motion with the
    [gallery benchmark](benchmark.md#what-the-lead-runs).
 
-**Focus.** The CPU, GPU and memory foundation and what the owner has placed
-within it: [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the list
-(engine flaws and performance, the avatar modules, the state solvers and the
-rules engine, client/server play, the hurdles a platform bring-up meets, clean
-small labs) and [the debug world's standing](../../AGENTS.md#pucks-purpose), which
-puts proof on the gallery root and the labs. The
+**Proof.** [The debug world's standing](../../AGENTS.md#pucks-purpose) puts
+proof on the gallery, the official world, the fresh debug world and the labs.
+The
 [gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
 
 **Lanes.** AGENTS.md sets the limit (three lanes on the lead machine, two on
@@ -211,11 +214,12 @@ Older readings that still frame the bars:
 - **City simulation** (`experimental/debug-world/city.puck`, prior art, 1,920 citizens and 100
   vehicles, headless): the quiet RTX 2060 read about 22.5 Hz against 30
   before the CPU work on the authority's step ([the CPU frame](#the-cpu-frame),
-  item 6), and has not been read since.
-- **The moon:** `world.benchmark run moon` flies the round trip, but not
-  continuously yet. The valley's exposure blows out above about 1,500 m, the
-  valley drops out of view below at the seam, and the crossing stalls
-  ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)).
+  items 3 and 14), and has not been read since.
+- **The moon:** the round trip flew only in the old debug world (prior art),
+  and not continuously: the valley's exposure blew out above about 1,500 m,
+  the valley dropped out of view below at the seam, and the crossing stalled
+  ([the trip to the moon](valley-and-moons.md#the-trip-to-the-moon)). The
+  moon package (the wave's goal 3) rebuilds it.
 - **The last release on Azure** predates every change of this campaign. The
   player channel is held with no mesh cache set ([the release](#the-release)).
 
@@ -227,7 +231,7 @@ lead messages by name (`SendMessage`; `ListAgents` shows whether it is connected
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
-| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, code review, test and review of a pushed branch, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
+| `puck-mmo-desktop-2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install; windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |
 | `puck-mmo-steam-machine-remote` | the Steam Machine (SteamOS, AMD RDNA 3 through RADV, Vulkan only) | the networking and wire areas end to end, client/server play included; each pushed tip checked on Linux, AMD and RADV and joined to the lead's authority as a remote client; bringing Puck's GPU path up on it; runs and benchmarks on Vulkan, AMD and Linux beside the 2060 |
 
 The Steam Machine is the first machine to run Puck's GPU path on Linux, on AMD
@@ -241,8 +245,9 @@ alone and joined to a remote host. Until it does, the partners take their
 baseline readings of `worlds/gallery/gallery.puck` from a local Release
 build of the integration branch, labelled as developer builds.
 
-Hand a partner a pushed branch and a brief with the exact checks and
-conditions, and have it report before and after under the same conditions,
+A partner verifies the pushed tip after each landing, never individual
+branches ([work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team)).
+A before-and-after reading is taken under the same conditions,
 with the clock, the render scale and the settled state recorded. A partner
 cannot see the text of the owner's permission prompts.
 
@@ -255,19 +260,20 @@ the full text):
   first and does nothing until the lead answers. A partner once packaged the
   gallery by copying `worlds/` with the debug world deleted, and booted an
   authority by hand when its MCP start was refused. Both were reversed.
-- **Work only on the current goal** (Start here, above). Before acting on a
-  finding, check it against the three items; frame, bake and look work wait.
+- **Work inside the focus** (Start here, above, and [the wave](wave.md)).
+  Before acting on a finding, check it against the wave's goals; a flaw found
+  along the way is fixed at its cause under general health.
 - **Timing only under a quiet lease.** A reading taken without one is marked
   "no verdict".
 - **Never compile, validate, boot or test `experimental/debug-world/`** or any
   other quarantined world under `experimental/`.
 - **Edit tracked files with the edit tool**, never with shell writes.
 - **Lanes:** each partner runs up to AGENTS.md's partner cap. Every lane
-  branches from the integration tip, never from another unmerged lane's
-  branch. Stacked branches carry unreviewed work into whichever one merges
-  first: an always-on arrival ground test reached the tip that way, through a
-  tooling branch built on the arrivals branch. A lane that needs another
-  lane's work waits for it to merge.
+  branches from the integration tip, except one whose brief names a
+  dependency on another unmerged lane: it starts from that lane's branch, and
+  the two land in the same window, so no unnamed work rides along (an
+  always-on arrival ground test once reached the tip unnoticed through a
+  tooling branch built on the arrivals branch).
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
   `lead/winter` checked out and builds its own work on `p2060/*` or
@@ -415,8 +421,9 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 
 ### The release
 
-The Azure release keeps running while the gallery is the focus, and a red run
-is not chased ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
+The Azure release is part of networking, and a red run is fixed as ordinary
+work; until Puck leaves greenfield the lead deploys from `lead/winter`
+whenever that helps, without asking ([AGENTS.md](../../AGENTS.md#pucks-purpose)). It builds, caches
 and hosts the official world, `worlds/official` (the deployment's `worldName`
 and `CliPaths.OfficialWorld`), which composes the gallery package's
 modules. The
@@ -461,7 +468,9 @@ To run a release:
 
 ### Failing tests to route
 
-Making `main` green comes first. Triage each failure by cause: update a test to
+Tests stay suspended (the owner's ruling, because agents take them as gospel
+and stop refactoring), so these failures gate nothing. Each is still a
+defect fixed at its cause under general health. Triage each failure by cause: update a test to
 the behaviour it now meets, and delete it only when the behaviour it pins is
 gone. Then run full-solution Release verification across the remaining
 projects, and push `main` once a bulk window and the Azure release pass.
@@ -551,8 +560,8 @@ On the labs and the gallery root:
   (`ContentAddressedLruCache`), and pinned-exposure tier stills comparing
   specialized and interpreted shading.
 
-Items 1 to 9 below were written against the retired debug world
-(`worlds/debug/debug.puck`), which is never compiled, booted or validated
+Items 1 to 9 below were written against the old debug world, now prior art
+in `experimental/debug-world/`, which is never compiled, booted or validated
 (`AGENTS.md`); port any unmoved subject into `worlds/gallery/gallery.puck`,
 a lab under `worlds/debug/labs/`, or `worlds/standard/` and run the check there
 instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
@@ -577,7 +586,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 2. **The readings that rank [Next](#next).** On a quiet machine, with no lane
    building:
    - The frame bar:
-     `puck lease quiet --wait 600 -- puck benchmark --route debug --backend directx vulkan`
+     `puck lease quiet --wait 600 -- puck benchmark --route gallery --backend directx vulkan`
      (its window defaults to 2560 by 1440).
    - The frame thread, during that route:
      `dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time`, and
@@ -655,7 +664,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
    a backend at 2560 by 1440 with `--debug-layers`, bakes and lighting
    settled, `world.cadence off`, `world.rates off`, `world.gpu-timing on`:
    - `world.gpu-timing` at the stage standing, at the hall's level 0 and on
-     the lawn, then over `world.benchmark run debug`: `sdf.world$surface`
+     the lawn, then over `world.benchmark run gallery`: `sdf.world$surface`
      (under 1.2 ms), `sdf.world$views-probes` (under 0.8 ms), and
      `sdf.world$resolve` moving and standing, each beside the frame's total.
    - The shadow classes change no image: `world.rate pause`,
@@ -746,9 +755,9 @@ one says so:
   each admitted to the same remote authority under its own identity, and the
   four views together hold the 4070's frame bar.
 
-**Before the list: make `main` green.** The failures in
-[failing tests to route](#failing-tests-to-route) are triaged by cause, and
-`main` is pushed once a bulk window and the Azure release pass. Lighting that
+**Before the list:** `main` is pushed once a bulk window and the Azure
+release pass; the failures in [failing tests to route](#failing-tests-to-route)
+are fixed at their causes but gate nothing. Lighting that
 reports and converges truthfully is item 11, the gallery's frame time items 7
 and 10, and the one native-capture gap left, the one-command showcase take, is
 in [media and capture](#media-and-capture).
@@ -1107,8 +1116,9 @@ each engine piece is proven in the lab before the exhibit uses it.
     readings, the field queries' build order, the cold-bake churn with a
     `gc-verbose` trace deciding the collector's settings, and the tick's
     crowd costs. Success line: the frame thread under 3 ms in the gallery at
-    2560 by 1440, and the city's headless authority at 30 Hz on the quiet
-    RTX 2060.
+    2560 by 1440, and a crowded world's headless authority at 30 Hz on the
+    quiet RTX 2060 (the city that read it is prior art; a live crowd lab
+    takes its place).
 15. [high] **The rules engine, rock solid and fast** (it runs in every world;
     [AGENTS.md](../../AGENTS.md#change-is-the-default) holds the ruling; owned
     by the lead machine's Claude lane). Per-family-member verdict caches,
@@ -1388,8 +1398,10 @@ Open calls, each with its sides:
 - **A companion's wait at a door** while its hop home stays pending: the
   player may wait for it, or goes on alone and is told
   ([custody protocol](companion-redesign.md#10-owner-calls)).
-- **Transmission's looks and the Steam Deck's budgets**, each with the
-  design's choice first ([the plan's calls](transmission.md#the-owners-calls)).
+- **The Steam Deck's transmission budgets**, with the design's choice first
+  ([the plan's calls](transmission.md#the-owners-calls)). Transmission's
+  looks are authored values, never an owner call (AGENTS.md, Authors rule):
+  the lead sets them and the owner corrects them as art lead.
 - **The streaming plan's two questions**, which have defaults and block no
   step: how pressure feels on a turn, and what a character shows at its floor
   ([the plan](streaming-and-memory.md#the-owners-questions)).
@@ -3393,7 +3405,7 @@ frame and the pixel-pass gap at locked clocks.
   have the door refuse it while recording. GPU lifetimes are a review-only
   hazard class.
 - [medium] **One Direct3D 12 device hang on the RTX 2060, undiagnosed.** A
-  benchmark route (`world.benchmark run debug loops 2`, 1920 by 1080,
+  benchmark route on the old debug world (`world.benchmark run debug loops 2`, 1920 by 1080,
   `world.device-profile rtx2060`) lost its device once with
   `DXGI_ERROR_DEVICE_HUNG` in loop 2's garden painting chapter, and later
   routes have not repeated it. If it recurs, keep the World's stderr log and
