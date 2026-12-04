@@ -99,6 +99,6 @@ public sealed class BackendSwitcherTests {
         public void BeginFrame(uint width, uint height) { }
         public void Deactivate() { }
         public void Dispose() { }
-        public void Present(Surface surface) { }
+        public bool Present(Surface surface) => false;
     }
 }

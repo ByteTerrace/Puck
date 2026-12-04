@@ -28,7 +28,10 @@ public interface ISurfacePresenter : IDisposable {
     /// <param name="width">The current render-target width in pixels.</param>
     /// <param name="height">The current render-target height in pixels.</param>
     void BeginFrame(uint width, uint height);
-    /// <summary>Presents one surface, fullscreen. A no-op when the surface is empty (a skipped frame).</summary>
+    /// <summary>Presents one surface, fullscreen. An empty surface presents nothing (a skipped frame), and a surface the
+    /// display encode cannot draw yet is skipped, the window keeping what it shows, unless the surface replaces what is
+    /// shown (<see cref="Surface.ReplacesShown"/>): then a cleared frame is presented in its place.</summary>
     /// <param name="surface">The surface the root render node produced this frame.</param>
-    void Present(Surface surface);
+    /// <returns><see langword="true"/> when a frame reached the swapchain: the surface or a cleared frame.</returns>
+    bool Present(Surface surface);
 }

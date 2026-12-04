@@ -61,10 +61,20 @@ public readonly record struct Surface {
     public SurfaceKind Kind { get; }
     /// <summary>Gets the tightly packed CPU pixels, or empty memory for another variant.</summary>
     public ReadOnlyMemory<byte> Pixels { get; }
+    /// <summary>Gets whether the display must stop showing every surface presented before this one, because what it
+    /// shows may have been made under a delivery span that has since ended. A presenter handed such a surface presents
+    /// it, or a cleared frame in its place when it cannot (the surface is empty, or its display encode is still
+    /// building), and never skips that present for want of a ready swapchain image. Carried on any variant, the empty one
+    /// included.</summary>
+    public bool ReplacesShown { get; private init; }
     /// <summary>Gets the external shared texture handle, or zero for another variant.</summary>
     public nint SharedHandle { get; }
     /// <summary>Gets the surface width in pixels.</summary>
     public uint Width { get; }
+
+    /// <summary>Returns this surface marked to replace whatever the display shows (<see cref="ReplacesShown"/>).</summary>
+    /// <returns>The same payload, marked.</returns>
+    public Surface ReplacingShown() => (this with { ReplacesShown = true });
 
     private static void ValidateCommon(uint width, uint height, GpuPixelFormat format, bool image) {
         ArgumentOutOfRangeException.ThrowIfZero(value: width);
