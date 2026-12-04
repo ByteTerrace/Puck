@@ -388,26 +388,35 @@ or companion "return to where I came from", or a standard return point the
 module provides), which lands them back out of the origin door. The record is a
 bounded stack: return goes one hop back, and "all the way home" goes to the
 bottom. A missing or refused origin (that world is offline or gone) falls back
-to the traveller's home world's arrival, and never strands them. Until that is
-built, a destination's way back is the frame it authors; the gallery reaches no
-destination, so none of them names it.
+to the traveller's home world's arrival, and never strands them.
+
+**Built: the carried origin and the origin door.** The way back is
+`WorldTravelOrigins` on the traveller's mobility identity
+(`WorldMobilityIdentity.Origins`): the doors it came through, each the
+authenticated authority it left and the face it crossed there, so it rides the
+reservation, custody and checkpoints with the identity and is recorded state
+(rule 4). Only a destination's landing changes it (`WorldTravelOrigins.Arrive`,
+from the transfer escrow's one landing): a crossing through a door adds that
+door, and landing in a world the way already names ends the way there, so a
+return by any route (the origin door, a fixed door, a seam) pops it and the
+way is never a loop. A door or route whose destination is `$origin` sets a
+traveller back out of its last door, in the instance it left, as a transfer to
+that running instance; when that world no longer runs, out of its first door,
+home. A traveller with no way back takes the door's authored `fallback` (a
+destinations row and a face), or is refused by name and does what the door's
+`onRefused` says, so the engine never guesses one. The window shows the mirror,
+since its image would be viewer-dependent and a window shows one image to every
+viewer until per-viewer windows exist. The standard spells it `portalOrigin`
+(`worlds/standard/portal.puck`), and the moon's frame is one.
 
 Designed, not built (the engine lacks each piece named here):
 
-- **The carried origin.** A `WorldOriginRecord` (instance or remote world
-  identity, door border `<placement>/<face>`, the arrival frame, the destination
-  row the door used) pushed onto the traveller's mobility identity at commit
-  (`WorldInstanceHost.CompleteCommittedTransfer`), bounded in depth, carried in
-  the custody record so it crosses authorities and checkpoints (it is replayed
-  state, rule 4), and popped by a return. Missing: a field on the mobility
-  identity and its codec, and a transfer whose destination is an existing named
-  instance with no destinations row of the returning world
-  (`TransferDestination.Existing` exists for party splits; the reservation and
-  admission doors assume a resolved row).
-- **The return affordance.** A route kind `$origin` beside `$self`: a door or a
-  verb (`portal.return [all]`) whose crossing reads the traveller's record and
-  whose window shows the mirror (the image would be viewer-dependent, and a
-  window shows one image to every viewer until per-viewer windows exist).
+- **A remote way back.** The origin door returns a traveller to a world running
+  in the same host. A way back to another machine's authority needs the
+  reference that reaches it, which the record does not carry.
+- **The return verb.** `portal.return [all]`, the menu's or a companion's
+  "return to where I came from", reading the same record (one hop back, or the
+  bottom for all the way home).
 - **The federated portal group.** A hub world owns a membership row (one row a
   member: its world identity, its arrival face, its title and note); each
   member joins by the standard agreement with the hub (`agreement.puck`: the

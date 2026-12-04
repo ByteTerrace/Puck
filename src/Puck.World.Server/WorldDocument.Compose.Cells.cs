@@ -290,6 +290,16 @@ public sealed partial class WorldDocument {
             return false;
         }
 
+        // A line is the world's own program's to set (a followed row's adoption), and only by a plain set.
+        if ((mutation.EpochEngineTick is not null) && (
+            (mutation.Principal != Puck.Commands.Principal.World) || (mutation.Kind != WorldDocumentWriteKind.Set) ||
+            (mutation.CycleTokens is not null) || (mutation.Text is not null) || (mutation.Vector is not null) ||
+            (mutation.RawToken is not null) || (mutation.CommandTail is not null))) {
+            reason = $"state row '{mutation.Row}' cell '{mutation.Key}' — a line (a value with its epoch) is set only by the world's own program, as a plain set of a numeric value";
+
+            return false;
+        }
+
         if (!CellName.TryParse(
             candidate: mutation.Key,
             name: out var cellKey,
@@ -553,6 +563,13 @@ public sealed partial class WorldDocument {
             operand = parsedToken.Raw;
         } else {
             operand = mutation.Value;
+        }
+
+        if (mutation.EpochEngineTick is { } epoch) {
+            evictedKey = null;
+
+            return (TryInternCell(arena: arena, cellKey: cellKey, key: out var lineKey, keyText: mutation.Key, reason: out reason, rowName: mutation.Row) &&
+                arena.TryWriteLine(baseValue: operand, epochEngineTick: epoch, key: lineKey, reason: out reason, rowOrdinal: rowOrdinal, time: in time));
         }
 
         return TryStoreNumber(

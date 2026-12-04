@@ -370,6 +370,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         return true;
     }
 
+    /// <summary>Reads a row's slot as the line the delivering authority's latest delivery holds it on
+    /// (<see cref="WorldDocumentStateView.TryClockCell"/>), its epoch on that authority's engine ticks.</summary>
+    /// <param name="rowName">The row's name in the delivering authority's document.</param>
+    /// <param name="cell">The slot, or <see langword="default"/>.</param>
+    /// <returns><see langword="true"/> when the delivery carries a Fixed or Int slot of that row.</returns>
+    public bool TryReadDeliveredClock(string rowName, out StateClockCell cell) {
+        lock (m_followGate) { return m_stateView.TryClockCell(cell: out cell, row: rowName); }
+    }
+
     private sealed class SynchronizedStateView(WorldSessionMirror owner) : IWorldStateView {
         public WorldPresentationManifest Manifest { get { lock (owner.m_followGate) { return owner.m_stateView.Manifest; } } }
 

@@ -1,0 +1,373 @@
+// The moon: a world of its own, owned by neither the gallery nor the debug world. A cratered sphere `moonRadius`
+// metres in radius about this world's origin, small enough to walk round, whose pull points at its centre inside
+// `moonReach` and is nothing beyond it. Its home planet (frame.puck, today the debug world) shows this world in its sky,
+// stands a door onto the arrival frame on the pole's pad here, and hands a body that climbs through the sky seam across
+// to it. Any other world may link it the same way (link.puck), and the frame sends each traveller back to the world it
+// came from; README.md beside this file says how to get here and what to look at.
+//
+// The two worlds share one frame up to a shift: a point at `p` here stands at `p + moonCentre` in the planet's world
+// (frame.puck), so the planet lies below the moon's south side and the pole's sky looks away from it. Walk south from
+// the pad and the planet rises over the horizon: its settled scene, drawn from its far product, so seeing it bakes
+// nothing of it and holds none of its bodies.
+//
+// It composes the standard and the gallery's modules by import, as any author's world does: the gallery set's bodies,
+// controls and pacing, and the Moth, so a traveller wears here what she wore at home. Reach it from the debug world or
+// the world-link lab, or boot it with `--world worlds/moon`, which starts its planet beside it.
+
+schema: "puck.world.definition.v1"
+documentId: "moon"
+
+import "../gallery/set" defaults
+import "../standard/noclip"
+import "../gallery/player"
+import "../gallery/set-controls"
+import "../standard/collision-policy"
+import "../standard/place"
+import "../standard/portal"
+import "../standard/stars"
+import "../standard/visitors"
+import "frame"
+import "surface"
+
+metadata {
+  title: "The Moon"
+  description: "A cratered moon to walk round, its own world: reached by the debug world's moon door or across its sky seam, with the planet it circles hanging below its south side."
+}
+
+host {
+  authorityNamespace: "moon"
+}
+
+// The planet this moon circles: whose `day` and beacon switch this world follows, what its sky shows below, and where
+// the way back sends a traveller with no door to return through. A door's library entry (../standard/portal.puck), so
+// the way back writes the reference and the destination every other row here names.
+let home = portalEntry(
+  destination: "planet",
+  document: "../debug/debug",
+  title: "HOME",
+  arrival: "moon-door/glass",
+  fallback: "#D8D2C6"
+)
+
+// Seats, visitors and room for a ship and its pilot beside them.
+let moonSeats = 4
+let moonVisitors = 8
+let moonPlayers = (moonSeats + moonVisitors)
+
+bodies {
+  capacity: (moonPlayers + 4)
+  localSeats: moonSeats
+  networkPlayers: moonVisitors
+  arrivals {
+    bodies: visitorBodies(moonSeats, moonPlayers)
+  }
+  reconnectGraceSeconds: 3
+  seatSpawns [pad]
+}
+
+// The planet's sky and door observe this world whole as sessions; arriving visitors take the standard visitor row.
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*")
+]
+
+views {
+  nestingDepth: 2
+}
+
+// The seam under the moon, the planet's `sky` seam seen from above: a body that sinks through it is the planet's again,
+// at the same point of the frame the two share.
+adjacencies [
+  {
+    name: "sky"
+    destination: home.destination
+    counterpart: "sky"
+    presentation: Apart
+    boundary {
+      center [planetOrigin[0], (planetOrigin[1] + skySeamAltitude), planetOrigin[2]]
+      outwardYawDegrees: 180
+      outwardPitchDegrees: -90
+      width: skySeamSpan
+      height: skySeamSpan
+    }
+  }
+]
+
+// The pull: toward the centre at `moonGravity` everywhere inside `moonReach`. The planet and the sun are too far to
+// pull a body here against the moon, and their whole pull moves the moon and everything on it alike, so what this
+// world feels of them is their tide: the difference of each pull across the moon, which grows with distance from the
+// moon's centre. Outside the reach it is all that is left, far too faint to turn a body: under a metre a second squared
+// a field moves no body's up, so a body out in the open keeps the up it came with until the moon takes it.
+gravity {
+  attractors []
+  gravitationalConstant: 0
+  isActive: true
+  softeningLength: 0.5
+  solver: Pairwise
+  uniform [0, 0, 0]
+  areas [
+    {
+      placementId: `moon-core`
+      priority: 0
+      mode: Replace
+      bounds: sphere(radius: moonReach)
+      acceleration: radial(magnitude: moonGravity)
+    }
+  ]
+  tideOrigin: `moon-core`
+  tides [
+    { placementId: `planet-core`, surfaceGravity: planetGravity, referenceRadius: planetRadius }
+    starTide(of: sunStar)
+  ]
+  // Where the sun stands: the day's turn about the valley floor, which the tide above reads.
+  orbits [starRail(of: sunStar, turn: sunTurn, around: "system-centre", periodSeconds: systemDaySeconds)]
+}
+
+// Every surface of the moon is ground a hold can take, so a ship's touchdown hold settles it anywhere it is brought down.
+collision: bodyCollision with { defaultHold: true, bodyContacts: rigidSettling, events: overlapSensing }
+
+// The way back: the pole's frame, a door that sets each traveller back out of the door it came through, in whichever
+// world linked it here, and its glass the mirror, since each traveller's way back is its own. One that came by no door
+// (a seat that booted here, or a body that climbed through the sky seam) takes the way to the planet.
+let moonPortals = [
+  portalOf(
+    id: "arrival",
+    x: 0,
+    y: (moonRadius + padTop),
+    z: 0,
+    yaw: 0,
+    look: portalStanding(
+      color: moonStoneRow.color,
+      roughness: moonStoneRow.roughness,
+      specular: moonStoneRow.specular,
+      post: 0.12
+    ),
+    to: portalOrigin(otherwise: home)
+  )
+]
+portalsPlaced(portals: moonPortals)
+
+// A seat boots on the pad before the frame, facing its glass; `arrival` stands before the glass too.
+spawnPoints: concat(
+  [{ id: "pad", position [0, (moonRadius + padTop), -5], yawDegrees: 180 }],
+  portalSpawns(moonPortals)
+)
+
+// The beacon's mast height over the pad, where it stands on the rim ahead of a traveller stepping out of the frame, and
+// its lamp's luminous power while lit.
+let beaconHeight = 4
+let beaconAt = [3, (moonRadius + padTop), (1 - padRadius)]
+let beaconLumens = 40000
+let beaconMast = { color: "#5A5E66", roughness: 0.5, specular: 0.3 }
+// The sun's colour on the moon: a little whiter than the planet's noon light, which crosses air to reach the ground.
+let moonSunColor = "#FFF4E2"
+
+placements {
+  // What the pull rides: the moon's centre.
+  placement "moon-core" {
+    prototype: "place"
+    position [0, 0, 0]
+  }
+
+  // Where the planet's centre stands in this world's coordinates, a source of the tide, and the valley floor, which
+  // the sun circles.
+  placement "planet-core" {
+    prototype: "place"
+    position: (planetOrigin + planetCentre)
+  }
+  placement "system-centre" {
+    prototype: "place"
+    position: planetOrigin
+  }
+
+  placement "place-moon-pole" {
+    prototype: "place"
+    position [0, (moonRadius + 3), 0]
+    region {
+      halfExtents [14, 6, 14]
+    }
+  }
+
+  for sector in moonSectors {
+    placement $"moon-{sector.name}" {
+      prototype: $"moon-{sector.name}"
+      position [0, 0, 0]
+      yawDegrees: 180
+      solid
+    }
+  }
+
+  // The pad at the north pole, level with the frame's foot.
+  placement "moon-pad" {
+    prototype: "moon-pad"
+    position [0, moonRadius, 0]
+    solid
+  }
+
+  // The beacon: a mast whose lamp burns while the planet's switch is on.
+  placement "moon-beacon" {
+    prototype: "moon-beacon-dark"
+    position: beaconAt
+    solid
+    respond [
+      {
+        when: state(state: moonBeacon, comparison: Equal, value: 1)
+        prototypeId: "moon-beacon-lit"
+      }
+    ]
+  }
+}
+
+prototypes {
+  for sector in moonSectors {
+    prototype $"moon-{sector.name}" {
+      document {
+        moonSector(sector: sector)
+      }
+    }
+  }
+
+  prototype "moon-pad" {
+    document {
+      moonPad()
+    }
+  }
+
+  for lamp in [{ name: "dark", glow: 0 }, { name: "lit", glow: 2500 }] {
+    prototype $"moon-beacon-{lamp.name}" {
+      document {
+        name: $"moon-beacon-{lamp.name}"
+        schema: "puck.creation.v2"
+        palette [
+          beaconMast
+          { color: beaconAmber, roughness: 0.3, emissive: lamp.glow }
+        ]
+        shape Cylinder "mast" {
+          material: 0
+          position [0, (beaconHeight / 2), 0]
+          scale [0.12, (beaconHeight / 2), 0.12]
+        }
+        shape Sphere "lamp" {
+          material: 1
+          position [0, beaconHeight, 0]
+          scale [0.45, 0.45, 0.45]
+        }
+      }
+    }
+  }
+}
+
+// The day: the planet's own `day`, which this row follows. The planet owns the hour; this authority adopts it from the
+// planet's delivery whenever the two read apart, so writing `day` there moves the moon's sun too, and writing it here
+// is refused. An adoption carries the planet's rate with its hour, so the two read alike every tick; the advance below
+// moves the row only until the moon first hears the planet.
+timeline {
+  clocks [{ name: day, state: day, spanSeconds: 24h }]
+}
+
+state {
+  world [
+    {
+      name: "day"
+      kind: "Fixed"
+      value: (systemDayStart / 24)
+      advance { perSecondNumerator: 1, perSecondDenominator: systemDaySeconds }
+      follows { destination: home.destination }
+    }
+    // The beacon switch on the planet beside its moon door: the planet owns it, this row follows it, and the rules
+    // below decide what it does here.
+    { name: "moonBeacon", kind: "Int", value: 0, min: 0, max: 1, follows { destination: home.destination } }
+    // The beacon's light, in lumens, which this world's own rules write from the switch's state.
+    { name: "beaconPower", kind: "Fixed", value: "0" }
+  ]
+}
+
+// What the planet's switch does here is this world's to decide: the pad's beacon burns while it is on.
+rule "beacon-lit" {
+  when moonBeacon == 1
+  mode: Edge
+  beaconPower = beaconLumens
+}
+rule "beacon-dark" {
+  when moonBeacon == 0
+  mode: Edge
+  beaconPower = 0
+}
+
+// Vacuum: a hard sun over a black sky of stars, and no air between the eye and the far crater walls. The sun is the
+// planet's, turning with the shared day at full strength all the way round, since no horizon of the planet's hides it
+// here: the ground under it has a day and a night, and the side the planet sees shows a phase.
+render {
+  farDistance: 6500
+  // What the planet's sky draws of this world: its settled ground, in four-metre cells, without the pad's frame and
+  // beacon, which no viewer on the planet resolves.
+  farProduct {
+    cell: 4
+    minimumSize: 4
+  }
+  lighting {
+    lights [
+      starLight(of: sunStar, turns: [sunTurn], focus: planetOrigin, color: moonSunColor, softness: 0.0046)
+      point(
+        name: "beacon",
+        position: (beaconAt + [0, beaconHeight, 0]),
+        temperature: 2200K,
+        power: "state.beaconPower"
+      )
+    ]
+  }
+  sky {
+    layers [
+      gradient(name: "void", luminance: spaceLuminance, stops: [
+        { elevation: -1, color: spaceColor }
+        { elevation: 1, color: spaceColor }
+      ])
+      stars(
+        name: "stars",
+        luminance: spaceStarLuminance,
+        density: spaceStarDensity,
+        brightness: spaceStarBrightness,
+        seed: spaceStarSeed
+      )
+      starDisc(of: sunStar)
+      // The planet below: its world seen from where the viewer stands in the frame the two share, so the valley a
+      // traveller climbed out of lies under the seam she crossed and shrinks as she nears the moon. It draws the
+      // planet's far product (its render.farProduct), never a residency of that world, and only its geometry inside
+      // the bound round the valley, so the void and the stars show round it.
+      {
+        $type: "view"
+        name: "planet"
+        destination: home.destination
+        anchor: moonCentre
+        follow: true
+        coverage: true
+        farProduct: true
+        bound { center [0, 150, 0], radius: 1500 }
+        farDistance: 7000
+        scale: 1
+        refresh: 1
+        shadows: false
+        fallback: skyViewClear
+      }
+    ]
+  }
+  atmosphere {
+    fog {
+      density: 0
+    }
+  }
+  // A camera in vacuum meters its sunlit ground, not the black sky round it: the darkest seven tenths of the image
+  // stay out of the meter, and the exposure keeps to daylight's range, so the lit ground holds its tone against the
+  // void and the night side goes dark under the stars.
+  exposure {
+    mode: Auto
+    minimum: 11
+    maximum: 16
+    adaptation: 0.75
+    local: 0.5
+    band: 0.75
+    low: 0.7
+    high: 0.9
+    center: 0.25
+  }
+}
