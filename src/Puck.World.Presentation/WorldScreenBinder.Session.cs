@@ -441,6 +441,14 @@ public sealed partial class WorldScreenBinder {
         // (FrameShared), and the frame that verdict was taken for.
         public bool FrameShared { get; set; }
         public long FrameSharedAt { get; set; } = -1L;
+        // What that verdict was taken on (CoversDrawnFrames): the proofs judged, each drawable frame's stamp as it stood
+        // when judged, and why the verdict refused before reaching a frame. Value copies, written by the door alone, so
+        // reading them back (DescribeFrameDoor) costs the verdict nothing.
+        public WorldSceneShare? JudgedShare { get; set; }
+        public WorldSceneShare? JudgedLead { get; set; }
+        public FrameJudgement JudgedFrame { get; set; }
+        public FrameJudgement JudgedPacked { get; set; }
+        public string? DoorRefusal { get; set; }
 
         public Func<WorldWindowFit?>? WindowFit { get; set; }
         // Whether the views are configured for the feed (RegisterSessionView).

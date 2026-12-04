@@ -37,7 +37,7 @@ namespace Puck.World;
 /// never defaulted, and <c>join</c>'s "next free slot"/either-order profile-then-slot convenience does not apply
 /// there.</para>
 /// </remarks>
-internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, WorldSeatViewInput? viewInput = null) : ICommandModule {
+internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, IWorldConsoleAuthority authority, WorldSeatViewInput? viewInput = null) : ICommandModule {
     /// <summary>The keyboard-claim command (Keyboard F1..F4, press edge). The target slot rides the binding's Axis1D
     /// value as a 1-based player number, the clean scalar constant a binding carries.</summary>
     public const string ClaimCommand = Puck.World.Client.PlayerCommandNames.ClaimCommand;
@@ -97,6 +97,7 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     private const string TargetsForm = OptionalBodyForm;
     private const string WhereForm = OptionalBodyForm;
 
+    private readonly IWorldConsoleAuthority m_authority = authority;
     private readonly PlayerRoster m_roster = roster;
     private WorldPopulation Population => m_server.Population;
     private readonly WorldClient m_client = client;
@@ -534,51 +535,31 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     // WorldInstanceHost). Unambiguous against the trailing player/slot index: "instance:" is a reserved prefix no
     // integer index can ever parse as, and this token is read only as the line's last token, stripped before every
     // other positional argument is parsed — so its presence or absence never shifts any other token's position.
-    // 'boot' is refused by name; the boot world is already the default (see WorldInstanceCommandModule.TryResolveNonBoot).
-    private bool TryStripInstanceToken(in WireArgs args, string verb, out InstanceTarget target, out CommandResult? error) {
-        var count = args.Count;
-
-        if (
-            (count == 0) ||
-            !WorldArgs.IsInstanceToken(token: args[(count - 1)])
-        ) {
-            target = new InstanceTarget(
-                EffectiveCount: count,
-                Instance: null
-            );
-            error = null;
-
-            return true;
-        }
-
-        if (!WorldInstanceArgs.TryResolveInstance(
-            token: args[(count - 1)],
-            verb: verb,
-            instances: m_instances,
-            instance: out var instance,
-            error: out error
+    // 'boot' is refused by name; the boot world is already the default. Absent, the verb reads the seat's own world,
+    // so it takes the console's token resolver alone, never its fallback to the invocation's row.
+    private bool TryStripInstanceToken(CommandContext context, in WireArgs args, string verb, out InstanceTarget target, out CommandResult? error) {
+        if (!m_authority.TryResolveInstanceToken(
+            args: in args,
+            context: context,
+            count: out var count,
+            error: out var refusal,
+            named: out var instance,
+            verb: verb
         )) {
             target = default;
+            error = refusal;
 
             return false;
         }
 
         target = new InstanceTarget(
-            EffectiveCount: (count - 1),
+            EffectiveCount: count,
             Instance: instance
         );
         error = null;
 
         return true;
     }
-    // Splices ` instance:<name>` just inside a bracketed echo's closing ']' — the same surgery WithPerceptionAnchor
-    // uses for anchor=body:<n>, reused here because an instance-targeted read has no perception anchor to report but
-    // still owes the caller which instance answered.
-    private static string WithInstanceTag(string text, string instanceName) => CommandEcho.SpliceTag(
-        prefix: WorldArgs.InstanceTokenPrefix,
-        text: text,
-        value: instanceName
-    );
 
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {

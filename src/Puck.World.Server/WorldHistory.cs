@@ -178,6 +178,43 @@ public sealed partial class WorldHistory {
         m_stateRoot = stateRoot;
     }
 
+    /// <summary>Returns a row's own history, opening one beside this one when the row has none: over the row's server
+    /// and the row's own tape (made then if the row has none), sharing this history's machine engines, machine-host
+    /// factory and state root. A history opened here is off until switched on, and holds nothing while off.</summary>
+    /// <param name="row">The running row.</param>
+    /// <param name="history">The row's history, on success.</param>
+    /// <param name="refusal">Why the row can keep no history, on failure.</param>
+    /// <returns><see langword="true"/> when the row has a history.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="row"/> is <see langword="null"/>.</exception>
+    public bool TryOpen(WorldInstance row, out WorldHistory history, out string refusal) {
+        ArgumentNullException.ThrowIfNull(argument: row);
+
+        if (row.History is { } held) {
+            history = held;
+            refusal = string.Empty;
+
+            return true;
+        }
+        if (row.Link is not LoopbackTransport transport) {
+            history = null!;
+            refusal = $"'{row.Name}' is driven through no local loopback, so no tape here records its input";
+
+            return false;
+        }
+
+        history = new WorldHistory(
+            engines: m_engines,
+            machineHostFactory: m_machineHostFactory,
+            server: row.Server,
+            stateRoot: m_stateRoot,
+            tape: m_tape.RowTape(row: row, transport: transport)
+        );
+        row.History = history;
+        refusal = string.Empty;
+
+        return true;
+    }
+
     // One keyframe span: the checkpoint at KeyframeTick, then the recorded input and hash of each following tick.
     private sealed class Segment {
         public List<(int Offset, WorldReplayEntry Entry)> Authority { get; } = [];

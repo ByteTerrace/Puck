@@ -20,6 +20,7 @@ internal sealed partial class PlayerCommandModule {
     private CommandResult RigHandler(CommandContext context, WireArgs args) {
         if (!TryStripInstanceToken(
             args: in args,
+            context: context,
             error: out var tokenError,
             target: out var instanceTarget,
             verb: "body.rig"

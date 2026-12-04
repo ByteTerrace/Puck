@@ -1058,16 +1058,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             return false;
         }
 
-        if (instance.Server.Configuration.SimulationRateHz <= 0) {
-            reason = $"'{name}' authors simulation.rateHz 0 — it never steps by the document's own durable stop, so the live pause lever exists only for a world that would otherwise be stepping (see world.rate)";
-
-            return false;
-        }
-
-        instance.IsPaused = true;
-        reason = string.Empty;
-
-        return true;
+        return instance.TryPause(reason: out reason);
     }
     /// <summary>Releases the live pause lever, resuming a running instance's schedule exactly where its accumulator
     /// held it (see <see cref="WorldInstance.ScheduleAccumulatorTicks"/> — no skew) — <c>world.rate resume</c>'s
@@ -1089,8 +1080,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             return false;
         }
 
-        wasPaused = instance.IsPaused;
-        instance.IsPaused = false;
+        wasPaused = instance.Resume();
         reason = string.Empty;
 
         return true;

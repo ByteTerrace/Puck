@@ -27,7 +27,8 @@ namespace Puck.World;
 /// <param name="machineCatalog">The machine catalog every row's source composes against.</param>
 /// <param name="sourceWatch">The source watch that follows each row's compiler inputs.</param>
 /// <param name="iterations">The edit-loop clock each reload begins a loop on.</param>
-internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldMachineCatalog machineCatalog, WorldSourceWatch sourceWatch, WorldIterationClock iterations) {
+/// <param name="authority">The console's resolver of the trailing <c>instance:</c> token.</param>
+internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldMachineCatalog machineCatalog, WorldSourceWatch sourceWatch, WorldIterationClock iterations, IWorldConsoleAuthority authority) {
     private const string Verb = "world.reload";
     // Every reload's reads through the compile input door, counted in the boot ledger as they are made.
     private static readonly CompileReadMeter ReloadReads = new(
@@ -52,11 +53,8 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
 
     // One row's reload in flight: the row and its door's pending reload.
     private readonly record struct RowReload(WorldInstance Row, WorldReloadDoor.Pending Pending) {
-        public bool Boot => WorldDefinitionLoader.IsBootInstance(name: Row.Name);
         // A row's answer as the verb prints it: the boot row's as it stands, another row's tagged with its name.
-        public CommandResult Tagged(CommandResult result) => ((Boot || string.IsNullOrEmpty(value: result.Output))
-            ? result
-            : (result with { Output = CommandEcho.SpliceTag(prefix: WorldArgs.InstanceTokenPrefix, text: result.Output, value: Row.Name) }));
+        public CommandResult Tagged(CommandResult result) => (result with { Output = WorldArgs.TagInstance(instance: Row.Name, text: result.Output) });
     }
 
     /// <summary>The verb's forms: every running row, or the one a trailing <c>instance:</c> token names.</summary>
@@ -68,12 +66,10 @@ internal sealed class WorldReload(WorldInstanceHost instances, WorldDeferredVerb
     /// <param name="args">The line's arguments: none, or one <c>instance:&lt;name&gt;</c> token.</param>
     /// <returns>A result settling once every addressed row answered, or the refusal of a malformed line.</returns>
     public CommandResult Run(CommandContext context, in WireArgs args) {
-        if (args.Count == 0) { return Run(context: context, only: null); }
-        if ((args.Count != 1) || !WorldArgs.IsInstanceToken(token: args[0])) { return Forms.Refuse(); }
-        if (!WorldInstanceArgs.TryResolveInstance(error: out var error, instance: out var row, instances: instances, token: args[0], verb: Verb)) {
-            return error!.Value;
+        if (!authority.TryResolveInstanceToken(args: in args, context: context, count: out var count, error: out var error, named: out var row, verb: Verb)) {
+            return error;
         }
-        return Run(context: context, only: row);
+        return ((count == 0) ? Run(context: context, only: row) : Forms.Refuse());
     }
     /// <summary>Starts a reload of every running row's source, or of one row's.</summary>
     /// <param name="context">The issuing line's context.</param>

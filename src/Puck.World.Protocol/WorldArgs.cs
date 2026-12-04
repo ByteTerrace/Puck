@@ -12,7 +12,7 @@ namespace Puck.World;
 /// </summary>
 public static class WorldArgs {
     /// <summary>Whether <paramref name="token"/> opens with <see cref="InstanceTokenPrefix"/> — the test every
-    /// instance-addressed verb uses to decide whether a positional slot IS the trailing instance token before
+    /// instance-addressed verb uses to decide whether a positional slot is the trailing instance token before
     /// parsing it further.</summary>
     /// <param name="token">The candidate token.</param>
     /// <returns>Whether the token carries the reserved prefix.</returns>
@@ -52,11 +52,9 @@ public static class WorldArgs {
     /// <summary>Parses the name out of a token already confirmed by <see cref="IsInstanceToken"/>: decodes the echo's
     /// escapes (see the remarks), refuses an empty name, and refuses the literal boot-instance name as redundant
     /// addressing (the boot world is already the default — omit the token to address it). Does not check whether a
-    /// running instance answers to the resolved name; a caller that needs the resolved <c>WorldInstance</c>
-    /// follows up with
-    /// <c>WorldInstanceArgs.TryResolveInstance</c>,
-    /// and a caller that defers existence to its own downstream refusal (e.g. <c>world.rate</c>'s <c>TryPause</c>/
-    /// <c>TryResume</c>/<c>TryDescribeRate</c>) stops here.</summary>
+    /// running instance answers to the resolved name: the console resolves it through
+    /// <c>IWorldConsoleAuthority.TryResolveNamed</c>, inside <c>WorldConsoleAuthorityExtensions.TryResolveInstanceToken</c>,
+    /// the one parse every console verb shares.</summary>
     /// <param name="token">The token, prefix included.</param>
     /// <param name="verb">The verb name the refusal text is scoped to.</param>
     /// <param name="name">The parsed instance name on success.</param>
@@ -92,6 +90,17 @@ public static class WorldArgs {
         return true;
     }
 
-    /// <summary>The reserved trailing-token prefix every instance-addressed verb shares (case-insensitive match).</summary>
-    public const string InstanceTokenPrefix = "instance:";
+    /// <summary>Tags a bracketed echo with the running instance that answered it: <c> instance:&lt;name&gt;</c> spliced
+    /// just inside its closing bracket (<see cref="CommandEcho.SpliceTag(string, string, string)"/>), the token a script
+    /// copies back to address the same instance. The boot instance's echo, and an echo for no instance, are returned
+    /// unchanged.</summary>
+    /// <param name="text">The bracketed echo.</param>
+    /// <param name="instance">The answering instance's name, or <see langword="null"/> for none.</param>
+    /// <returns>The tagged echo, or <paramref name="text"/> unchanged.</returns>
+    public static string TagInstance(string text, string? instance) => (((instance is null) || WorldDefinitionLoader.IsBootInstance(name: instance) || string.IsNullOrEmpty(value: text))
+        ? text
+        : CommandEcho.SpliceTag(prefix: InstanceTokenPrefix, text: text, value: instance));
+    /// <summary>The reserved trailing-token prefix every instance-addressed verb shares (case-insensitive match): the
+    /// one a schedule row names its world with.</summary>
+    public const string InstanceTokenPrefix = WorldScheduleCommands.WorldTokenPrefix;
 }
