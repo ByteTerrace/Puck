@@ -421,7 +421,8 @@ public sealed class SdfMeshFieldLevels {
     }
 
     /// <summary>Measures one level against the field and level zero by the error contract.</summary>
-    /// <param name="level">The level's mesh, in the group's frame.</param>
+    /// <param name="level">The level's mesh, in the group's frame; a chunked mesh (a stored group's level,
+    /// <c>SdfMeshAudit.Surface</c>) is measured as its joined surface.</param>
     /// <param name="members">Each vertex's member (an index into <paramref name="pieces"/> by its member), or
     /// <see langword="null"/> for a level of the whole field.</param>
     /// <param name="pieces">Each member's own field, which its vertices' witnesses bracket onto; empty for a level of the
@@ -441,6 +442,8 @@ public sealed class SdfMeshFieldLevels {
         ArgumentNullException.ThrowIfNull(argument: pieces);
 
         budget = MathF.Max(x: budget, y: m_tolerance);
+        level = Unchunked(mesh: level);
+        whole = ((whole is null) ? null : Unchunked(mesh: whole));
 
         var (toSurface, lower, lowerOver, refused, interior) = MeshToSurface(budget: budget, cell: cell, level: level, members: members, pieces: pieces);
         using var scene = SdfMeshIrradianceScene.Build(draws: [new SdfMeshDraw(identity: level, material: 0, mesh: level, objectToWorld: Matrix4x4.Identity)]);
@@ -871,10 +874,19 @@ public sealed class SdfMeshFieldLevels {
         var vertexMembers = new List<byte>();
 
         foreach (var (mesh, member) in pieces) { vertexMembers.AddRange(collection: Enumerable.Repeat(element: member, count: mesh.VertexCount)); }
-        // A managed join's planes are arrays the level shares.
-        using var held = joined.Hold();
 
-        return (new SdfMesh(indices: held.Indices, normals: held.Normals, positions: held.Positions, triangleMaterials: held.TriangleMaterials) { BakeCell = pieces[0].Mesh.BakeCell }, (members ? [.. vertexMembers] : null));
+        return (Unchunked(mesh: joined, bakeCell: pieces[0].Mesh.BakeCell), (members ? [.. vertexMembers] : null));
+    }
+    // A mesh as one surface: a chunked mesh's joined triangles as a mesh of no chunks, in the same vertex and triangle
+    // order, since the measurement indexes a level's triangles as one list and its scene draws the level whole, where a
+    // draw names one piece (SdfMeshDraw.Mesh). A managed join's planes are arrays the new mesh shares; a published chunked
+    // mesh keeps no joined triangles to share.
+    private static SdfMesh Unchunked(SdfMesh mesh, Vector3? bakeCell = null) {
+        if (mesh.Chunks.Count == 0) { return mesh; }
+
+        using var held = mesh.Hold();
+
+        return new SdfMesh(indices: held.Indices, normals: held.Normals, positions: held.Positions, triangleMaterials: held.TriangleMaterials) { BakeCell = (bakeCell ?? mesh.BakeCell) };
     }
     // A mesh's triangle neighbours across welded edges, each triangle's connected component, how many there are, and each
     // triangle's open edges (welded edges it alone holds, as the audit counts them).
