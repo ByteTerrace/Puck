@@ -303,7 +303,8 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         }
         switch (discriminator) {
             case "SdfShapeType":
-                DualSwitch("FixedGradient EvaluateShape(in CompiledInstruction instruction, FixedGradient3 p, ref PowerWork powerWork)", "((SdfShapeType)instruction.Shape)", "Formula", "DualUncovered()");
+                DualSwitch("FixedGradient EvaluateShape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing, ref PowerWork powerWork)", "((SdfShapeType)instruction.Shape)", "Formula",
+                    "EvaluateShapeEscape(instruction: in instruction, p: p, spacing: spacing)");
                 break;
             case "SdfBlendOp":
                 DualSwitch("FixedGradient BlendShape(FixedGradient current, FixedGradient candidate, uint blend, FixedQ4816 smoothRadius, FixedQ4816 operand)", "((SdfBlendOp)blend)", "Formula", "DualUncovered()");

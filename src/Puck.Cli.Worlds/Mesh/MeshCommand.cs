@@ -370,7 +370,7 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
-        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why)) {
+        if (!SdfMeshAudit.TryEvaluator(field: out var field, program: SdfMeshAudit.Field(group: group, program: scene.Program, poses: poses), refusal: out var why, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell)) {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
@@ -383,7 +383,7 @@ public static class MeshCommand {
 
         // A shape whose own field no evaluator reads cannot be named nearest; the group's field still holds it.
         var shapes = SdfMeshAudit.ShapeFields(group: group, program: scene.Program)
-            .Select(selector: shape => (Name: scene.ShapeName(group: group, instruction: shape.Instruction), Field: (SdfMeshAudit.TryEvaluator(field: out var own, program: shape.Field, refusal: out _) ? own : null)))
+            .Select(selector: shape => (Name: scene.ShapeName(group: group, instruction: shape.Instruction), Field: (SdfMeshAudit.TryEvaluator(field: out var own, program: shape.Field, refusal: out _, glyphAtlas: scene.GlyphAtlas, glyphCell: group.GlyphCell) ? own : null)))
             .Where(predicate: static shape => (shape.Field is not null))
             .Select(selector: static shape => (shape.Name, shape.Field!))
             .ToList();

@@ -165,12 +165,15 @@ internal static partial class Subjects {
         var width = (unchecked((long)(((ulong)left[1]) >> 1)) >> ((int)(40UL + (unchecked((((ulong)right[0]) >> 8)) % 24UL))));
         var end = ((long)Math.Min(val1: ((decimal)long.MaxValue), val2: (((decimal)start) + width)));
         var angle = IntervalOf(first: start, second: end);
+        var pair = FixedInterval.SinCos(angle: angle);
 
         foreach (var cosine in ((bool[])[false, true])) {
-            var actual = (cosine
+            var actual = cosine ? pair.Cos : pair.Sin;
+            var separate = (cosine
                 ? FixedInterval.Cos(angle: angle)
                 : FixedInterval.Sin(angle: angle));
             var label = $"{(cosine ? "cos" : "sin")} {angle} = {actual}";
+            if (separate != actual) { return $"{label}: the separate enclosure is {separate}"; }
 
             // A carrier extreme is an unbounded end, which reaches every crest and trough.
             if (angle.IsUnbounded) {

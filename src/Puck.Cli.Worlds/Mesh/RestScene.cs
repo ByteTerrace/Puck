@@ -3,6 +3,7 @@ using System.Numerics;
 using Puck.Commands;
 using Puck.SdfVm;
 using Puck.SignedDistance;
+using Puck.Text;
 using Puck.World;
 using Puck.World.Client;
 using Puck.World.Protocol;
@@ -68,6 +69,8 @@ public sealed class RestScene {
 
     /// <summary>Gets the composed program.</summary>
     public SdfProgram Program { get; }
+    /// <summary>Gets the atlas bound for the scene's glyphs.</summary>
+    public FontAtlasImageData? GlyphAtlas { get; private init; }
     /// <summary>Gets the frame's dynamic transforms.</summary>
     public IReadOnlyList<DynamicTransform> Transforms { get; }
     /// <summary>Gets the bodies the scene stands.</summary>
@@ -108,7 +111,7 @@ public sealed class RestScene {
             }
         }
 
-        return ((transforms is null) ? this : new RestScene(bodies: Bodies, copies: m_copies, picks: m_picks, program: Program, registrations: m_registrations, transforms: transforms));
+        return ((transforms is null) ? this : new RestScene(bodies: Bodies, copies: m_copies, picks: m_picks, program: Program, registrations: m_registrations, transforms: transforms) { GlyphAtlas = GlyphAtlas });
     }
 
     /// <summary>Composes a world's rest scene.</summary>
@@ -204,7 +207,7 @@ public sealed class RestScene {
             if (pool.TryRegistrationSlots(index: index, registration: out var registration)) { registrations.Add(item: registration); }
         }
 
-        return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations);
+        return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
     }
     /// <summary>Plans the scene's bake groups as a World's first frame plans them.</summary>
     /// <param name="farDistance">The far distance the world renders to (<see cref="WorldRenderFarDistance.Resolve"/>).</param>

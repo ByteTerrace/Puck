@@ -20,7 +20,7 @@ public sealed class SdfMeshSkinSource {
 
     internal SdfMeshSkinSource(SdfProgram program, SdfMeshBakeGroup group) {
         Group = group;
-        m_instructions = program.Excerpt(indices: group.InstructionIndices(program: program));
+        m_instructions = program.Excerpt(indices: group.InstructionIndices(program: program), sampled: group.Geometry.Sampled);
         m_parts = [.. group.InstanceIndices.SelectMany(selector: instance => program.Instances[instance].Parts)];
     }
 

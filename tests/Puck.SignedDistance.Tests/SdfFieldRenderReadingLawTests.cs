@@ -2,6 +2,7 @@ using System.Numerics;
 
 using Puck.Maths;
 using Puck.SignedDistance.Queries;
+using Puck.Text;
 using Xunit;
 
 namespace Puck.SignedDistance.Tests;
@@ -18,6 +19,38 @@ public sealed class SdfFieldRenderReadingLawTests {
     private const float Tolerance = 2e-3f;
 
     private static readonly Vector3 HalfExtents = new(x: 0.2f, y: 0.4f, z: 0.1f);
+
+    [Fact]
+    public void RenderPrimitivesCarryTheirLocalSlope() {
+        var pixels = new FontAtlasImageData(
+            rgbaPixels: [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255], height: 2, width: 2);
+        var atlas = new FontAtlas(FontAtlasKind.Mtsdf, "test://gradient", 32, 8, 2, 2, default, [], [], pixels);
+        var voxels = new SdfSampledField(2, 2, 2, [-0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f]);
+
+        Check((b, m) => b.RegularPolygon(4, 1f, SdfLift.Extrude, 1f, m), new Vector3(.25f, .85f, 0f), Vector3.Normalize(new Vector3(1f, 1f, 0f)));
+        Check((b, m) => b.Star(5, 1f, 2.5f, SdfLift.Extrude, 1f, m), new Vector3(0f, 1.2f, 0f), Vector3.UnitY);
+        Check((b, m) => b.SampledValues(-Vector3.One, 1f, voxels, 0.5f, m), Vector3.Zero, Vector3.UnitX, publish: program => {
+            var sealedSamples = program.Sampled[0];
+            _ = voxels.Publish([0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f]);
+            var indices = Enumerable.Range(0, program.Instructions.Count).ToArray();
+            return program.Excerpt(indices, sampled: new Dictionary<int, SdfSampledSnapshot> { [0] = sealedSamples });
+        });
+        Check((b, m) => b.Glyph(atlas, Vector2.Zero, Vector2.One, 1f, 1f, 1f, 1f, m), Vector3.Zero, -Vector3.UnitX, pixels);
+
+        static void Check(Func<SdfProgramBuilder, int, SdfProgramBuilder> emit, Vector3 point, Vector3 slope, FontAtlasImageData? glyphAtlas = null, Func<SdfProgram, SdfProgram>? publish = null) {
+            var builder = new SdfProgramBuilder();
+            var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+            var program = emit(builder.ResetPoint(), material).Build();
+            program = publish?.Invoke(program) ?? program;
+            var field = new SdfFieldEvaluator(program, SdfFieldReading.Render, glyphAtlas: glyphAtlas);
+            var query = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+
+            Assert.True(field.TryDistance(query, out var distance, out _));
+            Assert.True(field.TryDistanceBounds(query, query, out var bounds, out _) && bounds.Contains(distance));
+            Assert.True(field.TryGradient(query, out var gradient, FixedQ4816.FromDouble(0.004)));
+            Assert.InRange(Vector3.Distance(gradient.ToVector3(), slope), 0f, 0.02f);
+        }
+    }
 
     // The points the laws read the field at: a lattice through the warped box and the space about it.
     private static IEnumerable<Vector3> Points() {
