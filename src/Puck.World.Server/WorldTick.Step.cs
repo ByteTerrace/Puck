@@ -806,14 +806,20 @@ public sealed partial class WorldTick {
                 // authored-zero grace, or no live match) takes; a verified-identity reconnect that resumes the
                 // parked BODY re-mints its admission templates through the ordinary PeerAdmitted event
                 // (WorldServer.TryAdmitVerifiedParticipant's resume arm), so only live acquisitions beyond the
-                // templates fail to survive the gap. It rides this event, so replay re-drives the identical
-                // revocations through the identical door at the identical tick, with no separate tape entry.
+                // templates fail to survive the gap. The rows are read here, as the event applies, never when it was
+                // dispatched: a connection that drops before its admission drained has its PeerAdmitted queued ahead of
+                // this event, and the rows that admission mints are this generation's like any other. This apply is the
+                // one place a peer generation's rows end, so they live exactly as long as its connection; replay
+                // re-derives the identical revocations at the identical tick.
+                var revoked = new List<WorldGrant>();
+
+                foreach (var peer in disconnected.Entries) { revoked.AddRange(collection: Host.GrantTable.Rows(principal: peer.Identity)); }
                 foreach (var peer in disconnected.Entries) {
                     Host.Input.Reset(peer.Identity);
                     Host.Population.ApplyPeerDisconnected(
                         peer: in peer,
                         tick: Host.NextInputTick,
-                        revokedGrants: disconnected.RevokedGrants
+                        revokedGrants: revoked
                     );
                     // Asked of the generation, not the index: a reconnect under bodies.reconnect's Fresh retires its
                     // parked body live and may already have admitted the new arrival at the same index by the time
@@ -824,7 +830,7 @@ public sealed partial class WorldTick {
                     if (!Host.ReplaysInput) { Host.ClosePeerTransport(principal: peer.Identity); }
                 }
 
-                foreach (var grant in disconnected.RevokedGrants) {
+                foreach (var grant in revoked) {
                     Host.Revoke(
                         grant: grant,
                         actor: Principal.Console

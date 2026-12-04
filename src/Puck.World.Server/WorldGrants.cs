@@ -402,21 +402,21 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         // door reads an absent mask as full reach (required for Console's maskless boot rows), so an untrusted row
         // must say which kinds it reaches or be refused before it exists.
         //
-        // An untrusted principal (Addon/Peer) is refused Mutate over a program section outright: its rows desugar into
-        // effects that fire as Principal.World, admitted structurally with no budget or mask enforcement — one gated
-        // act would otherwise launder unbounded, unmetered writes.
+        // A non-operator is refused Mutate over an operator-only section outright (WorldSectionFacts.IsOperatorOnly, the
+        // fact the mutation door refuses its writes by), so no row names a door that never opens. A program section's
+        // rows desugar into effects that fire as Principal.World, admitted structurally with no budget or mask
+        // enforcement; the grants and admission sections decide who may do what and who may connect.
         if (
             !IsOperatorGrantee(grantee: grant.Grantee) &&
             (grant.Capability == WorldCapability.Mutate) &&
             (grant.Subject.Kind == GrantSubjectKind.Section) &&
-            ((WorldSection)grant.Subject.Value).IsProgram()
+            ((WorldSection)grant.Subject.Value).IsOperatorOnly()
         ) {
-            var subjectNoun = ((((WorldSection)grant.Subject.Value) == WorldSection.Rules)
-                ? "rule"
-                : "interaction"
-            );
+            var section = (WorldSection)grant.Subject.Value;
 
-            reason = $"an untrusted mutate grant to {grant.Grantee.Describe()} over {grant.Subject.Describe()} is refused — a {subjectNoun}'s EFFECTS act as the world's own program, which the admission door admits structurally and never meters, so authoring a {subjectNoun} launders every budget and verb mask this row carries through one gated act; a verb mask cannot bound what the row does not dispatch";
+            reason = $"a mutate grant to non-operator {grant.Grantee.Describe()} over {grant.Subject.Describe()} is refused — " + (section.IsProgram()
+                ? $"a {((section == WorldSection.Rules) ? "rule" : "interaction")}'s effects act as the world's own program, which the admission door admits structurally and never meters, so authoring one launders every budget and verb mask this row carries through one gated act"
+                : $"{grant.Subject.Describe()} is operator-only: it decides {((section == WorldSection.Grants) ? "who may do what" : "who may connect and what they are minted")}, so the mutation door refuses every other principal's write whatever it holds");
 
             return true;
         }

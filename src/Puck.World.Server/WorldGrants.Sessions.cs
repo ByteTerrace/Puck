@@ -9,9 +9,13 @@ public sealed partial class WorldGrants {
     // outlive the sessions, so a reused ordinal's next session carries a later epoch and a principal naming a retired
     // one never matches a live session again. A checkpoint carries each session as it stands (CaptureSessions); the
     // screen observing through it is not state of this world, so a restore brings the session back unobserved and a
-    // rebuild, or a change to the federated-authority rows sessions are admitted under, ends every one (EndSessions).
+    // rebuild ends every one (EndSessions). Each session keeps the identity of the admission row that admitted it, so an
+    // admission change re-decides each against that row alone (SessionAdmissionChanges).
     private readonly Dictionary<int, SessionEntry> m_sessions = new();
     private readonly Dictionary<int, int> m_sessionEpochs = new();
+    // Each admission dispatched but not yet applied, by ordinal: a blocked tick queues the admission, so its ordinal is
+    // held until it applies and an end before then queues behind it (EndSession).
+    private readonly Dictionary<int, Principal> m_pendingSessions = new();
 
     // One past the highest ordinal a session ever took here: the bound a read over every live session walks.
     private int m_sessionOrdinalBound;
@@ -19,14 +23,22 @@ public sealed partial class WorldGrants {
     /// <summary>Allocates a local input producer's session identity without minting capabilities. Its input owner
     /// records the actual actor, whose current grants are checked at every submission.</summary>
     internal Principal AdmitInputControllerSession() {
-        var ordinal = 0;
+        var session = NextSession();
 
-        while (m_sessions.ContainsKey(key: ordinal)) { ordinal++; }
-        var session = Principal.Session(ordinal, checked((m_sessionEpochs.GetValueOrDefault(key: ordinal) + 1)));
         // Derived from an already recorded producer/command, so replay derives this admission again as well.
         ApplySessionAdmitted(admitted: new(MintedGrants: [], Session: session, Templates: []));
         return session;
     }
+    // The principal the next admission takes: the lowest ordinal no session holds or awaits, at its next epoch.
+    private Principal NextSession() {
+        var ordinal = 0;
+
+        while (m_sessions.ContainsKey(key: ordinal) || m_pendingSessions.ContainsKey(key: ordinal)) { ordinal++; }
+        return Principal.Session(epoch: checked((m_sessionEpochs.GetValueOrDefault(key: ordinal) + 1)), ordinal: ordinal);
+    }
+    // Whether a principal names a session whose admission was dispatched but has not applied.
+    private bool IsPendingSession(Principal principal) =>
+        ((principal.Kind == PrincipalKind.Session) && m_pendingSessions.TryGetValue(key: principal.Index, value: out var pending) && (pending == principal));
 
     // Every admitted session as it stands, in ordinal order: what Restore re-admits.
     private WorldSessionCheckpoint[] CaptureSessions() {
@@ -40,7 +52,8 @@ public sealed partial class WorldGrants {
                 ObserverEnded: entry.ObserverEnded,
                 Session: entry.Principal,
                 Tier: entry.Tier,
-                Templates: entry.Templates
+                Templates: entry.Templates,
+                Admission: entry.Admission
             ));
         }
 
@@ -62,6 +75,7 @@ public sealed partial class WorldGrants {
                     principal: session.Session,
                     templates: session.Templates
                 ) {
+                    Admission = session.Admission,
                     Tier = session.Tier,
                     BodyGeneration = session.BodyGeneration,
                     BodyIndex = session.BodyIndex,
@@ -156,17 +170,8 @@ public sealed partial class WorldGrants {
         }
 
         tier = verdict!.Tier;
-
-        var ordinal = 0;
-
-        while (m_sessions.ContainsKey(key: ordinal)) {
-            ordinal++;
-        }
-
-        session = Principal.Session(
-            epoch: (m_sessionEpochs.GetValueOrDefault(key: ordinal) + 1),
-            ordinal: ordinal
-        );
+        session = NextSession();
+        m_pendingSessions[session.Index] = session;
         Host.DispatchServerEvent(
             ordered: false,
             input: true,
@@ -179,7 +184,8 @@ public sealed partial class WorldGrants {
                 ),
                 Session: session,
                 Tier: verdict.Tier,
-                Templates: verdict.Templates
+                Templates: verdict.Templates,
+                Admission: verdict.TrustIdentity
             )
         );
         refusal = string.Empty;
@@ -249,19 +255,20 @@ public sealed partial class WorldGrants {
     /// <param name="refusal">The named refusal, on failure.</param>
     /// <returns><see langword="true"/> when the session ended.</returns>
     internal bool EndSession(Principal session, out string refusal) {
-        if (!IsAdmittedSession(principal: session)) {
+        // A session whose admission is still queued ends behind it in the same ordered queue, so the end applies after
+        // the rows the admission mints and takes them.
+        var pending = IsPendingSession(principal: session);
+
+        if (!pending && !IsAdmittedSession(principal: session)) {
             refusal = $"{session.Describe()} is not a live session on this world";
 
             return false;
         }
 
         Host.DispatchServerEvent(
-            ordered: false,
+            ordered: pending,
             input: true,
-            serverEvent: new WorldServerEvent.SessionEnded(
-                RevokedGrants: [.. Rows(principal: session)],
-                Session: session
-            )
+            serverEvent: new WorldServerEvent.SessionEnded(Session: session)
         );
         refusal = string.Empty;
 
@@ -273,6 +280,7 @@ public sealed partial class WorldGrants {
     internal void ApplySessionAdmitted(WorldServerEvent.SessionAdmitted admitted) {
         var session = admitted.Session;
 
+        if (IsPendingSession(principal: session)) { _ = m_pendingSessions.Remove(key: session.Index); }
         // An epoch never moves backward, so a re-driven admission of an earlier epoch never reopens a later one.
         m_sessionEpochs[session.Index] = Math.Max(
             val1: session.Generation,
@@ -306,7 +314,7 @@ public sealed partial class WorldGrants {
         m_sessions[session.Index] = new SessionEntry(
             principal: session,
             templates: admitted.Templates
-        ) { Tier = admitted.Tier };
+        ) { Admission = admitted.Admission, Tier = admitted.Tier };
         NoteInputFactsMoved();
 
         foreach (var grant in admitted.MintedGrants.OrderByDescending(keySelector: static row => row.Capability == WorldCapability.Operate)) {
@@ -332,18 +340,27 @@ public sealed partial class WorldGrants {
     }
     /// <summary>Applies an ended session: revokes its rows and forgets it, keeping its epoch retired.</summary>
     /// <param name="ended">The event.</param>
+    /// <remarks>The rows are read as the end applies, never when it was dispatched, so every row the session was minted
+    /// before its end (an admission or embodiment queued ahead of it included) is revoked: this apply and a reset
+    /// (<see cref="EndSessions"/>) are the only places a session's rows end, and a session's rows live exactly as long
+    /// as the session.</remarks>
     internal void ApplySessionEnded(WorldServerEvent.SessionEnded ended) {
-        Host.Input.Reset(ended.Session);
-        foreach (var grant in ended.RevokedGrants) {
+        foreach (var grant in Rows(principal: ended.Session)) {
             Host.Revoke(
                 actor: Principal.Console,
                 grant: grant
             );
         }
 
-        _ = m_sessions.Remove(key: ended.Session.Index);
+        ForgetSession(reason: "world.session.ended", session: ended.Session);
+    }
+    // Forgets a session whose rows are already gone, keeping its epoch retired, and detaches its observation. A later
+    // session holding the ordinal is not this one, and stays.
+    private void ForgetSession(Principal session, string reason) {
+        Host.Input.Reset(session);
+        if (IsAdmittedSession(principal: session)) { _ = m_sessions.Remove(key: session.Index); }
         NoteInputFactsMoved();
-        Host.DetachSessionSink(reason: "world.session.ended", session: ended.Session);
+        Host.DetachSessionSink(reason: reason, session: session);
     }
     /// <summary>Describes every live session as the events that would re-establish it as it stands: its admission,
     /// carrying every row it holds now, then its embodiment when it has one. A replay tape armed while sessions live
@@ -357,7 +374,8 @@ public sealed partial class WorldGrants {
                 MintedGrants: [.. Rows(principal: entry.Principal)],
                 Session: entry.Principal,
                 Tier: entry.Tier,
-                Templates: entry.Templates
+                Templates: entry.Templates,
+                Admission: entry.Admission
             ));
 
             if (entry.BodyIndex is { } body) {
@@ -499,19 +517,82 @@ public sealed partial class WorldGrants {
             : current);
     }
 
-    /// <summary>Ends every live session, detaching each observation, once an authority transition took their rows: a
-    /// reset, or a change to the federated-authority rows sessions are admitted under (<see cref="SessionRows"/>). Their
-    /// epochs stay retired, so a screen observing through one admits a new session under the installed policy.</summary>
+    /// <summary>Ends every live session, detaching each observation, once a reset took their rows. Their epochs stay
+    /// retired, so a screen observing through one admits a new session under the installed policy.</summary>
+    /// <remarks>A session whose admission is still queued is ended behind it (<see cref="EndSession"/>), so it never
+    /// applies after the reset as a session nothing observes.</remarks>
     internal void EndSessions() {
         foreach (var session in m_sessions.Values) { Host.Input.Reset(session.Principal); }
         m_sessions.Clear();
+        foreach (var pending in m_pendingSessions.Values.ToArray()) { _ = EndSession(refusal: out _, session: pending); }
         NoteInputFactsMoved();
         Host.DetachSessionSinks(reason: "world.session.rebuilt");
     }
-    /// <summary>Returns every row the live sessions hold: what a transition that ends them (<see cref="EndSessions"/>)
-    /// takes.</summary>
-    /// <returns>The rows.</returns>
-    internal IReadOnlyList<WorldGrant> SessionRows() => m_sessions.Values.SelectMany(selector: entry => Rows(principal: entry.Principal)).ToArray();
+    /// <summary>Re-decides every session an admission row admitted against a candidate's admission section, as
+    /// <see cref="PeerAdmissionRemovals"/> re-decides peers: a session whose row the candidate no longer holds (under the
+    /// same key and mode, still admitting sessions), or holds at another disclosure tier, loses every row it holds and
+    /// ends; a session whose row changed its grants loses each row that row no longer mints with the same terms
+    /// (<see cref="AdmissionRowsTaken"/>). A session no row admitted is never re-decided. Reads only; the rows it takes
+    /// join <paramref name="removes"/>, so the change's own authority transition validates and takes them.</summary>
+    /// <param name="candidate">The definition whose admission section the sessions are re-decided against.</param>
+    /// <param name="removes">The transition's removals, which the taken rows join.</param>
+    /// <returns>Each re-decided session's outcome, for <see cref="ReauthorizeSessions"/> once the transition installs;
+    /// empty when the change re-decides none.</returns>
+    internal IReadOnlyList<SessionReadmission> SessionAdmissionChanges(WorldDefinition candidate, List<WorldGrant> removes) {
+        var changes = new List<SessionReadmission>();
+
+        foreach (var entry in m_sessions.OrderBy(keySelector: static pair => pair.Key).Select(selector: static pair => pair.Value)) {
+            if (entry.Admission is not { } admission) { continue; }
+            var held = Rows(principal: entry.Principal);
+
+            if ((WorldAdmissionDoor.AdmittingArrivalRow(entries: candidate.Admission, admission: admission, kind: WorldAdmissionArrival.Session) is not { } row) ||
+                (row.Tier != entry.Tier)) {
+                removes.AddRange(collection: held);
+                changes.Add(item: new SessionReadmission(Session: entry.Principal, Row: null, Mints: []));
+                continue;
+            }
+            if (row.Grants.SequenceEqual(second: entry.Templates)) { continue; }
+
+            var prior = Minted(entry: entry, templates: entry.Templates);
+            var priorKeys = prior.Select(selector: static grant => (grant.Capability, grant.Subject)).ToHashSet();
+            var next = Minted(entry: entry, templates: row.Grants);
+            var taken = AdmissionRowsTaken(held: held, priorKeys: priorKeys, next: next.ToHashSet()).ToArray();
+            var takenKeys = taken.Select(selector: static grant => (grant.Capability, grant.Subject)).ToHashSet();
+
+            removes.AddRange(collection: taken);
+            // What the row mints now that the session does not hold: a key the prior row never minted, or one whose
+            // terms changed and was taken above. A key the prior row minted that the session no longer holds was revoked
+            // live, and stays revoked.
+            changes.Add(item: new SessionReadmission(Session: entry.Principal, Row: row, Mints: [.. next.Where(predicate: grant =>
+                (!held.Contains(value: grant) && (!priorKeys.Contains(item: (grant.Capability, grant.Subject)) || takenKeys.Contains(item: (grant.Capability, grant.Subject)))))]));
+        }
+        return changes;
+
+        // What an admission row's templates mint for a session as it stands: the named rows, and the body-relative rest
+        // over its body once embodied.
+        static List<WorldGrant> Minted(SessionEntry entry, IReadOnlyList<WorldAdmissionGrant> templates) =>
+            MintGrants(bodyIndex: (entry.BodyIndex ?? 0), grantee: entry.Principal, named: ((entry.BodyIndex is null) ? true : null), templates: templates);
+    }
+    /// <summary>Applies what <see cref="SessionAdmissionChanges"/> decided, once the admission change's authority
+    /// transition took the rows it named: an ended session is forgotten and its observation detached, its epoch staying
+    /// retired, so its screen admits again under the installed policy; a kept session takes its row's current templates
+    /// and is minted what that row grants it now, each through the ordinary grant door.</summary>
+    /// <param name="changes">The decided outcomes.</param>
+    internal void ReauthorizeSessions(IReadOnlyList<SessionReadmission> changes) {
+        foreach (var change in changes) {
+            if (!IsAdmittedSession(principal: change.Session)) { continue; }
+            if (change.Row is not { } row) {
+                ForgetSession(reason: "world.session.unadmitted", session: change.Session);
+                continue;
+            }
+            m_sessions[change.Session.Index].Templates = row.Grants;
+            foreach (var grant in change.Mints) {
+                if (!TryGrant(actor: Principal.World, grant: grant, reason: out var reason)) {
+                    Host.Document.DenyGrantTable(("admission grant refused: " + reason), SubmissionEnvelope.LocalConnectionId, 0);
+                }
+            }
+        }
+    }
     /// <summary>Revokes the rows any session holds over a body a later generation now occupies, and forgets that
     /// embodiment: the incarnation it drove has left, so it never drives the next occupant. Every door that activates
     /// a body under a new generation calls this once the body is live: a peer admission's server event (beside the
@@ -553,8 +634,15 @@ public sealed partial class WorldGrants {
         return false;
     }
 
-    // One live session: the principal it acts as, the verdict's templates, the body (and that body's generation) an
-    // embodiment assigned it, and the input its viewer forwards.
+    /// <summary>What an admission change decided for one session: ended, when <paramref name="Row"/> is
+    /// <see langword="null"/>; otherwise kept under <paramref name="Row"/> and minted <paramref name="Mints"/>.</summary>
+    /// <param name="Session">The session principal.</param>
+    /// <param name="Row">The admission row that still admits the session, or <see langword="null"/> when none does.</param>
+    /// <param name="Mints">The rows the row grants the session now that it does not hold.</param>
+    internal sealed record SessionReadmission(Principal Session, WorldAdmissionEntry? Row, IReadOnlyList<WorldGrant> Mints);
+
+    // One live session: the principal it acts as, the admitting row's identity and templates, the body (and that body's
+    // generation) an embodiment assigned it, and the input its viewer forwards.
     private sealed class SessionEntry(Principal principal, IReadOnlyList<WorldAdmissionGrant> templates) {
         // The largest-magnitude value each channel reached since the last settled step (SettleSessionPresses).
         public ChannelValues PressedSince;
@@ -571,7 +659,11 @@ public sealed partial class WorldGrants {
         public SourceRay? PressedRay { get; set; }
 
         public WorldDisclosureTier Tier { get; init; }
+        // The identity of the admission row that admitted the session, or null for one no row admitted (a local input
+        // producer's): what an admission change re-decides it against.
+        public WorldAdmissionTrustIdentity? Admission { get; init; }
         public Principal Principal { get; } = principal;
-        public IReadOnlyList<WorldAdmissionGrant> Templates { get; } = templates;
+        // The admitting row's templates as last decided: an embodiment mints their body-relative rows.
+        public IReadOnlyList<WorldAdmissionGrant> Templates { get; set; } = templates;
     }
 }
