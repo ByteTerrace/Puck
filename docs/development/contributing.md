@@ -887,13 +887,7 @@ with every count tagged by class, and fails when a deterministic count differs
 between the backends. Keep the report from before a change and compare it with
 the one after, using `puck counters compare`.
 
-What the data and the kernels cost on the hardware has two agent references:
-[CPU data and memory](../../.claude/skills/dotnet-performance/references/data-and-memory.md)
-(frame and tick allocation, collection pauses, layout, copies, false sharing,
-and the tools that measure them here) and
-[GPU cost](../../.claude/skills/rendering/references/gpu-cost.md) (registers
-and occupancy and how to read them in Nsight Graphics, PIX or RenderDoc,
-groupshared banks, coalescing, dispatch limits, CPU and GPU waits).
+Use the [.NET measurement procedure](../../.claude/skills/dotnet-performance/SKILL.md#measure-the-path-that-changes) for CPU work and the [GPU measurement procedure](../../.claude/skills/rendering/SKILL.md#performance-and-cost) for dispatches.
 
 ### Browser engine changes (`Puck.World.Browser`)
 

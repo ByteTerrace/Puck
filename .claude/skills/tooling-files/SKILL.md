@@ -9,8 +9,8 @@ description: "Routes repository tools to shared path, Git, Markdown and project 
 |---|---|
 | Find a checkout, artifact or project | `RepositoryPaths` in build and `CliProjects.FindOwningProject`. |
 | Normalize or compare paths | `PuckPaths` and `PortablePath`. Use their comparison, key, and relative-path operations for the relevant boundary. |
-| Open, walk, copy or remove safely under a root | `ConfinedDirectory` and `CliFiles.CopyDirectory`. Use the held directory for confinement. Lexical checks cannot guard against concurrent replacement. |
-| Stage and publish a file | `AtomicFile` and `PendingWrite`. Own staged files through commit or disposal. Use no-overwrite commit for first-writer wins, and judge abandoned files by the writer's claim rather than age. |
+| Open, walk, copy or remove safely under a root | `ConfinedDirectory`, including `RemoveTree`, and `CliFiles.CopyDirectory`. Use the held directory for confinement. Lexical checks cannot guard against concurrent replacement. |
+| Stage and publish a file | `AtomicFile.StageAllText` or `StageAllBytes` and `PendingWrite`. Own staged files through commit or disposal. Use no-overwrite commit for first-writer wins. `AtomicFile.IsAbandoned` checks the writer's claim. |
 | Read with bounds or track compile inputs | `FileContent.ReadAtMost` and `CompileInputs`. |
 | Query Git or scan Markdown | `CliGit`, `CliWorktree` and `MarkdownFence`. |
 

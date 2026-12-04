@@ -807,7 +807,7 @@ stored contour when present. The next stage's identity incorporates its
 predecessor, so a field-kernel edit invalidates all downstream products. Hot
 reload folds applied changes into the closures and a group with work from a
 superseded revision cannot publish a cache entry. See the
-[bake procedure](../../.claude/skills/rendering/references/mesh-bake.md) for the
+[bake handbook](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed) for the
 input, product and invalidation witnesses.
 
 Appearance has its own boundary of the same kind. `SdfProgram`'s constructor, the

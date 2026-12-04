@@ -26,7 +26,7 @@ same snapshotted palette the packed shader reads, including immutable nested lis
 typed op table, runtime parameter block, static work and shadow demand.
 `SdfAppearance` packs admitted programs beside their materials; their code and
 values never enter the field's identity. The
-[authored shading contract](../../.claude/skills/rendering/references/authored-shading.md)
+[authored shading contract](../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency)
 names the generated semantics and the GPU wiring still to come.
 
 `SdfProgram.InspectInstance` reads exclusive packed ownership and culling facts for a

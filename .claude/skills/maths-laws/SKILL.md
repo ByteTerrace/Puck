@@ -17,7 +17,7 @@ Use a law to exercise exact arithmetic, a determinism property or a boundary a W
 Use the matching Release test binary. The project README lists suite and tier filters. For a single law, use:
 
 ```text
-dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build -- --explicit on --filter-display-name '<law-id>*'
+dotnet test tests/Puck.Maths.Tests/Puck.Maths.Tests.csproj -c Release --no-build --explicit on --filter-display-name '<law-id>*'
 ```
 
 ## Route adjacent work

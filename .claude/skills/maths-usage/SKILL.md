@@ -12,9 +12,13 @@ Search the owning library by operation or formula. Read the symbol's XML documen
 | Position, displacement, rotation or integrated rate | `FixedPosition`, `FixedVector3`, `FixedQuaternion`, `FixedQ4816`, and the fixed rate accumulators. |
 | A mixed-scale quotient, projection or bound | `FusedArithmetic`, `FixedDirectedRounding`, `FixedInterval` and the vector segment-parameter methods. |
 | A random or weighted choice | `Pcg32XshRr`, `BoundedRandomSampling`, `WeightedSampler` and `AliasTable`. |
-| Hash state, key a persisted artifact, or bind a revision | `ProbeHash` for state, `IdentityKeyBuilder` for persisted identity, and the producer's revision for invalidation. |
-| Pair, interleave or divide integer keys | `PackedIntPair`, `BinaryIntegerFunctions` and `BitManipulation`. |
+
+| Pair, interleave or divide integer keys | `PackedIntPair`, `BinaryIntegerFunctions.BitwisePair`, `BinaryIntegerFunctions.FloorDivide` and `BitManipulation`. |
 | Single-value primality or modular arithmetic | `PrimeExtensions`, `PrimeKernels` and `ScaledResidueRing64`. [Prime exploration](../../../docs/reference/prime-exploration.md) |
+
+## Hash by purpose
+
+Use `ProbeHash` for deterministic state, `IdentityKeyBuilder` for persisted identity, and the producer's revision for invalidation. Frame identity inputs that have variable length.
 
 ## Contracts that bite
 

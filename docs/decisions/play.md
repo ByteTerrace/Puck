@@ -583,7 +583,7 @@ preserving the look direction that drives movement, and avoiding jumps or
 looming motion that cause disorientation. The owner's direction: feel is
 worked out in Puck expression. The engine's part is a mechanism, a `Clearance`
 camera-program operation
-([Chase eye clearance](../../.claude/skills/puck-world/references/views.md#chase-eye-clearance)).
+([Chase eye clearance](../../src/Puck.World/README.md#seat-controls-and-camera-authoring)).
 It probes the room and offers wall cutaway and body fade, with every number an
 authored, bindable parameter. The modes below are authored cases of the
 standard template (`chaseCamera` in `worlds/standard/camera.puck`, which an

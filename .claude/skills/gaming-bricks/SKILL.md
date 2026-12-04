@@ -9,12 +9,12 @@ description: "Maps Puck GB, GBC, GBA and NES emulation. Covers CPU, PPU, APU, ca
 |---|---|
 | GB and GBC | `Puck.HumbleGamingBrick`, including SM83, PPU, APU and `ConsoleModelExtensions`. [GB and GBC manual](../../../docs/emulation/hgb/README.md) |
 | GBA | `Puck.AdvancedGamingBrick`, with hardware configuration in `AgbMachineOptions`. [GBA manual](../../../docs/emulation/agb/README.md) |
-| NES and Famicom | `Puck.HomeGamingDevice`. [NES manual](../../../docs/emulation/hgd/README.md) |
+| NES and Famicom | `Puck.HumbleGamingDeck`. [NES manual](../../../docs/emulation/hgd/README.md) |
 | Hosting, staging and links | The machine runtime contract and `WorldMachineHost`. [Machine hosting](../../../docs/emulation/shared/machine-hosting.md) |
 
 ## Contracts that bite
 
-- Drive emulated state with integer clocks and explicit inputs. Preserve order across a CPU step, PPU edge, APU event and cable exchange. A fast idle path must match single steps. A ticked cycle invalidates both retained clock agreements.
+- Drive emulated state with integer clocks and explicit inputs. Preserve order across a CPU step, PPU edge, APU event and cable exchange. Compare the idle fast path to single steps with `ComponentClock`'s `absorbsQuietStretches` disabled. A ticked cycle invalidates both retained clock agreements.
 - Express GB model differences with named capabilities. Keep one core for shared execution. Preserve the synchronous embedding API alongside hosted stepping.
 - A snapshot captures the behavioral options and every value needed to resume. Trace write, load, fork and linked state together. A fast boot still carries the selected firmware identity and its runtime services.
 - Compare against independent observations at the boundary in question. A CPU co-simulation that stops during boot says little about PPU behavior after boot. For a changed cable bit, exercise a linked partner and the absent case.

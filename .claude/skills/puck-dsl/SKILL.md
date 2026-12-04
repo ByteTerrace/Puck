@@ -26,8 +26,9 @@ description: "Maps the .puck parser, lowering, modules, let, template, for, map 
 puck format <file> --check
 puck lint <file> --strict
 puck compile <file> --validate
-puck declarations puck <file> <name>
-puck references puck <file> <name>
+puck symbol <file> <name>
+puck symbol <file> <name> --uses
+puck eval <file> "<expression>"
 ```
 
 Run `puck decompile` to import a JSON document, then edit the source. Use `--output` for a disposable cartridge or world compile product where you need the artifact. Keep the working directory and imports consistent with the authored package.

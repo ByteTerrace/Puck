@@ -7,7 +7,7 @@ description: "Maps Puck motion, contact, the body step, sweeps, step-up and snap
 
 | Task | Start here |
 |---|---|
-| Walk, jump, step up or snap to ground | The motion program and `WorldBody` step in Server. Follow the authored kit and its step and snap settings into the contact field. |
+| Walk, jump, step up or snap to ground | The motion program and `WorldBody` step in Server. Follow the authored kit's `stepHeight` and `groundSnap` into the contact field. |
 | Query static geometry or move across a seam | `IContactField`, `FixedStaticContactField`, `WorldColliderSet` and the adjacency sweep. The world's field owns its query and result. |
 | Solve a rigid pair or a carried body | The fixed-point rigid solver, `FixedTwoBodyContact`, `FixedPairManifoldSlot` and `TwoBodyHandle`. |
 | Sense overlap or neighborhood | Follow the contact overlap kernel for events. `FixedSpatialNeighborhood` supplies budgeted perception. |
@@ -18,7 +18,7 @@ description: "Maps Puck motion, contact, the body step, sweeps, step-up and snap
 - Kernels return geometric results. The caller owns policy, mutation and authorization. Perception can drop candidates within a budget. Collision broadphase must preserve them.
 - Preserve the body's scale on every query path. Static rigid contact uses `WorldBody.StaticContactVolumes` with the skin inset. Pair contacts and surface anchors use the full shape. Follow the current authority's arena for solid size after restore.
 - Preserve round-contact core radii when producing witnesses. The solver rebuilds separation from the moving core. Carried rigid bodies contribute prescribed motion to their pair manifolds.
-- Use the same geometric predicate for overlap events and contact. Treat touching according to that predicate's boundary and keep the event and collision cases aligned.
+- Use the contact overlap predicate for overlap events. Exercise the exact-touch boundary, where the dynamic overlap query reports no positive push.
 - Reuse the shared Maths projections and directed bounds. Gravity and navigation workspaces are mutable and belong to their callers.
 
 ## Verify

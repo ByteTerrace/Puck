@@ -22,13 +22,17 @@ Edit the catalogue and shared formula. Derive dispatch and layout from the C# de
 
 Resolve the dispatch in `SdfWorldPasses` before editing an include. Mesh visibility, surface reconstruction, ambient occlusion, view shading and resolve have separate dispatches. Inspect both the writer and reader of an intermediate image. Shadow cascades, retained updates and the distant map each have a separate producer. [Lighting and shadows](../../../docs/rendering/sdf/reference/shading-ao-shadows.md)
 
+## The world's shadows
+
+Follow shadow anchors, retained refresh and cascade planning in `SdfWorldPasses` before changing a shadow reader. Inspect the planned cascade and updates with `world.budget` and a pass capture. [Shadows](../../../docs/rendering/sdf/reference/shading-ao-shadows.md)
+
 ## Editing kernels
 
 Use `world.shaders.reload` for kernel edits against a checkout World. Check live shader status after reload. Host layout, generated interfaces and pipeline registration changes require a rebuilt World. Keep bindings and access transitions on the existing generated interface and recorder paths. Review both backend paths for barriers, buffer ranges and resource lifetime.
 
 ## Performance and cost
 
-Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use driver-native statistics for registers and spills. Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
+Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints. Use driver-native statistics for registers and spills. Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
 
 For PIX or RenderDoc, select the capture tool before device creation and use `gpu.capture <path>`. Use a presented frame sequence for temporal defects and a settled capture for still comparisons. Name pass, view and resource in the lead's run request. [Verification](../verification/SKILL.md#readings-and-measurement)
 

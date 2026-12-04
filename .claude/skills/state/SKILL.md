@@ -9,7 +9,7 @@ description: "Maps Puck state and rule execution: arenas, journal scopes, row ve
 |---|---|
 | Name and store cells, pools or traits | `StateCatalog`, `StateRow`, `StateArena` and the row trait types in `Puck.State`. [Data model](../../../docs/reference/state/data-model.md) |
 | Rewind state or track row changes | `ArenaJournal`, `StateArena`, `ArenaRowMirror` and `ArenaRowAggregate`. [Arena](../../../docs/reference/state/arena.md) |
-| Compile and evaluate a rule | `RuleCompiler`, `RuleEvaluator`, `RuleAccessAnalyzer` and the compiled operands in `Puck.Rules`. |
+| Compile and evaluate a rule | `RuleCompiler`, `RuleEvaluator` and the compiled operands in `Puck.State.Rules`. `OutcomeAnalyzer` checks how callers use their results. |
 | Work with boards or search | `CompiledTopology`, `BoardQueries`, `BoardMask` and `IArenaSearchJudge` in Topology and Search. |
 | Work with random draws or distributions | State's generator traits and `StateGeneratorDistribution`, over the exact primitives in Maths. |
 
@@ -23,7 +23,7 @@ description: "Maps Puck state and rule execution: arenas, journal scopes, row ve
 
 ## Check the behavior
 
-Compile the authoring document with `puck compile --validate <source>`. For a firing change, ask for a focused lab run with `world.state` before and after the command, then exercise rollback. For a new read dependency, check that a change to the computed key invalidates only the work that depends on it. [State reference](../../../docs/reference/state/README.md)
+Compile the authoring document with `puck compile --validate <source>`. For a firing change, ask for a focused lab run with `world.state` before and after the command, then exercise rollback. For a new read dependency, check that a change to the computed key invalidates only the work that depends on it. [State in worlds](../../../docs/reference/state/worlds.md)
 
 ## Route adjacent work
 

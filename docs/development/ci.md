@@ -1183,7 +1183,7 @@ reason in the operation's history. The source still drains and its protected
 roots still permit pre-commit recovery. State that decodes under a metadata-only
 change is carried, and a qualification that fails on it still refuses. A
 rollback refuses a definition change outside metadata. The
-[hosting and release reference](../../.claude/skills/puck-world/references/hosting-and-release.md#production-silo-verification)
+[`WorldReleaseFixtureBuilder`](../../src/Puck.Cli.Release/Automation/WorldReleaseFixtureBuilder.cs)
 names the one decision (`WorldReleaseFixtureBuilder.BuildAsync`) and its laws.
 
 Release Azure prepares the package before deploying it. Under a `durable`

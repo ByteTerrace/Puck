@@ -1450,7 +1450,7 @@ for the authored facet.
 Each tabletop game—poker, dominoes, billiards, bowling, tic-tac-toe,
 hex lines, mancala, the solitaires—lives in its own file under `Assets/worlds/games/`, imported bare by
 `experimental/src/Puck.World/Assets/worlds/puck.world.json` (`WorldDefinition.Imports`; see the
-[`puck-world` skill's documents reference](../../.claude/skills/puck-world/references/documents-composition.md#document-composition-basis-and-imports)),
+[module composition](../../docs/authoring/README.md#using-a-module-more-than-once)),
 and every district lives under `Assets/worlds/modules/`, imported under its alias. The island restates
 each game's root placement row onto the market hall's floor (`parent: marketCourt`) and each district's
 `<alias>Court` row where the district stands, so a module's own rows never carry island coordinates. The
@@ -1585,7 +1585,7 @@ to a 52-card deck), and a fold with an out-of-turn discard. From the console:
 `world.state.cell.set betAction1 act 0` (or `betAction2`) as the bettor,
 `world.state table`/`phase`/`stack`/`bets` to read back, and
 `world.observe seat2` (see the [console
-reference](../../.claude/skills/puck-world/references/console.md)) to inspect
+reference](../../docs/reference/commands.md)) to inspect
 what one seat may see without submitting as it: before the showdown the
 other seat's hand and `private` row are absent and `rank`/`suit` show fifty
 placeholders. Hidden cards are placeholders through `rank`/`suit`'s own
@@ -2101,14 +2101,14 @@ pixels; as it settles a CRT screen's treatment, atmosphere and tone map fade out
 view renders at native scale and the root shows only its picture, and the window shows
 the picture as a desktop emulator does, on the matte its route's `display.fill`
 colours. Leaving fades the in-world look back in
-([engagement](../../.claude/skills/puck-world/references/engagement.md#the-framed-screen--the-camera-frames-the-engaged-screens-picture-as-an-emulator-shows-it)).
+([engagement](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)).
 The same button sits a seat at a tabletop whose board facet authors an `engage`
 block: the seat is captured on `placement:<id>`, its camera eases to a view of
 the whole board from its side, its controls switch through the `engagement`
 context family's `tabletop` state, and the world's rules play the game from
 its channels and `board(pointer|side|engaged, …)` (a game station,
 [`game-station.md`](../../worlds/gallery/game-station.md);
-[engagement](../../.claude/skills/puck-world/references/engagement.md#tabletops--the-context-button-sits-a-seat-at-a-board)).
+[engagement](../../.claude/skills/puck-world/references/authority.md#boundary-handoff-and-control)).
 
 A THIRD registered engine, `tune-instrument`
 (`Puck.HumbleGamingBrick.Forge.Tune.TuneInstrumentEngine`), is a diegetic, player-operated
@@ -2808,7 +2808,7 @@ settled capture also culls by box and rates no work; and `view.reseed <body>`
 followers as for a new occupant, which a `body.pose` teleport deliberately does
 not. The procedure and its measured repeatability are in
 the `puck-world` skill's
-[captures reference](../../.claude/skills/puck-world/references/schedules-and-tests.md#tick-exact-debug-capture).
+[captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
 `world.flag <exhibit|near> [note…]` is a player's "this looks wrong" mark, for
 the gallery and anything else a document names by a token; `near` names the

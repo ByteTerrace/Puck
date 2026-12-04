@@ -18,7 +18,7 @@ Read the world model before changing how worlds see, reach or act on one another
 
 ## Contracts that bite
 
-- Compile through `WorldCompileSession`. A live document edit goes through the existing validated mutation path. Reload computes a keyed delta against a pinned base revision. Hold the installed definition and editor pins on refusal. Use `GeneratedName` for compiler-generated names.
+- Compile through `WorldCompileSession`. A live document edit goes through the validated mutation path. `WorldReloadDelta.Between` computes the keyed change against a pinned base revision. Hold the installed definition and editor pins on refusal. Use `GeneratedName` for compiler-generated names.
 - Presentation reads the mirror and published frame inputs. Keep an authority read or query with the world that owns it. Treat view overrides as presentation changes and keep their output out of simulation.
 - Body camera feel belongs to the seat and its authored context. Chase-eye clearance and the view's screen framing are separate from the body's contact shape. Follow the rig compiler for camera operators and the control application for input ownership.
 - A HUD structural edit can change overlay reservations. Use the existing reconciliation path and let changing values flow through bindings. A guest mount prepares the replacement before it commits and releases the prior instance.

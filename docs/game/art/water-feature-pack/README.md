@@ -162,7 +162,7 @@ for the checks.
   night? [Glass rendering](../../../rendering/sdf/handbook/lighting-and-shading.md#glass)
 - Can an author set distinct cel bands and ink weights for ice cuts, matte
   snow, and wet wall contacts at several distances, with the strongest
-  contours staying stable in motion? [Authored shading](../../../../.claude/skills/rendering/references/authored-shading.md)
+  contours staying stable in motion? [Authored shading](../../../../.claude/skills/rendering/references/runtime-contracts.md#field-shading-and-residency)
 
 ## Concept art review
 

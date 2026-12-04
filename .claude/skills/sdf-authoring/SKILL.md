@@ -5,7 +5,11 @@ description: "Authors Puck SDF creations with primitives, profiles, blends, fold
 
 # Authoring a Puck creation
 
+## The creation frame
+
 A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument`, `ShapeDocument` and the creation vocabulary in `Puck.World.Transpiler` for admitted fields. Follow `CreationStampEmitter` and the contact builder for the limits. [Materials and primitives](../../../docs/rendering/sdf/reference/materials-and-primitives.md)
+
+## Choosing geometry
 
 | Shape or effect | Start with |
 |---|---|
