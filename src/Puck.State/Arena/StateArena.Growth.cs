@@ -33,7 +33,10 @@ namespace Puck.State;
 // reservation is therefore priced (ArenaReservation.Price, PriceOf) from the rows it changes, their capacities and
 // declarations and the entries the arena records, as the dearest way the change can run wherever the rows sit, so
 // the price is never below the work for any reservation (CommitReservation checks it in a debug build), and
-// the host's budget reads only the committed prices (ReservationPriceCharged). The work the storage actually performed
+// the host's budget reads only the committed prices (PriceCharged). The door that changes the room chooses the account
+// the price is charged to (ArenaReservation.Account): play's growth, or the host's own work (a restore of a scope, a
+// checkpoint or an undo turn, and play's doors inside Administer), so that work never draws on what play may spend in its
+// tick. The work the storage actually performed
 // (WorkOf, ReservationWorkCharged) is measurement for the calibration bench and is computed only where the storage
 // moves, so the admission path cannot read it. CommitReservation is the one door a reservation changes the arena's room
 // through, and it refuses one that was not admitted.
@@ -61,18 +64,54 @@ public sealed partial class StateArena {
         }
         return TryGrowRow(rowOrdinal: rowOrdinal, required: required, name: default, reason: out reason);
     }
-    /// <summary>Gets or sets the host's deterministic admission of a proposed storage reservation. A null result
-    /// admits it; a reason refuses it before keys, cells or the journal change.</summary>
+    /// <summary>Gets or sets the host's deterministic admission of a proposed storage reservation, which it holds
+    /// against the ceiling of the reservation's account (<see cref="ArenaReservation.Account"/>). A null result admits
+    /// it; a reason refuses it before keys, cells or the journal change. With no admission set, neither account has a
+    /// ceiling beyond the arena's own memory and journal ceilings.</summary>
     public Func<ArenaReservation, string?>? GrowthAdmission { get; set; }
     /// <summary>Gets the growth units the arena's storage performed changing reservations, rewinds included: what the
     /// cells and components it copied, cleared and re-addressed cost where its rows actually sat. It depends on the
     /// arena's storage history, so it is measurement only (what <c>puck bench rules</c> times growth against) and never
-    /// decides an admission; <see cref="ReservationPriceCharged"/> does.</summary>
+    /// decides an admission; <see cref="PriceCharged"/> does.</summary>
     public long ReservationWorkCharged { get; private set; }
-    /// <summary>Gets the sum of the prices (<see cref="ArenaReservation.Price"/>) of every reservation this arena has
-    /// committed: what a host holds its growth admission against. It is a function of logical state and input alone,
-    /// so an arena and its compact restored twin advance it alike for the same writes.</summary>
-    public long ReservationPriceCharged { get; private set; }
+    // The committed prices, one total per ArenaAccount.
+    private readonly long[] m_priceCharged = new long[(int)ArenaAccount.Administrative + 1];
+
+    /// <summary>Returns the sum of the prices (<see cref="ArenaReservation.Price"/>) of every reservation this arena
+    /// has committed to an account: what a host holds that account's admission against.</summary>
+    /// <param name="account">The account to read.</param>
+    /// <returns>The growth units charged to <paramref name="account"/>. It is a function of logical state and input
+    /// alone, so an arena and its compact restored twin advance it alike for the same writes.</returns>
+    public long PriceCharged(ArenaAccount account) => m_priceCharged[(int)account];
+
+    // The account play's doors (a write or mint that grows a row, an import) charge: play's, unless a host administers.
+    private ArenaAccount m_changeAccount = ArenaAccount.Play;
+
+    /// <summary>Charges every change of room play's doors make (a write or mint that grows a row, a row load) to the
+    /// administrative account until the returned scope is disposed. A host opens one while it does what is not a step of
+    /// play: replaying a recovered journal tail, which play admitted once already over many ticks, or applying an edit
+    /// while the world stands. Play's account, and what play may spend in its next tick, are then unchanged by it.</summary>
+    /// <returns>The scope, whose disposal restores the account in force when it opened; scopes nest.</returns>
+    public AdministrativeScope Administer() {
+        var scope = new AdministrativeScope(arena: this, previous: m_changeAccount);
+
+        m_changeAccount = ArenaAccount.Administrative;
+        return scope;
+    }
+
+    /// <summary>A span during which play's changes of room are charged to the administrative account
+    /// (<see cref="Administer"/>).</summary>
+    public readonly struct AdministrativeScope : IDisposable {
+        private readonly StateArena? m_arena;
+        private readonly ArenaAccount m_previous;
+
+        internal AdministrativeScope(StateArena arena, ArenaAccount previous) => (m_arena, m_previous) = (arena, previous);
+
+        /// <summary>Restores the account that was in force when the scope opened.</summary>
+        public void Dispose() {
+            if (m_arena is not null) { m_arena.m_changeAccount = m_previous; }
+        }
+    }
 
     // The fixed work of one row's change of room: each column buffer resizes the row's own values, and the row's
     // record, generation and pool addresses move.
@@ -100,8 +139,9 @@ public sealed partial class StateArena {
     }
 
     // Plans changes of room against the layout as it stands, each step starting from where the steps before it left
-    // the row and the sections. A change to the capacity a row already has is no step.
-    private ArenaReservation PlanReservation(ReadOnlySpan<(int Row, int Capacity)> changes) {
+    // the row and the sections. A restore is charged to the administrative account; play's change to the account in
+    // force (Administer). A change to the capacity a row already has is no step.
+    private ArenaReservation PlanReservation(ReadOnlySpan<(int Row, int Capacity)> changes, bool restores = false) {
         var steps = new List<ArenaPlacementStep>(capacity: changes.Length);
         var (cells, vectors) = (m_layout.CellSlotCount, m_layout.VectorByteCount);
 
@@ -120,7 +160,8 @@ public sealed partial class StateArena {
         }
         var planned = steps.ToArray();
 
-        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), price: PriceOf(steps: planned));
+        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), price: PriceOf(steps: planned),
+            account: (restores ? ArenaAccount.Administrative : m_changeAccount), restores: restores);
     }
 
     // The price of a reservation's steps (see the invariant above), priced together so it is never below the work
@@ -131,10 +172,10 @@ public sealed partial class StateArena {
     // room, so it never moves and is priced as itself. Each step re-addresses the entries recorded before it, and
     // every step leaves one more as it lands: its placement in the scope's journal, or outside a scope the entry an
     // executing undo pass retains. An undo group holding a step's row resizes its segments to the share it holds
-    // then, which the steps before it may have raised, so every step is priced at the dearest share any step of the
-    // reservation can leave the group (DearestUndoShares). Nothing here reads where a row's slots stand.
+    // then, which the steps before it may have raised, so every step is priced at the peak share the group holds
+    // while the reservation lands (PeakUndoShares). Nothing here reads where a row's slots stand.
     private long PriceOf(ReadOnlySpan<ArenaPlacementStep> steps) {
-        var shares = DearestUndoShares(steps: steps);
+        var shares = PeakUndoShares(steps: steps);
         var scoped = (m_journal.Scopes > 0);
         var price = 0L;
 
@@ -224,7 +265,8 @@ public sealed partial class StateArena {
             reason = $"arena growth exceeds the {ArenaCapacity.MaxJournalBytes}-byte retained journal ceiling";
             return false;
         }
-        reason = GrowthAdmission?.Invoke(reservation) ?? string.Empty;
+        // A reservation that changes no room costs nothing, so its host has nothing to judge; its totals still pass here.
+        reason = (reservation.IsEmpty ? null : GrowthAdmission?.Invoke(reservation)) ?? string.Empty;
         if (reason.Length != 0) {
             RefuseHeadroom();
             return false;
@@ -258,18 +300,19 @@ public sealed partial class StateArena {
 
     // The one door a reservation changes the arena's room through (see the invariant above): it lands only an admitted
     // reservation, once, on the layout it was planned against, and charges its price, which is never below the work
-    // landing it performs. A whole replacement installs the new layout; steps are journalled inside a scope, or marked
-    // as a committed change outside one, unless the caller is a restore that marks every row it rewrites itself.
-    private void CommitReservation(ArenaReservation reservation, bool restoring = false) {
+    // landing it performs, to its account. A whole replacement installs the new layout; a change's steps are journalled
+    // inside a scope, or marked as a committed change outside one, whichever account pays; a restore's caller marks
+    // every row it rewrites itself.
+    private void CommitReservation(ArenaReservation reservation) {
         reservation.Consume(layout: m_layout);
         var work = ReservationWorkCharged;
 
-        ReservationPriceCharged = checked(ReservationPriceCharged + reservation.Price);
+        m_priceCharged[(int)reservation.Account] = checked(m_priceCharged[(int)reservation.Account] + reservation.Price);
         if (reservation.Replacement is { } whole) {
             InstallLayout(next: whole);
         } else {
             foreach (var step in reservation.Steps) {
-                if (!restoring) {
+                if (!reservation.Restores) {
                     if (m_journal.Scopes > 0) { m_journal.RecordPlacement(previous: step.From); }
                     else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: step.Row, Number: step.From.CellCapacity, Reference: null)); }
                 }
@@ -280,10 +323,6 @@ public sealed partial class StateArena {
     }
     // A journalled change of room rewound: the row goes back to the placement it left.
     private void RestorePlacement(ArenaRowPlacement previous) => PlaceRow(step: new ArenaPlacementStep(From: m_layout.PlacementOf(row: previous.Row), To: previous));
-    // A capacity written with no placement (a retained undo turn): the row takes that room wherever it can.
-    private void ResizeRow(int row, int capacity) {
-        if (capacity != m_layout[row].CellCapacity) { PlaceRow(step: m_layout.Plan(current: m_layout.PlacementOf(row: row), capacity: capacity)); }
-    }
     // The one door a row's placement changes through once the arena is built (see the invariant above). It charges
     // the work the step performs where the row stands (WorkOf), which is measurement and never admission.
     private void PlaceRow(in ArenaPlacementStep step) {

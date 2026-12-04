@@ -433,8 +433,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // SdfMaterialScope). context.SlotBase is overwritten per emitter from m_slotBases; the caller's context otherwise
     // carries Probe/Time/RenderOrigin/ParkPosition through unchanged.
     private void Emit(SdfProgramBuilder builder, SdfEmitContext context) {
+        List<SdfInstanceSpan>? incidental = null;
+
         for (var index = 0; (index < m_emitters.Count); index++) {
             var emitter = m_emitters[index];
+            var firstInstance = builder.InstanceCount;
             var emitContext = new SdfEmitContext(
                 Probe: context.Probe,
                 Time: context.Time,
@@ -457,8 +460,17 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                     context: in emitContext
                 );
             }
+            if (emitter.Incidental && (builder.InstanceCount > firstInstance)) {
+                (incidental ??= []).Add(item: new SdfInstanceSpan(FirstInstance: firstInstance, InstanceCount: (builder.InstanceCount - firstInstance)));
+            }
         }
+        // A new array each emission: a frame holding the previous program keeps the runs it was emitted with.
+        m_emittedIncidental = ((incidental is null) ? [] : incidental.ToArray());
     }
+    // The program instances each incidental emitter declared in the latest emission, and in the program the frames carry
+    // (FinishCapture adopts the former once no build is in flight, as it does the template ranges).
+    private SdfInstanceSpan[] m_emittedIncidental = [];
+    private SdfInstanceSpan[] m_incidentalInstances = [];
     // THE REBUILD TRIGGER, and it must not be able to CANCEL — reading this frame's components into m_pendingRevisions
     // and reporting whether any of them moved, in one pass.
     //
@@ -1039,9 +1051,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             for (var owner = 0; owner < m_emitters.Count; owner++) { m_meshTemplateRanges.AddRange(m_emitters[owner].MeshTemplateRanges); }
             m_meshForms.Clear();
             for (var owner = 0; (owner < m_emitters.Count); owner++) { m_meshForms.AddRange(collection: m_emitters[owner].MeshForms); }
+            m_incidentalInstances = m_emittedIncidental;
         }
         dressed.Compose(meshAssetSlots: m_meshAssetSlots, meshInstances: m_meshInstances, meshTemplateRanges: m_meshTemplateRanges, sampled: m_sampled, slotClips: ComposeSlotClips(),
-            copyChanges: m_copyChanges.Reader, copyChangesSerial: m_copyChanges.Serial, meshForms: m_meshForms, formBands: ComposeFormBands());
+            copyChanges: m_copyChanges.Reader, copyChangesSerial: m_copyChanges.Serial, meshForms: m_meshForms, formBands: ComposeFormBands(), incidentalInstances: m_incidentalInstances);
         dressed.ProgramDelta = (ReferenceEquals(objA: m_programDelta?.To, objB: dressed.Program) ? m_programDelta : null);
         if (Frames == 0) { EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.render] envelope: {m_program!.Instances.Count} instances, {m_program.MaterialCount} materials, {m_program.WordCount} program words, {m_transforms.Length} dynamic slots, {m_meshAssetSlots.Count} geometry assets, {m_meshInstances.Count} rigid copies"); }
         Frames++;

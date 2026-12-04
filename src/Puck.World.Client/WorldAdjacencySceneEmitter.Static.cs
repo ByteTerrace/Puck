@@ -5,7 +5,8 @@ namespace Puck.World.Client;
 
 public sealed partial class WorldAdjacencySceneEmitter {
     private sealed class StaticProjection {
-        public readonly WorldRigidAssets Assets = new();
+        // A neighbour's copies drawn here are incidental to this world (SdfMeshInstance.Incidental).
+        public readonly WorldRigidAssets Assets = new() { Incidental = true };
         public readonly WorldPickMapBuilder Picks = new();
         public WorldDefinition? Source;
         public WorldDefinition? Image;

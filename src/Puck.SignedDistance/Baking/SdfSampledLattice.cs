@@ -94,7 +94,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// <returns>The finished contour.</returns>
     /// <param name="allocator">The native allocator the working lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> for the process's.</param>
     public SdfContour Finished(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
-        var welded = Weld(allocator: allocator, distance: (WeldCells * MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z))), workspace: workspace);
+        var welded = Weld(allocator: allocator, distance: (WeldCells * VectorFunctions.MinComponent(value: cell)), workspace: workspace);
 
         SdfSampledLattice.SelectDiagonals(contour: welded, allocator: allocator, workspace: workspace, welded: !ReferenceEquals(this, welded));
 
@@ -1000,7 +1000,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <summary>Returns the narrowest spacing, in world units, of the contour cell that holds <paramref name="point"/>:
     /// the coarse spacing where the cell was not measured fine, or the measured cell's stride times <see cref="ContourCell"/>.</summary>
     public float CellAt(Vector3 point) {
-        var coarseMin = MathF.Min(x: m_cell.X, y: MathF.Min(x: m_cell.Y, y: m_cell.Z));
+        var coarseMin = VectorFunctions.MinComponent(value: m_cell);
 
         if (m_factor <= 1) { return coarseMin; }
 
@@ -2422,7 +2422,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var bend = Vector3.Zero;
         // Stencils in the short axis's surface band track the zero surface. Farther out, a plate's field bends
         // around its edge even though the plate faces themselves are flat.
-        var surfaceBand = (0.5f * MathF.Min(x: m_cell.X, y: MathF.Min(x: m_cell.Y, y: m_cell.Z)));
+        var surfaceBand = (0.5f * VectorFunctions.MinComponent(value: m_cell));
 
         for (var corner = 0; (corner < 8); corner++) {
             var (sx, sy, sz) = ((x + (corner & 1)), (y + ((corner >> 1) & 1)), (z + ((corner >> 2) & 1)));
@@ -3192,7 +3192,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         int[] fine = [(((m_samplesX - 1) * factor) + 1), (((m_samplesY - 1) * factor) + 1), (((m_samplesZ - 1) * factor) + 1)];
         var cell = ContourCell;
         float[] spacing = [cell.X, cell.Y, cell.Z];
-        var step = MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z));
+        var step = VectorFunctions.MinComponent(value: cell);
         var closing = new Dictionary<long, float>(PackedIntPairComparer.Instance);
         Span<int> p = stackalloc int[3];
 

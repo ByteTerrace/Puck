@@ -114,10 +114,11 @@ public sealed class WorldSeatSentInput {
         var sequence = 0U;
 
         if (!ReferenceEquals(objA: Endpoint, objB: endpoint)) {
-            Clock.Reset();
+            Restart();
+        } else if (m_incarnation != incarnation) {
+            Clear();
         }
         if (!ReferenceEquals(objA: Endpoint, objB: endpoint) || (m_incarnation != incarnation)) {
-            Clear();
             Endpoint = endpoint;
             m_incarnation = incarnation;
         }
@@ -136,6 +137,14 @@ public sealed class WorldSeatSentInput {
         m_count = 0;
         m_next = 0;
         m_forgottenAt = m_recorded;
+    }
+    /// <summary>Forgets every batch and the clock's anchors, as the seat starts timing another authority, or another
+    /// delivery span of the same one (a restored checkpoint or a cut numbers its ticks on another timeline): a batch
+    /// stamped on the replaced span's ticks and an answer of the new span's are never compared. The next
+    /// <see cref="Record"/> anchors the clock again.</summary>
+    public void Restart() {
+        Clear();
+        Clock.Reset();
     }
     /// <summary>Reads a held batch, oldest first.</summary>
     /// <param name="position">The 0-based position, below <see cref="Count"/>.</param>

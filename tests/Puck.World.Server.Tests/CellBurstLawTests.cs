@@ -56,6 +56,37 @@ public sealed class CellBurstLawTests {
         fixture.Step();
         Assert.Equal(15, fixture.Server.ExportDefinition().State[0].Cells![0].Value.AsInt);
     }
+    // A recovered tail spans ticks play admitted one at a time. The host replays it as its own work: no principal's
+    // dispatch allowance is drawn, and its growth is charged to the administrative account, each reservation judged
+    // alone, so a tail longer than one tick's allowance recovers and play's next tick is left its whole budget.
+    [Fact]
+    public void AJournalTailOfManyTicksRecoversOnTheAdministrativeAccount() {
+        var row = new WorldStateRow(CellName.Parse(candidate: "bag"), CellKind.Int, Domain: StateDomain.Keys.Instance);
+        var definition = Fixtures.BuildDocument().WithWorldState([row]);
+        using var fixture = Fixtures.FreshServer(definition);
+
+        Grant(fixture: fixture, row: "bag");
+        var journal = new List<(ulong Tick, ulong EngineTick, WorldMutation Mutation)>();
+
+        fixture.MutationJournalTap = entry => journal.Add(item: (entry.Tick, entry.EngineTick, entry.Mutation));
+        for (var index = 0; (index < 40); index++) {
+            fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Actor, "bag", $"k{index}", index, WorldDocumentWriteKind.Set), sourceAddonInstanceId: -1L);
+            fixture.Step();
+        }
+        Assert.Equal(40, journal.Count);
+        using var replay = Fixtures.FreshServer(definition);
+
+        Grant(fixture: replay, row: "bag");
+        var arena = replay.Server.Arena;
+        var (play, administrative) = (arena.PriceCharged(account: ArenaAccount.Play), arena.PriceCharged(account: ArenaAccount.Administrative));
+
+        foreach (var entry in journal) {
+            Assert.True(condition: replay.Server.TryApplyJournalTailMutation(engineTick: entry.EngineTick, mutation: entry.Mutation, tick: entry.Tick));
+        }
+        Assert.Equal(play, arena.PriceCharged(account: ArenaAccount.Play));
+        Assert.True(condition: (arena.PriceCharged(account: ArenaAccount.Administrative) > administrative));
+        Assert.Equal(fixture.Server.Arena.ComputeHash(), arena.ComputeHash());
+    }
     [Fact]
     public void AnOverwrittenInvalidTextStillReceivesItsOwnRefusal() {
         var row = new WorldStateRow(CellName.Parse(candidate: "text"), CellKind.Text,

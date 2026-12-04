@@ -750,12 +750,22 @@ public sealed partial class WorldTick {
     /// <param name="serverEvent">The ordered event.</param>
     /// <param name="input">Whether the event is an authority input the tape records (see
     /// <see cref="DispatchServerEvent"/>).</param>
+    /// <param name="replayed">Whether the event comes from a tape rather than from the door that dispatched it.</param>
+    /// <remarks>A principal's rows live exactly as long as the principal. An end revokes what the principal holds as the
+    /// end applies, and an admission mints only for a principal that still stands as it applies: a live admission whose
+    /// principal ended between its dispatch and its apply (a body rolled back, departed or retired while its event
+    /// waited behind a held tick, a session ended, reset or restored away) applies nothing and is not taped. A replayed
+    /// admission is the one that applied, so it applies as recorded.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="serverEvent"/> is <see langword="null"/>.</exception>
-    internal void ApplyServerEvent(WorldServerEvent serverEvent, bool input) {
+    internal void ApplyServerEvent(WorldServerEvent serverEvent, bool input, bool replayed = false) {
         ArgumentNullException.ThrowIfNull(argument: serverEvent);
 
         switch (serverEvent) {
             case WorldServerEvent.PeerAdmitted admitted:
+                if (!replayed) {
+                    if (Standing(admitted: admitted) is not { } standing) { return; }
+                    serverEvent = admitted = standing;
+                }
                 foreach (var peer in admitted.Entries) {
                     Host.Population.ApplyPeerAdmitted(
                         grantTemplates: [],
@@ -806,14 +816,20 @@ public sealed partial class WorldTick {
                 // authored-zero grace, or no live match) takes; a verified-identity reconnect that resumes the
                 // parked BODY re-mints its admission templates through the ordinary PeerAdmitted event
                 // (WorldServer.TryAdmitVerifiedParticipant's resume arm), so only live acquisitions beyond the
-                // templates fail to survive the gap. It rides this event, so replay re-drives the identical
-                // revocations through the identical door at the identical tick, with no separate tape entry.
+                // templates fail to survive the gap. The rows are read here, as the event applies, never when it was
+                // dispatched: a connection that drops before its admission drained has its PeerAdmitted queued ahead of
+                // this event, and the rows that admission mints are this generation's like any other. This apply is the
+                // one place a peer generation's rows end, so they live exactly as long as its connection; replay
+                // re-derives the identical revocations at the identical tick.
+                var revoked = new List<WorldGrant>();
+
+                foreach (var peer in disconnected.Entries) { revoked.AddRange(collection: Host.GrantTable.Rows(principal: peer.Identity)); }
                 foreach (var peer in disconnected.Entries) {
                     Host.Input.Reset(peer.Identity);
                     Host.Population.ApplyPeerDisconnected(
                         peer: in peer,
                         tick: Host.NextInputTick,
-                        revokedGrants: disconnected.RevokedGrants
+                        revokedGrants: revoked
                     );
                     // Asked of the generation, not the index: a reconnect under bodies.reconnect's Fresh retires its
                     // parked body live and may already have admitted the new arrival at the same index by the time
@@ -824,7 +840,7 @@ public sealed partial class WorldTick {
                     if (!Host.ReplaysInput) { Host.ClosePeerTransport(principal: peer.Identity); }
                 }
 
-                foreach (var grant in disconnected.RevokedGrants) {
+                foreach (var grant in revoked) {
                     Host.Revoke(
                         grant: grant,
                         actor: Principal.Console
@@ -833,11 +849,15 @@ public sealed partial class WorldTick {
 
                 break;
             case WorldServerEvent.SessionAdmitted admitted:
+                if (!replayed) {
+                    if (Host.GrantTable.DecidePendingSession(admitted: admitted) is not { } decided) { return; }
+                    serverEvent = admitted = decided;
+                }
                 Host.GrantTable.ApplySessionAdmitted(admitted: admitted);
 
                 break;
             case WorldServerEvent.SessionEmbodied embodied:
-                Host.GrantTable.ApplySessionEmbodied(embodied: embodied);
+                if (!Host.GrantTable.ApplySessionEmbodied(embodied: embodied)) { return; }
 
                 break;
             case WorldServerEvent.SessionEnded ended:
@@ -857,6 +877,25 @@ public sealed partial class WorldTick {
         if (input) {
             Host.ServerEventTap?.Invoke(obj: serverEvent);
         }
+    }
+    // A live admission narrowed to the occupants that still stand, with only their minted rows; null when none does.
+    private WorldServerEvent.PeerAdmitted? Standing(WorldServerEvent.PeerAdmitted admitted) {
+        var population = Host.Population;
+        var standing = 0;
+
+        foreach (var peer in admitted.Entries) {
+            if (population.Stands(peer: in peer)) { standing++; }
+        }
+        if (standing == admitted.Entries.Count) { return admitted; }
+        if (standing == 0) { return null; }
+
+        var entries = admitted.Entries.Where(predicate: peer => population.Stands(peer: in peer)).ToArray();
+        var grantees = entries.Select(selector: static peer => peer.Identity).ToHashSet();
+
+        return new WorldServerEvent.PeerAdmitted(
+            Entries: entries,
+            MintedGrants: [.. admitted.MintedGrants.Where(predicate: grant => ((grant.Grantee.Kind != GranteeKind.Principal) || grantees.Contains(item: grant.Grantee.Principal)))]
+        );
     }
     /// <summary>The administrative drain — applies every buffered document-level operation (mutations, rebuilds,
     /// undo, addon lifecycle changes) without advancing simulation time: no addon tick, no intent drain, no body
@@ -884,7 +923,11 @@ public sealed partial class WorldTick {
             if (Host.AuthorityRetiring || (BlockedReason is not null)) { return false; }
             Host.MutationBudget.BeginTick();
             SettleUnstepped();
-            var applied = DrainPendingOps(tick: m_lastCompletedTick);
+            bool applied;
+
+            // No tick of play runs here, so what the edits grow is the host's (StateArena.Administer): play's next tick
+            // keeps its whole allowance, as it does on an arena restored from a checkpoint taken after this drain.
+            using (Host.Arena.Administer()) { applied = DrainPendingOps(tick: m_lastCompletedTick); }
             Host.FlushMutationJournal?.Invoke();
 
             if (applied) { EmitSnapshot(stepTicks: m_lastStepTicks, tick: m_lastCompletedTick); }

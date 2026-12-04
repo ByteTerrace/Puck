@@ -88,7 +88,7 @@ public sealed partial class SdfMeshIrradiance {
             }
         }
         var energy = (probe.ReceivesSurface && lighting.Direct) ? delta.EnergyShare : 0f;
-        var axisSpacing = MathF.Min(spacing.X, MathF.Min(spacing.Y, spacing.Z));
+        var axisSpacing = VectorFunctions.MinComponent(value: spacing);
         if (chord > after.ChordSquared || chord * probe.Reach * probe.Reach > axisSpacing * axisSpacing || energy > after.Grid.Radiance) { return InputChange.Due; }
         if ((delta.SkyDue & probe.OpenSkyGroups) != 0) { return InputChange.Due; }
         var moved = chord > 0f || energy > 0f || (delta.SkyChanged & probe.OpenSkyGroups) != 0;
