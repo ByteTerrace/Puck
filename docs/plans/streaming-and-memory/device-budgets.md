@@ -4,7 +4,7 @@ Research only: no source edited, no build, no World. Written for the streaming
 and memory campaign's device readings (`docs/plans/streaming-and-memory.md`,
 decisions 1 and 2).
 
-Step numbers in this report are the campaign outline's as it stood when the round ran: 2 one byte authority, 3 attribution, 4 duplicate-copy removal, 5 priority eviction, 6 mapped portal demand, 7 shared lighting demand, 8 areas, terrain and moons, 9 managed churn. [The plan](../streaming-and-memory.md#the-build-order) builds the same work as its steps 1 and 3, 2, 6, 5, 4, 9, 10 and 11, in that order.
+Its step numbers are the round's outline; [the build order](../streaming-and-memory.md#the-build-order) maps them.
 
 How to read the citations. Every external claim carries the sentence it rests
 on and its URL. Microsoft Learn and .NET pages came back as the page's own

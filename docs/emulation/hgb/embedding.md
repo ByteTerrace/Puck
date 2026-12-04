@@ -104,9 +104,9 @@ cannot resume the cable. Cross-process transport is not implemented.
 ## Quick start
 
 For a .NET 11 application with its own update loop, reference
-`ByteTerrace.Puck.HumbleGamingBrick` and construct the synchronous core.
-NuGet supplies its managed dependencies; no Puck application, DI registration,
-window, GPU backend, worker thread, or environment configuration is required.
+`ByteTerrace.Puck.HumbleGamingBrick` and construct the synchronous core;
+[synchronous core hosting](../shared/machine-hosting.md#synchronous-core-hosting)
+says what it needs and how to drive it.
 
 ```csharp
 using Puck.HumbleGamingBrick;

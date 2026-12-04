@@ -188,9 +188,9 @@ real authority fixtures as evidence:
    `EveryRecallIsNoticedOnItsOwn`, `APendingTitleWaitsForItsHopBeforeARecall`, `AReleaseDuringAPendingHopWaitsForTheHopToResolve`,
    `H5_ReleaseIsHomesRecordAndTheCustodianRetiresOnIt`.
 8. **Lifetime.** Reaping widened to titles away, pending hops, in-doubt departures and shed
-   images; the explicit stop's sweep and final checkpoint (built: `WorldInstanceHost.Stop`,
-   `CompanionStopLawTests`; the silo's deactivation writes its final checkpoint but does not
-   sweep first, and shed images wait for step 6); retries per obligation bounded
+   images; the silo's deactivation (`WorldSiloHost.DeactivateAsync`) sweeping before its
+   final checkpoint as the explicit stop already does (`WorldInstanceHost.Stop`), with shed
+   images waiting for step 6; retries per obligation bounded
    by the lease deadline and the drain; status racing a delayed commit across a reconnect.
    Laws: `AStatusQueryMayPassADelayedCommitAfterAReconnect`, `AReconnectResendsADelayedReservation`, `ARefusedAppendIsATransientRefusalTheRequesterRetries`,
    `AnUncertainArrivalIsResolvedOnlyByTheDestinationsRecovery`.

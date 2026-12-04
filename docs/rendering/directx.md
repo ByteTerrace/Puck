@@ -556,16 +556,8 @@ answers it. RenderDoc reads a Direct3D 12 capture with neither: open it in
 
 ## Debug names
 
-Every object the backend creates carries a debug name taken from its creator,
-a `GpuObjectName` passed to the creating member of `GpuDeviceServices`. The
-name joins the owner (an SDF engine, a graph instance, a package), the part of
-it the object is (a table, a pipeline, a pass), an optional detail within that
-part, and an index for one of several alike, usually a frame slot:
-`sdf.world/program[1]`, `overlay/pass`, or `sdf.world/region-copies` for a
-pool. A name holds no handle, counter or clock, so an object has the same name
-on every run.
-
-`DirectXGpuObjectNaming` applies names through `ID3D12Object::SetName`, and
+Objects carry the names [the GPU seam](../reference/abstractions.md#gpu-object-names)
+defines. `DirectXGpuObjectNaming` applies names through `ID3D12Object::SetName`, and
 only when the context names objects (`DirectXDeviceContext.NameObjects`, which
 any `--debug-layers` level and any `--capture-tool` turn on). It names resources,
 pipeline states, command allocators and command lists; views, descriptor pools

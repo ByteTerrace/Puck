@@ -84,9 +84,9 @@ A forced flush persists the current save even when its emulated flag is clean.
 ## Quick start
 
 For a .NET 11 application with its own update loop, reference
-`ByteTerrace.Puck.AdvancedGamingBrick` and construct the synchronous core.
-NuGet supplies its managed dependencies; no Puck application, DI registration,
-window, GPU backend, worker thread, or environment configuration is required.
+`ByteTerrace.Puck.AdvancedGamingBrick` and construct the synchronous core;
+[synchronous core hosting](../shared/machine-hosting.md#synchronous-core-hosting)
+says what it needs and how to drive it.
 
 ```csharp
 using Puck.AdvancedGamingBrick;
