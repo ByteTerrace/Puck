@@ -118,6 +118,8 @@ public sealed partial class WorldScreenBinder {
             : (Refusal ?? Waiting)
         );
         public ProbeFeed Feed => feed;
+        // What the probe's ring may hold frames sampled from (ProbeFeed.ContentLabel).
+        public DeliveryLabel ContentLabel => feed.ContentLabel;
         public Vector3 Light => Vector3.Zero;
         public bool ShowsFill => (!feed.Live && (Refusal is not null));
 
