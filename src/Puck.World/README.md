@@ -1857,7 +1857,7 @@ bezel of a screen whose `material` is `Crt`). The
 validator refuses `Passthrough` by name, because only a source the local user
 opened may send input to a host window. `world.screens` echoes each screen's
 destination as `input:<destination>`. The mapping and its laws are described in
-[the rendering plan's P13](../../docs/plans/rendering.md#p13--hit-to-source-mapping-and-input-destinations).
+[the rendering plan](../../docs/plans/rendering.md).
 On a windowed host, `WorldPointerRayCapture` casts the OS pointer through its
 seat's camera each frame and holds the two commands on that seat's lane, the
 seat folds them into its intent's `SourceRay`, and a rule reads the mapped hit
@@ -2488,7 +2488,7 @@ they built, static draws, top-level entries, exported prefix bytes, the peaks
 of entries and prefix bytes, and the probe sweeps traced. The process source
 `sdf.instances` reports packed records by cause and topology builds by reason,
 changed owners' rows and staging peaks; the
-[arrival memo](../../docs/plans/arrival-proportional.md#r0-the-counts-and-the-rule)
+[arrival plan](../../docs/plans/arrival-proportional.md)
 defines their reading. The
 `allocation` section names the GC mode and the fewest managed bytes one read of
 every count allocated (`world.counters.read`, measured with
@@ -2580,7 +2580,7 @@ and positive fade ticks with no F, positive F with zero fade ticks, and a
 queue policy that cannot progress, at every reachable tier including `auto`.
 The shipped quality table currently selects K = 0/1/2, F = 0, zero fade ticks
 and instant overflow for low/medium/high. Final sky defaults remain the
-[P18-14 decision](../../docs/plans/rendering.md#p18--sky-and-atmosphere).
+[rendering plan](../../docs/plans/rendering.md).
 
 The allocator detects a crossing at a delivered tick and holds at most F CPU
 handoffs. Each reports the outgoing and incoming light indices, stable slot

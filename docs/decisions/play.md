@@ -90,8 +90,8 @@ stops at a platform overlay that takes the button before Puck sees it, at a
 passthrough source holding the keyboard (its Escape is the source's until the
 reserved Control+Alt+Escape of `SourceFocus` returns the keyboard), at a world
 that rebinds every source that opens the menu, and at readability: a world's
-skin styles these entries with the rest of its menu. [The hub
-plan](../plans/hub-and-saves.md#12-the-menu) builds the entries (step H5);
+skin styles these entries with the rest of its menu.
+[The hub plan](../plans/hub-and-saves.md#build-order) builds the entries (step H5);
 nothing enforces them yet.
 
 **Pause is a world policy (the owner's ruling).** The owner: "when in
@@ -110,7 +110,7 @@ imagine an instance where we allow pauses to make runs less stressful."
   stressful.
 - A session another person shares over a network is a shared session: `local`
   never pauses it, and only a `shared` policy lets a player pause it.
-  [The hub plan](../plans/hub-and-saves.md#10-pause-is-a-world-policy) designs
+  [The hub plan](../plans/hub-and-saves.md) designs
   it and records what is built.
 
 **Menu and an emulated console's Start** (the owner's ruling). An engaged
@@ -859,11 +859,104 @@ Keying the fields by caster was weighed and refused: it unrolls every rule over
 every player's body and meets the rule compiler's expression and local
 ceilings at a few dozen players.
 
+## Play expressions
+
+A play expression is a way of playing defined first by what the avatar's hands
+and body do, and only afterwards by what that does to a number. The owner named
+three, each chosen for the engine systems it loads: the bard (a worn wind
+instrument and dance fighting on the world's beat,
+[instrument and dance play](../plans/instrument-play.md)), play by solving and
+play by calculating. The last two are handles for ideas, not a literal healer or
+a literal spreadsheet; which one harms, protects or heals is not asked, and the
+picture of the avatar doing it comes before the gameplay. The owner's words on
+the other two: "puzzle-healer, and spreadsheet-mage. These are not literal,
+just the most abstract + direct way I could think to express the concept.
+Solving puzzles or maths or riddles, who knows to do damage, tank, heal,
+whatever. We don't have to decide the exact mechanics or which does damage or
+heals, etc. We just have to come up with the avatar interactions for now and
+work out the gameplay once the engine is capable of expressing such things."
+And: "we have to figure out what they even mean", with the owner's examples of
+where the answer might lie: "a much more refined and improved actiony version
+of the alchemy game"; "what might work in a group setting"; "maybe each class
+has their own instrument/toy/tool/totem"; "maybe players mix and match, their
+class is a result of the current configuration". An ideation round put four
+questions to the owner.
+
+**What the owner chose** (the owner's rulings):
+
+1. **Both, mixing first.** Action alchemy is built first, on the ground and the
+   Alchemy table; fitting (something broken as a shape, a piece turned until it
+   fits and pressed in) follows as a second expression, and its design
+   (geometry that changes on a body during a fight, with contact reading the
+   change) opens as a design lane once the bard's first wave is under way.
+2. **The player does the sum.** The player watches, reads the pattern and
+   commits a position, and may be wrong. Forecasting moving bodies is not
+   required of the engine for this expression.
+3. **The middle ground on the beat.** Every tool may answer the world's beat;
+   only the bard must. The bard is the group's hub without being required.
+4. **Table play leaves the table.** Cards and boards enter the fight, so hidden
+   information among many moving players is a forcing function: the dealer
+   expression joins the build order after fitting and alchemy, and the
+   [withdrawal chokepoint](../plans/disclosure/withdrawal-chokepoint.md)'s build
+   is a dependency.
+
+The order the expressions are built in, by what each forces the engine to
+become, is open work and lives in
+[instrument and dance play](../plans/instrument-play.md#the-play-expressions).
+
+## The owner's answers on the debug world's composition
+
+- **The avatar studio stays a pavilion on the south-east lawn**: a photo area
+  for visitors that happens to be a studio. The owner's rule for the whole
+  world is that most of its features are debug tools disguised as
+  architecture.
+- **The stream follows a centre-west course** to the pool (the lead's call,
+  which the owner deferred). Its condition is that it forces the water
+  interactions properly: swimming and buoyancy in the medium, flow and spill
+  across basins, depth read by regions, and bodies and creatures meeting the
+  water at the bridge, the banks and the pool. [The water plan](../plans/water.md)'s
+  checks cover each.
+- **Tree variety:** several families that are interestingly varied and
+  distinct, not one form or a binary choice. They read as different species at
+  a glance, and each family varies in height, crown, lean and palette, so no
+  two placed trees look cloned.
+- **Time of day varies, and the sun's direction is authored.** The valley's
+  light runs through an authored cycle rather than one fixed sun.
+- **The Moth climbs:** an indoor rock-climbing wall is a must-have; it stands
+  in the nave before the north edge in bay 10 and climbs to level 3
+  ([the climbing wall](../../worlds/gallery/README.md#the-climbing-wall)).
+  Climbability scales from one wall to a whole world, because the owner
+  expects some worlds to be fully climbable. It is authored policy resolved
+  from contact, with precedence:
+  - a world default (the debug world: not climbable; a fully climbable world:
+    climbable);
+  - a material or surface class over the default (the debug world's
+    rock-wall material is climbable; a climbable world can opt out ice or
+    glass);
+  - a placement over its material.
+
+  The ability (reach, speed, stamina) stays in the standard's climbing
+  action. The engine only resolves climbability at contact, at the same
+  per-contact cost whatever the world's default, so a fully climbable world
+  costs no more per contact than one wall does.
+
 ## Decided here
 
 `replay.verify` claims only what it ran; the Group wire tag and mutation
 ordinals are checked against the live catalog; the bridge's affordance reads
 stay advisory; app-only MCP callers get no separate mode.
+
+**Compiled rigs and owning-seat pose guesses.** `CreationRig` compiles every
+shape writer (swings, slides, pose clips, effectors) once so skinning, motion
+bounds, delivery and wake checks read one list through `WorldRigReads`. A
+seat's early input guess (`WorldSeatInput.TryLead`) packs into a view-local
+pose overlay read only by the owning seat's own view and never enters cameras,
+anchors or simulation state.
+
+**Climbability resolves at contact by precedence.** World default
+(`collision.defaultHold`), overridden by material or surface class, overridden
+by placement (`grip { holdable }`), at constant per-contact cost regardless of
+whether one wall or a whole world is climbable.
 
 ---
 

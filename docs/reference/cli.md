@@ -2104,7 +2104,7 @@ commands again. External input is captured once, so this checks deterministic
 continuation rather than agreement between two samples of an external source.
 
 `--workers 1,2,0` is the parallel tick's proof
-([job system](../plans/engine-job-system.md#proof-by-reproduce-and-by-recorded-oracle)).
+([job system](../plans/engine-job-system.md)).
 `Puck.World --workers N` sets how many threads run the engine's parallel
 partitions, the frame thread included: `1` runs every partition on the frame
 thread, and `0`, the default, takes the machine's logical processor count
@@ -2190,8 +2190,8 @@ drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
 
 The fixture is `<stem>.disclosure.json` beside the world
-(`puck.disclosure.fixture.v1`; its contract is
-[step 0 of the plan](../plans/disclosure.md#the-harnesss-fixture-contract)). The
+(`puck.disclosure.fixture.v1`; its contract is in
+[the disclosure plan](../plans/disclosure.md)). The
 verb compiles and stages the world as `puck test` does, then runs one worker
 process holding the heavy lease, booting one headless world per variant plus the
 first variant again as the control, each through the real `Puck.World`
@@ -2894,10 +2894,23 @@ Rot markers fail the run, each read from current state with nothing recorded:
 - a path to a concrete entry under `.claude/scratch/`, `.claude/jobs/`,
   `.codex/jobs/` or `AppData/Local/Temp`, outside a fenced block (the directory
   alone, or a placeholder such as `<lane>-*`, states the convention);
-- a code span naming a branch that exists neither locally nor on a remote,
-  where a branch name opens with a remote or a namespace an existing branch
-  uses (`lane/`), or extends a family of existing names (`worktree-agent-…`);
-  not checked when no remote-tracking branch exists;
+- a branch name that HEAD's merge history shows and no current ref holds
+  (landed and deleted), matched against namespaces and remote prefixes read from
+  current refs and HEAD's merge subjects (an absent branch never seen in history
+  is reported as an advisory instead); not checked when no remote-tracking
+  branch exists;
+- a table column headed `Status`, or a non-first column headed `State`, on any
+  corpus page;
+- done work left in `docs/plans/`: a checked task box (`[x]`) or a done marker
+  (`done`, `landed`, `merged`, `shipped`, `built`, `closed`, `complete`, `fixed`)
+  in a heading, table cell, list item, or bold or parenthesised paragraph opener
+  (bare table cells match only the done verbs, and an open-work qualifier
+  directly beside the marker exempts it);
+- a sentence of at least 20 words repeated across two or more corpus pages
+  (after normalizing link targets, emphasis and whitespace outside code spans,
+  skipping fences and generated sections), reported once per group at its first
+  location; when specific documents are named, the whole corpus is still indexed
+  and only groups touching a named document are reported;
 
 Dates and SHAs count in fenced blocks too; scratch paths in a fenced block
 are example commands and tool output. Each failure
@@ -3174,7 +3187,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   top-level `conditions` and in the summary line, when other processes used more CPU than `HostCompetitionRecorder`'s share or
   core bar, another World was live, or the adapter's graphics clock sat under `AdapterTelemetrySummary.HeldClockFraction` of
   its ceiling while loaded and not power or thermal limited (a clock lock held by a profiler or a tool). A disturbed run's
-  timings are not a verdict on the build ([the conditions](../plans/benchmark.md#comparing-runs)). The `boot` span is the statistics of the
+  timings are not a verdict on the build ([the benchmark plan](../plans/benchmark.md)). The `boot` span is the statistics of the
   host's first iterations, from its first through the start of the first chapter, kept for the host's life in its boot
   recording (`HostFrameTimeline.Boot`, its first 16384 iterations); `truncated` says the host ran longer than that before the
   route began. `<output>/<run id>/<leg>-<backend>/<route>/world/run.json` is the World's own report (`puck.benchmark.run.v2`) and `frames.csv`
@@ -3589,7 +3602,7 @@ measurements before treating a difference as an improvement.
 
 ### `puck bench loops`
 
-Times the edit loops of [the iteration plan](../plans/iteration.md#how-each-is-measured)
+Times the edit loops of [the iteration plan](../plans/iteration.md)
 in a windowed World, alone on the GPU, each edit class as its own figure. The
 World runs on a private copy of the repository's `worlds` directory under
 `--output` (default `artifacts/loops`), refreshed file by file so an unchanged
@@ -3673,7 +3686,7 @@ as execution, so unsupported metric names are refused with available pointers.
 
 `--window` (with `--plan`) reads each selected stop's own timeline as a player
 takes it
-([streaming and memory](../plans/streaming-and-memory.md#step-0-the-walks-instrument)):
+([streaming and memory](../plans/streaming-and-memory.md)):
 the stop's lines pose the body while authority is held, then the stop's timeline
 (a route stop's test program) is armed and the World runs display-paced with
 lockstep off. Nothing waits on bakes, residency or capture convergence before or
@@ -4049,8 +4062,8 @@ these lines alone, with no bake.
   coarsest first down to the first level holding more than the collapse's kept
   share of the level they follow, near-coplanar faces flattened and merged, and
   components that would flip or open an edge vanished. It measures them and
-  the collapse's levels by the virtual geometry plan's
-  [error contract](../plans/virtual-geometry.md#the-error-contract): bracketed
+  the collapse's levels by the [virtual geometry plan](../plans/virtual-geometry.md)'s
+  error contract: bracketed
   upper bounds both ways with the Lipschitz lower bound beside, enclosure,
   material runs, normal runs (within the level's geometric error, the nearest
   triangle's alone printed beside), vanished parts, and the audit's open edges,

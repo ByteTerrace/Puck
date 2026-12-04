@@ -142,9 +142,8 @@ replace the primary SDF traversal merely because a device supports it.
 The earlier SDF-only scope is a description of the established world-rendering
 path, not a restriction on the programmable pipeline foundation. General mesh
 import, shared mesh/SDF visibility, and broader material authoring remain
-explicitly sequenced proposals in the
-[rendering programme](../plans/rendering.md). That plan
-must update affected contracts when those features become implemented.
+proposals that no plan schedules yet ([the plans](../plans/README.md)); the
+plan that takes one up updates the affected contracts when it lands.
 
 The initial repeated-placement audio design also excluded a separate emitter
 for every visual copy. A change to that choice needs a defined spatial-audio
@@ -547,12 +546,10 @@ bridges, hammocks, cargo nets, banners and sails.
 ## Where the physics stands against the state of the art
 
 An audit of Puck's algorithms against published and shipped practice
-([the record](../plans/state-of-the-art/audit.md#13-physics-is-exact-but-single-threaded-and-has-no-joints))
 placed the rigid solver, a Box2D v3 soft step, and field contact ahead on
 exactness: contact against the exact field is fixed-point, so a result is the
 same on every machine and thread count. It found two gaps that are open work,
-neither a decision: the solve is single-threaded (the colouring that parallelises
-it is [lesson 7](../plans/physics-and-kernels-lessons.md#7-graph-colouring-for-a-parallel-rigid-solve)),
+neither a decision: the solve is single-threaded (graph-coloured parallel solve),
 and there is no joint constraint ([the rigid-bodies packet](../plans/open-items.md#rigid-bodies-and-physics)).
 
 ## A box is sharp unless its document rounds it
@@ -612,8 +609,76 @@ The enforcement is the primitive builder and the evaluator contract it shares
 with the kernels, never a gallery exception. Until a primitive has its solve,
 `puck creation shape` reports its gain as a bound, the fixed-point evaluator
 refuses it for solid contact, and a cutter so scaled can fray the surface it
-cuts. The [rendering plan](../plans/rendering.md#bake-quality) holds the work
+cuts. The [rendering plan](../plans/rendering.md) holds the work
 and its check.
+
+## A relief's mask scales its displacement and adds no surface
+
+Relief moves authored ground by up to its amplitude, so anything placed
+against an analytic surface (a lake's bowl, a pool, a glacier's cradle) would
+sink or float. A relief record (`noise`) carries `masks`: a list of regions,
+each drawn with ordinary shapes evaluated only to measure distance, which add
+no surface, take no material and are never part of the composed solid.
+
+| Member | Meaning | Default |
+|---|---|---|
+| `shapes` | The region: shapes in the creation's frame, joined by hard union (a box, a sphere, an ellipsoid, a superellipsoid, a capsule or a plane) | required, at least one |
+| `fade` | The width of the band, in creation units, over which the weight moves from `inside` to `outside` | required, above 0 |
+| `start` | Where the band starts, as a distance from the region's surface; negative starts it inside | 0 |
+| `inside` | The weight on and inside the region | 0 |
+| `outside` | The weight past the band | 1 |
+
+At a point whose distance to the region is `m`, an entry's weight is
+`inside + (outside - inside) * smoothstep(start, start + fade, m)`, and the
+displacement is multiplied by the product of every entry's weight. `inside` and
+`outside` lie in [0, 1], so a mask only reduces relief. A mask (`inside: 0`), a
+fade (`inside` between 0 and 1) and relief only in a region (`inside: 1,
+outside: 0`) are one mechanism; there is no flatten op, since a flat pad is
+geometry the author adds and masks over the same region. The mask is compiled
+in the row form ([the design](../plans/terrain-pass/relief-mask-design.md#the-row-form)):
+a short run of data rows directly before its relief (`SdfOp.ReliefRow`,
+`SdfReliefMask`, `SdfProgram.DecodeReliefRuns`, `CreationStampEmitter.ReliefMasks`).
+
+What stays exact, each behind its door (the header of
+`SdfProgram.ReliefRows.cs` names them):
+
+1. The weight is in [0, 1], so a masked relief's reach is at most its amplitude
+   and every channel that reads reach as amplitude stays sound (`SdfReliefBand`).
+2. A run belongs to the relief that reads it: a row stands only in a run closed
+   by its relief, sharing one instruction owner, so no reset, scope edge or
+   instance boundary falls inside a run (`SdfProgram.DecodeReliefRuns`;
+   `SdfProgram.Excerpt` refuses a rewrite that separates them).
+3. A row adds nothing to the composed field: it is its own op, and each stream
+   walker has a do-nothing arm for it.
+4. Contact and drawing read one masked field, through the same primitive
+   functions in both readers, with each band on grids both carriers hold
+   exactly.
+5. The step bound includes the bands' slopes: the relief adds
+   `|a| · (L + Σ slopeₖ)` to its scope's bound
+   (`SdfNoiseDisplacement.MaskedSlope`), a mask's slope being
+   `1.5 · |outside − inside| / fade` times the regions' stretch
+   (`SdfReliefMask.Slope`); `CreationNoiseDocument.StepFactor` reports the same
+   formula.
+
+Wherever `inside` is 0 the relief's term is exactly zero on and inside the
+region, so a carve that is also its own mask region keeps its authored surface:
+bit-exact in the fixed-point contact field and within float rounding in the
+bake's samples, the drawn floor within the bake's error. A carve mask stays one
+sheet when `fade ≥ (9/8) · |a| · |outside - inside|`, since the smoothstep's
+largest ratio of rise to depth is 9/8; the standard `terrainCarveMask` defaults
+its fade to twice the relief's amplitude, and the mesh audit flags a sliver
+narrower than that, as guidance rather than a refusal.
+
+A relief after a point operation with no global continuous derivative bound
+(a repeat whose cells jump at their seams, a reach-dependent warp) is refused,
+the program naming the operation (`SdfProgram.AnalyzeReliefPointFactors`), and
+the `puck.sdf.v1` door refuses a `noiseDisplace` or `cellDisplace` that follows
+a `cellJitter` with no `reset` between them (`SdfRefusal.ReliefAfterFold`).
+Letting a relief follow a fold needs a marcher and a bake that handle a seam's
+jump explicitly, with the relief charged inside each cell through the prefix's
+scale; nothing designs that yet, and it waits on a world that wants repeated
+relieved content, which a relief under its own reset already serves. The open
+mask work is in [the terrain pass](../plans/terrain-pass.md#open-order-of-work).
 
 ## The creation library is this repository
 
@@ -675,7 +740,7 @@ selects, an interval joins both branches, a bool returns), a constant operand
 would be lifted into the carrier on every call, and the fixed reader's code
 would rest on the JIT specialising every instantiation. Rendering per carrier
 keeps every reader monomorphic with its constants plain, at one emitter branch
-per carrier class. Recorded in [the efficiency plan](../plans/efficiency.md#5-one-lowering-over-a-carrier).
+per carrier class.
 
 ## A bake samples only what its field leaves undecided
 
@@ -699,8 +764,7 @@ not one of the points the material cut samples, so it would cost every dual
 walk material tracking and spare no sample. Bounding the refinement's fine
 samples at the grid's band was left too: only a sixth of them lie past it on
 the Moth, and a sparse final lattice that never lays out a block proved off the
-surface is the structural answer. Recorded in
-[the efficiency plan](../plans/efficiency.md#2-bounds-that-skip-a-grid-lattices-empty-blocks).
+surface is the structural answer.
 
 ## A derived product is a cache, never the truth
 
@@ -748,8 +812,7 @@ never again becomes a slave to a recorded artifact, as it did with the deleted
 ledgers and the bake derivation fingerprint.
 
 A product that leaves the machine that made it carries a second name beside its
-local key (the owner's ruling, confirming the rendering plan's
-[design](../plans/rendering-research.md#how-a-shared-product-is-named-and-trusted)).
+local key (the owner's ruling, tracked in [iteration](../plans/iteration.md)).
 The local key stays as above, computed from everything including the deriving
 code. The shared name says what the product means: its source program, its
 authored parameters, and a format version that covers what the bytes mean, not
@@ -787,7 +850,7 @@ product. The store keeps a bake's intermediates (stage checkpoints and sample
 sets) in their own directory under their own bound, so a producer's bakes never
 evict finished meshes and a shipped store holds meshes alone. A read-only
 package cache ahead of the user's store, holding only the entries a package
-uses, is the later shape ([the rendering plan](../plans/rendering.md#bake-quality));
+uses, is the later shape ([the rendering plan](../plans/rendering.md));
 today an installed version reads and fills the store inside its own version
 directory.
 Mesh derivation and drawing have separate owners. `SdfMeshPathBake` reconciles

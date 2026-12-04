@@ -1043,7 +1043,7 @@ leave a parameter or a loop variable alone where it hides a library constant.
 
 ## Verification
 
-The [release evidence package](../plans/runtime-and-delivery.md#the-evidence-package) and [its decisions](../decisions/runtime-and-delivery.md#release-evidence) hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
+The [runtime and delivery plan](../plans/runtime-and-delivery.md) and [its decisions](../decisions/runtime-and-delivery.md#release-evidence) hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
 
 Lowering keeps compile-time values immutable and borrows cached arrays for reads. Indexing one element does not
 copy its containing array; a copy is made when a value enters output. `distinct` uses structural hashing and

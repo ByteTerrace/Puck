@@ -91,7 +91,7 @@ registers a thread, 224 bytes of local memory and 6,912 bytes of shared memory;
 
 So the kernel runs at a third of the warps an SM can hold, because its
 registers fill the register file (at 128 registers an Ada SM holds 16 of its 48
-warps, [gpu cost](../../../.claude/skills/rendering/references/gpu-cost.md#read-a-kernels-registers-and-occupancy)),
+warps, [gpu cost](../../../.claude/skills/rendering/SKILL.md#performance-and-cost)),
 and it spills to local memory. Lanes rarely diverge. Integer and control
 instructions outnumber floating-point arithmetic more than three to one, which
 is the signature of decode, indexing and branching rather than distance
@@ -252,7 +252,7 @@ world's bake at most. Tighter bounds act where the bake's time is.
 1. Share a geometry being baked across residencies, not only within one. Built:
    `SdfMeshLibrary.Share` names the bake running each geometry and a second
    residency's group waits on it (`SdfMeshBakeShare`; the
-   [mesh bake reference](../../../.claude/skills/rendering/references/mesh-bake.md)
+   [mesh bake handbook](../../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
    holds its lifetime). It removes up to 0.89 G samples, 2.4 to 3.8 s of GPU
    time and the same share of contouring and landing from a cold bake of the
    debug world. *Check:* in a cold bake the session residency's start line

@@ -1,7 +1,14 @@
 # MMO foundations: synthesis
 
-The synthesis memo of [the MMO foundations round](../mmo-foundations.md). It
-weighs the five research records and [the attack catalogue](attacks.md) into
+This page is a record of a research round, kept as evidence and not
+maintained; what it settled is stated in
+[the worlds and federation register](../worlds-and-federation.md), which
+outranks it.
+
+The synthesis memo of the MMO foundations round. It
+weighs the five research records (Puck as it is, seams, custody, economy and
+persistence, kept in the repository's history and cited here by memo and
+section) and [the attack catalogue](attacks.md) into
 the decisions the engine's design needs. Each decision names its options, the
 evidence for each, what each closes and leaves open, which option the evidence
 favours, the strongest case against it, and the ruling in `AGENTS.md` or the
@@ -21,7 +28,7 @@ Labels: **[record]** means the claim is taken from a named record's section;
 the words are pasted from it, with the `file:line` the tool printed (a lead at
 this revision, as every plan's is); **[inference]** means this memo's reasoning.
 Where records disagreed, lane E's code reading
-([Puck as it is](puck-today.md)) won on what exists today, and
+(Puck as it is) won on what exists today, and
 [the weighing](#how-the-records-were-weighed) says where that mattered.
 
 ## Summary
@@ -86,7 +93,7 @@ the memo:
    visited world's writes on a traveller are adopted at home. Lane E showed the
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
-   ([puck-today, section 2](puck-today.md#2-write-back-and-the-travelling-projection)).
+   (puck-today, section 2).
    Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1768-1769`):
 
    ```csharp
@@ -112,7 +119,7 @@ the memo:
    ... Remote home adoption remains deferred."
 2. **`WorldRecipientView` was a plan when the records were written.** Lane
    C's options I1 and C1 lean on it; lane E and lane C's own citation check
-   found it absent from `src/` ([seams, citation check](seams.md#7-citation-check)).
+   found it absent from `src/` (seams, citation check).
    Disclosure step 1 has since landed: `WorldRecipientView` and
    `WorldDeliveryCursor` exist and the session sink delivers through them
    (`WorldSessionSink`, `WorldSessionObservation.View`). Step 2 also routes
@@ -124,32 +131,32 @@ the memo:
 3. **A13 is refuted for today's hosts.** Lane B asked for a confirmation; lane
    E traced it: a continuation's generation id is narration only, recovery
    binds by authority identity, and no host both restores rows and spawns
-   resolver instances ([puck-today, premise verdicts](puck-today.md#premise-verdicts)).
+   resolver instances (puck-today, premise verdicts).
    The memo carries A13 as a design constraint on durable images (a qualified
    generation identity when a desktop both restores and spawns), not as a
    decision.
 4. **A12's bake question is moot until H10.** No avatar claim exists
-   ([puck-today, premise verdicts](puck-today.md#premise-verdicts)); the
+   (puck-today, premise verdicts); the
    decision records the ordering rule (measure before bake) for when it does.
 5. **Lane C's external evidence against reactive splitting fell away.** Bossa
    declined to blame SpatialOS and Dual Universe's cause is unconfirmed
-   ([seams, citation check](seams.md#7-citation-check)). The case against
+   (seams, citation check). The case against
    reactive topology (S3) rests on Puck's own rule and CCP's M2-XFE report.
 6. **The Azure path has no binding-based identity in use.** A9 as written
    (one vouching root, 30-day bindings) describes an unwired path; API users
    carry a bearer token the silo validates and re-validates each second, and
    world authorities sign from a key file
-   ([puck-today, section 3](puck-today.md#3-attestation)). This is why the memo
+   (puck-today, section 3). This is why the memo
    states identity and revocation as abstractions first
    ([section 3](#3-abstractions-not-providers)): nothing is wired yet, so the
    question is what to wire, asked of no provider.
 7. **Lane D relabelled two web sources** to summary after a failed fetch; no
-   option changed ([economy, citation check](economy.md#citation-check)).
+   option changed (economy, citation check).
 
 Two conventions this memo keeps from the records: a timeout is never proof of
-abort ([custody, commit](custody.md#commit-presumed-outcomes-compensation-and-outbox)),
+abort (custody, commit),
 and replay proves execution from given inputs, never that the inputs were
-honest or complete ([economy, fairness by replay](economy.md#the-hypothesis-fairness-by-replay);
+honest or complete (economy, fairness by replay;
 [attacks, 1.3](attacks.md#13-conventions-nothing-enforces)).
 
 ## 1. The decisions
@@ -166,7 +173,7 @@ make opposite calls on who may issue value.
 
 | Option | Evidence | Cost | Fails at |
 |---|---|---|---|
-| 1a. Record the owner's words in AGENTS.md as a ruling, with one weighing rule: a design round asks what each established answer becomes when every zone, character and server is a world, and judges it at MMO scale | The round's own frame ([the round](../mmo-foundations.md), which read [the idea in plain terms](../../architecture/worlds.md#the-idea-in-plain-terms) first) **[record]** | One paragraph | Nothing; it is prose |
+| 1a. Record the owner's words in AGENTS.md as a ruling, with one weighing rule: a design round asks what each established answer becomes when every zone, character and server is a world, and judges it at MMO scale | The round's own frame (the round, which read [the idea in plain terms](../../architecture/worlds.md#the-idea-in-plain-terms) first) **[record]** | One paragraph | Nothing; it is prose |
 | 1b. Record the purpose in a decision page only | Decision pages hold settled design | Same | A ruling in a decision page does not reach every agent's rules file |
 
 **Favoured.** 1a. **Strongest case against:** a rules file that grows a purpose
@@ -174,7 +181,7 @@ statement invites every lane to argue from it; the weighing rule bounds that by
 naming what a round asks, not what it concludes.
 
 **Decided: the purpose is the owner's recorded words.** The owner stated it in
-session, and [the round's record](../mmo-foundations.md#what-the-owner-said)
+session, and the round's record
 holds it: "Puck exists to make it possible, eventually, to build an MMO at the
 scale of World of Warcraft that redefines the genre the way WoW did. The
 emulators and the screen-within-a-screen work were envisioned as seamless parts
@@ -187,10 +194,10 @@ decision at that scale. The paragraph and the weighing rule are in
 **What must be decided.** What a character keeps when an author edits an
 identity template, a zone or a shared world; where tuning lives; how an author
 breaks continuity on purpose; and the two durable-image owner calls
-([hub-and-saves, owner calls](../hub-and-saves.md#owner-calls)). At MMO scale a
+([hub-and-saves, owner calls](../../plans/hub-and-saves.md#owner-calls)). At MMO scale a
 template edit reaches every player at once, so the wrong answer is a
 whole-population defect (Old School RuneScape's item-definition merge,
-[persistence, section 1](persistence.md#1-storing-characters)) **[record]**.
+persistence, section 1) **[record]**.
 
 **What exists.** An identity copies its template at seed **[opened]**
 (`src/Puck.World.Server/WorldOwnedWorlds.cs:841`):
@@ -200,10 +207,10 @@ whole-population defect (Old School RuneScape's item-definition merge,
 ```
 
 and an identity the catalog can no longer read is set aside whole, never
-row by row ([persistence, Puck as it stands](persistence.md#options-for-puck))
+row by row (persistence, Puck as it stands)
 **[record]**. No studied game does either.
 
-**Options** ([persistence, question 2](persistence.md#round-question-2-player-state-across-author-edits)).
+**Options** (persistence, question 2).
 
 | Option | Evidence | Cost | Fails at | Attacks |
 |---|---|---|---|---|
@@ -243,7 +250,7 @@ not carried or dropped (FFXIV's EXP reset is the cost of the missing path)
 the doors that move the affected value until it was resolved (Diablo III's
 auction house, New World's transfers), and the record says to review the frozen
 door itself, because New World's freeze opened a new duplication path
-([persistence, question 2](persistence.md#round-question-2-player-state-across-author-edits))
+(persistence, question 2)
 **[record]**. That is an engineering decision with evidence, and this memo
 makes it: the world starts with the affected doors frozen and narrates why;
 refusing to start is the stopgap. The freeze is reviewed as a door of its own
@@ -282,7 +289,7 @@ when the title authority is unreachable; how a crashed place or an inexact
 image resolves custody; and how epochs stay monotonic across restarts. It
 matters because a duplicate of anything scarce is the one MMO failure that
 cannot be repaired locally (CCP's M2-XFE duplicated ships despite a reinforced
-node, [custody, MMO transfer](custody.md#mmo-transfer-and-failure-evidence))
+node, custody, MMO transfer)
 **[record]**.
 
 **What exists.** Title, hops, epochs, leases, tombstones and the custody
@@ -316,7 +323,7 @@ The destination's consumed-epoch fence is real and per destination
                 return $"traveler {(index + 1)} mobility epoch {mobility.Epoch} is stale; destination has consumed through {knownEpoch}";
 ```
 
-**Lane B's refinement of the hypothesis** ([custody, question 3](custody.md#round-question-3-custody-and-the-hypothesis))
+**Lane B's refinement of the hypothesis** (custody, question 3)
 **[record]**: title belongs to the authority whose economic decisions
 recipients accept, and the residence called home need not be that authority; a
 crossing moves the accepted use grant; images are evidence for reconstruction,
@@ -325,7 +332,7 @@ every accepted effect; presumed abort applies only to a protocol-defined
 recovered absence; recall is a new fenced decision with a declared state-loss
 policy, never a rollback of external obligations.
 
-**Options** ([custody, question 3](custody.md#round-question-3-custody-and-the-hypothesis)).
+**Options** (custody, question 3).
 
 | Option | Invariant and enforcement | Cost and failure boundary | Attacks |
 |---|---|---|---|
@@ -358,7 +365,7 @@ nothing settled ([B5](synthesis-attacks.md#b5-award-ids-stop-a-retry-not-a-re-is
 3d for cosmetics and personal saves. An unreachable title authority has no
 automatic substitute: a committed custodian keeps its rights within their
 scope, a pending move stays pending, and a new exclusive grant waits
-([custody, question 3](custody.md#round-question-3-custody-and-the-hypothesis))
+(custody, question 3)
 **[record]**. A crashed place or an inexact image never asserts custody from
 its image; it asks the title authority for current rights before enabling
 economic actions, and the world starts with the affected value doors frozen
@@ -366,7 +373,7 @@ economic actions, and the world starts with the affected value doors frozen
 monotonic through one durable allocator per title, which the authority store
 already models for activations **[record]**
 (`WorldAuthorityBlobStore.AcquireActivationAsync`,
-[custody, leases](custody.md#leases-fencing-and-restart-continuity)), and
+custody, leases), and
 through a durable image and crossing log on any desktop that is a destination
 (H7, [decision 10](#decision-10-what-a-player-host-may-be)).
 
@@ -388,8 +395,8 @@ before play, and a mixed-domain operation is refused by name at the door. The
 Settlement abstraction guarantees one door per domain and nothing about two
 domains; lane B names the three mechanisms an exchange would need (a common
 escrow authority, independent ledgers with enforceable conditional exchange, or
-deliberately limited bilateral credit, `custody.md:587-589`) and the condition
-none of them survives ("either domain can invent balances", `custody.md:411`)
+deliberately limited bilateral credit, the round's custody.md memo) and the condition
+none of them survives ("either domain can invent balances", the round's custody.md memo)
 **[opened]**
 ([B1](synthesis-attacks.md#b1-the-sock-puppet-settlement-domain); Codex R1).
 
@@ -432,7 +439,7 @@ vouched whom, which is the domain's cost and not the engine's.
 **The invariant and what enforces it.** Within a settlement domain, every
 scarce right is available, held for one unresolved transaction, transferred,
 consumed or destroyed, and no two accepted effects consume the same right and
-version ([custody, debug world](custody.md#how-the-debug-world-would-prove-it))
+version (custody, debug world)
 **[record]**. The one enforcement point is the settlement door's commit, which
 authorises, compares the fence and deduplicates in one durable write, and
 which alone creates units. Every terminal decision is a signed receipt
@@ -447,11 +454,11 @@ the domain accepts, at effects that bypass the door, and at the issuer itself:
 an issuer that equivocates or restores its own store is detected by the
 receipts its counterparties hold, never prevented, because prevention needs a
 common final decision outside the issuer, which this memo does not propose
-(`custody.md:363-366`: receipts "do not automatically prevent double spending
+(the round's custody.md memo: receipts "do not automatically prevent double spending
 before witnesses compare views") **[opened]**. When a domain's store is
 restored, economic decisions, consumption and refusal high-water marks sit
 outside gameplay rollback, and the issuer reconciles against its
-counterparties' receipts or withdraws its namespace (`custody.md:97-99`)
+counterparties' receipts or withdraws its namespace (the round's custody.md memo)
 **[opened]**.
 
 **Decided: a failed or cheating issuer.** The engine fails closed: an
@@ -518,8 +525,8 @@ The model's own answer is in prose **[opened]** (`docs/architecture/worlds.md:88
 a card table, the world that issued it keeps the record itself and escrow and
 custody move it, so a copy gains nothing."
 
-**Options for what a visited world writes** ([persistence, question 8](persistence.md#attack-question-8-what-a-visited-world-gets-to-write);
-[custody, question 2](custody.md#attack-question-2-when-progress-becomes-durable)).
+**Options for what a visited world writes** (persistence, question 8;
+custody, question 2).
 
 | Option | Evidence | Closes | Leaves open |
 |---|---|---|---|
@@ -536,7 +543,7 @@ process and `Owns` answers true in every local instance, so a fact a rule
 awards in the garden lands through `WorldOwnedWorlds.TrySetFact`, the door
 `WorldRuleHost.PersistIdentityFact` and the console's `identity.fact.set` share,
 which reads no source document and never consults `Decide`
-([puck-today, section 1](puck-today.md#1-identity-worlds)) **[record]**;
+(puck-today, section 1) **[record]**;
 reopened **[opened]** (`src/Puck.World.Server/WorldRuleHost.IdentityFacts.cs:215-217`):
 
 ```csharp
@@ -546,12 +553,12 @@ reopened **[opened]** (`src/Puck.World.Server/WorldRuleHost.IdentityFacts.cs:215
 ```
 
 and the hub plan says H2 ends in-process adoption on return ("a fact set in the
-garden reads back in the boot row with no adoption", `docs/plans/hub-and-saves.md:989`)
+garden reads back in the boot row with no adoption", `docs/plans/hub-and-saves.md`)
 **[opened]**. So the namespace rule is one authorisation on `TrySetFact` and
 `Decide`, keyed by the executing world's document and its package; `TryAdopt`
 stays the door for a body coming home from another host and applies the same
 rule to what it carried (Argon 1; lane B's open question "one authorization
-rule at all paths", [custody, open questions](custody.md#open-questions)). The
+rule at all paths", custody, open questions). The
 namespace is the package, as H9 says: one package's worlds share it by design,
 which is also why the debug world's night field and garden, one package, cannot
 be the pair that shows a refusal; the check uses a second package. 4f is split
@@ -584,7 +591,7 @@ behind the settlement door ([decision 3](#decision-3-custody-of-owned-things)).
 A reward paid for a claim is its own class, not progress: signed evidence plus
 an issuer-kept redemption id the door consumes once within a named redemption
 domain, so two places that both accept one signed clear cannot each credit it
-(Codex R3; `custody.md:577`). 4d is the remote path: when federation adoption
+(Codex R3; the round's custody.md memo). 4d is the remote path: when federation adoption
 is built, it is built as signed submissions and never as the unsigned adoption
 that exists today for colocated seats, and the submission signs (authority,
 package, fact), because the only verified fact about a federated arrival is its
@@ -593,17 +600,17 @@ policy is a map from authority namespace to the packages it may write, a
 package with no authority mapped is refused by name, and in process the map is
 identity ([B6](synthesis-attacks.md#b6-a-package-namespace-is-a-string)). A
 displayed award is pending until the accepting authority acknowledges it
-([custody, question 2](custody.md#attack-question-2-when-progress-becomes-durable))
+(custody, question 2)
 **[record]**.
 
 **Where escrow and attestation must hold.** Escrow at every move of a scarce
 right between authorities (a stake, a trade, a crossing with an item), with
 one terminal decision per operation id and no refund path that does not read
 that decision (the WoW cancelled-auction payout,
-[economy, duplication history](economy.md#duplication-history)) **[record]**.
+economy, duplication history) **[record]**.
 Attestation at every claim a reader gates on: issuer, subject, predicate, a
 sequence with a replay horizon, and the receiver's policy over which issuer may
-state which predicate ([custody, Byzantine authorities](custody.md#byzantine-authorities-receipts-and-transparency))
+state which predicate (custody, Byzantine authorities)
 **[record]**. A signed claim is never a spendable balance
 (`docs/reference/attestation.md` rules it out, [attacks, A1](attacks.md#a1-the-self-owned-character))
 **[record]**.
@@ -613,7 +620,7 @@ it names is issuer-kept, and gains a copy of a non-exclusive statement
 otherwise, which is harmless by construction. A dishonest host cannot mint
 value it does not issue, and can lie within the predicates it is trusted for;
 trusting an issuer must include what it may mint, not only whether its key is
-authentic ([economy, lessons](economy.md#duplication-history)) **[record]**. A
+authentic (economy, lessons) **[record]**. A
 host that sees hidden state is [decision 6](#decision-6-the-tables). An owner
 restoring an old copy restores a display; the settlement door still says
 spent **[inference]**.
@@ -645,7 +652,7 @@ hidden; how a portal runs without a frame; how interest management maps onto
 disclosure tiers. It matters because every studied game's hidden seams failed
 in two ways, a seam moving under a live player and a seam hopped to farm or
 escape, and Puck's seam contact field is today a griefing lever
-([seams, topic 1](seams.md#topic-1-world-of-warcraft-sharding-crz-layering-and-phasing);
+(seams, topic 1;
 [attacks, A10](attacks.md#a10-seam-shoving)) **[record]**.
 
 **What exists.** Adjacency is topology with no furniture **[opened]**
@@ -667,7 +674,7 @@ the output hub's `Redact`, since replaced by the recipient view):
     public static WorldSnapshot Redact(in WorldSinkDisclosure disclosure, in WorldSnapshot snapshot, ref EntitySnapshot[] scratch) {
 ```
 
-**Options** ([seams, options](seams.md#3-options-for-puck)).
+**Options** (seams, options).
 
 | Option | Evidence | Cost | Fails at | Attacks |
 |---|---|---|---|---|
@@ -725,7 +732,7 @@ is; a party's hop is gated on its slowest member's stamp
 Interest management maps onto the tiers as lane C states: `Frames` is the
 camera; `Presentation` is the view's rows plus a body set under radius,
 hysteresis and cadence tiers; `Replica` is the full disclosed document for
-trusted shadows ([seams, question 5c](seams.md#question-5c-how-interest-management-maps-onto-disclosure-tiers))
+trusted shadows (seams, question 5c)
 **[record]**. I1's check must target A16's two defects and not what `Radius`
 already does: under the default `All` an unembodied spectator receives every
 body, and under `Radius` an observer anchored to a window or a camera receives
@@ -783,9 +790,9 @@ and the site descriptor, and no participant contributes entropy **[opened]**
 ```
 
 The authority reads its own arena whole, by design
-([puck-today, section 7](puck-today.md#7-disclosure)) **[record]**.
+(puck-today, section 7) **[record]**.
 
-**Options for who runs the table** ([economy, question 6](economy.md#question-6-and-attack-question-5-who-runs-the-table)).
+**Options for who runs the table** (economy, question 6).
 
 | Option | Guarantee | Cost | Attacks |
 |---|---|---|---|
@@ -835,10 +842,10 @@ Stakes are reservations at the settlement door
 ([decision 3](#decision-3-custody-of-owned-things)), all of a hand's inputs
 reserved under one domain, frozen with roster, buy-ins, rules identity, the
 table authority's identity and recovery policy before a hand starts, with one
-terminal decision per hand id ([economy, stakes](economy.md#the-hypothesis-stakes-as-escrowed-custody))
+terminal decision per hand id (economy, stakes)
 **[record]**. Public draws bind per-participant commitments before any is
 opened, taped as inputs, with an abort policy that gives no free reroll to the
-last revealer ([economy, commit-reveal](economy.md#randomness-and-provable-fairness))
+last revealer (economy, commit-reveal)
 **[record]**. 6c is a bounded prototype for the case the owner may want
 (secrecy from a participant host), measured as lane D's packet asks, never
 adopted from a library as the specification.
@@ -847,16 +854,16 @@ adopted from a library as the specification.
 pinned, every accepted action in order, commitments witnessed before their
 dependent actions, agreement on one history, and the settlement receipt with a
 unique hand id; every seat keeps the public transcript and its own receipts
-apart from the host ([economy, fairness by replay](economy.md#the-hypothesis-fairness-by-replay))
+apart from the host (economy, fairness by replay)
 **[record]**. A redacted tape is not full replay verification.
 
 **Atomic wagers.** Two debits and a pot update are one operation at the spend
 door or none; a rule fault between them leaves no partial effect, and recovery
-replays the same operation id ([economy, debug world](economy.md#how-the-debug-world-would-prove-it))
+replays the same operation id (economy, debug world)
 **[record]**.
 
 **The regulatory line.** Lane D's product forks
-([economy, product forks](economy.md#product-forks-to-put-before-the-owner))
+(economy, product forks)
 **[record]** are the owner's to pick, and the owner has deferred the pick (see
 the deferred owner call below), so no escrow schema picks one quietly:
 table-local score; earned persistent chips; purchased chips or paid random
@@ -936,9 +943,9 @@ them behind the body's ownership faces (`WorldPopulation.AdmitAdjacencyResponse`
 `WorldCrossAuthoritySettlement` selects one responder per authority pair.
 
 Tick-addressed neighbour records remain the
-[replay packet](../open-items.md#transfers-federation-and-server).
+[replay packet](../../plans/open-items.md#transfers-federation-and-server).
 
-**Options** ([seams, options](seams.md#3-options-for-puck)).
+**Options** (seams, options).
 
 | Option | Honest between two player hosts | Feel | Hidden state safe | Scale | Attacks |
 |---|---|---|---|---|---|
@@ -956,7 +963,7 @@ outward speed, behind each ownership face the body is still owned behind, so
 repeated bounded corrections cannot herd a standing body across the deadband.
 The pair hash reads the two authority identities alone, never a generation
 the neighbour chooses (lane E's "a neighbour can choose generations that
-assign a pair to the local side", [puck-today, premise verdicts](puck-today.md#premise-verdicts)
+assign a pair to the local side", puck-today, premise verdicts
 **[record]**, Codex R7, [B14](synthesis-attacks.md#b14-pinned-at-the-seam),
 Argon 4). Refused neighbour sweeps propose their rollback through the same door,
 and support landings include the whole neighbour-selected descent in its
@@ -982,12 +989,12 @@ attributed by the witness and forfeits a match-entry reservation at the
 settlement door; and a hash mismatch is "an invalid history" until the
 referee's replay names the peer whose signed hash disagrees with the
 deterministic run (Codex R6; [B12](synthesis-attacks.md#b12-the-c2-witness-has-no-step);
-Argon 6; `economy.md:645-650`, "Evidence of agreement on one history ... A
+Argon 6; the round's economy.md memo, "Evidence of agreement on one history ... A
 signature alone proves no delivery time" **[opened]**). The witness is a
 vouched role and a step of its own. Without one, two friends on a LAN duel
 under a prior agreement that a stall is a draw. C2 cannot hold hidden state,
 and its threat model (lag switches, deliberate desync) is inferred, not
-documented ([seams, citation check](seams.md#7-citation-check)) **[record]**.
+documented (seams, citation check) **[record]**.
 
 **Strongest case against C1.** It makes every trustless fight depend on
 reachable neutral capacity and adds a hop; two friends on a LAN cannot duel
@@ -1012,7 +1019,7 @@ The round's questions do not ask it; A9 and attack question 6 do.
 before its binding expires, at one door, as data. It matters because moderation
 at MMO scale has no lever without it, and `Puck.Attestation` has none: a search
 for `revok`, `revoc`, `denylist`, `blocklist` finds nothing
-([puck-today, section 3](puck-today.md#3-attestation)) **[record]**. The
+(puck-today, section 3) **[record]**. The
 admission door's trust list sets no binding age and no replay horizon
 **[opened]** (`WorldAdmissionDoor.TryBuildTrustList`):
 
@@ -1025,7 +1032,7 @@ admission door's trust list sets no binding age and no replay horizon
             replayAcceptanceHorizon: null
 ```
 
-**Options** ([custody, question 6](custody.md#attack-question-6-revocation-choices)).
+**Options** (custody, question 6).
 
 | Option | Enforcement | Fails at |
 |---|---|---|
@@ -1035,10 +1042,10 @@ admission door's trust list sets no binding age and no replay horizon
 | 9d. Hybrid: 9a plus 9b, with 9c for valuable actions | Separates observation from spends | More machinery; one policy for live sessions and outstanding escrow |
 
 **Favoured.** 9a plus 9b, because attestation fetches nothing by rule
-(`docs/reference/attestation.md`, [custody, revocation](custody.md#revocation-before-expiry))
+(`docs/reference/attestation.md`, custody, revocation)
 **[record]**, so a list must arrive as data, and because the peer host already
 re-verifies a live connection on every policy change and evicts within a
-second ([puck-today, section 3](puck-today.md#3-attestation)) **[record]**,
+second (puck-today, section 3) **[record]**,
 which is the door a snapshot plugs into. Key, issuer and subject bans are
 separate: rotating a compromised key must not evade an account ban, and a
 rotation must not revoke historical ownership **[record]**. A revocation entry
@@ -1046,7 +1053,7 @@ carries a not-after instant, so a key stolen on a date revokes what it signed
 after that date and keeps the honest history before it; and a claim's
 acceptance time is the receiver's recorded tick-boundary decision, never the
 claim's own date, so a thief cannot back-date past the revocation
-(`custody.md:459-460`, "a fresh signature after compromise cannot be made old
+(the round's custody.md memo, "a fresh signature after compromise cannot be made old
 merely by claiming an earlier timestamp" **[opened]**;
 [B10](synthesis-attacks.md#b10-the-snapshots-three-edges)). External status
 becomes a recorded decision at a tick boundary so replay does not refetch
@@ -1083,7 +1090,7 @@ today an undo button for its host and a trap for its visitors' session progress
 ([attacks, A3](attacks.md#a3-the-dishonest-or-vanishing-player-hosted-destination))
 **[record]**.
 
-**Options** ([custody, question 3](custody.md#attack-question-3-what-a-desktop-must-persist-and-what-it-proves)).
+**Options** (custody, question 3).
 
 | Option | Closes | Leaves |
 |---|---|---|
@@ -1144,8 +1151,8 @@ under "who may be vouched" in decision 3.
 The table the attack catalogue asks for, each class mapped to one of the
 model's three answers or to "unsigned, cosmetic only", with its reason. The
 classification is by the consequence of copying or falsifying the value, not
-by its schema name ([economy, question 4](economy.md#question-4-and-attack-question-1-classes-of-value);
-[custody, question 4](custody.md#round-question-4-and-attack-question-1-classes-of-value))
+by its schema name (economy, question 4;
+custody, question 4)
 **[record]**. It is a proposal for the standard package to author, never an
 engine enum.
 
@@ -1154,11 +1161,11 @@ engine enum.
 | Currency and stackable goods | Issuer-kept record moved by escrow; units are created only at the settlement door, and an award by any other authority is a unique redemption against a prefunded budget the door delegated (3c) | Amounts split and merge; one body per incarnation says nothing about supply; a signed balance is ruled out by the attestation reference; an award id deduplicates a retry and not a re-issue, so who may cause creation must be bounded | Closes A1 and A7 double-spend at that issuer and B5's minting by a non-issuer; A8 needs durable consumed ids; issuer inflation is a trust decision; a right never crosses domains until a later round builds exchange ([decision 3](#decision-3-custody-of-owned-things)) |
 | Unique tradeable items | Issuer-kept record (title at the issuer) moved by escrow and custody; tradeable or bound is each class's declaration, bound by default ([decision 3](#decision-3-custody-of-owned-things)) | A sale changes the owner, which companion custody never does; craft, split, destroy and restore must consume prior rights | Same as currency; A7 when crossing uniqueness is enforced |
 | Table stakes | A reservation at the settlement door, all of a hand's inputs under one domain, one terminal decision per hand, accepted only from the vouched table authority the reservation names | A partial landing is wrong for an all-or-nothing wager; recall cannot refund a committed loss; a mixed-domain hand has no atomic commit | Closes A3's refund-by-restart, A7's reuse and B3's self-vouched dealer; not A4 or A5 |
-| Reward paid for a claim (a first clear's chest, a quest's gold) | Signed evidence plus an issuer-kept redemption id, consumed once at the door within a named redemption domain; a deliberately repeatable reward is a new authorised event | Evidence is copyable and harmless; the payment is not, and two places that both accept one clear would each credit it (`custody.md:577`) | Closes R3's double redemption and B21's refund re-run; reusable access stays in the progress row |
+| Reward paid for a claim (a first clear's chest, a quest's gold) | Signed evidence plus an issuer-kept redemption id, consumed once at the door within a named redemption domain; a deliberately repeatable reward is a new authorised event | Evidence is copyable and harmless; the payment is not, and two places that both accept one clear would each credit it (the round's custody.md memo) | Closes R3's double redemption and B21's refund re-run; reusable access stays in the progress row |
 | Appearance | Unsigned, cosmetic only; an issuer-kept entitlement reference when scarce or sold | Ordinary authored looks are freely copyable; exclusive custody of them adds outages and protects nothing | Leaves A1 within a non-economic scope by choice |
 | Progress a world gates on (clears, unlocks, levels, experience) | Signed claim with provenance from the world that granted it, with an issuer-qualified predicate and a sequence; whose record a level is (one issuer's, a filtered per-world claim, or the player's own) is the standard package's authored choice ([decision 4](#decision-4-value-across-trust-boundaries)) | A copied non-exclusive claim for the same subject is harmless; a reader applies its own policy per issuer | Closes A1 and A2 for what others issue; an authorised issuer can still lie within its predicate; A9 |
 | Progress nothing gates on | Unsigned, cosmetic only | Nothing to protect | Leaves A1 by choice |
-| Reputation, two kinds | Collections and achievements: signed claims per issuer, kept per issuer, merged monotonically (best value, union) by the reader over the issuers its policy accepts, never by the document; current standing: an issuer-versioned claim the reader replaces by the newest version per issuer, with a freshness rule, so a decrease takes effect; never spendable | The studied merge is one operator over its own characters (`persistence.md:138-140`); across issuers a best-value merge hands the value to the least trusted issuer, and a mandatory maximum lets a player keep an old high claim against a penalty | As progress; B7 and R9 closed by the reader's filter and the version rule |
+| Reputation, two kinds | Collections and achievements: signed claims per issuer, kept per issuer, merged monotonically (best value, union) by the reader over the issuers its policy accepts, never by the document; current standing: an issuer-versioned claim the reader replaces by the newest version per issuer, with a freshness rule, so a decrease takes effect; never spendable | The studied merge is one operator over its own characters (the round's persistence.md memo); across issuers a best-value merge hands the value to the least trusted issuer, and a mandatory maximum lets a player keep an old high claim against a penalty | As progress; B7 and R9 closed by the reader's filter and the version rule |
 | Machine save RAM | Unsigned, forkable personal data; a competitive result exists only when the run executes on an authority the player does not host, which issues the claim | A save is legitimately forkable; a tape the player signed proves nothing, since replay proves execution only when someone other than the authority holds the inputs | Local persistence addresses crash A3; B18 closed by moving the run, not by signing it |
 | Companions | Issuer-kept (home's title) moved by custody, as built; a scarce companion's title and the protocol's home role both move to the settlement domain, the player's host becomes a custodian, and recall is the issuer's decision at the owner's request | The protocol fences bodies; home is the player's host, so trust stops there (A7); a title at one authority and a recall at another is one right split in two (B17) | Closes a sender's forgery; leaves home forging until the title moves |
 | Characters | The identity document is the player's unsigned data, holding references to issuer-kept records, the signed claims and the receipts it carries; the body is a titled incarnation under the custody protocol (H14); where a settlement domain requires single presence, the active seat is that domain's right, consumed at landing and released at departure; outside a domain parallel presence is accepted and earns nothing settled | A human seat has control, reconnect and admission rules a companion lacks; a home that titles its own body is A7's attacker, so one seat across hostile homes cannot be home's rule (B4, R5) | A1 for the document's own numbers until every gated number is one of the classes above |
@@ -1173,7 +1180,7 @@ type named outside the provider's project.
 **Identity: who is speaking.** Guarantees that an arrival's source is a
 namespace a chain under a trusted root vouched for, bound to this connection's
 nonces, transport keys and direction, and that the namespace is the only
-verified fact about the arrival ([puck-today, section 5](puck-today.md#5-federation))
+verified fact about the arrival (puck-today, section 5)
 **[record]**. Never assumes a name is a key or that a namespace is a person.
 Today: `SignsDirectly` claims from a PKCS8 key file for world authorities, five
 minutes long **[opened]** (`src/Puck.World.Protocol/Codecs/WorldAttestedAuthenticator.cs:38`):
@@ -1228,7 +1235,7 @@ below expiry, as signed versioned data a host consumes offline, applied at one
 door and re-checked on live connections and outstanding grants. Never assumes
 a fetch at verification time. Today: none; the levers are expiry, an admission
 edit and group membership on the deployed silo
-([puck-today, premise verdicts](puck-today.md#premise-verdicts)) **[record]**.
+(puck-today, premise verdicts) **[record]**.
 
 **Storage.** Guarantees a durable, fenced, conditionally written store: a
 write names the version it read, a stale writer is refused by name, an
@@ -1236,15 +1243,15 @@ allocation is persisted before it is exposed, and an append answers only once
 the store knows the outcome. Never assumes an OS-buffered write is durable.
 Today: the authority blob store's activation epoch against the root's version
 token and the owned-world sync's `if-match`
-([custody, leases](custody.md#leases-fencing-and-restart-continuity);
-[puck-today, section 1](puck-today.md#1-identity-worlds)) **[record]**, on
+(custody, leases;
+puck-today, section 1) **[record]**, on
 Azure blobs.
 
 **Hosting.** Guarantees a place for an authority to run with a durable crossing
 log, a checkpoint cadence and a fenced activation so a superseded authority
 cannot claim a step its successor will not recover. Never assumes one placement
 system's single-activation promise is an economic record of title
-([custody, virtual actors](custody.md#virtual-actors-and-the-silo))
+(custody, virtual actors)
 **[record]**. Today: the silo on Orleans with `RowCrossingLog`; the desktop
 with none.
 
@@ -1276,9 +1283,9 @@ that owns the right, as a recorded decision taken at its own tick boundary from
 a host clock it trusts, delivered to the simulation as an input and replayed
 as data; that a party never declares its counterparty's deadline; and that the
 record names which clock may not serve ("Simulation ticks on a paused player
-host cannot serve as a shared economic deadline", `custody.md:415-416`;
+host cannot serve as a shared economic deadline", the round's custody.md memo;
 "Penalties cannot safely depend on an opponent's unsupported assertion of a
-timeout", `economy.md:634-636`) **[opened]**. Never assumes wall clock in
+timeout", the round's economy.md memo) **[opened]**. Never assumes wall clock in
 simulation state (rule 4) or a timeout as proof of abort. Today: the transfer
 escrow's lease on the destination's own clock for bodies, and nothing for
 value.
@@ -1290,12 +1297,12 @@ failure modes the records found.
 
 | Combination | What it buys | Where it fails |
 |---|---|---|
-| Characters and players as worlds | A character is a document with the same row-by-row admission and conversion the world image gets, so one mechanism serves both ([persistence, combinations](persistence.md#combinations-puck-is-placed-to-make)); a league is a world the identity enters and leaves, and the merge is write-back; a settlement world is a world chosen per community | The document is the player's assertion until every gated number is a signed claim or an issuer's record (A1); a human seat across hostile homes needs an authority neither controls (I3) |
-| Portals and hidden seams | A hidden seam does not need loose write rules: FFXIV's visit is invisible at the seam and strict at the economy; a hidden seam crosses a rendering or simulation boundary without moving spend authority, so not every step is a transaction ([economy, question 4](economy.md#question-4-and-attack-question-1-classes-of-value)); a frameless portal is authored, not built | A seam that moves under a live player; a seam hopped to farm; a seam that lets a neighbour pin or herd (A10) until step 2's residual rules land |
-| Derived products as caches | Stats derived from template plus instance values are never stored, so a squish is a template edit; meshes, projections and images regenerate from inputs | Custody, consumed value, receipts, commitments and unrevealed secrets are evidence, never caches; a restored image must ask for current rights before it may act ([custody, combinations](custody.md#puck-native-combinations-and-remaining-attacks)) |
-| Behaviour as authored `.puck` programs | Conversions, merges, the value-class table, wagers, side pots, rake, timeout and custody rules are the author's; the engine keeps transactions, verification, deadlines and receipts generic | A conversion that is wrong is a whole-population defect; a program's semantic identity must be pinned so a later edit does not resettle an earlier hand ([economy, fairness by replay](economy.md#the-hypothesis-fairness-by-replay)) |
+| Characters and players as worlds | A character is a document with the same row-by-row admission and conversion the world image gets, so one mechanism serves both (persistence, combinations); a league is a world the identity enters and leaves, and the merge is write-back; a settlement world is a world chosen per community | The document is the player's assertion until every gated number is a signed claim or an issuer's record (A1); a human seat across hostile homes needs an authority neither controls (I3) |
+| Portals and hidden seams | A hidden seam does not need loose write rules: FFXIV's visit is invisible at the seam and strict at the economy; a hidden seam crosses a rendering or simulation boundary without moving spend authority, so not every step is a transaction (economy, question 4); a frameless portal is authored, not built | A seam that moves under a live player; a seam hopped to farm; a seam that lets a neighbour pin or herd (A10) until step 2's residual rules land |
+| Derived products as caches | Stats derived from template plus instance values are never stored, so a squish is a template edit; meshes, projections and images regenerate from inputs | Custody, consumed value, receipts, commitments and unrevealed secrets are evidence, never caches; a restored image must ask for current rights before it may act (custody, combinations) |
+| Behaviour as authored `.puck` programs | Conversions, merges, the value-class table, wagers, side pots, rake, timeout and custody rules are the author's; the engine keeps transactions, verification, deadlines and receipts generic | A conversion that is wrong is a whole-population defect; a program's semantic identity must be pinned so a later edit does not resettle an earlier hand (economy, fairness by replay) |
 | Deterministic replay of a fixed-point simulation | A tape reproduces an authority's run; a visitor holding its own inputs and the destination's signed snapshots holds something like RS3's telemetry for its own session | It proves something only when someone other than the authority holds the inputs; it cannot prove omitted inputs never existed, pick the honest fork, keep a hand from its host, or decide who wins a disconnect |
-| Tick dilation per world | Because one deterministic world has one authority, a world over its work allowance (the tick's rule budget (`WorldRuleTimePricing`)) can step slower in wall time while its state stays the one fixed history, as EVE slows a congested system, and its neighbours keep their own cadence; no zone is split to survive a crowd ([state-of-the-art audit](../state-of-the-art/audit.md#ahead-or-uniquely-positioned); open work in [the transfers packet](../open-items.md#transfers-federation-and-server)) | Players in the slowed world feel it as lag; a seam to a slowed world needs a rule for the clock difference; no source here shows the cost of the clock difference at a seam, and a world that cannot lower its own work stays slow |
+| Tick dilation per world | Because one deterministic world has one authority, a world over its work allowance (the tick's rule budget (`WorldRuleTimePricing`)) can step slower in wall time while its state stays the one fixed history, as EVE slows a congested system, and its neighbours keep their own cadence; no zone is split to survive a crowd (state-of-the-art audit; open work in [the transfers packet](../../plans/open-items.md#transfers-federation-and-server)) | Players in the slowed world feel it as lag; a seam to a slowed world needs a rule for the clock difference; no source here shows the cost of the clock difference at a seam, and a world that cannot lower its own work stays slow |
 | Mutual simulation with hash comparison (C2) | Two peers each simulate the whole encounter and check the other's hash; once the peers hold one agreed input history (lockstep commitments or a witness's ordering), a mismatch is an invalid history a referee's replay attributes to the peer whose signed hash disagrees; no float-based MMO can do this | 1 to 8 peers; no hidden state in the slice; a vouched witness for stalls and ordering, or a draw on stall by agreement; a late or equivocated input is a dispute about history, not about the simulation; a threat model inferred rather than documented |
 
 ## 5. How the debug world proves each favoured option
@@ -1351,7 +1358,7 @@ maintained here.
    `WorldDeliveryCursor`, with step 0's noninterference harness as the check.
    The floor for I1, per-seat table sessions and any claim that a silo keeps
    hidden state from a visitor
-   ([disclosure, build order](../disclosure.md#the-build-order)). Body
+   ([disclosure, build order](../../plans/disclosure.md#the-build-order)). Body
    disclosure still runs through `Redact` at the hub until step 16.
 2. **C3's residual rules and taped neighbour records** (a defect fix). The
    aggregate bound across the dynamic and terrain contributions, no
@@ -1362,11 +1369,11 @@ maintained here.
    door too, and incoming retreat cannot be cancelled. Still open: neighbour
    corrections may carry a still body toward the plane up to its threshold,
    with no decay while it does not retreat; then
-   the [neighbour replay packet](../open-items.md#transfers-federation-and-server).
+   the [neighbour replay packet](../../plans/open-items.md#transfers-federation-and-server).
    Closes A10 and the replay boundary; check 8 (C3). Independent of everything
    else.
 3. **H1 and H2** unchanged: the standard's identity template and one account
-   per process ([hub-and-saves, build order](../hub-and-saves.md#build-order)).
+   per process ([hub-and-saves, build order](../../plans/hub-and-saves.md#build-order)).
    H2 unblocks every later step and ends in-process adoption on return, which
    is why step 4 sits on the write door and not on `TryAdopt`.
 4. **The one write door, with package namespaces and home-scoped classes**
@@ -1491,28 +1498,11 @@ Engineering and security decisions the first revision also put here (the
 frozen-door start, the lease-missed recall, the seam clamp's shape) are made in
 the decisions and placed in the order of work.
 
-1. **The casino product** ([decision 6](#decision-6-the-tables)). Which product
-   is the casino fantasy: table-local score, earned chips, purchased chips,
-   tradeable stakes or real money, and for which territories and ages? It is a
-   business and legal call. *Deferred; it returns when the economy's design
-   exists.* Engineering consequence: table-local score removes the settlement
-   door from the tables' path; every other row needs it, and the last two need
-   counsel before the schema. The door and the tables are mechanisms that serve
-   every row, so no step waits.
-2. **The scope of hidden dealing** ([decision 6](#decision-6-the-tables)).
-   Should Puck build dealing that hides cards even from the dealer (the
-   encrypted-dealing prototype, 6c)? Which dealer a given table uses stays the
-   author's choice. *Deferred; it returns when per-seat table sessions
-   (step 12) and the settlement door (step 9) have landed.* Engineering
-   consequence: an independent dealer is 6b with per-seat sessions, built
-   either way; the other answer funds the 6c prototype and accepts its cost in
-   proof work and abort handling.
-3. **How the standard package's layer move feels** ([decision 5](#decision-5-seams)).
-   A transition area out of combat, or a countdown in place with a rising
-   cooldown. It is a feel call. *Deferred; it returns when the layer mechanism
-   (step 15) exists.* Engineering consequence: the first authors corridors and
-   the second authors the countdown; both are authored data on the same layer
-   mechanism, which the engine builds neutral.
+The three are the casino product ([decision 6](#decision-6-the-tables)), the
+scope of hidden dealing (decision 6's 6c prototype) and how the standard
+package's layer move feels ([decision 5](#decision-5-seams)); each, with the
+condition that returns it and its engineering consequence, is stated once in
+[the register's deferred calls](../worlds-and-federation.md#the-owners-deferred-calls).
 
 ## 8. What would change the answer
 
@@ -1520,12 +1510,12 @@ the decisions and placed in the order of work.
   acceptance at the settlement door costs more at the intended network than
   the owner tolerates for an award to read as final, the favoured 4f moves to
   the batched outbox with a visible pending state, and 3c (prefunded bounded
-  delegation) carries more weight ([custody, open questions](custody.md#open-questions)).
+  delegation) carries more weight (custody, open questions).
 - **A working, reviewed encrypted-dealing prototype within the between-hand
   budget on bar devices.** Lane D's packet (two, six and ten seats; bytes,
   rounds, proof work, memory, latency with one slow seat) would move 6c from
   candidate to favoured for participant-hosted tables, and would weaken the
-  case for a dealer the owner must trust ([economy, debug world](economy.md#how-the-debug-world-would-prove-it)).
+  case for a dealer the owner must trust (economy, debug world).
 - **A desktop host shown to recover crossings and images through a kill**
   (step 6 of the order). If H7 and a desktop log hold under fault injection,
   10a carries A8 on its own and the argument for 10b narrows to the dishonest
@@ -1534,15 +1524,15 @@ the decisions and placed in the order of work.
   desktop both restores images and spawns resolver instances. Lane E's
   refutation is for today's hosts; a reproduction after H7 would make the
   qualified generation identity a precondition of H7 rather than a constraint
-  on it ([puck-today, premise verdicts](puck-today.md#premise-verdicts)).
+  on it (puck-today, premise verdicts).
 - **A primary source for continuous character saves during instance play** in
   WoW or FFXIV. Lane A could not find one; if instance servers save per event,
   the practice supports 4f more strongly; if they save at exit, the batched
-  outbox is the practice ([persistence, open questions](persistence.md#open-questions)).
+  outbox is the practice (persistence, open questions).
 - **A documented threat model for peer duels** (lag switches, deliberate
   desync, disconnect attribution). Lane C's witness and referee steps answer
   inferred threats; a documented one would fix the witness's shape, and a
-  refuted one would drop it ([seams, citation check](seams.md#7-citation-check)).
+  refuted one would drop it (seams, citation check).
 - **The deferred casino-product call resolving to table-local score.** That removes the settlement door
   from the tables' path and leaves it for currency and items alone, which
   reorders steps 9 and 13; per-seat sessions (step 12) stay, because a
@@ -1562,7 +1552,7 @@ the decisions and placed in the order of work.
 - **An ArenaNet statement on the 2020 duplication.** Press-reported today; a
   confirmation that separate trading-post and guild-bank stores caused it
   strengthens the rule that anything moved between a realm and a character
-  settles against one record ([persistence, open questions](persistence.md#open-questions)).
+  settles against one record (persistence, open questions).
 
 ## 9. Review answers
 
@@ -1600,7 +1590,7 @@ became of them.
   terminal decision is a signed receipt both parties hold on a non-evicting
   row; two receipts for one right and version prove equivocation; the
   abstraction states that this detects and never prevents, and names the
-  restore contract (`custody.md:97-99`); who bears the loss is
+  restore contract (the round's custody.md memo); who bears the loss is
   decided in [decision 3](#decision-3-custody-of-owned-things) (the engine
   freezes the issuer's rights; the domain authors the reconciliation). Checks 3
   (receipts) and 3 (restore).
@@ -1725,7 +1715,7 @@ became of them.
 - **R3** (copyable progress treated as harmless without the reward-redemption
   class). **Accepted.** The classes table gains "Reward paid for a claim":
   signed evidence plus an issuer-kept redemption id consumed once within a
-  named redemption domain, with `custody.md:577` cited; B21's refund takes the
+  named redemption domain, with the round's custody.md memo cited; B21's refund takes the
   same path.
 - **R4** (write-through can acknowledge an award that never reached disk).
   **Accepted.** Decision 4 quotes `Decide`'s accept-after-narrated-save path
@@ -1809,7 +1799,7 @@ became of them.
   progress settle at issuers not on that desktop". The memo cites
   `GeneratorEngine.Streams.cs:5-7` for the fold's inputs (document seed,
   instance identity, site descriptor), and the review's own evidence
-  (`seams.md:363-367`) confirms that reading.
+  (the round's seams.md memo) confirms that reading.
 - **10** (an "offline inbox as a bounded evicting row" evicts rather than
   refuses; the silo has no account catalog). **Rejected as a finding against
   this memo**, which has no option 6c of that shape (its 6c is a participant
@@ -1826,7 +1816,7 @@ became of them.
   as the first revision's calls 6 and 7 (now decided in
   [decision 3](#decision-3-custody-of-owned-things)); the second was asked
   because it is a product question with an engineering consequence, and not because
-  `economy.md:575-590` raises it (that passage classes unique tradeable
+  the round's economy.md memo raises it (that passage classes unique tradeable
   equipment and does not ask about binding; the persistence record's
   soulbound and account-bound citations are the nearest evidence). Call 2 now
   states the engineering each answer implies.
@@ -1838,4 +1828,4 @@ became of them.
 
 ---
 
-[Plans](../README.md) · [MMO foundations](../mmo-foundations.md) · [Attacks on the synthesis](synthesis-attacks.md) · [Attacks](attacks.md) · [Persistence](persistence.md) · [Custody](custody.md) · [Seams](seams.md) · [Economy](economy.md) · [Puck as it is](puck-today.md) · [The world model](../../architecture/worlds.md)
+[Decisions](../README.md) · [Worlds and federation](../worlds-and-federation.md) · [Attacks on the synthesis](synthesis-attacks.md) · [Attacks](attacks.md) · [The world model](../../architecture/worlds.md)

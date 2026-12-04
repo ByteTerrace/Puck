@@ -1,6 +1,10 @@
 # MMO foundations: attacks on the synthesis
 
-The second attack pass of [the MMO foundations round](../mmo-foundations.md).
+This page is a record of a research round, kept as evidence and not
+maintained; what the round settled is stated in
+[the worlds and federation register](../worlds-and-federation.md).
+
+The second attack pass of the MMO foundations round.
 [The first pass](attacks.md) attacked the world model as the code builds it;
 this one attacks [the synthesis memo's](synthesis.md) favoured composition as
 if it were built: the settlement commit and its domains, issuers, signed
@@ -125,12 +129,12 @@ answer it. Attacks are grouped by the component the brief names.
   ("trusting an issuer must include what it may mint, not only whether its key
   is authentic", [decision 4](synthesis.md#decision-4-value-across-trust-boundaries))
   **[record]**. Lane B says the same and then names the three mechanisms a
-  cross-domain exchange needs **[opened]** (`custody.md:587-589`): "Across
+  cross-domain exchange needs **[opened]** (the round's custody.md memo): "Across
   different trust domains, realistic exchange choices are a common escrow
   authority, independent ledgers with enforceable conditional exchange, or
   deliberately limited bilateral credit", and that an HTLC-style exchange
   "cannot exchange trustworthy value when either domain can invent balances"
-  (`custody.md:411`). The memo picks none, so the Settlement abstraction
+  (the round's custody.md memo). The memo picks none, so the Settlement abstraction
   guarantees one door per domain and says nothing about two domains.
 - **Severity:** **[high]** under call 5's third option if value may cross
   domains; closed by construction if it may not. The memo does not say which.
@@ -162,10 +166,10 @@ answer it. Attacks are grouped by the component the brief names.
   Its guarantee is "one terminal outcome per operation id and the outbox that
   propagates it"; it names no receipt to the counterparties and no consistency
   check. Lane B's record says what makes this detectable **[opened]**
-  (`custody.md:363-366`): "Receipts held by both counterparties and
+  (the round's custody.md memo): "Receipts held by both counterparties and
   independently witnessed logs make equivocation discoverable and recovery
   less dependent on home. They do not automatically prevent double spending
-  before witnesses compare views", and (`custody.md:372-373`) "An append-only
+  before witnesses compare views", and (the round's custody.md memo) "An append-only
   local file is append-only only while its operator obeys. A hostile home can
   fork it, erase it or sign incompatible histories." The memo carries the
   identity document as holding "references and receipts" but never says the
@@ -204,7 +208,7 @@ answer it. Attacks are grouped by the component the brief names.
   table play against a prefunded budget", [decision 3](synthesis.md#decision-3-custody-of-owned-things)):
   "Settlement removes a budget from circulation before delegation; redemption
   is unique" **[record]**. Lane D's lesson is the rule **[opened]**
-  (`economy.md:216-217`): "A dishonest issuer can still mint; trusting an
+  (the round's economy.md memo): "A dishonest issuer can still mint; trusting an
   issuer must include what it may mint, not merely whether its key is
   authentic."
 - **Severity:** **[high]** wherever a world that is not the settlement
@@ -229,7 +233,7 @@ answer it. Attacks are grouped by the component the brief names.
   authenticated namespace (a second key file, a second platform account, or
   under the deployed provider a second process, since the Entra namespace is
   `"{oid}/{session}"` with a per-process session **[record]**,
-  [puck-today, federation](puck-today.md#5-federation)). It controls a world
+  puck-today, federation). It controls a world
   that presents itself as a table no seat hosts.
 - **Steps:** host the table under the second namespace; sit at it under the
   first; let a stranger sit; the table reports the stranger's loss to the
@@ -242,10 +246,10 @@ answer it. Attacks are grouped by the component the brief names.
   abstraction's own words are that a namespace "is the only verified fact
   about the arrival" and it "never assumes a name is a key or that a namespace
   is a person" ([section 3](synthesis.md#3-abstractions-not-providers))
-  **[record]**; lane B adds **[opened]** (`custody.md:584-585`) "A platform
+  **[record]**; lane B adds **[opened]** (the round's custody.md memo) "A platform
   signature on an account authenticates the account; it must not automatically
   license that account to issue valuable dungeon facts." Lane D states the rule
-  and its limit **[opened]** (`economy.md:604-606`): "A non-seated dealer
+  and its limit **[opened]** (the round's economy.md memo): "A non-seated dealer
   controlled by a seated player's account is not independent. Even a genuinely
   separate dealer may collude; the product must name that trust assumption."
   Nothing in `src/` binds authorities to accounts or marks one neutral: a
@@ -289,12 +293,12 @@ answer it. Attacks are grouped by the component the brief names.
   which nothing in the memo says it does.
 - **What stops it, or the gap:** H9's namespace is the package, and `Decide`
   checks it "against the source document's package" **[opened]**
-  (`docs/plans/hub-and-saves.md:315-316`), where the source is the submitting
+  (`docs/plans/hub-and-saves.md`), where the source is the submitting
   world's own authored `DocumentId` (`WorldTick.Step.cs:484`,
   [section 1](#1-code-claims-reopened)). In one process every document is the
   operator's and this is sound, which is why 4b "closes A2 in process". Across
   federation the only verified fact is the authority namespace, the claim's
-  subject under a root (`WorldAdmission.cs`, [puck-today, federation](puck-today.md#5-federation))
+  subject under a root (`WorldAdmission.cs`, puck-today, federation)
   **[record]**; a package name is not that subject and nothing maps one to the
   other. 4d as written signs the write and says nothing about signing the
   namespace or about the reader's map from authority to permitted packages.
@@ -320,7 +324,7 @@ answer it. Attacks are grouped by the component the brief names.
 - **Gain:** maximum standing with every reader that merges before it
   filters.
 - **What stops it, or the gap:** the cited practice is one operator merging
-  its own characters **[opened]** (`persistence.md:138-140`): "The character
+  its own characters **[opened]** (the round's persistence.md memo): "The character
   holds its progress, its carried items and references to templates. The
   account holds collections and unlocks, merged monotonically (best value,
   union)." Nothing there is about many issuers. The progress row applies "a
@@ -423,7 +427,7 @@ answer it. Attacks are grouped by the component the brief names.
   wants; sign it.
 - **Gain:** any score. The row describes A1 and nothing in it closes A1.
 - **What stops it, or the gap:** lane B's own row is narrower **[opened]**
-  (`custody.md:579`): "A competitive import needs trusted observations,
+  (the round's custody.md memo): "A competitive import needs trusted observations,
   code/input pins and acceptance rules", and lane D's replay rule: a tape
   proves execution only when someone other than the authority holds the
   inputs.
@@ -468,12 +472,12 @@ answer it. Attacks are grouped by the component the brief names.
 - **Steps:** hop to a friend's layer; reset the stamp at home (the mobility
   record is the source's claim, as every reservation field is: "An arriving
   traveler's body index, profile id, and display name are all supplied by the
-  handing authority", [puck-today, federation](puck-today.md#5-federation))
+  handing authority", puck-today, federation)
   **[record]**; hop again. Or rotate N accounts so each hop is a first hop.
 - **Gain:** the layer-hop farm S1 claims to close, at the cost of a home
   edit or N accounts.
 - **What stops it, or the gap:** lane C places the stamp on "the traveler's
-  mobility credential" (`seams.md:265`) **[opened]**, which is the source's.
+  mobility credential" (the round's seams.md memo) **[opened]**, which is the source's.
   Within one operator's silo the source and the layers are one operator and
   the stamp holds; the memo's S1 does not say the gate is per operator.
 - **Severity:** **[medium]**; griefing and farming with a bounded blast
@@ -498,7 +502,7 @@ answer it. Attacks are grouped by the component the brief names.
 - **Steps:** fall behind; stop. Without a witness the stall is unattributable,
   and lane C's C2 says so: "If X stops sending inputs at tick $T$, the witness
   attests that X went silent, so X forfeits rather than causing an
-  unattributable draw" (`seams.md:351`) **[opened]**.
+  unattributable draw" (the round's seams.md memo) **[opened]**.
 - **Gain:** a free draw from any losing fight, which is the first catalogue's
   A3 for duels.
 - **What stops it, or the gap:** step 9 is "Identity, issuance and revocation
@@ -524,7 +528,7 @@ answer it. Attacks are grouped by the component the brief names.
 - **Steps:** report a phantom solid body overlapping the local body each tick,
   choosing generations so the pair hash assigns the pair locally (lane E:
   "a neighbour can choose generations that assign a pair to the local side",
-  [puck-today, premise verdicts](puck-today.md#premise-verdicts)) **[record]**;
+  puck-today, premise verdicts) **[record]**;
   the clamp bounds each tick's displacement and refuses the deadband, so the
   body is held in place instead of launched.
 - **Gain:** a visitor pinned in the strip indefinitely; a mob of phantoms
@@ -563,7 +567,7 @@ answer it. Attacks are grouped by the component the brief names.
 - **What stops it, or the gap:** the memo's snapshot is "scoped, versioned"
   and recorded per decision; it has no per-key not-after, and the fail-closed
   rule is put to the owner as a tolerable delay without the outage it implies.
-  Lane B names both halves **[opened]** (`custody.md:459-460`): "Preserve
+  Lane B names both halves **[opened]** (the round's custody.md memo): "Preserve
   evidence of already finalized decisions; a fresh signature after compromise
   cannot be made old merely by claiming an earlier timestamp."
 - **Severity:** **[medium]**; (c) is already accepted, (b) is a schema line,
@@ -656,7 +660,7 @@ answer it. Attacks are grouped by the component the brief names.
 - **Steps:** host the room; seat strangers at the remote table; read the
   room's mirror of the table.
 - **Gain:** whatever the table discloses to the room's session. Lane D's
-  composition expects per-seat views **[opened]** (`economy.md:608-612`): "the
+  composition expects per-seat views **[opened]** (the round's economy.md memo): "the
   gallery and table furniture stay locally presented; a remotely authoritative
   table supplies each seat's permitted view ... A portal or screen can expose
   that table without copying the dealer's hidden arena into the room host."
@@ -693,7 +697,7 @@ Findings on what the memo says, as distinct from what the composition does.
 **[medium]** [Decision 4](synthesis.md#decision-4-value-across-trust-boundaries), option 4f:
 "lane B favours durable write-through for anything the UI calls earned
 **[record]**", and the favoured text sends the award "home ... through
-`Decide`". The record says **[opened]** (`custody.md:616-618`): "Evidence
+`Decide`". The record says **[opened]** (the round's custody.md memo): "Evidence
 favours durable write-through for value that the UI calls earned. It must
 write to the accepted issuer/settlement authority, not merely the player's
 home file." The memo's 4f writes the player's home file. For progress claims
@@ -709,7 +713,7 @@ and home gets the receipt.
 offline and table play against a prefunded budget"; [decision 6](synthesis.md#decision-6-the-tables)
 says "Stakes are reservations at the spend authority's door", which is 3b, and
 lane D's stakes row is "Reservation of existing spend rights in accepted
-escrow" (`economy.md:575`) **[opened]**. **Answer:** decision 3 reads "3c for
+escrow" (the round's economy.md memo) **[opened]**. **Answer:** decision 3 reads "3c for
 awards by any authority that is not the settlement door (B5) and for offline
 play; tables are 3b reservations".
 
@@ -746,9 +750,9 @@ and can go beside step 2; I1 keeps "needs step 1".
 key lifetime, revocation, storage, hosting and settlement. The settlement
 door's reservations, the companion leases, the C2 input horizon and every
 table timeout need a clock neither party controls, and the records say which
-clock will not do **[opened]** (`custody.md:415-416`): "Simulation ticks on a
+clock will not do **[opened]** (the round's custody.md memo): "Simulation ticks on a
 paused player host cannot serve as a shared economic deadline"; and
-(`economy.md:634-636`) "Penalties cannot safely depend on an opponent's
+(the round's economy.md memo) "Penalties cannot safely depend on an opponent's
 unsupported assertion of a timeout. Use an accepted ordering/witness service
 or explicitly accept its absence." Rule 4 forbids wall clock in simulation
 state, so the deadline is a recorded decision by the authority that owns the
@@ -762,7 +766,7 @@ the destination's own clock and nothing for value.
 
 #### F8. The dropped owner call: issuer failure
 
-**[medium]** Lane B's open questions include **[opened]** (`custody.md:738`): "What happens
+**[medium]** Lane B's open questions include **[opened]** (the round's custody.md memo): "What happens
 when an accepted issuer cheats or loses all state? | Owner defines liability,
 issuer removal and treatment of existing assets". The memo's fifteen calls do
 not carry it, and B2 makes it concrete: once equivocation is detectable, who
@@ -872,4 +876,4 @@ refund re-run (B21).
 
 ---
 
-[Plans](../README.md) · [MMO foundations](../mmo-foundations.md) · [Synthesis](synthesis.md) · [Attacks](attacks.md) · [Custody](custody.md) · [Economy](economy.md) · [Persistence](persistence.md) · [Seams](seams.md) · [Puck as it is](puck-today.md)
+[Decisions](../README.md) · [Worlds and federation](../worlds-and-federation.md) · [Synthesis](synthesis.md) · [Attacks](attacks.md)

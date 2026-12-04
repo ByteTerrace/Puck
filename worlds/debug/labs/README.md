@@ -107,7 +107,7 @@ facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
   the standard's rope net (the placement's `net` facet), 5 m across and 4 m
   tall, which a body takes by walking into it, climbs and sets swinging;
 - `climb-wall`: the gallery's climbing wall at the gallery's size
-  ([climbing.md](../../../docs/plans/climbing.md)) as far up as the height of
+  ([play decisions](../../../docs/decisions/play.md)) as far up as the height of
   level 3: the standard's kit (`worlds/standard/climbing.puck`) as the hall
   stands it, with the same routes
   ([gallery/climbing-routes.puck](../../gallery/building/climbing-routes.puck)) to that

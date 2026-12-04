@@ -316,7 +316,7 @@ cell starts at `SdfMeshChunks.Side` metres, each chunk a draw of its own, so
 one terrain sector is up to `SdfMeshChunks.MostChunks` draws. A detector
 comparing identities would draw a grid of lines across the terrain and none
 between two shapes of one creation, such as a statue modelled with its plinth.
-[The field programs plan](../field-programs.md#what-it-costs-today) lists what
+[The field programs plan](../field-programs.md) lists what
 the bake drops, and the identity of the winning shape belongs on that list.
 
 **A part identity.** The fix is an identity that means what an author means: a
@@ -589,7 +589,7 @@ survives the clipped resolve in motion is not something reading settles. It is
 a [question for a capture](#open-questions-and-who-owns-each).
 
 **The coarse terrain.** The terrain plan's
-[reading of a sector](../terrain-pass.md#what-set-a-sectors-cell) is a cell of
+reading of a sector ([engine gap 1](../open-items.md#the-engine-gaps)) is a cell of
 two and a half to three and a half metres where the relief asks for one and a
 half. Everything borne by vertices is that coarse there: normals, curvature,
 margins. A group's replacement by a finer bake changes those values at once,
@@ -734,7 +734,7 @@ Each step names a check a machine can run. None is built.
 
 Steps 1 and 2 are independent of everything else and of each other. Steps 3 and
 4 share one edit to the bake kernel and should land together, in the batch of
-kernel edits [the terrain plan](../terrain-pass.md#order-of-work) already
+kernel edits [the terrain plan](../terrain-pass.md#open-order-of-work) already
 waits for, so the stored meshes are baked again once.
 
 ## Open questions and who owns each

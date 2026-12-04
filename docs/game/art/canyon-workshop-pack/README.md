@@ -31,7 +31,7 @@ partner's inspection of each delivered image.
 The valley is a close-walled caldera, with large warm terracotta and peach rock
 strata, green ledges and an open grassy floor. A narrow waterfall, stream,
 bridge and rim overlook give it landmarks. Group vegetation and rock planes
-into readable painted masses. The [valley brief](../../../plans/valley-and-moons.md)
+into readable painted masses. The [valley brief](../../../plans/valley-and-moons.md#the-owners-rulings)
 owns the enclosing scale, clear floor and two cratered moons.
 
 The gallery is an asymmetric stack of thick cream and ochre modules with

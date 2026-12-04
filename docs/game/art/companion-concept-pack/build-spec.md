@@ -19,7 +19,7 @@ with the stated radius. “Cut” means subtraction within that named part.
 Use a separate SDF group for each local cut or intersection, and a shared
 motion owner for members of a moving group.
 [Creation frame and grouping](../../../../.claude/skills/sdf-authoring/SKILL.md#the-creation-frame)
-· [Primitive scales](../../../rendering/sdf/reference/materials-and-primitives.md#primitive-contract)
+· [Primitive scales](../../../decisions/engine-design.md#a-scaled-primitive-keeps-its-authored-surface-at-a-true-distance)
 
 `s` means +1 on the creation’s right and −1 on its left. Make mirrored
 copies with a loop. Bake each rigid part in its rest pose. Carry the parts
