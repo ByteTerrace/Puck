@@ -94,7 +94,7 @@ the memo:
    adoption asks `HomeIdentity`, which answers only for a non-peer arrival, and
    every reservation decoded from the federation wire is a peer admission
    (puck-today, section 2).
-   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1776-1777`):
+   Reopened **[opened]** (`src/Puck.World.Server/WorldTransferEscrow.cs:1798-1799`):
 
    ```csharp
    private WorldIdentity? HomeIdentity(WorldCrossingArrival arrival, int index, string id) => ((
@@ -706,7 +706,7 @@ with a retry ceiling of eight ticks **[opened]**
     public const string GlobalScopeKey = "global";
 ```
 
-and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:730-731`):
+and (`src/Puck.World.Server/WorldInstanceHost.Transfers.cs:740-741`):
 
 ```csharp
             if (!standing.Allowed) {
