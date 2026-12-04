@@ -43,8 +43,8 @@ public sealed class TeardownAfterFaultLawTests {
         var glyphs = OverlayGlyphSdfPack.TryCreate(new FontAtlas(
             FontAtlasKind.Mtsdf,
             "test://fixed-grid",
-            32,
-            8,
+            OverlayGlyphSdfPack.EmTexels,
+            OverlayGlyphSdfPack.DistanceRangeTexels,
             4,
             2,
             default,
@@ -68,7 +68,7 @@ public sealed class TeardownAfterFaultLawTests {
                 2,
                 4
             )
-        ))!;
+        )) ?? throw new InvalidOperationException(message: "The fixture's atlas does not make a glyph pack.");
 
         var overlay = new OverlayPackage(
             capacity: new OverlayCapacity(

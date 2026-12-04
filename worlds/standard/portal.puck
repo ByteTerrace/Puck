@@ -469,7 +469,13 @@ function portalReferences(library) = map(
 )
 function portalDestinations(library) = map(
   distinct(flatMap(library, portalTargets)),
-  entry => { durability: persisted, name: $"{entry.destination}", reference: $"{entry.destination}", scope: global, starts: (entry.starts == true) }
+  entry => {
+    durability: persisted
+    name: $"{entry.destination}"
+    reference: $"{entry.destination}"
+    scope: global
+    starts: (entry.starts == true)
+  }
 )
 
 // Where a routed portal's panel stands, facing +Z from the portal's foot: right of the frame, a step before its glass.
