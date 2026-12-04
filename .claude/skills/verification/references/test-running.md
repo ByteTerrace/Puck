@@ -130,7 +130,7 @@ a helper there), not a guarded statement.
 ## Writing a test
 
 Write one only where running cannot show the behavior and the test will outlive
-the next rewrite (landing bar step 3).
+the next rewrite (AGENTS.md, "The code outranks its tests").
 
 Prefer type enforcement when the compiler can hold the contract: a required,
 non-null parameter checks every call site, where a law that scans source with a

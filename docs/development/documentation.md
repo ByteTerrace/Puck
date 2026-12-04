@@ -34,7 +34,7 @@ A long plan opens with a summary the owner can act on. Each decision reads as th
 
 ## Name pages and sections
 
-Use sentence case for titles and headings, preserving proper names and acronyms. One descriptive H1 per page; nest headings without skipping levels; no terminal punctuation, emoji or bold in headings. Use lowercase hyphenated filenames named after the title, `README.md` for directory entry points, and no numbers or dates in filenames. Rename a file or heading whenever that improves it, and repair every incoming link in the same change.
+Use sentence case for titles and headings, preserving proper names and acronyms. One descriptive H1 per page; nest headings without skipping levels; no terminal punctuation, emoji or bold in headings. Use lowercase hyphenated filenames named after the title, `README.md` for directory entry points, and no reading-order numbers or dates in filenames. Rename a file or heading whenever that improves it, and repair every incoming link in the same change.
 
 ## Keep terminology and punctuation consistent
 
@@ -75,7 +75,8 @@ Documents rot from done work left in plans, one fact kept in two homes, readings
 
 - **Derive, don't copy.** A fact the code holds (a flag, a constant, a limit, a schema field) is generated from the code or cited by name (`RuleCapacity.MaxPredicateTokens`), never retyped.
 - **Cite symbols in durable pages.** The manual, decisions, skills and code comments cite a type or member by name. A `file:line` belongs only where it is rechecked before use and then deleted: plans, review findings, hand-backs and commits.
-- **A plan holds only open work.** The change that closes an item deletes it, after moving any lasting fact to its home. A plan that has been built, superseded or abandoned is deleted whole. Evidence goes in the commit, never the plan.
+- **A plan holds only open work.** The change that closes an item deletes it, after moving any lasting fact to its home. A plan that has been built, superseded or abandoned is deleted whole, and a status line such as "done" or "landed" is a deletion that has not happened yet. Evidence goes in the commit, never the plan.
+- **Never write a status column.** A status claim duplicates what the code answers better; keep decisions, delete status, and generate inventories or do without them.
 - **No one machine's details** in a durable page ([rule 9](../../AGENTS.md#core-rules)).
 - **One fact, one home.** A second page links to the owner. A ranked list such as open items' Next names and links its packets without copying them.
 - **A ruling replaces, never appends.** A new or changed ruling rewrites the text it changes, and the same change searches `docs/` and `.claude/` for text that contradicts it and fixes or deletes that text.
@@ -105,7 +106,7 @@ Em-dashes, direct address, and the occasional fragment are legitimate where they
 
 ### Placement and scope rules
 
-- **Separate current behavior from proposals and evidence.** Guides and references explain the current product. Plans hold open work, its dependencies and completion criteria. Decision pages hold consequential reasoning that still holds. Fold session hand-offs into those homes; delete what is done.
+- **Separate current behavior from proposals and evidence.** Guides and references explain the current product. Plans hold open work, its dependencies and completion criteria. Decision pages hold consequential reasoning that still holds. Fold session hand-offs into those homes; delete what is done, and never discard an unresolved idea or requirement because its document is being reorganized.
 - **No dates and no commit SHAs.** Docs, plans, skills and READMEs state current behavior, limitations and open work in the present tense; evidence lives in the commit message. The exemptions are legal effective dates, upstream provenance pins and external protocol version strings ([the rule](#leave-out-dates-and-commit-shas)).
 - **Current references describe current behavior.** Avoid "recently added", "as of this change" and "previously this was" in reference prose and XML documentation. A decision record states the reasoning that still holds, not the states it replaced.
 - **Machine-written artifacts are never hand-edited.** The generated API reference under `docs/api/api/` and `docs/api/_site/` is git-ignored output of `dotnet docfx docs/api/docfx.json`; everything else under `docs/api/` is hand-maintained.
@@ -132,17 +133,19 @@ This is the XML documentation register; `src/Puck.Vulkan` and `src/Puck.DirectX`
 /// <exception cref="ArgumentNullException"><paramref name="device"/> is <see langword="null"/>.</exception>
 ```
 
+Several conditions of one exception type collapse into one tag; a member that guards on disposal documents `ObjectDisposedException`.
+
 **Remarks**, sparingly: provenance for a mirrored declaration, or implementation-specific behavior on an `<inheritdoc/>` member.
 
 **Cross-references.** `<see cref="…"/>` for managed members that resolve, `<c>…</c>` for native identifiers, `<paramref name="…"/>`, and `<see langword="null"/>`.
 
-**Completeness.** Every public member has a summary and the tags its parameters, return and throws call for. The build fails on a partial parameter list (CS1573) or an unresolved `cref` (CS1574), not on a missing summary.
+**Completeness.** Every public member has a summary and the tags its parameters, return and throws call for. The build fails on a partial parameter list (CS1573) or an unresolved `cref` (CS1574), not on a missing summary; build in Release after any edit that changes a `cref`.
 
 ### Content shape
 
 An agent-facing document states operational contracts, triggers, procedures and decision tables; it is not tutorial-shaped or narrative. A skill is a map: where the code lives, the few contracts that bite, and how to run or see the thing, without restating what the code or AGENTS.md already says. Skills are evidence, outranked by the current request (AGENTS.md rule 2), and are kept lean like every other document.
 
-A skill's frontmatter carries `name` (lowercase kebab case, matching the directory) and `description`: a double-quoted string, third person, at most 200 characters, naming the capability and the words a request that should load it uses, optionally ending with a "Use for/when …" clause. A `.claude/agents/*.md` description may run longer. A skill closes with a routing table to its sibling skills.
+A skill's frontmatter carries `name` (lowercase kebab case, matching the directory) and `description`: a double-quoted string, third person, at most 200 characters, naming the capability and the words a request that should load it uses, optionally ending with a "Use for/when …" clause. A `.claude/agents/*.md` description may run longer, and an agent's body keeps only its role (model, tools, what its brief names); teaching belongs in the skill it preloads. A skill closes with a routing table to its sibling skills. After a rule change to AGENTS.md or a skill, run `/doctor prompt-audit` to check instruction files for conflicts.
 
 ## Evaluate an agent skill
 

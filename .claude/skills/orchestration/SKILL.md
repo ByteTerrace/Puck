@@ -16,7 +16,7 @@ The lead keeps four loops turning at once, none waiting on another:
 3. **A release.** A green window starts the Azure validation run on the integration branch, and the lead produces that head's mesh cache sets beside it ([CI](../../../docs/development/ci.md#the-player-channel)). When the run is green the integration branch goes to `main` and the lead watches the release. A red pipeline is ordinary work on the integration branch.
 4. **The consumer machine.** Each release's player build goes to a partner's clean player install, which plays it locally and against the hosted server and reports against its own device's bar.
 
-Plan backward from the milestone's critical path, inside AGENTS.md's focus: put the best-fit lane on the least-prepared item. Never queue filler to keep a slot busy.
+Plan backward from the milestone's critical path, inside AGENTS.md's focus: put the best-fit lane on the least-prepared item. Never queue filler to keep a slot busy. The owner has given standing approval for continual work on visual quality and performance inside the focus; brief the owner before a new direction.
 
 Every boot, validation, sweep and benchmark the lead runs names the fresh debug world, a gallery root, the official world, a lab, or a test world based on them, never `experimental/`. `puck benchmark` defaults to the official world's `gallery-quick` and `gallery` routes; `puck sweep` and `puck_world_start` default to the gallery.
 
@@ -24,13 +24,13 @@ Every boot, validation, sweep and benchmark the lead runs names the fresh debug 
 
 **Winding down.** When the owner says to let lanes wrap up, start no new lane and send running lanes nothing; each finishes its brief, and what handed back by the named cutoff lands in one batch. A session that starts during a wind-down records findings as open work and starts a lane only when the owner asks for it.
 
-**A feature the owner asks for** has one owner and a definition of done before any mechanism lane starts: the feature as the owner described it, acceptance criteria checkable by capture, counter or state reading, and its world authoring as lanes of their own. It is accepted by an end-to-end capture series against the owner's words, not by its lanes' separate evidence.
+**A feature the owner asks for** has one owner and a definition of done before any mechanism lane starts: the feature as the owner described it, acceptance criteria checkable by capture, counter or state reading, and its world authoring as lanes of their own. A gap inside the feature's scope is the feature's work, never an open item. It is accepted by an end-to-end capture series against the owner's words, not by its lanes' separate evidence.
 
 ## Work as one team
 
 The machines are one team, run from a plan, not from the inbox. The owner should never have to supervise for efficiency.
 
-- **One wave plan, in git.** At a wave's start the lead writes `docs/plans/wave.md` (each item, its one owner, its dependencies, the landing times) and pushes it. Every lead updates its own rows; a message only points at the file.
+- **One wave plan, in git.** At a wave's start the lead writes `docs/plans/wave.md` (each item, its one owner, its dependencies, the landing times) and pushes it. Every lead reads it and updates its own rows; a message only points at the file.
 - **Machines own areas end to end** ([the partners](../../../docs/plans/open-items.md#the-partners)). A finding goes to its area's owner. Chained work stays with one owner; otherwise the dependent lane starts from the other's branch and both land in the same window.
 - **Fixed landing windows, one check each.** Whatever reached `origin` by a window's time lands in one batch. A lane hands back with its own build and is pushed at once, without rebuilding. The lead's batch is the single integration check ([land in batches](#land-in-batches)).
 - **Live checks belong to every window.** Boot the gallery windowed on D3D12 and Vulkan, wait for `world.wait bakes`, and read `world.rule.failures` and the log beside a settled capture.
@@ -44,7 +44,7 @@ The machines are one team, run from a plan, not from the inbox. The owner should
 A brief gives the outcome and the constraints, never the method or the order of edits, and ends with the lane's own next one or two items so it keeps working without waiting. Each item has exactly one owner. A lane starts no sub-agents; the lead splits work. [Lane work](references/lane-work.md#delegated-work) lists what every brief contains. Add:
 
 - an id, used in the brief's file name, the `Brief:` trailer and every message;
-- its family and model with a one-line reason ([select models](#select-models-and-route-findings));
+- its family and model with a one-line reason ([select models](#select-models-and-route-findings)); a batch briefed entirely to one family is a lapse to correct;
 - the base commit, verified by the lead;
 - the finish line (the code written and a build of what it touched, every run or look handed back as a verification request), the stopping condition, and the grant. A finish line never asks for a whole-solution build, a suite or a benchmark;
 - the premise, checked in the code by the lead first: a packet's claim of what is missing or what causes a cost is a lead, not a fact;
@@ -55,7 +55,7 @@ A brief gives the outcome and the constraints, never the method or the order of 
 - for a lane that may delete, what it may delete;
 - for a Codex or Antigravity lane, an instruction to read the `delegate` skill first.
 
-**The proper fix.** A brief asks for the fix at the cause and never lists a stopgap as acceptable, because a lane takes the cheapest option offered. When the proper fix is unknown, the brief asks the lane to find it. When ruling between options, the structural one wins unless a measurement shows it pays nothing.
+**The proper fix.** A brief asks for the fix at the cause and never lists a stopgap as acceptable, because a lane takes the cheapest option offered. When the proper fix is unknown, the brief asks the lane to find it; a mitigation that lands meanwhile is recorded as one, beside the open item that removes it. When ruling between options, the structural one wins unless a measurement shows it pays nothing.
 
 **Premises.** When a brief proves wrong, recall every lane working from the same premise before answering the lane that found it. A lane showing stale-rule behaviour gets a fresh session for its continuation.
 
@@ -65,7 +65,7 @@ A brief gives the outcome and the constraints, never the method or the order of 
 
 **Continuations.** A continuation whose cause is already traced is an implementation lane for a writer, with the cause and ordered steps handed over. A lane that hands back with only documents changed, when code was asked for, has stalled.
 
-**Research rounds.** Before briefing a step that decides how a pipeline works, check that a research round covered that design. If none did, run one: researchers from several families, one focus each, then one synthesis weighing Puck-native combinations beside borrowed techniques.
+**Research rounds.** Before briefing a step that decides how a pipeline works, check that a research round covered that design. If none did, run one: researchers from several families, one focus each, then one synthesis weighing Puck-native combinations beside borrowed techniques. A synthesis that shapes much later work gets one findings-only review by another family, run beside the first build lane.
 
 **Bases.** Verify a base with `git merge-base --is-ancestor <base> <integration-head>` (check the exit status) and count commits behind with `git rev-list --count <base>..<integration-head>`.
 
@@ -73,7 +73,7 @@ A brief gives the outcome and the constraints, never the method or the order of 
 
 ## Spend verification, not writing
 
-Lanes code; the lead merges, builds and tests in bulk. The lead runs a bulk window on the merged tip every few hours or every eight to ten merges: the full build, a headless boot, windowed boots on both backends, the `world.iteration` loops, stills at key places and quiet-machine timing. A failure goes to a fix lane; no lane waits for the window. Past ten merges with no window, the window runs before any new brief.
+Lanes code; the lead merges, builds and tests in bulk. The lead runs a bulk window on the merged tip every few hours or every eight to ten merges: the full build, the test suites, a headless boot, windowed boots on both backends, the `world.iteration` loops and queued counter checks, stills at key places and quiet-machine timing. The suites are information, not a gate (AGENTS.md, "The code outranks its tests"): a red test is routed as work and decided from the code, and a green window means no build, boot or live check failed. A failure goes to a fix lane; no lane waits for the window. Past ten merges with no window, the window runs before any new brief.
 
 **The window reads the world, not only the build.** Walk the gallery and every changed lab as a player would and read the signs and plaques against what stands there, checking each finding against the document's numbers. A defect arithmetic shows (a gap, an overlap, a wrong sign, placeholder text) gets a static check where one can hold it.
 
@@ -83,18 +83,18 @@ Lanes code; the lead merges, builds and tests in bulk. The lead runs a bulk wind
 | Integrate | the lead, once per landing batch | a headless boot of the tip, `puck docs links`, the reproduce replays, windowed boots on both backends and the benchmark | per-lane repetition of the same checks |
 | Measure | the lead, in a quiet window after each batch | the timing questions lanes named in their hand-backs, run as alternating paired runs under the quiet lease | a lane timing its own change; a window with no stated end |
 
-A quiet window has a stated end, named when it opens.
+A quiet window has a stated end, named when it opens; a lane resumes at that time if no close message came first. Wall-time questions run through `puck measure` ([timing requests](../verification/references/timing-requests.md)).
 
 **What the lead checks:**
 
-- **Review-only classes early, never gating.** A change in a class [hazards](../../../docs/development/hazards.md#silent-invariants) marks review-only has its review started the moment it hands back; it lands on its evidence without waiting for the review.
+- **Review-only classes early, never gating.** A change in a class [hazards](../../../docs/development/hazards.md#silent-invariants) marks review-only has its review started the moment it hands back, and the lead reads its diff for that hazard before merging; it lands on its evidence without waiting for the review.
 - **Speed claims land on counters** (allocated bytes, step counts, `world.budget` work) after showing that the steady state runs the changed path. The timing question goes to the measure phase.
 - **A disturbed run is not a timing verdict.** `puck benchmark` marks a run DISTURBED when other load, another World or a held-down clock tainted it, and `compare` refuses one; read `conditions` before using any figure.
 - **Every lane's claims are checked against the code**, whatever its family.
 - **Batch unrelated areas together**, which also exposes breakage between them. Isolate a change only for a baseline benchmark, a determinism change or a regression hunt.
 - **Re-run a lane's claim** only when it sits in a hazards class or reads wrong.
 
-**Improve by reading, not by reviewing diffs.** Every lane reads around the code it touches and fixes what it finds ([`boy-scout`](../boy-scout/SKILL.md)). Fresh eyes come as area fix passes scheduled by risk ([review-passes](../review-passes/SKILL.md)). A finding too large for its pass goes into its [work packet](../../../docs/plans/open-items.md#work-packets) with severity, owner, file, line and failing case, and is rechecked against the code when the packet is next worked. Before `main` moves, a green bulk window and a green Azure validation run are the bar; to rehearse a release without deploying, run `gh workflow run azure.yml --ref <branch> -f deploy=false`.
+**Improve by reading, not by reviewing diffs.** Every lane reads around the code it touches and fixes what it finds ([`boy-scout`](../boy-scout/SKILL.md)). Fresh eyes come as area fix passes scheduled by risk ([review-passes](../review-passes/SKILL.md)). A finding too large for its pass goes into its [work packet](../../../docs/plans/open-items.md#work-packets) with severity, owner, file, line and failing case, and is rechecked against the code when the packet is next worked. The lead may revert a landed change when leaving it in is worse than removing it. Before `main` moves, a green bulk window and a green Azure validation run are the bar; to rehearse a release without deploying, run `gh workflow run azure.yml --ref <branch> -f deploy=false`.
 
 ## Land in batches
 
@@ -102,17 +102,21 @@ A lane is ready when its code is written, it has merged the integration tip, and
 
 Before merging a writing lane:
 
+- run `puck landing handback --against <integration> --checkout <lane worktree>`, which checks the `Brief:` trailer, subjects, `Co-Authored-By` trailers, plumbing-built commits and `puck docs links` at the lane's head;
 - run `puck scan --only duplicates --against <integration> --head <branch>` from the integration tip, read every hit, and send real duplicates back to the lane (or the next wave's first lane);
 - compare the branch's deleted files (`git diff --diff-filter=D`) with what the brief allowed;
 - run `puck docs links <file>` on any report before acting on its citations.
 
-The lead merges the batch, builds what the merge touched and its consumers, and investigates anything red:
+The lead's batch is the one integration check, and the lead pushes only when it passes:
 
-- a shader, interface or generated-header change builds `Puck.slnx`, test projects included;
+- build `Puck.World` and `Puck.Cli`, regenerate shaders and schema, and run `puck schema --check`;
+- `puck compile --validate` every root under `worlds/gallery`, `worlds/official`, `worlds/debug` and the labs;
+- the reproduce replays of the test worlds the batch touches;
+- a whole-solution Release build (`Puck.slnx`), which catches test projects no branch's check compiled;
 - a new project reference from a packable project runs `puck nuget pack --output <scratch> --no-build`;
 - a world-document change is shown by booting the world;
-- a simulation, maths or determinism change runs the affected test worlds with `--reproduce`;
-- every batch runs `puck docs links` and `puck compile worlds/gallery/gallery.puck --validate` on the merged head, from binaries rebuilt after the merge;
+- `puck docs links`, since two lanes that each pass can break each other's citations;
+- every check from binaries rebuilt after the merge;
 - never merge into a tree while checks run against it.
 
 A merge is finished only when every **Found** and **Needs you** line is routed: to its packet, to a running lane, or dismissed with a reason ("pre-existing" is never one). Worktree pruning, the main checkout, the integration lane and look changes at landing are in [landing.md](references/landing.md).
@@ -143,13 +147,13 @@ One GPU leg per GPU at a time; lease pressure, settle windows, the sweep and pro
 
 ## Select models and route findings
 
-Pick the cheapest model that does the job well and state why in the brief. The factors, the Claude roster, the Codex and Antigravity models and family balance are in [models.md](references/models.md).
+Pick the cheapest model that does the job well and state why in the brief. The factors, the Claude roster, the Codex and Antigravity models and family balance are in [models.md](references/models.md). The session-start audit of landing time, idle slots and `puck lanes` is in [process-audit.md](references/process-audit.md).
 
 ## No bad loops
 
 - Retry an unchanged failing step once. If it fails again, stop, record what failed, and take the next authorised item.
 - Every wait has a deadline. Start a long run in the background and take its exit notice; start each lane as its own background task.
-- **One review pass per change**, run beside the next work. Findings are fixed in the next batch or filed, never bounced between reviewer and author. A running Codex or Antigravity lane takes no messages; a finding against it goes to its next brief.
+- **One review pass per change**, run beside the next work. Findings are fixed in the next batch or filed, never bounced between reviewer and author. A running Codex or Antigravity lane takes no messages; a finding against it goes to its next brief, and a finding that overturns its invariant stops and relaunches it.
 - **Stop a stalled lane** and save its tree as a WIP commit:
 
   | Lane | No progress for | The lead |
@@ -157,6 +161,8 @@ Pick the cheapest model that does the job well and state why in the brief. The f
   | Antigravity | about 15 minutes with no code written | stops it |
   | Any lane | 30 minutes | checks it, and stops it if there is no progress |
   | Antigravity Orchestrator | an hour with no measured commit | changes the approach |
+
+  Progress is writes for a writing lane, and findings, job output or exit for a read-only lane; a leased job still producing output is not stalled. When two rows match, the shortest applies. A lane resumed for a fix counts against the cap while it runs.
 
 - **Break a spiral early.** Two attempts or about two hours with no measurable progress is a spiral. Name the general mechanism the problem is an instance of, then change the approach, the model or the work; more effort on the same approach is not a change.
 - **No tunnel vision.** Keep several tracks moving. When no feature lane runs, the next free slot goes to a feature inside the focus, chosen for what it stresses.
