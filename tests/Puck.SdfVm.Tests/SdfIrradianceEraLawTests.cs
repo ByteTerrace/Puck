@@ -19,12 +19,57 @@ public sealed class SdfIrradianceEraLawTests : SdfMeshIrradianceTestBase {
         _ = Trace(frame: frame, volume: volume);
         Assert.True(condition: volume.WindowsStand, userMessage: volume.Describe());
 
+        var moved = CrossEra(frame: frame, moveCamera: moveCamera, volume: volume);
+
+        // The pass that started the era leaves nothing standing over the last era's words, whatever else it moved.
+        Assert.False(condition: volume.WindowsStand, userMessage: volume.Describe());
+
+        // The next staging lays the volume out afresh, in words of the new era.
+        _ = Trace(frame: moved, volume: volume);
+        Assert.True(condition: volume.WindowsStand, userMessage: volume.Describe());
+    }
+
+    /// <summary>A camera sample a reader holds is out of the new era's reach: once the era starts, a view's held camera
+    /// light and open sky read as none (the exposures shade nothing of the ended era), and any value held through
+    /// <see cref="SdfCameraSampleHold{T}"/>, as a bounded medium's light is, is refused, until the volume answers
+    /// again.</summary>
+    [Fact]
+    public void ACameraSampleHeldFromAnEndedEraIsNeverRead() {
+        var volume = Volume(eraBits: 2);
+        var frame = Frame();
+
+        _ = Trace(frame: frame, volume: volume);
+
+        var exposures = new SdfViewExposures();
+        Span<Vector4> rows = stackalloc Vector4[6];
+        var medium = new SdfCameraSampleHold<int>();
+
+        exposures.Stage(frame: frame, irradiance: volume, seconds: 0.1d);
+        exposures.LightOf(rows: rows, view: 0);
+        Assert.Equal(expected: 1f, actual: rows[0].W);
+        medium.Hold(reach: volume.CameraSampleReach, value: 7);
+        Assert.True(condition: medium.TryRead(irradiance: volume, value: out var standing));
+        Assert.Equal(expected: 7, actual: standing);
+
+        var reach = volume.CameraSampleReach;
+        var moved = CrossEra(frame: frame, moveCamera: false, volume: volume);
+
+        Assert.NotEqual(expected: reach, actual: volume.CameraSampleReach);
+        exposures.Stage(frame: moved, irradiance: volume, seconds: 0.1d);
+        exposures.LightOf(rows: rows, view: 0);
+        foreach (var row in rows) { Assert.Equal(expected: Vector4.Zero, actual: row); }
+        Assert.Equal(expected: 0f, actual: exposures.AirLightOf(view: 0));
+        Assert.Contains(expectedSubstring: "camera=none", actualString: exposures.Describe()[0]);
+        Assert.False(condition: medium.TryRead(irradiance: volume, value: out _));
+    }
+
+    // Relights the one light a step at a time, one lighting jump (one epoch) each, until a staging's capture crosses the
+    // era's end; returns the frame that staging took.
+    private static SdfFrame CrossEra(SdfMeshIrradiance volume, SdfFrame frame, bool moveCamera) {
         var first = volume.Era;
         var weight = frame.Lights.Records[0].Weight;
         var moved = frame;
 
-        // Each step relights the one light, which is one lighting jump (one epoch); the staging whose capture crosses the
-        // era's end is the one that moves the era.
         for (var jump = 1; ((volume.Era == first) && (jump <= 16)); jump++) {
             var lights = new SdfLights();
 
@@ -41,11 +86,6 @@ public sealed class SdfIrradianceEraLawTests : SdfMeshIrradianceTestBase {
             _ = volume.Stage(bakePending: false, frame: moved, tier: SdfIndirectTier.High, write: _ => { });
         }
         Assert.NotEqual(expected: first, actual: volume.Era);
-        // The pass that started the era leaves nothing standing over the last era's words, whatever else it moved.
-        Assert.False(condition: volume.WindowsStand, userMessage: volume.Describe());
-
-        // The next staging lays the volume out afresh, in words of the new era.
-        _ = Trace(frame: moved, volume: volume);
-        Assert.True(condition: volume.WindowsStand, userMessage: volume.Describe());
+        return moved;
     }
 }
