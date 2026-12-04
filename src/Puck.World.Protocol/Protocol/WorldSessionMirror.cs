@@ -635,10 +635,11 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// whatever width it carries, so the interval under way, its arrival time and the presentation clock it carries go
     /// on, and easers decay nothing for it.</summary>
     /// <param name="heldTick">The tick of the image held.</param>
-    /// <param name="heldInterval">The engine ticks of the interval held, zero before the first.</param>
+    /// <param name="started">Whether an interval is held: an image (or, for the state mirror, an install) has started
+    /// one.</param>
     /// <param name="tick">The tick the arriving image reports.</param>
     /// <returns><see langword="true"/> when the arriving image's interval and arrival replace the held ones.</returns>
-    public static bool StartsInterval(ulong heldTick, ulong heldInterval, ulong tick) => ((tick != heldTick) || (heldInterval == 0UL));
+    public static bool StartsInterval(ulong heldTick, bool started, ulong tick) => ((tick != heldTick) || !started);
     /// <summary>The destination's latest completed simulation tick — read-back (<c>world.faces</c>'s session echo)
     /// AND the presentation clock <c>WorldSessionSceneEmitter</c> resolves its render alpha against (via
     /// <see cref="StepSeconds"/>/<see cref="SnapshotArrivalTimestamp"/>).</summary>
@@ -1314,7 +1315,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             var tick = Math.Max(val1: snapshot.Tick, val2: (preserveSeed ? m_seededRouteTick : 0UL));
             // The one decision every per-image endpoint of this delivery reads: the poses, the sampled sizes, the
             // interval and its arrival.
-            var elapsed = StartsInterval(heldTick: Tick, heldInterval: StepTicks, tick: tick);
+            var elapsed = StartsInterval(heldTick: Tick, started: (StepTicks != 0UL), tick: tick);
 
             m_solidScales.Deliver(sizes: snapshot.SolidScales.Span, startsInterval: elapsed);
             m_poses.Begin(startsInterval: elapsed);

@@ -119,7 +119,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
     private ulong m_tick;
     private bool m_ticked;
-    // Set only while a refresh at the tick already held reads its slots (Refresh): a slot read then keeps its previous
+    // Set only while a refresh at the tick already held reads its slots (RefreshAt): a slot read then keeps its previous
     // endpoint, so the interval under way goes on toward the fresh value.
     private bool m_holdingInterval;
 
@@ -390,62 +390,39 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     /// frame presents between stay where they were, and every slot moving or read keeps its previous endpoint and takes
     /// the fresh value as its current one, so neither the presented values nor <see cref="Presented"/> snap.</remarks>
     public void Refresh(in WorldStateStamp stamp, bool notifyDelivery = true) {
-        var startsInterval = WorldSessionMirror.StartsInterval(
-            heldInterval: (m_ticked ? (m_engineTick - m_previousEngineTick) : 0UL),
-            heldTick: m_tick,
-            tick: stamp.Tick
-        );
-
-        m_tick = stamp.Tick;
-        if (startsInterval) { MoveEngineTick(engineTick: stamp.EngineTick); }
-        RefreshSlots(
+        RefreshAt(
+            engineTick: stamp.EngineTick,
             everything: (stamp.Everything && !stamp.ArenaValues),
             moved: (stamp.ArenaValues ? default : stamp.MovedRows.Span),
-            startsInterval: startsInterval
+            tick: stamp.Tick
         );
         if (notifyDelivery) { Delivered?.Invoke(); }
     }
-    /// <summary>Re-reads the slots bound to rows whose values arrive beside the document rather than in it, at the
-    /// mirror's current tick: a field row or a document row, whose cells a snapshot carries
-    /// (<see cref="WorldDocumentStateView.ApplyFieldCells"/>), or an action-state row. A slot whose cell carries a
-    /// value-over-time trait that has not come to rest joins the slots every later <see cref="Advance"/> reads, so an
-    /// eased cell follows its new clock until it rests rather than holding the value it read here; a row no slot reads
-    /// reads nothing.</summary>
-    /// <param name="ordinals">The catalog ordinals of the rows whose values moved, each once.</param>
-    public void RefreshRows(ReadOnlySpan<int> ordinals) {
-        foreach (var ordinal in ordinals) {
-            if (((uint)ordinal) >= ((uint)m_firstSlotByOrdinal.Length)) {
-                continue;
-            }
+    /// <summary>Refreshes the slots a snapshot image moved: the slots bound to rows whose values arrive beside the
+    /// document rather than in it (a field row or a document row, whose cells the snapshot carries
+    /// (<see cref="WorldDocumentStateView.ApplyFieldCells"/>), or an action-state row), and every slot whose
+    /// trait-bearing cell has not come to rest, so an eased cell follows its clock until it rests.</summary>
+    /// <param name="tick">The image's completed tick.</param>
+    /// <param name="engineTick">The image's completed engine tick.</param>
+    /// <param name="moved">The catalog ordinals of the rows whose values the image moved; a row no slot reads reads
+    /// nothing, and an ordinal named twice is read once.</param>
+    /// <remarks>This is the image's one refresh, so every slot it moves shares one interval decision
+    /// (<see cref="WorldSessionMirror.StartsInterval"/>): an image at a later tick starts an interval and reads its rows at
+    /// that tick, and an image at the tick already held (a paused world's edit, or the snapshot following a state
+    /// delivery at its tick) re-reads its rows and every moving slot in place, keeping their previous endpoints. An image
+    /// behind the tick held reads at the tick held. An image at the tick held that moved no row reads nothing.</remarks>
+    public void Advance(ulong tick, ulong engineTick, ReadOnlySpan<int> moved = default) {
+        var held = (m_ticked && (tick <= m_tick));
 
-            for (var slot = m_firstSlotByOrdinal[ordinal]; (slot >= 0); slot = m_nextSlotOfOrdinal[slot]) {
-                Read(slot: slot);
-
-                if (
-                    (m_slots[slot].Sample.Motion != WorldStateMotion.Still) &&
-                    !m_restless.AsSpan(length: m_restlessCount, start: 0).Contains(value: slot)
-                ) {
-                    m_restless[m_restlessCount++] = slot;
-                }
-            }
-        }
-    }
-    /// <summary>Refreshes the slots whose trait-bearing cell has not come to rest, at a tick no state delivery
-    /// refreshed.</summary>
-    /// <param name="tick">The completed tick.</param>
-    /// <param name="engineTick">The completed engine tick.</param>
-    public void Advance(ulong tick, ulong engineTick) {
-        if (
-            m_ticked &&
-            (tick <= m_tick)
-        ) {
-            Delivered?.Invoke();
-            return;
+        if (!held || !moved.IsEmpty) {
+            RefreshAt(
+                engineTick: engineTick,
+                everything: false,
+                moved: moved,
+                tick: (held ? m_tick : tick)
+            );
         }
 
-        m_tick = tick;
-        MoveEngineTick(engineTick: engineTick);
-        RefreshSlots(everything: false, moved: default, startsInterval: true);
         Delivered?.Invoke();
     }
     /// <summary>Presents every moving slot at the frame's position between the previous tick and the current one.</summary>
@@ -1210,6 +1187,16 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             Ordinal = -1,
         };
         m_free[m_freeCount++] = slot;
+    }
+    // The one door a delivery's refresh passes (Refresh, Advance): it decides once whether the delivery starts an
+    // interval, so no slot of one tick is shifted twice and no slot read at the tick held loses its previous endpoint.
+    // An install starts one too, so a refresh at the installed tick holds the interval the install began.
+    private void RefreshAt(ulong tick, ulong engineTick, bool everything, ReadOnlySpan<int> moved) {
+        var startsInterval = WorldSessionMirror.StartsInterval(heldTick: m_tick, started: m_ticked, tick: tick);
+
+        m_tick = tick;
+        if (startsInterval) { MoveEngineTick(engineTick: engineTick); }
+        RefreshSlots(everything: everything, moved: moved, startsInterval: startsInterval);
     }
     private void RefreshSlots(bool everything, ReadOnlySpan<int> moved, bool startsInterval) {
         m_refreshSerial++;
