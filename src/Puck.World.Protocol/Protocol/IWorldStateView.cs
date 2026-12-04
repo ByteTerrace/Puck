@@ -119,12 +119,3 @@ public enum WorldStateMotion : byte {
 /// <param name="Max">The row's declared upper bound, or <see langword="null"/> when it declares none.</param>
 /// <param name="Motion">How the read value moves between ticks with no write.</param>
 public readonly record struct WorldStateSample(CellValue Value, long? Min, long? Max, WorldStateMotion Motion);
-/// <summary>One slot cell as the line it moves along: what it stores, the engine tick that value stands at, the trait
-/// that moves it from there and the envelope its reads are clamped into. Two cells on equal lines read alike at every
-/// engine tick their epochs share.</summary>
-/// <param name="Stored">The slot's stored raw value: an advancing cell's base.</param>
-/// <param name="EpochEngineTick">The slot clock's engine-tick epoch.</param>
-/// <param name="Behavior">The trait that moves the slot, or <see cref="EffectiveBehavior.None"/>.</param>
-/// <param name="Min">The row's declared lower bound, or <see langword="null"/>.</param>
-/// <param name="Max">The row's declared upper bound, or <see langword="null"/>.</param>
-public readonly record struct WorldStateLine(long Stored, long EpochEngineTick, EffectiveBehavior Behavior, long? Min, long? Max);

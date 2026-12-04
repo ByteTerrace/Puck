@@ -104,8 +104,7 @@ public sealed partial class WorldAdjacencyFields {
         var leaderTick = (state.Adopted ? (((long)tick) + state.LeaderAhead) : (((long)delivered) + 1L));
         var leaderRow = follows.LeaderRow(row: name);
 
-        if (!TryReadLeader(mirror: mirror, row: leaderRow, tick: leaderTick, value: out var leader) ||
-            !mirror.TryReadDeliveredLine(line: out var delivery, rowName: leaderRow)) {
+        if (!TryReadLeader(mirror: mirror, row: leaderRow, tick: leaderTick, value: out var leader)) {
             NarrateFollow(state: state, text: $"'{name}' follows row '{leaderRow}' of '{follows.Destination}', which its delivery does not disclose");
             return;
         }
@@ -116,18 +115,21 @@ public sealed partial class WorldAdjacencyFields {
         state.Narrated = null;
 
         // An affine advance is carried; a nested one runs on a row of the leader's own world, and a cycle or an easing
-        // is a trait a followed row does not take, so this row holds still between the ticks such a line moves at.
-        var carried = ((delivery.Behavior.Advance is { IsNested: false } advance) ? advance : null);
-        var line = new FollowLine(
-            Advance: carried,
-            Base: delivery.Stored,
-            Epoch: delivery.EpochEngineTick,
-            Max: delivery.Max,
-            Min: delivery.Min,
-            Shift: (LeaderEngineTick(mirror: mirror, tick: leaderTick) - engineTick),
-            Uncarried: (!delivery.Behavior.IsNone && (carried is null)),
-            Value: leader.Raw
-        );
+        // is a trait a followed row does not take, so this row holds still between the ticks such a line moves at. A
+        // Bool leader holds no clock and is a still line at its value.
+        var shift = (LeaderEngineTick(mirror: mirror, tick: leaderTick) - engineTick);
+        var line = (mirror.TryReadDeliveredClock(cell: out var clock, rowName: leaderRow)
+            ? new FollowLine(
+                Advance: ((clock.Advance is { IsNested: false } advance) ? advance : null),
+                Base: clock.Base,
+                Epoch: clock.EpochEngineTick,
+                Max: clock.Row.Max,
+                Min: clock.Row.Min,
+                Shift: shift,
+                Uncarried: ((clock.Advance is { IsNested: true }) || (clock.Row.Cycle is not null) || (clock.Row.Dynamics is not null)),
+                Value: leader.Raw
+            )
+            : new FollowLine(Advance: null, Base: leader.Raw, Epoch: 0L, Max: row.Max, Min: row.Min, Shift: shift, Uncarried: false, Value: leader.Raw));
 
         if (follows.DelaySeconds > 0m) {
             AdoptDelayed(definition: definition, engineTick: engineTick, follows: follows, leaderTick: leaderTick, line: line, row: row, server: server, state: state, step: step, tick: tick);
