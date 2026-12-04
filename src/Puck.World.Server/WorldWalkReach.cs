@@ -242,7 +242,7 @@ public static class WorldWalkReach {
                     findings.Add(item: new Finding(At: target.At, Detail: "no walkable ground lies in it", Kind: FindingKind.NoGround, Subject: target.Subject));
                 }
             } else if (stands || !findings.Any(predicate: finding => (finding.Subject == target.Subject))) {
-                var start = ((target.From == AnySeat) ? "a seat" : $"the route's point {Point(at: starts[target.From])}");
+                var start = ((target.From == AnySeat) ? "a seat" : $"the route's point {new VectorText(decimals: 2, value: starts[target.From])}");
 
                 findings.Add(item: new Finding(At: target.At, Detail: Nearest(at: target.At, reached: FeetFrom(from: target.From), stands: stands, start: start), Kind: FindingKind.Unreached, Subject: target.Subject));
             }
@@ -584,8 +584,6 @@ public static class WorldWalkReach {
         var nearest = reached.MinBy(keySelector: point => Vector2.DistanceSquared(value1: new Vector2(x: point.X, y: point.Z), value2: new Vector2(x: at.X, y: at.Z)));
         var across = Vector2.Distance(value1: new Vector2(x: nearest.X, y: nearest.Z), value2: new Vector2(x: at.X, y: at.Z));
 
-        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{standing}; the nearest ground {start} reaches is {Point(at: nearest)}, {across:0.##} m across and {(at.Y - nearest.Y):0.##} m up");
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{standing}; the nearest ground {start} reaches is {new VectorText(decimals: 2, value: nearest)}, {across:0.##} m across and {(at.Y - nearest.Y):0.##} m up");
     }
-    /// <summary>A point as a finding prints it: <c>(x, y, z)</c> in metres to the centimetre, culture-invariant.</summary>
-    public static string Point(Vector3 at) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({at.X:0.##}, {at.Y:0.##}, {at.Z:0.##})");
 }

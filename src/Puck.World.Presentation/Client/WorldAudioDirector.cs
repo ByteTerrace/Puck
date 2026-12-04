@@ -1442,10 +1442,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
                         : plan.Key
                     );
                     var position = (plan.LastResolved
-                        ? string.Create(
-                            provider: CultureInfo.InvariantCulture,
-                            handler: $"({plan.LastPosition.X:0.0},{plan.LastPosition.Y:0.0},{plan.LastPosition.Z:0.0})"
-                        )
+                        ? VectorText.Compact(decimals: 1, padded: true, parenthesised: true, value: plan.LastPosition).ToString()
                         : "unresolved"
                     );
 

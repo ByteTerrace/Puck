@@ -251,7 +251,7 @@ public sealed partial record SourceMapping(
             ),
             SourcePlacement.Surface surface => string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"surface origin {surface.Origin.X:0.###},{surface.Origin.Y:0.###},{surface.Origin.Z:0.###} right {surface.Right.X:0.###},{surface.Right.Y:0.###},{surface.Right.Z:0.###} up {surface.Up.X:0.###},{surface.Up.Y:0.###},{surface.Up.Z:0.###} half {surface.HalfWidth:0.###}x{surface.HalfHeight:0.###}"
+                handler: $"surface origin {VectorText.Compact(decimals: 3, value: surface.Origin)} right {VectorText.Compact(decimals: 3, value: surface.Right)} up {VectorText.Compact(decimals: 3, value: surface.Up)} half {surface.HalfWidth:0.###}x{surface.HalfHeight:0.###}"
             ),
             _ => "no placement",
         };

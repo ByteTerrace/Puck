@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 
 using Puck.Commands;
+using Puck.Maths;
 using Puck.SdfVm;
 
 namespace Puck.World;
@@ -62,7 +63,7 @@ public sealed partial class WorldSliceCommandModule {
             residency.FieldView.Pointer = ((plane.Kind == SdfFieldPlaneKind.Pointer) ? PointerOf(cursor: cursor) : null);
             residency.FieldView.Plane = plane;
             return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture,
-                handler: $"[{LiveVerb}: {plane.Kind.ToString().ToLowerInvariant()} normal=({plane.Normal.X:0.###},{plane.Normal.Y:0.###},{plane.Normal.Z:0.###}) offset={plane.Offset:0.###} bands={plane.Band:0.####} mode={PanelName(panel: plane.Panel)} opacity={plane.Opacity:0.##}]"));
+                handler: $"[{LiveVerb}: {plane.Kind.ToString().ToLowerInvariant()} normal={VectorText.Compact(decimals: 3, parenthesised: true, value: plane.Normal)} offset={plane.Offset:0.###} bands={plane.Band:0.####} mode={PanelName(panel: plane.Panel)} opacity={plane.Opacity:0.##}]"));
         }
     );
 

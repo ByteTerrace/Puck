@@ -441,7 +441,7 @@ public static class MeshCommand {
             return;
         }
 
-        output.Append(value: MeshAuditLines.Heading(boxCentre: ((outcome.Mesh is { } mesh) ? Point(point: outcome.ToWorld(arg: ((mesh.PositionLow + mesh.PositionHigh) * 0.5f))) : null), cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
+        output.Append(value: MeshAuditLines.Heading(boxCentre: ((outcome.Mesh is { } mesh) ? new VectorText(decimals: 3, padded: true, value: outcome.ToWorld(arg: ((mesh.PositionLow + mesh.PositionHigh) * 0.5f))).ToString() : null), cell: Millimetres(metres: report.Cell), label: outcome.Label, ordinal: ordinal, report: report)).Append(value: '\n');
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  off surface (mm): vertex {Statistic(statistic: report.VertexError, scale: 1000f)} | centroid {Statistic(statistic: report.CentroidError, scale: 1000f)} | midpoint {Statistic(statistic: report.MidpointError, scale: 1000f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  normal (deg): face {Statistic(statistic: report.NormalError, scale: 1f)} | shading {Statistic(statistic: report.ShadingError, scale: 1f)} | rough {Statistic(statistic: report.RoughError, scale: 1f)}\n");
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  field slope deficit: {Statistic(statistic: report.SlopeDeficit, scale: 1f)}{((report.LooseShapes.Count == 0) ? string.Empty : $"; loose near {string.Join(separator: ", ", values: report.LooseShapes.Select(selector: static shape => $"{shape.Name} {shape.Count}"))}")}\n");
@@ -483,7 +483,7 @@ public static class MeshCommand {
 
         foreach (var (slot, pose, cell) in group.Geometry.Operands) {
             line.Append(value: ((line.Length == 0) ? "  operands:" : ";"));
-            line.Append(provider: CultureInfo.InvariantCulture, handler: $" slot +{(slot - group.Slot)} at {Point(point: pose.Position)} turned {Point(point: new Vector3(x: pose.Orientation.X, y: pose.Orientation.Y, z: pose.Orientation.Z))}/{pose.Orientation.W:0.####}, step {Millimetres(metres: cell)} mm");
+            line.Append(provider: CultureInfo.InvariantCulture, handler: $" slot +{(slot - group.Slot)} at {new VectorText(decimals: 3, padded: true, value: pose.Position)} turned {new VectorText(decimals: 3, padded: true, value: new Vector3(x: pose.Orientation.X, y: pose.Orientation.Y, z: pose.Orientation.Z))}/{pose.Orientation.W:0.####}, step {Millimetres(metres: cell)} mm");
         }
 
         return line.ToString();
@@ -622,13 +622,13 @@ public static class MeshCommand {
         var world = outcome.ToWorld(arg: cluster.Center);
         var builder = new StringBuilder();
 
-        builder.Append(provider: CultureInfo.InvariantCulture, handler: $"score {cluster.Score:0.0} at {Point(point: world)}");
+        builder.Append(provider: CultureInfo.InvariantCulture, handler: $"score {cluster.Score:0.0} at {new VectorText(decimals: 3, padded: true, value: world)}");
         if (outcome.Owner is { } owner) {
-            builder.Append(provider: CultureInfo.InvariantCulture, handler: $" (creation {Point(point: owner.ToCreation(world: world))})");
+            builder.Append(provider: CultureInfo.InvariantCulture, handler: $" (creation {new VectorText(decimals: 3, padded: true, value: owner.ToCreation(world: world))})");
         }
-        builder.Append(provider: CultureInfo.InvariantCulture, handler: $" extent {Millimetres(metres: cluster.Extent.X)}x{Millimetres(metres: cluster.Extent.Y)}x{Millimetres(metres: cluster.Extent.Z)} mm, {cluster.Samples} samples ({cluster.Off} off, {cluster.Turned} turned, {cluster.Shaded} shaded, {cluster.Rough} rough, {cluster.Folded} folded, {cluster.Missing} uncovered), worst {Millimetres(metres: cluster.WorstError)} mm / {cluster.WorstNormal:0} deg at {Point(point: outcome.ToWorld(arg: cluster.Worst))}");
+        builder.Append(provider: CultureInfo.InvariantCulture, handler: $" extent {Millimetres(metres: cluster.Extent.X)}x{Millimetres(metres: cluster.Extent.Y)}x{Millimetres(metres: cluster.Extent.Z)} mm, {cluster.Samples} samples ({cluster.Off} off, {cluster.Turned} turned, {cluster.Shaded} shaded, {cluster.Rough} rough, {cluster.Folded} folded, {cluster.Missing} uncovered), worst {Millimetres(metres: cluster.WorstError)} mm / {cluster.WorstNormal:0} deg at {new VectorText(decimals: 3, padded: true, value: outcome.ToWorld(arg: cluster.Worst))}");
         if (cluster.WorstFacing != Vector3.Zero) {
-            builder.Append(provider: CultureInfo.InvariantCulture, handler: $" facing {Direction(direction: cluster.WorstFacing)} against gradient {Direction(direction: cluster.WorstGradient)}");
+            builder.Append(provider: CultureInfo.InvariantCulture, handler: $" facing {new VectorText(decimals: 2, padded: true, value: cluster.WorstFacing)} against gradient {new VectorText(decimals: 2, padded: true, value: cluster.WorstGradient)}");
         }
         if (cluster.Shapes.Count > 0) {
             builder.Append(value: "; nearest ");
@@ -643,8 +643,6 @@ public static class MeshCommand {
     // A length in metres as millimetres, to a tenth by default.
     internal static string Millimetres(float metres, string format = "0.0") => (metres * 1000f).ToString(format: format, provider: CultureInfo.InvariantCulture);
 
-    private static string Point(Vector3 point) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({point.X:0.000}, {point.Y:0.000}, {point.Z:0.000})");
-    private static string Direction(Vector3 direction) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({direction.X:0.00}, {direction.Y:0.00}, {direction.Z:0.00})");
 
     // Plans each group of a finest-tier plan again, in place, at the finest tier the store holds a mesh of it at under the
     // identity, rung by rung from the finest, and returns how many it holds at none; those are planned at their finest

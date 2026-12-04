@@ -4299,7 +4299,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                     $"[world.probe: unsettled; published-window=({m_published.Finest.Low.X}, {m_published.Finest.Low.Y}, {m_published.Finest.Low.Z})+{m_published.Finest.Dims.X}x{m_published.Finest.Dims.Y}x{m_published.Finest.Dims.Z} live-window=({live.X}, {live.Y}, {live.Z}); {Describe()}]")];
             }
             if ((m_lighting is null) || !m_windowValid) {
-                return [$"[world.probe: no volume at ({point.X:0.##}, {point.Y:0.##}, {point.Z:0.##}); {Describe()}]"];
+                return [$"[world.probe: no volume at {new VectorText(decimals: 2, value: point)}; {Describe()}]"];
             }
             layout = m_layout;
 
@@ -4330,7 +4330,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var (sky, bounce, _) = IncomingParts(epoch: AnyEpoch, layout: layout, lows: Lows(), normal: normal, point: point, hold: in hold);
 
             lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
-                $"[world.probe: point=({point.X:0.###}, {point.Y:0.###}, {point.Z:0.###}) normal=({normal.X:0.##}, {normal.Y:0.##}, {normal.Z:0.##}) level={level} measured={(selection.Measured ? 1 : 0)} share={selection.Share:0.####} remainder-level={selection.RemainderLevel} remainder-measured={(selection.RemainderMeasured ? 1 : 0)} spacing={SpacingText(spacing: layout.SpacingOf(level: level))} window=({low.X}, {low.Y}, {low.Z})+{layout.DimsOf(level: level).X}x{layout.DimsOf(level: level).Y}x{layout.DimsOf(level: level).Z} answering={answering} weight={total:0.####} picked={pickedText} relighting={(m_owed ? 1 : 0)} indirect-sky=({sky.X:0.#}, {sky.Y:0.#}, {sky.Z:0.#}) indirect-bounce=({bounce.X:0.#}, {bounce.Y:0.#}, {bounce.Z:0.#}){stampText}]"));
+                $"[world.probe: point={new VectorText(decimals: 3, value: point)} normal={new VectorText(decimals: 2, value: normal)} level={level} measured={(selection.Measured ? 1 : 0)} share={selection.Share:0.####} remainder-level={selection.RemainderLevel} remainder-measured={(selection.RemainderMeasured ? 1 : 0)} spacing={SpacingText(spacing: layout.SpacingOf(level: level))} window=({low.X}, {low.Y}, {low.Z})+{layout.DimsOf(level: level).X}x{layout.DimsOf(level: level).Y}x{layout.DimsOf(level: level).Z} answering={answering} weight={total:0.####} picked={pickedText} relighting={(m_owed ? 1 : 0)} indirect-sky={new VectorText(decimals: 1, value: sky)} indirect-bounce={new VectorText(decimals: 1, value: bounce)}{stampText}]"));
             lines.Add(item: Describe());
 
             if (pickedOnly) {
@@ -4390,7 +4390,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var radiance = probe.Radiance[axis];
 
             lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture,
-                $"[world.probe: face={faceNames[axis]} sky={sky:0.###} sky-light=({skyLight.X:0.##}, {skyLight.Y:0.##}, {skyLight.Z:0.##}) local=({local.X:0.##}, {local.Y:0.##}, {local.Z:0.##}) radiance=({radiance.X:0.##}, {radiance.Y:0.##}, {radiance.Z:0.##})]"));
+                $"[world.probe: face={faceNames[axis]} sky={sky:0.###} sky-light={new VectorText(decimals: 2, value: skyLight)} local={new VectorText(decimals: 2, value: local)} radiance={new VectorText(decimals: 2, value: radiance)}]"));
         }
     }
 

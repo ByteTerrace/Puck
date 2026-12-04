@@ -11,20 +11,17 @@ public static partial class AzureCommand {
     /// load balancer probes the health port and forwards QUIC to the VM's own address, which a loopback bind does not
     /// reach. Only these deployment documents name it; a local World or silo listens on loopback.</summary>
     public const string DeploymentListenAddress = "0.0.0.0";
-    /// <summary>The asset package of the primary world the release prepares and the silo hosts, repository-relative.
-    /// The host release composes the same package (<c>puck world host build</c>), whose manifest's entry is
-    /// <see cref="HostedWorldName"/>.</summary>
-    public const string HostedWorldSource = "worlds/official";
-    /// <summary>The document name of the entry of <see cref="HostedWorldSource"/>: the world the silo hosts as its
-    /// primary, the official build's composed root, and the deployment's configured <c>worldName</c>
+    /// <summary>The document name of the entry of the official world's asset package (<see cref="CliPaths.OfficialWorld"/>,
+    /// which the release prepares and the silo hosts as its primary; <c>puck world host build</c> composes the same
+    /// package): the official build's composed root, and the deployment's configured <c>worldName</c>
     /// (<c>src/Puck.Azure.Resources/main.bicepparam</c>).</summary>
     public const string HostedWorldName = "official";
 
     /// <summary>Gets this checkout's copy of the asset layout a host release ships at
-    /// <see cref="WorldHostLayout.WorldsDirectory"/>, which the release copies from <see cref="HostedWorldSource"/>: the directory a
+    /// <see cref="WorldHostLayout.WorldsDirectory"/>, which the release copies from <see cref="CliPaths.OfficialWorld"/>: the directory a
     /// step on this machine validates the composed documents beside, so their relative assets resolve against the files
     /// the deployed silo resolves them against. Resolved against the checkout the process runs within.</summary>
-    public static string LocalWorldsDirectory => Puck.Abstractions.PuckPaths.Normalize(path: RepositoryPaths.Resolve(relativePath: HostedWorldSource));
+    public static string LocalWorldsDirectory => Puck.Abstractions.PuckPaths.Normalize(path: RepositoryPaths.Resolve(relativePath: CliPaths.OfficialWorld));
 
     private static JsonObject SiloDocument(string keyFile, string owner, JsonObject store, string world, JsonNode? lifecycle = null, string? documentDirectory = null) {
         var result = new JsonObject {

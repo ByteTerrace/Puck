@@ -57,7 +57,7 @@ public sealed partial class SdfMeshIrradiance {
             if (share > dominantShare) { dominant = material; dominantShare = share; }
         }
         var albedo = (dominant >= 0) ? lighting.MaterialAt(index: dominant).Albedo : Vector3.Zero;
-        return FormattableString.Invariant($" reference-local-error={localError:G5} reference-relight-error={relightError:G5} reference-sky-error={skyError:G5} reference-visibility-errors={bits} reference-worst-face={worstFace} published=({gpu.X:0.##}, {gpu.Y:0.##}, {gpu.Z:0.##}) reference=({cpu.X:0.##}, {cpu.Y:0.##}, {cpu.Z:0.##}) reference-face-material={dominant} share={((faceWeight > 0f) ? (dominantShare / faceWeight) : 0f):0.##} albedo=({albedo.X:0.###}, {albedo.Y:0.###}, {albedo.Z:0.###})");
+        return FormattableString.Invariant($" reference-local-error={localError:G5} reference-relight-error={relightError:G5} reference-sky-error={skyError:G5} reference-visibility-errors={bits} reference-worst-face={worstFace} published={new VectorText(decimals: 2, value: gpu)} reference={new VectorText(decimals: 2, value: cpu)} reference-face-material={dominant} share={((faceWeight > 0f) ? (dominantShare / faceWeight) : 0f):0.##} albedo={new VectorText(decimals: 3, value: albedo)}");
     }
     // The last host key table whose device feedback received a completed relight batch.
     private VolumeWords? m_gpuVolume;

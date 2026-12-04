@@ -92,5 +92,12 @@ try {
     return 1;
 }
 Console.Out.WriteLine(value: $"setup: {installed} is current in {root}.");
-if (arguments.Start == SetupArguments.DefaultStart) { Console.Out.WriteLine(value: $"setup: start it with {SetupInstall.StartCommand(installRoot: root, version: installed!)}"); }
+if (arguments.Start == SetupArguments.DefaultStart) {
+    if (!SetupInstall.TryStartCommand(command: out var start, installRoot: root, refusal: out var refusal, version: installed!)) {
+        Console.Error.WriteLine(value: $"setup: {installed} is installed, but {refusal}.");
+        return 1;
+    }
+
+    Console.Out.WriteLine(value: $"setup: start it with {start}");
+}
 return 0;

@@ -197,7 +197,7 @@ public sealed record WorldOperatorCamera(float X, float Y, float Z, float YawRad
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
-            handler: $"eye=({Clean(value: X, digits: 3):0.###},{Clean(value: Y, digits: 3):0.###},{Clean(value: Z, digits: 3):0.###}) yaw={Clean(value: float.RadiansToDegrees(radians: YawRadians), digits: 3):0.###} pitch={Clean(value: float.RadiansToDegrees(radians: PitchRadians), digits: 3):0.###} fov={Clean(value: float.RadiansToDegrees(radians: FieldOfViewRadians), digits: 3):0.###} distance={Clean(value: Distance, digits: 3):0.###} forward=({Clean(value: ahead.X, digits: 4):0.####},{Clean(value: ahead.Y, digits: 4):0.####},{Clean(value: ahead.Z, digits: 4):0.####}) pivot=({Clean(value: pivot.X, digits: 3):0.###},{Clean(value: pivot.Y, digits: 3):0.###},{Clean(value: pivot.Z, digits: 3):0.###})"
+            handler: $"eye={VectorText.Compact(decimals: 3, parenthesised: true, value: Clean(digits: 3, value: new Vector3(x: X, y: Y, z: Z)))} yaw={Clean(value: float.RadiansToDegrees(radians: YawRadians), digits: 3):0.###} pitch={Clean(value: float.RadiansToDegrees(radians: PitchRadians), digits: 3):0.###} fov={Clean(value: float.RadiansToDegrees(radians: FieldOfViewRadians), digits: 3):0.###} distance={Clean(value: Distance, digits: 3):0.###} forward={VectorText.Compact(decimals: 4, parenthesised: true, value: Clean(digits: 4, value: ahead))} pivot={VectorText.Compact(decimals: 3, parenthesised: true, value: Clean(digits: 3, value: pivot))}"
         );
     }
     // Rounds to what the read-back prints, so a value that prints as zero is zero rather than "-0".
@@ -205,4 +205,9 @@ public sealed record WorldOperatorCamera(float X, float Y, float Z, float YawRad
         digits: digits,
         x: value
     ) + 0f);
+    private static Vector3 Clean(Vector3 value, int digits) => new(
+        x: Clean(value: value.X, digits: digits),
+        y: Clean(value: value.Y, digits: digits),
+        z: Clean(value: value.Z, digits: digits)
+    );
 }

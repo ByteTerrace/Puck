@@ -166,7 +166,7 @@ public sealed partial class SdfWorldTables {
         }
 
         return string.Create(provider: CultureInfo.InvariantCulture, handler:
-            $"row{row}(slot{(draw.FrameSlot ?? -1)}{((draw.Mesh is { Members.IsEmpty: false }) ? ",skinned" : string.Empty)},{((box is { } bound) ? $"at{bound.Center.X:F1},{bound.Center.Y:F1},{bound.Center.Z:F1}~{bound.AxisHalf.Length():F1}m" : "unbounded")})");
+            $"row{row}(slot{(draw.FrameSlot ?? -1)}{((draw.Mesh is { Members.IsEmpty: false }) ? ",skinned" : string.Empty)},{((box is { } bound) ? $"at{VectorText.Compact(decimals: 1, padded: true, value: bound.Center)}~{bound.AxisHalf.Length():F1}m" : "unbounded")})");
     }
     // Starts a staging: lets go of the scopes nothing asked about, and opens the rest.
     private void BeginMotionStaging(SdfFrame frame) {

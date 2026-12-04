@@ -947,12 +947,12 @@ public sealed partial class SdfMeshPathBake {
 
                 var eye = Demand.Point(index: index);
 
-                lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"demand-point={index} eye={eye.X:0.##},{eye.Y:0.##},{eye.Z:0.##} pixels-a-metre={Demand.PixelsPerMetre(index: index):0.#} within-view={(Demand.WithinView(index: index) ? 1 : 0)} groups={groups[index]} triangles={triangles[index]} finest-tier={finest[index]}"));
+                lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"demand-point={index} eye={VectorText.Compact(decimals: 2, value: eye)} pixels-a-metre={Demand.PixelsPerMetre(index: index):0.#} within-view={(Demand.WithinView(index: index) ? 1 : 0)} groups={groups[index]} triangles={triangles[index]} finest-tier={finest[index]}"));
             }
             for (var index = 0; (index < topCount); index++) {
                 var (groupTriangles, group, tier, pixel, point) = top[index];
 
-                lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"demand-group={group.Selector}{(group.Dynamic ? "/dynamic" : ((group.Instances > 1) ? $"/union{group.Instances}" : "/static"))} triangles={groupTriangles} tier={tier}@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm rungs={group.FinestTier}..{group.CoarsestTier} pixel={(1000f * pixel):0.###}mm point={point} box={(group.High - group.Low).X:0.##}x{(group.High - group.Low).Y:0.##}x{(group.High - group.Low).Z:0.##}"));
+                lines.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"demand-group={group.Selector}{(group.Dynamic ? "/dynamic" : ((group.Instances > 1) ? $"/union{group.Instances}" : "/static"))} triangles={groupTriangles} tier={tier}@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm rungs={group.FinestTier}..{group.CoarsestTier} pixel={(1000f * pixel):0.###}mm point={point} box={new VectorText(decimals: 2, parenthesised: false, separator: "x", value: (group.High - group.Low))}"));
             }
 
             return lines;

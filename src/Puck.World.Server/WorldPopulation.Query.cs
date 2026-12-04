@@ -226,7 +226,7 @@ public sealed partial class WorldPopulation {
                 : (target.IsPoint
                     ? string.Create(
                         provider: System.Globalization.CultureInfo.InvariantCulture,
-                        handler: $"at:{((double)target.Point.X):0.###},{((double)target.Point.Y):0.###},{((double)target.Point.Z):0.###}"
+                        handler: $"at:{VectorText.Compact(decimals: 3, value: target.Point)}"
                     )
                     : "none"
             ));
@@ -278,7 +278,7 @@ public sealed partial class WorldPopulation {
             var tuning = domain.Tuning;
             var frame = string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $" origin=({((double)tuning.Origin.X):0.###},{((double)tuning.Origin.Y):0.###},{((double)tuning.Origin.Z):0.###}) yaw={double.RadiansToDegrees(radians: ((double)tuning.YawRadians)):0.###}"
+                $" origin={VectorText.Compact(decimals: 3, parenthesised: true, value: tuning.Origin)} yaw={double.RadiansToDegrees(radians: ((double)tuning.YawRadians)):0.###}"
             );
             var shared = (tuning.Shared ? ",shared=fields" : ",shared=none");
             var network = ((tuning.Network is { } named) ? $" network={named}" : string.Empty);
@@ -442,7 +442,7 @@ public sealed partial class WorldPopulation {
             candidate: point,
             candidateLabel: string.Create(
                 provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"at:{((double)point.X):0.###},{((double)point.Y):0.###},{((double)point.Z):0.###}"
+                handler: $"at:{VectorText.Compact(decimals: 3, value: point)}"
             ),
             candidateOrientation: FixedQuaternion.Identity,
             halfAngleDegrees: halfAngleDegrees,

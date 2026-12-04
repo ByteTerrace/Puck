@@ -342,7 +342,7 @@ internal sealed partial class PlayerCommandModule {
                 Mode: SnapPoseMode.Pose
             ));
 
-            return new CommandResult(Output: $"[body.pose: '{instance.Name}' body:{instanceSlot} ({ix:0.00}, {iy:0.00}, {iz:0.00}) yaw={iyaw:0}° pitch={ipitch:0}° roll={iroll:0}°]");
+            return new CommandResult(Output: $"[body.pose: '{instance.Name}' body:{instanceSlot} {new VectorText(decimals: 2, padded: true, x: ix, y: iy, z: iz)} yaw={iyaw:0}° pitch={ipitch:0}° roll={iroll:0}°]");
         }
 
         // The size form — body.pose size [body] — returns the body to its authored size and leaves its place alone. It
@@ -495,7 +495,7 @@ internal sealed partial class PlayerCommandModule {
 
                                 return Echoed(
                                     args: in args,
-                                    handler: $"[body.pose: body:{requestedSpawnIndex} leaves '{location.Endpoint.Identity}' for spawn '{spawnId}' ({homePoint.Position.X:0.00}, {homePoint.Position.Y:0.00}, {homePoint.Position.Z:0.00}) yaw={homePoint.YawDegrees:0}°]"
+                                    handler: $"[body.pose: body:{requestedSpawnIndex} leaves '{location.Endpoint.Identity}' for spawn '{spawnId}' {new VectorText(decimals: 2, padded: true, value: homePoint.Position)} yaw={homePoint.YawDegrees:0}°]"
                                 );
                             }
 
@@ -516,7 +516,7 @@ internal sealed partial class PlayerCommandModule {
 
                         return Echoed(
                             args: in args,
-                            handler: $"[body.pose: body:{requestedSpawnIndex} via '{location.Endpoint.Identity}' body={location.EntityIndex} -> spawn '{spawnId}' ({routedSpawnPosition.X:0.00}, {routedSpawnPosition.Y:0.00}, {routedSpawnPosition.Z:0.00}) yaw={routedPoint.YawDegrees:0}° pitch=0° roll=0°]"
+                            handler: $"[body.pose: body:{requestedSpawnIndex} via '{location.Endpoint.Identity}' body={location.EntityIndex} -> spawn '{spawnId}' {new VectorText(decimals: 2, padded: true, value: routedSpawnPosition)} yaw={routedPoint.YawDegrees:0}° pitch=0° roll=0°]"
                         );
                     }
                 }
@@ -557,7 +557,7 @@ internal sealed partial class PlayerCommandModule {
 
             return Echoed(
                 args: in args,
-                handler: $"[body.pose: body:{spawnIndex} -> spawn '{spawnId}' ({spawnPosition.X:0.00}, {spawnPosition.Y:0.00}, {spawnPosition.Z:0.00}) yaw={point.YawDegrees:0}° pitch=0° roll=0°]"
+                handler: $"[body.pose: body:{spawnIndex} -> spawn '{spawnId}' {new VectorText(decimals: 2, padded: true, value: spawnPosition)} yaw={point.YawDegrees:0}° pitch=0° roll=0°]"
             );
         }
 
@@ -627,7 +627,7 @@ internal sealed partial class PlayerCommandModule {
 
                 return Echoed(
                     args: in args,
-                    handler: $"[body.pose: body:{routedIndex} via '{location.Endpoint.Identity}' body={location.EntityIndex} ({rx:0.00}, {ry:0.00}, {rz:0.00}) yaw={ryaw:0}° pitch={rpitch:0}° roll={rroll:0}°]"
+                    handler: $"[body.pose: body:{routedIndex} via '{location.Endpoint.Identity}' body={location.EntityIndex} {new VectorText(decimals: 2, padded: true, x: rx, y: ry, z: rz)} yaw={ryaw:0}° pitch={rpitch:0}° roll={rroll:0}°]"
                 );
             }
         }
@@ -678,7 +678,7 @@ internal sealed partial class PlayerCommandModule {
 
         return Echoed(
             args: in args,
-            handler: $"[body.pose: ({x:0.00}, {y:0.00}, {z:0.00}) yaw={yawDegrees:0}° pitch={pitchDegrees:0}° roll={rollDegrees:0}°]"
+            handler: $"[body.pose: {new VectorText(decimals: 2, padded: true, x: x, y: y, z: z)} yaw={yawDegrees:0}° pitch={pitchDegrees:0}° roll={rollDegrees:0}°]"
         );
     }
     // The drive-a-player wire verbs. Each takes a zero-copy WireArgs (parsed from the stdin line span), marks every
@@ -798,7 +798,7 @@ internal sealed partial class PlayerCommandModule {
 
         return Echoed(
             args: in args,
-            handler: $"[body.impulse: body:{index} <- ({impulse[0]:0.###}, {impulse[1]:0.###}, {impulse[2]:0.###})]"
+            handler: $"[body.impulse: body:{index} <- {new VectorText(decimals: 3, x: impulse[0], y: impulse[1], z: impulse[2])}]"
         );
     }
     // body.carry <carrier> <target> — begins <carrier> carrying <target>. Both indices required and explicit
@@ -1233,7 +1233,7 @@ internal sealed partial class PlayerCommandModule {
                 // answers from what that authority last delivered: the body's pose as its mirror holds it.
                 if (routed.Output is null) {
                     return (current.Endpoint.Mirror.TryReadBody(body: out var delivered, index: current.EntityIndex)
-                        ? new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[body.where: body:{current.EntityIndex} pos=({delivered.Position.X:0.00}, {delivered.Position.Y:0.00}, {delivered.Position.Z:0.00}) delivered=tick:{delivered.Tick} authority={current.Endpoint.Authority} [{current.Endpoint.Identity}] anchor=body:{current.EntityIndex}]"))
+                        ? new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[body.where: body:{current.EntityIndex} pos={new VectorText(decimals: 2, padded: true, value: delivered.Position)} delivered=tick:{delivered.Tick} authority={current.Endpoint.Authority} [{current.Endpoint.Identity}] anchor=body:{current.EntityIndex}]"))
                         : CommandResult.Error(output: $"[body.where: seat {rosterSlot + 1}'s body:{current.EntityIndex} is at '{current.Endpoint.Authority}', which has not delivered it yet]"));
                 }
 

@@ -104,7 +104,7 @@ public sealed partial class WorldDocument {
             );
             var pointMessage = string.Create(
                 provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $"body:{sourceIndex} {designation.Register}=at:{((double)point.X):0.###},{((double)point.Y):0.###},{((double)point.Z):0.###}"
+                handler: $"body:{sourceIndex} {designation.Register}=at:{VectorText.Compact(decimals: 3, value: point)}"
             );
 
             if (Host.Output.HasNarrationSink) {

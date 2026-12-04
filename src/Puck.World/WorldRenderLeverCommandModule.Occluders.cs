@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 
@@ -41,10 +42,10 @@ public sealed partial class WorldRenderLeverCommandModule {
 
             _ = text.Append(value: Environment.NewLine);
             _ = text.Append(provider: CultureInfo.InvariantCulture,
-                handler: $"#{index} source={(occluders.SourceOf(index: index) ?? "unnamed")} {occluder.Shape.ToString().ToLowerInvariant()} center={Format(value: occluder.Center)}");
+                handler: $"#{index} source={(occluders.SourceOf(index: index) ?? "unnamed")} {occluder.Shape.ToString().ToLowerInvariant()} center={Compact(value: occluder.Center)}");
             _ = occluder.Shape switch {
-                SdfOccluderShape.Capsule => text.Append(provider: CultureInfo.InvariantCulture, handler: $" radius={occluder.Radius:0.###} half-segment={Format(value: occluder.AxisX)}"),
-                SdfOccluderShape.Box => text.Append(provider: CultureInfo.InvariantCulture, handler: $" half-axes={Format(value: occluder.AxisX)},{Format(value: occluder.AxisY)},{Format(value: occluder.AxisZ)}"),
+                SdfOccluderShape.Capsule => text.Append(provider: CultureInfo.InvariantCulture, handler: $" radius={occluder.Radius:0.###} half-segment={Compact(value: occluder.AxisX)}"),
+                SdfOccluderShape.Box => text.Append(provider: CultureInfo.InvariantCulture, handler: $" half-axes={Compact(value: occluder.AxisX)},{Compact(value: occluder.AxisY)},{Compact(value: occluder.AxisZ)}"),
                 _ => text.Append(provider: CultureInfo.InvariantCulture, handler: $" radius={occluder.Radius:0.###}"),
             };
             _ = text.Append(provider: CultureInfo.InvariantCulture,
@@ -53,6 +54,6 @@ public sealed partial class WorldRenderLeverCommandModule {
 
         return text.ToString();
 
-        static string Format(Vector3 value) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"({value.X:0.###},{value.Y:0.###},{value.Z:0.###})");
+        static VectorText Compact(Vector3 value) => VectorText.Compact(decimals: 3, parenthesised: true, value: value);
     }
 }
