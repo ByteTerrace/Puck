@@ -11,7 +11,7 @@ internal static class SdfMeshIrradianceSampling {
         Span<Vector3> light = stackalloc Vector3[6];
 
         luminance = 0f;
-        if (!volume.TrySampleCamera(fresh: fresh, holding: false, light: light, position: position, skyVisibility: out skyVisibility, source: out source)) { return false; }
+        if (!volume.TrySampleCamera(fresh: fresh, holding: false, light: light, position: position, skyVisibility: out skyVisibility, source: out source, reach: out _)) { return false; }
         foreach (var axis in light) { luminance += (SdfPhotometry.LuminanceOf(color: axis) / 6f); }
         return true;
     }

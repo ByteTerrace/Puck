@@ -97,7 +97,7 @@ public sealed partial class SdfMeshIrradianceScene {
             if (!(low.X <= high.X)) { continue; }
 
             var span = (high - low);
-            var cell = MathF.Max(x: EmitterCell, y: (MathF.Max(x: span.X, y: MathF.Max(x: span.Y, y: span.Z)) / EmitterCellsPerAxis));
+            var cell = MathF.Max(x: EmitterCell, y: (VectorFunctions.MaxComponent(value: span) / EmitterCellsPerAxis));
 
             cells.Clear();
             for (var triangle = 0; (triangle < geometry.Count); triangle++) {

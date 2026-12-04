@@ -255,6 +255,17 @@ public static class FixedGradients {
 
         return new(Value: cos, Gradient: Scaled(gradient: a.Gradient, factor: -sin));
     }
+    /// <summary>Returns the sine and cosine with their gradients from one angle reduction.</summary>
+    /// <param name="a">The angle, in radians.</param>
+    /// <returns>The sine in X and the cosine in Y.</returns>
+    public static FixedGradient2 SinCos(FixedGradient a) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: a.Value);
+
+        return new(
+            X: new FixedGradient(Value: sin, Gradient: Scaled(gradient: a.Gradient, factor: cos)),
+            Y: new FixedGradient(Value: cos, Gradient: Scaled(gradient: a.Gradient, factor: -sin))
+        );
+    }
     /// <summary>Returns two to the power of the operand, its value exactly <see cref="FixedQ4816.Exp2"/>'s and its
     /// gradient the operand's times that value times ln 2, the factor rounded once.</summary><param name="a">The
     /// exponent.</param><returns>The power.</returns>

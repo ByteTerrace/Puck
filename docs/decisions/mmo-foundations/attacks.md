@@ -115,13 +115,13 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
 
 ### 1.2 Where the documents and the code disagree
 
-- **Generation ids are "recorded before they are exposed"**
-  (`docs/architecture/worlds.md:1281-1284`) versus the hazards register:
-  `WorldSessionResolver.m_nextGenerationId` "mints the generation ids a
-  transfer continuation's checkpoint carries, and nothing captures the counter"
-  ([hazards, recorded versus derived](../../development/hazards.md#recorded-versus-derived);
-  `src/Puck.World.Schema/WorldSessionResolver.cs:75`, `:577`, `:758`)
-  **[checked]**. The hazards page marks the consequence unconfirmed.
+- **Generation ids are a pure function of event order**
+  ([worlds](../../architecture/worlds.md)). The resolver's counter moves only
+  when an instance runs (`WorldSessionResolver.NoteRunning`), and each host
+  row's checkpoint carries its generations and the counter
+  (`WorldAuthorityHostRowCheckpoint`), so a restored row mints what the
+  uninterrupted one would. A host that restarts with no row restored starts the
+  counter again (A13).
 - **"Remote evidence carries issuer-qualified authority, document, user and
   group identities plus audience, expiry, replay protection or channel binding,
   and membership proof"** (`docs/architecture/worlds.md:739-741`). What is
@@ -514,15 +514,17 @@ about, and what invariant 1 implies.
 
 - **Attacker:** none needed; a restart suffices, and a party that can force
   one (A12) can time it.
-- **Steps:** a host restarts; `m_nextGenerationId` restarts with it
-  ([hazards, recorded versus derived](../../development/hazards.md#recorded-versus-derived)); a continuation checkpoint carries
-  generation ids minted before the restart; a reservation addressed to one may
-  land in a different ephemeral world than the display resolved.
+- **Steps:** a host restarts with none of its rows restored, so the session
+  resolver's counter starts again; a continuation checkpoint carries generation
+  ids minted before the restart; a reservation addressed to one may land in a
+  different ephemeral world than the display resolved.
 - **Gain:** "show dungeon A and enter dungeon B", the exact split the model
-  resolves once to avoid (`docs/architecture/worlds.md:589-593`) **[checked]**.
-- **Today:** the hazards page marks the adoption consequence unconfirmed
-  **[unverified]**.
-- **Severity:** medium until confirmed.
+  resolves once to avoid ([worlds](../../architecture/worlds.md)).
+- **Today:** a restored row brings back its generations and the counter
+  (`WorldAuthorityHostRowCheckpoint`), and an adoption keeps the generation it
+  found. A host whose rows all deactivated before the restart restores no
+  counter **[unverified]** whether any continuation still addresses one then.
+- **Severity:** low.
 
 ### Low
 

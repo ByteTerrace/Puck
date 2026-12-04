@@ -2806,6 +2806,8 @@ public static partial class WorldModelShape {
                 M("publicKey", typeof(global::System.String), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "PublicKey", Read | Write, static value => ((global::Puck.World.Protocol.WorldAdmissionEntry)value).PublicKey, text: "a public key"),
                 M("disclosure", typeof(global::System.Nullable<global::Puck.World.Protocol.WorldDisclosureTier>), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "Disclosure", Read | Write, static value => ((global::Puck.World.Protocol.WorldAdmissionEntry)value).Disclosure),
                 M("admits", typeof(global::System.Nullable<global::Puck.World.Protocol.WorldAdmissionArrival>), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "Admits", Read | Write, static value => ((global::Puck.World.Protocol.WorldAdmissionEntry)value).Admits),
+                M("endpoint", typeof(global::System.String), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "Endpoint", Read | Write, static value => ((global::Puck.World.Protocol.WorldAdmissionEntry)value).Endpoint, text: "a network endpoint"),
+                M("namedAuthority", typeof(global::System.String), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "NamedAuthority", None),
                 M("tier", typeof(global::Puck.World.Protocol.WorldDisclosureTier), typeof(global::Puck.World.Protocol.WorldAdmissionEntry), "Tier", None),
             ],
             []),

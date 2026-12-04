@@ -79,8 +79,9 @@ public sealed partial class SdfFieldEvaluator {
     /// <summary>Gets the kind counting the times an index reached its limit and dropped its regions.</summary>
     public static WorkKind RegionResets { get; } = new(name: "sdf.regions.resets", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the process-wide work of every regional evaluator's index. A monotonic total; a reader takes a
-    /// window by reading twice. The point walks over the tapes count in <see cref="PointWork"/>.</summary>
-    public static WorkCounterSet RegionWork { get; } = new(name: "sdf.regions", kinds: [RegionsBuilt, RegionBuildInstructions, RegionTapeInstructions, RegionResets]);
+    /// window by reading twice. The point walks over the tapes count in <see cref="PointWork"/>. Every point walk over a
+    /// tape counts here, from whichever thread reads the field, so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet RegionWork { get; } = new(name: "sdf.regions", kinds: [RegionsBuilt, RegionBuildInstructions, RegionTapeInstructions, RegionResets]);
 
     /// <summary>Gets whether the evaluator indexes its program by region: a point query walks the chains that can
     /// change the field in the region its point lies in, in place of the whole program, to the same answer, and a box

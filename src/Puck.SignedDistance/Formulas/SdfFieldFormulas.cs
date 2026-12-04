@@ -121,7 +121,7 @@ internal static partial class SdfFieldFormulas {
     private static Vector3 Divide(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.DivideComponents, a, b);
     private static Vector3 Divide(Vector3 value, Scalar divisor) => Vector3.Of(SdfFormulaOp.Divide, value, divisor);
     private static Scalar Sin(Scalar angle) => Scalar.Of(SdfFormulaOp.Sin, angle);
-    private static Scalar Cos(Scalar angle) => Scalar.Of(SdfFormulaOp.Cos, angle);
+    private static Vector2 SinCos(Scalar angle) => Vector2.Of(SdfFormulaOp.SinCos, angle);
     private static Scalar Exp2(Scalar value) => Scalar.Of(SdfFormulaOp.Exp2, value);
     private static Scalar Component(Vector3 value, SdfValue<SdfIndex> axis) => Scalar.Of(SdfFormulaOp.Component, value, axis);
     private static Vector3 WithComponent(Vector3 value, SdfValue<SdfIndex> axis, Scalar component) => Vector3.Of(SdfFormulaOp.WithComponent, value, axis, component);
@@ -593,8 +593,9 @@ internal static partial class SdfFieldFormulas {
         var u = f.Input("u", PlaneU);
         var v = f.Input("v", PlaneV);
         var angle = f.Bind("angle", f.Input("rate", Data0X) * (Component(p, f.Input("driver", BlendLane)) - f.Input("offset", Data0Y)));
-        var c = f.Bind("c", Cos(angle));
-        var s = f.Bind("s", Sin(angle));
+        var sinCos = f.Bind("sinCos", SinCos(angle));
+        var s = X(sinCos);
+        var c = Y(sinCos);
         var pu = f.Bind("pu", Component(p, u));
         var pv = f.Bind("pv", Component(p, v));
         return WithComponent(WithComponent(p, u, (c * pu) + (s * pv)), v, (c * pv) - (s * pu));

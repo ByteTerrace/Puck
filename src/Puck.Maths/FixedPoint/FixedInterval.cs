@@ -489,6 +489,17 @@ public readonly record struct FixedInterval {
         angle: angle,
         cosine: true
     );
+    /// <summary>Returns the sine and cosine enclosures using one reduction per endpoint.</summary>
+    /// <param name="angle">The angle interval, in radians.</param>
+    /// <returns>The enclosures returned by <see cref="Sin"/> and <see cref="Cos"/>.</returns>
+    public static (FixedInterval Sin, FixedInterval Cos) SinCos(FixedInterval angle) {
+        if (FullCircularRange(angle) is { } full) { return (full, full); }
+
+        var (lowerSin, lowerCos) = FixedQ4816.SinCos(angle: angle.Lower);
+        var (upperSin, upperCos) = FixedQ4816.SinCos(angle: angle.Upper);
+        return (CircularRange(angle, lowerSin.Value, upperSin.Value, offset: 1),
+            CircularRange(angle, lowerCos.Value, upperCos.Value, offset: 0));
+    }
     /// <summary>Returns the interval of every angle <see cref="FixedQ4816.Atan2"/> names over the box
     /// <c><paramref name="y"/> × <paramref name="x"/></c>.</summary>
     /// <param name="y">The ordinate interval.</param>
@@ -618,38 +629,31 @@ public readonly record struct FixedInterval {
 
         return (((UInt128)magnitude) * magnitude);
     }
-    private static FixedInterval Circular(FixedInterval angle, bool cosine) {
-        var unit = new FixedInterval(
-            lower: FixedQ4816.FromRawBits(value: -RawOne),
-            upper: FixedQ4816.FromRawBits(value: RawOne)
-        );
-
-        if (angle.IsUnbounded) {
-            return Entire;
-        }
-
+    private static FixedInterval? FullCircularRange(FixedInterval angle) {
+        if (angle.IsUnbounded) { return Entire; }
         // A span of a whole turn or more reaches both a crest and a trough.
-        if ((((Int128)angle.Upper.Value) - angle.Lower.Value) >= ((((Int128)2) * FixedQ4816.PiQ61) >> (FixedQ4816.PiQ61FractionBitCount - FractionBitCount))) {
-            return unit;
-        }
+        return ((((Int128)angle.Upper.Value) - angle.Lower.Value) >= ((((Int128)2) * FixedQ4816.PiQ61) >> (FixedQ4816.PiQ61FractionBitCount - FractionBitCount)))
+            ? new FixedInterval(lower: -FixedQ4816.One, upper: FixedQ4816.One) : null;
+    }
 
+    private static FixedInterval Circular(FixedInterval angle, bool cosine) {
+        if (FullCircularRange(angle) is { } full) { return full; }
         var atLower = (cosine
             ? FixedQ4816.Cos(angle: angle.Lower)
             : FixedQ4816.Sin(angle: angle.Lower)).Value;
         var atUpper = (cosine
             ? FixedQ4816.Cos(angle: angle.Upper)
             : FixedQ4816.Sin(angle: angle.Upper)).Value;
+        return CircularRange(angle, atLower, atUpper, offset: cosine ? 0 : 1);
+    }
+
+    private static FixedInterval CircularRange(FixedInterval angle, long atLower, long atUpper, int offset) {
         var lower = (Math.Min(val1: atLower, val2: atUpper) - 1L);
         var upper = (Math.Max(val1: atLower, val2: atUpper) + 1L);
 
         // The extrema sit at multiples of a half turn offset by a quarter turn for the sine, and at the multiples
         // themselves for the cosine: the k-th lies at (2k + offset)·π/2, a crest for k even and a trough for k odd.
-        var (reachesCrest, reachesTrough) = ReachesExtrema(
-            angle: angle,
-            offset: (cosine
-                ? 0
-                : 1)
-        );
+        var (reachesCrest, reachesTrough) = ReachesExtrema(angle: angle, offset: offset);
 
         return new(
             lower: FixedQ4816.FromRawBits(value: (reachesTrough

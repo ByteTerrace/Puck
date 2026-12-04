@@ -1,6 +1,6 @@
-// puck.probe.v1 kernel: Color is the camera's converted color frame (t0, the trigger and the output extent); Lit and
-// Unlit are the infrared strobe pair (t1 the lit frame, t2 the unlit frame kept before it); Painting is an optional
-// fourth frame (t3) — bound when ((boundMask & 4u) != 0) — a tracked or authored rectangle shown as a wall painting.
+// puck.probe.v1 kernel: Color is the camera's converted color frame (t8, the trigger and the output extent); Lit and
+// Unlit are the infrared strobe pair (t9 the lit frame, t10 the unlit frame kept before it); Painting is an optional
+// fourth frame (t11) — bound when ((boundMask & 4u) != 0) — a tracked or authored rectangle shown as a wall painting.
 // Lit-minus-unlit, scaled by gain, is the subject's illumination response: proportional to albedo * cos(theta) /
 // distance^2 under the strobe, so it falls off with distance from the camera and is ~0 on the background. The
 // response stands in for depth — a height field rising toward the camera as sqrt(response) — and its gradient gives
@@ -15,10 +15,10 @@
 // anchor unchanged. paintingX0..paintingY3 are frame coordinates in this same convention, in image corner order
 // top-left, top-right, bottom-right, bottom-left — the order ir-marker's channels use, so its corners bind directly.
 
-Texture2D<float4> Color : register(t0);
-Texture2D<float4> Lit : register(t1);
-Texture2D<float4> Unlit : register(t2);
-Texture2D<float4> Painting : register(t3);
+Texture2D<float4> Color : register(t8);
+Texture2D<float4> Lit : register(t9);
+Texture2D<float4> Unlit : register(t10);
+Texture2D<float4> Painting : register(t11);
 
 cbuffer ProbeConfig : register(b0) {
     float anchorX;
@@ -59,9 +59,9 @@ cbuffer ProbeFrame : register(b1) {
     uint boundMask;
 };
 
-RWStructuredBuffer<uint> Accumulate : register(u0);
-RWStructuredBuffer<float> Channels : register(u1);
-RWTexture2D<float4> Output : register(u2);
+RWStructuredBuffer<uint> Accumulate : register(u2);
+RWStructuredBuffer<float> Channels : register(u3);
+RWTexture2D<float4> Output : register(u4);
 
 #include "probe-accumulate.hlsli"
 

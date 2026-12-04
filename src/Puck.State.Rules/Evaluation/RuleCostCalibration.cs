@@ -26,8 +26,10 @@ namespace Puck.State.Rules;
 /// neighbourhood's rebuild spends keying, sorting and grouping points. Measured by <c>puck bench rules</c>' host leg. A
 /// host pass that evaluates a program (a flock affinity) runs on the rule evaluator and is priced at
 /// <paramref name="Binding"/> and <paramref name="Check"/>.</param>
-/// <param name="Growth">Picoseconds per arena growth unit (<see cref="ArenaReservation.Work"/>): copying, clearing and
-/// re-addressing a changed row's cells, or taking the change back.</param>
+/// <param name="Growth">Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row's cells,
+/// or taking the change back, measured against the work the storage performed
+/// (<see cref="StateArena.ReservationWorkCharged"/>) and applied to the price admission charges
+/// (<see cref="ArenaReservation.Price"/>), which bounds that work.</param>
 /// <param name="Build">What measured these figures (the device, the build's version and commit, the date), as the
 /// bench wrote it; absent for figures an author wrote by hand.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -168,7 +170,7 @@ public sealed record RuleCostCalibration(
         );
     }
     /// <summary>Returns what an arena growth of <paramref name="units"/> costs.</summary>
-    /// <param name="units">The growth units (<see cref="ArenaReservation.Work"/>).</param>
+    /// <param name="units">The growth units (<see cref="ArenaReservation.Price"/>).</param>
     /// <returns>The time.</returns>
     public RuleTime GrowthTime(long units) => RuleTime.FromPicoseconds(picoseconds: (RuleWork.Known(units: units) * Growth));
     /// <summary>Spells the figures as the <c>.puck</c> block a device profile carries.</summary>

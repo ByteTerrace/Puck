@@ -116,7 +116,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             emitters: [m_emitter],
             storage: SdfCompositionFrameSource.ProcessStorage
         ) { BuildsInBackground = buildsInBackground };
-        m_stamper = new WorldFrameStamper(read: () => (mirror.Span, mirror.Tick), source: FrameSource);
+        m_stamper = new WorldFrameStamper(read: () => (mirror.Span, mirror.Tick, mirror.Revision), source: FrameSource);
     }
 
     // Names the deliveries of the mirror each of the scene's frames was composed from.

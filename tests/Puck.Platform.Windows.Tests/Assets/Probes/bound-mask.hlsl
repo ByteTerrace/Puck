@@ -7,8 +7,8 @@ cbuffer ProbeFrame : register(b1) {
     uint boundMask;
 };
 
-RWStructuredBuffer<uint> Accumulate : register(u0);
-RWStructuredBuffer<float> Channels : register(u1);
+RWStructuredBuffer<uint> Accumulate : register(u2);
+RWStructuredBuffer<float> Channels : register(u3);
 
 [numthreads(8, 8, 1)]
 void accumulate(uint3 dispatchId : SV_DispatchThreadID) {

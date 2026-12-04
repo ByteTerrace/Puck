@@ -28,13 +28,13 @@ internal interface IProbeInputResolver {
     /// <summary>Gets the converted extent of a sensor's stream.</summary>
     (int Width, int Height) Extent(CameraSensor sensor);
 }
-/// <summary>The kernels attached to one host. Attachment is thread-safe; everything else runs on the host's worker: a
-/// camera graph's after a frame converts (<see cref="OnFrame"/>), the render adapter's host after a ring publishes
-/// (<see cref="OnPublications"/>). A pending kernel opens its <see cref="ProbeKernelInput.Ring"/> sockets, with the
-/// shared fence each ring's producer signals, and compiles once every
-/// <see cref="ProbeKernelInput.Sensor"/>/<see cref="ProbeKernelInput.StrobePair"/> socket resolves; a triggered kernel
-/// queues a wait for each bound ring slot's fence value ahead of its dispatch — a ring socket with no published slot
-/// yet runs unbound that cycle — and detached kernels release their native objects on this thread.</summary>
+/// <summary>The kernels attached to one camera graph's Direct3D 11 device. Attachment is thread-safe; everything else
+/// runs on the camera graph's worker after a frame converts (<see cref="OnFrame"/>). A pending kernel opens its
+/// non-trigger <see cref="ProbeKernelInput.Ring"/> sockets, with the shared fence each ring's producer signals, and
+/// compiles once every <see cref="ProbeKernelInput.Sensor"/>/<see cref="ProbeKernelInput.StrobePair"/> socket resolves;
+/// a triggered kernel queues a wait for each bound ring slot's fence value ahead of its dispatch — a ring socket with
+/// no published slot yet runs unbound that cycle — and detached kernels release their native objects on this
+/// thread.</summary>
 [SupportedOSPlatform("windows10.0.10240")]
 internal sealed unsafe class Win32ProbeKernelBench {
     /// <summary>The extension of the bytecode every bench's kernels are created from: Direct3D 11 <c>cs_5_0</c>
@@ -88,26 +88,9 @@ internal sealed unsafe class Win32ProbeKernelBench {
 
         return attachment;
     }
-    /// <summary>Runs every kernel whose trigger socket reads a camera sensor's frame, after that sensor's frame
-    /// converts.</summary>
-    public void OnFrame(CameraSensor sensor, long captureTimestamp, IProbeKernelDevice device, IProbeInputResolver resolver) => Run(
-        captureTimestamp: captureTimestamp,
-        device: device,
-        resolver: resolver,
-        sensor: sensor
-    );
-    /// <summary>Runs every kernel whose trigger socket reads a ring that has published since the kernel last ran.</summary>
-    public void OnPublications(IProbeKernelDevice device) => Run(
-        captureTimestamp: Stopwatch.GetTimestamp(),
-        device: device,
-        resolver: null,
-        sensor: null
-    );
-
-    // One pass over the attached kernels: a camera graph's (a sensor, whose kernels it runs) or the render adapter's
-    // host's (no sensor: the kernels whose trigger ring moved). The rendered host's kernels bind no sensor socket, so it
-    // has no resolver.
-    private void Run(CameraSensor? sensor, long captureTimestamp, IProbeKernelDevice device, IProbeInputResolver? resolver) {
+    /// <summary>Runs every kernel whose trigger socket reads <paramref name="sensor"/>'s frame, after that sensor's
+    /// frame converts.</summary>
+    public void OnFrame(CameraSensor sensor, long captureTimestamp, IProbeKernelDevice device, IProbeInputResolver resolver) {
         while (m_pending.TryDequeue(result: out var pending)) {
             m_attached.Add(item: pending);
         }
@@ -129,10 +112,7 @@ internal sealed unsafe class Win32ProbeKernelBench {
             }
             if (
                 attachment.Ended ||
-                !attachment.IsTriggered(
-                    sensor: sensor,
-                    version: out var triggerVersion
-                )
+                (attachment.Request.TriggerSensor != sensor)
             ) {
                 continue;
             }
@@ -168,10 +148,10 @@ internal sealed unsafe class Win32ProbeKernelBench {
                 for (var input = 0; (input < inputs.Count); input++) {
                     switch (inputs[input]) {
                         case ProbeKernelInput.Sensor sensorInput: {
-                                var view = (resolver?.Resolve(
+                                var view = resolver.Resolve(
                                     sensor: sensorInput.Kind,
                                     previous: false
-                                ) ?? 0);
+                                );
 
                                 views[cursor] = view;
                                 cursor += 1;
@@ -185,14 +165,14 @@ internal sealed unsafe class Win32ProbeKernelBench {
                                 break;
                             }
                         case ProbeKernelInput.StrobePair strobeInput: {
-                                var lit = (resolver?.Resolve(
+                                var lit = resolver.Resolve(
                                     sensor: strobeInput.Kind,
                                     previous: false
-                                ) ?? 0);
-                                var unlit = (resolver?.Resolve(
+                                );
+                                var unlit = resolver.Resolve(
                                     sensor: strobeInput.Kind,
                                     previous: true
-                                ) ?? 0);
+                                );
 
                                 views[cursor] = lit;
                                 views[(cursor + 1)] = unlit;
@@ -243,9 +223,7 @@ internal sealed unsafe class Win32ProbeKernelBench {
 
                 try {
                     if (attachment.Kernel is null) {
-                        var (width, height) = ((attachment.Request.TriggerRing is { } triggerRing)
-                            ? (triggerRing.Width, triggerRing.Height)
-                            : resolver!.Extent(sensor: attachment.Request.TriggerSensor!.Value));
+                        var (width, height) = resolver.Extent(sensor: attachment.Request.TriggerSensor!.Value);
 
                         attachment.Kernel = new Win32D3D11ProbeKernel(
                             context: ((nint)device.Context),
@@ -282,8 +260,6 @@ internal sealed unsafe class Win32ProbeKernelBench {
                     } finally {
                         device.Leave();
                     }
-
-                    attachment.TriggerVersion = triggerVersion;
                 } catch (Exception exception) {
                     attachment.Kernel?.Dispose();
                     attachment.Kernel = null;
@@ -341,16 +317,8 @@ internal sealed unsafe class Win32ProbeKernelBench {
         m_attached.Clear();
     }
 
-    private static void ReleaseRingResources(nint[]?[] textures, nint[]?[] views) => ReleaseRingResources(
-        release: static resource => Win32D3D11.Release(value: resource),
-        textures: textures,
-        views: views
-    );
-    // Release views first because each view retains its texture. Each released slot is zeroed in place so a caller
-    // holding the same array (Attachment publishes textures/views before it knows whether the open will succeed) can
-    // read the release back. The injected release action is the smallest pure seam that lets a law prove partially
-    // populated acquisition arrays drain completely and in dependency order.
-    private static void ReleaseRingResources(nint[]?[] textures, nint[]?[] views, Action<nint> release) {
+    // Release views first because each view retains its texture.
+    private static void ReleaseRingResources(nint[]?[] textures, nint[]?[] views) {
         foreach (var slots in views) {
             if (slots is null) {
                 continue;
@@ -358,7 +326,7 @@ internal sealed unsafe class Win32ProbeKernelBench {
 
             for (var index = 0; (index < slots.Length); index++) {
                 if (slots[index] != 0) {
-                    release(obj: slots[index]);
+                    Win32D3D11.Release(value: slots[index]);
                     slots[index] = 0;
                 }
             }
@@ -371,7 +339,7 @@ internal sealed unsafe class Win32ProbeKernelBench {
 
             for (var index = 0; (index < slots.Length); index++) {
                 if (slots[index] != 0) {
-                    release(obj: slots[index]);
+                    Win32D3D11.Release(value: slots[index]);
                     slots[index] = 0;
                 }
             }
@@ -402,8 +370,6 @@ internal sealed unsafe class Win32ProbeKernelBench {
         public bool IsEnded => m_ended;
         public SharedFenceOrder Order => (Kernel?.Order ?? SharedFenceOrder.Pending);
         public bool RingResourcesOpened => m_ringResourcesOpened;
-        /// <summary>Gets or sets the trigger ring's publication count at the kernel's last cycle.</summary>
-        public long TriggerVersion { get; set; }
 
         public void ApplyPendingConstants() {
             if (
@@ -440,25 +406,6 @@ internal sealed unsafe class Win32ProbeKernelBench {
                 value: fault
             );
             m_ended = true;
-        }
-        /// <summary>Returns whether this pass triggers the kernel: a camera graph's pass when the trigger socket reads
-        /// its sensor, the rendered host's pass (no sensor) when the trigger ring has published since the kernel last
-        /// ran.</summary>
-        public bool IsTriggered(CameraSensor? sensor, out long version) {
-            if (sensor is { } frameSensor) {
-                version = 0L;
-
-                return (Request.TriggerSensor == frameSensor);
-            }
-            if (Request.TriggerRing is not { } triggerRing) {
-                version = 0L;
-
-                return false;
-            }
-
-            version = triggerRing.Slots.Version;
-
-            return (version != TriggerVersion);
         }
         /// <summary>Opens every declared <see cref="ProbeKernelInput.Ring"/> socket's shared targets, their
         /// shader-resource views and the shared fence its producer signals on the host's device — once per attachment,
@@ -498,6 +445,10 @@ internal sealed unsafe class Win32ProbeKernelBench {
                     views[index] = openedViews;
 
                     for (var slot = 0; (slot < handles.Count); slot++) {
+                        if (handles[slot] == 0) {
+                            throw new InvalidOperationException(message: $"ring socket {index} slot {slot} is on the render device and exports no shared handle to a camera kernel");
+                        }
+
                         using var handle = new SafeFileHandle(
                             ownsHandle: false,
                             preexistingHandle: handles[slot]
@@ -579,13 +530,8 @@ internal sealed unsafe class Win32ProbeKernelBench {
 
             m_ringResourcesOpened = true;
         }
-        /// <summary>Gets the opened textures for the ring socket at <paramref name="index"/>, with the same
-        /// zeroed-after-release contract as <see cref="RingViews"/>.</summary>
-        public nint[]? RingTextures(int index) => m_ringTextures[index];
-        /// <summary>Gets the opened shared-resource views for the ring socket at <paramref name="index"/> — zeroed
-        /// entries once <see cref="RingResourcesOpened"/> reports <see langword="false"/> after a partial-open
-        /// failure released them — or <see langword="null"/> when that socket is not a ring or nothing has opened
-        /// yet.</summary>
+        /// <summary>Gets the opened shared-resource views for the ring socket at <paramref name="index"/>, or
+        /// <see langword="null"/> when that socket is not a ring or nothing has opened yet.</summary>
         public nint[]? RingViews(int index) => m_ringViews[index];
         public void SetConstants(ReadOnlyMemory<byte> constants) {
             if (Kernel is { } kernel) {

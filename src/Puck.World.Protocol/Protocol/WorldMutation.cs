@@ -310,6 +310,24 @@ public abstract record WorldMutation(Principal Principal) {
     /// ignored.</param>
     [MutationKind(ordinal: 38, section: WorldSection.Grants)]
     public sealed record RemoveGrant(Principal Principal, WorldGrant Target) : WorldMutation(Principal);
+    /// <summary>Upserts an admission row (<see cref="WorldDefinition.Admission"/>) — replaces the row admitting the same
+    /// identity (<see cref="WorldRowKeys.Admission"/>) or appends one. Applies live: the running authority admits the
+    /// identity from the tick it installs, and a connected peer already verified under the replaced row is
+    /// re-authorized against the new one, as a document replacement re-authorizes it. Operator-only
+    /// (<see cref="WorldSectionFacts.IsOperatorOnly"/>).</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="Entry">The whole admission row.</param>
+    [MutationKind(ordinal: 82, section: WorldSection.Admission)]
+    public sealed record UpsertAdmission(Principal Principal, WorldAdmissionEntry Entry) : WorldMutation(Principal);
+    /// <summary>Removes every admission row admitting <paramref name="Domain"/> and <paramref name="Subject"/> — both
+    /// arrival halves of a federated namespace together. Rejected if no row matches. Applies live: a connected peer
+    /// verified under a removed row loses every grant it holds when the removal installs, and its transport owner
+    /// closes the connection at its next credential check.</summary>
+    /// <param name="Principal">The acting identity.</param>
+    /// <param name="Domain">The row's domain, exactly as authored.</param>
+    /// <param name="Subject">The subject the row pins, or <see langword="null"/> for a row that pins none.</param>
+    [MutationKind(ordinal: 83, section: WorldSection.Admission)]
+    public sealed record RemoveAdmission(Principal Principal, string Domain, string? Subject = null) : WorldMutation(Principal);
     /// <summary>Upserts a HUD panel row addressed by <see cref="WorldHudPanel.Id"/> — replaces the matching row or
     /// appends a new one. The panel's <see cref="WorldHudPanel.Elements"/> travel with it: this is the cross-row
     /// transaction boundary a whole panel (chrome + every child element) commits under, distinct from

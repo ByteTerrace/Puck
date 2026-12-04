@@ -70,8 +70,8 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// volume's jobs while it owes the views their first light (<see cref="SdfMeshIrradiance.OwesFirstLight"/>). False by
     /// default; a client owed only some of its work answers false and takes that work in its own owed take.</summary>
     bool OwesAll => false;
-    /// <summary>Gets whether the work the client owes the frame now is work an author awaits: an edit's or a reload's
-    /// bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
+    /// <summary>Gets whether the work the client owes the frame now is work an author awaits: a cold boot's, an edit's or a
+    /// reload's bakes, until they land. The service then sizes and admits its owed takes under the awaited share of the frame
     /// (<see cref="SdfGpuWork.AwaitedShare"/>). False by default.</summary>
     bool Awaited => false;
     /// <summary>Returns whether a taken job is convergence work of a holder standing on its floor rung (such as probe
@@ -738,7 +738,8 @@ public sealed class SdfGpuWork : IDisposable {
     // slot busy) has nothing to do until one of its own causes moves, so a pump or a wait's step of it does nothing else.
     // Invariant: every cause that can give a quiescent service work ends its quiescence before the next step reads it. The
     // causes and their doors: a job's completion (a slot's fence, read by Quiescent itself), a client's offer or a slot
-    // given back (Wake, which every client with work outside a frame calls, and SdfGpuWorkReadback.Revoke), the tables'
+    // given back (Wake, which every client with work outside a frame calls, and SdfGpuWorkReadback.Revoke), a retired
+    // background resource's release (SdfWorldTables.RetireBackgroundResource, whose one door wakes), the tables'
     // next upload (a new frame, a new program or a newly bindable World set: SdfWorldTables.Uploads), and a held frame
     // (a pump that is driven never rests). A clock-only cause sets the next wait through UntilDue.
     private int m_woken;

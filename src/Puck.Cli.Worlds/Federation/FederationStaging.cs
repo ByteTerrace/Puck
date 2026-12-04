@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
-using Puck.Attestation;
 using Puck.World;
 using Puck.World.Protocol;
 using Puck.World.Transpiler.Composition;
@@ -28,17 +27,18 @@ public readonly record struct FederationIdentity(string Domain, string PublicKey
         );
     }
 
-    /// <summary>The admission row a world pins this identity under: it trusts a claim this key signs as
-    /// <paramref name="subject"/>, and grants it nothing beyond that.</summary>
-    /// <param name="subject">The subject the identity's process signs as.</param>
+    /// <summary>The admission row a world pins this identity under (<see cref="WorldAdmissionEntry.Pin"/>): it trusts a
+    /// claim this key signs as <paramref name="subject"/>, vouches that the authority is reached at
+    /// <paramref name="endpoint"/> when one is given (<see cref="WorldAdmissionEntry.ReachedAt"/>), and grants nothing
+    /// beyond that.</summary>
+    /// <param name="subject">The subject the identity's process signs as, its authority namespace.</param>
+    /// <param name="endpoint">The <c>ip:port</c> the identity's process listens at, or <see langword="null"/> for a
+    /// process no traveller returns to.</param>
     /// <returns>The row.</returns>
-    public WorldAdmissionEntry Pin(string subject) => new(
-        Domain: Domain,
-        Mode: WorldAdmissionTrustMode.SignsDirectly,
-        Grants: [],
-        Subject: subject,
-        Algorithm: AttestationAlgorithms.EcdsaP256Sha256,
-        PublicKey: PublicKeyBase64
+    public WorldAdmissionEntry Pin(string subject, string? endpoint = null) => WorldAdmissionEntry.Pin(
+        endpoint: endpoint,
+        subject: subject,
+        subjectPublicKeyInfo: Convert.FromBase64String(s: PublicKeyBase64)
     );
 }
 

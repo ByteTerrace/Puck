@@ -669,7 +669,7 @@ choose the triggering seat's user world or split one allegedly atomic cohort acr
 For an ephemeral destination, passive observation neither mints a new generation on every lookup nor
 keeps a completed generation alive forever:
 
-1. the target issues a candidate on first scoped resolution;
+1. the target issues a candidate on first scoped resolution, minted only once its instance runs;
 2. display and entry reservations address that candidate;
 3. first committed entry claims it, and later entries in the scope join it;
 4. target-authored completion/abandonment policy makes it terminal once no entry reservation or
@@ -1046,7 +1046,10 @@ and otherwise its image) with an operator's, and requires an observer disclosure
 A row no scene reads, such as a sealed inbox, never refuses sharing; a row the scene does read, such
 as the card row the shedding table deals its faces from, does. The proof covers a range of the
 authority's deliveries and closes at the first delivery that differs or when the session stops
-observing, at a cut or when a checkpoint is restored. The window joins the scene the presentation keeps for
+observing, at a cut or when a checkpoint is restored. It holds from the last record the session's stream was handed
+and from the record of the authority's own fan-out it was settled in, whose records are numbered as a spanned stream's
+are (`WorldProofStart`), so a frame of either read before the change that made it true is refused even at the same
+tick, and the next frame read after it is covered without another step. The window joins the scene the presentation keeps for
 the destination's endpoint while the proof holds (`WorldInstanceHost.ShareOf`), and draws from it only on a
 frame whose own stamp of the deliveries it was composed from the proof covers
 (`WorldScreenBinder.FramesShared`), being paused otherwise; disclosure is never traded for the memory the shared residency saves, and
@@ -1056,10 +1059,17 @@ not, the window stays paused and the residency owes a preparation on every frame
 (`SdfWorldResidency.RefusePackedFrame`), so a window that is the residency's only reader is not left paused.
 
 A world presented from another authority's delivery learns what its screens observe from a relayed table
-(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the first tick of the unbroken run
-over which its authority found it so (`WorldRelayedSession.Since`), and the proof the presentation copies covers only that
-stream's generation from that tick. The authority relays the table ahead of every other record of a tick, so the table that
-withholds a session reaches the reader before any content of the tick that ended the run.
+(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the ordinal of the table
+record that opened the unbroken run over which its authority found it so (`WorldRelayedSession.Since`), and the proof the
+presentation copies (`WorldRelayedSession.Proof`, made by the one maker of every proof, `WorldSceneShare.Issue`)
+covers only images of that stream's generation read once that table was taken: a frame carries the ordinal of the latest record whose content its mirror had applied
+(`WorldFrameDelivery.Revision`), so an image delivered before the run opened is refused even at the same tick, as a
+paused world's edit delivers again at the tick it stands at. The authority relays the table ahead of every other record
+of a tick, so the table that withholds a session reaches the reader before any content of the tick that ended the run,
+and sends a snapshot after a table that opens a run whatever its cadence, so the run's first covered image follows at
+once. A cut forgets the table sent, so no run goes on across generations, and the generation's table goes between the
+record that opens it and the snapshot that completes it on every path that opens one, a restored checkpoint's primer
+included.
 
 A world's authority owns the sessions its screens and named infinity layers observe through.
 `WorldInstanceHost` opens one for every screen or placement face whose source is a session and every
@@ -1474,9 +1484,12 @@ restarts, and until then a source beside it keeps its doubt; routing that doubt 
 authority directory instead is [open work](../plans/open-items.md#transfers-federation-and-server). A desktop process installs no log, so
 its crossings live only as long as the process.
 
-Resolution and transfer are ordered authority events, not untaped host side effects. Generation ids
-issue from a counter in the target resolver's ordered domain, recorded before they are exposed—a
-pure function of event order. Wall time, UUIDs and discovery order never decide identity. A
+Resolution and transfer are ordered authority events, not untaped host side effects. A resolution
+issues a candidate generation from a counter in the target resolver's ordered domain, and the
+counter moves only when the candidate's instance comes to run, so a start that fails, an activation
+that adopts a running instance and a passive read leave it where it was. Each host row's checkpoint
+carries the resolver's generations for that instance and the counter, so a restored host mints what
+the uninterrupted one would: generation ids are a pure function of event order. Wall time, UUIDs and discovery order never decide identity. A
 remote-issued id enters the source as a verified foreign value at a named tape boundary.
 
 A departure is taped by its source where the source detached the body, and a rollback where it put

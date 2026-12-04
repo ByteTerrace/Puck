@@ -25,6 +25,17 @@ public sealed class SdfViewExposures {
     [System.Runtime.CompilerServices.InlineArray(6)]
     private struct LightRows { private Vector4 m_first; }
 
+    // A view's camera light: the open sky share and six-axis light it shows, and the easing from the light it held before
+    // (from TransitionAt, on the presentation clock), all seven values held together across a missed read.
+    private struct CameraLight {
+        internal float AirLight;
+        internal LightRows Light;
+        internal double? TransitionAt;
+        internal float HeldAirLight;
+        internal LightRows HeldLight;
+        internal SdfCameraSampleSource Last;
+    }
+
     private struct ViewState {
         internal float Ev100;
         internal float HeldEv;
@@ -39,13 +50,9 @@ public sealed class SdfViewExposures {
         internal float Multiplier;
         // The scale the view's stored light carries (SdfPhotometry.StoredLightScale), zero before the view first stages.
         internal float LightScale;
-        internal float AirLight;
-        internal LightRows Light;
-        internal double? SampleTransitionAt;
-        internal float HeldAirLight;
-        internal LightRows HeldLight;
-        internal bool Sampled;
-        internal SdfCameraSampleSource LastSample;
+        // The view's camera light, held under the reach of the sample it was read from: read only through the hold, so
+        // light the volume has dropped (an era's start, a withdrawal) is never shaded.
+        internal SdfCameraSampleHold<CameraLight> Camera;
         internal string? SampleSource;
         internal double StagedAt;
         internal long StagedFrame;
@@ -234,7 +241,9 @@ public sealed class SdfViewExposures {
             m_views[index].Generation++;
             m_views[index].SampleOwed = true;
             m_views[index].MeterOwed = true;
-            m_views[index].SampleTransitionAt = null;
+            if (m_views[index].Camera.TryRead(irradiance: irradiance, value: out var held) && (held.TransitionAt is not null)) {
+                _ = m_views[index].Camera.TryReplace(irradiance: irradiance, value: (held with { TransitionAt = null }));
+            }
         }
         if (!view.HasDisplayDemand) {
             var source = view.Elsewhere ? "elsewhere" : "undisplayed";
@@ -274,44 +283,50 @@ public sealed class SdfViewExposures {
     }
     // A view that holds a sample keeps it across a cut until the device answers the cut (TrySampleCamera's holding), then
     // eases from it, as it does when the volume's probes first replace a camera's own trace in a presented shot; a view
-    // with no sample takes its first at once. All seven values hold together across a missed read.
+    // with no sample takes its first at once. A held sample the volume has since dropped (CameraSampleReach) is no sample:
+    // the view shows none until the volume answers again, and eases from nothing it dropped.
     private void SampleCamera(int index, SdfMeshIrradiance irradiance, SdfViewSnapshot view, bool cut) {
         Span<Vector3> light = stackalloc Vector3[6];
+        ref var state = ref m_views[index];
+        var held = state.Camera.TryRead(irradiance: irradiance, value: out var camera);
 
-        var sampled = irradiance.TrySampleCamera(fresh: m_views[index].SampleOwed, holding: m_views[index].Sampled, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source);
+        var sampled = irradiance.TrySampleCamera(fresh: state.SampleOwed, holding: held, light: light, position: view.Camera.Position, skyVisibility: out var airLight, source: out var source, reach: out var reach);
 
         if (sampled) {
-            if (m_views[index].SampleOwed) {
+            if (state.SampleOwed) {
                 // A histogram recorded using the fallback light describes another picture. Let the first
                 // destination-lit image choose the new target, even inside the old target's dead band.
-                m_views[index].Generation++;
-                m_views[index].MeterOwed = true;
+                state.Generation++;
+                state.MeterOwed = true;
             }
-            if (!cut && m_views[index].Sampled && (m_views[index].SampleOwed ||
-                (source == SdfCameraSampleSource.Probes && m_views[index].LastSample == SdfCameraSampleSource.CameraTrace))) {
-                m_views[index].SampleTransitionAt = m_clock;
-                m_views[index].HeldLight = m_views[index].Light;
-                m_views[index].HeldAirLight = m_views[index].AirLight;
+            if (!cut && held && (state.SampleOwed ||
+                (source == SdfCameraSampleSource.Probes && camera.Last == SdfCameraSampleSource.CameraTrace))) {
+                camera.TransitionAt = m_clock;
+                camera.HeldLight = camera.Light;
+                camera.HeldAirLight = camera.AirLight;
             }
-            m_views[index].SampleOwed = false;
-            m_views[index].Sampled = true;
-            m_views[index].LastSample = source;
-            var share = m_views[index].SampleTransitionAt is { } start
+            state.SampleOwed = false;
+            camera.Last = source;
+            var share = camera.TransitionAt is { } start
                 ? m_exposure.Adapt(0f, 1f, (float)(m_clock - start))
                 : 1f;
-            if (share >= 1f) { m_views[index].SampleTransitionAt = null; }
-            m_views[index].AirLight = share < 1f ? float.Lerp(m_views[index].HeldAirLight, airLight, share) : airLight;
+            if (share >= 1f) { camera.TransitionAt = null; }
+            camera.AirLight = share < 1f ? float.Lerp(camera.HeldAirLight, airLight, share) : airLight;
             for (var axis = 0; axis < 6; axis++) {
                 var target = new Vector4(light[axis], 1f);
-                m_views[index].Light[axis] = share < 1f ? Vector4.Lerp(m_views[index].HeldLight[axis], target, share) : target;
+                camera.Light[axis] = share < 1f ? Vector4.Lerp(camera.HeldLight[axis], target, share) : target;
             }
+            state.Camera.Hold(reach: reach, value: camera);
         }
-        m_views[index].SampleSource = (source switch {
+        state.SampleSource = (source switch {
             SdfCameraSampleSource.Probes => "probes",
             SdfCameraSampleSource.CameraTrace => "camera-trace",
-            _ => (m_views[index].Sampled ? "held" : "none"),
+            _ => (held ? "held" : "none"),
         });
     }
+    // The view's camera light while the volume still reaches the sample it was read from, else none.
+    private CameraLight CameraOf(int view) =>
+        (((m_irradiance is { } irradiance) && m_views[view].Camera.TryRead(irradiance: irradiance, value: out var camera)) ? camera : default);
     // Takes the view's newest image reading, settled for the local adaptation it was shaded with, and moves the band: a
     // first reading initializes the meter. A new generation takes its own target even within the old dead
     // band. A meter already displayed approaches that target at its authored adaptation rate.
@@ -366,13 +381,14 @@ public sealed class SdfViewExposures {
     }
     /// <summary>Returns the share of the sky the air about a view's camera sees open, which scales the sky's in-scatter
     /// into the view's atmosphere, staging the view on its first read in the frame: one in the open, held at its last
-    /// sample while the volume cannot answer, and zero until the first sample.</summary>
+    /// sample while the volume cannot answer and still reaches that sample (<see cref="SdfMeshIrradiance.CameraSampleReach"/>),
+    /// and zero until the first sample and once the volume drops the one held.</summary>
     /// <param name="view">The view's index in the frame's views.</param>
     /// <returns>The share, in [0, 1]; zero for a view the frame does not hold.</returns>
     public float AirLightOf(int view) {
         if ((view < 0) || (view >= m_count)) { return 0f; }
         StageView(index: view);
-        return m_views[view].AirLight;
+        return CameraOf(view: view).AirLight;
     }
     /// <summary>Returns the scene luminance a view's image meter stands at, in nits, eased as its exposure is and held
     /// within its band, which the local adaptation measures each surface's illumination against, staging the view on its
@@ -388,18 +404,20 @@ public sealed class SdfViewExposures {
     }
     /// <summary>Writes the light a view's camera sample receives along each of its six axes (+X, -X, +Y, -Y, +Z, -Z), RGB
     /// in nits with W one, staging the view on its first read in the frame; held at its last sample while the volume
-    /// cannot answer, across a cut too, as the exposure holds. A surface no published probe answers reads it as one probe
-    /// at the camera.</summary>
+    /// cannot answer and still reaches that sample (<see cref="SdfMeshIrradiance.CameraSampleReach"/>), across a cut too,
+    /// as the exposure holds. A surface no published probe answers reads it as one probe at the camera.</summary>
     /// <param name="view">The view's index in the frame's views.</param>
-    /// <param name="rows">The six rows to fill; zero, W included, for a view the frame does not hold or whose camera
-    /// sample never read.</param>
+    /// <param name="rows">The six rows to fill; zero, W included, for a view the frame does not hold, whose camera
+    /// sample never read, or whose sample the volume has since dropped.</param>
     /// <exception cref="ArgumentException"><paramref name="rows"/> is shorter than six.</exception>
     public void LightOf(int view, Span<Vector4> rows) {
         if (rows.Length < 6) { throw new ArgumentException(message: "The camera sample's light is six rows.", paramName: nameof(rows)); }
         rows[..6].Clear();
         if ((view < 0) || (view >= m_count)) { return; }
         StageView(index: view);
-        ((ReadOnlySpan<Vector4>)m_views[view].Light).CopyTo(rows);
+        var camera = CameraOf(view: view);
+
+        ((ReadOnlySpan<Vector4>)camera.Light).CopyTo(rows);
     }
     /// <summary>Returns the <c>EV100</c> a view rendered at in the frame last staged, without staging it.</summary>
     /// <param name="view">The view's index in the frame's views.</param>
@@ -420,7 +438,7 @@ public sealed class SdfViewExposures {
             // A view without a fresh camera sample names what the sample waits for now.
             var wait = (((m_views[index].SampleSource is "none" or "held") && (m_irradiance is { } irradiance)) ? $" wait={irradiance.CameraSampleWait()}" : string.Empty);
 
-            lines.Add(item: $"view {index}: ev100={m_views[index].Ev100:0.00} multiplier={m_views[index].Multiplier:G4} stored=2^{MathF.Log2(x: ((m_views[index].LightScale > 0f) ? m_views[index].LightScale : 1f)):0} meter={reading} source={m_views[index].MeterSource} camera={m_views[index].SampleSource}{wait} air={m_views[index].AirLight:0.###}");
+            lines.Add(item: $"view {index}: ev100={m_views[index].Ev100:0.00} multiplier={m_views[index].Multiplier:G4} stored=2^{MathF.Log2(x: ((m_views[index].LightScale > 0f) ? m_views[index].LightScale : 1f)):0} meter={reading} source={m_views[index].MeterSource} camera={m_views[index].SampleSource}{wait} air={CameraOf(view: index).AirLight:0.###}");
         }
 
         return lines;

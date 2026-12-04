@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
 
@@ -62,9 +63,8 @@ public static partial class WorldPlacementStamper {
 
         var region = parts[shown];
         var edge = MathF.Max(x: MinimumTileEdge, y: (spacing * TileReliefCells));
-        var extent = (region.High - region.Low);
 
-        if (MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z)) <= edge) { return null; }
+        if (VectorFunctions.MaxComponent(value: (region.High - region.Low)) <= edge) { return null; }
 
         var overlap = new Vector3(value: (edge / TileOverlapShare));
         // The grid is anchored at the world origin, so an edit that moves the surface's box keeps every cell it still covers.

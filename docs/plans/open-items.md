@@ -131,7 +131,7 @@ over but this repository:
    owner agreed after talking it through:
    - **Confirm the menu rules land in the live gallery.** Growing a row now
      moves only that row (`StateArena.PlaceRow`), and its price
-     (`ArenaReservation.Work`) is what the row adds, so a player's first write
+     (`ArenaReservation.Price`) is what the row adds, so a player's first write
      to a per-player row is no longer refused for re-laying out the arena. Boot
      `worlds/gallery/gallery.puck` with two seats, `world.wait bakes`, and read
      that `world.rule.failures` counts no `MutationRejected` from the menu
@@ -753,10 +753,6 @@ take, is in [media and capture](#media-and-capture).
 see ranks at the top and has a lane on its cause; most are an instance of an
 item below, and fixing one closes that item too.
 
-- **The railing pane's crease:** `puck mesh audit --cpu` on
-  `gallery-rail-53125-11` reports three folds and one flipped triangle at the
-  balustrade's glass pane crease (`worlds/standard/architecture.puck`), no
-  open edges. Fix at its cause in the bake.
 - **Findings the walk's lanes handed back**, each owed a lane:
   - the gallery tree met three engine limits: boards gapped 10 mm under the
     78 mm bake cell leave open and non-manifold edges; a limb leaving the trunk
@@ -764,14 +760,6 @@ item below, and fixing one closes that item too.
     it; fringe leaves seen edge-on read as sticks. A CPU `mesh preview` or
     store audit of the tree takes about ten minutes, itself a rapid-iteration
     defect;
-  - `SdfFieldFormulas.RotatePlanePoint` reduces its angle twice (`Cos`, then
-    `Sin`); a vector-valued `SinCos` formula node lets every reader share one
-    reduction;
-  - the CPU dual answers `DualUncovered` for primitives the GPU dual covers by
-    local taps (regular polygon, star, convex polygon, path, glyph, sampled
-    region, sweep search) or analytically (ellipse, cell noise), so CPU and GPU
-    gradients differ near creases there: give the fixed-point dual the same
-    local-tap rule, or exact duals;
   - a cold `gallery-quick` reached 217 iterations in 600 s and measured no
     chapter (busy machine, no verdict): read the fresh World's boot and first
     bake from a timestamped log;
@@ -1982,11 +1970,8 @@ Next: fill the engine gaps first:
   and +4,000,000 m one key and bakes both at −2,097,152 m (a rounded
   component shares an out-of-range sentinel). Carry large offsets through the
   pose, key and uploaded rows, with absence represented independently.
-- [high] `puck mesh audit --cpu` now uses the fixed-point walk's exact
-  gradients (`SdfMeshCpuField`, `SdfFieldEvaluator.TryExactGradient`), but is
-  unconfirmed until CPU and D3D12 audits are compared again over the Moth's
-  groups; until then confirm a `--cpu` verdict against a store audit. Ops
-  without a fixed-point dual still tap (`cpu taps:` line).
+- [high] Compare the CPU and D3D12 mesh audits of the Moth's groups to confirm
+  the [CPU gradient walk](../rendering/sdf/reference/gradients-and-normals.md#the-cpus-gradients).
   `shape-groove-union` differs by field alone (32 folds and 20 flipped on CPU
   against 47 and 14 on the device): compare the two interpreters' groove-union
   arithmetic next.
@@ -4073,7 +4058,7 @@ private-install activation measurement.
 - [medium] A front that ends says why only on standard error: write the reason
   where an operator can read it later.
 - [low] The reported attachment loss on `world.reset`
-  (`WorldGrants.EndSessionsForRebuild` against `WorldControlCommandModule`'s
+  (`WorldGrants.EndSessions` against `WorldControlCommandModule`'s
   console endpoint).
 - [low] Operator writes still fire the `mutation.applied` cue; `world.grants`
   and `world.affordances` answer in one long line `puck_exec` cannot narrow.

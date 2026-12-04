@@ -13,6 +13,8 @@
     <ItemGroup>
         <ProjectReference Include="../../src/Puck.Vulkan/Puck.Vulkan.csproj" />
         <ProjectReference Include="../../src/Puck.Vulkan.Presentation/Puck.Vulkan.Presentation.csproj" />
+        <!-- Build order only: the capability law reads every SPIR-V module the World ships from its own Release output. -->
+        <ProjectReference Include="../../src/Puck.World/Puck.World.csproj" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
     <ItemGroup>
         <!-- The neutral group layouts the backends' planners and the spike's interfaces are held to. -->

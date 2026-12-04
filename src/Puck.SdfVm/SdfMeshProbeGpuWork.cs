@@ -68,13 +68,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private readonly List<(uint Geometry, int Walks)> m_selectNewer = [];
     private bool m_disposed;
     private bool m_stopping;
+    // The feedback table, made for one volume size (m_feedbackWords) and one epoch era (m_feedbackEra,
+    // SdfMeshIrradiance.EraOf); and whether its first clear is still owed.
+    // Invariant: a table holds probes of its own era alone, and no reader of it waits on a clear. Enforced at TryTake,
+    // the one door a query is admitted through: a relight of another size or era retires the table (the relayout below)
+    // and its own first relight makes a new one, which no view or job has read, so the clear that relight records needs
+    // no ordering after earlier reads; a camera sample or record read of another size or era is cancelled. A relight's
+    // era is its lighting's, and the jobs a past era began carry a geometry StartEra has advanced past, so they are
+    // cancelled before they reach the comparison (KeepsGpuPublication): the table never moves back to an era.
     private GpuRegion? m_feedback;
     private bool m_feedbackClearOwed;
-    // The epoch era (SdfMeshIrradiance.EraOf) of the relight whose clear of the feedback table last completed. A relight
-    // of another era clears the table before it writes, alone, so the table never holds a probe of an era before the one
-    // its writers relight under. Relights are taken in the order they began, so a relight of an earlier era never records
-    // after one of a later era's clear. Changed only by Complete, while the clearing relight runs alone.
-    private int m_clearedEra;
+    private int m_feedbackEra;
     // Whether a relayout's old feedback table waits in the tables' retirement, and the callback that clears this when the
     // retirement releases it.
     private bool m_feedbackRetiring;
@@ -293,20 +297,20 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         for (var index = (m_selectNewer.Count - 1); ((index >= 0) && (m_selectNewer[index].Geometry > row[0])); index--) { newer = m_selectNewer[index].Walks; }
         return (1L + ((long)newer * SdfMeshProbeDepth.HitCount));
     }
-    internal Task<Memory<uint>> CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, Vector4[] lighting, int words, int geometry, int window, uint[] result) =>
-        SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Geometry = geometry, Window = window, Result = result });
+    internal Task<Memory<uint>> CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, Vector4[] lighting, int words, int geometry, int window, int era, uint[] result) =>
+        SubmitAsync(new Job(scene.Acquire(), origins) { Input = new uint[] { 0 }, Lighting = lighting, CameraSample = true, VolumeWords = words, Geometry = geometry, Window = window, Era = era, Result = result });
     // One receiver can inspect eight corners at each of the three levels. No caller can ask this door for a volume.
     internal const int ReadRecordLimit = 8 * SdfMeshIrradianceProbe.Levels;
     // A read record's words: the cached relight output, the published record, then the slot's published traced-light list
     // (ReadListWord), copied from the volume's list plane.
     internal const int ReadRecordWords = ReadListWord + SdfMeshIrradianceProbe.LightWords;
     internal const int ReadListWord = SdfMeshProbeRelight.OutputWords + SdfMeshIrradianceProbe.ProbeWords;
-    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int geometry, int window, uint[]? result = null) {
+    internal Task<Memory<uint>> ReadRecords(SdfMeshIrradianceScene scene, int[] slots, uint[] cacheSlots, int words, int geometry, int window, int era, uint[]? result = null) {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(slots.Length, ReadRecordLimit);
         if (slots.Length != cacheSlots.Length) { throw new ArgumentException("Each record names its cached lighting slot."); }
         if (result is not null && result.Length < slots.Length * ReadRecordWords + 1) { throw new ArgumentException("The readback must hold every requested record.", nameof(result)); }
         return SubmitAsync(new Job(scene.Acquire(), new Vector4[slots.Length]) {
-            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Geometry = geometry, Window = window,
+            RecordSlots = slots, CacheSlots = cacheSlots, VolumeWords = words, Geometry = geometry, Window = window, Era = era,
             Result = result ?? new uint[slots.Length * ReadRecordWords + 1],
         });
     }
@@ -542,7 +546,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             if (TryTakeStructures(allowance: (allowance with { Seconds = Math.Min(val1: allowance.Seconds, val2: FrameAllowanceSeconds) }), job: out job, estimatedSeconds: out estimatedSeconds, tables: tables)) { return true; }
             if (!m_pending.TryPeek(out var pending)) { return Refused(reason: "none"); }
             if (!((pending.Batch is not null || pending.Selection || pending.CameraSample || pending.RecordSlots is not null) ? m_volume.KeepsGpuPublication(pending.Scene, pending.Geometry, pending.Window) : m_volume.KeepsGpuScene(pending.Scene)) ||
-                ((pending.CameraSample || pending.RecordSlots is not null) && (m_feedback is null || m_feedbackWords != pending.VolumeWords)) ||
+                ((pending.CameraSample || pending.RecordSlots is not null) && !HoldsFeedbackOf(query: pending)) ||
                 (pending.Commits && pending.Batch!.Failed)) {
                 m_pending.Dequeue();
                 m_waiting = null;
@@ -601,13 +605,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 return Refused(reason: "allowance");
             }
             pending.Meshes = meshes;
-            if (pending.Lighting is not null && !pending.Selection && !pending.CameraSample && (m_feedbackWords != pending.VolumeWords)) {
+            if (pending.Lighting is not null && !pending.Selection && !pending.CameraSample && !HoldsFeedbackOf(query: pending)) {
                 if (m_feedbackRefusedAt is { } refused && m_volume.Time.GetElapsedTime(refused) < SdfGpuWork.DeferralRetry) {
                     return Refused(reason: "feedback-refused");
                 }
-                // A relayout gives the old table back before it makes the new one, so the two never stand at once: the old
-                // retires once no job in flight records against it, and the new is made at the first take after the
-                // retirement released it (m_feedbackRetiring).
+                // A relayout, for a new size or a new era, gives the old table back before it makes the new one, so the
+                // two never stand at once within the device budget: the old retires once no job in flight records against
+                // it and no view's World set binds it (RetireBackgroundResource), and the new is made at the first take
+                // after the retirement released it (m_feedbackRetiring).
                 if (m_feedback is { } old) {
                     if (m_inFlight != 0) { return Refused(reason: "feedback-relayout"); }
                     m_feedback = null;
@@ -629,6 +634,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 }
                 m_feedback = replacement;
                 m_feedbackWords = pending.VolumeWords;
+                m_feedbackEra = pending.Era;
                 m_feedbackClearOwed = true;
             }
             m_feedbackRefusedAt = null;
@@ -677,9 +683,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (query.RecordSlots is not null) { return true; }
         if ((query.HitCapacity != 0) && (m_hitCacheOwed || m_hitCache.NeedsFit(HitCacheBytes(query.HitCapacity)))) { return true; }
         if (query.CameraSample) { return (m_cameraSampleCacheOwed || m_cameraSampleCache.NeedsFit(CameraSampleCacheBytes(query))); }
-        if (query.Batch is { } batch) { return (m_feedbackClearOwed || (query.Era != m_clearedEra) || (m_feedbackWords != query.VolumeWords) || m_batchOutput.NeedsFit(BatchOutputBytes(batch.Probes))); }
+        if (query.Batch is { } batch) { return (m_feedbackClearOwed || !HoldsFeedbackOf(query: query) || m_batchOutput.NeedsFit(BatchOutputBytes(batch.Probes))); }
         return false;
     }
+    // Whether the feedback table stands for a query's volume: made for its size and its era. Under the gate.
+    private bool HoldsFeedbackOf(Job query) => ((m_feedback is not null) && (m_feedbackWords == query.VolumeWords) && (m_feedbackEra == query.Era));
     // The bytes of the service's caches: the one statement of their sizes, which the residency's lighting reservation
     // reads too (SdfMeshIrradiance.Reserve).
     internal static ulong HitCacheBytes(uint capacity) => (ulong)capacity * SdfMeshProbeRelight.CacheWords * sizeof(uint);
@@ -744,10 +752,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         if (compute) { FitLights(bytes: (keys ? ((ulong)query.LightTables!.TotalWords * sizeof(uint)) : ((ulong)SdfMeshProbeLightMasks.HeaderWords * sizeof(uint)))); }
         originTable.Write<Vector4>(query.Origins.Span);
         // New device feedback reads as unwritten until measured batches commit. The first clear is exclusive and stays
-        // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage. The first
-        // relight of a new epoch era clears it the same way (m_clearedEra).
+        // owed until its fence completes; abandoning an unsubmitted clear never certifies initialized storage. The table
+        // is new (TryTake makes one for each size and era), so no earlier submission reads it and the clear waits on none.
         if (relight) {
-            if (m_feedbackClearOwed || (query.Era != m_clearedEra)) {
+            if (m_feedbackClearOwed) {
                 var buffer = m_feedback!.Buffer(0);
                 recording.Recorder.TransitionBuffer(recording.CommandBuffer, buffer.BufferHandle,
                     GpuAccess.None, GpuAccess.CopyWrite, GpuStage.TopOfPipe, GpuStage.Transfer);
@@ -1041,10 +1049,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var query = (Job)job;
         // The job ran: what it initialized stands.
         if (query.ClearsHitCache) { m_hitCacheOwed = false; }
-        if (query.ClearsFeedback) {
-            m_feedbackClearOwed = false;
-            m_clearedEra = query.Era;
-        }
+        if (query.ClearsFeedback) { m_feedbackClearOwed = false; }
         if (query.FillsCameraSampleCache) { m_cameraSampleCacheOwed = false; }
         // The masks the job keyed hold every slot's mask: the World sets bind them, unless a later growth replaced them.
         if ((query.KeyedLights is { } keyed) && ReferenceEquals(objA: keyed, objB: m_lights.Buffer)) {
@@ -1349,7 +1354,8 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // or null for the software walk.
         public long Serial;
         public Top? Top;
-        // A relight's epoch era (SdfMeshIrradiance.EraOf), whose first relight clears the feedback table (m_clearedEra).
+        // The epoch era (SdfMeshIrradiance.EraOf) of the volume a relight writes or a camera sample or record read reads:
+        // the feedback table it records against is made for it (HoldsFeedbackOf).
         public int Era;
     }
     // One relight batch's jobs share it: its probes, and whether a job of it was cancelled or handed back, which cancels

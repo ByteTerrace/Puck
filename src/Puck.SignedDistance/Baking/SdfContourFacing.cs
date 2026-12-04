@@ -12,8 +12,8 @@ namespace Puck.SignedDistance.Baking;
 /// each vertex stands for a surface patch of its cell, whose own sign-changing edges say which way that patch faces
 /// (<see cref="Patch"/>). Every stage that decides or moves a contour's geometry (the vertex placement and its settle,
 /// the diagonal a quad splits along, the field check's moves) holds its triangles to these directions through this
-/// type, rather than to vertex normals or to the triangles' own earlier facings, which are estimates a misplaced
-/// vertex has already turned.
+/// type. On a surface with direct crossing normals, a triangle can face along a grazing lattice edge and still
+/// fold back against the surface. The sampled normals resolve that case when its three corners agree.
 /// </summary>
 public static class SdfContourFacing {
     /// <summary>The triangle height as a share of its longest edge below which a triangle is a sliver.</summary>
@@ -81,10 +81,14 @@ public static class SdfContourFacing {
     /// <param name="patches">The sum of the three corners' patch facings (<see cref="Patch"/>), or zero where none is
     /// known, which passes every edge-on triangle.</param>
     /// <returns><see langword="true"/> unless the triangle faces in.</returns>
-    public static bool FacesOut(sbyte axis, (double X, double Y, double Z) a, (double X, double Y, double Z) b, (double X, double Y, double Z) c, (double X, double Y, double Z) patches) {
+    public static bool FacesOut(sbyte axis, (double X, double Y, double Z) a, (double X, double Y, double Z) b, (double X, double Y, double Z) c, (double X, double Y, double Z) patches) =>
+        FacesOutUsingLattice(axis, a, b, c, patches, out _);
+
+    private static bool FacesOutUsingLattice(sbyte axis, (double X, double Y, double Z) a, (double X, double Y, double Z) b, (double X, double Y, double Z) c, (double X, double Y, double Z) patches, out (double X, double Y, double Z) normal) {
         var (ux, uy, uz) = ((b.X - a.X), (b.Y - a.Y), (b.Z - a.Z));
         var (vx, vy, vz) = ((c.X - a.X), (c.Y - a.Y), (c.Z - a.Z));
         var (nx, ny, nz) = (((uy * vz) - (uz * vy)), ((uz * vx) - (ux * vz)), ((ux * vy) - (uy * vx)));
+        normal = (nx, ny, nz);
         var length = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
 
         if (!(length > 0.0)) { return true; }
@@ -108,8 +112,9 @@ public static class SdfContourFacing {
     /// <param name="positions">Three coordinates per vertex.</param>
     /// <param name="patches">Three components per vertex, its patch's facing (<see cref="Patch"/>); empty where none is
     /// known.</param>
+    /// <param name="normals">The vertices' sampled normals, when available.</param>
     /// <returns>Whether each split's triangles all face out (<see cref="FacesOut"/>).</returns>
-    public static (bool First, bool Second) Splits<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches) where T : IBinaryFloatingPointIeee754<T> {
+    public static (bool First, bool Second) Splits<T>(sbyte axis, ReadOnlySpan<int> quad, ReadOnlySpan<T> positions, ReadOnlySpan<T> patches, ReadOnlySpan<T> normals = default) where T : IBinaryFloatingPointIeee754<T> {
         Span<(double X, double Y, double Z)> corners = stackalloc (double X, double Y, double Z)[4];
         Span<(double X, double Y, double Z)> facings = stackalloc (double X, double Y, double Z)[4];
 
@@ -120,16 +125,37 @@ public static class SdfContourFacing {
             facings[corner] = (((at + 2) < patches.Length) ? (double.CreateChecked(value: patches[at]), double.CreateChecked(value: patches[(at + 1)]), double.CreateChecked(value: patches[(at + 2)])) : (0.0, 0.0, 0.0));
         }
         if (quad[2] == quad[3]) {
-            var faces = Faces(a: 0, axis: axis, b: 1, c: 2, corners: corners, facings: facings);
+            var faces = Faces(a: 0, axis: axis, b: 1, c: 2, corners: corners, facings: facings, normals: normals, quad: quad);
 
             return (faces, faces);
         }
 
         return (
-            (Faces(a: 0, axis: axis, b: 1, c: 2, corners: corners, facings: facings) && Faces(a: 0, axis: axis, b: 2, c: 3, corners: corners, facings: facings)),
-            (Faces(a: 0, axis: axis, b: 1, c: 3, corners: corners, facings: facings) && Faces(a: 1, axis: axis, b: 2, c: 3, corners: corners, facings: facings))
+            (Faces(a: 0, axis: axis, b: 1, c: 2, corners: corners, facings: facings, normals: normals, quad: quad) && Faces(a: 0, axis: axis, b: 2, c: 3, corners: corners, facings: facings, normals: normals, quad: quad)),
+            (Faces(a: 0, axis: axis, b: 1, c: 3, corners: corners, facings: facings, normals: normals, quad: quad) && Faces(a: 1, axis: axis, b: 2, c: 3, corners: corners, facings: facings, normals: normals, quad: quad))
         );
     }
-    private static bool Faces(sbyte axis, ReadOnlySpan<(double X, double Y, double Z)> corners, ReadOnlySpan<(double X, double Y, double Z)> facings, int a, int b, int c) =>
-        FacesOut(a: corners[a], axis: axis, b: corners[b], c: corners[c], patches: (((facings[a].X + facings[b].X) + facings[c].X), ((facings[a].Y + facings[b].Y) + facings[c].Y), ((facings[a].Z + facings[b].Z) + facings[c].Z)));
+    private static bool Faces<T>(sbyte axis, ReadOnlySpan<(double X, double Y, double Z)> corners, ReadOnlySpan<(double X, double Y, double Z)> facings,
+        int a, int b, int c, ReadOnlySpan<T> normals, ReadOnlySpan<int> quad) where T : IBinaryFloatingPointIeee754<T> {
+        if (!FacesOutUsingLattice(a: corners[a], axis: axis, b: corners[b], c: corners[c],
+            patches: (((facings[a].X + facings[b].X) + facings[c].X), ((facings[a].Y + facings[b].Y) + facings[c].Y), ((facings[a].Z + facings[b].Z) + facings[c].Z)),
+            normal: out var face)) { return false; }
+        if (normals.IsEmpty) { return true; }
+
+        static (double X, double Y, double Z) At(ReadOnlySpan<T> normals, int corner) {
+            var at = (3 * corner);
+            return (double.CreateChecked(normals[at]), double.CreateChecked(normals[at + 1]), double.CreateChecked(normals[at + 2]));
+        }
+        static double Dot((double X, double Y, double Z) left, (double X, double Y, double Z) right) =>
+            ((left.X * right.X) + (left.Y * right.Y) + (left.Z * right.Z));
+
+        // A crossing's axis can point nearly along a curved surface. If three corner normals agree within sixty
+        // degrees, a triangle that faces against every one has folded within that surface patch.
+        var na = At(normals, quad[a]);
+        if (Dot(face, na) >= 0.0) { return true; }
+        var nb = At(normals, quad[b]);
+        if (Dot(face, nb) >= 0.0 || Dot(na, nb) < 0.5) { return true; }
+        var nc = At(normals, quad[c]);
+        return Dot(face, nc) >= 0.0 || Dot(na, nc) < 0.5 || Dot(nb, nc) < 0.5;
+    }
 }

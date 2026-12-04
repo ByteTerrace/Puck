@@ -181,7 +181,6 @@ public sealed class WorldTransferBoundary {
             Counterpart = null,
             Members = members,
             ReturnsToOrigin = false,
-            SourceEndpoint = null,
         };
         return null;
     }

@@ -947,6 +947,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     public int MeasuredCells { get; private set; }
     /// <summary>Gets the coarse cells contoured at the fine spacing: the measured cells and every cell touching one.</summary>
     public int RefinedCells { get; private set; }
+    /// <summary>Gets the fine samples <see cref="RefinePlanned"/> named, by why the measured cell that first named each
+    /// was measured: a sheet or gap thinner than a cell crosses it, two separate patches cross it, or a region asks
+    /// its detail there; zeros until it has run.</summary>
+    public (long Thin, long Patches, long Region) FineCauses { get; private set; }
     /// <summary>Gets the spacing the contour's finest cells have along each axis, in world units.</summary>
     public Vector3 ContourCell => (m_cell / m_factor);
     /// <summary>Returns the narrowest spacing, in world units, of the contour cell that holds <paramref name="point"/>:
@@ -1639,6 +1643,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         m_refined.Resize(length: cellCount, clear: true, preserve: false);
         var measuredCount = 0;
         var refinedCount = 0;
+        // The fine samples first measured for a thin cell, a cell two patches cross, and a region's cell (FineCauses).
+        long fineThin = 0, fineEssential = 0, fineRegion = 0;
 
         for (var z = 0; (z < cellsZ); z++) {
             for (var y = 0; (y < cellsY); y++) {
@@ -1714,6 +1720,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
                                     if ((held < 0) && ((lx % stride) == 0) && ((ly % stride) == 0) && ((lz % stride) == 0)) {
                                         held = samples++;
+                                        if (thinSplit[cell]) { fineThin++; } else if (essential[cell]) { fineEssential++; } else { fineRegion++; }
                                         _ = EarlierHolder(cellSpan: cellSpan, lx: lx, ly: ly, lz: lz, slotSpan: slotSpan, split: split, x: x, y: y, z: z, given: held);
                                     }
                                     slotSpan[at] = held;
@@ -1790,6 +1797,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         FreePlan(thin: false);
         MeasuredCells = measuredCount;
         RefinedCells = refinedCount;
+        FineCauses = (fineThin, fineEssential, fineRegion);
         var fineSamples = m_fineKeys.Length;
 
         System.Diagnostics.Debug.Assert(condition: (fineSamples <= m_planFine), message: "The plan's count bounds the fine samples it measures.");

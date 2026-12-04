@@ -26,6 +26,8 @@ namespace Puck.World.Server;
 /// <param name="Guests">The source namespaces the door admitted as guests' sessions of a closed rewind group and that
 /// still hold a row, in ordinal order. The restored ledger drops a session's rows when it holds nothing live by this
 /// mark, whether or not the world that restores it has a boundary.</param>
+/// <param name="Departures">Every traveller the authority sent away and has not landed again since, with the ownership
+/// epoch it left at, oldest first: the evidence a return to this authority lands by.</param>
 [WireRecord(Check = nameof(CheckCustody))]
 public sealed partial record WorldTransferEscrowCheckpoint(
     [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<WorldTransferLeaseCheckpoint> Leases,
@@ -39,7 +41,8 @@ public sealed partial record WorldTransferEscrowCheckpoint(
     [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<(string SourceAuthority, ulong Floor)> Floors,
     [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<WorldCrossingRecord>? Custody = null,
     [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string>? RewindBaseline = null,
-    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string>? Guests = null
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows, StringCap = WireLimits.MaxStringBytes)] IReadOnlyList<string>? Guests = null,
+    [WireSent(Cap = WorldTransferEscrowCheckpoint.MaxRows)] IReadOnlyList<(WorldEntityAddress Incarnation, ulong Epoch)>? Departures = null
 ) {
     /// <summary>The most rows one escrow table holds. Every row is keyed by a body index, a traveler incarnation or a
     /// source this authority admitted a traveler from, or by a transfer key whose cohort holds one, so no table outgrows
@@ -56,6 +59,8 @@ public sealed partial record WorldTransferEscrowCheckpoint(
         }
     }
 
+    /// <summary>Gets every traveller the authority sent away and has not landed again since, oldest first.</summary>
+    public IReadOnlyList<(WorldEntityAddress Incarnation, ulong Epoch)> Departures { get; init; } = (Departures ?? []);
     /// <summary>Gets the source namespaces admitted as guests' sessions that still hold a row.</summary>
     public IReadOnlyList<string> Guests { get; init; } = (Guests ?? []);
     /// <summary>Gets every custody record the authority folded, in fold order.</summary>

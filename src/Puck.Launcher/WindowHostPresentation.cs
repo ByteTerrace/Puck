@@ -609,9 +609,11 @@ public sealed class WindowHostPresentation {
                                     surface: surface
                                 );
 
+                                // The presenter's one answer, whether a frame reached the swap chain, settles both the
+                                // replacement still owed and whether the swap chain has a present to pace (wait below).
                                 if (presents) {
-                                    if (m_presenter.Present(surface: surface)) { m_replacementOwed = false; }
-                                    presented = true;
+                                    presented = m_presenter.Present(surface: surface);
+                                    if (presented) { m_replacementOwed = false; }
                                 }
 
                                 m_timeline.Mark(phase: HostFramePhase.Present);
@@ -690,7 +692,8 @@ public sealed class WindowHostPresentation {
                         // leads the target slightly (PresentPacingDecision.SwapChainTimerLead), so where the display
                         // refreshes at its fixed signal the wait ends at or after each grid point and the timer adds nothing,
                         // and where it shows frames as they arrive the wait ends at once and the grid holds the target.
-                        // An iteration that presented nothing (a minimized window) has no present for the swap chain to pace.
+                        // An iteration that presented nothing (a minimized window, or a surface the presenter skipped) has
+                        // no present for the swap chain to pace.
                         // The wait services background work only until the refresh the swap chain is expected to accept the
                         // next frame on, one period after it accepted this one, so no service holds the frame past it.
                         if (

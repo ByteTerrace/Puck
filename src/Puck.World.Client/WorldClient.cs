@@ -418,8 +418,16 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// with a snapshot, so every frame read in it reads that snapshot's poses; read it before <see cref="Tick"/>.</summary>
     public WorldStreamSpan Span => new(Closed: false, Generation: Volatile.Read(location: ref m_spanGeneration), Ordinal: 0L, Stream: m_spanStream);
 
+    /// <summary>Gets the client's image revision: the ordinal of the latest record of <see cref="Span"/> whose content the
+    /// client has applied, a document, rows, values or a snapshot; zero before any, and from the moment a span ends until
+    /// the next span's first snapshot is applied. It moves only after a record's content is applied, so a reader that
+    /// reads <see cref="Span"/>, then this, then the content reads content at least as new as the revision
+    /// (<see cref="WorldFrameDelivery.Revision"/>).</summary>
+    public long Revision => Interlocked.Read(location: ref m_revision);
+
     private ulong m_spanStream;
     private long m_spanGeneration;
+    private long m_revision;
     // The client's one door: every record passes it on its stamp before anything the record carries is applied, so a
     // record of a replaced timeline never moves the client, and the first record of the next one runs WithdrawSpan
     // before it is applied.
@@ -1414,6 +1422,15 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             engineTick: m_engineTick,
             tick: m_tick
         );
+        Applied(stream: in stream);
+    }
+    // Publishes the revision a record's applied content stands at, after it is applied, while the record belongs to the
+    // span frames read (Span). A record of a span Span has not moved to yet leaves the revision where the span's end put
+    // it, zero, until the snapshot that moves Span publishes its own.
+    private void Applied(in WorldStreamStamp stream) {
+        if ((stream.Stream == m_spanStream) && (stream.Generation == Volatile.Read(location: ref m_spanGeneration))) {
+            _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
+        }
     }
     /// <inheritdoc/>
     /// <remarks>Rows that move placements alone are judged as a state delivery that moved them is
@@ -1434,6 +1451,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             NotePlacementChange(change: change, holdings: holdings, solid: solid);
         }
         BeginVersion(version);
+        Applied(stream: in stream);
     }
     // Moves the revision a placement change asks for: a sweep that moved only holdings leaves the composition to the
     // scene, which presents a row whose every response it keeps at hand by its copies and composes again only for the
@@ -1468,6 +1486,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // Frames read until that snapshot keep the old poses under the old span (Span moves with the snapshot), so no
     // frame pairs a pose of one timeline with the other.
     private void WithdrawSpan() {
+        _ = Interlocked.Exchange(location1: ref m_revision, value: 0L);
         m_poses.Restart();
         m_solidScales.Restart();
         m_nets.Restart();
@@ -1643,6 +1662,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             // Published after the tick, so a reader that sees the new span sees the span's own tick.
             Volatile.Write(location: ref m_spanGeneration, value: stream.Generation);
         }
+        // After the span, so a reader that sees this snapshot's revision sees its span.
+        _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
         m_engineTick = snapshot.EngineTick;
         StepTicks = snapshot.StepTicks;
         m_arrivalTimestamp = WorldDeliveryClock.Arrival;
@@ -1684,6 +1705,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         BeginVersion(version: version);
         m_stateMirror.Refresh(notifyDelivery: false, stamp: in stamp);
+        Applied(stream: in stream);
     }
 
     // Records the version a document was delivered at. A different activation is a different world: the state mirror
