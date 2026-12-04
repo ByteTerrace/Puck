@@ -730,6 +730,12 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         packedNormal = sdfVisibilityPackNormal(normal);
     }
 
+    // The rate survey starts here, so its reads overlap the phases below; their barriers publish its anchors (`fenced`).
+    bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
+    uint2 rateKeys = uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask));
+    bool rateSmooth = sdfViewsRateSurveyBegin(rateDecides, local, active, hit, rateKeys, surfacePoint, value.normal, resolved);
+    bool fenced = false;
+
     uint aoRate = max((passGroup.surfaceQuality.x & 0xFFu), 1u);
     uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
     uint shadowSearchRate = max((passGroup.surfaceQuality.y & 0xFFu), 1u);
@@ -756,6 +762,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
             sdfSurfaceBuildCells(pixel, local, lane, aoRate, hit, meshHit.t, surfacePoint, packedNormal, face);
             builtCellRate = aoRate;
+            fenced = true;
             if ((lane < cellCount) && (sdfSurfaceCellPixel[lane] != 0xFFFFFFFFu)) {
                 uint slot;
 
@@ -841,6 +848,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             // occlusion's blend above, a preceding role's penumbra) when this one resets them: without this barrier a
             // pixel's penumbra read a reset cell at random and its shadow flipped between frames on unchanged inputs.
             GroupMemoryBarrierWithGroupSync();
+            fenced = true;
             if (lane == 0u) {
                 sdfSurfaceFilterFlag = 0u;
                 sdfSurfaceQueueCount = 0u;
@@ -1010,8 +1018,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (active) {
         sdfStoreVisibilityRecord(worldVisibilityRecord(pixel, viewIndex), value);
     }
-    sdfViewsRateSurvey(sdfPixelAt(view, pixel, viewIndex), local, hit,
-        uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask)), surfacePoint, value.normal, resolved);
+    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateKeys, surfacePoint, value.normal, rateSmooth,
+        view.position.xyz, pixelFootprint);
 }
 
 #endif

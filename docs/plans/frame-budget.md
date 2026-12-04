@@ -214,7 +214,87 @@ tile's sampled pixel is the one views shades: one function
 3. *Sixteen lanes a tile.* Pack a quarter tile's filter four tiles a group as
    views does, behind a scatter before the filter, so its taps cost a quarter
    on every wave size. Blocked on the light lists, which one tile's 64 lanes
-   build together (`sdfViewsTileLights`); they need a sub-tile form first.
+   build together (`sdfViewsTileLights`); they need a sub-tile form first
+   (below).
+
+**The survey costs what it reads.** On the RTX 4070 at 2560×1440 the survey
+added about 0.3 ms to `surface` against the 0.1 ms the step allowed, and the
+filter did not fall, since a quarter tile's group still runs 64 lanes. Read
+from the quarter gate's kernel, the survey ran after the shadows, at the
+group's tail, as a chain of memory waits the whole group sat through:
+
+- the first barrier waited on one lane a tile walking the anchor's draw
+  (`sdfMeshDrawUnmoved`: its flags, then two sets of pose words, then its
+  slot's rows) and then loading its material, wait after wait, while 255 lanes
+  idled;
+- every lane then read the history's receiver word and, behind it, the
+  identity word, two waits in a row;
+- up to 64 lanes then narrowed one group word with an atomic each, and a
+  second barrier waited for them before the anchor wrote the tile's word;
+- the draw's resolved record stayed live across the shadow phase to feed the
+  first step, and the tail rebuilt the camera ray (`sdfPixelAt`) for the ray's
+  origin alone.
+
+The surface group is register-heavy, so few groups share a multiprocessor and
+those waits are not hidden by other work.
+
+*The change.* The survey starts as soon as the record's identity, material,
+point and normal are known, ahead of the occlusion phase
+(`sdfViewsRateSurveyBegin`): the anchor's lane writes the tile's anchor and its
+own word to group memory, and every hit lane reads its two history words in one
+round and keeps one bool, whether it reprojects smooth. The occlusion's and the
+shadows' own barriers publish the anchor; a quality whose phases run no barrier
+takes one at the tail. The tail (`sdfViewsRateSurveyEnd`) compares each lane
+with its anchor, ORs a tile's cleared bits across the wave
+(`WaveActiveBitOr`), lands one group atomic a tile a wave, and one barrier
+later the anchor writes the word. The waits overlap the occlusion and shadow
+work; the tail holds one barrier rather than two; nothing of the draw's record
+outlives the record's own fields. The price: a hit pixel of a tile whose anchor
+is not still (a screen, a glossy lobe, a moving draw) now reads its two history
+words too, where before it read none. No pass, dispatch or resource is added,
+and the surveyed word is the same bit for bit: the anchor's word narrowed by
+every lane's test, which the filter reads unchanged.
+
+*Checks.*
+
+- The surface detail row `rate-survey` (`world.counters gpu pass
+  sdf.world$surface`) reads the tiles surveyed as steps and the hit pixels that
+  read the history as texels; at the gallery spawn with `high` the steps read
+  every tile of the render extent, at least the filter's `rate-tiles` steps,
+  and both rows read zero after `world.views-rate 1`.
+- RADV kernel statistics for `sdf-world-surface` (`puck kernel-statistics
+  --kernel sdf-world-surface`): registers no higher than at the quarter gate,
+  no spill. The survey's tail runs one barrier where the occlusion or shadows
+  fenced (every shipped quality) and two only where neither phase ran one.
+- `world.gpu-timing` `surface` with the rate on against `world.views-rate 1`,
+  same World and window: under 0.1 ms apart.
+
+**The light lists' sub-tile form** (step 3's prerequisite; designed, not
+built). `sdfViewsTileLights` builds one tile's lists with a 64-lane group:
+group words for the depth span, the two boxes, the least received light, the
+probe-occlusion intersection and the two lists' counts, the two 256-entry
+cluster lists (`SDF_CLUSTER_LIGHTS_BUFFER`), the rank sort
+(`sdfClusterLightsSort`) and the occluder narrowing
+(`sdfClusterNarrowOccluders`), every loop striding 64 lanes. The sub-tile form
+keeps that one implementation and makes its span a compile-time pair:
+`SDF_LIGHT_TILE_LANES` lanes a tile (64, or 16 for a quarter tile's sixteen
+sampled pixels) and `SDF_LIGHT_TILES_PER_GROUP` tiles a group (1 or 4). Every
+group word becomes an array a tile slot (`lane / SDF_LIGHT_TILE_LANES`), every
+strided loop strides `SDF_LIGHT_TILE_LANES` from the lane's index within its
+tile, and the barriers stay group-wide, so four tiles run the builder in
+lockstep and every lane reaches every barrier. The fixed 64-lane spans that
+remain move onto the stride: the probe ring's 36 cells (three turns of 16
+lanes), the tile shares' 64 words (four a lane), the sort's four slots a lane
+(sixteen a lane at 16), the list append (`PUCK_DEFINE_GROUP_APPEND`, already
+per list, taking the slot's list pair). The glass stage, which shares the sort
+and the narrowing, keeps one tile a group. Group memory: four tiles' lists are
+8 KiB beside the window, read from the kernel's `shared` statistic before the
+filter's quarter kernel is specialized. *Checks:* the full-rate filter's
+light-list words (`sdfShadeTileLightsWord`, the shares) are equal bit for bit
+before and after at the spawn (the 64-lane case compiles to the same
+builder); a quarter tile's lists from the 16-lane form equal those the 64-lane
+form builds from the same sixteen points; and `views-filter` falls by about
+three quarters of the quarter tiles' share of the taps and the lists.
 
 **The resolve, weighed.** Motion in the sample record (open step 4) removes
 `sdfPreviousPoint` and the draw's pose comparison from every output pixel,
