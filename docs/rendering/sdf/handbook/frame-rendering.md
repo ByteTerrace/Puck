@@ -2030,7 +2030,7 @@ before a change to those from after it, pass by pass.
 ## Related resources
 
 - The pass order and what each pass must respect when edited:
-  [the rendering skill's kernel reference](../../../../.claude/skills/rendering/references/kernels.md)
+  [the rendering skill's kernel edit procedure](../../../../.claude/skills/rendering/SKILL.md#editing-kernels)
   and the fragment in
   [`src/Puck.Shaders.Model/Graph/SdfWorldPackage.cs`](../../../../src/Puck.Shaders.Model/Graph/SdfWorldPackage.cs).
 - Measurement method and the register-pressure lesson:
@@ -2043,7 +2043,7 @@ before a change to those from after it, pass by pass.
   [`src/Puck.SdfVm/SdfWorldPasses.cs`](../../../../src/Puck.SdfVm/SdfWorldPasses.cs)
   and [`src/Puck.SdfVm/SdfWorldPassRecorder.cs`](../../../../src/Puck.SdfVm/SdfWorldPassRecorder.cs),
   [`src/Puck.SdfVm/SdfFrameBlock.cs`](../../../../src/Puck.SdfVm/SdfFrameBlock.cs), which writes each
-  pass's block, and the pass block in the [rendering skill's sync pairs](../../../../.claude/skills/rendering/references/sync-pairs.md).
+  pass's block, and [the kernel interface declarations](../../../../src/Puck.SdfVm.Model/).
 
 ## Presentation picking
 

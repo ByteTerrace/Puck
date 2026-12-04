@@ -116,7 +116,7 @@ named doors (`docs/plans/disclosure.md:797-811`) **[checked]**.
   (`docs/architecture/worlds.md:1281-1284`) versus the hazards register:
   `WorldSessionResolver.m_nextGenerationId` "mints the generation ids a
   transfer continuation's checkpoint carries, and nothing captures the counter"
-  (`docs/development/hazards.md:286-289`;
+  ([hazards, recorded versus derived](../../development/hazards.md#recorded-versus-derived);
   `src/Puck.World.Schema/WorldSessionResolver.cs:75`, `:577`, `:758`)
   **[checked]**. The hazards page marks the consequence unconfirmed.
 - **"Remote evidence carries issuer-qualified authority, document, user and
@@ -512,7 +512,7 @@ about, and what invariant 1 implies.
 - **Attacker:** none needed; a restart suffices, and a party that can force
   one (A12) can time it.
 - **Steps:** a host restarts; `m_nextGenerationId` restarts with it
-  (`docs/development/hazards.md:286-289`); a continuation checkpoint carries
+  ([hazards, recorded versus derived](../../development/hazards.md#recorded-versus-derived)); a continuation checkpoint carries
   generation ids minted before the restart; a reservation addressed to one may
   land in a different ephemeral world than the display resolved.
 - **Gain:** "show dungeon A and enter dungeon B", the exact split the model
@@ -571,7 +571,7 @@ so the round need not re-litigate them. Each names where the guarantee stops.
   that keeps the `Live` source or carries the human statement lands as a human;
   a claim can add a human and never remove one
   (`src/Puck.World.Server/WorldTransferEscrow.cs:19-22`, `:34-40`;
-  `docs/development/security-review-reference.md:143`) **[checked]**. Stops at
+  [security review findings](../../development/security-review.md#local-findings-and-regression-cases)) **[checked]**. Stops at
   companions, which land autonomous with no `Drive` and no route.
 - **A claimed speed cannot exceed the destination's kit envelope.** The clamp
   lands before the motion program reads the value

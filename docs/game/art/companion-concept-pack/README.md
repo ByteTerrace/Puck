@@ -585,7 +585,7 @@ gives the player a second place to look.
    limits for clearance, seated pivots, and a visible lens and lantern.
    Compile the prototype and read its creation stats before the first
    lab pass. [SDF shapes](../../../../.claude/skills/sdf-authoring/SKILL.md#choosing-geometry) ·
-   [Shape rigs](../../../../.claude/skills/sdf-authoring/references/rig.md#attaching-a-shape)
+   [Shape rigs](../../../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 2. **Use the standard companion's flight and cue rules.** Replace the debug
    companion's seed shell with this creation and reuse the driver for
    follow, evasion, arrival and hover. Put head lead, bank, wingbeat and
@@ -601,7 +601,7 @@ gives the player a second place to look.
    [Companion lab](../../../../worlds/debug/labs/companion.puck) ·
    [Standard companion](../../../../worlds/standard/companion.puck) ·
    [Driver](../../../../worlds/standard/addons/companion.wat) ·
-   [Render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
+   [Render lanes](../../../reference/dsl.md#render-lanes-are-named) ·
    [Text speech](../../../reference/audio.md#text-speech)
 3. **Bind the eye once.** Mount the view ray and spotlight to the eye
    pose. Use the standard guide and point designation for the mark and
@@ -617,7 +617,7 @@ gives the player a second place to look.
    cover, release and reacquire the view, and cross the Gallery lab
    portal mid-clip. Inspect the saved clip and confirm that old control
    and mark references go stale. [Point designation](../../../../worlds/debug/point-designation-tests.puck) ·
-   [Shape-mounted volumes](../../../../.claude/skills/sdf-authoring/references/surface.md#volumes) ·
+   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes) ·
    [View mapping](../../../reference/commands.md) ·
    [Capture and recording](../../../reference/recording.md)
 4. **Prove it in the companion lab and on the route.** The lead should
@@ -868,7 +868,7 @@ the front through the body-scale bar and stays up while the rock is falling.
    two hinged tabs. Put a lens frame
    at the aperture in the camera's own rig. Verify that the docking frame
    seats without intersections and the released collider clears both the
-   fork and the gallery opening. [Rigging and frames](../../../../.claude/skills/sdf-authoring/references/rig.md)
+   fork and the gallery opening. [Rigging and frames](../../../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 3. **Animate light at body scale with the same meshes.** Give the chest,
    wing faces, shoulder pads, tail and grille their own bounded paint masks.
    Author cue and pose state using the standard companion's senses and guide.
@@ -880,7 +880,7 @@ the front through the body-scale bar and stays up while the rock is falling.
    Check that lane easing never flashes a third cue as two states change.
    Two companions should hold different states while reusing the same baked
    geometry. Check the detached lens and its jets on the cassette's own lanes.
-   [Render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
+   [Render lanes](../../../reference/dsl.md#render-lanes-are-named) ·
    [Shade inputs](../../../../src/Puck.SignedDistance/Shading/SdfShadeOps.cs)
 4. **Connect the instrument and the mounted actions.** Reuse the existing
    body targeting and flight conventions, the anchored World camera and its
@@ -909,7 +909,7 @@ the front through the body-scale bar and stays up while the rock is falling.
    check the tail and stepped head still identify Spur. Repeat the marked
    path and the warning on the composed debug-world route. Check two seats
    and a crossing on the hosted build before allowing detached optics to
-   travel between authorities. [SDF verification](../../../../.claude/skills/sdf-authoring/SKILL.md#verifying)
+   travel between authorities. [SDF verification](../../../../.claude/skills/sdf-authoring/SKILL.md#edit-and-inspect)
 
 ### Round-four panel audit
 
@@ -1090,7 +1090,7 @@ mark cached on another server would both give the Moth a false direction.
    travel outward. Judge clearance at both extremes and resize the
    existing companion flight collider for the flared pose. Check that
    banking and braking agree with the actual direction of thrust.
-   [Rig authoring](../../../../.claude/skills/sdf-authoring/references/rig.md)
+   [Rig authoring](../../../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 3. **Put the cues in the materials.** Use a per-look emission lane for
    the iris, one for each recessed cheek strip, and one for the grille.
    Give each light a recessed emissive material slot. Use bounded paint
@@ -1099,7 +1099,7 @@ mark cached on another server would both give the Moth a false direction.
    short mechanical shutters for discrete iris and strip widths if
    needed. Author the cues on the simulation tick and verify that cue
    changes reuse the mesh and affect only the matching companion.
-   [Paint and emission](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes)
+   [Paint and emission](../../../reference/dsl.md#render-lanes-are-named)
 4. **Reuse the standard companion.** Extend the authored look and the
    existing `companion{owner}-guide` path for the approach. Check
    `point-designation-tests.puck` for target registration and
@@ -1123,7 +1123,7 @@ mark cached on another server would both give the Moth a false direction.
    and valley warning in the debug world and cross with a mark active.
    Check that a second local or remote viewer gets their own guidance and
    that the companion takes up its destination’s cue after landing.
-   [SDF authoring checks](../../../../.claude/skills/sdf-authoring/SKILL.md#verifying)
+   [SDF authoring checks](../../../../.claude/skills/sdf-authoring/SKILL.md#edit-and-inspect)
 
 ### Round-three panel audit
 
@@ -1319,7 +1319,7 @@ player's points of interest.
    shoulder. Validate the prototype offline, then compare its broadside,
    top, heel and three-quarter views to the turnaround after it settles.
    [SDF authoring](../../../../.claude/skills/sdf-authoring/SKILL.md) ·
-   [Rigging](../../../../.claude/skills/sdf-authoring/references/rig.md)
+   [Rigging](../../../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 2. **Paint state and speech on fixed geometry.** Give the sail and reed
    separate palette slots. Author local-coordinate distance masks for
    the sail strokes and an expanding oval for the reed. Bind the cue
@@ -1331,7 +1331,7 @@ player's points of interest.
    Hold a danger triangle through a short spoken line, then mute, cancel
    and cross mid-line. The reed should follow the schedule and clear
    without disturbing the triangle.
-   [Render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
+   [Render lanes](../../../reference/dsl.md#render-lanes-are-named) ·
    [Current glow rule](../../../../worlds/standard/companion.puck)
 3. **Extend the existing free-flight driver and point designation.** Keep
    bank and sail poses visual. Reuse the driver for arrival, avoidance
@@ -1345,7 +1345,7 @@ player's points of interest.
    with an authored unlock. The unlock should survive. Each mark should
    follow its own host's target and clear on departure.
    [Current driver](../../../../worlds/standard/addons/companion.wat) ·
-   [Shape-mounted volumes](../../../../.claude/skills/sdf-authoring/references/surface.md#volumes)
+   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes)
 
 ### Panel audit
 
@@ -1525,8 +1525,8 @@ Gallery and valley. Judge motion and light once the scene has settled.
    in the debug world. Replace that fixed sample with the cue’s own body.
    [Current prototype](../../../../worlds/debug/labs/companion.puck) ·
    [Senses and glow](../../../../worlds/standard/companion.puck) ·
-   [Body render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes) ·
-   [Authored shading](../../../../.claude/skills/rendering/references/authored-shading.md)
+   [Body render lanes](../../../reference/dsl.md#render-lanes-are-named) ·
+   [Authored shading](../../../rendering/sdf/handbook/lighting-and-shading.md#shading-switches)
 3. Extend the existing driver’s nearby exhibit and threat cues. Keep the
    visual pose separate from the colliding body. Resolve player choices
    through the existing target registers. Start with a real Gallery plinth
@@ -1538,7 +1538,7 @@ Gallery and valley. Judge motion and light once the scene has settled.
    A portal crossing during an excursion should drop the source mark and
    resolve a valid cue on arrival. [Existing driver](../../../../worlds/standard/addons/companion.wat) ·
    [Point designation](../../../../worlds/debug/point-designation-tests.puck) ·
-   [Shape-mounted volumes](../../../../.claude/skills/sdf-authoring/references/surface.md#volumes) ·
+   [Shape-mounted volumes](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes) ·
    [Gallery lighting](../../../../worlds/gallery/building/look.puck)
 4. Connect a short authored line to speech and its light aperture. Capture
    onset, vowel, release and a punctuation rest in a presented pass. Repeat

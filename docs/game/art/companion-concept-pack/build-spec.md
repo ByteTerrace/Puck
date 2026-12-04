@@ -19,7 +19,7 @@ with the stated radius. “Cut” means subtraction within that named part.
 Use a separate SDF group for each local cut or intersection, and a shared
 motion owner for members of a moving group.
 [Creation frame and grouping](../../../../.claude/skills/sdf-authoring/SKILL.md#the-creation-frame)
-· [Primitive scales](../../../../.claude/skills/sdf-authoring/references/shapes.md#what-scale-means)
+· [Primitive scales](../../../rendering/sdf/reference/materials-and-primitives.md#primitive-contract)
 
 `s` means +1 on the creation’s right and −1 on its left. Make mirrored
 copies with a loop. Bake each rigid part in its rest pose. Carry the parts
@@ -28,7 +28,7 @@ offsets and angles below to the presentation rig, leaving movement and
 targeting on the companion body. Reuse the same flight kit and cue inputs
 when the player switches the displayed companion.
 [Standard companion](../../../../worlds/standard/companion.puck)
-· [Shape rigs](../../../../.claude/skills/sdf-authoring/references/rig.md#attaching-a-shape)
+· [Shape rigs](../../../../.claude/skills/sdf-authoring/SKILL.md#scope-and-motion)
 
 ## Mintstitch
 
@@ -184,7 +184,7 @@ Apply the masks in the moving part's rest frame. Feather a mask by at least
 one projected pixel. At distance, spread subpixel stitches into adjacent felt
 at lower intensity and preserve their integrated brightness. Keep quilt
 relief and the enamel seams visible through the light.
-[Moving surface frames](../../../../.claude/skills/sdf-authoring/references/surface.md#soft-volume-shading)
+[Moving surface frames](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes)
 
 | Region | Parts and footprint | Motion coordinate |
 | --- | --- | --- |
@@ -333,7 +333,7 @@ Keep the first snap separate from Scared's wrapped tremble with the integer
 bit of its phase sample. Use the standard companion's existing tick-driven
 glow row to derive the new presentation inputs.
 [Standard companion](../../../../worlds/standard/companion.puck)
-· [Render lanes](../../../../.claude/skills/sdf-authoring/references/surface.md#render-lanes)
+· [Render lanes](../../../reference/dsl.md#render-lanes-are-named)
 
 For reduced motion, use a representative fixed footprint at the midpoint
 between floor and peak. Hold Scared's inner folds or opposing bezel arcs

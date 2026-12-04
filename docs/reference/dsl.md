@@ -778,8 +778,7 @@ weathering's `lane`, a volume's `intensityLane`, an erode's or morph's `lane`). 
 to 3, a body's own, are only numbers. `puck compile` reports a name a document declares twice, or a fifth lane, as
 PUCK139, and a name no lane declares as PUCK138 when the document composes nothing; a composed document is refused
 for the same reasons when it loads. A shade program reads a world lane by index (`lanes.world0`), so a lane it reads
-keeps its place in the composed order
-([surface reference](../../.claude/skills/sdf-authoring/references/surface.md#render-lanes)).
+keeps its place in the composed order.
 
 A render-lane member written with a quote offers the composed document's lane names in the language server
 (`WorldRenderLaneLanguageServices`), and hovering a name shows its lane and index.

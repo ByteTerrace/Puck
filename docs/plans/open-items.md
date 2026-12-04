@@ -264,6 +264,8 @@ cannot see the text of the owner's permission prompts.
 
 **How every partner session works** (the owner's rulings; AGENTS.md holds
 the full text):
+- **Claude lanes only.** The partner machines use neither Codex nor
+  Antigravity at present; only the lead machine does.
 - **Proper fixes only, with no rush.** A partner takes no workaround,
   stopgap, scratch copy of the tree, by-hand substitute for a refused tool,
   or loosened test. When the proper mechanism is missing, the partner builds
@@ -3452,7 +3454,7 @@ decision 3a. Then the researcher brief's priorities
 - [medium] Bound aggregate retained bytes across worlds, guests and compiled
   modules, and give a native WAT conversion or compilation a CPU deadline or
   peak-workspace bound
-  ([priorities](../development/security-review-reference.md#independent-review-priorities)):
+  ([priorities](../development/security-review.md#independent-review-priorities)):
   `WasmModuleLoader` uses only the LRU's entry capacity, and `AddonInstance`
   retains its module after store disposal.
 - Complete the independent review: federation interruption, recovery and

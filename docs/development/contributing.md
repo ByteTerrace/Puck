@@ -199,7 +199,7 @@ Each battery pins its corpora in its `corpora.json`; `--fetch-corpora` fills the
 
 ### Performance changes
 
-Judge a performance change by counts first, with timing beside them only from a quiet machine ([verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). In a live World, sample `world.counters` after frames render: its `gpu` section is per-pass counted work, and every other section is a registered engine counter. `world.budget` separates live program size from reserved capacity. For a repeatable reading, [`puck counters`](../reference/cli.md#puck-counterswork-counter-collector) boots the counters workload on each backend and `puck counters compare` compares two reports. The agent references for cost are [CPU data and memory](../../.claude/skills/dotnet-performance/references/data-and-memory.md) and [GPU cost](../../.claude/skills/rendering/references/gpu-cost.md).
+Judge a performance change by counts first, with timing beside them only from a quiet machine ([verification](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). In a live World, sample `world.counters` after frames render: its `gpu` section is per-pass counted work, and every other section is a registered engine counter. `world.budget` separates live program size from reserved capacity. For a repeatable reading, [`puck counters`](../reference/cli.md#puck-counterswork-counter-collector) boots the counters workload on each backend and `puck counters compare` compares two reports. The agent maps for cost are [.NET performance](../../.claude/skills/dotnet-performance/SKILL.md#measure-the-path-that-changes) and [GPU performance and cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost).
 
 ### Browser engine changes
 
