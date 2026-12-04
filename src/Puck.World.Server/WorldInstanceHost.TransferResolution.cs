@@ -306,16 +306,17 @@ public sealed partial class WorldInstanceHost {
 
                 continue;
             }
-            // An origin door sets the traveller back out of the door it last came through, in the instance it left; one
-            // whose way back leads nowhere this host runs takes the door's fallback, or is refused by name.
+            // An origin door sets the traveller back out of the door it last came through, in the world it left, on this
+            // host or another; one whose way back leads nowhere this host runs or can reach takes the door's fallback,
+            // or is refused by name.
             if (hit.Portal.ReturnsToOrigin) {
                 if (TryResolveOrigin(instance: instance, seat: hit.Seat, origin: out var origin, reason: out var originReason, target: out var target)) {
                     var party = (((hit.Portal.Travel ?? instance.Server.Definition.Portals?.PortalDefaults.Travel ?? WorldPortalTravel.Body) == WorldPortalTravel.Party) && (hit.Seat < instance.Server.Population.LocalSeatCount));
-                    var returnKey = new OriginReturnKey(Target: target!.Name, Door: origin.Door, PlacementId: hit.Placement.Id, Face: hit.Face.Face);
+                    var returnKey = new OriginReturnKey(Target: (target?.Name ?? OriginAddress(door: origin)), Door: origin.Door, PlacementId: hit.Placement.Id, Face: hit.Face.Face);
 
                     returns ??= [];
                     if (!returns.TryGetValue(key: returnKey, value: out var way)) {
-                        returns[returnKey] = way = new OriginReturn(hit: hit, target: target);
+                        returns[returnKey] = way = new OriginReturn(hit: hit, origin: origin, target: target);
                         returnOrder.Add(item: returnKey);
                     }
                     way.Party |= party;
@@ -476,15 +477,16 @@ public sealed partial class WorldInstanceHost {
         foreach (var key in returnOrder) {
             EnqueueOriginReturn(
                 instance: instance,
-                way: returns![key],
-                door: key.Door
+                way: returns![key]
             );
         }
     }
-    // The instance a traveller's way back leads to and the door it steps out of there: the last door it came through, in
-    // the authority it left, while that authority runs in this host; else the first, the door it left its home world by,
-    // so a traveller whose last world is gone goes home rather than nowhere. A traveller that came by no door, or neither
-    // of whose worlds this host runs, has none, and the reason names which.
+    // The world a traveller's way back leads to and the door it steps out of there: the last door it came through, in the
+    // authority it left, whether that authority runs in this host or is reached at the endpoint the door names; else the
+    // first, the door it left its home world by, so a traveller whose last world is gone goes home rather than nowhere. A
+    // traveller that came by no door, or neither of whose worlds this host runs or can reach, has none, and the reason
+    // names which. A remote origin is only addressed here: whether it answers, and whether it takes the traveller back, is
+    // its reservation's to decide, and a refusal for good takes the door's fallback (ReturnRefusedPortalCrossing).
     private bool TryResolveOrigin(WorldInstance instance, int seat, out WorldTravelOrigin origin, out WorldInstance? target, out string reason) {
         origin = default;
         target = null;
@@ -521,58 +523,89 @@ public sealed partial class WorldInstanceHost {
             }
 
             target = null;
+            if ((matches == 0) && (door.Endpoint is not null)) {
+                origin = door;
+
+                return true;
+            }
             reason += ((reason.Length == 0) ? "" : "; ") + ((matches == 0)
-                ? $"'{door.Authority}' (through '{door.Door}') does not run in this host"
+                ? $"'{door.Authority}' (through '{door.Door}') does not run in this host and names no endpoint it is reached at"
                 : $"{matches} running instances answer as '{door.Authority}', so which it left is ambiguous");
         }
 
         return false;
     }
     // Queues one origin door's returns to one origin: every traveller whose way back leads through the same door of the
-    // same instance, as one transfer onto that running instance, mapped out of the door it came through.
-    private void EnqueueOriginReturn(WorldInstance instance, OriginReturn way, string door) {
+    // same world, as one transfer onto that world, mapped out of the door it came through. A world this host runs is
+    // reached as the running instance; one on another host by the address the door names, through the same reservation
+    // and commit every remote destination takes.
+    private void EnqueueOriginReturn(WorldInstance instance, OriginReturn way) {
         var hit = way.Hit;
+        var door = way.Origin;
         var slots = way.Slots.ToArray();
 
         if (slots.Any(HeldCrossingSeats(instance).ContainsKey)) { return; }
 
         var defaults = (instance.Server.Definition.Portals?.PortalDefaults ?? new WorldPortalDefaults(Travel: WorldPortalTravel.Body));
-        var transferId = EnqueueTransfer(
+        // A remote origin is held under its address, a name no instance this host runs can take.
+        var destination = ((way.Target is { } running)
+            ? TransferDestination.Existing(name: running.Name)
+            : TransferDestination.Remote(
+                authority: door.Endpoint!,
+                authorityNamespace: door.Authority,
+                documentPath: null,
+                name: OriginAddress(door: door)
+            ));
+        var transferId = EnqueuePending(
             sourceInstance: instance.Name,
             scope: (way.Party ? TransferScope.Party : TransferScope.Body),
             sourceSlot: slots[0],
-            destination: TransferDestination.Existing(name: way.Target.Name),
+            destination: destination,
             actingPrincipal: TravelPrincipal(
                 server: instance.Server,
                 slot: slots[0]
             ),
+            resolvedDestinationRow: null,
             frozenCohortSlots: slots,
+            frozenScopeKey: null,
+            frozenGenerationId: null,
+            testForceJoinRefusalOrdinal: null,
             arrival: WorldPortalArrival.Mapped,
-            counterpart: door,
+            counterpart: door.Door,
+            adjacencyCounterpart: null,
+            sourceCrossingPoint: default,
             sourceFrame: hit.Frame,
+            continuum: null,
             holdSeconds: defaults.HoldSeconds,
             fullPolicy: defaults.Full,
             fullRetries: defaults.FullRetries,
             onRefused: hit.Portal.OnRefused,
             partyAllOrNothing: defaults.PartyAllOrNothing,
             borderCapacity: hit.Portal.Capacity,
-            border: $"{hit.Placement.Id}/{hit.Face.Face}"
+            border: $"{hit.Placement.Id}/{hit.Face.Face}",
+            posed: null,
+            origin: hit
         );
 
         if (m_narration.HasNarrationSink) {
             m_narration.Narrate(
                 stream: WorldNarrationStream.Output,
                 channel: "world.portal",
-                text: $"[world.portal: '{instance.Name}' {hit.Placement.Id}/{hit.Face.Face} entered -> queued transfer={transferId} back the way it came to '{way.Target.Name}' out of '{door}' (arrival={WorldDestinationTokens.ArrivalToken(arrival: WorldPortalArrival.Mapped)} cohort=[{string.Join(separator: ",", values: slots.Select(selector: static slot => (slot + 1)))}])]"
+                text: $"[world.portal: '{instance.Name}' {hit.Placement.Id}/{hit.Face.Face} entered -> queued transfer={transferId} back the way it came to '{way.Target?.Name ?? OriginAddress(door: door)}' out of '{door.Door}' (arrival={WorldDestinationTokens.ArrivalToken(arrival: WorldPortalArrival.Mapped)} cohort=[{string.Join(separator: ",", values: slots.Select(selector: static slot => (slot + 1)))}])]"
             );
         }
     }
-    // One origin door's returns to one origin, keyed so travellers through the same door who came the same way go together.
+    // The name a remote origin is held under: its namespace at its endpoint.
+    private static string OriginAddress(in WorldTravelOrigin door) => $"{door.Authority}@{door.Endpoint}";
+    // One origin door's returns to one origin, keyed so travellers through the same door who came the same way go
+    // together: the running instance's name, or the remote authority's address.
     private readonly record struct OriginReturnKey(string Target, string Door, string PlacementId, string Face);
-    // The travellers one origin return carries, and the first hit that found them, whose frame they cross by.
-    private sealed class OriginReturn(PortalEdgeHit hit, WorldInstance target) {
+    // The travellers one origin return carries, the first hit that found them, whose frame they cross by, the door they
+    // go back through, and the instance it leads to, or null for an origin on another host.
+    private sealed class OriginReturn(PortalEdgeHit hit, WorldTravelOrigin origin, WorldInstance? target) {
         public PortalEdgeHit Hit { get; } = hit;
-        public WorldInstance Target { get; } = target;
+        public WorldTravelOrigin Origin { get; } = origin;
+        public WorldInstance? Target { get; } = target;
         public bool Party { get; set; }
         public SortedSet<int> Slots { get; } = [];
     }
@@ -999,64 +1032,49 @@ public sealed partial class WorldInstanceHost {
 
             if ((transfer.Destination.Authority ?? definition.Host.Authority) is { Length: > 0 } endpoint) {
                 resolvedName = (transfer.Destination.Name ?? (transfer.Destination.Site ?? endpoint));
+                spawned = false;
 
-                try {
-                    // The namespace the remote must prove is the run's own input when it gave one, and the destination
-                    // document's otherwise: the one place a remote destination's expected authority is decided.
-                    var authorityNamespace = (transfer.Destination.AuthorityNamespace ?? definition.Host.AuthorityNamespace);
-                    if (string.IsNullOrWhiteSpace(value: authorityNamespace)) {
-                        throw new InvalidOperationException(message: "remote destination requires the authority namespace it must prove: name it for the run, or declare host.authorityNamespace in the destination document");
-                    }
-                    // Entity addresses and custody peers are keyed by authority, so two worlds in one federation never share
-                    // a namespace: a remote that would answer to a name this host already answers to is refused here.
-                    if (
-                        string.Equals(a: authorityNamespace, b: source.Federation.Subject, comparisonType: StringComparison.Ordinal) ||
-                        m_custodyPeers.ContainsKey(key: authorityNamespace)
-                    ) {
-                        throw new InvalidOperationException(message: $"remote destination '{endpoint}' proves the authority namespace '{authorityNamespace}', which this world already answers to: two worlds in one federation cannot share a namespace, so give the remote's document its own host.authorityNamespace or sign this world under another subject");
-                    }
-                    if (
-                        !m_remoteAuthorities.TryGetValue(
-                        key: resolvedName,
-                        value: out var remote
-                    ) ||
-                        !string.Equals(
-                        a: remote.Endpoint,
-                        b: endpoint,
-                        comparisonType: StringComparison.Ordinal
-                    ) || (remote.PeerAuthority != authorityNamespace)
-                    ) {
-                        var replacement = new WorldRemoteAuthority(
-                            expectedAuthority: authorityNamespace,
-                            endpoint: endpoint,
-                            placeholder: definition,
-                            security: source.Federation.Authenticator,
-                            network: source.Federation.Network,
-                            observerAuthority: source.Federation.Subject,
-                            applicationStopping: m_applicationStopping,
-                            narrationHub: m_narration,
-                            boundary: m_linkBoundary
-                        );
-                        remote?.Dispose();
-                        remote = replacement;
-                        m_remoteAuthorities[resolvedName] = remote;
-                        RegisterRemoteCustodyPeer(remote: remote);
-                    }
-
-                    authority = new WorldPeerCall(
-                        Local: null,
-                        Remote: remote
-                    );
-                    spawned = false;
+                // The namespace the remote must prove is the run's own input when it gave one, and the destination
+                // document's otherwise.
+                return TryOpenRemoteAuthority(
+                    authority: out authority,
+                    authorityNamespace: (transfer.Destination.AuthorityNamespace ?? definition.Host.AuthorityNamespace),
+                    endpoint: endpoint,
+                    name: resolvedName,
+                    placeholder: definition,
+                    reason: out reason,
+                    source: source
+                );
+            }
+        } else if ((transfer.Destination.DocumentPath is null) && (transfer.Destination.Authority is { Length: > 0 } addressed)) {
+            // A world reached by its address alone (a traveller's way back to another host) has no document here: the
+            // remote authority stands for it with an empty one until its own arrives by observation, and a mapped
+            // arrival's door is answered by the destination itself (WorldTransferReservationReply.CounterpartFrame).
+            // An authority this host already holds open at that address is the same world, whatever name it was opened
+            // under.
+            spawned = false;
+            foreach (var (openName, open) in m_remoteAuthorities) {
+                if (
+                    string.Equals(a: open.Endpoint, b: addressed, comparisonType: StringComparison.Ordinal) &&
+                    string.Equals(a: open.PeerAuthority, b: transfer.Destination.AuthorityNamespace, comparisonType: StringComparison.Ordinal)
+                ) {
+                    authority = new WorldPeerCall(Local: null, Remote: open);
+                    resolvedName = openName;
                     reason = string.Empty;
                     return true;
-                } catch (Exception exception) when ((exception is FormatException or InvalidOperationException)) {
-                    authority = default;
-                    spawned = false;
-                    reason = exception.Message;
-                    return false;
                 }
             }
+            resolvedName = (transfer.Destination.Name ?? addressed);
+
+            return TryOpenRemoteAuthority(
+                authority: out authority,
+                authorityNamespace: transfer.Destination.AuthorityNamespace,
+                endpoint: addressed,
+                name: resolvedName,
+                placeholder: new WorldDefinition(),
+                reason: out reason,
+                source: source
+            );
         }
 
         // A windowed source may already hold a colocated projection cache for a portal screen. That cache is not
@@ -1091,6 +1109,64 @@ public sealed partial class WorldInstanceHost {
 
         authority = default;
         return false;
+    }
+    // Opens the remote authority reached at `endpoint` and held to `authorityNamespace` under `name`, or reuses the one
+    // already open there: the one place a remote destination's expected authority is decided, for a fixed destination
+    // and a way back alike. Whatever answers at the endpoint must prove the namespace at its handshake, so an endpoint
+    // reaches no other world.
+    private bool TryOpenRemoteAuthority(WorldInstance source, string name, string endpoint, string? authorityNamespace, WorldDefinition placeholder, out WorldPeerCall authority, out string reason) {
+        authority = default;
+
+        try {
+            if (string.IsNullOrWhiteSpace(value: authorityNamespace)) {
+                throw new InvalidOperationException(message: "remote destination requires the authority namespace it must prove: name it for the run, or declare host.authorityNamespace in the destination document");
+            }
+            // Entity addresses and custody peers are keyed by authority, so two worlds in one federation never share a
+            // namespace: a remote that would answer to a name this host already answers to is refused here.
+            if (
+                string.Equals(a: authorityNamespace, b: source.Federation.Subject, comparisonType: StringComparison.Ordinal) ||
+                m_custodyPeers.ContainsKey(key: authorityNamespace)
+            ) {
+                throw new InvalidOperationException(message: $"remote destination '{endpoint}' proves the authority namespace '{authorityNamespace}', which this world already answers to: two worlds in one federation cannot share a namespace, so give the remote's document its own host.authorityNamespace or sign this world under another subject");
+            }
+            if (
+                !m_remoteAuthorities.TryGetValue(
+                key: name,
+                value: out var remote
+            ) ||
+                !string.Equals(
+                a: remote.Endpoint,
+                b: endpoint,
+                comparisonType: StringComparison.Ordinal
+            ) || (remote.PeerAuthority != authorityNamespace)
+            ) {
+                var replacement = new WorldRemoteAuthority(
+                    expectedAuthority: authorityNamespace,
+                    endpoint: endpoint,
+                    placeholder: placeholder,
+                    security: source.Federation.Authenticator,
+                    network: source.Federation.Network,
+                    observerAuthority: source.Federation.Subject,
+                    applicationStopping: m_applicationStopping,
+                    narrationHub: m_narration,
+                    boundary: m_linkBoundary
+                );
+                remote?.Dispose();
+                remote = replacement;
+                m_remoteAuthorities[name] = remote;
+                RegisterRemoteCustodyPeer(remote: remote);
+            }
+
+            authority = new WorldPeerCall(
+                Local: null,
+                Remote: remote
+            );
+            reason = string.Empty;
+            return true;
+        } catch (Exception exception) when ((exception is FormatException or InvalidOperationException)) {
+            reason = exception.Message;
+            return false;
+        }
     }
 
     /// <summary>Resolves a shared presentation consumer from one running source instance through the same scoped

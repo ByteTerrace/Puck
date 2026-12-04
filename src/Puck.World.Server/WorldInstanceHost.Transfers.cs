@@ -326,8 +326,9 @@ public sealed partial class WorldInstanceHost {
             var splitDestination = ((targetAuthority.Remote is { } remote)
                 ? TransferDestination.Remote(
                     name: targetName,
-                    documentPath: transfer.Destination.DocumentPath!,
-                    authority: remote.Endpoint
+                    documentPath: transfer.Destination.DocumentPath,
+                    authority: remote.Endpoint,
+                    authorityNamespace: remote.PeerAuthority
                 )
                 : TransferDestination.Existing(name: targetName)
             );
@@ -464,7 +465,12 @@ public sealed partial class WorldInstanceHost {
             SourceFloor: SettledTransferFloor(
                 source: source,
                 transferId: transfer.TransferId
-            )
+            ),
+            // The destination resolves a mapped portal arrival's door against its own document and answers its frame,
+            // so a source needs no copy of that document to set its travellers down out of one of its doors.
+            Counterpart: (((transfer.Arrival == WorldPortalArrival.Mapped) && (transfer.AdjacencyCounterpart is null)) ? transfer.Counterpart : null),
+            SourceEndpoint: source.Door?.ReachedAt,
+            ReturnsToOrigin: (transfer.Origin is not null)
         ));
 
         // Allocated durably before any peer can hold the id: a restart of this source mints past it. A crossing that sets
@@ -701,8 +707,9 @@ public sealed partial class WorldInstanceHost {
         }
 
         var reservedSlots = reservation.BodyIndices.ToArray();
-        // A destination in this process answers with its live document. A remote one sends none: a mapped arrival is
-        // resolved against the copy of its document this host holds, and the destination places the traveller itself.
+        // A destination in this process answers with its live document. A remote one sends none: it answers a mapped
+        // portal arrival's door as its frame (reservation.CounterpartFrame), and an adjacency arrival is resolved against
+        // the copy of its document this host holds.
         var destinationDefinition = (reservation.DestinationDefinition ?? targetAuthority.Definition);
 
         // Whole-transfer ALL-OR-NOTHING across SOURCE-side authorization too (destination standing was just proven
@@ -788,6 +795,7 @@ public sealed partial class WorldInstanceHost {
                     abortReason = $"mapped adjacency arrival names no counterpart '{adjacencyCounterpart}' in '{targetName}'";
                 }
             } else if (!TryResolvePortalCounterpartFrame(
+                answered: reservation.CounterpartFrame,
                 destinationDefinition: destinationDefinition,
                 frame: out counterpartFrame,
                 reason: out var counterpartReason,
@@ -2328,7 +2336,7 @@ public sealed partial class WorldInstanceHost {
         return true;
     }
 
-    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass) {
+    private ulong EnqueuePending(string sourceInstance, TransferScope scope, int sourceSlot, TransferDestination destination, Principal actingPrincipal, WorldDestination? resolvedDestinationRow, IReadOnlyList<int>? frozenCohortSlots, string? frozenScopeKey, ulong? frozenGenerationId, int? testForceJoinRefusalOrdinal, WorldPortalArrival arrival, string? counterpart, string? adjacencyCounterpart, FixedVector3 sourceCrossingPoint, WorldFaceFrame? sourceFrame, WorldContinuumTrajectory? continuum, double holdSeconds, WorldTransferFullPolicy fullPolicy, bool partyAllOrNothing, int? borderCapacity, string? border, PosedTraveller? posed, bool companionReturn = false, RiddenMount? rides = null, int fullRetries = TransferRetryCeiling, WorldPortalRefusal onRefused = WorldPortalRefusal.Pass, PortalEdgeHit? origin = null) {
         var source = m_instances.GetValueOrDefault(key: sourceInstance);
         var transferId = ((source is not null)
             ? MintTransferId(source: source)
@@ -2374,7 +2382,8 @@ public sealed partial class WorldInstanceHost {
             CompanionReturn: companionReturn,
             Rides: rides,
             FullRetries: fullRetries,
-            OnRefused: onRefused
+            OnRefused: onRefused,
+            Origin: origin
         ));
 
         return transferId;
@@ -2477,14 +2486,17 @@ public sealed partial class WorldInstanceHost {
             retain: false,
             site: null
         );
-        /// <summary>The normal boot composition routed through a remote authority selected for this run.</summary>
+        /// <summary>A world on a remote authority, reached at <paramref name="authority"/>.</summary>
         /// <param name="name">The instance name the remote authority is held under.</param>
-        /// <param name="documentPath">The document that stands for the remote world until its own arrives.</param>
+        /// <param name="documentPath">The document that stands for the remote world until its own arrives, or
+        /// <see langword="null"/> for a world reached by its address alone (a traveller's way back), which this host
+        /// holds no document for.</param>
         /// <param name="authority">The remote authority's endpoint.</param>
         /// <param name="authorityNamespace">The namespace the remote authority must prove, or <see langword="null"/>
-        /// to expect the one <paramref name="documentPath"/> declares.</param>
+        /// to expect the one <paramref name="documentPath"/> declares; required when <paramref name="documentPath"/> is
+        /// <see langword="null"/>.</param>
         /// <returns>The destination.</returns>
-        public static TransferDestination Remote(string name, string documentPath, string authority, string? authorityNamespace = null) => new(
+        public static TransferDestination Remote(string name, string? documentPath, string authority, string? authorityNamespace = null) => new(
             authority: authority,
             authorityNamespace: authorityNamespace,
             documentPath: documentPath,
@@ -2605,6 +2617,8 @@ public sealed partial class WorldInstanceHost {
     /// <see cref="TransferRetryCeiling"/> for a crossing no portal authors (a seam, a companion's return, a verb).</param>
     /// <param name="OnRefused">What the door does with the travellers when the destination refuses the crossing for
     /// good (<see cref="WorldPlacementPortal.OnRefused"/>); read only for a portal crossing.</param>
+    /// <param name="Origin">The origin door a return to the travellers' origin was queued by, whose fallback takes them
+    /// when that origin refuses them for good or cannot be reached; <see langword="null"/> for every other transfer.</param>
     private readonly record struct PendingTransfer(
         string SourceInstance,
         TransferScope Scope,
@@ -2640,7 +2654,8 @@ public sealed partial class WorldInstanceHost {
         ParkedAllocation? Allocation = null,
         RiddenMount? Rides = null,
         int FullRetries = TransferRetryCeiling,
-        WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass
+        WorldPortalRefusal OnRefused = WorldPortalRefusal.Pass,
+        PortalEdgeHit? Origin = null
     );
     /// <summary>The body a crossing rider rode when its crossing was queued. The rider's transfer waits while that
     /// body's own crossing is undecided, is dropped when the body stays, and carries the incarnation so the destination

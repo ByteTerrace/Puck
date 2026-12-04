@@ -6,10 +6,12 @@
 // debug world's lawn goes back to the lawn.
 //
 //   debug.go moon-door        stands a body before the door, with the moon hanging in the sky over it
-//   body.place                names the way a body came (`came=`), the doors it would go back through
+//   body.place                names the way a body came (`came=`), the doors it would go back through, and the address
+//                             each door's world is reached at when it runs on another host
 //
 // Boot it with `--world worlds/debug/labs/world-link.puck`. Starting the moon also starts the debug world beside it,
-// since the moon's day, beacon and sky follow its home.
+// since the moon's day, beacon and sky follow its home. The moon may run on another host instead: this world is then
+// reached by the address it listens at, and admits the travellers the moon sends back as visitors.
 
 schema: "puck.world.definition.v1"
 basis: "stage"
@@ -18,9 +20,15 @@ documentId: "lab-world-link"
 import "../../moon/link-sky"
 import "lab-standard"
 import "../../standard/portal"
+import "../../standard/visitors"
 import "lab-kit"
 import "../../standard/inter"
 import "../../moon/link"
+
+// The namespace this world proves to a moon on another host, which the way back names it by.
+host {
+  authorityNamespace: "lab-world-link"
+}
 
 metadata {
   title: "World-link lab"
@@ -53,9 +61,21 @@ commands [
   )
 ]
 
+let linkSeats = 4
+let linkPlayers = (linkSeats + 8)
+
+// A traveller the moon sends back from another host arrives as a visitor, in the standard visitor pool after the seats.
 bodies {
-  capacity: 12
-  localSeats: 4
-  networkPlayers: 8
+  capacity: linkPlayers
+  localSeats: linkSeats
+  networkPlayers: (linkPlayers - linkSeats)
+  arrivals {
+    bodies: visitorBodies(linkSeats, linkPlayers)
+  }
   seatSpawns [hero]
 }
+
+// Travellers a world on another host sends back come in under the standard visitor row.
+admission [
+  visitorAdmissionRow(domain: "*")
+]
