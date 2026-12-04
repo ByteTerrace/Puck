@@ -884,7 +884,11 @@ public sealed partial class WorldTick {
             if (Host.AuthorityRetiring || (BlockedReason is not null)) { return false; }
             Host.MutationBudget.BeginTick();
             SettleUnstepped();
-            var applied = DrainPendingOps(tick: m_lastCompletedTick);
+            bool applied;
+
+            // No tick of play runs here, so what the edits grow is the host's (StateArena.Administer): play's next tick
+            // keeps its whole allowance, as it does on an arena restored from a checkpoint taken after this drain.
+            using (Host.Arena.Administer()) { applied = DrainPendingOps(tick: m_lastCompletedTick); }
             Host.FlushMutationJournal?.Invoke();
 
             if (applied) { EmitSnapshot(stepTicks: m_lastStepTicks, tick: m_lastCompletedTick); }

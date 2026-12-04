@@ -190,9 +190,10 @@ public sealed partial class WorldScopedReplayRuntime {
                 throw new InvalidOperationException(message: "A scoped body was replaced; capture again.");
             }
         }
-        // RestoreScope checks the whole image before it changes a column, then admits its change of room as a growth:
-        // it counts toward this tick's growth budget (WorldRuleHost.AdmitGrowth), and a whole-session replay runs this
-        // same restore at the same tick, so play and replay judge it and every growth after it alike.
+        // RestoreScope checks the whole image before it changes a column, then admits its change of room on the
+        // administrative account (WorldRuleHost.AdmitGrowth), never play's: the drive's first tick admits play alike in
+        // the recording, whose restore usually finds the start's room, and in a replay, whose restore shrinks what the
+        // recording grew.
         if (m_drawSites.Count != 0) { m_server.DrawKeys.AdvanceGeneration(); }
         m_server.Arena.RestoreScope(image: m_start);
         RestoreRules();

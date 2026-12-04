@@ -92,11 +92,11 @@ public sealed partial class ArenaLayout {
         });
     }
 
-    /// <summary>Measures <see cref="Bytes"/> as it would stand after a run of planned steps, refusing a run that passes
-    /// <see cref="ArenaCapacity.MaxBytes"/>.</summary>
+    /// <summary>Measures <see cref="Bytes"/> as it would stand after a run of planned steps. It judges nothing: the
+    /// arena holds the total against <see cref="ArenaCapacity.MaxBytes"/> with everything else it keeps, through the
+    /// one check its headroom watch sees.</summary>
     /// <param name="steps">The steps, in the order they apply.</param>
     /// <returns>The bytes.</returns>
-    /// <exception cref="InvalidOperationException">The steps bring the arena past its byte ceiling.</exception>
     internal long BytesAfter(ReadOnlySpan<ArenaPlacementStep> steps) {
         if (steps.IsEmpty) { return Bytes; }
         var positions = (long[])m_declaredPositions.Clone();
@@ -107,10 +107,7 @@ public sealed partial class ArenaLayout {
         foreach (var step in steps) {
             Account(cells: ref cells, positions: positions, row: step.Row, text: ref text, vectors: ref vectors, delta: (step.To.CellCapacity - step.From.CellCapacity));
         }
-        var bytes = Measure(cellSlots: cells, declaredPositions: positions, textSlots: text, vectorBytes: vectors);
-
-        RequireFits(bytes: bytes, what: $"State row '{steps[^1].Row}' growth");
-        return bytes;
+        return Measure(cellSlots: cells, declaredPositions: positions, textSlots: text, vectorBytes: vectors);
     }
 
     /// <summary>Moves one row to a planned placement: the one writer of a row's placement after the layout is built.
