@@ -127,10 +127,20 @@ state {
     // The 4x4 solve: each cell's allowed values (bit v admits digit v + 1), its answer, and the count.
     for k in range(0, 16) {
       slot $"shidokuAllow{k}" = (shidokuGiven[k] == 1) ? (1 << (shidokuAnswer[k] - 1)) : 15
-      row { name: $"shidokuCell{k}", kind: Int, value: -1, ruleOwned: true }
+      row {
+        name: $"shidokuCell{k}"
+        kind: Int
+        value: -1
+        ruleOwned: true
+      }
     }
     slot shidokuRequest = 0
-    row { name: "shidokuVerdict", kind: Int, value: -1, ruleOwned: true }
+    row {
+      name: "shidokuVerdict"
+      kind: Int
+      value: -1
+      ruleOwned: true
+    }
     slot shidokuCount = 0
     slot shidokuCountExact = 0
   }
@@ -209,7 +219,9 @@ rule "sudoku-move" {
   local c = floorModulo(at, 9)
   local b = floorDivide(r, 3) * 3 + floorDivide(c, 3)
   local d = maximum(digit, 1) - 1
-  local clash = digit != 0 and digit != old and (sudokuRowUse[r * 9 + d] + sudokuColUse[c * 9 + d] + sudokuBoxUse[b * 9 + d]) > 0
+  local clash = (
+    digit != 0 and digit != old and (sudokuRowUse[r * 9 + d] + sudokuColUse[c * 9 + d] + sudokuBoxUse[b * 9 + d]) > 0
+  )
   local legal = inRange and sudokuGiven[at] == 0 and not clash
   when sudokuMove.request != sudokuMove.applied
   sudokuMove.applied = sudokuMove.request
@@ -219,12 +231,12 @@ rule "sudoku-move" {
   } else {
     sudokuMove.result = -1
   }
-  if legal and old != 0 {
+  if legal and old {
     sudokuRowUse[r * 9 + old - 1] -= 1
     sudokuColUse[c * 9 + old - 1] -= 1
     sudokuBoxUse[b * 9 + old - 1] -= 1
   }
-  if legal and digit != 0 {
+  if legal and digit {
     sudokuRowUse[r * 9 + d] += 1
     sudokuColUse[c * 9 + d] += 1
     sudokuBoxUse[b * 9 + d] += 1
@@ -245,7 +257,11 @@ rule "sudoku-solved" {
 // The answer played through the mailbox, the first empty cell a tick.
 rule "sudoku-auto" {
   local next = argmin(sudokuIndex, i -> (sudokuCell[i] == 0) ? i : 1000) ?? -1
-  when sudokuAuto == 1 and sudokuDeal == 0 and sudokuMove.request == sudokuMove.applied and next >= 0 and sudokuCell[next] == 0
+  when (sudokuAuto == 1 and
+    sudokuDeal == 0 and
+    sudokuMove.request == sudokuMove.applied and
+    next >= 0 and
+    sudokuCell[next] == 0)
   sudokuMove.cell = next
   sudokuMove.digit = sudokuSolution[next]
   sudokuMove.request += 1

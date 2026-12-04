@@ -4,7 +4,7 @@ using Puck.Transpiler.Lowering;
 
 namespace Puck.World.Transpiler.Lowering;
 
-// A `table`, `slot` or `grid` declaration spells no cell kind; the kind is read from what the declaration spells.
+// A `table`, `slot` or `grid` declaration that writes no `: Kind` has its kind read from what the declaration spells.
 // A `space(...)` modifier or an `embed`/`vector` call is Vector. Otherwise every value decides together: a string is
 // Text, `true`/`false` is Bool, and among numbers a fraction, a unit or a `toFixed(...)` call makes the row Fixed where
 // whole numbers alone leave it Int. A name bound by `let` reads as the value it is bound to. Fractional `bounds` or
@@ -13,26 +13,22 @@ namespace Puck.World.Transpiler.Lowering;
 public static partial class WorldDocumentEmitter {
     // A table's cells decide its kind wherever they came from: each written cell in the scope its loop left it, and
     // each value of its `= value` initializer as the initializer evaluated it.
-    private static string InferTableKind(StateTableDeclarationNode table, IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> written, IReadOnlyList<(string Key, JsonNode? Value)> initial, DocumentScope scope) {
-        if (AdmittedRowKinds.Contains(item: table.Kind)) {
-            return table.Kind;
-        }
-
+    private static string InferTableKind(StateTableDeclarationNode table, IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> written, List<(string Key, JsonNode? Value, ExpressionNode Source)> initial, DocumentScope scope) {
         return InferRowKind(
             kinds: [
                 .. written.Select(selector: static cell => ValueKind(scope: cell.Scope, value: cell.Cell.Value)),
-                .. initial.Select(selector: static cell => JsonValueKind(value: cell.Value)),
+                .. initial.Select(selector: static cell => ResolvedValueKind(expr: cell.Source, value: cell.Value)),
                 // A loop over an empty list writes no cell, so a cell its body spells Fixed (a fraction or a
                 // `toFixed` call) counts as written.
-                .. (table.Cells.Any(predicate: SpellsFixedCell) ? ["Fixed"] : Array.Empty<string?>()),
+                .. (table.Cells.Any(predicate: SpellsFractionalCell) ? ["Fixed"] : Array.Empty<string?>()),
             ],
             modifiers: table.Modifiers,
             scope: scope
         );
     }
-    private static bool SpellsFixedCell(SyntaxNode node) => node switch {
-        StateCellEntryNode cell => cell.Value is CallExpressionNode { Name: "toFixed" } or LiteralExpressionNode { RawText: not null, Value: double },
-        _ => node.Children().Any(predicate: SpellsFixedCell),
+    private static bool SpellsFractionalCell(SyntaxNode node) => node switch {
+        StateCellEntryNode cell => cell.Value is LiteralExpressionNode { RawText: not null, Value: double },
+        _ => node.Children().Any(predicate: SpellsFractionalCell),
     };
     private static string InferSlotKind(StateSlotDeclarationNode slot, DocumentScope scope) => InferRowKind(
         kinds: [ValueKind(scope: scope, value: slot.Value)],
@@ -131,12 +127,14 @@ public static partial class WorldDocumentEmitter {
         expr: expr,
         scope: scope
     ));
+    private static string? ResolvedValueKind(ExpressionNode expr, JsonNode? value) =>
+        (expr is LiteralExpressionNode { Unit: not null } or LiteralExpressionNode { RawText: not null, Value: double } ? "Fixed" : JsonValueKind(value: value));
     private static string? JsonValueKind(JsonNode? value) => value switch {
         JsonValue bound when bound.TryGetValue<bool>(value: out _) => "Bool",
         JsonValue bound when bound.TryGetValue<string>(value: out _) => "Text",
-        JsonValue bound when bound.TryGetValue<decimal>(value: out var number) => ((decimal.Truncate(d: number) != number) ? "Fixed" : "Int"),
+        JsonValue bound when bound.TryGetValue<decimal>(value: out _) => "Fixed",
         JsonValue bound when bound.TryGetValue<double>(value: out var real) => ((Math.Truncate(d: real) != real) ? "Fixed" : "Int"),
-        JsonValue bound when bound.TryGetValue<long>(value: out _) => "Int",
+        JsonValue bound when bound.TryGetValue<long>(value: out _) || bound.TryGetValue<int>(value: out _) => "Int",
         JsonValue bound when bound.TryGetValue<ulong>(value: out _) => "Int",
         _ => null,
     };

@@ -621,10 +621,11 @@ public static partial class PuckPrinter {
                     }
             }
         }
-        // A cell kind is never printed, since the lowering infers it; the enum a row's cells are drawn from is.
-        private void EnumAnnotation(string? name) {
-            if (name is not null) {
-                m_builder.Append(value: ": ").Append(value: name);
+        // A row's `: Type`: the cell kind its author wrote, or the enum its cells are drawn from. An inferred kind is
+        // never written, so a declaration whose kind is empty prints none.
+        private void TypeAnnotation(string kind, string? enumName) {
+            if ((kind.Length > 0) || (enumName is not null)) {
+                m_builder.Append(value: ": ").Append(value: ((kind.Length > 0) ? kind : enumName));
             }
         }
         private void LetChain(LetExpressionNode let, bool broken, int level) {
