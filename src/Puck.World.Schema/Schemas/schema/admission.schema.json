@@ -5,7 +5,7 @@
     "null"
   ],
   "items": {
-    "description": "One row of the admission section \u2014 durable configuration naming one identity or issuer this world admits through a trusted transport, and what a peer verified under it is minted (see Grants). Never a live grant row itself: WorldAdmissionDoor matches verified identities before population admission. This section carries no WorldSection axis and nothing mutates it live, exactly like WorldReference/WorldPortalsSection. Absent (the default) admits no remote peer at all \u2014 deny by default, the same posture an empty Puck.Attestation.TrustList already carries.",
+    "description": "One row of the admission section \u2014 durable configuration naming one identity or issuer this world admits through a trusted transport, and what a peer verified under it is minted (see Grants). Never a live grant row itself: WorldAdmissionDoor matches verified identities before population admission. Its rows are keyed by Admission and written live only by the operator, through the Admission mutations. Absent (the default) admits no remote peer at all \u2014 deny by default, the same posture an empty Puck.Attestation.TrustList already carries.",
     "type": [
       "object",
       "null"

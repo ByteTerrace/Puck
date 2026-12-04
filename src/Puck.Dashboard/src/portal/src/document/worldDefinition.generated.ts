@@ -3659,7 +3659,7 @@ export type RuleCostCalibration = {
    */
   host: number;
   /**
-   * Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row's cells, or taking the change back.
+   * Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row's cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.
    */
   growth: number;
   /**

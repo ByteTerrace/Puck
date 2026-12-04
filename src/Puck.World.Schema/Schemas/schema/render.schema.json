@@ -887,7 +887,7 @@
                 "type": "integer"
               },
               "growth": {
-                "description": "Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back.",
+                "description": "Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.",
                 "type": "integer"
               },
               "build": {

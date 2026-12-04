@@ -235,16 +235,20 @@ public sealed record WorldAdmissionEntry(
     public const string AnyAuthority = "*";
 
     /// <summary>Returns the row that pins one signing key: it trusts a claim the key signs directly as
-    /// <paramref name="subject"/>, under the key's own fingerprint as its domain, and grants nothing beyond that.</summary>
+    /// <paramref name="subject"/>, under the key's own fingerprint as its domain, vouches that the authority is
+    /// reached at <paramref name="endpoint"/> when one is given (<see cref="ReachedAt"/>), and grants nothing beyond
+    /// that.</summary>
     /// <param name="subject">The subject the key's holder signs as.</param>
     /// <param name="subjectPublicKeyInfo">The key's DER <c>SubjectPublicKeyInfo</c> bytes.</param>
-    /// <returns>The row; document validation judges the key itself.</returns>
-    public static WorldAdmissionEntry Pin(string subject, ReadOnlySpan<byte> subjectPublicKeyInfo) => new(
+    /// <param name="endpoint">The <c>host:port</c> the authority listens at, or <see langword="null"/> when none is vouched.</param>
+    /// <returns>The row; document validation judges the key and endpoint.</returns>
+    public static WorldAdmissionEntry Pin(string subject, ReadOnlySpan<byte> subjectPublicKeyInfo, string? endpoint = null) => new(
         Domain: Puck.Attestation.KeyId.ComputeKeyHash(subjectPublicKeyInfo: subjectPublicKeyInfo),
         Mode: WorldAdmissionTrustMode.SignsDirectly,
         Grants: [],
         Subject: subject,
         Algorithm: Puck.Attestation.AttestationAlgorithms.EcdsaP256Sha256,
-        PublicKey: Convert.ToBase64String(inArray: subjectPublicKeyInfo.ToArray())
+        PublicKey: Convert.ToBase64String(inArray: subjectPublicKeyInfo.ToArray()),
+        Endpoint: endpoint
     );
 }

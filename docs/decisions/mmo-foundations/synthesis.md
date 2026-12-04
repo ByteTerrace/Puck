@@ -700,7 +700,7 @@ the resolver keys every global resolution to one scope key, a persisted
 destination refuses two running instances of one origin as ambiguous, and the
 transfer door aborts a transfer the leave rule refuses instead of deferring it,
 with a retry ceiling of eight ticks **[opened]**
-(`src/Puck.World.Schema/WorldSessionResolver.cs:65`):
+(`src/Puck.World.Schema/WorldSessionResolver.cs:78`):
 
 ```csharp
     public const string GlobalScopeKey = "global";
