@@ -216,9 +216,12 @@ than writing a boot line:
   cold bakes with identical inputs: pausing alone still animates placements on
   the display clock, changing the poses and keys of their initial baked meshes.
   The checkout is the adapter's own (the default) or a worktree of its
-  repository, named by absolute path, so a lane boots its own build; the
-  document must lie under that checkout's `worlds/`. Anything else is refused
-  before a process starts. The World always gets `--devices none`, unless
+  repository, named by absolute path, so a lane boots its own build; any other
+  checkout is refused before a process starts. The document is a package, source
+  or JSON relative to that checkout or anywhere by absolute path, such as a tree
+  `puck world federate` staged: the World resolves its references from its own
+  directory, and one that does not resolve exits with its refusal before it
+  accepts an attachment. The World always gets `--devices none`, unless
   `ownerPlay` says the owner asked to play in it (`--devices all`); a state
   directory of its own under `puck-mcp-worlds/` in the temporary directory; and
   `--control`. A windowed start first takes the machine's GPU lease (the one

@@ -291,11 +291,14 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         // A start that names neither holds the lease for its checkout's lane, one lane per worktree.
         lane ??= ((holder is null) ? Path.GetFileName(path: Path.TrimEndingDirectorySeparator(path: checkout)) : null);
         holder ??= lane!;
+        // What a start pins to the checkout is the build, never where the document lies: a document is data the World
+        // compiles and validates at boot, resolving its references from its own directory, so a tree staged outside the
+        // checkout (puck world federate's) boots as one under worlds/ does, and one whose references do not resolve
+        // exits before its attachment with the World's own refusal.
         var path = Path.GetFullPath(path: Path.Combine(path1: checkout, path2: document));
-        var worlds = (Path.Combine(path1: checkout, path2: "worlds") + Path.DirectorySeparatorChar);
 
-        if (!path.StartsWith(comparisonType: PuckPaths.Comparison, value: worlds) || !(File.Exists(path: path) || Directory.Exists(path: path))) {
-            return Refuse(output: $"Refused: {path} is not a world document or package under {worlds}; a start boots only the checkout's own worlds.");
+        if (!(File.Exists(path: path) || Directory.Exists(path: path))) {
+            return Refuse(output: $"Refused: {path} is not a world document or package.");
         }
 
         var id = Guid.NewGuid().ToString(format: "N");
