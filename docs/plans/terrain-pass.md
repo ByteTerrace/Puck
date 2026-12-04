@@ -142,6 +142,8 @@ painterly: billow, broad warp, fewer octaves).
 
 ## Open order of work
 
+Gap numbers name rows of [the engine gaps](open-items.md#the-engine-gaps).
+
 1. **Image meter checks (GPU leg):** verify 18% grey card reads 118 ±3 under manual EV, <0.5% clipped rock pixels at valley rim/slope, order-independent EV convergence within 0.05 EV, and composite meter GPU cost.
 2. **Relative caps and shape bounds (gap 1):** add relative caps on relief and smooth blends and tighten sector bounds so sectors bake at declared spacing without raising warm-boot bake work; finish terrain source tiles ([streaming](streaming-and-memory.md#open-build-order) step 10).
 3. **Relief mask remainder (gap 4):**

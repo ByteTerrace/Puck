@@ -28,7 +28,7 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
 
 ### The contour rule for cells the lattice cannot resolve
 
-This is gap 7 of the engine gaps,
+This is gap 7 of [the engine gaps](open-items.md#the-engine-gaps),
 and [the bake detail packet](open-items.md#bake-detail) holds the exhibits and
 groups that wait on it.
 
@@ -109,7 +109,7 @@ What remains of the case:
 
 ### A true distance under a non-uniform scale
 
-This is the design for gap 11, revised after its adversarial review: what the
+This is the design for [gap 11](open-items.md#the-engine-gaps), revised after its adversarial review: what the
 gap is in the code, the two exhibits and the reading each fails, the contract
 a solve answers to, the solve for each primitive, why its interval holds the
 distance, where it stops, the build order with a check for each step, and

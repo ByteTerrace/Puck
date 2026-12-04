@@ -1710,8 +1710,8 @@ in the landing commit.
 
 **Why the floor leads the rest.** Nothing stands in for a distant shape, and a
 shape not yet landed or evicted can leave a hole
-(the rendering plan's gap 3
-and its decision 9).
+([engine gap 3](open-items.md#the-engine-gaps), and the rendering
+research's decision 9).
 The RTX 2060 machine shows it on the smallest bar device: with half a
 gigabyte of elastic room the region refused hundreds of meshes even warm
 (what it showed), and a refused group that keeps

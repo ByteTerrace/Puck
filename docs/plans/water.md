@@ -24,6 +24,8 @@ a stage table ("The visible melt") that this plan's acceptance reads against.
 
 ## Open engine gaps (before look sculpting)
 
+Gap numbers name rows of [the engine gaps](open-items.md#the-engine-gaps).
+
 - **Gap 5 — Depth-over-bed water response:** `sdfGlassThicknessAt` uses view-ray path length alone with one scatter colour and coefficient, flattening shallow banks and hiding submerged stones. First compare the same sloping bed overhead vs grazing angle to separate path-length haze from material response, then expose bed depth if needed.
 - **Gap 15 — Presentation particle pool (W3):** build a generic GPU presentation particle pool for waterfall spray, plunge splashes and foam rings/streaks.
 - **Gap 8 — Moving cutter with relief:** allow a retreating glacier cut on a relieved creation without shrinking the whole creation ([the design](#gap-8-a-cutter-that-moves-against-the-surface-it-cuts); [bake detail](open-items.md#bake-detail)).
