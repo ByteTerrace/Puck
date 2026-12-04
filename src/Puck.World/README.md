@@ -2132,20 +2132,17 @@ named camera's view for export, sharing the SAME view instance a
 screen gains export at no extra render cost); an export-only camera is a view
 the display shows directly, so it renders at its refresh, at its declared
 extent, even with no screen wired to it.
-On Windows the exported image is a Direct3D 12 simultaneous-access texture a
-Direct3D 11 `OpenSharedResource1` opens elsewhere in the process: the render
-device's own on the Direct3D 12 host, and one the binder's headless Direct3D 12
-device makes and the render device imports on the Vulkan host. Elsewhere (Linux
-on Vulkan) nothing crosses an API: the exported image is an image of the render
-device alone, and the kernel that reads it runs on the render device too
-(`GpuDeviceProbeKernelHost`). The view's node renders into
-images of its own, which its screens sample, and copies each frame into the one
-exported image in its `export copy` pass. A shared lease admits concurrent
-readers of the completed image and defers the next copy until all of them
-retire. On Windows each copy is published with the value it signals on the
-image's shared fence, which the reader waits for on its own device; on the
-render device the reader's work is queued after the copy, which orders it.
-Nothing drains a queue.
+In the normal case (every reader runs on the render device through
+`GpuDeviceProbeKernelHost`) nothing crosses devices: the exported image is a
+device-local image of the render device alone, read on the same queue behind the
+`export copy` pass. Only when a camera-triggered probe on a Direct3D 11 camera
+graph retains the view does the export use a shared Direct3D 12 texture and
+shared fence (the render device's own on Direct3D 12, or one made on the
+binder's headless Direct3D 12 device and imported on Vulkan). The view's node
+renders into images of its own, which its screens sample, and copies each frame
+into the one exported image in its `export copy` pass. A shared lease admits
+concurrent readers of the completed image and defers the next copy until all of
+them retire. Nothing drains a queue.
 
 ## HUD frame elements
 
@@ -2227,30 +2224,29 @@ because one kernel run has one host graph; `profile` is honored while source
 `controls` are refused in favor of probe control bindings or camera-screen
 authoring), `view` (a named `cameras[]` row's offscreen render, exported at the
 camera's extent into an image that holds the last complete frame while a
-kernel reads; on Windows a Direct3D 12 simultaneous-access texture, each frame
-published with the value the exporting engine signals on the texture's shared
-fence, which the kernel waits for, and on the Vulkan host the texture and
-fence come from the binder's headless Direct3D 12 device and the render device
-imports both; elsewhere an image of the render device that a kernel on the
-render device reads after the copy its queue holds. A camera extent edit makes
-the export again),
+kernel reads: a device-local image of the render device read on the same queue
+by `GpuDeviceProbeKernelHost`, or — only when a camera-triggered probe on a
+Direct3D 11 camera graph retains the view — a shared Direct3D 12 texture and
+shared fence, imported on Vulkan from the binder's headless Direct3D 12 device;
+a camera extent edit makes the export again),
 `probe` (another declared probe's
 own texture output, read back as a ring). Any other producer is part of the
 shared frame-source vocabulary but is refused on a probe socket until a kernel
 input host exists for it. The kind's `trigger`
 socket decides which host a run attaches to: bound to a `camera` producer
-source, the kernel runs on that sensor's own camera graph; bound to a `view` or
-a `probe` source in a row that binds no camera, it runs on the rendered kernel
-host, which the binder opens and signals once a frame and which cycles the
-kernel whenever its trigger publishes a frame (the shipped `average` kind
-measuring a view is the smallest such probe). On Windows that host is a
-Direct3D 11 device of its own on the render adapter, running the build's
-`<stem>.<entry>.dxbc`; elsewhere it is the render device itself
-(`GpuDeviceProbeKernelHost`), running the build's `<stem>.<entry>.spv` on the
-render thread's queue. A kind that
+source, the kernel runs on that sensor's own camera graph (`Win32D3D11ProbeKernel`,
+`<stem>.<entry>.dxbc`); bound to a `view` or
+a `probe` source in a row that binds no camera, it runs on the render device's
+own kernel host (`GpuDeviceProbeKernelHost`), which the binder opens on the
+render device and signals once a frame on Direct3D 12 (`<stem>.<entry>.dxil`)
+and Vulkan (`<stem>.<entry>.spv`) alike, cycling the kernel on the render queue
+whenever its trigger publishes a frame (the shipped `average` kind measuring a
+view is the smallest such probe). A kind that
 declares an `output` writes a texture each cycle, at the extent its own
-`output.of` socket's source renders at, into a ring the binder provisions (on
-Windows with a shared fence the kernel signals); a screen shows it as a `probe` source
+`output.of` socket's source renders at, into a ring the binder provisions
+(device-local images on the render device for a rendered probe, or shared
+textures and a shared fence when a camera graph's Direct3D 11 device writes
+it); a screen shows it as a `probe` source
 (`screen.source <index> probe <id>`), an imported source instance handed out
 through the capture gate like a camera's, whose order `world.screens` reports,
 and another probe's `probe` socket may read it back as an input in turn.
@@ -2260,7 +2256,7 @@ capture in both boot shapes (headless, every camera/view/probe socket faults
 by name for want of a live feed and a parameter binding finds no composed
 pass; a track-input probe and every axis binding run in full), resolving each
 socket against the binder's live state and (re)attaching the kernel to its
-host (the trigger sensor's open graph, or the render adapter's own host) whenever any socket's generation—or the output
+host (the trigger sensor's open graph, or the render device's own host) whenever any socket's generation—or the output
 ring's—changes; a socket whose source is not ready yet (an unpublished ring,
 an unopened camera) idles the whole probe with that fault and retries every
 frame until it resolves. A camera socket retains its own (seat, sensor,

@@ -1748,22 +1748,23 @@ the source and named by `ProbeKindManifest.KernelBytecodePath` from the host's
 `IProbeKernelHost.BytecodeExtension`, and a kernel host creates the kernel from
 that bytecode, so nothing compiles there:
 
-- **Direct3D 11 compute bytecode** (`cs_5_0`) as `<stem>.<entry>.dxbc`, on
-  Windows only, by the shared recipe's `CompileDirect3D11Kernels` target, for a
-  camera graph's kernel and for the Windows rendered host on its own Direct3D 11
-  device. The compile is handed no include handler, so the build task expands
-  each quoted `#include` alone on its line (the probe kernels share
-  `probe-accumulate.hlsli`) before it compiles, and a kernel's bytecode is stale
-  when its source or any file it includes is newer.
-- **SPIR-V** as `<stem>.<entry>.spv`, wherever the build compiles SPIR-V, by the
-  shared shader build (a `PuckShaderOutput` carrying the entry point as
-  `KernelEntry`), for the rendered host on a Vulkan render device
-  (`GpuDeviceProbeKernelHost`). It compiles under `ProbeKernelBindings`, which
-  places the kernel's `bN`, `tN` and `uN` registers at bindings `N`, `16 + N` and
-  `32 + N` of descriptor set 0 and leaves its storage image's format unknown, so
-  the R8G8B8A8 output ring is written without a format qualifier (the
+- **Direct3D 12 DXIL** (`cs_6_6`) as `<stem>.<entry>.dxil` on Windows, and
+  **SPIR-V** as `<stem>.<entry>.spv` wherever the build compiles SPIR-V, by the
+  shared shader build (`PuckShaderOutput` items carrying the entry point as
+  `KernelEntry`), for the render device's own host (`GpuDeviceProbeKernelHost`)
+  on Direct3D 12 and Vulkan alike. Both use the non-overlapping register and
+  binding layout of `ProbeKernelBindings` (`b0..b1`, `u2..u4`, `t8..`) in group
+  0 with no remapping; the SPIR-V step adds `-fspv-use-unknown-image-format` so
+  the R8G8B8A8 output image is written without a format qualifier (the
   `shaderStorageImageWriteWithoutFormat` feature, which every Vulkan device Puck
   creates is required to report).
+- **Direct3D 11 compute bytecode** (`cs_5_0`) as `<stem>.<entry>.dxbc`, on
+  Windows only, by the shared recipe's `CompileDirect3D11Kernels` target, for a
+  camera graph's Direct3D 11 device (`Win32D3D11ProbeKernel`). The compile is
+  handed no include handler, so the build task expands each quoted `#include`
+  alone on its line (the probe kernels share `probe-accumulate.hlsli`) before it
+  compiles, and a kernel's bytecode is stale when its source or any file it
+  includes is newer.
 
 The host is the camera graph a camera trigger names, or,
 for a kernel whose trigger socket reads a view or another probe and that binds
@@ -1802,8 +1803,8 @@ runs, only the kind's own `class`.
 | `$schema` | `puck.probe.manifest.v1`. |
 | `name` | The kind's id; the manifest filename is `<name>.puck.probe.json`. |
 | `class` | `kernel` (handwritten GPU compute on its host's own device and worker) or `model` (an out-of-process host; no host runs a `model` kind yet). |
-| `inputs[]` | `{ name, class: "frame"\|"strobePair", optional?: bool }`, `1..8` sockets bound at `t0, t1, …` in this order (a `strobePair` socket takes two consecutive registers, lit then unlit). `name` is unique within the manifest: letters, digits, or `-`, starting with a letter. A document row plugs one `WorldFrameSource` into each socket by name; `optional` lets a row leave it unbound. |
-| `trigger` | The socket name whose new frame starts a cycle; defaults to `inputs[0].name`, must name a declared socket. A document row binds it to a camera (the camera graph hosts the kernel) or to a view or a probe with no camera socket anywhere (the render adapter's own host runs it). |
+| `inputs[]` | `{ name, class: "frame"\|"strobePair", optional?: bool }`, `1..8` sockets bound at `t8, t9, …` in this order (a `strobePair` socket takes two consecutive registers, lit then unlit). `name` is unique within the manifest: letters, digits, or `-`, starting with a letter. A document row plugs one `WorldFrameSource` into each socket by name; `optional` lets a row leave it unbound. |
+| `trigger` | The socket name whose new frame starts a cycle; defaults to `inputs[0].name`, must name a declared socket. A document row binds it to a camera (the camera graph hosts the kernel) or to a view or a probe with no camera socket anywhere (`GpuDeviceProbeKernelHost` on the render device runs it). |
 | `output` | `{ of: <socket name>, format?: "rgba8" }`—a texture the kind writes each cycle at the named socket's bound source extent, published like a camera frame; a screen shows it as a `probe` source. `of` must name a declared socket. Absent for a channels-only kind. |
 | `kernel` | `{ source, accumulate, finalize }`, required for a `kernel`-class kind; `source` is an HLSL file beside the manifest. |
 | `channels[]` | `{ name, min, max, neutral, description }`, `1..8` entries (a `ProbeReading` carries at most 8 channels); `neutral` must lie in `[min, max]`. |
@@ -1816,18 +1817,18 @@ reflection:
 
 | Binding | Declares |
 |---------|----------|
-| `Texture2D<float4> … : register(t0, t1, …)` | The bound sources `inputs[]` names, in socket declaration order; a `strobePair` socket takes two consecutive registers (lit, then unlit). An unbound optional socket binds a null SRV, which `Load` returns 0 for. |
-| `cbuffer ProbeConfig : register(b0)` | The bound config, packed via `ProbeKindManifest.ConstantsBlock` in declaration order (HLSL constant-buffer packing, `ProbeKindManifest.ConstantOffsets`) and padded to a 16-byte multiple, the D3D11 constant-buffer granule. A `parameter` binding targeting the probe patches one float of it live. |
+| `Texture2D<float4> … : register(t8, t9, …)` | The bound sources `inputs[]` names, in socket declaration order (`ProbeKernelBindings.InputBase`); a `strobePair` socket takes two consecutive registers (lit, then unlit). An unbound optional socket binds a null SRV on Direct3D 11 or a cleared one-texel image on the render device, which `Load` returns 0 for. |
+| `cbuffer ProbeConfig : register(b0)` | The bound config (`ProbeKernelBindings.ConstantBase`), packed via `ProbeKindManifest.ConstantsBlock` in declaration order (HLSL constant-buffer packing, `ProbeKindManifest.ConstantOffsets`) and padded to a 16-byte multiple (or the device's constant-buffer alignment on the render device). A `parameter` binding targeting the probe patches one float of it live. |
 | `cbuffer ProbeFrame : register(b1)` | `{ float time; float deltaTime; uint frame; uint boundMask; }`—seconds since the kernel attached, seconds since its last cycle, the cycle ordinal, and a bit-per-socket mask (bit *i* set when socket *i* is bound). |
-| `RWStructuredBuffer<uint> Accumulate : register(u0)` | Scratch space, cleared before `accumulate` dispatches over the trigger frame (or the output extent, when the kind declares one). |
-| `RWStructuredBuffer<float> Channels : register(u1)` | `channels.Count + 1` floats, written once by `finalize`: the kind's channels in declaration order, then confidence. |
-| `RWTexture2D<float4> Output : register(u2)` | The declared `output`, when the kind has one; written by `accumulate`, copied to the published ring slot after `finalize`. |
+| `RWStructuredBuffer<uint> Accumulate : register(u2)` | Scratch space (`ProbeKernelBindings.WritableBase`), cleared before `accumulate` dispatches over the trigger frame (or the output extent, when the kind declares one). |
+| `RWStructuredBuffer<float> Channels : register(u3)` | `channels.Count + 1` floats, written once by `finalize`: the kind's channels in declaration order, then confidence. |
+| `RWTexture2D<float4> Output : register(u4)` | The declared `output`, when the kind has one; written by `accumulate`, copied to the published ring slot after `finalize`. |
 
 `average.hlsl` (the shipped `average` kind) is the smallest texture-writing
 kind: its one `frame` socket is its trigger and its output's extent, it writes
 each color channel clamped to `[0, 1]` times `tintR`/`tintG`/`tintB` to `Output`,
 and its channels are the means of those clamped input values. Bound to a view,
-it measures what a camera in the world sees, on the render adapter's own host.
+it measures what a camera in the world sees, on the render device's own host.
 
 A view export carries half-float working color: sRGB-encoded values with
 headroom, as defined by [the display encode](#the-display-encode). Sampling it

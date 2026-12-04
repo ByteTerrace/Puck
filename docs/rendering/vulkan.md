@@ -483,7 +483,8 @@ command buffers keeps the list. `VulkanQueueSubmitter`'s submits take the wait s
 values directly. The order back, from consumer to producer, is the CPU slot lease the consumer
 releases once its own fence has signalled.
 
-The other direction, a Vulkan write a Direct3D 11 device reads (a camera view exported to a probe),
+The other direction, a Vulkan write a Direct3D 11 device reads (a camera view retained by a
+camera-triggered probe on a Direct3D 11 camera graph),
 imports what a Direct3D 12 device made: `IGpuSurfaceTransferFactory.TryImportWritable` imports a
 Direct3D 12 simultaneous-access texture with the usages the writer declares and a Direct3D 12 shared
 fence as a timeline semaphore (`VulkanImportedWritableImage`). Between writes the reader owns the
@@ -495,8 +496,8 @@ command buffers begun for resubmission while pending. `VulkanImportedWritableIma
 two barriers. The Direct3D 11 reader opens the texture and the fence by their handles and waits for
 the value on its own device.
 
-Off Windows there is no Direct3D device to share with, and a camera view exported to a probe and the
-probe's own output ring are images of the Vulkan render device alone, read and written by a kernel
+For view- and probe-triggered probes on Windows and Linux alike, a camera view exported to a probe and
+a rendered probe's own output ring are images of the render device alone, read and written by a kernel
 on that device (`GpuDeviceProbeKernelHost`) on the same queue. Nothing is imported or exported and no
 external-memory or external-semaphore extension is involved: a slot is published only after the
 submission that wrote it was handed to the submitter, the kernel's submission follows it, and the
