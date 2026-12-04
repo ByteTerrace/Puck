@@ -32,7 +32,8 @@ public sealed partial class WorldRuleHost {
     // A reservation is priced by the rows it changes (ArenaReservation.Price), so growing one row costs what that row
     // adds however large the arena is. The tick's spending is the prices it committed, never the work the storage
     // performed, so admission reads logical state and input alone: an arena restored from a checkpoint, whose rows
-    // sit compactly where the live arena's had moved, admits exactly what the live arena admitted.
+    // sit compactly where the live arena's had moved, admits exactly what the live arena admitted. Every reservation the
+    // host's arena commits passes here first, a scope restore's included, so a restore counts toward the tick it runs in.
     private string? AdmitGrowth(StateArena arena, ArenaReservation proposed) {
         BeginGrowthTick(engineTick: Host.CompletedEngineTicks);
         var spent = (arena.ReservationPriceCharged - m_growthPriceStart);

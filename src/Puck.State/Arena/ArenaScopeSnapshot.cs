@@ -127,7 +127,13 @@ public sealed partial class StateArena {
         );
     }
 
-    /// <summary>Checks the complete scope image before any live column is changed.</summary>
+    /// <summary>Checks the complete scope image against the layout its restore would leave, changing nothing.</summary>
+    /// <param name="image">The scope image to check.</param>
+    /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit this arena's declared
+    /// rows, their ceilings or the layout its restore would leave.</exception>
+    /// <remarks>It judges no admission: whether the restore's change of room fits the arena's totals and its host's
+    /// budget (<see cref="GrowthAdmission"/>) is decided by <see cref="RestoreScope"/>, against the arena and the tick
+    /// the restore runs in.</remarks>
     public void ValidateScope(ArenaScopeSnapshot image) => _ = PrepareScope(image: image);
 
     // Plans the scope's changes of room and checks every position of the image against the layout they would leave,
@@ -175,8 +181,16 @@ public sealed partial class StateArena {
     }
 
     /// <summary>Restores a scope into the same arena. Every unrelated column and retained key remains live.</summary>
+    /// <param name="image">The scope image to restore.</param>
+    /// <exception cref="InvalidOperationException">The image does not validate (<see cref="ValidateScope"/>), or its
+    /// change of room is refused; the arena is then unchanged.</exception>
+    /// <remarks>A restore that changes a row's room passes the same admission as a growth and is charged its price
+    /// (<see cref="ReservationPriceCharged"/>), so a host counts it in the budget of the tick it runs in. A replay of
+    /// that tick runs the same restore from the same state and is judged and charged alike.</remarks>
     public void RestoreScope(ArenaScopeSnapshot image) {
         var reservation = PrepareScope(image: image);
+
+        if (!reservation.IsEmpty && !AdmitReservation(reservation: reservation, additionalBytes: 0L, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
 
         foreach (var column in new[] { ArenaColumn.Text, ArenaColumn.Visibility, ArenaColumn.Observation }) {
             foreach (var row in image.Rows) {

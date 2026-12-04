@@ -46,7 +46,10 @@ public sealed partial class StateArena {
     /// (<see cref="TryValidateLoad(IReadOnlyList{StateRow}?, out string)"/> and
     /// <see cref="TryValidateRelations(out string)"/>). Only then is it written here, over the same layout and key table
     /// the twin judged, so the write refuses nothing. Every restore installs its compact layout and is charged its price
-    /// (<see cref="ReservationPriceCharged"/>), whether or not the arena's rows already sat compactly. The restore
+    /// (<see cref="ReservationPriceCharged"/>), whether or not the arena's rows already sat compactly. A load-time
+    /// restore into a fresh arena (<c>WorldStateReader.Restore</c>, as a checkpoint load prepares) happens before any
+    /// tick and before a host installs its admission, so there is no tick budget to admit it against: only the arena's
+    /// own ceilings judge it. The restore
     /// rewrites every row as one committed change outside any scope, through the door every such change passes
     /// (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as opaque, and
     /// every undo group loses the turns it holds, since none could be rewound over the replaced state. A caller that
@@ -157,7 +160,7 @@ public sealed partial class StateArena {
     }
 
     // The changes of room a scope restore makes: only its rows' reservations, every other row keeping its room, its
-    // slots and its contents. Admission runs only when one changes.
+    // slots and its contents. Planned only: the restore itself admits it (RestoreScope).
     private ArenaReservation ScopeReservation(IReadOnlyList<int> capacities, IReadOnlyList<int> rows) {
         var changes = new List<(int Row, int Capacity)>();
         for (var index = 0; index < capacities.Count; index++) {
@@ -167,9 +170,7 @@ public sealed partial class StateArena {
             RequireSnapshotCapacity(capacity: capacities[index], row: row);
             changes.Add(item: (row, capacities[index]));
         }
-        var reservation = PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
-        if (!reservation.Steps.IsEmpty && !AdmitReservation(reservation: reservation, additionalBytes: 0L, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
-        return reservation;
+        return PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
     }
     private void RequireSnapshotCapacity(int row, int capacity) {
         if ((capacity < 0) || (capacity > m_rows[row].CellCeiling) || !m_layout.HasColumn(row: row, column: ArenaColumn.CellCapacity)) {

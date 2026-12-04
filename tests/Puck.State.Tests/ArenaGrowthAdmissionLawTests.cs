@@ -4,8 +4,10 @@ namespace Puck.State.Tests;
 
 /// <summary>CONTRACT UNDER TEST: admission is a function of logical state and input only (<c>StateArena.PriceOf</c>
 /// and <see cref="StateArena.ReservationPriceCharged"/>). An arena whose rows grew in place and its compact restored
-/// twin admit the same writes; every installed replacement passes admission and is charged; and a checkpoint restore
-/// judges everything only the live arena can before it writes, so a refusal leaves the arena untouched.</summary>
+/// twin admit the same writes, a scope restore counted in the tick beside them; a reservation's price is never below
+/// the work landing it performs, however many steps it has; every installed replacement passes admission and is
+/// charged; and a checkpoint restore judges everything only the live arena can before it writes, so a refusal leaves
+/// the arena untouched.</summary>
 public sealed class ArenaGrowthAdmissionLawTests {
     private static readonly StateRow GrowingRow = new(Name: CellName.Parse(candidate: "first"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance);
 
@@ -66,6 +68,9 @@ public sealed class ArenaGrowthAdmissionLawTests {
         Assert.Equal(expected: liveProposed, actual: twinProposed);
         Assert.Equal(expected: (live.ReservationPriceCharged - livePrices), actual: (twin.ReservationPriceCharged - twinPrices));
         Assert.NotEqual(expected: (live.ReservationWorkCharged - liveWork), actual: (twin.ReservationWorkCharged - twinWork));
+        // Each placement's price is the worst case of the work it can perform, so both stay at or under it.
+        Assert.True(condition: ((live.ReservationWorkCharged - liveWork) <= (live.ReservationPriceCharged - livePrices)));
+        Assert.True(condition: ((twin.ReservationWorkCharged - twinWork) <= (twin.ReservationPriceCharged - twinPrices)));
         Assert.Equal(expected: live.ComputeHash(), actual: twin.ComputeHash());
 
         // Budgeted between two growths, both refuse the same mint and land the same state.
@@ -82,6 +87,100 @@ public sealed class ArenaGrowthAdmissionLawTests {
         Assert.Contains(expected: false, collection: liveLanded);
         Assert.Equal(expected: liveLanded, actual: twinLanded);
         Assert.Equal(expected: budgetedLive.ComputeHash(), actual: budgetedTwin.ComputeHash());
+    }
+
+    // Charges the price and the work one change performs, beside what the arena charged before it.
+    private static (long Price, long Work) Charged(StateArena arena, Action change) {
+        var (price, work) = (arena.ReservationPriceCharged, arena.ReservationWorkCharged);
+
+        change();
+        return ((arena.ReservationPriceCharged - price), (arena.ReservationWorkCharged - work));
+    }
+
+    [Fact]
+    public void AMultiStepReservationIsPricedAtLeastItsWorkWhenItsRowsShareAnUndoGroup() {
+        // Two growable rows and a fixed one after them, both growable rows retained by one deep undo group, so the
+        // group's resize dominates each step's work and grows with the step before it.
+        var fixedCells = Enumerable.Range(start: 0, count: 4).Select(selector: index => new StateCell(Key: CellName.Parse(candidate: $"f{index}"), Value: CellValue.Int(value: index))).ToArray();
+        var section = new StateSection(Rows: [
+            GrowingRow,
+            new StateRow(Name: CellName.Parse(candidate: "second"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance),
+            new StateRow(Name: CellName.Parse(candidate: "fixed"), Kind: CellKind.Int, Capacity: fixedCells.Length, Cells: fixedCells),
+        ]);
+        var catalog = StateCatalog.Compile(section: section);
+        var arena = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
+        int[] rows = [0, 1];
+
+        arena.ConfigureUndo(plans: [new ArenaUndoPlan(Name: "turn", Rows: rows, Depth: 64)]);
+        var empty = arena.CaptureScope(rows: rows.ToHashSet());
+
+        foreach (var row in rows) {
+            for (var index = 0; (index < 16); index++) { Assert.True(condition: Mint(arena: arena, row: row, index: index)); }
+        }
+        var full = arena.CaptureScope(rows: rows.ToHashSet());
+
+        // Each restore is one reservation of two steps over the group: shrinking both rows, then growing both back.
+        var shrink = Charged(arena: arena, change: () => arena.RestoreScope(image: empty));
+        var grow = Charged(arena: arena, change: () => arena.RestoreScope(image: full));
+
+        Assert.All(collection: [shrink, grow], action: charged => Assert.True(condition: ((charged.Work > 0L) && (charged.Work <= charged.Price)), userMessage: $"work {charged.Work} price {charged.Price}"));
+        Assert.Equal(expected: full.Capacities, actual: rows.Select(selector: row => arena.Layout[row].CellCapacity).ToArray());
+    }
+
+    [Fact]
+    public void ARestoreAndAGrowthInOneTickAdmitAlikeLiveAndInReplay() {
+        // Live: the row grows past the fixed one, then in place. A scope image holds it at one member.
+        var (live, row) = Build();
+
+        Assert.True(condition: Mint(arena: live, row: row, index: 0));
+        var image = live.CaptureScope(rows: new HashSet<int> { row });
+
+        for (var index = 1; (index < 4); index++) { Assert.True(condition: Mint(arena: live, row: row, index: index)); }
+
+        // Replay starts from a checkpoint of the same state, compact: its row sits where the live arena's does not.
+        StateArena Replay() {
+            var (replay, _) = Build();
+
+            replay.RestoreSnapshot(snapshot: live.CaptureSnapshot());
+            return replay;
+        }
+        // One tick: a scope restore that shrinks the row, then a mint that grows it again, each admitted as a host does
+        // against the prices the tick has committed.
+        (bool Landed, long[] Proposed) Tick(StateArena arena, long budget) {
+            var start = arena.ReservationPriceCharged;
+            var proposed = new List<long>();
+
+            arena.GrowthAdmission = reservation => {
+                proposed.Add(item: reservation.Price);
+                return (((arena.ReservationPriceCharged - start) + reservation.Price) > budget) ? "the tick has no growth left" : null;
+            };
+            arena.RestoreScope(image: arena.CarryScope(image: image, source: live)!);
+            var landed = Mint(arena: arena, row: row, index: 9);
+
+            arena.GrowthAdmission = null;
+            return (landed, [.. proposed]);
+        }
+
+        var (_, unbudgeted) = Tick(arena: Replay(), budget: long.MaxValue);
+
+        Assert.Equal(expected: 2, actual: unbudgeted.Length);
+        var (restore, growth) = (unbudgeted[0], unbudgeted[1]);
+        // A budget the growth fits alone but not after the restore: the restore counts toward the tick, so live and
+        // replay both refuse the growth, propose the same prices and land the same state.
+        var budget = ((restore + growth) - 1L);
+        var replay = Replay();
+
+        Assert.True(condition: (growth <= budget));
+        Assert.Equal(expected: live.ComputeHash(), actual: replay.ComputeHash());
+        Assert.NotEqual(expected: Placements(arena: live), actual: Placements(arena: replay));
+        var (liveLanded, liveProposed) = Tick(arena: live, budget: budget);
+        var (replayLanded, replayProposed) = Tick(arena: replay, budget: budget);
+
+        Assert.False(condition: liveLanded);
+        Assert.Equal(expected: unbudgeted, actual: liveProposed);
+        Assert.Equal(expected: liveLanded, actual: replayLanded);
+        Assert.Equal(expected: liveProposed, actual: replayProposed);
+        Assert.Equal(expected: live.ComputeHash(), actual: replay.ComputeHash());
     }
 
     [Fact]

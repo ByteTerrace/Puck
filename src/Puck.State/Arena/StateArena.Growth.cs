@@ -31,7 +31,8 @@ namespace Puck.State;
 // restored twin hold the same state in different placements, so anything placement decides (whether a growth moves,
 // the gaps, which row ends a section) must never decide what a tick admits, or replay from a checkpoint diverges. A
 // reservation is therefore priced (ArenaReservation.Price, PriceOf) from the rows it changes, their capacities and
-// declarations and the entries the arena records, as the dearest way the change can run wherever the rows sit, and
+// declarations and the entries the arena records, as the dearest way the change can run wherever the rows sit, so
+// the price is never below the work for any reservation (CommitReservation checks it in a debug build), and
 // the host's budget reads only the committed prices (ReservationPriceCharged). The work the storage actually performed
 // (WorkOf, ReservationWorkCharged) is measurement for the calibration bench and is computed only where the storage
 // moves, so the admission path cannot read it. CommitReservation is the one door a reservation changes the arena's room
@@ -103,7 +104,6 @@ public sealed partial class StateArena {
     private ArenaReservation PlanReservation(ReadOnlySpan<(int Row, int Capacity)> changes) {
         var steps = new List<ArenaPlacementStep>(capacity: changes.Length);
         var (cells, vectors) = (m_layout.CellSlotCount, m_layout.VectorByteCount);
-        var price = 0L;
 
         foreach (var (row, capacity) in changes) {
             var current = m_layout.PlacementOf(row: row);
@@ -116,35 +116,54 @@ public sealed partial class StateArena {
             var step = m_layout.Plan(current: current, capacity: capacity);
 
             steps.Add(item: step);
-            // A step inside a scope journals its placement before it moves, so each re-addresses one entry more.
-            price = checked(price + PriceOf(row: row, from: current.CellCapacity, to: capacity, journal: (m_journal.Length + ((m_journal.Scopes > 0) ? steps.Count : 0))));
             (cells, vectors) = (step.To.CellSlotCount, step.To.VectorByteCount);
         }
         var planned = steps.ToArray();
 
-        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), price: price);
+        return new ArenaReservation(layout: m_layout, steps: planned, bytes: m_layout.BytesAfter(steps: planned), price: PriceOf(steps: planned));
     }
 
-    // The price of one row's change of room (see the invariant above): the dearest way the step can run wherever the
-    // row stands. A growth is priced as a move to the ends of the sections, which copies the kept cells, owns and
-    // writes the new room, re-addresses every recorded entry and adds the whole new room to the sections; growing in
-    // place, into the row's own room or at a section's end, costs less on every term. A shrink keeps the row's room,
-    // so it never moves and is priced as itself. Nothing here reads where a row's slots stand.
-    private long PriceOf(int row, int from, int to, long journal) =>
-        ((to > from) ? StepCost(row: row, from: from, to: to, moves: true, cellGain: to, journal: journal) : StepCost(row: row, from: from, to: to, moves: false, cellGain: 0L, journal: journal));
+    // The price of a reservation's steps (see the invariant above), priced together so it is never below the work
+    // they perform (WorkOf) wherever the rows stand: each step at the dearest way it can run, whatever the steps
+    // before it changed. A growth is priced as a move to the ends of the sections, which copies the kept cells, owns
+    // and writes the new room, re-addresses every recorded entry and adds the whole new room to the sections; growing
+    // in place, into the row's own room or at a section's end, costs less on every term. A shrink keeps the row's
+    // room, so it never moves and is priced as itself. Each step re-addresses the entries recorded before it, and
+    // every step leaves one more as it lands: its placement in the scope's journal, or outside a scope the entry an
+    // executing undo pass retains. An undo group holding a step's row resizes its segments to the share it holds
+    // then, which the steps before it may have raised, so every step is priced at the dearest share any step of the
+    // reservation can leave the group (DearestUndoShares). Nothing here reads where a row's slots stand.
+    private long PriceOf(ReadOnlySpan<ArenaPlacementStep> steps) {
+        var shares = DearestUndoShares(steps: steps);
+        var scoped = (m_journal.Scopes > 0);
+        var price = 0L;
+
+        for (var index = 0; (index < steps.Length); index++) {
+            ref readonly var step = ref steps[index];
+            var (row, from, to) = (step.Row, (long)step.From.CellCapacity, (long)step.To.CellCapacity);
+            var grows = (to > from);
+            var recorded = (index + 1L);
+            var undo = UndoWorkOf(row: row, remaps: true, shares: shares, added: (scoped ? 0L : recorded));
+
+            price = checked(price + StepCost(row: row, from: from, to: to, moves: grows, cellGain: (grows ? to : 0L), journal: (m_journal.Length + (scoped ? recorded : 0L)), undo: undo));
+        }
+        return price;
+    }
     // The work one step performed where the row actually stood, charged as PlaceRow moves the storage: measurement only.
     private long WorkOf(in ArenaPlacementStep step) => StepCost(row: step.Row, from: step.From.CellCapacity, to: step.To.CellCapacity, moves: step.Moves,
-        cellGain: Math.Max(val1: 0L, val2: ((long)step.To.CellSlotCount - step.From.CellSlotCount)), journal: JournalRemapLength);
+        cellGain: Math.Max(val1: 0L, val2: ((long)step.To.CellSlotCount - step.From.CellSlotCount)), journal: JournalRemapLength,
+        undo: UndoWorkOf(row: step.Row, remaps: Remaps(step: step)));
 
     // The growth units of one row's change of room from capacity `from` to `to`: what the row's cells and components
     // cost to copy or clear and to own, the reindex of a move, the entries a move or a shrink re-addresses (`journal`
-    // of the scope's journal, the open change window's, and the retained undo turns holding the row), and the step's
-    // share of the backing copies its growth of the sections makes due (BackingCopiesPerSlot): `cellGain` slots and as
-    // many components of each. PriceOf and WorkOf are the same cost read at two placements, so they cannot drift.
-    private long StepCost(int row, long from, long to, bool moves, long cellGain, long journal) {
+    // of the scope's journal and the open change window's), the undo work of the groups holding the row (`undo`), and
+    // the step's share of the backing copies its growth of the sections makes due (BackingCopiesPerSlot): `cellGain`
+    // slots and as many components of each. PriceOf and WorkOf are the same cost read at two placements, so they
+    // cannot drift.
+    private long StepCost(int row, long from, long to, bool moves, long cellGain, long journal, long undo) {
         var dimensions = (long)m_layout[row].Dimensions;
         var remaps = (moves || (to < from));
-        var entries = (UndoWorkOf(remaps: remaps, row: row) + (remaps ? (journal + m_windowEntries.Count) : 0L));
+        var entries = (undo + (remaps ? (journal + m_windowEntries.Count) : 0L));
         long cells;
         long components;
 
@@ -238,23 +257,26 @@ public sealed partial class StateArena {
     }
 
     // The one door a reservation changes the arena's room through (see the invariant above): it lands only an admitted
-    // reservation, once, on the layout it was planned against, and charges its price. A whole replacement installs
-    // the new layout; steps are journalled inside a scope, or marked as a committed change outside one, unless the
-    // caller is a restore that marks every row it rewrites itself.
+    // reservation, once, on the layout it was planned against, and charges its price, which is never below the work
+    // landing it performs. A whole replacement installs the new layout; steps are journalled inside a scope, or marked
+    // as a committed change outside one, unless the caller is a restore that marks every row it rewrites itself.
     private void CommitReservation(ArenaReservation reservation, bool restoring = false) {
         reservation.Consume(layout: m_layout);
+        var work = ReservationWorkCharged;
+
         ReservationPriceCharged = checked(ReservationPriceCharged + reservation.Price);
         if (reservation.Replacement is { } whole) {
             InstallLayout(next: whole);
-            return;
-        }
-        foreach (var step in reservation.Steps) {
-            if (!restoring) {
-                if (m_journal.Scopes > 0) { m_journal.RecordPlacement(previous: step.From); }
-                else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: step.Row, Number: step.From.CellCapacity, Reference: null)); }
+        } else {
+            foreach (var step in reservation.Steps) {
+                if (!restoring) {
+                    if (m_journal.Scopes > 0) { m_journal.RecordPlacement(previous: step.From); }
+                    else { MarkOutOfScope(previous: new ArenaJournalEntry(Column: ArenaColumn.CellCapacity, Index: step.Row, Number: step.From.CellCapacity, Reference: null)); }
+                }
+                PlaceRow(step: step);
             }
-            PlaceRow(step: step);
         }
+        System.Diagnostics.Debug.Assert(condition: ((ReservationWorkCharged - work) <= reservation.Price), message: "A reservation's price fell below the work landing it performed.");
     }
     // A journalled change of room rewound: the row goes back to the placement it left.
     private void RestorePlacement(ArenaRowPlacement previous) => PlaceRow(step: new ArenaPlacementStep(From: m_layout.PlacementOf(row: previous.Row), To: previous));

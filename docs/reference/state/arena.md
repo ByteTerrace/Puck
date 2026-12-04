@@ -110,7 +110,10 @@ grew in place and its compact restored twin hold the same state in different
 placements, so placement never decides what a tick admits. The price
 (`ArenaReservation.Price`) is read from the rows a change touches, their
 capacities and declarations and the entries the arena records, as the dearest
-way the change can run wherever those rows sit: a growth is priced as a move. A
+way the change can run wherever those rows sit: a growth is priced as a move, and
+a reservation's steps are priced together, each against the largest undo
+reservation any of them can leave a group holding, so a price is never below
+the work it admits. A
 host's budget reads only the prices committed (`StateArena.ReservationPriceCharged`);
 the work the storage actually performed (`StateArena.ReservationWorkCharged`) is
 measurement for `puck bench rules` and never decides an admission. The price is
@@ -766,7 +769,9 @@ undo history's row admission.
 `CaptureScope` retains selected plain document rows, their reservations, ring and
 draw cursors, and stored cell metadata. `RestoreScope` restores their captured
 reservations through the same admitted change of room a growth takes, so rows
-outside the scope keep their slots. An empty keyed
+outside the scope keep their slots. The restore is admitted and charged when it
+runs, so a host counts it toward the growth budget of that tick, and a replay of
+the tick runs the same restore and judges every growth after it alike. An empty keyed
 row without an explicit capacity can grow from zero to one cell and rewind to
 empty; growth in an unrelated row stays live. Selected keys keep their arena-local
 identities and newly interned names remain available to unrelated live state.
@@ -777,7 +782,8 @@ declarations agree before it carries one.
 
 Validation checks the complete image against the layout it will restore before
 changing any live column: its inventory, and every position's value under the
-checkpoint admission above. Timed, vector, host-owned and pool rows require a wider
+checkpoint admission above. It admits no change of room, so validating a
+checkpoint's scope image never consults a tick's growth budget. Timed, vector, host-owned and pool rows require a wider
 continuation and are refused by name at capture. World replay cancellation or
 refusal ends the active drive and discards an incomplete first recording, leaving
 the runtime idle and checkpointable.
