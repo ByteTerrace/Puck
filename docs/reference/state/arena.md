@@ -99,13 +99,24 @@ rewind makes, drops the positions past the row's new capacity: the change
 window reports the row opaque, an undo group holding one loses its turns
 ([rule groups](rule-groups.md#rewind-a-turn)), and the journal never holds one. A
 checkpoint carries the compact placement a fresh build would give the same
-capacities, and restoring one reclaims the gaps. The arena's backing storage
+capacities, and restoring one reclaims the gaps. Every checkpoint restore
+installs that compact layout and passes the same admission and charge as a
+growth, whether or not the arena's rows already sat compactly. The arena's backing storage
 grows by doubling, so a resize is paid ahead by the growth that makes it due
 (`StateArena.BackingCopiesPerSlot`).
 
-The work charge (`ArenaReservation.Work`) is what the changed row copies, clears
-and re-addresses, and a possible rollback, never the size of the whole arena,
-against what the ceiling leaves after the world's work sheet; the sheet already
+Admission is a function of logical state and input only. A live arena whose rows
+grew in place and its compact restored twin hold the same state in different
+placements, so placement never decides what a tick admits. The price
+(`ArenaReservation.Price`) is read from the rows a change touches, their
+capacities and declarations and the entries the arena records, as the dearest
+way the change can run wherever those rows sit: a growth is priced as a move. A
+host's budget reads only the prices committed (`StateArena.ReservationPriceCharged`);
+the work the storage actually performed (`StateArena.ReservationWorkCharged`) is
+measurement for `puck bench rules` and never decides an admission. The price is
+what the changed row copies, clears and re-addresses, and a possible rollback,
+never the size of the whole arena, held against what the ceiling leaves after the
+world's work sheet; the sheet already
 prices the row at the
 ceiling it may grow to ([prices read declarations](analysis.md#prices-read-declarations)),
 so a growth never reprices it. `forEach` and reductions walk the admitted room.

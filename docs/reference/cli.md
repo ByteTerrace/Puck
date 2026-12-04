@@ -3451,8 +3451,10 @@ cost, `RuleWorkBudget.DoorUnits` on the sheet), other effect unit, host unit and
 seven scenario worlds, each adding one quantity to the one before it, runs them in this process with every binding
 judged in place every tick (the sheet's worst case), times each tick's rule part (`HostFrameWorkPart.TickRules`)
 and divides by the evaluator's own spent counts (`WorldRuleHost.SpentTotals`). Growth is timed apart against
-the units each change of room charges (`ArenaReservation.Work`), over two growable rows that take turns doubling
-beside a full fixed row, so growth in place and a row's move to the end of the arena are both measured. The host unit (a decision perception's freeze and neighbourhood rebuild units,
+the work units each change of room performs (`StateArena.ReservationWorkCharged`), over two growable rows that take
+turns doubling beside a full fixed row, so growth in place and a row's move to the end of the arena are both
+measured. Admission applies the figure to each change's price (`ArenaReservation.Price`), which bounds that work
+wherever the row sits. The host unit (a decision perception's freeze and neighbourhood rebuild units,
 `WorldRuleSpent.HostUnits`) is not measured yet and takes the check figure, which the build note says; a flock
 affinity runs on the rule evaluator and is priced at the binding and check figures.
 

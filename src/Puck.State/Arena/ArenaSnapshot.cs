@@ -38,24 +38,32 @@ public sealed partial class StateArena {
     /// <param name="snapshot">The image <see cref="CaptureSnapshot"/> took of an arena over the same declarations.</param>
     /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit the arena's declarations,
     /// its admission, its values' validation or its relations; the arena is then unchanged.</exception>
-    /// <remarks>The image is first restored into a detached twin of this arena and judged there, by the checks every
-    /// load passes (<see cref="TryValidateLoad(IReadOnlyList{StateRow}?, out string)"/> and
-    /// <see cref="TryValidateRelations(out string)"/>); only an image that stands is written here. The restore rewrites
-    /// every row as one committed change outside any scope, through the door every such change passes
+    /// <remarks>The restore runs in three phases, so a refusal leaves this arena exactly as it was. First this arena
+    /// judges what only it can: the whole compact layout the snapshot restores into, the snapshot's key ledger and its
+    /// visibility payloads, together against the totals the arena will hold, and its retained undo and its host's
+    /// growth admission (<see cref="GrowthAdmission"/>). Then the image is restored into a detached twin of this arena
+    /// and judged there, by the checks every load passes
+    /// (<see cref="TryValidateLoad(IReadOnlyList{StateRow}?, out string)"/> and
+    /// <see cref="TryValidateRelations(out string)"/>). Only then is it written here, over the same layout and key table
+    /// the twin judged, so the write refuses nothing. Every restore installs its compact layout and is charged its price
+    /// (<see cref="ReservationPriceCharged"/>), whether or not the arena's rows already sat compactly. The restore
+    /// rewrites every row as one committed change outside any scope, through the door every such change passes
     /// (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as opaque, and
     /// every undo group loses the turns it holds, since none could be rewound over the replaced state. A caller that
     /// keeps retained turns imports them after the restore (<see cref="TryImportUndoSnapshot"/>).</remarks>
     public void RestoreSnapshot(ArenaSnapshot snapshot) {
+        ArgumentNullException.ThrowIfNull(argument: snapshot);
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
+        var replacement = AdmitSnapshot(snapshot: snapshot);
         var twin = new StateArena(catalog: m_catalog, layout: m_layout, section: null, time: default, reason: out var reason, seeded: NoSeeds, declared: m_rows);
         if (reason.Length != 0) { throw new InvalidOperationException(message: reason); }
         foreach (var name in m_keys.Names) { _ = twin.m_keys.Intern(name: name); }
-        twin.WriteSnapshot(snapshot: snapshot);
+        twin.WriteSnapshot(snapshot: snapshot, replacement: twin.AdmitSnapshot(snapshot: snapshot));
         twin.m_poolMutationDepth++;
         try {
             if (!twin.TryValidateLoad(rows: twin.ExportRows(includePoolRows: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
         } finally { twin.m_poolMutationDepth--; }
-        WriteSnapshot(snapshot: snapshot);
+        WriteSnapshot(snapshot: snapshot, replacement: replacement);
         var change = BeginOutOfScope();
         for (var row = 0; row < m_layout.RowCount; row++) {
             BumpRowGeneration(row: row);
@@ -65,16 +73,52 @@ public sealed partial class StateArena {
 
     private static readonly HashSet<string> NoSeeds = [];
 
-    // The raw write of a snapshot's rows, keys and vectors, each position checked against the layout as it is
-    // written. Nothing here judges the values together; RestoreSnapshot does that on a twin before this arena writes.
-    private void WriteSnapshot(ArenaSnapshot snapshot) {
-        if (SnapshotLayout(capacities: snapshot.Capacities) is { } whole) { InstallReservation(next: whole); }
-        if (!TryRestoreKeys(names: snapshot.Keys, reason: out var reason) || snapshot.Keys.Length != m_keys.Count) { throw new InvalidOperationException(message: reason); }
+    // Plans and admits the whole layout a full snapshot restores into: every row placed compactly at the snapshot's
+    // capacities, judged with the snapshot's key ledger and visibility payloads against the totals the arena will hold
+    // once it is written, never against the payloads it holds now. A restore always installs its replacement, so its
+    // admission and price are the same whether the arena's rows sat compactly or not. Nothing changes here.
+    private ArenaReservation AdmitSnapshot(ArenaSnapshot snapshot) {
+        for (var row = 0; row < snapshot.Capacities.Length; row++) {
+            if (snapshot.Capacities[row] != m_layout[row].CellCapacity) { RequireSnapshotCapacity(capacity: snapshot.Capacities[row], row: row); }
+        }
+        if (!TryJudgeKeys(names: snapshot.Keys, missing: out var missing, keyBytes: out var keyBytes, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
+        if ((m_keys.Count + missing) != snapshot.Keys.Length) { throw new InvalidOperationException(message: "The checkpoint's key ledger omits a name the arena holds."); }
+        var whole = m_layout.Compact(capacities: snapshot.Capacities);
+        if (snapshot.Vectors.Length != whole.VectorByteCount) { throw new InvalidOperationException(message: "The checkpoint's vectors do not fit its reservations."); }
+        var reservation = new ArenaReservation(layout: m_layout, steps: [], bytes: whole.Bytes, price: WholeCost(layout: whole), replacement: whole);
+        if (!AdmitReservation(reservation: reservation, additionalBytes: ((keyBytes - m_keys.Bytes) + (SnapshotVisibilityBytes(snapshot: snapshot) - m_visibilityBytes)), reason: out reason, additionalKeys: missing)) {
+            throw new InvalidOperationException(message: reason);
+        }
+        return reservation;
+    }
+    // The visibility payload a snapshot leaves the arena holding.
+    private static long SnapshotVisibilityBytes(ArenaSnapshot snapshot) {
+        var bytes = 0L;
+
+        foreach (var entry in snapshot.Visibility) { bytes += StateVisibilityStorage.RetainedBytes(value: entry.Value); }
+        return bytes;
+    }
+
+    // The raw write of a snapshot's rows, keys and vectors over its admitted replacement, each position checked
+    // against the layout as it is written. Nothing here judges the values together, and on the live arena nothing here
+    // refuses: RestoreSnapshot runs this same write on a twin over the same compact layout and key table first, and
+    // judged the totals the write leaves before either arena changed.
+    private void WriteSnapshot(ArenaSnapshot snapshot, ArenaReservation replacement) {
+        // References are cleared where they stand, so a payload in a position the replacement drops is uncharged.
+        foreach (var (column, index) in ImagePositions(layout: m_layout, rows: null)) {
+            if ((column is ArenaColumn.Text or ArenaColumn.Visibility or ArenaColumn.Observation) && (ReadReferenceRaw(column: column, index: index) is not null)) {
+                WriteReferenceRaw(column: column, index: index, value: null);
+            }
+        }
+        CommitReservation(reservation: replacement);
+        // The ledger is judged beside the visibility the snapshot leaves, which the write below stores.
+        m_importVisibilityBytes = SnapshotVisibilityBytes(snapshot: snapshot);
+        try {
+            if (!TryRestoreKeys(names: snapshot.Keys, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
+        } finally { m_importVisibilityBytes = -1L; }
         foreach (var (column, index) in ImagePositions(layout: m_layout, rows: null)) {
             var row = m_layout.RowOf(column: column, index: index);
-            if (column is ArenaColumn.Text or ArenaColumn.Visibility or ArenaColumn.Observation) {
-                if (ReadReferenceRaw(column: column, index: index) is not null) { WriteReferenceRaw(column: column, index: index, value: null); }
-            } else if (!ArenaLayout.IsOptional(column: column) || ((row >= 0) && IsMaterialized(column: column, row: row))) {
+            if ((column is not (ArenaColumn.Text or ArenaColumn.Visibility or ArenaColumn.Observation)) && (!ArenaLayout.IsOptional(column: column) || ((row >= 0) && IsMaterialized(column: column, row: row)))) {
                 WriteNumberRaw(column: column, index: index, value: column == ArenaColumn.MemberKey ? -1L : 0L);
             }
         }
@@ -112,23 +156,6 @@ public sealed partial class StateArena {
         }
     }
 
-    // The whole layout a full snapshot restores into: every row placed compactly at the snapshot's capacities, or
-    // null when the arena already stands so. Admission (memory, retained journal and the host's growth-work charge)
-    // runs only when a capacity changes: a snapshot whose every reservation equals the live one grows nothing.
-    private ArenaLayout? SnapshotLayout(IReadOnlyList<int> capacities) {
-        var changed = false;
-        for (var row = 0; row < capacities.Count; row++) {
-            if (capacities[row] == m_layout[row].CellCapacity) { continue; }
-            RequireSnapshotCapacity(capacity: capacities[row], row: row);
-            changed = true;
-        }
-        if (!changed) { return (m_layout.IsCompact ? null : m_layout.Compact()); }
-        var whole = m_layout.Compact(capacities: capacities);
-        if (!AdmitReservation(reservation: new ArenaReservation(bytes: whole.Bytes, layout: m_layout, replacement: whole, steps: [], stepWork: [], work: ReservationWork(layout: whole)), additionalBytes: 0L, reason: out var reason)) {
-            throw new InvalidOperationException(message: reason);
-        }
-        return whole;
-    }
     // The changes of room a scope restore makes: only its rows' reservations, every other row keeping its room, its
     // slots and its contents. Admission runs only when one changes.
     private ArenaReservation ScopeReservation(IReadOnlyList<int> capacities, IReadOnlyList<int> rows) {

@@ -4,12 +4,12 @@ public sealed partial class WorldRuleHost {
     private WorldRuleCompilation? m_growthCompilation;
     private StateArena? m_growthArena;
     private ulong m_growthTick = ulong.MaxValue;
-    private long m_growthWorkStart;
+    private long m_growthPriceStart;
 
     private void BeginGrowthTick(ulong engineTick) {
         if (m_growthTick == engineTick) { return; }
         m_growthTick = engineTick;
-        m_growthWorkStart = Arena.ReservationWorkCharged;
+        m_growthPriceStart = Arena.ReservationPriceCharged;
     }
 
     private void ConfigureGrowthAdmission() {
@@ -29,13 +29,15 @@ public sealed partial class WorldRuleHost {
 
         public string? Admit(ArenaReservation proposed) => (m_host.TryGetTarget(target: out var target) ? target.AdmitGrowth(arena: arena, proposed: proposed) : null);
     }
-    // A reservation is priced by the rows it changes (ArenaReservation.Work), so growing one row costs what that row
-    // adds however large the arena is.
+    // A reservation is priced by the rows it changes (ArenaReservation.Price), so growing one row costs what that row
+    // adds however large the arena is. The tick's spending is the prices it committed, never the work the storage
+    // performed, so admission reads logical state and input alone: an arena restored from a checkpoint, whose rows
+    // sit compactly where the live arena's had moved, admits exactly what the live arena admitted.
     private string? AdmitGrowth(StateArena arena, ArenaReservation proposed) {
         BeginGrowthTick(engineTick: Host.CompletedEngineTicks);
-        var spent = (arena.ReservationWorkCharged - m_growthWorkStart);
+        var spent = (arena.ReservationPriceCharged - m_growthPriceStart);
 
-        // Earlier growth in an open scope may also need rolling back after this proposal.
-        return m_growthCompilation?.RefuseReservation(growthWork: (2L * (spent + proposed.Work)));
+        // Every committed reservation and this proposal may also need rolling back.
+        return m_growthCompilation?.RefuseReservation(growthWork: (2L * (spent + proposed.Price)));
     }
 }

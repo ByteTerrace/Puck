@@ -75,8 +75,10 @@ internal static class RuleCalibrationBench {
             the sheet counts units.
             Arena growth is timed apart, over arenas whose two growable rows take turns doubling to the per-row cell
             ceiling beside a full fixed row, so growth in place and a row's move to the end of the arena are both
-            measured, against the units StateArena charges each change of room (ArenaReservation.Work). The fixed row
-            is never copied: a change of room costs what the changed row adds. The host unit (a decision perception's freeze and
+            measured, against the work the storage performed for each change of room (StateArena.ReservationWorkCharged).
+            Admission charges each change its price (ArenaReservation.Price), which bounds that work wherever the row
+            sits, so the figure applies to the price. The fixed row is never copied: a change of room costs what the
+            changed row adds. The host unit (a decision perception's freeze and
             neighbourhood rebuild units) is not measured yet and takes the check figure, which the build note says;
             flock affinities run on the rule evaluator and are priced at the binding and check figures.
 
@@ -228,7 +230,8 @@ internal static class RuleCalibrationBench {
 
     // What one growth unit costs: arenas whose two growable rows take turns doubling beside a fixed row, so each growth
     // after the first moves a row that no longer ends the arena while the other grew in place before it, each timed
-    // against the units StateArena charges it, and the median arena's ratio taken.
+    // against the work units its storage performed (ReservationWorkCharged, not the admission price), and the median
+    // arena's ratio taken.
     private static double GrowthPicosecondsPerUnit() {
         var fixedCells = new StateCell[GrowthFixedCells];
 
