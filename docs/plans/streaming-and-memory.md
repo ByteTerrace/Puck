@@ -670,9 +670,11 @@ staging and capture to demand in this order:
     is caught.
 
 `RenderGraphRuntime.ProduceFrame` and `RenderGraphRuntime.PrepareReaders`
-prepare only the residencies a frame reads in rounds, serving residencies that
-owe a capture one a frame (`SdfWorldResidency.OwesPreparation`, read via
-`world.counters sdf.captures`). Still open: the hidden arrival render
+prepare only the residencies a frame reads, in rounds, and serve the residencies
+that owe a capture one a frame (`SdfWorldResidency.OwesPreparation`). A
+residency read again advances by the frames nothing read, and exposure is keyed
+by the slot's generation. `world.counters sdf.captures` reads the residencies
+held (`sdf.captures.held`) against the captures run (`sdf.captures.run`). Still open: the hidden arrival render
 (`WorldViewGraphHost.ReserveArrivals`) is not yet replaced by staging by demand
 (step 6), so a minimum prepares but only a render stages; standalone session
 screens and boot-world sessions are still filmed in the host's capture
@@ -715,8 +717,7 @@ reduced mode. After consumer minimums and pixel-share demand are in place:
    multi-viewer sharing (one covering image or separate ones), picking and next
    frame's reprojection all agree, including when the window crosses the near
    plane.
-2. **An authored table for what a nested view gives up.** The first half is
-   built: the two engine constants are deleted, and `render.nested`
+2. **An authored table for what a nested view gives up.** `render.nested`
    (`WorldNestedViewQuality` rows by presented share of the display height,
    read by `WorldRenderSettings.NestedRestriction`) says what a nested view
    gives up, with a neutral default that restricts nothing and two rows
@@ -1662,7 +1663,8 @@ is the fix at the cause, not a larger budget (the terrain pass's report on
 [what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). The
 source-tile core stands (`WorldPlacementStamper.SourceTilesOf`;
 [the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
-remains) and needs nothing below. The second is the floor (step 5).
+remains) and needs nothing below. The second is the floor (step 5), which is
+unblocked.
 
 A step's number is its name, which other pages cite, and it stays when the
 order changes. The rows of [the open build order](#open-build-order) are in
@@ -1693,8 +1695,8 @@ gigabyte of elastic room the region refused hundreds of meshes even warm, and
 a refused group that keeps
 no floor shows a hole until step 5 lands. Step 5 needs only step 3 and claims relief only after
 step 7, so it lands ahead of steps 4 and 7. The selection counters
-(`SdfWorldTables.ObserveSelectionMarks`), which size a floor, are built, and so is the other half of gap 3,
-the distant shadow map of [the terrain pass](terrain-pass.md#open-order-of-work).
+(`SdfWorldTables.ObserveSelectionMarks`) size a floor, and the other half of gap 3,
+the distant shadow map, is [the terrain pass](terrain-pass.md#open-order-of-work)'s.
 
 Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
@@ -2446,10 +2448,10 @@ whose meshes are not stored shows the last complete scene or the fallback image
 until the place's floors and lighting stand, and the same holds when a mesh
 cannot be derived at all.
 
-**What remains.** The floor, the ladder past it, the one placement per world
-and the region's order of giving way are built, and
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
-describes them. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
+**What remains.**
+[The handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
+describes the floor, the ladder past it, the one placement per world and the
+region's order of giving way. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
 region words by about a seventh on paper; its reading belongs beside
 `world.residency`'s `region-named` before and after.
 

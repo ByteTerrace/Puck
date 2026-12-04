@@ -25,8 +25,11 @@ lives in `sdfPeriodicNoise3`.
 
 Today the facet carries fBm value noise up to `SdfProgramBuilder.MaxNoiseOctaves`
 (8) octaves with fixed caps (`CreationNoiseDocument.MaxAmplitude`,
-`ShapeDocument.MaxSmooth`). The planned terrain extensions on that same creation
-`noise` facet and `SdfOp.NoiseDisplace` path:
+`ShapeDocument.MaxSmooth`). The lead's decision is that terrain relief extends
+this path (the creation `noise` facet and `SdfOp.NoiseDisplace`) and adds no
+separate terrain relief op, because a second op beside it would be a second
+implementation of the same lattice relief (AGENTS.md, "One implementation of
+everything"). The planned extensions:
 
 - **Kind per band:** fBm, ridged (Musgrave's multifractal: `1 - |n|`, squared,
   weighted by the previous octave) or billow.
@@ -46,7 +49,7 @@ Today the facet carries fBm value noise up to `SdfProgramBuilder.MaxNoiseOctaves
   lattice (`sdfPeriodicNoise3`, since a centimetre octave 1 km from the origin
   leaves a float about 2^-7 of a cell) to perturb the normal and masks, fading
   where a wavelength falls under two pixel footprints.
-- **Relative caps (step 2):** amplitude at most half the creation's smallest
+- **Relative caps (item 2 of the [open order](#open-order-of-work)):** amplitude at most half the creation's smallest
   shape radius (past that, 3D relief detaches blobs), smooth radius at most half
   the smaller blended shape's least half-extent.
 
@@ -114,13 +117,13 @@ plan's spherical shell replaces this flat model later.
 
 ### What the bake needs
 
-1. **Each part of a scoped creation refines its own box.** A creation emitted
-   as one instance declares a part a shape and one for its relief
-   (`WorldShapeDetail.PartsOf`), so its group bakes on a union's final lattice
-   and no shape's detail spreads over the creation's bound. What still holds a
-   sector coarser than its relief declares is one lattice's fine-sample budget
-   ([what set the cell](#what-set-a-sectors-cell)); the tiles below lift it.
-2. **Terrain tiles as residency units.** A static relieved creation larger
+Each part of a scoped creation already refines its own box
+(`WorldShapeDetail.PartsOf` declares a part per shape and one for the relief).
+What still holds a sector coarser than its relief declares is one lattice's
+fine-sample budget ([what set the cell](#what-set-a-sectors-cell)); the tiles
+lift it:
+
+1. **Terrain tiles as residency units.** A static relieved creation larger
    than one tile emits one static instance per cell of a world-axis grid
    (`WorldPlacementStamper.SourceTilesOf`), each the creation's field cut by
    the cell's box grown into its neighbours
@@ -131,14 +134,14 @@ plan's spherical shell replaces this flat model later.
    closing face takes the palette slot of the first shape that adds solid to
    it. The tile's edge follows the relief's spacing
    (`WorldPlacementStamper.TileReliefCells`); a placement does not yet declare
-   it. What remains, step 2: the overlap is a share of the tile
+   it. What remains: the overlap is a share of the tile
    (`WorldPlacementStamper.TileOverlapShare`) rather than the coarsest tier's
    measured error, and the seam is unread in motion. Before building terrain
    tiles at scale, a dedicated terrain research round settles the
    dual-contouring seam rule versus overlap, tile scaling and the cost of a
    height-field hybrid (Lengyel's transition cells join 2:1 grids and were not
    verified for Puck's dual contouring).
-3. **The finest tile spacing is the relief's geometric cut**, so contact and
+2. **The finest tile spacing is the relief's geometric cut**, so contact and
    the nearest drawn mesh agree within the bake's error.
 
 #### What set a sector's cell

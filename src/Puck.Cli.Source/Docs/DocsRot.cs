@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -79,12 +80,16 @@ internal sealed partial class DocsRot {
     private static partial Regex SentenceDone();
     [GeneratedRegex($@"(?:(?:\(|\[)\s*(?<word>{DoneWords})\s*(?:\)|\]|[,;:—–])|(?:[—–]\s*|:\s+)(?:(?<word>{DoneWords})(?:$|[.,;:—–]|\s+(?:in|during)\b)|(?<word>{DoneWordsForOn})\s+on\b))", RegexOptions.IgnoreCase)]
     private static partial Regex ListInlineDone();
-    [GeneratedRegex($@"\b(?:is|are)\s+(?<word>{DoneStateVerbs})(?=$|[.;]|\s*\()", RegexOptions.IgnoreCase)]
+    [GeneratedRegex($@"\b(?:is|are)\s+(?<word>{DoneStateVerbs})(?=$|[.;,:]|\s*\()", RegexOptions.IgnoreCase)]
     private static partial Regex PredicateDone();
     [GeneratedRegex(@"\b(?:before|until|while|when|if|whether|because|once|after|where|unless|none|nothing|neither|not|never)\b", RegexOptions.IgnoreCase)]
     private static partial Regex NonDeclarativeClause();
     [GeneratedRegex(@"^\s*(?:\*\*(?<bold>[^*]+)\*\*|__(?<bold>[^_]+)__|(?<paren>\([^)]+\)))")]
     private static partial Regex ParagraphOpener();
+
+    // Where a stretch of prose stops being one sentence, and one clause.
+    private static readonly SearchValues<char> SentenceMarks = SearchValues.Create(".!?;");
+    private static readonly SearchValues<char> ClauseMarks = SearchValues.Create(".!?;:,—–");
 
     private readonly IReadOnlySet<string> m_literalDates;
     private readonly IReadOnlySet<string> m_pinnedHashes;
@@ -258,7 +263,7 @@ internal sealed partial class DocsRot {
                 }
             }
             foreach (Match match in PredicateDone().Matches(text)) {
-                if (!IsNonDeclarativeClause(text, match.Index) && !HasAdjacentOpenWork(text, match)) {
+                if (!IsNonDeclarative(text, match) && !HasAdjacentOpenWork(text, match)) {
                     findings.Add((LineOf(match.Groups["word"].Index), match.Groups["word"].Value));
                 }
             }
@@ -282,7 +287,9 @@ internal sealed partial class DocsRot {
             if (MarkdownSyntax.AtxHeading().Match(line) is { Success: true } heading) {
                 foreach (var item in FlushBlock()) { yield return item; }
                 inTable = inList = false;
-                if (plan && FindDoneWord(CleanProse(heading.Groups[1].Value), HeadingDone()) is { } word) {
+                var headingText = CleanProse(heading.Groups[1].Value);
+
+                if (plan && (FindDoneWord(headingText, HeadingDone()) ?? FindDoneWord(headingText, SentenceDone())) is { } word) {
                     yield return (lineNumber, "plan-done", $"plan heading marks work '{word}'; delete completed items instead of marking them done");
                 }
                 continue;
@@ -306,7 +313,9 @@ internal sealed partial class DocsRot {
             if (inTable && line.Contains('|')) {
                 if (plan) {
                     foreach (var cell in SplitTableRow(line)) {
-                        if (FindDoneWord(CleanProse(cell), TableCellDone()) is { } word) {
+                        var cellText = CleanProse(cell);
+
+                        if ((FindDoneWord(cellText, TableCellDone()) ?? FindDoneWord(cellText, PredicateDone(), declarativeOnly: true)) is { } word) {
                             yield return (lineNumber, "plan-done", $"plan table cell marks work '{word}'; delete completed items instead of marking them done");
                         }
                     }
@@ -360,33 +369,33 @@ internal sealed partial class DocsRot {
         foreach (var item in FlushBlock()) { yield return item; }
     }
 
-    private static bool IsNonDeclarativeClause(string text, int matchIndex) {
-        var start = 0;
-
-        for (var index = (matchIndex - 1); (index >= 0); index--) {
-            if (text[index] is '.' or '!' or '?' or ';') { start = (index + 1); break; }
-        }
-        return NonDeclarativeClause().IsMatch(text[start..matchIndex]);
-    }
-
-    private static string? FindDoneWord(string text, Regex pattern) {
+    // The first done word of a pattern's matches that no open-work qualifier sits beside. A predicate ("X is built") is
+    // a status only when its own clause is declarative too, never conditional or negated ("when it is built").
+    private static string? FindDoneWord(string text, Regex pattern, bool declarativeOnly = false) {
         if (text.Length == 0) { return null; }
         foreach (Match match in pattern.Matches(text)) {
-            if (!HasAdjacentOpenWork(text, match)) { return match.Groups["word"].Value; }
+            if (!HasAdjacentOpenWork(text, match) && !(declarativeOnly && IsNonDeclarative(text, match))) { return match.Groups["word"].Value; }
         }
         return null;
     }
 
+    private static bool IsNonDeclarative(string text, Match match) =>
+        HasQualifier(text, match, NonDeclarativeClause(), reachBefore: text.Length, reachAfter: 0, boundaries: ClauseMarks);
+
     // Exempts an open-work qualifier only when it sits in the immediate clause beside the done word ("landed, review
     // owed", "Built; windowed check owed"), never elsewhere in a long cell.
-    private static bool HasAdjacentOpenWork(string text, Match match) {
-        var start = Math.Max(0, (match.Index - 24));
+    private static bool HasAdjacentOpenWork(string text, Match match) =>
+        HasQualifier(text, match, OpenWorkState(), reachBefore: 24, reachAfter: 36, boundaries: SentenceMarks);
 
-        for (var index = (match.Index - 1); (index >= start); index--) {
-            if (text[index] is '.' or '!' or '?' or ';') { start = (index + 1); break; }
-        }
+    // Whether the stretch around a match holds a qualifier: from the nearest boundary mark behind it (no farther back
+    // than reachBefore) to the nearest sentence end after it (no farther on than reachAfter).
+    private static bool HasQualifier(string text, Match match, Regex qualifier, int reachBefore, int reachAfter, SearchValues<char> boundaries) {
+        var start = Math.Max(0, (match.Index - reachBefore));
+        var mark = text.AsSpan(start, (match.Index - start)).LastIndexOfAny(boundaries);
+
+        if (mark >= 0) { start += (mark + 1); }
         var after = (match.Index + match.Length);
-        var limit = Math.Min(text.Length, (after + 36));
+        var limit = Math.Min(text.Length, (after + reachAfter));
         var end = limit;
 
         for (var index = after; (index < limit); index++) {
@@ -397,7 +406,7 @@ internal sealed partial class DocsRot {
                 break;
             }
         }
-        return OpenWorkState().IsMatch(text[start..end]);
+        return qualifier.IsMatch(text.AsSpan(start, (end - start)));
     }
 
     // Transforms Markdown prose outside backticked inline code spans while keeping code spans verbatim.

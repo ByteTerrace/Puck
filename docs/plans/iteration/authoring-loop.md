@@ -587,12 +587,11 @@ What changes is where it comes from and where it goes:
 | Sent to a remote authority as | The patch, operator only | The same bytes, admitted like any mutation |
 
 Describing the change between two source revisions, never against the live
-document, is what lets the file and the World be edited together, and that
-part is built: the authority holds the source revision it last took
-(`WorldServer.SourceRevision`), every row the live session changed and the
-file did not keeps its live value, and a state row is seeded again only when
-the delta changes its declaration. Section-scoped admission and tape
-recording of the delta remain.
+document, is what lets the file and the World be edited together. The
+authority holds the source revision it last took (`WorldServer.SourceRevision`),
+every row the live session changed and the file did not keeps its live value,
+and a state row is seeded again only when the delta changes its declaration.
+Section-scoped admission and tape recording of the delta remain.
 
 This is the release transition at the size of one save. The runtime plan's
 authored delta between two releases, applied as admitted changes and refused
@@ -805,7 +804,7 @@ content keys, `WorldSourceIndex` stays a static index the session reads, and
 the cartridge vocabulary's own stage order is in
 [the duplicates](#duplicates-to-remove).
 
-3. **Deltas from changed sources.** Built in part: a value edit recompiles
+**Step 3. Deltas from changed sources.** Built in part: a value edit recompiles
    only the source it is in, because a compile rests on what the siblings it
    resolved a name among claim (`CompileInputKind.Claims`), not on their
    bytes; a recomposition reuses layers with unchanged inputs,
@@ -829,13 +828,15 @@ the cartridge vocabulary's own stage order is in
    source lowered, a handful of rows merged and no whole-document
    serialization, and the incremental-equals-clean law passes over an edit
    corpus drawn from the debug world.
-5. **Narrow the remaining document checks** for the delta and for
+
+**Step 5. Narrow the remaining document checks** for the delta and for
    `world.row.set` alike. Start with state declarations and the shared checks
    still in the `document` partition, then make a full reload validate its
    delta. The [disclosure checkpoint](../disclosure.md#validation-partition-checkpoint)
    tracks the remaining dependencies. Use `world.boot.validations` to check
    how many units each edit reaches.
-6. **Content keys.** One store, products named by input digests and reached
+
+**Step 6. Content keys.** One store, products named by input digests and reached
    code, composed images and path keys deleted, the bound restated. The
    composition store now persists layers by their inputs and the code
    that shapes them. It keeps the result of the code walk for the same build,
@@ -848,12 +849,14 @@ the cartridge vocabulary's own stage order is in
    bake's stage keys already share (`CodeClosure`), never a third. *Check:* two
    checkouts at one commit share every entry (hits counted, no misses), and an
    edit to a renderer file misses no compile.
-7. **Record the delta.** The tape holds a file edit's delta bytes. Not
+
+**Step 7. Record the delta.** The tape holds a file edit's delta bytes. Not
    started: a recorded reload is still its kind, origin path and content hash,
    and a replay reads the file again. *Check:* `puck test --reproduce` over a
    scenario that edits a source mid-run passes with the working tree restored
    to its starting state.
-8. **Save by derivation.** Carry derivations for literals, `let`s and
+
+**Step 8. Save by derivation.** Carry derivations for literals, `let`s and
    template arguments; bound each save by the delta it produces; write
    against file digests; decompile shading programs as blocks; fix the debug
    world's refusal. Not started: `WorldDecompiler` still has no case for a
@@ -861,11 +864,13 @@ the cartridge vocabulary's own stage order is in
    `world.row.set` on a template-written creation saves into the call that
    passed it, `puck format --check` still passes, `git diff` shows that one
    span, and the decompile round trip holds over the shade corpus.
-9. **One built CLI.** The CLI in the build store, the stub as `puck`, the
+
+**Step 9. One built CLI.** The CLI in the build store, the stub as `puck`, the
    reinstall and lane-copy procedures deleted from the skills. *Check:* in a
    fresh worktree `puck --version` names that worktree's sources with no
    manual step, and a rebuild while the language server runs succeeds.
-10. **Keep template expansions.** Built for values: the compile session keeps
+
+**Step 10. Keep template expansions.** Built for values: the compile session keeps
     every call of a document-level `function` with value arguments and every
     document-level `let`'s value, each with a record of what it read, and a
     later compile is served each one whose reads still stand
@@ -883,7 +888,8 @@ the cartridge vocabulary's own stage order is in
     through a function or a `let` is served. *Check:* a value tuned through a
     shared `let` and the same value as a literal reach the frame with the same
     counted lowering work.
-11. **The editor on the World's session.** The language server over an
+
+**Step 11. The editor on the World's session.** The language server over an
     attachment, fragments diagnosed in their world, the grammar generated.
     *Check:* an error introduced in a gallery source that only the composed
     world refuses appears on its line in the editor without a reload.
@@ -894,9 +900,16 @@ the cartridge vocabulary's own stage order is in
   change in `day.puck`, then `world.reload`. Read its `world.iteration` line
   and `host.log category sdf.mesh-bake`. Expected with today's code: no group
   bakes, `builds=0`, and a relight of the whole window, since the materials
-  key moves. It gives step 4 its first seconds for a saved look edit, and says
-  how much of what remains is the lighting work in
+  key moves. It gives the reload door its first seconds for a saved look edit,
+  and says how much of what remains is the lighting work in
   [the iteration plan](../iteration.md#open-work).
+- **What a narrow reload and its undo install.** In the debug world, save a
+  one-colour edit and read one row per delivery
+  (`world.boot.presentation-rows-delivered` over
+  `world.boot.presentation-deliveries`). Undoing it adds one presentation
+  install and no full install. Save a one-value edit and undo it: each adds one
+  value install, and the undo adds one `world.boot.undo-narrow-installs` and
+  one `world.boot.patch-rows-read` per patch replayed.
 - **World Studio on the debug world.** Run the studio's island check on the
   debug world as it stands. The native compile peaks above 2 GB, which is
   near what a browser allows a 32-bit WebAssembly module (4 GB at most), and
@@ -904,8 +917,8 @@ the cartridge vocabulary's own stage order is in
   composed to a few hundred kilobytes. It decides whether the studio needs
   the session's row-level memory before anything else there, and whoever
   runs it refreshes that README's table.
-- **Steps 1 to 4 on a quiet machine.** Frozen builds from before step 1 and
-  from the current tip, `puck compile worlds/debug/debug.puck --validate
+- **The compile session and the reload door on a quiet machine.** Frozen
+  builds from before the compile session and from the current tip, `puck compile worlds/debug/debug.puck --validate
   --measure` three times each with the cache warm, and in a headless World
   one `world.reload` of a one-colour edit to `day.puck`, the first after boot
   and a second. The counts already decided the steps; the timing says what the

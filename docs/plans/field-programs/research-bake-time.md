@@ -415,7 +415,7 @@ the code, 1 member (Puck.SdfVm 1: Puck.SdfVm.SdfMeshPathBake.Land) changed`,
 planned `baking=1226`, exactly the cold bake's groups, and took 76.9 seconds
 to the last mesh. Every edit to any of the 3,081 members costs that whole
 bake, whether it changes what is sampled, how it is contoured, or only how the
-result is landed, and on top of it the World's own build and boot.
+result lands, and on top of it the World's own build and boot.
 
 ## Ranked fixes
 
@@ -470,8 +470,32 @@ ranking (`SdfMeshPathBake.RankOf`) and cross-residency bake sharing
 
 ## What remains to measure
 
+- **The owed allowance on a free-running cold boot.** The bake is let out of the
+  frame budget while it owes the frame meshes (`SdfGpuWorkBudget.OwedAllowance`),
+  and run C's `budget-holds:4508, deadline-holds:10773, stop=[taps:15411]` and
+  `gpu-share:0.060` showed 92 % of its waiting spent waiting for a take, against
+  zero holds in lockstep. The check is that a free-running cold boot's done line
+  approaches run D's seconds, with `owed-jobs` carrying the holes' batches and
+  `budget-holds` near zero while groups owe floors.
+- **Early bake-kernel readiness.** The tables and the bake's GPU client exist
+  once the mask and bake kernels and the region copy build
+  (`SdfWorldPipelines.PollRequired`), and the frame waits for the rest
+  (`SdfWorldTables.FrameWaiting`). The check is that, on a cold driver cache (a
+  first boot, or the loop after a shader edit), the instrumentation's tables
+  and first-take times, or the bake's first `[sdf.mesh-bake] slow` line, move
+  to within the bake kernels' compile of the start line.
+- **In-view floor ranking.** Only a group arriving in view plans its floor
+  first; one out of view bakes its detail directly, and takes and worker stages
+  order every group in view ahead of those out of it
+  (`SdfMeshPathBake.RankOf`). Floors are 24 % of the pool's work. The check is
+  that `floors-raised` in `world.residency` falls below 1,449 on a cold boot.
+- **Sharing a geometry across residencies.** No boot on this page baked the
+  routed session scene, so what `SdfMeshBakeShare` saves there is unmeasured.
+  The check is that where that scene bakes, the `sdf.mesh-shares` counters name
+  its groups as joined and landed.
 - **The bake kernels' own compile.** How long the mask and bake kernels take a
-  cold driver, which bounds what `SdfWorldPipelines.PollRequired` can save.
+  cold driver, which bounds what `SdfWorldPipelines.PollRequired` can save (up
+  to about 16 seconds on Direct3D 12 and 36 on Vulkan, less this compile).
 - **A free-running bake's frame.** Why the frame's GPU time passed 17 ms during
   run C's bake, at the default window size, which decides how much of
   `SdfGpuWorkBudget.OwedAllowance` is the budget's rule and how much is the

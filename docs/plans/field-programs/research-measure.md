@@ -269,13 +269,23 @@ world's bake at most. Tighter bounds act where the bake's time is.
    the loop counter, as one spill. *Check:* the Vulkan `[pipeline-statistics]`
    line for `sdf-mesh-bake` under 97 registers with no local memory, and the
    cold bake's `gpu:` falls.
-5. Leave per-creation kernel specialization out of the bake. Revisit it only
+4. Leave per-creation kernel specialization out of the bake. Revisit it only
    for a program evaluated far more often than it changes (a contact or query
    kernel over a fixed world), where its 1.5 to 3.9 times per tap and its lower
    register count would pay for its compile.
 
 ## What remains to measure
 
+- **Sharing a geometry across residencies.** `SdfMeshLibrary.Share` names the
+  bake running each geometry, and a second residency's group waits on it
+  (`SdfMeshBakeShare`; the
+  [mesh bake handbook](../../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
+  holds its lifetime). It should remove up to 0.89 G samples, 2.4 to 3.8 s of
+  GPU time and the same share of contouring and landing from a cold bake of the
+  debug world. The check is that, in a cold bake, the session residency's start
+  line counts these groups as `joined=`, its `samples=` falls by the matching
+  amount, and the slow-stage lines no longer repeat a lattice under two
+  residencies.
 - **Which groups carry the debug world's taps.** A per-group GPU-time line in
   the bake report would say how much of the 4.6 s the long, unculled programs
   take. It is a small reporting change for the bake's own lane.

@@ -1837,13 +1837,31 @@ releases only the completed prefix of what it holds, with
 slice and `MeshStands` check carries, so a stale proof restages rather than
 publishes. `GpuMemoryPool.Trim` frees empty blocks under pressure and marks
 live ones for release at their last return, reached through
-`IGpuMemoryOwners.TrimRequested`, and released residencies retire through `GpuDeviceRetirement` on `GpuRetirementQueue`. Vulkan enables sparse buffers only with a
-binding queue (`VulkanGpuMappedBuffer`, `VulkanMemoryArena.RetireSparse`), and the queue's door issues each bind
-`VulkanLogicalDevice.QueueSparse` queued between two signals of the device
-timeline. Direct3D 12's reserved destination (`DirectXGpuMappedBuffer`) maps
-and unmaps chunks through the queue door and returns a chunk's tiles only
-after its own fence passes the unmapping; the mesh region and the probe scene
-use it. The streaming plan's
+`IGpuMemoryOwners.TrimRequested`, and released residencies retire through
+`GpuDeviceRetirement` on `GpuRetirementQueue`.
+
+A mapped destination (`IGpuMappedBuffer`) is created through
+`IGpuBufferFactory.TryCreateMapped`. On Direct3D 12 that is
+`DirectXGpuMappedBuffer`, available at reserved resources tier 2 or above: one
+reserved buffer of the region's `GpuRegion.MostBytes` whose 1 MiB chunks map to
+runs of tiles in the heap arena's tile-only heaps (`DirectXHeapArena.PlaceTiles`),
+each run admitted and counted like any heap range. It maps and unmaps chunks
+through the queue door and returns a chunk's tiles only after its own fence
+passes the unmapping. A `GpuRegion` created mapped grows by mapping chunks and
+shrinks by unmapping them, with no carry and no replacement. The mesh region
+fits its chunks to its placements (`SdfMeshRegionStore.Cover`), so a forgotten
+mesh's chunk leaves the pool wherever it lay, and the probe scene grows in
+place.
+
+On Vulkan a device with a sparse-capable queue enables both sparse buffer
+features (`VulkanLogicalDeviceFactory.FeatureIndicesOf`). Its mapped destination
+(`VulkanGpuMappedBuffer`) is a sparse buffer whose 1 MiB chunks bind runs of the
+arena's page blocks (`VulkanMemoryArena.PlacePages`) through
+`VulkanLogicalDevice.QueueSparse`, which the queue's door issues, queued between
+two signals of the device timeline, before anything it hands over. A chunk's
+pages and the buffer itself are released only through the arena's sparse
+retirement (`VulkanMemoryArena.RetireSparse`), behind the device timeline's
+value for the bind that let them go. The streaming plan's
 [sparse backing design](../../../plans/streaming-and-memory.md#sparse-backing-design-for-review)
 holds what is still to qualify on hardware.
 

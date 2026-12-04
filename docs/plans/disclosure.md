@@ -1682,7 +1682,13 @@ read adapter and disclosure implementation stay until step 6 replaces their call
 | 6. Nothing else decides | `WorldStateDisclosure` the class and `WorldStateReadView` deleted; `view.Withheld` where `ReadsWhole` serves and the timeline's lambda gone; the documents updated: [the authority contracts](../../.claude/skills/puck-world/references/authority.md#disclosure-and-retention), [traits](../reference/state/traits.md#control-what-observers-learn), the Schema and Server READMEs, [worlds](../reference/state/worlds.md) | `puck references WorldStateDisclosure` answers nothing, and the harness is green over the five fixtures and the fuzzer |
 | 7. Red team | The extension that seats AI agents as players over the harness (an `IPuckExtension`, [extensions](../reference/extensions.md)), each agent driving one principal in both worlds of a pair with inputs it invents, `world.state.similar` among its doors; a difference it finds becomes an authored script in the fixture | A red-team run over the five fixtures adds no new script, or every script it adds is green after its fix |
 
-The rows declare their dependencies
+Steps 0 to 4 and D1 are in the code (the harness `WorldDisclosureFixture`,
+`WorldRecipientView`, `WorldDeliveryCursor`, `WorldDisclosureImages`, the
+derived write footprint `WorldMutationNames`, `WorldRecipientMutations` and
+`WorldRowDeclarationNames`, `WorldServer.ValidateStateTransaction`,
+and `WorldDefinitionValidator.TryValidateBoundUnits` and `Partitions`), so wherever this page says
+"step 1" to "step 4" or "D1" it states the invariant they hold, and the table
+lists only the open rows. The rows declare their dependencies
 in the table. Step 6 follows D0c, D0d and D6; it removes remaining duplicate
 read adapters only after their callers move. Step 7 follows step 6. There is
 no D0c/D2/D3/D6 integration unit: D2 narrows output, D3 narrows guards,

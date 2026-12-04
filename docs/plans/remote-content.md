@@ -5,9 +5,9 @@ Remote client play against a separate authority: input streams, pin-resolved con
 ## The design
 
 The remote seat's input, admission by kind, the paused boot world and the
-seat's presented prediction are built, and recorded in
-[the register](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally).
-One stream across a traveller's authorities is built and described in
+seat's presented prediction are recorded in
+[the register](../decisions/worlds-and-federation.md#a-remote-seat-plays-as-it-plays-locally),
+and one stream across a traveller's authorities in
 [the world model](../architecture/worlds.md). The decisions below are what the
 remaining steps build.
 

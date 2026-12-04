@@ -291,10 +291,9 @@ the full text):
   follow each new Release build of `src/Puck.Cli` by itself (the puck-world
   skill, "Changing the adapter"), so a front still answering protocol 7
   after a fresh build is a tooling defect to fix at its cause, not an
-  approval to ask for. Its
-  openings change (level-3 painting openings feed the irradiance volume) had
-  before-and-after timings taken outside a quiet window and waits for a quiet
-  re-reading.
+  approval to ask for. The 2060's openings change (level-3 painting openings
+  feed the irradiance volume) has before-and-after timings taken outside a
+  quiet window and waits for a quiet re-reading.
 - **Steam Machine:** client/server play. The wire-records verification runs (a
   headless boot of the gallery root, `worlds/gallery/gallery.puck`, a
   checkpoint round-trip state hash, own-body prediction over a remote seat)
@@ -940,8 +939,8 @@ engine piece is proven in the lab first.
      its four-seat route, without which neither milestone has a verdict.
 5. [high] **Face lights at night** ([lighting](#lighting-and-gi)): `views`
    rose from about 2 ms by day to about 12 ms at night on the RTX 2060 (2 to
-   7.65 lights per lit cluster). Remaining (with `displayAdaptation` and
-   `floorNits` in place): re-read `views` at
+   7.65 lights per lit cluster). Remaining, beyond `displayAdaptation`
+   and `floorNits`: re-read `views` at
    night on the 2060 (`views-filter`'s `cluster-lights`, `views`'
    `lights.faces`); bound openings (`SdfScreenFace.Opening`, whose
    `m_screenReach` in `SdfWorldTables` is still infinite); fold far or dim
@@ -1039,11 +1038,11 @@ engine piece is proven in the lab first.
     small labs' visual flaws ([the lab book](../../worlds/debug/labs/README.md)),
     the Moth lab's close views first, then the heavier gallery; a flaw that
     meets an engine limit goes to its engine item first.
-    [The visual bar](#the-visual-bar) holds the open flaws. Over the avatar
-    module mechanism (`WorldAvatarInstall`, `WorldAvatarModuleTable`,
-    `worlds/debug/labs/avatars.puck`; [H10](hub-and-saves.md#build-order) holds
-    fetching a module from another host), the Moth cannot travel as a module
-    yet: her suits' and body's
+    [The visual bar](#the-visual-bar) holds the open flaws. The Moth cannot
+    travel through the avatar module mechanism yet (`WorldAvatarInstall`,
+    `WorldAvatarModuleTable`, `worlds/debug/labs/avatars.puck`;
+    [H10](hub-and-saves.md#build-order) holds fetching a module from another
+    host): her suits' and body's
     drivers read world rows her own rules write per body
     (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn
     screen's raise) and dynamics and curve rows (`gait-pace`, `moth-stride`)
@@ -1301,8 +1300,8 @@ work off the frame thread; the cuts in
 
 1. **The authority's step off the frame thread (`WorldStepThread`).** Left: the
    lead's readings, and `host.frames` reporting the step thread's allocations.
-2. **Presentation queries stop interpreting the field on the CPU.** Left
-   (beside the regional evaluator and wide gradient):
+2. **Presentation queries stop interpreting the field on the CPU.** Left,
+   beyond the regional evaluator and the wide gradient, is
    [field programs](field-programs.md)' order. A town's feet are hundreds of
    probes a frame over a zone-sized field, so a query's cost must follow the
    neighbourhood, not the world.
@@ -1310,11 +1309,11 @@ work off the frame thread; the cuts in
    the bake's scratch (`OwnedBuffer`, `OwnedLongMap`, `RentedMemoryStream`).
    Left: [the cold-bake churn list](#engine-job-system), and a `gc-verbose`
    trace during a cold bake read by generation and allocating thread.
-4. **A tick costs what changed.** Over unchanged-Level skipping
-   ([keep a Level firing](../reference/state/analysis.md#keep-a-level-firing-that-changed-nothing)),
-   `StateArena.RowContent`, `ProducerRests`, `KitPhase.Plan` and
-   `WorldGrants.InputFactsVersion`, left for a crowd, largest
-   first as sampling of the city's tick attributes it:
+4. **A tick costs what changed.** What is left for a crowd, largest first as
+   sampling of the city's tick attributes it, comes after the work an unchanged
+   Level firing, `StateArena.RowContent`, `ProducerRests`, `KitPhase.Plan` and
+   `WorldGrants.InputFactsVersion` already skip
+   ([keep a Level firing](../reference/state/analysis.md#keep-a-level-firing-that-changed-nothing)):
    - **Every world's tick walks its bodies several times.**
      `WorldRuleHost.DeriveValues` compares every awake body about twice a
      tick; `WorldRuleHost.ResolveNearestBody` walks every body on each
@@ -1375,8 +1374,8 @@ work off the frame thread; the cuts in
 
    At scale, a zone's rule cost follows what its players touched this tick.
 5. **A world is produced by its own job, only for a frame that shows it.**
-   Left (over per-reader capture cadence and job-pool pack/upload forks): the
-   pipeline across frames, if the host world's chain
+   Left, beyond the per-reader capture cadence and the job-pool pack and
+   upload forks: the pipeline across frames, if the host world's chain
    still bounds a frame. Check: `world.counters sdf.captures` across a
    benchmark chapter, `run` against `held`, with `packed-on-worker` and
    `uploaded-on-worker`, beside `host.frames`' capture and pack parts.
@@ -2136,9 +2135,9 @@ beside it.
   pages, give mesh payloads and the irradiance volume their own heap. Read the
   bar on resident pages, not private bytes.
 - [high] Measure the session-residency fix on the 4070: a cold debug-world
-  boot built 55 residencies and the device pool held 15.5 GB. Over shared scenes
-  (`WorldFramePresenter.AttachSharedWindow`) and `render.nested` quality, boot
-  sessions cannot share the boot world's residency because
+  boot built 55 residencies and the device pool held 15.5 GB. Shared scenes
+  (`WorldFramePresenter.AttachSharedWindow`) and `render.nested` quality do not
+  cover boot sessions: they cannot share the boot world's residency because
   `sheddingCards` withholds from them. Read the residency count, the pool's
   held and peak bytes and the cascade families at the spawn and in the
   painting wing.
@@ -2587,8 +2586,9 @@ and the pixel-pass gap at locked clocks.
 ### Linux bring-up
 
 Owner: rendering (on a RADV machine) · medium · Next: the field pass's walk
-and the bake's per-frame GPU budget, below (`HostThreadClass`, `HostThreads`,
-`PuckSpirvOptimization`). `puck kernel-statistics` shows
+and the bake's per-frame GPU budget, below. Thread scheduling classes live in
+`HostThreadClass` and `HostThreads`, and the fit of bake kernels to RADV's
+register file in `PuckSpirvOptimization`. `puck kernel-statistics` shows
 `sdf-world-views`, `sdf-world-views-shade` and `sdf-glass` still spilling on
 RADV.
 
@@ -2894,7 +2894,7 @@ many places and exhibits each blocks.
 | 5. Water does not read as shallow or deep over its bed | The lake, the pool, the river and the plunge | View one known sloping bed from overhead and from a low angle, and record its geometry, the water's thickness along the ray and what the material returned | The lake over its bowl and stones | [Water](water.md#open-engine-gaps-before-look-sculpting) |
 | 7. Thin and creased features bake wrongly | Six of the fourteen blend exhibits, the Moth's shin rims and the swallow's streamers | For each failing shape, name which of four defects it is and whether its cell was ever flagged for finer sampling | The blend exhibits' mesh audit | [Bake detail](#bake-detail), [rendering](rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve) |
 | 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
-| 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Its first step is built (the cutter is an operand of the group it cuts) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
+| 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2): the probe with relief validates with no PUCK030 | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
 | 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays; the lake's bowl is one | The spheroid's exact lowering, which needs no solver | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
 | 12. A frame's light table holds at most 128 lights | No place today | Research on many lights, when a place authors more than the table holds | None yet | [Illumination](illumination.md) |
@@ -4828,8 +4828,8 @@ reversal brake, then a sitting.
 
 - [high] Engine gaps [instrument and dance play](instrument-play.md) names,
   each a lane of its first wave and ahead of further rig or move authoring:
-  over `CreationRig`, `CreationClip` and `WorldRigReads`, step 9 (the Moth's
-  hand) is next, and step 8's windowed reading (the press drawn early in the
+  step 9 (the Moth's hand, reading poses through `CreationRig`,
+  `CreationClip` and `WorldRigReads`) is next, and step 8's windowed reading (the press drawn early in the
   guessing seat's own view and in no other view, camera screen or session
   window) waits on the lead's batch. No
   motion operation turns a body through an angle or moves it along an eased
@@ -4998,8 +4998,8 @@ author's, and the engine supplies scheduling, wiring, dormancy and cost.
 
 ### Lock-on and marks
 
-Owner: play lane · ordinary · Next: the marker drawn in the world (over
-`worlds/standard/lockon.puck` and `worlds/standard/marks.puck`).
+Owner: play lane · ordinary · Next: the marker drawn in the world, beside
+lock-on (`worlds/standard/lockon.puck`) and marks (`worlds/standard/marks.puck`).
 
 - [high] A mark is drawn in the world only by the companion flying to it: an
   authored marker at each mark and ping, a placement per seat whose `shift`
