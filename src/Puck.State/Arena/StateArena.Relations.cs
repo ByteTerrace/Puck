@@ -21,11 +21,14 @@ public sealed partial class StateArena {
                     return false;
                 }
                 if (!BitWords.Contains(index: slot, words: m_presence)) { continue; }
-                if ((layout.Shape == RowShape.Ordered) && (ValueAt(layout: in layout, slot: slot).Raw != 1L)) {
-                    reason = "an ordered zone's membership must be true"; return false;
+                // An ordered zone of text or vectors carries its payload in the cell; only a numeric zone's cell is membership.
+                if ((layout.Shape == RowShape.Ordered) && (layout.Kind is not (CellKind.Text or CellKind.Vector)) && (ValueAt(layout: in layout, slot: slot).Raw is var held) && (held != 1L)) {
+                    reason = $"state row '{m_rows[ordinal].Name}': an ordered zone's membership must be true, but key '{m_keys[key]}' holds {held}";
+                    return false;
                 }
-                if ((layout.ValueTopology is { } topology) && (((ulong)ValueAt(layout: in layout, slot: slot).Raw) >= ((ulong)topology.CellCount))) {
-                    reason = "a token position is outside its valuesFrom topology"; return false;
+                if ((layout.ValueTopology is { } topology) && (ValueAt(layout: in layout, slot: slot).Raw is var position) && (((ulong)position) >= ((ulong)topology.CellCount))) {
+                    reason = $"state row '{m_rows[ordinal].Name}': a token position is outside its valuesFrom topology, but key '{m_keys[key]}' holds {position}";
+                    return false;
                 }
             }
         }

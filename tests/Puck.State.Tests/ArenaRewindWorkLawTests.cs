@@ -32,7 +32,7 @@ public sealed class ArenaRewindWorkLawTests(ITestOutputHelper output) {
                 Kind: CellKind.Int,
                 Capacity: Members,
                 Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens")),
-                Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => new StateCell(Key: Name(value: $"t{token}"), Value: CellValue.Int(value: token)))]
+                Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => new StateCell(Key: Name(value: $"t{token}"), Value: CellValue.Int(value: 1L)))]
             ),
             new StateRow(Name: Name(value: "board"), Kind: CellKind.Int, Domain: new StateDomain.CellsOf(Topology: "board")),
         ]

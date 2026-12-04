@@ -34,17 +34,40 @@ public sealed partial class StateArena {
             Text: image.Text, Visibility: image.Visibility, Observations: image.Observations, Vectors: vectors);
     }
 
-    /// <summary>Restores a captured image over every row of this arena, usually one prepared for it, which the caller
-    /// adopts only after validation succeeds.</summary>
+    /// <summary>Restores a captured image over every row of this arena.</summary>
     /// <param name="snapshot">The image <see cref="CaptureSnapshot"/> took of an arena over the same declarations.</param>
     /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit the arena's declarations,
-    /// its admission or its values' validation; the arena is then left part-restored, for the caller to discard.</exception>
-    /// <remarks>The restore rewrites every row as one committed change outside any scope, through the door every such
-    /// change passes (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as
-    /// opaque, and every undo group loses the turns it holds, since none could be rewound over the replaced state. A
-    /// caller that keeps retained turns imports them after the restore (<see cref="TryImportUndoSnapshot"/>).</remarks>
+    /// its admission, its values' validation or its relations; the arena is then unchanged.</exception>
+    /// <remarks>The image is first restored into a detached twin of this arena and judged there, by the checks every
+    /// load passes (<see cref="TryValidateLoad(IReadOnlyList{StateRow}?, out string)"/> and
+    /// <see cref="TryValidateRelations(out string)"/>); only an image that stands is written here. The restore rewrites
+    /// every row as one committed change outside any scope, through the door every such change passes
+    /// (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as opaque, and
+    /// every undo group loses the turns it holds, since none could be rewound over the replaced state. A caller that
+    /// keeps retained turns imports them after the restore (<see cref="TryImportUndoSnapshot"/>).</remarks>
     public void RestoreSnapshot(ArenaSnapshot snapshot) {
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
+        var twin = new StateArena(catalog: m_catalog, layout: m_layout, section: null, time: default, reason: out var reason, seeded: NoSeeds, declared: m_rows);
+        if (reason.Length != 0) { throw new InvalidOperationException(message: reason); }
+        foreach (var name in m_keys.Names) { _ = twin.m_keys.Intern(name: name); }
+        twin.WriteSnapshot(snapshot: snapshot);
+        twin.m_poolMutationDepth++;
+        try {
+            if (!twin.TryValidateLoad(rows: twin.ExportRows(includePoolRows: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
+        } finally { twin.m_poolMutationDepth--; }
+        WriteSnapshot(snapshot: snapshot);
+        var change = BeginOutOfScope();
+        for (var row = 0; row < m_layout.RowCount; row++) {
+            BumpRowGeneration(row: row);
+            MarkOutOfScope(change: change, restored: null, row: row);
+        }
+    }
+
+    private static readonly HashSet<string> NoSeeds = [];
+
+    // The raw write of a snapshot's rows, keys and vectors, each position checked against the layout as it is
+    // written. Nothing here judges the values together; RestoreSnapshot does that on a twin before this arena writes.
+    private void WriteSnapshot(ArenaSnapshot snapshot) {
         if (SnapshotLayout(capacities: snapshot.Capacities) is { } whole) { InstallReservation(next: whole); }
         if (!TryRestoreKeys(names: snapshot.Keys, reason: out var reason) || snapshot.Keys.Length != m_keys.Count) { throw new InvalidOperationException(message: reason); }
         foreach (var (column, index) in ImagePositions(layout: m_layout, rows: null)) {
@@ -84,17 +107,9 @@ public sealed partial class StateArena {
         if (snapshot.Vectors.Length != m_layout.VectorByteCount || Bytes > ArenaCapacity.MaxBytes) { throw new InvalidOperationException(message: "The checkpoint exceeds the admitted arena."); }
         snapshot.Vectors.CopyTo(m_vectors, 0);
         m_vectorNorms = null;
-        var change = BeginOutOfScope();
         for (var row = 0; row < m_layout.RowCount; row++) {
             if (m_layout[row].IsStored) { Reindex(rowOrdinal: row, layout: m_layout[row]); }
-            BumpRowGeneration(row: row);
-            MarkOutOfScope(change: change, restored: null, row: row);
         }
-        // Admission at this cold boundary checks values and metadata using the ordinary importer.
-        m_poolMutationDepth++;
-        try {
-            if (!TryValidateLoad(rows: ExportRows(includePoolRows: true), reason: out reason) || !TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
-        } finally { m_poolMutationDepth--; }
     }
 
     // The whole layout a full snapshot restores into: every row placed compactly at the snapshot's capacities, or

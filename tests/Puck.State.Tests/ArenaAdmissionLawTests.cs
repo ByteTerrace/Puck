@@ -173,7 +173,7 @@ public sealed class ArenaAdmissionLawTests {
             actual: arena.CellCount(rowOrdinal: ArenaFixture.Hand)
         );
         Assert.Equal(
-            expected: CellValue.Int(value: 11L),
+            expected: CellValue.Int(value: 1L),
             actual: arena.Read(
                 key: a,
                 rowOrdinal: ArenaFixture.Deck
@@ -195,11 +195,22 @@ public sealed class ArenaAdmissionLawTests {
             value: "a"
         );
 
+        // The vault admits 0 through 5, and a seeded pile holds only membership, so the member is first written past it.
+        Assert.True(
+            condition: arena.TryWrite(
+                key: a,
+                operand: 11L,
+                reason: out var reason,
+                rowOrdinal: ArenaFixture.Deck,
+                write: StateWriteKind.Set
+            ),
+            userMessage: reason
+        );
         Assert.False(condition: arena.TryTransfer(
             fromOrdinal: ArenaFixture.Deck,
             insertFirst: false,
             key: a,
-            reason: out var reason,
+            reason: out reason,
             toOrdinal: ArenaFixture.Vault
         ));
         Assert.Contains(

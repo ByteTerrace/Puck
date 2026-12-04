@@ -145,11 +145,11 @@ public static class ArenaFixture {
                 Cells: [
                     new StateCell(
                         Key: Name(value: "a"),
-                        Value: CellValue.Int(value: 11L)
+                        Value: CellValue.Int(value: 1L)
                     ),
                     new StateCell(
                         Key: Name(value: "b"),
-                        Value: CellValue.Int(value: 22L),
+                        Value: CellValue.Int(value: 1L),
                         Clock: new StateCellClock(),
                         Behavior: StateCellBehavior.None,
                         Visibility: new StateVisibility(Readers: []),

@@ -148,7 +148,7 @@ public sealed partial class StateArena {
         }
     }
 
-    private StateArena(StateCatalog catalog, ArenaLayout layout, IStateSection? section, in ArenaTime time, out string reason, IReadOnlySet<string>? seeded = null) {
+    private StateArena(StateCatalog catalog, ArenaLayout layout, IStateSection? section, in ArenaTime time, out string reason, IReadOnlySet<string>? seeded = null, IReadOnlyList<StateRow>? declared = null) {
         ArgumentNullException.ThrowIfNull(argument: catalog);
         ArgumentNullException.ThrowIfNull(argument: layout);
 
@@ -184,7 +184,7 @@ public sealed partial class StateArena {
         m_rows = NormalizeRows(
             bytes: out m_declarationVisibilityBytes,
             reason: out reason,
-            rows: StateCatalog.ExpandRows(section: section)
+            rows: (declared ?? StateCatalog.ExpandRows(section: section))
         );
         m_restrictingZones = RestrictingZones();
         m_slotOfKey = new ArenaSlotMap[layout.RowCount];
@@ -240,6 +240,10 @@ public sealed partial class StateArena {
         );
 
         m_poolMutationDepth--;
+        // A fully seeded arena stands only where a checkpoint of it would restore: the relations a restore admits
+        // (ordered membership, token-domain keys, topology positions) are admitted here through the same check.
+        // A partial seeding holds only the named rows, so its domains are not whole to judge.
+        if (loaded && (seeded is null)) { loaded = TryValidateRelations(reason: out reason); }
         if (loaded) {
             // Construction is not a mutation, so nothing may look changed to a scheduler reading the arena for
             // the first time.

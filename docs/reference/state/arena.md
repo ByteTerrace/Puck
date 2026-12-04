@@ -730,9 +730,11 @@ The native snapshot is independent of row serialization. A complete checkpoint i
 
 1. `CaptureSnapshot`: admitted capacities, numeric and reference columns,
    vector storage and the complete key ledger, including orphan names.
-2. The declarations the layout was compiled from. `RestoreSnapshot` validates
-   the image in a separately prepared arena and rebinds stored member keys by
-   name when the catalog's intern order differs. Refusal adopts nothing. The
+2. The declarations the layout was compiled from. `RestoreSnapshot` restores
+   the image into a detached twin of the arena first, and judges it there by the
+   load validation and the relation check a seeded arena passes at creation; it
+   rebinds stored member keys by name when the catalog's intern order differs.
+   Refusal leaves the arena as it was. The
    restore is a committed change outside any scope over every row, so it ends
    every retained undo turn the arena held, as a scope restore ends those over
    its rows; the checkpoint's own history is imported after it.
