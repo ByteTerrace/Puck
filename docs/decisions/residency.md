@@ -63,7 +63,7 @@ baked meshes' words or their upload (`SdfWorldResidency.MeshesArriving`), not
 only that its bake is pending. Until staging by demand is built, an unseen
 window onto an arriving world still renders at the least share
 (`WorldPortalVisibility.ArrivalShare`, `WorldViewGraphHost.ReserveArrivals`);
-[the plan](../plans/streaming-and-memory.md#decision-4-a-residency-is-staged-by-its-demand-not-by-a-render)
+[the streaming and memory plan](../plans/streaming-and-memory.md)
 holds what replaces it. Within one world there is no node, and that is the gap.
 
 Making every room a world would turn each doorway into a reserve-and-commit
@@ -107,7 +107,7 @@ demand and priority rather than creating executors.
   the coarsest whose cell stays under half a display pixel there
   (`SdfMeshTier.Of`), and a finer tier replaces the resident one only once the
   demand has held for `SdfMeshTier.HoldFrames`, so nothing thrashes at a rung
-  ([bake demand tiers](../plans/bake-demand-tiers.md#the-rule)). It is the
+  ([virtual geometry](../plans/virtual-geometry.md)). It is the
   reasoning a mesh's collapse levels already switch by at draw time
   ([a raster pass draws only what it can show](rendering.md#a-raster-pass-draws-only-what-it-can-show)),
   applied to what is baked and kept.
@@ -299,7 +299,7 @@ of its geometry, and its identity hashes only what the bake reads.
 
 ## Order of work
 
-[The streaming and memory plan](../plans/streaming-and-memory.md#the-build-order)
+[The streaming and memory plan](../plans/streaming-and-memory.md)
 holds the build: its order and step names, where each stands against the
 code, the decisions it rests on and the reading that judges each step. No
 other page numbers the steps. What the build delivers, each taken when the
@@ -332,9 +332,8 @@ measured need appears:
   floor has landed, with and without the areas. Approaching an opening raises
   the next floor gradually; nothing switches at a trigger.
 - **Source tiles for terrain** as units in the same selector, meeting under
-  the plan's one
-  [seam rule](../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule),
-  then the moons through routed residency.
+  the [streaming and memory plan](../plans/streaming-and-memory.md)'s
+  seam rule, then the moons through routed residency.
 
 Document and program assembly become spatially incremental only if measurement
 shows them dominating after this. Area-scoped rule sleep, driven by authoritative
@@ -370,6 +369,6 @@ test case for near-first ordering.
   a trend beside the bar.
 
 The seam ruling is read by
-[the seam walk](../plans/streaming-and-memory.md#the-seam-walk): the debug
-world's crossings walked as a player takes them, with every counted miss a
-failure.
+[the streaming and memory plan](../plans/streaming-and-memory.md)'s seam walk:
+the debug world's crossings walked as a player takes them, with every counted
+miss a failure.

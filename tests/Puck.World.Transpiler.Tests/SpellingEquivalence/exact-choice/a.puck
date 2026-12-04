@@ -1,0 +1,16 @@
+// A choice among numbers is the chosen number exactly, so a bound it picks subtracts from itself to zero.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+// An exact product of more digits than a double holds.
+let edge = 1.23456789 * 1.23456789
+let span = maximum(edge, 0) - edge
+let held = clamp(edge, 0, 50) - edge
+let low = minimum(edge, 60) - edge
+let whole = absolute(-edge) - edge
+
+state {
+  world {
+    slot widths: Fixed = span + held + low + whole + floor(2.75) + ceiling(-2.25) + round(2.5)
+  }
+}

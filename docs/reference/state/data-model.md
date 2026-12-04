@@ -439,8 +439,9 @@ document declares into its `state.enums`, and a document with a `basis` reads
 its basis's enums, so its members read in the child as they read in the basis.
 A name no `enum` of the composed world declares is refused once, where it is
 written (PUCK119), by the validation of the composed world, for a row and a
-record field alike. A cell kind written in its place (`slot hp: Int`, PUCK107)
-is refused too, since a row's kind is inferred.
+record field alike. A cell kind written in its place (`slot heading: Fixed = 0`)
+is the row's kind rather than an enum, as it is for a record field, so a row
+whose values happen to be whole can still be `Fixed`.
 
 An enum must declare at least one member, no more than 1,024, and no duplicates.
 A write that would store a value outside `0` through `Count - 1` is refused, and

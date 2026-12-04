@@ -193,9 +193,9 @@ function sizeFieldCurve(z) = {
 template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
   state {
     world {
-      table $"sizeField-{name}" capacity(auto) {
+      table $"sizeField-{name}": Fixed capacity(auto) {
         for size in sizes {
-          [size.key] = toFixed(size.value * frame.scale)
+          [size.key] = size.value * frame.scale
         }
       }
     }

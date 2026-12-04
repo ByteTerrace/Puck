@@ -145,6 +145,7 @@ half of these rules on every command, with no exemptions.
 | [`puck search`](#puck-searchcontent-search) | ripgrep-shaped content search over a linear-time symbolic-derivatives regex engine ([RE#](../../ACKNOWLEDGMENTS.md)). |
 | [`puck shaders`](#puck-shadersshader-compilation) | `shaders cache prune` removes shader cache entries no compile has used within a bound; `shaders collect` and `shaders compare` hand one host's SPIR-V to another and compare it byte for byte; `shaders compile` compiles a source stage; `shaders generate` writes or checks the HLSL includes generated from the C# model, every generated shader interface among them; `shaders interface` prints or writes the frame-block declarations a pipeline or engine package reads; `shaders package` writes a pipeline's package with its binaries; `shaders pipeline` validates or compiles connected passes, or loads a package, for both GPU backends. |
 | [`puck sweep`](#puck-sweepa-worlds-sweep) | a world's sweep (the gallery's by default): drives its tools for a bounded span, reads every signal its plan (`worlds/gallery/sweep.json` by default) names on a headless World, and with `--tour` (or `--attach`) the rendered signals and a capture tour on a windowed one, and writes a `puck.sweep.v1` report with contact sheets that `--baseline` compares with. |
+| [`puck symbol`](#the-puck-dsl-verbs) | finds where a name in a `.puck` source's scope was declared, and with `--uses` every authored use of it across the source, its imports and its importers. |
 | [`puck test`](#puck-testtest-worlds) | compiles a `.puck` source's `test` blocks — a world's own, a module's under the arguments a test gives it, and a module's own at every instantiation — into test worlds, boots each through the real `Puck.World` executable, headless, and reads its verdict rows out of the state export the world writes at its own declared export tick. |
 | [`puck verbs`](#puck-verbsconsole-verb-catalog) | the console verb catalog `src/Puck.World.Vocabulary/Assets/puck.console.verbs.json`, every verb any boot shape registers, read from a headless and a windowed World's `world.affordances` and checked against them; authored commands are validated against it. |
 | [`puck vocabulary`](#puck-vocabularyworld-authoring-vocabulary) | the world authoring vocabulary `docs/reference/world-vocabulary.md`, generated from the one construct table the parser, the printer and the language server read, and checked against it. |
@@ -893,7 +894,6 @@ puck shaders cache prune --unused-minutes <n> [--cache <directory>]
 puck shaders collect <directory>
 puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
-puck shaders function-memory [--tree <directory>] [--cache <directory>] [--world <world>]...
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
@@ -911,14 +911,6 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
-
-`function-memory` compiles every SDF kernel of a tree (`--tree`, the deployed
-tree by default) to SPIR-V through the shader cache, and with each `--world`
-that world's specialized kernels too, then prints each kernel's count of
-Function-storage variables. NVIDIA's Vulkan driver places such a variable in
-the group's shared memory, so it costs a kernel occupancy and memory traffic the
-DXIL build does not pay. It exits 1 when a kernel the verb does not allow holds
-any, naming each allowed kernel's reason. It needs no GPU.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -2148,7 +2140,7 @@ commands again. External input is captured once, so this checks deterministic
 continuation rather than agreement between two samples of an external source.
 
 `--workers 1,2,0` is the parallel tick's proof
-([job system](../plans/engine-job-system.md#proof-by-reproduce-and-by-recorded-oracle)).
+([job system](../plans/engine-job-system.md)).
 `Puck.World --workers N` sets how many threads run the engine's parallel
 partitions, the frame thread included: `1` runs every partition on the frame
 thread, and `0`, the default, takes the machine's logical processor count
@@ -2234,8 +2226,8 @@ drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
 
 The fixture is `<stem>.disclosure.json` beside the world
-(`puck.disclosure.fixture.v1`; its contract is
-[step 0 of the plan](../plans/disclosure.md#the-harnesss-fixture-contract)). The
+(`puck.disclosure.fixture.v1`; its contract is in
+[the disclosure plan](../plans/disclosure.md)). The
 verb compiles and stages the world as `puck test` does, then runs one worker
 process holding the heavy lease, booting one headless world per variant plus the
 first variant again as the control, each through the real `Puck.World`
@@ -2753,7 +2745,7 @@ changes, irradiance and hosted machine steps before their frames are read;
 machine source publication numbers alone cannot establish equal video pixels.
 The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-moths-motion).
 Investigate any failed still by scenario, tick and camera before judging its animation; the
-[tick-exact procedure](../../.claude/skills/puck-world/references/schedules-and-tests.md#tick-exact-debug-capture)
+[tick-exact procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)
 describes the measurement sequence. Do not increase the bound to admit those
 differences.
 
@@ -3403,7 +3395,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   top-level `conditions` and in the summary line, when other processes used more CPU than `HostCompetitionRecorder`'s share or
   core bar, another World was live, or the adapter's graphics clock sat under `AdapterTelemetrySummary.HeldClockFraction` of
   its ceiling while loaded and not power or thermal limited (a clock lock held by a profiler or a tool). A disturbed run's
-  timings are not a verdict on the build ([the conditions](../plans/benchmark.md#comparing-runs)). The `boot` span is the statistics of the
+  timings are not a verdict on the build ([the benchmark plan](../plans/benchmark.md)). The `boot` span is the statistics of the
   host's first iterations, from its first through the start of the first chapter, kept for the host's life in its boot
   recording (`HostFrameTimeline.Boot`, its first 16384 iterations); `truncated` says the host ran longer than that before the
   route began. `<output>/<run id>/<leg>-<backend>/<route>/world/run.json` is the World's own report (`puck.benchmark.run.v2`) and `frames.csv`
@@ -3945,7 +3937,7 @@ measurements before treating a difference as an improvement.
 
 ### `puck bench loops`
 
-Times the edit loops of [the iteration plan](../plans/iteration.md#how-each-is-measured)
+Times the edit loops of [the iteration plan](../plans/iteration.md)
 in a windowed World, alone on the GPU, each edit class as its own figure. The
 World runs on a private copy of the repository's `worlds` directory under
 `--output` (default `artifacts/loops`), refreshed file by file so an unchanged
@@ -4029,7 +4021,7 @@ as execution, so unsupported metric names are refused with available pointers.
 
 `--window` (with `--plan`) reads each selected stop's own timeline as a player
 takes it
-([streaming and memory](../plans/streaming-and-memory.md#step-0-the-walks-instrument)):
+([streaming and memory](../plans/streaming-and-memory.md)):
 the stop's lines pose the body while authority is held, then the stop's timeline
 (a route stop's test program) is armed and the World runs display-paced with
 lockstep off. Nothing waits on bakes, residency or capture convergence before or
@@ -4405,8 +4397,8 @@ these lines alone, with no bake.
   coarsest first down to the first level holding more than the collapse's kept
   share of the level they follow, near-coplanar faces flattened and merged, and
   components that would flip or open an edge vanished. It measures them and
-  the collapse's levels by the virtual geometry plan's
-  [error contract](../plans/virtual-geometry.md#the-error-contract): bracketed
+  the collapse's levels by the [virtual geometry plan](../plans/virtual-geometry.md)'s
+  error contract: bracketed
   upper bounds both ways with the Lipschitz lower bound beside, enclosure,
   material runs, normal runs (within the level's geometric error, the nearest
   triangle's alone printed beside), vanished parts, and the audit's open edges,
@@ -4712,8 +4704,7 @@ puck embed lock <path> [--check] [--provider <installed-type>] [--settings <json
 puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <installed-type>] [--settings <json-file>]
 puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
-puck declarations puck <source.puck> <name> [--json] [--quiet]
-puck references puck <source.puck> <name> [--root <directory>] [--not <glob>...] [--json] [--quiet]
+puck symbol <source.puck> <name> [--uses] [--root <directory>] [--not <glob>...] [--json] [--quiet]
 puck lint <path> [--strict]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
@@ -4727,14 +4718,19 @@ to read the same point in world coordinates. Diagnostics point to the authored
 source or to `<expression>` for an error in the command-line expression.
 Exit **0** means a value, **1** an evaluation or source error, and **2** an unreadable source.
 
-`declarations puck` resolves an exact name in the supplied source's scope.
-`references puck` adds the authored uses of that declaration, including uses
-under other import aliases. Use the qualified name for an aliased import.
-Both commands resolve top-level `let`s, functions and templates, and prototypes
-in a composed world. Output follows the C# queries' `path:line:col decl|ref kind name`
-format. References searches the source's checkout by default (its directory
-outside Git). `--root` and `--not` narrow the importer search. Exit **0** means
-a declaration matched, **1** none matched, and **2** a usage or input error.
+`symbol` resolves an exact name in the supplied source's scope and prints where
+it was declared. `--uses` adds the authored uses of that declaration across the
+source, its imports and the sources that import it, including uses under other
+import aliases. Use the qualified name for an aliased import. It resolves
+top-level `let`s, functions and templates, and prototypes in a composed world.
+Output follows the C# queries' `path:line:col decl|ref kind name` format.
+With `--uses` it searches the source's checkout by default (its directory
+outside Git); `--root` and `--not` choose where importers are searched and
+require `--uses`. `--json` writes one object per location and `--quiet` prints
+nothing, reporting the verdict in the exit code alone. Exit **0** means a
+declaration matched, **1** none matched, and **2** a source that does not parse
+or resolve its imports, or a usage error. `puck declarations` and
+`puck references` answer the same questions of C# code.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose
@@ -4988,8 +4984,6 @@ changes nothing. Run it over the whole `worlds` tree, so it sees every template
 and function a creation reads; a template or function both a `v1` and a `v2`
 creation reach is refused by name for conversion by hand. Its proof is each
 document compared with the retired conversion of what it compiled to before.
-The rule it applies is in
-[puck-dsl](../../.claude/skills/puck-dsl/SKILL.md#the-creation-frame-migration).
 
 Exit codes: **0** success, **1** diagnostics at or above the failing severity
 (`--strict` promotes warnings; `migrate --check` uses it for work outstanding),
@@ -5053,7 +5047,9 @@ editor's `tabSize` and `insertSpaces`. Every comment, blank-line run, numeric
 base, raw fence, and bare-or-quoted name survives; see
 [the printer's description](../../src/Puck.World.Transpiler/README.md#editor-tooling) for what it keeps. A source that
 does not parse is refused by name, left alone, and fails the run with exit 2 in
-every mode. `FormatProjectionLawTests` holds every tracked `.puck` source to
+every mode. So is a source whose print would not parse back to the same document (PUCK141, a printer defect): the
+printer reparses every print that differs from its source and compares the two trees, comments and layout aside, so
+`--check` never reports, and a write never makes, a rewrite that changes what the source means. `FormatProjectionLawTests` holds every tracked `.puck` source to
 what this pass prints and proves formatting never moves the document a source
 compiles to.
 

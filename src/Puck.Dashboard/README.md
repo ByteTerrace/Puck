@@ -120,8 +120,8 @@ rather than npm (its extensions are pinned separately; see
 URL dependency only because `src/.npmrc` sets `allow-remote=root`, which
 admits one a workspace `package.json` names directly and never one that
 arrives transitively.
-The root's one override pins `adm-zip` under the federation plugin to
-its patched release. Platform-specific packages, such as Rolldown's native
+The root manifest selects patched versions where the federation plugin's
+transitive dependencies still resolve to vulnerable releases. Platform-specific packages, such as Rolldown's native
 bindings, are left to the packages that choose them, so one lockfile installs
 on Windows and on CI's Linux runners alike.
 

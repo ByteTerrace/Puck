@@ -1069,6 +1069,13 @@ public static partial class DocumentLowering {
             if (written.Contains(value: '`')) {
                 return ("$" + Parsing.PuckStrings.Write(value: written.Replace(comparisonType: StringComparison.Ordinal, newValue: "{{", oldValue: "{").Replace(comparisonType: StringComparison.Ordinal, newValue: "}}", oldValue: "}")));
             }
+            // A channel prints as its call, which quotes an argument a bare word cannot carry
+            // (`contacts("display-shapes-screen")`): its colon spelling respelled in place would read the hyphen as
+            // a minus.
+            if ((Puck.State.StateChannelRef.Parse(spelling: written).Call is not null) &&
+                Puck.State.ExpressionSpelling.TryPrintSource(program: new Puck.State.ExpressionProgram(Instructions: [Puck.State.Instruction.Operand(name: written)]), text: out var call)) {
+                return call;
+            }
             if ((Puck.State.StateChannelRef.Parse(spelling: written).Call is not null) || long.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out _, s: written, style: System.Globalization.NumberStyles.Integer)) {
                 return Puck.State.ExpressionSpelling.ToSourceDialect(text: written);
             }
@@ -1716,29 +1723,63 @@ public static partial class DocumentLowering {
             value: UnitConversion.Scale(crossesAngleUnits: (read.Exact is null), factor: read.Factor, value: numVal)
         );
     }
-    // A block or row declaration whose bare NAME is a template parameter takes the bound value as its name, so one
-    // template can declare a differently named row per invocation. A quoted name is a literal and is never looked up,
-    // and a row declaration's interpolated name is computed here, under the invocation's arguments, so the template's
-    // index of what it declares reads the name the row takes. A row declaration renames only to a text binding.
-    private static StatementNode Rename(StatementNode statement, DocumentScope scope) {
-        statement = ResolveDeclarationName(scope: scope, statement: statement);
+    // A block or row declaration whose bare NAME is a template parameter or one of the template's own lets takes the
+    // text it holds as its name, so one template can declare a differently named row per invocation, at any depth of
+    // the body (`prototypes { prototype id { } }` as `prototype id { }`). A quoted name is a literal and is never looked
+    // up, and a name a loop or a `let` between the body and the statement binds is that binding's and is left as
+    // written. A row declaration's interpolated name directly in the body is computed here, under the invocation's
+    // arguments, so the template's index of what it declares reads the name the row takes; a nested one is computed
+    // where its section lowers it, in the scope its loops bind.
+    private static StatementNode Rename(StatementNode statement, DocumentScope scope, ImmutableHashSet<string> names) {
+        var resolved = ResolveDeclarationName(scope: scope, statement: statement);
 
-        if (statement is StateTableDeclarationNode or StateSlotDeclarationNode or StatePileDeclarationNode or StateGridDeclarationNode) {
-            var declared = (statement switch {
-                StateTableDeclarationNode table => table.Name,
-                StateSlotDeclarationNode slot => slot.Name,
-                StatePileDeclarationNode pile => pile.Name,
-                StateGridDeclarationNode grid => grid.Name,
-                _ => string.Empty,
-            });
+        return (names.IsEmpty ? resolved : RenameNested(names: names, scope: scope, shadowed: [], statement: RenameDeclared(names: names, scope: scope, shadowed: [], statement: resolved)));
+    }
+    // The names a template body's declarations may be renamed by: its parameters and the lets written directly in it.
+    private static ImmutableHashSet<string> RenamingNames(TemplateNode template) => [
+        .. template.Parameters.Select(selector: static parameter => parameter.Name),
+        .. template.Body.Statements.OfType<LetNode>().Select(selector: static binding => binding.Name),
+    ];
+    private static StatementNode RenameNested(StatementNode statement, DocumentScope scope, ImmutableHashSet<string> names, ImmutableHashSet<string> shadowed) {
+        switch (statement) {
+            case BlockNode block:
+                return ((Children(parent: block, statements: block.Statements) is { } statements) ? (block with { Statements = statements }) : block);
+            case ForStatementNode loop:
+                return ((Children(parent: loop, statements: loop.Body) is { } body) ? (loop with { Body = body }) : loop);
+            case ConditionalStatementNode branch: {
+                    var then = Children(parent: branch, statements: branch.Then);
+                    var otherwise = ((branch.Else is { } written) ? Children(parent: branch, statements: written) : null);
 
-            return (((declared.Length > 0) && scope.TryReadBinding(declared, out var boundName) && (boundName is JsonValue text) && text.TryGetValue<string>(value: out var renamed) && (renamed.Length > 0))
-                ? NamedDeclaration(name: renamed, statement: statement)
-                : statement
-            );
+                    return (((then is null) && (otherwise is null)) ? branch : (branch with { Then = (then ?? branch.Then), Else = (otherwise ?? branch.Else) }));
+                }
+            default:
+                return statement;
         }
 
+        // The statements with each renamed, or null when none changes, so an unchanged body keeps its nodes.
+        List<StatementNode>? Children(StatementNode parent, IReadOnlyList<StatementNode> statements) {
+            List<StatementNode>? changed = null;
+
+            for (var index = 0; (index < statements.Count); index++) {
+                var child = statements[index];
+                var hidden = shadowed.Union(other: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
+                var renamed = RenameNested(names: names, scope: scope, shadowed: hidden, statement: RenameDeclared(names: names, scope: scope, shadowed: hidden, statement: child));
+
+                if ((changed is null) && !ReferenceEquals(objA: renamed, objB: child)) {
+                    changed = [.. statements.Take(count: index)];
+                }
+                changed?.Add(item: renamed);
+            }
+            return changed;
+        }
+    }
+    // A bare name one of `names` binds to text, unless a binding between the template body and the statement hides it.
+    private static StatementNode RenameDeclared(StatementNode statement, DocumentScope scope, ImmutableHashSet<string> names, ImmutableHashSet<string> shadowed) {
         var written = (statement switch {
+            StateTableDeclarationNode table => table.Name,
+            StateSlotDeclarationNode slot => slot.Name,
+            StatePileDeclarationNode pile => pile.Name,
+            StateGridDeclarationNode grid => grid.Name,
             BlockNode { NameQuoted: false } block => block.Name,
             RuleBlockNode { NameQuoted: false } rule => rule.Name,
             _ => null,
@@ -1746,20 +1787,20 @@ public static partial class DocumentLowering {
 
         if (
             string.IsNullOrEmpty(value: written) ||
-            !scope.TryReadBinding(
-            written,
-            out var nameValue
-        )
+            !names.Contains(item: written) ||
+            shadowed.Contains(item: written) ||
+            !scope.TryReadBinding(written, out var bound) ||
+            (bound is not JsonValue text) ||
+            !text.TryGetValue<string>(value: out var renamed) ||
+            (renamed.Length == 0)
         ) {
             return statement;
         }
 
-        var bound = (nameValue?.ToString() ?? written);
-
         return (statement switch {
-            BlockNode block => (block with { Name = bound }),
-            RuleBlockNode rule => (rule with { Name = bound }),
-            _ => statement,
+            BlockNode block => (block with { Name = renamed }),
+            RuleBlockNode rule => (rule with { Name = renamed }),
+            _ => NamedDeclaration(name: renamed, statement: statement),
         });
     }
 
@@ -2436,8 +2477,10 @@ public static partial class DocumentLowering {
 
         try {
             invocationScope.IndexDeclarations(statements: template.Body.Statements);
+            var names = RenamingNames(template: template);
+
             foreach (var stmt in template.Body.Statements) {
-                body.Add(item: Rename(scope: invocationScope, statement: stmt));
+                body.Add(item: Rename(names: names, scope: invocationScope, statement: stmt));
             }
             initializeInvocation?.Invoke(invocationScope, body);
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
