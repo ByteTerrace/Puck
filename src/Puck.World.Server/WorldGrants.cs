@@ -32,9 +32,8 @@ namespace Puck.World.Server;
 /// wildcard <see cref="GrantSubject.All"/> ordinary grant is deliberately exempt from rule (1) in both directions —
 /// an existing exclusive concrete hold never blocks a later ordinary wildcard re-grant, and the seeded wildcard never
 /// blocks a later exclusive concrete acquisition: the permissive local defaults seed the console with <c>Drive/all</c>
-/// and seats with <c>Control/all</c>; an admitted peer generation receives that row from its
-/// <c>PeerAdmitted</c> server event
-/// (not <c>Drive</c>) — so by default nothing drives an inhabited body except its own producer, and possessing
+/// and seats with <c>Control/all</c>; a remote peer holds what its admission verdict mints and a locally simulated
+/// inhabitant holds nothing — so by default nothing drives an inhabited body except its own producer, and possessing
 /// one is an explicit <c>world.grant &lt;principal&gt; drive body:&lt;index&gt;</c>. That is the correct default and it
 /// comes for free from the existing seed; no new grant subject or capability is added for inhabitation.
 /// This backdrop must never block a principal (e.g. an addon) from taking an exclusive hold on one specific body —
@@ -175,10 +174,10 @@ public sealed partial class WorldGrants : IWorldGrantsView {
     /// holds Drive over its own body only — never the wildcard (see <see cref="IsLegitimateSubject"/>'s remarks for why
     /// a Seat may still be granted Drive/all later despite not being seeded with it) — plus
     /// Observe/Control/Mutate/Edit over its domain; the console holds Drive over any body (the table's only
-    /// boot-seeded Drive/all) plus Observe/Control/Mutate/Edit over its domain. Each concrete peer generation receives
-    /// only Control over any screen when its <c>PeerAdmitted</c> event applies (population entries engage diegetic
-    /// machines today, exactly like seats — the route capability, not Drive: peers do not submit intents, and get no
-    /// Observe/Mutate/Edit at all). Addons get
+    /// boot-seeded Drive/all) plus Observe/Control/Mutate/Edit over its domain. A peer generation holds only what its
+    /// admission verdict mints when its <c>PeerAdmitted</c> event applies; a locally simulated inhabitant (a
+    /// placement's, the census's, an autonomous traveller) mints nothing, since no grant reader acts for its principal.
+    /// Addons get
     /// nothing — Observe is a newer capability and this posture extends the same deny-by-default rule to
     /// it: Console is fully trusted (grants are honesty, not security) and Seats are trusted locally (seeded
     /// permissive so local play is never gated on this until someone narrows trust); Addon and Peer are the untrusted
@@ -904,7 +903,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             reason: out _
         );
         // The shared window-composition authority — seats and the console can drive the live view.override layout/view.override camera
-        // overrides (peers, who get only Control/all above, do not receive this concrete grant). A director can still
+        // overrides (a peer is not seeded here, so it holds this only if its admission mints it). A director can still
         // acquire it exclusively over this concrete subject to own the shot.
         _ = InstallGrant(
             grant: new WorldGrant(

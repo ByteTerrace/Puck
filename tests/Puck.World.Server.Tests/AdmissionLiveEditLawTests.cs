@@ -105,8 +105,7 @@ public sealed class AdmissionLiveEditLawTests {
     [Fact]
     public void TransferRollbacksDuringAHeldTickLeaveNoRowsAndFreeTheirSlots() {
         // A tick held between its prepare and its execute queues every lifecycle event dispatched on its preparing
-        // thread. Each traveler lands (its body activates and its admission, minting control over everything, waits in
-        // the queue) and is rolled back (its body leaves) before the queue drains. The admission must find its generation
+        // thread. Each traveler lands (its body activates and an admission carrying a row for it waits in the queue) and is rolled back (its body leaves) before the queue drains. The admission must find its generation
         // gone and mint nothing, and the index must take the next arrival.
         const int Count = 3;
         var document = Fixtures.PeerPopulationDocument(networkPlayers: Count);
@@ -208,6 +207,113 @@ public sealed class AdmissionLiveEditLawTests {
             Assert.False(condition: fixture.Server.GrantTable.IsLiveSession(principal: session), userMessage: "removing the admitting row was expected to end the session");
             Assert.False(condition: Mutates(fixture: fixture, session: session), userMessage: "the ended session was expected to hold no rows");
         }
+    }
+
+    /// <summary>The grant reset stays honest over a world with inhabitants: a world booted with a placement's
+    /// inhabitants and one admission, edited live by a pinned admission row and then loaded again from a source with a
+    /// different admission, holds exactly the table a fresh boot of that source holds. Inhabitants mint nothing, so
+    /// neither table holds a row for one. Running cannot show this: a live world prints rows, never another boot's.</summary>
+    [Fact]
+    public void ALoadAfterALiveAdmissionPinLeavesTheTableAFreshBootHolds() {
+        var identity = GenerateIdentity(subject: "reset-pin");
+
+        try {
+            var before = InhabitedDocument(admission: SessionRow(domain: Viewer));
+            var after = InhabitedDocument(admission: SessionRow(domain: "viewer/b"));
+
+            using var reloaded = Fixtures.FreshServer(definition: before);
+            reloaded.Step();
+            AssertInhabitantsHoldNothing(fixture: reloaded);
+
+            reloaded.Server.EnqueueMutation(mutation: new WorldMutation.UpsertAdmission(Principal: Principal.Console,
+                Entry: WorldAdmissionEntry.Pin(subject: identity.Subject, subjectPublicKeyInfo: identity.Spki)));
+            reloaded.Step();
+            Assert.Equal(expected: 2, actual: (reloaded.Server.AdmissionPolicy ?? []).Count);
+
+            reloaded.Server.EnqueueRebuild(
+                request: new WorldRebuildRequest(
+                    ContentHash: WorldDefinitionFileSource.ComputeContentHash(content: WorldDefinitionSerialization.Serialize(definition: after)),
+                    Definition: after,
+                    Force: true,
+                    Kind: WorldRebuildKind.Load,
+                    Origin: new WorldRebuildOrigin.File(Path: "inhabited.world.json")
+                ),
+                principal: Principal.Console
+            );
+            reloaded.Step();
+            Assert.Equal(expected: "viewer/b", actual: Assert.Single(collection: reloaded.Server.AdmissionPolicy ?? []).Domain);
+            AssertInhabitantsHoldNothing(fixture: reloaded);
+
+            using var fresh = Fixtures.FreshServer(definition: after);
+            fresh.Step();
+            Assert.Equal(expected: TableOf(fixture: fresh), actual: TableOf(fixture: reloaded));
+        } finally {
+            identity.Key.Dispose();
+        }
+    }
+
+    /// <summary>The placement whose inhabitants the reset law stands.</summary>
+    private const string InhabitedPlacement = "crowd";
+
+    // A world standing two inhabitants of one placement, admitting by `admission`.
+    private static WorldDefinition InhabitedDocument(WorldAdmissionEntry admission) {
+        var document = Fixtures.BuildDocument();
+
+        return (document with {
+            Admission = [admission],
+            CreationsRaw = [CreationFixtures.UnitSphere(id: "crowd-npc")],
+            PlacementRowsRaw = [
+                new WorldPlacement(
+                    Id: InhabitedPlacement,
+                    PrototypeId: "crowd-npc",
+                    Position: new Puck.Assets.Documents.DocumentVector3(value: new System.Numerics.Vector3(x: 5f, y: 0f, z: 5f)),
+                    YawDegrees: 0f,
+                    Scale: 1f,
+                    Inhabit: new WorldPlacementInhabit(
+                        Kit: Fixtures.SeatKitName,
+                        Look: null,
+                        Source: IntentSource.Idle,
+                        Count: new WorldPlacementInhabitCount(Literal: 2),
+                        Distribution: new WorldDistribution(
+                            Region: new WorldDistributionRegion.Disc(Radius: 2f, SampleCount: 2),
+                            Fill: new WorldSequence(Name: WorldSequence.Additive, Offset: 0, Step: 0.618034f)
+                        )
+                    )
+                ),
+            ],
+            PopulationRaw = (document.Population with { CapacityRaw = (document.Population.LocalSeats + 4) }),
+        });
+    }
+    private static void AssertInhabitantsHoldNothing(WorldFixture fixture) {
+        var population = fixture.Server.Population;
+        var inhabitants = 0;
+
+        for (var index = population.LocalSeatCount; (index < population.Capacity); index++) {
+            if (!population.IsActive(index: index) || (population.InhabitantPlacementId(index: index) is null)) { continue; }
+            inhabitants++;
+            Assert.Empty(collection: fixture.Server.GrantRows(principal: population.PeerPrincipal(index: index)));
+        }
+        Assert.Equal(expected: 2, actual: inhabitants);
+    }
+    // Every row the grant table holds, with its exclusivity, budget and kind mask, in one order: what two boots compare by.
+    private static string[] TableOf(WorldFixture fixture) {
+        var table = fixture.Server.GrantTable.Capture();
+        var rows = new List<string>();
+
+        foreach (var grantee in table.Grantees) {
+            foreach (var (capability, subjects) in new[] {
+                (WorldCapability.Drive, grantee.Drive), (WorldCapability.Observe, grantee.Observe), (WorldCapability.Control, grantee.Control),
+                (WorldCapability.Mutate, grantee.Mutate), (WorldCapability.Edit, grantee.Edit), (WorldCapability.Operate, grantee.Operate),
+            }) {
+                rows.AddRange(collection: subjects.Select(selector: subject => $"row {grantee.Grantee} {capability} {subject.Describe()}"));
+            }
+            rows.AddRange(collection: grantee.Applications.Select(selector: application => $"applies {grantee.Grantee} {application}"));
+        }
+        rows.AddRange(collection: table.Exclusive.Select(selector: static row => $"exclusive {row.Holder} {row.Capability} {row.Subject.Describe()}"));
+        rows.AddRange(collection: table.Budgets.Select(selector: static row => $"budget {row.Grantee} {row.Capability} {row.Subject.Describe()} {row.Budget}"));
+        rows.AddRange(collection: table.KindMasks.Select(selector: static row => $"kinds {row.Grantee} {row.Capability} {row.Subject.Describe()} {row.Bits}"));
+        rows.AddRange(collection: table.SeededSections.Select(selector: static row => $"seeded {row.Grantee} {row.Capability} {row.Subject.Describe()}"));
+        return [.. rows.Order(comparer: StringComparer.Ordinal)];
     }
 
     [Fact]

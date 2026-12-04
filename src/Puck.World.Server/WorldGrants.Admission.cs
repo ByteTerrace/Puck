@@ -6,8 +6,8 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldGrants {
     /// <summary>Commits an autonomous traveler into the entity-table index reserved by destination escrow. Its
-    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route or Drive
-    /// grant and remains server-authored.</summary>
+    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route and no grant
+    /// row at all, and remains server-authored.</summary>
     internal SessionReply AdmitTransferredEntity(int slot, IntentSource source, WorldIdentity? identity, WorldTransferredOccupant occupant) {
         if (source.IsLive) {
             return new SessionReply(
@@ -432,16 +432,15 @@ public sealed partial class WorldGrants {
             // the one choke point every admission path in this file funnels an admitted list through.
             Host.Population.SyncBodyCells(definition: Host.Definition);
 
-            // mintedGrants is supplied only by TryAdmitVerifiedParticipant, built from the door's verdict. Every
-            // other admitted-list caller (boot inhabitant reconciliation, world.population's SetSimulatedCount, a
-            // definition swap's post-Rebuild reconciliation) activates a locally-simulated body with no connecting
-            // identity to verify, and mints the census Control/all seed instead.
-            var minted = (mintedGrants ?? BuildDefaultPeerControlGrants(admitted: admitted));
-
+            // Only a door's verdict mints: mintedGrants comes from TryAdmitVerifiedParticipant or a resume of what a
+            // verdict minted. Every other admitted list (a placement's inhabitants at boot, install or count
+            // reconciliation, world.population's census, an autonomous traveller) activates a locally simulated body,
+            // which mints nothing: the world authorises what its own programs do (docs/architecture/worlds.md), and a
+            // row no reader exercises for such a body is only attack surface.
             Host.DispatchServerEvent(
                 serverEvent: new WorldServerEvent.PeerAdmitted(
                     Entries: [.. admitted],
-                    MintedGrants: minted
+                    MintedGrants: (mintedGrants ?? [])
                 ),
                 ordered: ordered,
                 input: input
@@ -459,20 +458,6 @@ public sealed partial class WorldGrants {
             if ((named is not { } wanted) || ((template.Subject is not null) == wanted)) {
                 minted.Add(item: template.MintFor(grantee: grantee, bodyIndex: bodyIndex));
             }
-        }
-
-        return minted;
-    }
-    private static List<WorldGrant> BuildDefaultPeerControlGrants(IReadOnlyList<WorldPeerEventEntry> admitted) {
-        var minted = new List<WorldGrant>(capacity: admitted.Count);
-
-        foreach (var peer in admitted) {
-            minted.Add(item: new WorldGrant(
-                Grantee: peer.Identity,
-                Capability: WorldCapability.Control,
-                Subject: GrantSubject.All,
-                Exclusive: false
-            ));
         }
 
         return minted;

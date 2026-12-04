@@ -270,7 +270,7 @@ public sealed class WorldNetworkCommandModule(IWorldConsoleAuthority authority, 
             audience: CommandAudience.Operator,
             bindability: CommandBindability.Unbindable,
             name: "world.peers",
-            description: "Lists live admitted peer bodies, transferred travellers, connection ids, peer principals, disclosure tiers and federation refusal counts. The host console also sees listen and remote endpoints and verified admission identities. Population rows include control sessions even when no QUIC listener runs. Identity fields come only from verified admission. A placement's inhabitants hold peer principals and grant rows but are no door's admission, so they are not listed here; world.population counts them.",
+            description: "Lists live admitted peer bodies, transferred travellers, connection ids, peer principals, disclosure tiers and federation refusal counts. The host console also sees listen and remote endpoints and verified admission identities. Population rows include control sessions even when no QUIC listener runs. Identity fields come only from verified admission. A placement's inhabitants hold peer principals but no grant rows and are no door's admission, so they are not listed here; world.population counts them.",
             valueKind: CommandValueKind.Digital,
             handler: context => {
                 if (!authority.TryResolve(
