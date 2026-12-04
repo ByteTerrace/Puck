@@ -173,6 +173,12 @@ a defect at its named cause (rule 7 and "the proper fix").
   excuse: its `file:line`, the failing case, and what fixing it takes, so the lead can route it to a
   lane the same session. "Fails at the parent commit too" is evidence for the diagnosis, never a
   reason to stop.
+- A red test is a question, never an order (AGENTS.md, "The code outranks its tests"). Decide from the
+  code and its running behaviour whether the code or the test is wrong: fix the code at its cause, or
+  update or delete the test. Never reshape correct code to turn a test green, and never spend more on
+  a test's plumbing than a quick read; delete it instead. Add no test unless running cannot show the
+  behaviour and the test will outlive the next rewrite, and delete tests you meet that pin structure
+  or duplicate another. Report the tests you deleted beside the lines added and removed.
 - A writing lane commits on its own branch: a lowercase `area: sentence` subject, what you ran to
   show it working in the body, and on the assignment's last commit only a final line
   `Brief: <id> done` or `Brief: <id> blocked: <question>`. Exactly one commit carries it: merges of
