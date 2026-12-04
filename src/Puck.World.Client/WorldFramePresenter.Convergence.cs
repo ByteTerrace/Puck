@@ -95,6 +95,7 @@ public sealed partial class WorldFramePresenter {
 
         m_continuum.BeginFrame();
         try {
+            m_stamper.Follow();
             var frame = m_composed.CaptureFrame(
                 deltaSeconds: deltaSeconds,
                 height: height,

@@ -57,7 +57,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
     internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
-        m_shade = new SdfShadeSlots(slots: context.InFlightFrames);
+        m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
         m_owner = owner;
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Parts.GlassShade, ports: context.Outputs);

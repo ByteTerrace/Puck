@@ -258,7 +258,15 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
         // The recorder holds its instance's entry until it leaves its view (Leave), so the entry outlives no recorder and
         // retires once none is left (BeginFrame).
-        EntryOf(instance: context.Instance).Recorders++;
+        var created = EntryOf(instance: context.Instance);
+
+        created.Recorders++;
+        // Another node's generation is a fresh cell: nothing the entry kept for the earlier node is kept for this one. The
+        // first node adopts the entry as it stands, since nothing has recorded into it yet.
+        if (!ReferenceEquals(objA: created.Generation, objB: context.Generation)) {
+            created.Stamp = ((created.Generation is null) ? context.Generation.Current : -1L);
+            created.Generation = context.Generation;
+        }
 
         return recorder;
     }
@@ -486,19 +494,30 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         ];
     }
     /// <inheritdoc/>
-    /// <remarks>Clears the instance's picks, restarts its temporal history and marks its view unrendered, so it cannot
-    /// stand for a frame until its passes render again.</remarks>
-    public void OnOutputsForgotten(string instance) {
-        if (m_entries.TryGetValue(key: instance, value: out var entry)) {
-            entry.Picker.Clear();
-            entry.DiagnosticPicker.Clear();
-            entry.Temporal.Reset();
-            entry.TemporalFrame = -1;
-            entry.RenderedBindings = -1;
-            entry.HistoryTainted = false;
-            entry.TaintedNow = false;
-            entry.TaintCause = null;
+    /// <remarks>Clears the instance's picks, restarts its temporal history, forgets its view's metered exposure and marks
+    /// its view unrendered, so it cannot stand for a frame until its passes render again. The entry's own generation
+    /// stamp does the same at its next use (<see cref="Refresh"/>) if this call is missed.</remarks>
+    public void DropGeneration(string instance, long generation) {
+        if (m_entries.TryGetValue(key: instance, value: out var entry) && (entry.Stamp <= generation)) {
+            ForgetRetained(entry: entry);
         }
+    }
+    // Drops everything an instance's entry kept from one recording to the next: its picks, temporal history, taint,
+    // rendered binding and its view's metered exposure. The entry is a generation-owned cell: what it holds is the
+    // instance's for the generation it is stamped with, and nothing of it survives into another.
+    private static void ForgetRetained(Entry entry) {
+        entry.Picker.Clear();
+        entry.DiagnosticPicker.Clear();
+        entry.Temporal.Reset();
+        entry.TemporalFrame = -1;
+        entry.RenderedBindings = -1;
+        entry.HistoryTainted = false;
+        entry.TaintedNow = false;
+        entry.TaintCause = null;
+        if ((entry.View is { } view) && (view.Residency.Frame is { } frame)) {
+            view.Residency.Exposures.Forget(view: view.IndexIn(frame: frame));
+        }
+        entry.Stamp = (entry.Generation?.Current ?? 0L);
     }
     /// <inheritdoc/>
     /// <remarks>Discards every instance's temporal history: rebuilt tables number their pose revisions afresh.</remarks>
@@ -1176,6 +1195,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         entry.Picker.Follow(view: view);
         entry.DiagnosticPicker.Follow(view: view);
         entry.PortalSight.Follow(view);
+        // The stamp checked at use: an entry kept under a generation its node has since ended holds nothing for the new
+        // one, whether or not the runtime's DropGeneration reached this factory.
+        if ((entry.Generation is { } generation) && (generation.Current != entry.Stamp)) {
+            ForgetRetained(entry: entry);
+        }
 
         return entry;
     }
@@ -1227,6 +1251,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
 
         // The frame the entry was last resolved in.
         public long Frame { get; set; }
+        // The generation of the node whose recorders this entry serves (RenderGraphPackageRecorderContext.Generation), and
+        // the value of it the entry's retained state was kept under; Refresh forgets that state when they differ.
+        public RenderGraphGeneration? Generation { get; set; }
+        public long Stamp { get; set; }
         // The live recorders of the instance's passes (Create, Leave), on the frame thread.
         public int Recorders { get; set; }
 

@@ -1,5 +1,6 @@
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 
 namespace Puck.Shaders;
@@ -29,7 +30,10 @@ public interface IShaderPipelineOutputExport {
     /// <param name="image">The image the node copies into, or <see langword="null"/> when it has none.</param>
     /// <param name="writtenValue">The shared fence value the write signals (<see cref="IGpuExportableImage.CompleteWrite"/>),
     /// or zero when nothing was written or the write finished before it was handed off.</param>
-    void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue);
+    /// <param name="label">The label of the frame the write copied, which is the label of the image's content from this
+    /// write on; meaningful only when <paramref name="written"/> is <see langword="true"/>. A reader checks it against its
+    /// latch each time it reads the image.</param>
+    void EndWrite(bool written, IGpuExportableImage? image, ulong writtenValue, DeliveryLabel label);
 }
 // The exported output. A node given an export renders its default output into images of its own, one per frame slot,
 // which it publishes and its readers sample like any output, and copies each written frame into the one image the export
@@ -139,7 +143,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
     // A written export whose completion waits for the hand-over of the submission that recorded its copy
     // (SettleHandOver): the copy ran only if that submission reached the queue.
-    private (IShaderPipelineOutputExport Export, IGpuExportableImage Image)? m_exportOwed;
+    private (IShaderPipelineOutputExport Export, IGpuExportableImage Image, DeliveryLabel Label)? m_exportOwed;
 
     /// <summary>Gets or sets whether the node leaves a frame's export completion to its caller's
     /// <see cref="SettleHandOver"/> rather than completing it as the frame commits. A caller whose submissions reach
@@ -150,7 +154,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
     // Takes the image whose submission is deferred to the caller's batch, so its completion and the end of its write wait
     // for SettleHandOver.
-    private void OweExportCompletion(IGpuExportableImage image) => m_exportOwed = (m_export!, image);
+    private void OweExportCompletion(IGpuExportableImage image, DeliveryLabel label) => m_exportOwed = (m_export!, image, label);
 
     // Ends the write of the export the latest frame owed. When the submission that recorded its copy reached the queue,
     // it queues the image's shared fence behind it and ends the write for the reader, which sees the image published with
@@ -158,7 +162,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // submission that never reached the queue ends the write as unwritten, publishing nothing, whatever later hand-overs
     // of the batch did. Does nothing when no completion is owed; a lost device throws once the write is ended.
     private void EndOwedExport(bool reached) {
-        if (m_exportOwed is not var (export, image)) { return; }
+        if (m_exportOwed is not var (export, image, label)) { return; }
 
         m_exportOwed = null;
 
@@ -173,6 +177,7 @@ public sealed partial class ShaderPipelineRenderNode {
         } finally {
             export.EndWrite(
                 image: image,
+                label: label,
                 written: written,
                 writtenValue: value
             );

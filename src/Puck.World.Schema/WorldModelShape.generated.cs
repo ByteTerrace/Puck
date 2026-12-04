@@ -5687,6 +5687,8 @@ public static partial class WorldModelShape {
                 M("open", typeof(global::Puck.World.WorldPlacementResponseCondition), typeof(global::Puck.World.WorldPlacementPortal), "Open", Read | Write, static value => ((global::Puck.World.WorldPlacementPortal)value).Open),
                 M("gate", typeof(global::Puck.World.WorldPortalGate), typeof(global::Puck.World.WorldPlacementPortal), "Gate", Read | Write, static value => ((global::Puck.World.WorldPlacementPortal)value).Gate),
                 M("onRefused", typeof(global::Puck.World.WorldPortalRefusal), typeof(global::Puck.World.WorldPlacementPortal), "OnRefused", Read | Write, static value => ((global::Puck.World.WorldPlacementPortal)value).OnRefused),
+                M("fallback", typeof(global::Puck.World.WorldFaceRoute), typeof(global::Puck.World.WorldPlacementPortal), "Fallback", Read | Write, static value => ((global::Puck.World.WorldPlacementPortal)value).Fallback),
+                M("returnsToOrigin", typeof(global::System.Boolean), typeof(global::Puck.World.WorldPlacementPortal), "ReturnsToOrigin", None),
             ],
             []),
         T(typeof(global::Puck.World.WorldPlacementReflow), true, JsonTypeInfoKind.Object, null,

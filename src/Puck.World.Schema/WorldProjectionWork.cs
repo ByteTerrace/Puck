@@ -134,6 +134,9 @@ public sealed class WorldProjectionWork : WorkLedger<WorkCounterSet> {
     /// transport fell a full queue behind (<see cref="WorldDeliveryCursor.Lapse"/>). Each cut owes the reader its whole
     /// disclosed document again.</summary>
     public static WorkKind CutsLapsed { get; } = Registry.Declare(name: "world.projection.cuts.lapsed", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the cuts decided because the stream's authority restored a checkpoint, which counts
+    /// its ticks again from an earlier one (<see cref="WorldDeliveryCursor.Rewind"/>).</summary>
+    public static WorkKind CutsRewound { get; } = Registry.Declare(name: "world.projection.cuts.rewound", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the cuts decided because a cell a stream read in a row that can withhold is no
     /// longer readable or is gone.</summary>
     public static WorkKind CutsLost { get; } = Registry.Declare(name: "world.projection.cuts.lost", unit: "count", workClass: WorkClass.Pacing);

@@ -5,16 +5,20 @@
 // How it differs from the official world (`../official/official.puck`):
 //
 //   identity       authority namespace `debug` (`documentId: "debug"`), its own title and description
-//   sky            a held, nearly still midday (`still-noon.puck`: 24-hour cycle starting at 11:30, no moon frame) so
-//                  inspection captures do not chase a 24-minute sun, with `debug.sky` to jump to noon, afternoon or night
+//   sky            a nearly still midday under the moon system's sun (`moon-link.puck`: a 24-hour day starting at 11:30)
+//                  so inspection captures do not chase a 24-minute sun, with `debug.sky` to jump to noon, afternoon or
+//                  night
+//   the moon       the moon package (`../moon/moon.puck`) linked and shown (`moon-link.puck`): the moon in the sky,
+//                  a door onto its pole on the west lawn (`debug.go moon-door`), the beacon switch beside it, the
+//                  `day` the moon follows, and the sky seam a body crosses on the way up
 //   population     4 local seats, 16 networked visitors (a developer test crowd with a 5 s reconnect grace), plus 4
 //                  free-camera bodies (`../standard/free-camera.puck`), summed directly from module exports
 //   debug tooling  free-fly inspection camera for every local seat (`freeCamera`), `debug.go <place> [body]` across
 //                  every spawn point (`labs/lab-kit.puck`), patrol viewport samples (`views.patrolSamples`), and the
 //                  `terminal-reach` key light
 //   labs as rooms  `worlds/debug/labs/` holds the focused feature labs. Under the gallery isolation ruling (AGENTS.md),
-//                  level 3's twelve portals stay mirrors (`portalLibrary: []`) so booting this world starts no other
-//                  world; once world-linking opens in the next architecture pass, passing the lab entries below as
+//                  level 3's twelve portals stay mirrors (`portalLibrary: []`), so the moon is the one other world
+//                  booting this world starts; once world-linking opens in the next architecture pass, passing the lab entries below as
 //                  `portalLibrary` / `portalWiring` to `galleryStand` wires the labs into level 3's portal library and
 //                  panels without modifying `worlds/gallery/`:
 //                    labs/moth, labs/shapes, labs/climbing, labs/light, labs/lights, labs/lens, labs/cinematic,
@@ -30,7 +34,7 @@ documentId: "debug"
 import "../gallery/set" defaults
 import "../standard/noclip"
 import "../gallery/player"
-import "still-noon"
+import "moon-link"
 import "../gallery/set-controls"
 import "../standard/place"
 import "../standard/flashlight"

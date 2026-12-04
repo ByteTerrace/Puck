@@ -102,6 +102,18 @@ public sealed partial class WorldOutputHub {
     /// presentation override the history does not rewind, so the viewer keeps the one it holds.</summary>
     internal bool WithholdsTimeline { get; set; }
 
+    private long m_timeline;
+
+    /// <summary>Gets the timeline the fan-out's records are stamped on (<see cref="WorldStreamStamp.Own"/>): zero at boot,
+    /// one more at each restored checkpoint (<see cref="BeginTimeline"/>). Read on any thread.</summary>
+    public long Timeline => Interlocked.Read(location: ref m_timeline);
+    /// <summary>Gets the stamp of the fan-out's records on its current timeline.</summary>
+    internal WorldStreamStamp OwnStamp => WorldStreamStamp.Own(timeline: Timeline);
+    /// <summary>Opens the fan-out's next timeline: the world's ticks are counted again from a restored checkpoint, so
+    /// every record from now on carries a timeline no record of the replaced one did. Call on the thread that steps
+    /// the world, before the restored world is delivered.</summary>
+    internal void BeginTimeline() => Interlocked.Increment(location: ref m_timeline);
+
     // Physically drops every trailing slot a Deliver* pass did not write back (each inactive subscription, whether
     // detached before this pass started, mid-pass by its own lease, or mid-pass by a caught fault) — a single
     // RemoveRange rather than a second List.RemoveAll scan, folded into the SAME walk Deliver* already pays for.
@@ -179,9 +191,9 @@ public sealed partial class WorldOutputHub {
             callSite: nameof(DeliverDefinition),
             deliver: static (route, payload) => route.DeliverDefinition(
                 definition: payload.Definition,
-                version: payload.Version, stream: WorldStreamStamp.Unspanned
+                version: payload.Version, stream: payload.Stream
             ),
-            payload: (Definition: definition, Version: version)
+            payload: (Definition: definition, Version: version, Stream: OwnStamp)
         );
     }
     /// <summary>Delivers the final creation and shade rows changed during this tick.</summary>
@@ -191,10 +203,10 @@ public sealed partial class WorldOutputHub {
         Deliver(
             callSite: nameof(DeliverPresentation),
             deliver: static (route, payload) => {
-                route.DeliverPresentation(payload.Rows, payload.Version, WorldStreamStamp.Unspanned);
+                route.DeliverPresentation(payload.Rows, payload.Version, payload.Stream);
                 if (!route.Detachable) { CountPresentationRows(payload.Rows); }
             },
-            payload: (Rows: rows, Version: version)
+            payload: (Rows: rows, Version: version, Stream: OwnStamp)
         );
     }
     // Counts one recipient's presentation delivery and its rows. A delivery in the process hands the rows themselves,
@@ -219,9 +231,9 @@ public sealed partial class WorldOutputHub {
             deliver: static (route, payload) => route.DeliverState(
                 definition: payload.Definition,
                 stamp: payload.Stamp,
-                version: payload.Version, stream: WorldStreamStamp.Unspanned
+                version: payload.Version, stream: payload.Stream
             ),
-            payload: (Definition: definition, Stamp: stamp, Version: version)
+            payload: (Definition: definition, Stamp: stamp, Version: version, Stream: OwnStamp)
         );
     }
     /// <summary>Fans an accepted live session lever out to every typed subscriber. A faulting sink is isolated and
@@ -292,6 +304,7 @@ public sealed partial class WorldOutputHub {
         m_interest.Begin(snapshot.Entries);
         m_deliveryDepth++;
         var outer = BeginFanOut(lender: lender);
+        var stream = OwnStamp;
 
         try {
             var writeIndex = 0;
@@ -311,7 +324,7 @@ public sealed partial class WorldOutputHub {
                     if (subscription.Route.ObservesInterest && subscription.Disclosure.IsFull && subscription.Present is null) {
                         subscription.Route.DeliverSnapshot(delivered, m_interest);
                     } else {
-                        subscription.Route.DeliverSnapshot(delivered, WorldStreamStamp.Unspanned);
+                        subscription.Route.DeliverSnapshot(delivered, stream);
                     }
                 } catch (Exception exception) {
                     Detach(

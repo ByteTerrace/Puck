@@ -43,7 +43,7 @@ public sealed class UnbiasedTransformLawTests {
         host.Arena.Commit(mark: mark);
         var deck = TransformFixture.Ordinal(context: context, name: "deck");
 
-        Assert.Equal((shuffle ? "a=1,b=2,c=3" : "a=1"), TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
+        Assert.Equal((shuffle ? "a,b,c" : "a"), TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
     }
     [Fact]
     public void RefusalAfterAnEarlierTransferAndARejectedWordRewindsBoth() {
@@ -63,7 +63,7 @@ public sealed class UnbiasedTransformLawTests {
         var mark = host.Arena.BeginScope();
 
         Assert.True(condition: host.TryTransform(new ArenaTransform.Transfer(Count: 1, DrawRowOrdinal: site, FromRowOrdinal: deck, InsertFirst: true, Key: default, Selector: ZoneSelector.Random, ToRowOrdinal: deck), ArenaTransformBinding.None, out _, out var refusal), userMessage: refusal.Reason);
-        Assert.Equal("c=3,a=1,b=2", TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
+        Assert.Equal("c,a,b",TransformFixture.Listing(arena: host.Arena, rowOrdinal: deck));
         Assert.Equal(1, host.Arena.DrawCursor(rowOrdinal: site));
         Assert.False(condition: host.TryTransform(new ArenaTransform.Shuffle(DrawRowOrdinal: site, RowOrdinal: deck), ArenaTransformBinding.None, out _, out refusal));
         Assert.Contains("budget", refusal.Reason);

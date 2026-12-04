@@ -29,7 +29,8 @@
 // library stands its panel (panel.puck) at its right, a console listing the library and, last, MIRROR, so a player
 // points the portal at any entry or at nothing, as a display station browses its catalog; the world adds
 // `portalPanels(portals)` to its panel set. `to: entry` wires a portal to one entry for good, with no panel (a painting
-// on a wall).
+// on a wall). One entry leads to no fixed world: the way back (`portalOrigin`), which sends each traveller out of the
+// door it came through, so a world any number of worlds link stands one door home for all their visitors.
 //
 // A portal is a row (`portalOf` writes one with its defaults):
 //
@@ -134,6 +135,24 @@ function portalEntry(destination, document, title, note = "", arrival = "arrival
   title: title
   note: note
 }
+// The way back: an entry leading each traveller out of the door it last came through, in the world it left (the engine's
+// `$origin`, the way back a traveller carries from world to world). Its glass is the mirror, since one window cannot show
+// every viewer their own way back. `otherwise` is the entry (a `portalEntry`) a traveller with no way back takes: one
+// that started here, or came by a seam rather than a door, or whose world no longer runs. With none, such a traveller
+// is turned back out of the glass. A destination world stands one of these where a traveller arrives, so it sends each
+// visitor home to the world it came from, whichever world links it.
+function portalOrigin(otherwise = null, title = "THE WAY BACK", note = "Walking in steps you back out of the door you came through.") = {
+  destination: "$origin"
+  counterpart: null
+  fallback: portalFallbackSelf
+  title: title
+  note: note
+  otherwise: otherwise
+}
+// Whether an entry is the way back (`portalOrigin`).
+function portalReturns(entry) = (entry.destination == "$origin")
+// The worlds an entry may open: its own, or, for the way back, the one it falls back on.
+function portalTargets(entry) = (portalReturns(entry) ? ((entry.otherwise == null) ? [] : [entry.otherwise]) : [entry])
 // The mirror a portal shows wired to nothing, as the route its face boots on.
 let portalMirror = {
   destination: "$self"
@@ -346,28 +365,39 @@ template portalFrame(color, roughness = 0.45, specular = 0.2, post = 0.08, label
 
 // A portal's door, leading to `destination` and stepping a traveller out of `counterpart` there, open while `open` holds
 // (a state condition, or null for always) and passing whom `gate` admits (or null for everyone). A destination that
-// refuses the traveller for good, or does not resolve, turns the door into the mirror (`onRefused`).
-function portalDoor(destination, counterpart, open = null, gate = null) = (({
+// refuses the traveller for good, or does not resolve, turns the door into the mirror (`onRefused`), and so does the way
+// back for a traveller with none, unless `otherwise` (a `portalEntry`) names where such a traveller goes instead.
+function portalDoor(destination, counterpart, open = null, gate = null, otherwise = null) = ((({
   arrival: "mapped"
   counterpart: counterpart
   destination: destination
   onRefused: "mirror"
   travel: "body"
-} with ((open == null) ? {} : { open: open })) with ((gate == null) ? {} : { gate: gate }))
+} with ((open == null) ? {} : { open: open })) with ((gate == null) ? {} : { gate: gate })) with ((otherwise == null) ? {} :
+  {
+    fallback { destination: otherwise.destination, counterpart: otherwise.counterpart }
+  }))
 
 // The glass face a portal wears: a door onto `destination` and a window showing what lies past it, rippling with every
-// body that touches or passes through. `routes`, when not null, points the door and the window at one of a list of
-// destinations by a state cell (`portalRoutes`); `destination`, `counterpart` and `fallback` are then the route it shows
-// before the authority first reads the cell.
-template portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null) {
+// body that touches or passes through; the way back's window is the mirror. `routes`, when not null, points the door and
+// the window at one of a list of destinations by a state cell (`portalRoutes`); `destination`, `counterpart` and
+// `fallback` are then the route it shows before the authority first reads the cell. `otherwise` is where the way back
+// sends a traveller with none (`portalOrigin`).
+template portalFace(destination, counterpart, fallback, routes = null, open = null, gate = null, otherwise = null) {
   faceSources [
     ({
       face: "glass"
       filter: linear
-      portal: portalDoor(destination: destination, counterpart: counterpart, open: open, gate: gate)
+      portal: portalDoor(
+        destination: destination,
+        counterpart: counterpart,
+        open: open,
+        gate: gate,
+        otherwise: otherwise
+      )
       source {
         $type: "session"
-        destination: destination
+        destination: ((destination == "$origin") ? "$self" : destination)
         fallback: fallback
         projection: window
         attention: portalAttention
@@ -379,20 +409,17 @@ template portalFace(destination, counterpart, fallback, routes = null, open = nu
 }
 // The routes a portal's face reads: its library, chosen by its panel's `panelChoice` cell, or by its own
 // `portalRoute-<id>` slot for a portal with no panel; a cell naming no entry takes the mirror.
-function portalRoutes(portal) = (portal.panel ? {
+function portalRoutes(portal) = ({ entries: map(portal.library, portalRouteEntry) } with (portal.panel ? {
   state: "panelChoice"
   key: portal.id
-  entries: map(
-    portal.library,
-    entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback }
-  )
-} : {
-  state: $"portalRoute-{portal.id}"
-  entries: map(
-    portal.library,
-    entry => { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback }
-  )
-})
+} : { state: $"portalRoute-{portal.id}" }))
+// One library entry as a route: where its door leads and the face a traveller steps out of there, and the colour its
+// window shows past the deepest window inside a window. The way back names no face: each traveller's own is its own.
+function portalRouteEntry(entry) = (portalReturns(entry) ? { destination: entry.destination, fallback: entry.fallback } :
+  { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback })
+// Where the way back in a portal's library sends a traveller with none: its `otherwise`, or null.
+function portalOtherwiseOf(portal) = let ways = filter(portal.library, portalReturns) in
+((length(ways) == 0) ? null : ways[0].otherwise)
 // The route cell of every portal of `portals` with no panel, for a world's `state.world`: one Int slot a portal,
 // `portalRoute-<id>`, holding the entry it starts on, so every set of portals a world places declares its own.
 template portalState(portals) {
@@ -431,10 +458,14 @@ template portalsPlaced(portals, library = portalLibraryOf(portals)) {
 function portalLibraryOf(portals) = distinct(flatMap(portals, portal => portal.library))
 
 // A library's `references` and `destinations` rows: an entry's `document` opened as the destination its `destination`
-// names, persisted and global, so every portal routed to it opens the one world.
-function portalReferences(library) = map(library, entry => { document: $"{entry.document}", name: entry.destination })
+// names, persisted and global, so every portal routed to it opens the one world. The way back opens no world of its own,
+// only the one it falls back on.
+function portalReferences(library) = map(
+  distinct(flatMap(library, portalTargets)),
+  entry => { document: $"{entry.document}", name: entry.destination }
+)
 function portalDestinations(library) = map(
-  library,
+  distinct(flatMap(library, portalTargets)),
   entry => { durability: persisted, name: $"{entry.destination}", reference: $"{entry.destination}", scope: global }
 )
 
@@ -485,7 +516,8 @@ template portalPlacements(portals) {
         destination: portalRouteOf(portal).destination,
         counterpart: portalRouteOf(portal).counterpart,
         fallback: portalRouteOf(portal).fallback,
-        routes: portalRoutes(portal)
+        routes: portalRoutes(portal),
+        otherwise: portalOtherwiseOf(portal)
       )
     }
   }

@@ -94,7 +94,7 @@ public sealed partial class WorldScopedReplayTests {
         Request(fixture, 4);
         Request(fixture, 1);
         Assert.True(fixture.Server.ScopedReplays[0].Checkpoint().Recording);
-        fixture.Server.Arena.GrowthAdmission = layout => layout[0].CellCapacity == 0 ? "scope reservation refused for this witness" : null;
+        fixture.Server.Arena.GrowthAdmission = reservation => reservation.CellCapacity(rowOrdinal: 0) == 0 ? "scope reservation refused for this witness" : null;
         Request(fixture, 3);
         var scope = fixture.Server.ScopedReplays[0];
         var refused = scope.Checkpoint();

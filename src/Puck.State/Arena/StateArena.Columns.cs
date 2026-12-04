@@ -103,7 +103,7 @@ public sealed partial class StateArena {
             case ArenaColumn.PreviousSlot: m_previousSlots[index] = ((int)value); break;
             case ArenaColumn.HeadSlot: m_headSlots[index] = ((int)value); break;
             case ArenaColumn.TailSlot: m_tailSlots[index] = ((int)value); break;
-            case ArenaColumn.CellCapacity: InstallReservation(next: m_layout.WithCellCapacity(capacity: ((int)value), rowOrdinal: index)); break;
+            case ArenaColumn.CellCapacity: ResizeRow(capacity: ((int)value), row: index); break;
             case ArenaColumn.Number:
                 m_numbers[index] = value;
 
@@ -343,6 +343,11 @@ public sealed partial class StateArena {
         ));
     }
     private void Restore(ArenaJournalEntry entry, ReadOnlySpan<sbyte> components) {
+        if (entry is { Column: ArenaColumn.CellCapacity, Reference: ArenaRowPlacement placement }) {
+            RestorePlacement(previous: placement);
+
+            return;
+        }
         if (entry.Column == ArenaColumn.Vector) {
             components.CopyTo(destination: VectorSpan(slot: entry.Index));
             InvalidateVectorNorm(slot: entry.Index);

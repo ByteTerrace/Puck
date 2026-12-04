@@ -45,7 +45,7 @@ public abstract record DocumentBoundExpression(ExpressionNode Source, DocumentSc
     public sealed override SyntaxNode MapChildren(ISyntaxMap map) => this;
 }
 public static partial class DocumentLowering {
-    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope) : DocumentBoundExpression(Source, Scope);
+    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault) : DocumentBoundExpression(Source, Scope);
     private sealed record CallbackBody(DocumentCallable Callable, CallExpressionNode Call) : ExpressionNode {
         public override IReadOnlyList<SyntaxNode> Children() => [];
         public override SyntaxNode MapChildren(ISyntaxMap map) => this;
@@ -153,7 +153,7 @@ public static partial class DocumentLowering {
                         }
                         if (!bind) { (expression, scope) = (factory.Body, factory.Scope); break; }
                         var body = (deferFactoryArguments
-                            ? BindCall(call, factory, scope, static (argument, lexical) => new LazyArgument(Scope: lexical, Source: argument))
+                            ? BindCall(call, factory, scope, static (argument, lexical, isDefault) => new LazyArgument(Scope: lexical, Source: argument, IsDefault: isDefault))
                             : BodyScope(builtinName: builtinName, call: call, callee: factory, scope: scope));
 
                         return ((body is null) ? null : new DocumentCallable(lambda, ParametersOf(lambda: lambda), lambda.Body, body, Captures: true) {
@@ -171,9 +171,9 @@ public static partial class DocumentLowering {
     /// <param name="call">The call as written.</param>
     /// <param name="callee">The resolved function.</param>
     /// <param name="scope">The scope of the call's arguments.</param>
-    /// <param name="bind">Wraps each argument for the lowering that will read it.</param>
+    /// <param name="bind">Wraps each argument with its lexical scope and whether it came from a default.</param>
     /// <returns>The body scope, or null after reporting a refused argument list.</returns>
-    public static DocumentScope? BindCall(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, Func<ExpressionNode, DocumentScope, ExpressionNode> bind) =>
+    public static DocumentScope? BindCall(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, Func<ExpressionNode, DocumentScope, bool, ExpressionNode> bind) =>
         BodyScope(call: call, callee: callee, scope: scope, bind: bind);
 
     private static TemplateParameterNode[] ParametersOf(LambdaExpressionNode lambda) {
@@ -189,18 +189,18 @@ public static partial class DocumentLowering {
     // declared function's body reads its parameters and nothing the caller binds; a lambda's reads what it captured
     // too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
-        Func<string, string?>? builtinName = null, Func<ExpressionNode, DocumentScope, ExpressionNode>? bind = null) {
+        Func<string, string?>? builtinName = null, Func<ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) {
         if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
-            (BindArguments(bind: bind, bound: bound, builtinName: builtinName, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
+            (BindArguments(defer: (bind is not null), bound: bound, builtinName: builtinName, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
             return null;
         }
         return BodyOf(bind: bind, bound: bound, call: call, callee: callee, functions: functions, scope: scope, values: values);
     }
     // One call's arguments in parameter order: each value evaluated where it was written (the call, or the callee for a
-    // default) and carrying its dimension into the body, and which parameters bind a function instead, which every one
-    // does when `bind` lowers them lazily. Null after a refusal, which is reported at the call.
+    // default) and carrying its dimension into the body. Callable and deferred arguments keep their syntax and scope.
+    // Null after a refusal, which is reported at the call.
     private static JsonNode?[]? BindArguments(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound,
-        Func<string, string?>? builtinName, Func<ExpressionNode, DocumentScope, ExpressionNode>? bind, out bool[]? functions) {
+        Func<string, string?>? builtinName, bool defer, out bool[]? functions) {
         var values = new JsonNode?[bound.Length];
 
         functions = null;
@@ -220,7 +220,7 @@ public static partial class DocumentLowering {
                 )
                 : argument);
 
-            if ((bind is null) && !IsCallable(builtinName: builtinName, expression: argument, scope: written)) {
+            if (!defer && !IsCallable(builtinName: builtinName, expression: argument, scope: written)) {
                 var value = EvaluateValue(expr: annotated, fieldKey: DocumentDimensions.ArgumentPosition, scope: written);
 
                 DocumentDimensions.Carry(argument: annotated, scope: written, value: value);
@@ -241,7 +241,7 @@ public static partial class DocumentLowering {
     // The body scope of bound arguments (BindArguments): the values as locals, each function as a constant evaluated in
     // the scope that wrote it.
     private static DocumentScope BodyOf(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound, JsonNode?[] values, bool[]? functions,
-        Func<ExpressionNode, DocumentScope, ExpressionNode>? bind) {
+        Func<ExpressionNode, DocumentScope, bool, ExpressionNode>? bind) {
         var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
         DocumentScope? lexical = null;
 
@@ -267,7 +267,7 @@ public static partial class DocumentLowering {
                 : argument);
 
             lexical ??= callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
-            lexical.BindArgument(caller: written, expression: (bind?.Invoke(annotated, written) ?? annotated), name: parameter);
+            lexical.BindArgument(caller: written, expression: (bind?.Invoke(annotated, written, (bound[at] < 0)) ?? annotated), name: parameter);
         }
         return (lexical ?? callee.Scope).WithLocals(lambdaLocals: locals);
     }

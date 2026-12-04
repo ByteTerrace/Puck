@@ -485,11 +485,14 @@ public sealed partial class WorldRuleHost {
     // than silently writing cells[0].
 
     // The places a body stands in, innermost first, and the innermost alone as `at`; the payload carries the list.
+    // The places a body stands in, and the way back it carries: the doors it came through, first to last, each
+    // `<authority>:<placement>/<face>`, which an origin door returns it by from the last.
     private QueryAnswer DescribePlace(int index) {
         var places = Host.Events.PlacesOf(body: index);
+        var way = Host.Population.CurrentMobility(index: index)?.Origins;
 
         return new QueryAnswer(
-            Text: $"[body.place: body:{index} at={((places.Count == 0) ? "none" : places[0])} places={((places.Count == 0) ? "none" : string.Join(separator: ",", values: places))}]",
+            Text: $"[body.place: body:{index} at={((places.Count == 0) ? "none" : places[0])} places={((places.Count == 0) ? "none" : string.Join(separator: ",", values: places))} came={((way is null) ? "none" : way.ToString())}]",
             Payload: places
         );
     }

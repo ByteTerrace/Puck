@@ -2153,7 +2153,7 @@ and D7's rebuild preservation, none of which exists yet.
 ## Open items
 
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
-- **Growth reservation leak:** `StateArena.ReservationWork` and `WorldRuleHost.Growth` charge/admit against whole-arena reservations including hidden rows; admit memory ceilings once at load and make growth cost proportional to the growing row.
+- **Growth reservation leak:** a growth's work (`ArenaReservation.Work`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).
 - **World seed split:** separate disclosed layout seed (for noise/scatter placements/deals) from authority-only draw seed (`GeneratorEngine.ComputeSeedState`); check first whether a replica can predict hidden draws today.
 - **Deferred keyframe ticks:** keep planned keyframe slot indices in `WorldPersistence.TryCaptureCheckpointCore` when an operator edit defers capture so keyframe timing cannot leak pending edits.

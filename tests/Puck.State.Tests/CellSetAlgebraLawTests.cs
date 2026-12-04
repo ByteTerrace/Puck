@@ -63,7 +63,7 @@ public sealed class CellSetAlgebraLawTests {
                     name: TopologyArenaFixture.Name(value: $"t{member}"),
                     reason: out var reason,
                     rowOrdinal: TopologyArenaFixture.Pile,
-                    value: CellValue.Int(value: (member % 3))
+                    value: CellValue.Bool(value: true)
                 ),
                 userMessage: reason
             );
@@ -272,8 +272,8 @@ public sealed class CellSetAlgebraLawTests {
         );
 
         var zone = Zone(
-            high: 0L,
-            low: 0L
+            high: 1L,
+            low: 1L
         );
         var zoneBefore = Lower(
             arena: arena,
@@ -285,7 +285,7 @@ public sealed class CellSetAlgebraLawTests {
             name: TopologyArenaFixture.Name(value: "t9"),
             reason: out _,
             rowOrdinal: TopologyArenaFixture.Pile,
-            value: CellValue.Int(value: 0L)
+            value: CellValue.Bool(value: true)
         ));
         Assert.Equal(
             actual: Lower(

@@ -781,7 +781,7 @@ public static partial class DocumentLowering {
     // (BodyScope), through the door that serves a call kept from an earlier evaluation with the same arguments.
     private static JsonNode? CallFunction(CallExpressionNode call, DocumentCallable callee, string? fieldKey, DocumentScope scope) {
         if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
-            (BindArguments(bind: null, bound: bound, builtinName: null, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
+            (BindArguments(defer: false, bound: bound, builtinName: null, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
             return null;
         }
         return DocumentKeptEvaluations.Call(
@@ -830,7 +830,8 @@ public static partial class DocumentLowering {
         if (sourcePointer is not null) { scope.SourceMap?.RegisterValue(jsonPointer: sourcePointer, span: value.Span, form: form); }
 
         RefuseMisspelledMember(form: form, holderName: holderName, memberName: memberName, scope: scope, value: value);
-        if ((value is IdentifierExpressionNode word) && scope.Vocabulary.IsChoiceWord(context: holder, memberName: memberName, word: word.Name)) {
+        if ((value is IdentifierExpressionNode word) && scope.Vocabulary.IsChoiceWord(context: holder, memberName: memberName, word: word.Name) &&
+            !scope.Locals.ContainsKey(key: word.Name)) {
             return JsonValue.Create(value: word.Name);
         }
 

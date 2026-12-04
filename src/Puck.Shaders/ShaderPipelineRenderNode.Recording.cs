@@ -221,6 +221,7 @@ public sealed partial class ShaderPipelineRenderNode {
             var exported = m_open.Exported;
             var written = m_open.ExportWritten;
             var value = m_open.ExportValue;
+            var label = m_open.Job.BindingLabel;
 
             m_open = default;
             ForgetJoint();
@@ -228,6 +229,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 if ((exported is not null) && (m_exportOwed is null)) {
                     m_export!.EndWrite(
                         image: exported,
+                        label: label,
                         written: written,
                         writtenValue: value
                     );

@@ -1,24 +1,8 @@
-using Puck.Assets;
 using Puck.Commands;
 using Puck.World.Client;
 using Puck.World.Protocol;
 
 namespace Puck.World;
-
-/// <summary>What a destination's authority proved about the scene a session's stream is handed, as a frame reads it.</summary>
-/// <param name="Scene">The scene inputs the stream is handed, by content.</param>
-/// <param name="SharesAuthority">Whether the stream is handed what a whole reader is handed.</param>
-/// <param name="First">The first delivered tick the proof covers.</param>
-/// <param name="End">The tick the proof stops covering, exclusive, or <see langword="null"/> while it still covers every
-/// later tick.</param>
-/// <param name="SharesContent">Whether the stream is handed what a whole reader is handed except, at most, the placements
-/// its disclosure varies; implied by <paramref name="SharesAuthority"/>.</param>
-public readonly record struct WorldSceneShare(ContentPin Scene, bool SharesAuthority, ulong First, ulong? End, bool SharesContent = false) {
-    /// <summary>Returns whether the proof covers a delivered tick.</summary>
-    /// <param name="tick">The delivered tick.</param>
-    /// <returns><see langword="true"/> when the tick lies in the covered range.</returns>
-    public bool Covers(ulong tick) => ((tick >= First) && ((End is not { } end) || (tick < end)));
-}
 
 /// <summary>A session's current admission into its destination, as a collect copied it.</summary>
 /// <param name="Token">The admission's identity: a re-admission is another token.</param>
@@ -26,19 +10,19 @@ public readonly record struct WorldSceneShare(ContentPin Scene, bool SharesAutho
 /// <param name="Tier">What the admission discloses.</param>
 /// <param name="Ended">Whether the destination ended the admission.</param>
 /// <param name="CanObserve">Whether the admission discloses frames the surface may render.</param>
-/// <param name="Proof">The authority's proof about the scene the stream is handed, or <see langword="null"/> for none.</param>
-/// <param name="ProofHolds">Whether <paramref name="Proof"/> was issued by, and the admission observes, the instance that
-/// runs under the session's instance name now.</param>
+/// <param name="Proof">The authority's current proof about the scene the stream is handed, while the instance that runs
+/// under the session's instance name issued it and the admission observes that instance; otherwise
+/// <see langword="null"/>. A frame drawn from another stream's scene for the session is checked against it as it is bound
+/// (<see cref="WorldSceneShare.Covers"/>, <see cref="WorldSceneShare.CoversWhole"/>).</param>
 /// <param name="Window">The endpoint a window of the session may render in place of its own stream, while the proof says
 /// it is handed what a whole reader is handed, or that much but the placements its disclosure varies (which a window
-/// then draws from the session's own delivery, <see cref="WorldSceneShare.SharesAuthority"/> false), and covers the
-/// delivery the endpoint's mirror last took; otherwise
+/// then draws from the session's own delivery, <see cref="WorldSceneShare.SharesAuthority"/> false); otherwise
 /// <see langword="null"/>.</param>
 /// <param name="Disclose">Projects a candidate document to what the admission discloses this observer, or
 /// <see langword="null"/> when it discloses nothing. Built by the composition root over the authority's admission; the
 /// frame never calls it, only a render envelope measurer the authority's capacity check runs.</param>
 public sealed record WorldObservationAdmission(object Token, Principal Session, WorldDisclosureTier Tier, bool Ended, bool CanObserve,
-    WorldSceneShare? Proof, bool ProofHolds, WorldAuthorityEndpoint? Window, Func<WorldDefinition, WorldDefinition?> Disclose);
+    WorldSceneShare? Proof, WorldAuthorityEndpoint? Window, Func<WorldDefinition, WorldDefinition?> Disclose);
 
 /// <summary>One session a world's screen or infinity layer observes its destination through, as a collect copied it.</summary>
 /// <param name="Token">The session's identity: a re-pointed surface opens another session, which is another token.</param>

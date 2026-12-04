@@ -1,0 +1,106 @@
+// The moon's system: where the moon stands against the planet it circles, the pulls that hold each, the seam between
+// them, and the one sun both see. A library: it emits no document. The moon (moon.puck) and every world that shows or
+// reaches it (its home planet's sky, its door, its seam) read the same values here, so what a traveller sees ahead is
+// where the crossing puts it.
+//
+// The two worlds' axes are the same and their origins differ by `moonCentre`: a point at `p` in the moon's world is the
+// point `p + moonCentre` of the planet's world. One relation places the moon's image in the planet's sky, the planet's
+// image in the moon's, and both sides of the seam.
+//
+// The planet is the moon's home: the world whose `day` the moon's follows (moon.puck's `day` row) and whose door and seam
+// lead here. Today that is the debug world (../debug/debug.puck). Other worlds link the moon by a door alone
+// (link.puck), and the moon's frame sends their travellers back to them.
+
+import "../standard/stars"
+
+// The moon's centre in the planet's coordinates: about 5.5 km from the valley floor, 48 degrees up toward the north-east.
+let moonCentre = [1840, 4100, 2200]
+// The same point seen from the moon: the planet world's origin in the moon's coordinates.
+let planetOrigin = [(0 - moonCentre[0]), (0 - moonCentre[1]), (0 - moonCentre[2])]
+
+// The moon's radius, the distance from its centre inside which it pulls, and that pull.
+let moonRadius = 600
+let moonReach = 1500
+let moonGravity = 6
+
+// The planet under the valley: the pull a body feels on the valley floor and how far under the floor the planet's
+// centre lies, which together are its mass as the moon's gravity and radius are the moon's. A small, dense world: the
+// two are a double planet.
+let planetGravity = 18
+let planetRadius = 614
+let planetCentre = [0, (0 - planetRadius), 0]
+let planetMass = (planetGravity * planetRadius * planetRadius)
+let moonMass = (moonGravity * moonRadius * moonRadius)
+
+// The seam between the two authorities: a level plane over the valley floor, that wide and deep. Under it a body is
+// the planet's, over it the moon's. Its height is derived, never placed: on the line between the two centres the pulls
+// balance `moonHold` metres from the moon's centre (the distance apart over one plus the root of the masses' ratio),
+// and the seam is level with that point. Editing either world's gravity or radius moves it.
+let centresApart = squareRoot(
+  ((moonCentre[0] * moonCentre[0]) + ((moonCentre[1] + planetRadius) * (moonCentre[1] + planetRadius))) +
+    (moonCentre[2] * moonCentre[2])
+)
+let moonHold = (centresApart / (1 + squareRoot(planetMass / moonMass)))
+let skySeamAltitude = (moonCentre[1] - ((moonHold * (moonCentre[1] + planetRadius)) / centresApart))
+let skySeamSpan = 20000
+
+// The system's day: the planet's `day` clock, which the moon's row follows. A followed row adopts its leader's hour
+// and rate together, so the moon reads the planet's hour every tick, and the planet's sky turns its sun on the same
+// heading and noon height: one sun, so the moon's lit side in the planet's sky is the side the planet's sun is on, and
+// its phase tells the hour. The planet authors the pace (`systemDaySeconds` a turn); the moon's row carries it only
+// until its first adoption. A nearly still midday: a day as long as a real one, starting at half past eleven, so the
+// light hardly moves over a session.
+let systemDaySeconds = 86400
+let systemDayStart = 11.5
+let systemNoonElevation = 60
+let systemSunHeading = 37
+
+// The sun: a star that circles the double planet once a day, `sunStar.distance` metres from the valley floor. Every
+// world of the system places it where the shared `day` clock puts it on `sunTurn`, about the valley floor's place in
+// its own coordinates, and lights itself from there.
+let sunStar = star(radius: 140, distance: 15000)
+let sunTurn = dayTurn(
+  clock: "day",
+  distance: sunStar.distance,
+  heading: systemSunHeading,
+  noonElevation: systemNoonElevation
+)
+
+// Space as both worlds draw it past the air: a near-black void and its stars.
+let spaceColor = "#02030A"
+let spaceLuminance = 1
+let spaceStarLuminance = 3000
+let spaceStarDensity = 90
+let spaceStarBrightness = 1.3
+let spaceStarSeed = 7
+
+// What a sky view of the other world draws where it shows nothing: clear, so the viewer's own sky shows round it.
+let skyViewClear = "#00000000"
+
+// The beacon's amber, the lamp on the moon's pad and the switch's indicator on the planet while it burns.
+let beaconAmber = "#FFB347"
+
+// The face a traveller steps out of on the moon (moon.puck's arrival frame on the pole's pad), for a door that leads
+// here.
+let moonArrival = "arrival/glass"
+
+// The moon as the planet's sky shows it: the moon's own world drawn from where the viewer stands in the frame the two
+// share (`follow`), only its geometry (`coverage`), so the planet's sky shows round it, inside the sphere that bounds it.
+// It draws the moon's far product (its `render.farProduct`), never a residency of the moon: no bake, none of its bodies,
+// only its settled ground. `destination` is the planet's destinations row naming the moon; the view ends past the
+// moon's far side.
+function moonView(destination, name = "moon") = {
+  $type: "view"
+  name: name
+  destination: destination
+  anchor: planetOrigin
+  follow: true
+  coverage: true
+  farProduct: true
+  bound { center [0, 0, 0], radius: (moonRadius + 60) }
+  farDistance: (centresApart + moonRadius + 600)
+  scale: 1
+  refresh: 1
+  shadows: false
+  fallback: skyViewClear
+}

@@ -14,7 +14,9 @@ at present: the gallery is an isolated world while it tests composition, its
 level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
 A lab is booted alone and references no other world, except where crossing
 between worlds is its subject: the avatar lab is two worlds with a door
-between them, and neither reaches the gallery or the debug world. The next
+between them, and the session cut lab a room whose screen shows a second world
+through a session. None of these reaches the gallery or the debug world; the
+world-link lab links the moon package, whose home is the debug world. The next
 architecture pass routes the gallery's portals to the labs through their
 panels, gives each lab its way back and gives the portal lab its library of
 labs.
@@ -163,6 +165,18 @@ reaches another's:
 Places: `hero` on the plaza and `light-<room>` 3 m before each doorway. The
 night room and the haze hall settle only once the irradiance volume has
 converged; read `world.exposure`'s `camera=` there before judging.
+
+### Session cut
+
+[session-cut.puck](session-cut.puck): a closed room on the stage whose only
+light is a screen showing a second world,
+[session-cut-shown.puck](session-cut-shown.puck), through a session that world
+admits. A camera films the screen for a probe. When the second world stops
+letting the session see, the picture, its light on the walls, the probe's
+frames and a frame comparison held before the cut all go;
+[session-cut.md](session-cut.md) holds the console recipe for each check and
+the names it needs. Place: `hero`, in the room facing the screen. The light is
+read settled, once the lighting has converged.
 
 ### Lights
 
@@ -573,6 +587,26 @@ to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
 poses a body there.
+
+### World link
+
+[world-link.puck](world-link.puck): a world linking another world as any
+author's would, by import and one door. It composes the moon package's link
+pieces ([link.puck](../../moon/link.puck): the moon's library entry and its gilt
+door) and its sky ([link-sky.puck](../../moon/link-sky.puck): the moon system's
+sun with the moon hanging in it, which the lab's sky mode holds). The moon was
+built for the debug world, its home, and names no lab, yet its frame sends each
+traveller back out of the door it came through: a body that leaves through this
+lab's door comes back through it, and one that left the debug world's lawn goes
+back to the lawn. A traveller carries that way back from world to world, and
+`body.place` names it (`came=<authority>:<placement>/<face>`, first to last).
+One that came by no door (a seat booted on the moon, a body that climbed through
+the sky seam) takes the frame's fallback, the debug world. The moon's day,
+beacon and sky follow its home, so starting the moon starts the debug world
+beside it.
+
+Places: `hero` on the floor, `moon-door` 3.2 m before the door;
+`debug.go <place>` poses a body there.
 
 ### Custody
 

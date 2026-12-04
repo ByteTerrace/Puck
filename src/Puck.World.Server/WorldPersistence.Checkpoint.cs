@@ -591,6 +591,10 @@ public sealed partial class WorldPersistence {
             completedTick: server.LastCompletedTick,
             lastStepTicks: server.LastStepTicks
         );
+        // Everything delivered so far was counted on the replaced timeline's ticks: every stream opens its next span, so
+        // each reader drops it before the restored world reaches it, and the restored delivery issues each stream's
+        // scene proof afresh in that span.
+        Host.RewindStreams();
         Host.Tick.Intents.Clear();
         foreach (var intent in server.Intents) {
             Host.Tick.Intents.Enqueue(item: intent);

@@ -413,8 +413,12 @@ public abstract record WorldMutation(Principal Principal) {
     /// the seat is actually in.</param>
     /// <param name="Vector">The vector value for a vector row, or <see langword="null"/>.</param>
     /// <param name="CommandTail">The console spelling to parse after the row kind is known.</param>
+    /// <param name="EpochEngineTick">For a set of a cell under an advance, the engine tick <see cref="Value"/> stands
+    /// at, at or before the tick the write applies at: the write sets the cell's whole line
+    /// (<c>StateArena.TryWriteLine</c>), as a followed row's adoption carries its leader's. <see langword="null"/>, the
+    /// default, stands the value at the tick the write applies at. Only the world's own program sets a line.</param>
     [MutationKind(ordinal: 47, section: WorldSection.State)]
-    public sealed record UpsertStateCell(Principal Principal, string Row, string Key, long Value, WorldDocumentWriteKind Kind, string? Text = null, string? RawToken = null, IReadOnlyList<string>? CycleTokens = null, StateVector? Vector = null, string? CommandTail = null) : WorldMutation(Principal);
+    public sealed record UpsertStateCell(Principal Principal, string Row, string Key, long Value, WorldDocumentWriteKind Kind, string? Text = null, string? RawToken = null, IReadOnlyList<string>? CycleTokens = null, StateVector? Vector = null, string? CommandTail = null, ulong? EpochEngineTick = null) : WorldMutation(Principal);
     /// <summary>Removes one cell from an already-declared <see cref="WorldStateRow"/>. Rejected if <see cref="Row"/>
     /// names no state row, or if no cell inside it carries <see cref="Key"/>. Checked twice — see
     /// <see cref="UpsertStateCell"/>'s remarks.</summary>

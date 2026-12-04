@@ -518,7 +518,10 @@ internal sealed partial class WorldProbes {
             var generations = instance.ResolvedGenerations;
             string? fault = null;
             var standing = false;
+            // The ring key the sockets' sources are sampled into, when the probe writes an output.
+            var reader = ((manifest.Output is null) ? null : instance.OutputRingKey);
 
+            if (reader is not null) { m_screens.BeginProbeSampling(id: reader); }
             for (var socketIndex = 0; (socketIndex < sockets.Count); socketIndex++) {
                 var socket = sockets[socketIndex];
 
@@ -532,7 +535,8 @@ internal sealed partial class WorldProbes {
                     source: source,
                     contextSeat: instance.Seat,
                     previousGeneration: generations[socketIndex],
-                    previousInput: inputs[socketIndex]
+                    previousInput: inputs[socketIndex],
+                    reader: reader
                 );
 
                 inputs[socketIndex] = input;
@@ -558,6 +562,14 @@ internal sealed partial class WorldProbes {
 
             object? outputSet = null;
 
+            // A ring that may hold a frame sampled from content under an ended span (a view cut since it was read) goes
+            // with its run, forgetting what it sampled, and is provisioned anew below.
+            if ((reader is not null) && m_screens.ProbeOutputWithheld(id: reader)) {
+                EndRun(fault: null, instance: instance);
+                m_screens.ReleaseProbeOutput(id: reader);
+                instance.ReportedRefusal = null;
+                instance.ReportedWaiting = null;
+            }
             if (manifest.Output is not null) {
                 if (instance.OutputExtent is { Width: > 0, Height: > 0 } extent) {
                     _ = m_screens.TryGetProbeOutput(
@@ -659,8 +671,10 @@ internal sealed partial class WorldProbes {
     // not ready (null once it is), and whether that fault stands until something the socket reads changes (a camera
     // no host opens, a probe no row declares) rather than lifting as the presentation progresses (a first frame, a
     // provision). contextSeat is the enclosing instance's own seat — what a seat-less camera socket (or a `probe`
-    // socket naming a seat-relative target) resolves against.
-    private (ProbeKernelInput Input, object? Generation, (int Width, int Height)? Extent, string? Fault, bool Standing) ResolveSocket(ProbeKindInput socket, WorldFrameSource? source, int contextSeat, ProbeKernelInput? previousInput, object? previousGeneration) {
+    // socket naming a seat-relative target) resolves against. reader is the enclosing instance's output ring key, into
+    // which a view or probe source it resolves is sampled (WorldScreenBinder.ProbeOutputWithheld); null for a probe that
+    // writes no output.
+    private (ProbeKernelInput Input, object? Generation, (int Width, int Height)? Extent, string? Fault, bool Standing) ResolveSocket(ProbeKindInput socket, WorldFrameSource? source, int contextSeat, ProbeKernelInput? previousInput, object? previousGeneration, string? reader) {
         if (source is null) {
             return (UnboundKernelInput, UnboundSocketGeneration, null, null, false);
         }
@@ -732,7 +746,8 @@ internal sealed partial class WorldProbes {
                     height: wanted.Height,
                     output: out var ringOutput,
                     generation: out var ringGeneration,
-                    fault: out var ringFault
+                    fault: out var ringFault,
+                    reader: reader
                 )) {
                     return (UnboundKernelInput, null, null, ringFault, false);
                 }
@@ -761,7 +776,8 @@ internal sealed partial class WorldProbes {
                     ring: out var viewRing,
                     generation: out var viewGeneration,
                     fault: out var viewFault,
-                    world: m_world
+                    world: m_world,
+                    reader: reader
                 )) {
                     // A view exports only through a shared texture Windows 10 opens; everything else a view waits on
                     // (its first rendered frame, the level that films it, the views' configuration) is coming.

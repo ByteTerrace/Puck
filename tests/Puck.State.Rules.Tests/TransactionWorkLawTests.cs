@@ -12,8 +12,8 @@ public sealed class TransactionWorkLawTests {
     private static StateCell Cell(string key, long value) => new(Key: Name(value: key), Value: CellValue.Int(value: value));
     private static StateSection Section() => new(Rows: [
         new StateRow(Name: Name(value: "tokens"), Kind: CellKind.Int, Capacity: Members, Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => Cell(key: $"t{token}", value: token))]),
-        new StateRow(Name: Name(value: "deck"), Kind: CellKind.Int, Capacity: Members, Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens")), Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => Cell(key: $"t{token}", value: token))]),
-        new StateRow(Name: Name(value: "hand"), Kind: CellKind.Int, Capacity: Members, Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens"))),
+        new StateRow(Name: Name(value: "deck"), Kind: CellKind.Bool, Capacity: Members, Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens")), Cells: [.. Enumerable.Range(count: Members, start: 0).Select(selector: token => TransformFixture.Member(key: $"t{token}"))]),
+        new StateRow(Name: Name(value: "hand"), Kind: CellKind.Bool, Capacity: Members, Domain: new StateDomain.KeysOf(Ordered: true, Row: Name(value: "tokens"))),
         new StateRow(Name: Name(value: "log"), Kind: CellKind.Int, Domain: new StateDomain.Ring(Capacity: 4, Empty: -1L)),
         new StateRow(Name: Name(value: "coin"), Kind: CellKind.Int, Draw: new Draw(Source: Name(value: "uniform"), Timing: DrawTiming.Event)),
     ]);

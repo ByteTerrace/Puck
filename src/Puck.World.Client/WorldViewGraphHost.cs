@@ -271,8 +271,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // Ordinal side tables for BindAccess, rebuilt only when the instance set or m_entries changes so steady frames
     // index by ordinal and never hash instance names.
     private RenderGraphInstanceSet? m_accessSet;
-    private long[] m_accessEpochs = [];
-    private bool[] m_accessSeen = [];
     private WorldViewAccess[] m_accessScratch = [];
     private Entry?[] m_entriesByIndex = [];
     private int m_entriesVersion;
@@ -569,8 +567,6 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_lastViews = null;
         m_runtime = runtime;
         m_accessSet = null;
-        m_accessEpochs = [];
-        m_accessSeen = [];
         m_accessScratch = [];
         m_entriesByIndex = [];
         m_accessEntriesVersion = -1;
@@ -653,31 +649,12 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_framing.Clear();
         m_cameras.Clear();
     }
-    // Rebuilds BindAccess's ordinal side tables when the instance set or m_entries changed, carrying epochs across
-    // reconfigurations for surviving instances by name.
+    // Rebuilds BindAccess's ordinal side tables when the instance set or m_entries changed.
     private void EnsureAccessTables(RenderGraphInstanceSet set) {
         var count = set.Instances.Count;
 
         if (!ReferenceEquals(objA: set, objB: m_accessSet)) {
-            var nextEpochs = new long[count];
-            var nextSeen = new bool[count];
-
-            if (m_accessSet is { } previous) {
-                var instances = set.Instances;
-
-                for (var index = 0; (index < count); index++) {
-                    var old = previous.IndexOf(name: instances[index].Name);
-
-                    if ((old >= 0) && m_accessSeen[old]) {
-                        nextEpochs[index] = m_accessEpochs[old];
-                        nextSeen[index] = true;
-                    }
-                }
-            }
-
             m_accessSet = set;
-            m_accessEpochs = nextEpochs;
-            m_accessSeen = nextSeen;
             if (m_accessScratch.Length < count) {
                 m_accessScratch = new WorldViewAccess[count];
             }
@@ -700,10 +677,10 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
     }
     // The one place a view's access reaches the runtime, once a frame before it schedules, after the screens settled
-    // their sessions' access (WorldScreenBinder.Publish). A view whose epoch moved since the host last saw it has every
-    // output it published withdrawn (IRenderGraphInstances.Withdraw), so no reader binds a picture made under the old
-    // access; an unavailable view is paused as well, so its node renders nothing while it publishes nothing. An instance
-    // seen for the first time has published nothing yet, so its epoch is only recorded.
+    // their sessions' access (WorldScreenBinder.Publish). Each view renders under the route its access names
+    // (IRenderGraphInstances.SetRoute); a route whose span ended resets the view's node, and every node that read it, at
+    // the runtime's next frame latch, so no reader binds a picture made under the old access. An unavailable view is
+    // paused as well, so its node renders nothing while it publishes nothing.
     private void BindAccess(IRenderGraphInstances runtime) {
         var set = runtime.Instances;
         var count = set.Instances.Count;
@@ -719,19 +696,12 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
 
         var nodes = runtime.Nodes;
-        var epochs = m_accessEpochs;
-        var seen = m_accessSeen;
         var entries = m_entriesByIndex;
 
         for (var index = 0; (index < count); index++) {
             var current = access[index];
 
             runtime.SetRoute(instance: index, route: current.Route);
-            if (seen[index] && (epochs[index] != current.Epoch)) {
-                runtime.Withdraw(instance: set.Instances[index].Name);
-            }
-            epochs[index] = current.Epoch;
-            seen[index] = true;
             if (nodes[index] is { } node) {
                 ApplyPause(available: current.Available, entry: entries[index], node: node);
             }

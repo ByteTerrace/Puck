@@ -17,6 +17,11 @@ public readonly record struct SdfFrameSettings {
     /// <summary>The host's immutable document version, retained through bake dressing for matching-state diagnostics.
     /// Compared by value: a delivered client document need not be the authority's object.</summary>
     public object? DiagnosticSource { get; init; }
+    /// <summary>What names the deliveries the frame's content was composed from, as the producer that dressed it names
+    /// them, or <see langword="null"/> for a frame that names none. Opaque to the VM and compared by reference: a viewer
+    /// that may draw a frame only for the deliveries it reads checks the frame a residency holds through it, and a copy
+    /// of the frame carries it whole.</summary>
+    public object? Delivery { get; init; }
     /// <summary>The far distance, in world units: the depth past which a view draws nothing, which bounds its surfaces,
     /// its far shadow cascade and the depth debug ramp. Authored as world data (<c>render.farDistance</c>). Must be
     /// finite and positive — the render frame throws otherwise (a document validator already refuses it by name

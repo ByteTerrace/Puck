@@ -7,7 +7,9 @@ namespace Puck.Vulkan;
 
 /// <summary>
 /// A Vulkan <see cref="IGpuRenderPass"/>: a <c>VkRenderPass</c> whose attachments are the description's colors, then its
-/// depth. An attachment that loads begins in its attachment layout; one that clears or discards begins undefined. A
+/// depth. An attachment that loads begins in its attachment layout; one that clears or discards begins undefined, except
+/// in the twin a recording begins over part of the framebuffer, where one that clears begins in its attachment layout
+/// (<see cref="Begun"/>). A
 /// color attachment ends in its declared final layout and the depth attachment in its attachment layout.
 /// </summary>
 public sealed class VulkanGpuRenderPass : IGpuRenderPass {
@@ -19,9 +21,14 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
     private const uint SampleCount1Bit = 1;
     private const uint SubpassExternal = uint.MaxValue;
 
-    private VulkanGpuRenderPass(GpuRenderPassDescription description, VulkanRenderPass renderPass) {
+    // The twin begun over part of the framebuffer, whose clearing attachments begin in their attachment layout
+    // (RequestOf's keepsOutside); null where no attachment clears, since the pass then keeps the outside as it is.
+    private readonly VulkanRenderPass? m_partial;
+
+    private VulkanGpuRenderPass(GpuRenderPassDescription description, VulkanRenderPass renderPass, VulkanRenderPass? partial) {
         Description = description;
         RenderPass = renderPass;
+        m_partial = partial;
         var clearValues = description.Colors.Select(selector: static _ => VkClearValue.OfColor(
             alpha: 1f,
             blue: 0f,
@@ -63,10 +70,10 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
         ? AttachmentStoreOpStore
         : AttachmentStoreOpDontCare
     );
-    private static VkAttachmentDescription Attachment(GpuPixelFormat format, GpuAttachmentLoad load, GpuAttachmentStore store, uint attachmentLayout, uint finalLayout) => new() {
+    private static VkAttachmentDescription Attachment(GpuPixelFormat format, GpuAttachmentLoad load, GpuAttachmentStore store, uint attachmentLayout, uint finalLayout, bool keepsOutside) => new() {
         FinalLayout = finalLayout,
         Format = VulkanGpuFormats.ToVkFormat(gpuPixelFormat: format),
-        InitialLayout = ((load == GpuAttachmentLoad.Load)
+        InitialLayout = (((load == GpuAttachmentLoad.Load) || (keepsOutside && (load == GpuAttachmentLoad.Clear)))
             ? attachmentLayout
             : VulkanImageLayout.Undefined),
         LoadOp = LoadOp(load: load),
@@ -82,8 +89,11 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
     /// sampling.</summary>
     /// <param name="device">The device's command table.</param>
     /// <param name="description">The attachments.</param>
+    /// <param name="keepsOutside">Whether the pass is begun over part of its framebuffer: an attachment that clears then
+    /// begins in its attachment layout, as one that loads does, so the pixels outside the render area keep their
+    /// contents. An attachment that begins undefined loses the whole image, not only its render area.</param>
     /// <returns>The request.</returns>
-    public static VulkanRenderPassCreateRequest RequestOf(VulkanDeviceCommands device, GpuRenderPassDescription description) {
+    public static VulkanRenderPassCreateRequest RequestOf(VulkanDeviceCommands device, GpuRenderPassDescription description, bool keepsOutside = false) {
         ArgumentNullException.ThrowIfNull(description);
         description.Validate();
 
@@ -112,12 +122,13 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
         }
 
         return new VulkanRenderPassCreateRequest(
-            ColorAttachments: description.Colors.Select(selector: static color => Attachment(
+            ColorAttachments: description.Colors.Select(selector: color => Attachment(
                 attachmentLayout: VulkanImageLayout.ColorAttachmentOptimal,
                 finalLayout: ((color.FinalLayout == GpuImageLayout.ShaderReadOnly)
                     ? VulkanImageLayout.ShaderReadOnlyOptimal
                     : VulkanImageLayout.ColorAttachmentOptimal),
                 format: color.Format,
+                keepsOutside: keepsOutside,
                 load: color.Load,
                 store: color.Store
             )).ToArray(),
@@ -126,6 +137,7 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
                     attachmentLayout: VulkanImageLayout.DepthStencilAttachmentOptimal,
                     finalLayout: VulkanImageLayout.DepthStencilAttachmentOptimal,
                     format: depth.Format,
+                    keepsOutside: keepsOutside,
                     load: depth.Load,
                     store: depth.Store
                 )
@@ -164,33 +176,49 @@ public sealed class VulkanGpuRenderPass : IGpuRenderPass {
             ColorAttachments = [color],
         });
     }
-    /// <summary>Creates a render pass.</summary>
-    /// <param name="renderPassApi">The API that creates and destroys the native render pass.</param>
+    /// <summary>Creates a render pass, and where an attachment clears, the compatible twin a part of its framebuffer
+    /// begins (<see cref="Begun"/>).</summary>
+    /// <param name="renderPassApi">The API that creates and destroys the native render passes.</param>
     /// <param name="device">The device's command table.</param>
     /// <param name="description">The attachments.</param>
     /// <returns>The render pass, owned by the caller.</returns>
     public static VulkanGpuRenderPass Create(IVulkanRenderPassApi renderPassApi, VulkanDeviceCommands device, GpuRenderPassDescription description) {
         ArgumentNullException.ThrowIfNull(renderPassApi);
+        ArgumentNullException.ThrowIfNull(description);
 
-        renderPassApi.CreateRenderPass(
-            renderPassHandle: out var handle,
-            request: RequestOf(
-                description: description,
-                device: device
-            )
-        ).ThrowIfFailed(device: device, operation: "vkCreateRenderPass");
+        var clears = (description.Colors.Any(predicate: static color => (color.Load == GpuAttachmentLoad.Clear)) || (description.Depth?.Load == GpuAttachmentLoad.Clear));
+        var whole = Native(keepsOutside: false);
 
-        return new VulkanGpuRenderPass(
-            description: description,
-            renderPass: new VulkanRenderPass(
-                device: device,
-                renderPassApi: renderPassApi,
-                renderPassHandle: handle
-            )
-        );
+        try {
+            return new VulkanGpuRenderPass(description: description, renderPass: whole, partial: (clears ? Native(keepsOutside: true) : null));
+        } catch {
+            whole.Dispose();
+            throw;
+        }
+
+        VulkanRenderPass Native(bool keepsOutside) {
+            renderPassApi.CreateRenderPass(
+                renderPassHandle: out var handle,
+                request: RequestOf(description: description, device: device, keepsOutside: keepsOutside)
+            ).ThrowIfFailed(device: device, operation: "vkCreateRenderPass");
+
+            return new VulkanRenderPass(device: device, renderPassApi: renderPassApi, renderPassHandle: handle);
+        }
     }
-    /// <summary>Destroys the render pass.</summary>
-    public void Dispose() => RenderPass.Dispose();
+    /// <summary>Returns the native render pass a recording begins over an area of a framebuffer: the pass itself over
+    /// the whole framebuffer, and over part of it the compatible twin whose clearing attachments begin in their
+    /// attachment layout, so a clear covers the area alone and the pixels outside keep their contents, as
+    /// <see cref="IGpuRecorder.BeginRenderPass"/> promises. Vulkan discards a whole image that begins undefined, not only
+    /// its render area. Render pass compatibility ignores initial layouts, so the framebuffer and every pipeline made for
+    /// the pass serve the twin.</summary>
+    /// <param name="partial">Whether the area is less than the whole framebuffer.</param>
+    /// <returns>The native render pass.</returns>
+    public VulkanRenderPass Begun(bool partial) => ((partial && (m_partial is { } twin)) ? twin : RenderPass);
+    /// <summary>Destroys the render pass and its twin.</summary>
+    public void Dispose() {
+        m_partial?.Dispose();
+        RenderPass.Dispose();
+    }
 }
 /// <summary>
 /// A Vulkan <see cref="IGpuFramebuffer"/>: a <c>VkFramebuffer</c> binding a <see cref="VulkanGpuRenderPass"/> to its

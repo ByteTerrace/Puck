@@ -84,8 +84,6 @@ internal sealed class FakeGraphInstances(Func<string, ShaderPipelineRenderNode> 
         m_nodes.Clear();
         m_nodesByIndex = [];
     }
-    /// <summary>Gets every instance the host withdrew, in order.</summary>
-    public List<string> Withdrawn { get; } = [];
     /// <summary>Gets the latest route set for each instance.</summary>
     public Dictionary<string, DeliveryLabel> Routes { get; } = new(comparer: StringComparer.Ordinal);
 
@@ -103,15 +101,6 @@ internal sealed class FakeGraphInstances(Func<string, ShaderPipelineRenderNode> 
             throw new ArgumentException(message: "The route is unclassified.", paramName: nameof(route));
         }
         Routes[Instances.Instances[instance].Name] = route;
-    }
-    /// <inheritdoc/>
-    /// <remarks>Records the withdrawal; the fake publishes nothing to withdraw.</remarks>
-    public void Withdraw(string instance) {
-        ArgumentNullException.ThrowIfNull(argument: instance);
-        if (Instances.IndexOf(name: instance) < 0) {
-            throw new ArgumentException(message: $"The render graph has no instance '{instance}'.", paramName: nameof(instance));
-        }
-        Withdrawn.Add(item: instance);
     }
     /// <inheritdoc/>
     public bool TryInstall(string instance, RenderGraphRuntimeGraph graph, [NotNullWhen(returnValue: false)] out RenderGraphRuntimeRefusal? refusal) {

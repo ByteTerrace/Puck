@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Sources;
 using Puck.Hosting;
 using Puck.Shaders;
@@ -32,6 +33,11 @@ public interface IWorldImportFeed : IWorldImageFeed {
     /// the frames that show it; its <see cref="IWorldImageFeed.Fault"/> names why. <see langword="false"/> by
     /// default.</summary>
     bool ShowsFill => false;
+    /// <summary>Gets the label of what the feed's acquirable images were made from beyond the device or capture that
+    /// produced them: the spans of the rendered views a probe sampled into its output ring, which its producer's output
+    /// carries (<see cref="WorldImageFeedProducer.TryAcquireOutput"/>), so an image sampled from content a viewer may no
+    /// longer see is refused where it is read. A public label by default.</summary>
+    DeliveryLabel ContentLabel => DeliveryLabel.ForSource(source: DeliveryPublicSource.DeviceOrCapture);
 
     /// <summary>Acquires the image for one submitted frame. A feed whose image another thread keeps writing returns a
     /// lease the sampling node retires once that submission completes. When the import exposes a complete native

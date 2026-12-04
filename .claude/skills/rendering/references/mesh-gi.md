@@ -8,6 +8,8 @@ A reader holds a claim on its scene or GPU export throughout the read. Keep the 
 
 `RefreshLighting` projects the inputs the relight actually reads into its capture. Add new inputs to that projection and apply the authored `SdfIndirectLightingGrid` so stationary inputs yield a stable version. A camera-only sky layer stays outside the lighting map. `SdfMeshIrradiance.OwesRelight` and `MeasurementPending` own update selection and convergence.
 
+Every reader, the bounce included, treats a probe relit under an epoch before the volume's floor as unwritten, through one door (`sdfMeshIrradianceShown` on the GPU, `SdfMeshIrradiance.Current` on the CPU). The floor rises only when the frame's settled latch refuses the label of what lit the volume (`SdfMeshIrradiance.Withdraw`); keep a new light input labelled, or a cut cannot withdraw it.
+
 ## Lighting-switch convergence checks
 
 In a settled test view, hold geometry and camera, change one authored light, and read the relight age and pending work through `world.budget`. Hold a second still after convergence and compare its pixels with the settled starting frame. For a fast-changing light, check the age budget and geometry readiness in the same measurement window. Exposure meters the view image. Test with fixed exposure when isolating changes in irradiance. [Measurement](../../verification/SKILL.md#readings-and-measurement)

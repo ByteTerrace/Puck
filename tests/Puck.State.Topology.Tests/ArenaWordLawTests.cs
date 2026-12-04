@@ -30,15 +30,16 @@ public sealed class ArenaWordLawTests {
     [Fact]
     public void AnOrderedRowsWordIsItsCellsInPileOrder() {
         var (catalog, arena) = TopologyArenaFixture.Build();
-        long[] values = [2L, 0L, 1L, 3L];
+        // The pile's own cells are membership, so its order shows in the keys: the attribute row reads them back.
+        int[] members = [2, 0, 1, 3];
 
-        for (var index = 0; (index < values.Length); index++) {
+        for (var index = 0; (index < members.Length); index++) {
             Assert.True(condition: arena.TryMint(
                 key: out _,
-                name: TopologyArenaFixture.Name(value: $"t{index}"),
+                name: TopologyArenaFixture.Name(value: $"t{members[index]}"),
                 reason: out var reason,
                 rowOrdinal: TopologyArenaFixture.Pile,
-                value: CellValue.Int(value: values[index])
+                value: CellValue.Bool(value: true)
             ), userMessage: reason);
         }
 
@@ -50,7 +51,7 @@ public sealed class ArenaWordLawTests {
                 rowOrdinal: TopologyArenaFixture.Pile,
                 word: buffer
             ).ToArray(),
-            expected: values
+            expected: [1L, 1L, 1L, 1L]
         );
 
         var tail = arena.ReadWord(
@@ -66,10 +67,10 @@ public sealed class ArenaWordLawTests {
         );
         Assert.Equal(
             actual: tail.ToArray(),
-            expected: [1L, 3L]
+            expected: [1L, 1L]
         );
 
-        // The same pile read through the attribute row is that row's value for each of the pile's keys.
+        // The same pile read through the attribute row is that row's value for each of the pile's keys, in pile order.
         var through = arena.ReadWord(
             time: ArenaTime.Origin,
             attributeOrdinal: TopologyArenaFixture.Attribute,
@@ -79,10 +80,10 @@ public sealed class ArenaWordLawTests {
 
         Assert.Equal(
             actual: through.ToArray(),
-            expected: [0L, 1L, 2L, 3L]
+            expected: [2L, 0L, 1L, 3L]
         );
         Assert.True(condition: arena.TryWrite(
-            key: catalog.Keys.Intern(name: TopologyArenaFixture.Name(value: "t0")),
+            key: catalog.Keys.Intern(name: TopologyArenaFixture.Name(value: "t2")),
             operand: 9L,
             reason: out _,
             rowOrdinal: TopologyArenaFixture.Attribute,
@@ -299,12 +300,12 @@ public sealed class ArenaWordLawTests {
             name: TopologyArenaFixture.Name(value: "t7"),
             reason: out _,
             rowOrdinal: TopologyArenaFixture.Pile,
-            value: CellValue.Int(value: 5L)
+            value: CellValue.Bool(value: true)
         ));
         Assert.True(condition: arena.TryReadLiveNumber(key: key, rowOrdinal: TopologyArenaFixture.Pile, time: time, value: out var keyed));
         Assert.True(condition: arena.TryReadLiveNumberAt(position: 0, rowOrdinal: TopologyArenaFixture.Pile, time: time, value: out var positioned));
         Assert.True(condition: arena.TryReadRawAt(position: 0, raw: out var stored, rowOrdinal: TopologyArenaFixture.Pile));
-        Assert.Equal(actual: new long[] { keyed, positioned, stored }, expected: new long[] { 5L, 5L, 5L });
+        Assert.Equal(actual: new long[] { keyed, positioned, stored }, expected: new long[] { 1L, 1L, 1L });
         Assert.False(condition: arena.TryReadLiveNumber(
             key: catalog.Keys.Intern(name: TopologyArenaFixture.Name(value: "t8")),
             rowOrdinal: TopologyArenaFixture.Pile,

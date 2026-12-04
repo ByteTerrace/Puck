@@ -54,7 +54,6 @@ public sealed class TransformRowShapeLawTests {
     );
 
     [InlineData("scores")]
-    [InlineData("deck")]
     [Theory]
     public void ASortKeyedOverARowThatCarriesItsOwnOrderResolves(string row) {
         var (_, context) = Arrange();
@@ -67,6 +66,7 @@ public sealed class TransformRowShapeLawTests {
     }
     [InlineData("log")]
     [InlineData("board")]
+    [InlineData("deck")]
     [Theory]
     public void ASortKeyedOverARowWithNoOrderOfItsOwnIsRefusedWhereItIsAuthored(string row) {
         var (_, context) = Arrange();
