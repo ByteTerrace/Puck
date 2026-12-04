@@ -80,19 +80,9 @@ public sealed class ParkedGrantReleaseLawTests {
             subject: GrantSubject.Body(index: PeerBodyIndex)
         ).IsAllowed;
     private static void Disconnect(WorldFixture fixture, Principal peer) =>
-        fixture.Server.ApplyServerEvent(serverEvent: DisconnectEvent(
-            fixture: fixture,
-            peer: peer
-        ));
-    private static WorldServerEvent.PeerDisconnected DisconnectEvent(WorldFixture fixture, Principal peer) =>
-        // The identical shape WorldServer.ApplyLifecycleEvents dispatches and WorldReplaySnapshot re-drives: the
-        // entries, plus the generation's live rows snapshotted at dispatch time.
-        new(
-            Entries: [
-                PeerEntry(peer: peer),
-            ],
-            RevokedGrants: [.. fixture.Server.GrantRows(principal: peer)]
-        );
+        fixture.Server.ApplyServerEvent(serverEvent: DisconnectEvent(peer: peer));
+    // The identical shape WorldServer.ApplyLifecycleEvents dispatches and WorldReplaySnapshot re-drives.
+    private static WorldServerEvent.PeerDisconnected DisconnectEvent(Principal peer) => new(Entries: [PeerEntry(peer: peer)]);
     private static bool Holds(WorldFixture fixture, Principal principal, WorldCapability capability, GrantSubject subject) =>
         fixture.Server.Grants.Held(grantee: principal).Contains(value: (capability, subject));
     private static WorldPeerEventEntry PeerEntry(Principal peer) => new(
@@ -192,12 +182,8 @@ public sealed class ParkedGrantReleaseLawTests {
             expected: peer
         );
 
-        // Captured BEFORE the live apply, exactly as the tape records it: the entries plus the rows the generation
-        // held at dispatch.
-        var recorded = DisconnectEvent(
-            fixture: live,
-            peer: peer
-        );
+        // The event exactly as the tape records it; each apply reads the rows the generation holds.
+        var recorded = DisconnectEvent(peer: peer);
 
         live.Server.ApplyServerEvent(serverEvent: recorded);
         shadow.Server.ApplyServerEvent(serverEvent: recorded);

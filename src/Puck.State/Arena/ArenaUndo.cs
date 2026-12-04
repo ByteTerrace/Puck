@@ -156,7 +156,16 @@ public sealed partial class StateArena {
             reason = $"undo group '{group}' newest turn wrote outside its declared rows";
             return false;
         }
-        RestoreUndo(owner: state, segment: segment);
+        ArenaReservation? room;
+
+        try {
+            room = RewindReservation(segment: segment);
+        } catch (InvalidOperationException exception) {
+            reason = exception.Message;
+            return false;
+        }
+        if ((room is not null) && !AdmitReservation(reservation: room, additionalBytes: 0L, reason: out reason)) { return false; }
+        RestoreUndo(owner: state, segment: segment, room: room);
         state.Pop();
         reason = string.Empty;
         return true;
@@ -323,6 +332,8 @@ public sealed partial class StateArena {
     private bool ValidateUndoChain(ArenaUndoGroup configured, ArenaUndoGroupSnapshot snapshot, out string reason) {
         var projected = new Dictionary<long, ArenaUndoEntrySnapshot>(comparer: PackedIntPairComparer.Instance);
         var segments = ((snapshot.Pending is null) ? snapshot.Segments.ToArray() : snapshot.Segments.Append(element: snapshot.Pending).ToArray());
+        // The room each row holds as the rewinds reach a turn: a turn's writes only grow rows, so it never rises.
+        var room = configured.Rows.ToDictionary(keySelector: row => row, elementSelector: row => (long)m_layout[row].CellCapacity);
 
         for (var segmentIndex = (segments.Length - 1); (segmentIndex >= 0); segmentIndex--) {
             foreach (var entry in segments[segmentIndex].Entries) {
@@ -330,7 +341,13 @@ public sealed partial class StateArena {
             }
             foreach (var row in configured.Rows) {
                 ref readonly var layout = ref m_layout[row];
+                var capacity = ProjectedNumber(column: ArenaColumn.CellCapacity, index: row, projected: projected);
 
+                if (capacity > room[row]) {
+                    reason = $"would restore row '{m_rows[row].Name.Value}' to more room than a later turn held";
+                    return false;
+                }
+                room[row] = capacity;
                 if (layout.Shape is not (RowShape.Keyed or RowShape.Ordered)) {
                     continue;
                 }
@@ -344,6 +361,10 @@ public sealed partial class StateArena {
 
                     if ((member is null) != !present) {
                         reason = $"would restore row '{m_rows[row].Name.Value}' with membership and presence disagreeing";
+                        return false;
+                    }
+                    if (present && (position >= capacity)) {
+                        reason = $"would restore row '{m_rows[row].Name.Value}' with a member past its room";
                         return false;
                     }
                     if (member is not null) {
@@ -636,8 +657,7 @@ public sealed partial class StateArena {
     private readonly record struct UndoShare(long Entries, long Components, long Payload) {
         public static UndoShare operator +(UndoShare left, UndoShare right) => new(Entries: checked(left.Entries + right.Entries), Components: checked(left.Components + right.Components), Payload: checked(left.Payload + right.Payload));
         public static UndoShare operator -(UndoShare left, UndoShare right) => new(Entries: (left.Entries - right.Entries), Components: (left.Components - right.Components), Payload: (left.Payload - right.Payload));
-        // A change of share kept only where it rises.
-        public UndoShare Rises => new(Entries: Math.Max(val1: 0L, val2: Entries), Components: Math.Max(val1: 0L, val2: Components), Payload: Math.Max(val1: 0L, val2: Payload));
+        public static UndoShare Max(UndoShare left, UndoShare right) => new(Entries: Math.Max(val1: left.Entries, val2: right.Entries), Components: Math.Max(val1: left.Components, val2: right.Components), Payload: Math.Max(val1: left.Payload, val2: right.Payload));
     }
     private static int UndoPositionCount(StateCatalog catalog, ArenaColumn column, ArenaRowLayout layout, int row) {
         if (!layout.HasColumn(column: column)) { return 0; }
@@ -701,41 +721,40 @@ public sealed partial class StateArena {
         }
         return work;
     }
-    // The dearest share each group (in m_undo's order) can hold while a reservation's steps land, whatever their
-    // order: what it holds now, raised by every step of one of its rows that raises the row's share.
-    private UndoShare[]? DearestUndoShares(ReadOnlySpan<ArenaPlacementStep> steps) {
-        if ((m_undo is null) || steps.IsEmpty) { return null; }
+    // The peak share each group (in m_undo's order) holds while a reservation's steps land in order, each component at
+    // its largest: before the first step, and after each step of one of its rows (ChangeUndoRow resizes the group's
+    // segments to every one of these as PlaceRow lands the step).
+    private UndoShare[]? PeakUndoShares(ReadOnlySpan<ArenaPlacementStep> steps) {
+        if (m_undo is null) { return null; }
         var shares = new UndoShare[m_undo.Count];
         var index = 0;
 
         foreach (var group in m_undo.Values) {
-            var share = group.Share;
+            var (share, peak) = (group.Share, group.Share);
 
             foreach (var step in steps) {
-                if (group.Contains(row: step.Row)) { share += (UndoRowShareAt(row: step.Row, capacity: step.To.CellCapacity) - UndoRowShareAt(row: step.Row, capacity: step.From.CellCapacity)).Rises; }
+                if (group.Contains(row: step.Row)) {
+                    share = ((share - UndoRowShareAt(row: step.Row, capacity: step.From.CellCapacity)) + UndoRowShareAt(row: step.Row, capacity: step.To.CellCapacity));
+                    peak = UndoShare.Max(left: peak, right: share);
+                }
             }
-            shares[index++] = share;
+            shares[index++] = peak;
         }
         return shares;
     }
-    // The retained journal's worst case once a reservation applies: each group's kept shares, moved by the shares of
-    // the rows the reservation changes.
+    // The retained journal's worst case while a reservation applies: each group at the peak share the reservation's
+    // steps leave it holding on the way (a transient overshoot of the ceiling is an overshoot), or at the share a whole
+    // replacement installs at once.
     private long UndoBytesAfter(ArenaReservation reservation) {
+        var peaks = ((reservation.Replacement is null) ? PeakUndoShares(steps: reservation.Steps) : null);
         var bytes = 0L;
+        var index = 0;
 
         foreach (var group in m_undo!.Values) {
-            var share = group.Share;
+            var share = ((reservation.Replacement is { } whole) ? UndoShareOf(catalog: m_catalog, layout: whole, rows: group.Rows) : peaks![index]);
 
-            if (reservation.Replacement is { } whole) {
-                share = UndoShareOf(catalog: m_catalog, layout: whole, rows: group.Rows);
-            } else {
-                foreach (var step in reservation.Steps) {
-                    if (group.Contains(row: step.Row)) {
-                        share = ((share - UndoRowShareAt(row: step.Row, capacity: step.From.CellCapacity)) + UndoRowShareAt(row: step.Row, capacity: step.To.CellCapacity));
-                    }
-                }
-            }
             bytes = checked((bytes + UndoGroupBytes(depth: group.Depth, rowCount: group.Rows.Length, share: share)));
+            index++;
         }
         return bytes;
     }
@@ -749,7 +768,21 @@ public sealed partial class StateArena {
 
         return ((state.Pending is not null) ? state : throw new InvalidOperationException(message: $"Undo group '{group}' has no turn in progress."));
     }
-    private void RestoreUndo(ArenaUndoGroup owner, ArenaUndoSegment segment) {
+    // The room a rewind leaves its rows: each takes the capacity its oldest retained entry held, which a turn retains
+    // once per row (a turn's writes only grow rows, so a rewind only gives room back). One restore reservation lands it;
+    // a turn that changed no room plans none.
+    private ArenaReservation? RewindReservation(ArenaUndoSegment segment) {
+        List<(int Row, int Capacity)>? changes = null;
+
+        for (var index = 0; (index < segment.Count); index++) {
+            if (segment[index].Entry is { Column: ArenaColumn.CellCapacity } entry) { (changes ??= []).Add(item: (entry.Index, ((int)entry.Number))); }
+        }
+        return ((changes is null) ? null : PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes), restores: true));
+    }
+    // Rewinds a turn's retained writes, newest first, then lands its admitted change of room (RewindReservation). A
+    // row keeps its larger room while the writes land, so every position they name stands; the slots the room gives
+    // back hold the values those writes restored, which no row reads once it is released.
+    private void RestoreUndo(ArenaUndoGroup owner, ArenaUndoSegment segment, ArenaReservation? room) {
         var epoch = ++m_reindexEpoch;
         var change = BeginOutOfScope();
 
@@ -763,11 +796,12 @@ public sealed partial class StateArena {
             // A retained member-key entry carries its key's ledger ordinal: the ledger only ever sheds keys a rewound
             // scope minted, and a retained turn holds committed writes, so the ordinal still names the same key.
             Visit(lanes: (1L + retained.ComponentLength));
-            Restore(entry: entry, components: segment.Components(entry: retained));
+            if (entry.Column != ArenaColumn.CellCapacity) { Restore(entry: entry, components: segment.Components(entry: retained)); }
             BumpGeneration(column: entry.Column, index: entry.Index);
             MarkReindex(column: entry.Column, epoch: epoch, index: entry.Index);
             MarkOutOfScope(change: change, restored: owner, row: m_layout.RowOf(column: entry.Column, index: entry.Index));
         }
+        if (room is not null) { CommitReservation(reservation: room); }
         for (var index = 0; (index < m_reindexCount); index++) {
             var row = m_reindexRow[index];
 

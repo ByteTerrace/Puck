@@ -46,10 +46,11 @@ public sealed partial class StateArena {
     /// (<see cref="TryValidateLoad(IReadOnlyList{StateRow}?, out string)"/> and
     /// <see cref="TryValidateRelations(out string)"/>). Only then is it written here, over the same layout and key table
     /// the twin judged, so the write refuses nothing. Every restore installs its compact layout and is charged its price
-    /// (<see cref="ReservationPriceCharged"/>), whether or not the arena's rows already sat compactly. A load-time
-    /// restore into a fresh arena (<c>WorldStateReader.Restore</c>, as a checkpoint load prepares) happens before any
-    /// tick and before a host installs its admission, so there is no tick budget to admit it against: only the arena's
-    /// own ceilings judge it. The restore
+    /// to the administrative account (<see cref="ArenaAccount.Administrative"/>, <see cref="PriceCharged"/>), whether
+    /// or not the arena's rows already sat compactly. A load-time restore into a fresh arena
+    /// (<c>WorldStateReader.Restore</c>, as a checkpoint load prepares) happens before any tick and before a host
+    /// installs its admission, so there is nothing to admit it against: only the arena's own ceilings judge it. The
+    /// restore
     /// rewrites every row as one committed change outside any scope, through the door every such change passes
     /// (<c>MarkOutOfScope</c>): each row is delivered and versioned, an open change window reads it as opaque, and
     /// every undo group loses the turns it holds, since none could be rewound over the replaced state. A caller that
@@ -88,7 +89,7 @@ public sealed partial class StateArena {
         if ((m_keys.Count + missing) != snapshot.Keys.Length) { throw new InvalidOperationException(message: "The checkpoint's key ledger omits a name the arena holds."); }
         var whole = m_layout.Compact(capacities: snapshot.Capacities);
         if (snapshot.Vectors.Length != whole.VectorByteCount) { throw new InvalidOperationException(message: "The checkpoint's vectors do not fit its reservations."); }
-        var reservation = new ArenaReservation(layout: m_layout, steps: [], bytes: whole.Bytes, price: WholeCost(layout: whole), replacement: whole);
+        var reservation = new ArenaReservation(layout: m_layout, steps: [], bytes: whole.Bytes, price: WholeCost(layout: whole), account: ArenaAccount.Administrative, restores: true, replacement: whole);
         if (!AdmitReservation(reservation: reservation, additionalBytes: ((keyBytes - m_keys.Bytes) + (SnapshotVisibilityBytes(snapshot: snapshot) - m_visibilityBytes)), reason: out reason, additionalKeys: missing)) {
             throw new InvalidOperationException(message: reason);
         }
@@ -170,7 +171,7 @@ public sealed partial class StateArena {
             RequireSnapshotCapacity(capacity: capacities[index], row: row);
             changes.Add(item: (row, capacities[index]));
         }
-        return PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes));
+        return PlanReservation(changes: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: changes), restores: true);
     }
     private void RequireSnapshotCapacity(int row, int capacity) {
         if ((capacity < 0) || (capacity > m_rows[row].CellCeiling) || !m_layout.HasColumn(row: row, column: ArenaColumn.CellCapacity)) {
