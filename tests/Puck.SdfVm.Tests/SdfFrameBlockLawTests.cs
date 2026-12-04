@@ -68,8 +68,8 @@ public sealed class SdfFrameBlockLawTests {
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         // The fixture's view carries no clip, and keeps no trail, which the recorder's temporal values carry.
         SdfWorldPackage.ViewClip, SdfWorldPackage.HistoryTrail,
-        // The bins pass alone reads the widths, and its recorder writes them from the frame's plan just before it dispatches
-        // (SdfFrameBlock.WriteShadeBins).
+        // The views filter and bins passes alone read the widths, and their recorder writes them from the frame's plan
+        // just before each dispatches (SdfFrameBlock.WriteShadeBins).
         SdfWorldPackage.ShadeBinWidths,
         // The reflection pass's cell and step budget are its recorder's, which follows the pass's records
         // (SdfFrameBlock.WriteScreenReflections).

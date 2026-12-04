@@ -681,6 +681,11 @@ uint sdfShadeTileOf(uint2 pixel) {
 uint sdfShadeBinWidth(uint bin) {
     return puckComponent(passGroup.shadeBinWidths, bin);
 }
+// Whether the frame's plan records the quarter bins, which a plan records all or none of (SdfShadeDispatch.Bins): the
+// one gate on the views filter's rate (sdfViewsRateOpens), so every tile it rates quarter has a quarter job to shade it.
+bool sdfShadeQuarterRecorded() {
+    return (sdfShadeBinWidth(SDF_SHADE_BIN_QUARTER) != 0u);
+}
 // The tiles one group of a bin shades: one at full rate, SDF_SHADE_QUARTER_TILES in a quarter bin (SdfShadeDispatch.Bin).
 uint sdfShadeBinTilesPerGroup(uint bin) {
     return (((bin & SDF_SHADE_BIN_QUARTER) != 0u) ? SDF_SHADE_QUARTER_TILES : 1u);

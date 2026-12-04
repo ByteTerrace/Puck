@@ -729,6 +729,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     m_shadePlan = SdfShadeDispatch.ForEngine(previous: m_shadePlan, width: recording.Width, height: recording.Height);
                     m_lightDemand!.Prepare(slot: recording.Slot, sourceOffsetBytes: SdfShadeLightPool.CursorOffsetBytes,
                         state: (recording.Width, recording.Height), version: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Version);
+                    WriteCommittedBins(recording: in recording, residency: residency, tables: tables);
                     break;
                 }
             case SdfWorldPackage.Parts.Field: {
@@ -740,14 +741,22 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     break;
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
-                    var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count,
-                        selectedLights: tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View));
-
-                    SdfFrameBlock.WriteShadeBins(block: recording.PassBlock, plan: plan);
+                    WriteCommittedBins(recording: in recording, residency: residency, tables: tables);
                     break;
                 }
         }
         _ = tables.WorldSet(slot: tables.CurrentSlot);
+    }
+    // Commits the view's plan for this frame (SdfWorldPasses.CommitShadePlan) and writes its bins' widths into the pass
+    // block. The filter pass and the bins pass both write them from the one plan, so a quarter bin has a job whenever the
+    // filter rates a tile into it: the filter rates a tile only while the plan records the quarter bins
+    // (sdfViewsRateOpens), and the bins pass writes those bins' jobs at the same widths. A filter that records re-records
+    // the bins pass, which reads what the filter wrote, so the two never record with different plans.
+    private void WriteCommittedBins(in RenderGraphPackageRecording recording, SdfWorldResidency residency, SdfWorldTables tables) {
+        var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count,
+            selectedLights: tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View));
+
+        SdfFrameBlock.WriteShadeBins(block: recording.PassBlock, plan: plan);
     }
     // Binds the pass set and dispatches the part's kernel: the pyramid one invocation a texel of its first level, and the
     // surface and views passes one invocation a pixel of the render extent.

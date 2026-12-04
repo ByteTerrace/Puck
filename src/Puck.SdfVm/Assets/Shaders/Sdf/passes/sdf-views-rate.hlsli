@@ -150,11 +150,12 @@ void sdfViewsRateSurvey(SdfPixel p, uint2 local, bool hit, uint2 keys, float3 su
 #endif
 
 #if defined(SDF_VIEWS_FILTER_PASS)
-// Whether the tile of `own` decides its rate this frame: the view decides, the tile has a neighbour on every side inside
-// the extent, and this is not the tile's turn at full rate. It reads only the pass block and the tile's position, so it
-// is uniform across the group, and a tile that does not decide reads nothing for the decision.
+// Whether the tile of `own` decides its rate this frame: the view decides, the frame's plan records the quarter bins
+// that shade a rated tile (sdfShadeQuarterRecorded), the tile has a neighbour on every side inside the extent, and this
+// is not the tile's turn at full rate. It reads only the pass block and the tile's position, so it is uniform across
+// the group, and a tile that does not decide reads nothing for the decision.
 bool sdfViewsRateOpens(SdfPixel own) {
-    if (!sdfViewsRateDecides(own.viewMode)) {
+    if (!sdfViewsRateDecides(own.viewMode) || !sdfShadeQuarterRecorded()) {
         return false;
     }
 

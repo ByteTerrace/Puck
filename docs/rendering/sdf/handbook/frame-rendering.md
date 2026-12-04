@@ -1044,7 +1044,10 @@ reach. A qualified tile goes to its bin's quarter twin
 for four tiles at once, so the lanes a cell's other pixels would have idled
 shade other tiles; its filter group searches no edges and filters only those
 samples. The sample rotates with the jitter, and every tile shades at full
-rate once a jitter period. A view that shades unbinned shades every pixel. For
+rate once a jitter period. The filter rates tiles only while the view's plan
+records the quarter bins, reading their widths from the plan the bins pass
+writes, so every quarter tile has a quarter job. A view that shades unbinned
+shades every pixel. For
 the tile counts at each rate, read `world.counters gpu pass
 sdf.world$views-bins`: `no-program` and `program` at full rate,
 `no-program-quarter` and `program-quarter` at the coarser one; the filter's

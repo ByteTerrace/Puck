@@ -135,8 +135,9 @@ public sealed class SdfShadeDispatch {
         var glassNarrowed = (narrowedGlass is not null);
         var bindings = frame.ShadeBindingsOf(view: view);
         // A binned view whose quality asks for a coarser rate records the quarter bins its filter pass may fill
-        // (passes/sdf-views-rate.hlsli); the bins pass hands a quarter bin's tiles to its full-rate twin wherever the plan
-        // records none, so the two never disagree about a tile.
+        // (passes/sdf-views-rate.hlsli). The filter rates a tile only while the plan records them, reading their widths
+        // from the same committed plan the bins pass writes (SdfWorldPassRecorder.WriteCommittedBins), so a plan without
+        // them (unrated, or unsplit for want of a program) never meets a quarter tile.
         var rated = (binned && !glass && (frame.Settings.ViewsRate is { MaxRate: > 1 }));
         var key = new PlanKey(
             bindings: bindings,

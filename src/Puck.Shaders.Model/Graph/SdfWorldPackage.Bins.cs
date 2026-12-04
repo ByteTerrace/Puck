@@ -39,7 +39,8 @@ public static partial class SdfWorldPackage {
     /// tile.</summary>
     public const string ShadeArgumentsWritten = "sdfShadeArgumentsRW";
     /// <summary>The pass-group value holding each bin's job width in groups (zero for a bin the frame does not record),
-    /// one component a bin, which the bins pass's arguments and the binned views pass's jobs share.</summary>
+    /// one component a bin, which the bins pass's arguments and the binned views pass's jobs share, and whose quarter bins
+    /// gate the views filter's rate (<c>sdfShadeQuarterRecorded</c>).</summary>
     public const string ShadeBinWidths = "shadeBinWidths";
     /// <summary>The bins one binned views pass shades with, at most four (one component of
     /// <see cref="ShadeBinWidths"/> each): bin zero runs the plain kernel over tiles no pixel of which has a program,
