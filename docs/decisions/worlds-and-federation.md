@@ -393,7 +393,14 @@ stops before any step through a portal door. Each seat's predicted body is kept
 as a path digested part by part each tick (`WorldPopulation.PredictedBodyParts`)
 and replayed from a continuation only when a part or a taken batch differs;
 `world.prediction check on` replays every continued prediction and counts the
-tips that differ.
+tips that differ. A seat's prediction is bound to the delivery span of its
+authority's mirror and the incarnation of its body: a restore, a cut or a new
+body replaces the span while the endpoint, the index and the seat clock can
+stand, and every tick of the replaced span is another timeline's, so the one
+door every prediction passes (`WorldSeatPrediction.TryPredict`) forgets the
+cached answer, the path, the trail of tips, the correction, the leads and the
+seat clock's anchors at that move, and refuses an answer whose span moved while
+it was computed.
 
 ### The wire's transport lane
 
