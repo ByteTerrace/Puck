@@ -1162,6 +1162,11 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    snapshot at or past the proof's first tick has arrived: one snapshot of the
    stream after the cut, plus at most two background program builds (one in
    flight at the cut, one the cut composes), plus one frame for the lag mark.
+   `world.screens` reads the door's last verdict on each session screen
+   (`WorldScreenBinder.DescribeFrameDoor`): the frame it was taken on, the proof
+   and any lead it judged against, and each drawable frame's stamp, so whether
+   the frames after a cut carry the new generation is read, never judged from
+   pixels.
    *Check, offscreen:* in the debug world the painting wing's windows still
    share (the residency count is what it was), with the positive control that
    each draws. A restricted placement added to the destination by

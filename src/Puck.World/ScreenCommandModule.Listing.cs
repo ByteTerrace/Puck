@@ -88,6 +88,12 @@ internal sealed partial class ScreenCommandModule {
                 ? $" order:{order}"
                 : ""
             );
+            // A session screen's frame door: the last verdict on the shared residency it draws, the proof it was judged
+            // under and each drawable frame's stamp.
+            var doorText = ((m_binder.DescribeFrameDoor(index: screen.Index) is { } door)
+                ? $" {door}"
+                : ""
+            );
             // The matte an engaged seat's framed view of an engageable screen shows around its picture.
             var displayText = (screen.Route.Engageable
                 ? $" display:fill={(screen.Route.Display?.Fill ?? WorldScreenDisplay.DefaultFill)}"
@@ -115,7 +121,7 @@ internal sealed partial class ScreenCommandModule {
                 ? "bound"
                 : "unbound")} {(screen.Route.Engageable
                 ? "engageable"
-                : "fixed")} input:{(screen.Route.Input ?? SourceDestination.Presentation)}{materialText}{displayText}{padText}{engagedText}{orderText} mapping {(m_binder.Mappings.Describe(screen: screen.Index) ?? "none (no slot)")}"
+                : "fixed")} input:{(screen.Route.Input ?? SourceDestination.Presentation)}{materialText}{displayText}{padText}{engagedText}{orderText}{doorText} mapping {(m_binder.Mappings.Describe(screen: screen.Index) ?? "none (no slot)")}"
             );
         }
 

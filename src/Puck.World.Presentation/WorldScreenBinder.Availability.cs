@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 using Puck.SdfVm;
@@ -260,20 +261,81 @@ public sealed partial class WorldScreenBinder {
     // the run of content-sharing proofs for a home view drawn for an audience; and, for a scene shared with other
     // sessions, the feed's and its lead's, from the delivery each proved this scene identity.
     private bool CoversDrawnFrames(SessionFeed feed) {
-        if (SharedProofOf(feed: feed) is not { } share) { return false; }
+        feed.JudgedShare = null;
+        feed.JudgedLead = null;
+        feed.JudgedFrame = default;
+        feed.JudgedPacked = default;
+        if (SharedProofOf(feed: feed) is not { } share) { return Refuse(reason: "no proof"); }
+        feed.JudgedShare = share;
         var lead = ((feed.SharedLead is { } led) ? SharedProofOf(feed: led) : null);
-        if ((feed.SharedLead is not null) && (lead is null)) { return false; }
-        if (DrawnResidencyOf(feed: feed) is not { } residency) { return false; }
+        if ((feed.SharedLead is not null) && (lead is null)) { return Refuse(reason: "no lead proof"); }
+        feed.JudgedLead = lead;
+        if (DrawnResidencyOf(feed: feed) is not { } residency) { return Refuse(reason: "no residency"); }
         if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
-        return (Covers(frame: residency.Frame) && Covers(frame: residency.PackedFrame));
+        feed.DoorRefusal = null;
+        feed.JudgedFrame = Judge(frame: residency.Frame);
+        if (!feed.JudgedFrame.Covered) { return false; }
+        feed.JudgedPacked = Judge(frame: residency.PackedFrame);
+        return feed.JudgedPacked.Covered;
 
-        bool Covers(SdfFrame? frame) {
-            if (frame is null) { return true; }
+        bool Refuse(string reason) {
+            feed.DoorRefusal = reason;
+            return false;
+        }
+        FrameJudgement Judge(SdfFrame? frame) {
+            if (frame is null) { return new FrameJudgement(Judged: true, Present: false, Covered: true); }
             var delivery = (frame.Settings.Delivery as WorldFrameDelivery);
-            return ((lead is { } scene)
+            var covered = ((lead is { } scene)
                 ? (share.Covers(frame: delivery) && scene.Covers(frame: delivery))
                 : share.CoversWhole(frame: delivery));
+            return ((delivery is null)
+                ? new FrameJudgement(Judged: true, Present: true, Covered: covered)
+                : new FrameJudgement(Judged: true, Present: true, Covered: covered, Stamped: true, Stream: delivery.Stream,
+                    Generation: delivery.Generation, First: delivery.First, Last: delivery.Last, Lags: delivery.Lags));
         }
+    }
+    // One drawable frame as the frame door judged it: whether it was judged (the door stops at the first frame it
+    // refuses), whether the residency held one, its stamp's values as they stood (WorldFrameDelivery), and the verdict.
+    private readonly record struct FrameJudgement(bool Judged, bool Present, bool Covered, bool Stamped = false, ulong Stream = 0UL,
+        long Generation = 0L, ulong First = 0UL, ulong Last = 0UL, bool Lags = false) {
+        public void Describe(StringBuilder builder, string name) {
+            _ = builder.Append(value: ' ').Append(value: name).Append(value: '=');
+            if (!Judged) { _ = builder.Append(value: "unjudged"); return; }
+            if (!Present) { _ = builder.Append(value: "none"); return; }
+            if (Stamped) {
+                _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"stream:{Stream},gen:{Generation},ticks:{First}..{Last}");
+                if (Lags) { _ = builder.Append(value: ",lag"); }
+            } else {
+                _ = builder.Append(value: "unstamped");
+            }
+            _ = builder.Append(value: (Covered ? ",covered" : ",refused"));
+        }
+    }
+    private static void DescribeShare(StringBuilder builder, string name, WorldSceneShare share) => _ = builder.Append(
+        provider: CultureInfo.InvariantCulture,
+        handler: $" {name}=stream:{share.Stream},gen:{share.Generation},timeline:{share.Timeline},ticks:{share.First}..{((share.End is { } end) ? end.ToString(provider: CultureInfo.InvariantCulture) : "open")},content-from:{share.ContentFirst},shares:{(share.SharesAuthority ? "authority" : (share.SharesContent ? "content" : "none"))}"
+    );
+    /// <summary>Reads back the frame door's last verdict on a session-sourced screen's shared residency: the frame it was
+    /// taken on, the proof and any shared scene's lead proof it judged against (stream, generation, timeline and range),
+    /// and each frame the residency may draw (<c>frame</c>, captured this frame, and <c>packed</c>, the one its tables
+    /// hold) with its stamp (stream, generation, first and last tick, and the lag mark) and whether the proofs covered
+    /// it. A session that draws a residency of its own is not judged by the door and reads <c>own</c>.</summary>
+    /// <param name="index">The engine screen-surface index.</param>
+    /// <returns>The readout, or <see langword="null"/> when the index carries no session projection.</returns>
+    public string? DescribeFrameDoor(int index) {
+        if (!m_slots.TryGetValue(key: index, value: out var slot) || (slot.Session is not { } feed)) { return null; }
+        if (!feed.Home && (feed.Route.Window is null)) { return "door=own"; }
+        if (feed.FrameSharedAt < 0L) { return "door=unjudged"; }
+        var builder = new StringBuilder();
+        _ = builder.Append(provider: CultureInfo.InvariantCulture, handler: $"door={(feed.FrameShared ? "covered" : "refused")}@frame:{feed.FrameSharedAt}");
+        if (feed.DoorRefusal is { } refusal) { _ = builder.Append(value: '(').Append(value: refusal).Append(value: ')'); }
+        if (feed.JudgedShare is { } share) { DescribeShare(builder: builder, name: "proof", share: share); }
+        if (feed.JudgedLead is { } lead) { DescribeShare(builder: builder, name: "lead", share: lead); }
+        if (feed.DoorRefusal is null) {
+            feed.JudgedFrame.Describe(builder: builder, name: "frame");
+            feed.JudgedPacked.Describe(builder: builder, name: "packed");
+        }
+        return builder.ToString();
     }
     // The residency a routed feed's views draw from: the World's own for a home view, its window's scene's otherwise,
     // made here when its views have not resolved it yet; null while there is none to draw.
