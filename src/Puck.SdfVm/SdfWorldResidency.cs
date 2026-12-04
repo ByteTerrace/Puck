@@ -1116,11 +1116,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
         tables.CloseUpload();
         ServeSubmitted(tables: tables);
     }
-    // Pumps the tables' background work against the upload just published.
-    private void ServeSubmitted(SdfWorldTables tables) {
-        // A withheld frame presents nothing, so the work it waits on, its meshes or its lighting, runs at the GPU's pace.
-        if (FrameWithheld) { tables.GpuWork.Drive(tables: tables); } else { tables.GpuWork.Pump(tables: tables); }
-    }
+    // Pumps the tables' background work against the upload just published. A withheld frame presents nothing, so the work
+    // it waits on, its meshes or its lighting, is driven at the GPU's pace.
+    private void ServeSubmitted(SdfWorldTables tables) => ServeWork(drive: FrameWithheld, tables: tables, withheld: false);
 
     /// <summary>Opens the frame's staging for a caller that records several residencies' uploads side by side
     /// (<see cref="SdfWorldPasses.RendersScheduled"/>): prepares the frame, then opens its upload on the frame thread.
@@ -1186,21 +1184,41 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// the next while the budget allows, among them the bake's sampling (the work of a frame the residency withholds,
     /// <see cref="FrameWithheld"/>, is that frame's own, which the budget does not meter); publishes the uploads whose
     /// fences have signaled; and polls retired device objects and answers a memory trim the process account asked for.
-    /// Called on the frame thread at the top of each frame, before any residency prepares; a residency with no tables
-    /// keeps nothing to serve, beyond giving back the lighting of one parked past
-    /// <see cref="SdfResidencyParking.ForgetLightingSeconds"/>.</summary>
+    /// Tables whose background work failed (<see cref="SdfGpuWork.Faulted"/>), whether in this pump, in a staging's or
+    /// in a step inside the host's wait, are given back and built again at the next preparation, the failure reported:
+    /// the failure is the residency's, and the frame and every other residency go on. Called on the frame thread at the
+    /// top of each frame, before any residency prepares; a residency with no tables keeps nothing to serve, beyond giving
+    /// back the lighting of one parked past <see cref="SdfResidencyParking.ForgetLightingSeconds"/>.</summary>
+    /// <exception cref="DeviceLostException">The device was lost.</exception>
     public void Upkeep() {
         JoinPack();
         if (m_disposed) { return; }
         ForgetParkedLighting();
         if (m_tables is not { } tables) { return; }
+        ServeWork(drive: false, tables: tables, withheld: FrameWithheld);
         if (tables.GpuWork.Faulted) {
             RenewFaultedTables(tables: tables);
             return;
         }
-        tables.GpuWork.Pump(tables: tables, withheld: FrameWithheld);
         m_work.Poll();
         tables.ServiceMemoryTrim();
+    }
+    // The one door the residency serves its tables' background work through (Upkeep, ServeSubmitted): pumps it, or drives
+    // it for a withheld frame. A failure of that work is the residency's outcome, not the host's, as a failed recording is
+    // its render node's (ShaderPipelineRenderNode.ContainsRecordFailure): the service is left faulted (SdfGpuWork.Fail),
+    // the residency's next upkeep gives its tables back and names the failure (RenewFaultedTables), and the frame, every
+    // other residency and the host go on. A device loss is the host's to recover from and passes, the one a step inside
+    // the host's wait kept among them, which the faulted service's pump throws; a service faulted by anything else is not
+    // served again.
+    private void ServeWork(SdfWorldTables tables, bool drive, bool withheld) {
+        var work = tables.GpuWork;
+
+        if (work.Faulted && (work.Failure is not DeviceLostException)) { return; }
+        try {
+            if (drive) { work.Drive(tables: tables); } else { work.Pump(tables: tables, withheld: withheld); }
+        } catch (Exception error) when (error is not DeviceLostException) {
+            work.Fail(exception: error);
+        }
     }
     /// <summary>Records that a view rendered the frame the residency holds, whose signature it stands for until one it
     /// renders from changes.</summary>

@@ -48,8 +48,10 @@ public sealed partial class SdfWorldResidency {
     private string? m_observedBy;
     private bool m_parked;
     private long m_parks;
-    // The tables given back because their background service failed (RenewFaultedTables).
+    // The tables given back because their background service failed (RenewFaultedTables), and the failure the latest
+    // renewal named, whose whole text has been written.
     private long m_renewals;
+    private string? m_renewedFor;
     private long m_wakes;
     // When the residency last woke, on m_clock, while its views wait for what parking took (Waking); zero otherwise.
     private long m_wokenAt;
@@ -208,13 +210,23 @@ public sealed partial class SdfWorldResidency {
     }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
-    // preparation builds new ones with a fresh service. The pump that failed threw on its frame; the frames after it
-    // render again. Called on the frame thread between frames, before any residency prepares (Upkeep).
+    // preparation builds new ones with a fresh service. Every renewal names the failure (SdfGpuWork.Failure), and a new
+    // failure is written whole once, its stack and inner exceptions included, since one a step inside the host's wait
+    // kept was thrown by no pump and reaches the log nowhere else. Called on the frame thread between frames, before any
+    // residency prepares (Upkeep).
     private void RenewFaultedTables(SdfWorldTables tables) {
         if (m_deviceContext is not { } device) { return; }
+        var failure = tables.GpuWork.Failure;
+        var reason = ((failure is null) ? "unknown" : $"{failure.GetType().Name}: {failure.Message}");
+        var diagnostics = Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm");
+
         m_renewals++;
-        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}"));
+        diagnostics?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals} failure={reason}"));
+        if ((failure is not null) && !string.Equals(a: reason, b: m_renewedFor, comparisonType: StringComparison.Ordinal)) {
+            diagnostics?.WriteLine(value: failure.ToString());
+        }
+        m_renewedFor = reason;
         GiveBack(tables: tables, device: device);
     }
     // Hands the tables, their regions, their shadows and their background work to the device's retirement, which disposes
@@ -274,5 +286,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

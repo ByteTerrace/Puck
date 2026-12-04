@@ -2260,6 +2260,21 @@ surfaces, nested sources, or screens showing live content, which all need their
 own motion and reactive masks. The package produces the inputs vendor upscalers
 expect, so one could still be added later as an alternative pass.
 
+**A failure is contained by the instance or residency it belongs to.** A frame
+recording that fails before its submission is its render node's outcome: the
+node keeps its last image, names the failure once and records again the next
+frame (`ShaderPipelineRenderNode`). A residency's background GPU work
+(`SdfGpuWork`: the bake's sampling, the mesh landing, the lighting) failing is
+the residency's: its service is left faulted, its next upkeep gives the tables
+back to the device's retirement and names the failure, whole the first time,
+and its next preparation builds new tables (`SdfWorldResidency.ServeWork`),
+while the frame, every other residency and the host go on. Shared work fails
+where its fault lies: a mesh whose words the mesh region's landing cannot write
+is set aside, its draws absent, rather than faulting whichever residency's
+service took the shared job. A device loss is the host's alone to recover from.
+Letting such a failure end the host was rejected, since one world's defect
+would then take down every world a player stands in.
+
 ## Global illumination
 
 These decisions shape the [illumination plan](../plans/illumination.md),

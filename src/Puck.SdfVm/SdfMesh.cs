@@ -41,6 +41,17 @@ public sealed partial record SdfMesh {
     /// <returns>The piece.</returns>
     public SdfMesh Piece(int index) => ((Chunks.Count == 0) ? this : Chunks[index]);
 
+    // Refuses a chunked mesh where one piece is meant: the doors a mesh enters the mesh region by (SdfMeshDraw.Mesh,
+    // SdfWorldTables.NameMeshesAhead), since the region places and lands a mesh's own words, the irradiance scene and the
+    // shadows trace a draw's mesh whole, and a published chunked mesh keeps no joined triangles. A null mesh, a default
+    // draw's, passes.
+    internal static SdfMesh RequirePiece(SdfMesh mesh, string paramName) {
+        if ((mesh is not null) && (mesh.Chunks.Count != 0)) {
+            throw new ArgumentException(message: $"One piece of a chunked mesh (SdfMesh.Piece) is drawn or named ahead, never the chunked mesh, whose {mesh.Chunks.Count} pieces each enter the mesh region as a mesh of their own.", paramName: paramName);
+        }
+        return mesh!;
+    }
+
     /// <summary>Gets whether the triangles are outward-wound pieces of closed surfaces, so a face turned from a light is
     /// where that light leaves a solid: true for every baked mesh, and for an authored mesh whose triangles close a volume
     /// (<c>WorldPlacementStamper.MeshOf</c>); false for an authored sheet or soup, which is drawn in both windings and
@@ -395,7 +406,7 @@ public readonly record struct SdfMeshDisplacement(int Handle, SdfDisplacement So
 /// equal, and stages the same content, wherever its slot moves, so a body that only moved changes no draw.</remarks>
 public readonly record struct SdfMeshDraw {
     /// <summary>Initializes a new instance of the <see cref="SdfMeshDraw"/> struct.</summary>
-    /// <param name="mesh">The triangles to draw.</param>
+    /// <param name="mesh">The triangles to draw: one piece, never a chunked mesh (<see cref="Mesh"/>).</param>
     /// <param name="objectToWorld">The object-to-world transform, in the row-vector convention of
     /// <see cref="Puck.Abstractions.Cameras.ViewProjection"/>. A draw placed by its slot (<see cref="PlacedBySlot"/>) keeps
     /// only its scale, the length of its first row; its pose is its slot's row.</param>
@@ -404,15 +415,25 @@ public readonly record struct SdfMeshDraw {
     /// <param name="identity">The host's picking identity, also the fallback motion key when <see cref="MotionIdentity"/>
     /// is absent. <see cref="SdfMeshHistory"/> observes the stable key and mesh at each staged index to seed previous
     /// matrices and invalidate GPU visibility/detail history together.</param>
+    /// <exception cref="ArgumentException"><paramref name="mesh"/> has chunks.</exception>
     public SdfMeshDraw(SdfMesh mesh, Matrix4x4 objectToWorld, int material, object identity) {
-        Mesh = mesh;
+        m_mesh = SdfMesh.RequirePiece(mesh: mesh, paramName: nameof(mesh));
         Matrix = objectToWorld;
         Material = material;
         Identity = identity;
     }
 
-    /// <summary>Gets the triangles to draw.</summary>
-    public SdfMesh Mesh { get; init; }
+    /// <summary>Gets the triangles to draw: one piece, never a mesh with <see cref="SdfMesh.Chunks"/>, each of whose
+    /// pieces is drawn by a draw of its own (<see cref="SdfMesh.Piece"/>, its index in <see cref="Piece"/>). Every reader
+    /// takes a draw's mesh whole: the mesh region places and lands its words, the irradiance scene and the shadows trace
+    /// it, and a published chunked mesh keeps no joined triangles to read.</summary>
+    /// <exception cref="ArgumentException">The mesh has chunks.</exception>
+    public SdfMesh Mesh {
+        get => m_mesh;
+        // Every with-expression's door, as the constructor is the other: no reader of a draw meets a chunked mesh.
+        init => m_mesh = SdfMesh.RequirePiece(mesh: value, paramName: nameof(Mesh));
+    }
+    private readonly SdfMesh m_mesh;
     /// <summary>Gets the material-table index the triangles shade with.</summary>
     public int Material { get; init; }
     // Absolute palette indices supplied by the producer for host demand queries, without restoring triangle planes.

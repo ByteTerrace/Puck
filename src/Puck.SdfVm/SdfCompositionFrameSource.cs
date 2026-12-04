@@ -1048,7 +1048,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         dressed.Compose(meshAssetSlots: m_meshAssetSlots, meshInstances: m_meshInstances, meshTemplateRanges: m_meshTemplateRanges, sampled: m_sampled, slotClips: ComposeSlotClips(),
             copyChanges: m_copyChanges.Reader, copyChangesSerial: m_copyChanges.Serial, meshForms: m_meshForms, formBands: ComposeFormBands(), incidentalInstances: m_incidentalInstances);
         dressed.ProgramDelta = (ReferenceEquals(objA: m_programDelta?.To, objB: dressed.Program) ? m_programDelta : null);
-        if (Frames == 0) { EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.render] envelope: {m_program!.Instances.Count} instances, {m_program.MaterialCount} materials, {m_program.WordCount} program words, {m_transforms.Length} dynamic slots, {m_meshAssetSlots.Count} geometry assets, {m_meshInstances.Count} rigid copies"); }
+        // The composition's first frame names its emitters, so a composition of no shapes (a far product's, which emits
+        // materials and host draws alone) reads as what it is.
+        if (Frames == 0) { EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.render] envelope of {string.Join(separator: '+', values: m_emitters.Select(selector: static emitter => emitter.GetType().Name))}: {m_program!.Instances.Count} instances, {m_program.MaterialCount} materials, {m_program.WordCount} program words, {m_transforms.Length} dynamic slots, {m_meshAssetSlots.Count} geometry assets, {m_meshInstances.Count} rigid copies, {m_meshDraws.List.Draws.Count} host draws"); }
         Frames++;
         return dressed;
     }

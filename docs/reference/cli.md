@@ -4236,8 +4236,10 @@ and the restored one print their GPU export's words, the bytes exporting
 allocated beyond the returned words, and `tree-hash`: a hash of the exported
 tree as the trace walks it, independent of where the export placed each node,
 so two builds of the CLI that claim to export the same scene print the same
-hash. `--change` names the static group by text its label holds
-(absent, the group with the most triangles); `--cache-dir`, `--build`,
+hash. Each piece of a chunked group is a draw of its own, labelled with its
+piece (`hall-slab-0 piece 2`), as the presentation draws it. `--change` names
+the static draw by text its label holds (absent, the draw with the most
+triangles); `--cache-dir`, `--build`,
 `--identity` and `--backend` name the store as for `mesh audit`. Exit codes: 0
 timed; 1 the world failed to load or no static group had a stored mesh; 2 a
 usage error.

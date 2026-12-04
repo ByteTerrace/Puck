@@ -482,8 +482,8 @@ public sealed class SdfGpuWork : IDisposable {
     // drove the work for a held frame, whose steps in the wait then take jobs outside the budgets too.
     private SdfWorldTables? m_tables;
     private bool m_driven;
-    // A failure of a step inside the host's wait, rethrown by the next pump or drive, where the host's recovery
-    // catches a lost device.
+    // A failure of a step inside the host's wait, rethrown by the next pump or drive, where the host's recovery catches
+    // a lost device and the owner's one door any other failure (SdfWorldResidency.ServeWork).
     private ExceptionDispatchInfo? m_failure;
 
     private int m_nextClient;
@@ -518,6 +518,8 @@ public sealed class SdfGpuWork : IDisposable {
     private bool m_recordingFloor;
     private bool m_disposed;
     private bool m_faulted;
+    // The failure that faulted the service, the first, which its owner reports as it gives the service back.
+    private Exception? m_fault;
     // The clients whose job was handed back for want of room and has not been submitted since.
     private readonly List<Deferral> m_waiting = [];
     private long m_pumpedAt;
@@ -599,9 +601,24 @@ public sealed class SdfGpuWork : IDisposable {
 
     /// <summary>Gets the jobs in flight now.</summary>
     public int InFlight => m_inFlight;
-    /// <summary>Gets whether a step failed: the service then refuses every later pump and drive, and only its disposal
-    /// drains the failed submission (<see cref="Dispose"/>), so its owner gives it back and builds another.</summary>
+    /// <summary>Gets whether a step failed, or its owner failed serving it (<see cref="Fail"/>): the service then refuses
+    /// every later pump and drive, and only its disposal drains the failed submission (<see cref="Dispose"/>), so its
+    /// owner gives it back and builds another.</summary>
     public bool Faulted => m_faulted;
+    /// <summary>Gets the failure that faulted the service (<see cref="Faulted"/>), the first when several did, whether a
+    /// pump's, a drive's, a step's inside the host's wait (which no pump throws) or its owner's; <see langword="null"/>
+    /// while the service stands.</summary>
+    public Exception? Failure => m_fault;
+
+    /// <summary>Faults the service for a failure its owner met serving it, as a failed step faults it: every later pump
+    /// and drive is refused, and <see cref="Failure"/> keeps the first failure. A service already faulted keeps the
+    /// failure it has.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="exception"/> is <see langword="null"/>.</exception>
+    internal void Fail(Exception exception) {
+        ArgumentNullException.ThrowIfNull(argument: exception);
+        Fault(exception: exception);
+    }
 
     /// <summary>Gets or sets whether a held frame's drive (<see cref="Drive"/>) offers its clients exact takes
     /// (<see cref="SdfGpuWorkAllowance.Exact"/>), which wait for every producer of the client's work to finish, so a held
@@ -818,6 +835,7 @@ public sealed class SdfGpuWork : IDisposable {
     }
     private void Fault(Exception exception) {
         m_faulted = true;
+        m_fault ??= exception;
         if (exception is DeviceLostException) { ReportInFlight(); }
     }
     // The step the recording thread takes inside the host's wait between frames (HostWaits.Pace): as a pump's, against
