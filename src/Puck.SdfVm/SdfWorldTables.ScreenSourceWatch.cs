@@ -15,6 +15,7 @@ public sealed partial class SdfWorldTables {
         private readonly ReferenceRevision[] m_renderedSources = new ReferenceRevision[MaxScreenSurfaces];
         private readonly byte[] m_renderedMappings = new byte[(MaxScreenSurfaces * ScreenMappingStride)];
         private readonly DeliveryLabelUnion m_labels = new();
+        private readonly DeliveryLabelUnion m_openingLabels = new();
         private UInt128 m_tainted;
         private UInt128 m_renderedScreens;
         private UInt128 m_renderedTainted;
@@ -26,18 +27,24 @@ public sealed partial class SdfWorldTables {
         // The union of the labels of every source this observation read: what a reduction recorded from it is made of,
         // and so the label its publication carries (EnvironmentPublication.Label). Public when it read none.
         public DeliveryLabel Label => m_labels.Build();
+        // The union of the labels of the sources this observation read into an opening's slot (SdfScreenFace.Opening):
+        // what the openings' means read back from a reduction recorded from it are made of (ReadScreenMeans), and so what
+        // the irradiance volume's light holds once it lights from them (SdfMeshIrradiance.OpeningEmitters).
+        public DeliveryLabel OpeningLabel => m_openingLabels.Build();
 
         public void Clear() {
             foreach (var screen in BitWords.Members(mask: Screens)) { m_sources[screen] = default; }
             Screens = UInt128.Zero;
             m_tainted = UInt128.Zero;
             m_labels.Clear();
+            m_openingLabels.Clear();
         }
         public void Read(int screen) => Screens |= BitWords.Bit(index: screen);
         public void Observe(int screen, ReferenceRevision publication, bool tainted, DeliveryLabel label) {
             m_sources[screen] = publication;
             if (tainted) { m_tainted |= BitWords.Bit(index: screen); }
             m_labels.Add(label: in label);
+            if ((tables.m_screenOpenings & BitWords.Bit(index: screen)) != UInt128.Zero) { m_openingLabels.Add(label: in label); }
         }
         // The screens, a bit each, whose reading differs from the last render's.
         public UInt128 ChangedScreens() {

@@ -90,6 +90,75 @@ template wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot) {
   }
 }
 
+// A room's shell, `wall` thick round the inside `x0 .. x1` by `z0 .. z1`, `height` tall, with a roof over the whole:
+// each side's wall holed by its openings (`south` the +z wall and `east` the +x one, each a list `wallAlongX` or
+// `wallAlongZ` takes), and the sides `open` names (`"south"`, say) left out. The walls take palette slot `wallSlot` and
+// the roof `roofSlot`.
+template roomShell(x0, x1, z0, z1, height, wall, south = [], north = [], west = [], east = [], open = [], wallSlot = 0, roofSlot = 1) {
+  if contains(open, "south") == 0 {
+    wallAlongX(
+      label: "south",
+      x0: (x0 - wall),
+      x1: (x1 + wall),
+      y0: 0,
+      y1: height,
+      z0: z1,
+      z1: (z1 + wall),
+      openings: south,
+      slot: wallSlot
+    )
+  }
+  if contains(open, "north") == 0 {
+    wallAlongX(
+      label: "north",
+      x0: (x0 - wall),
+      x1: (x1 + wall),
+      y0: 0,
+      y1: height,
+      z0: (z0 - wall),
+      z1: z0,
+      openings: north,
+      slot: wallSlot
+    )
+  }
+  if contains(open, "west") == 0 {
+    wallAlongZ(
+      label: "west",
+      x0: (x0 - wall),
+      x1: x0,
+      y0: 0,
+      y1: height,
+      z0: z0,
+      z1: z1,
+      openings: west,
+      slot: wallSlot
+    )
+  }
+  if contains(open, "east") == 0 {
+    wallAlongZ(
+      label: "east",
+      x0: x1,
+      x1: (x1 + wall),
+      y0: 0,
+      y1: height,
+      z0: z0,
+      z1: z1,
+      openings: east,
+      slot: wallSlot
+    )
+  }
+  boundsBox(
+    label: "roof",
+    x0: (x0 - wall),
+    x1: (x1 + wall),
+    y0: height,
+    y1: (height + wall),
+    z0: (z0 - wall),
+    z1: (z1 + wall),
+    slot: roofSlot
+  )
+}
+
 // Three bars (left, right and top, as a viewer facing the canvas sees them) round a canvas of half-width `ix` facing its
 // creation's front (-Z), from `y0` up to `y1` and out by `w`, standing `depth` proud of the wall; the floor closes the
 // fourth side.

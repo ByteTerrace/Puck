@@ -577,7 +577,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             Device: device,
             FramebufferHandle: vulkanFramebuffer.Handle,
             Height: drawn.Height,
-            RenderPassHandle: vulkanFramebuffer.Pass.RenderPass.Handle,
+            RenderPassHandle: vulkanFramebuffer.Pass.Begun(partial: ((drawn.X != 0) || (drawn.Y != 0) || (drawn.Width != framebuffer.Width) || (drawn.Height != framebuffer.Height))).Handle,
             Width: drawn.Width,
             X: drawn.X,
             Y: drawn.Y

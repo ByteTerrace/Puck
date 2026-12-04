@@ -30,6 +30,9 @@ public sealed partial class SdfWorldTables {
 
     internal ulong? ScreenEmissionSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) =>
         ((m_screenEmission.Observe(latch: in latch, reads: reads, residency: residency, view: view) is { } signature) ? BindingSignature(bound: m_screenEmissionBound, signature: signature) : null);
+    // The label of what the reduction the screens' recorder is recording read into the openings' slots, which the copy of
+    // its means back to the host carries (SdfSkyEnvironmentRecorder, ReadScreenMeans).
+    internal DeliveryLabel ScreenEmissionOpeningLabel => m_screenEmission.OpeningLabel;
     internal long SubmitScreenEmission() => m_screenEmission.Publish();
     // Records the reduction this frame's recording draws, which a view recorded after it reads (EnvironmentPublication).
     internal void RecordScreenEmission(long frame) => m_screenEmission.Publication.Record(frame: frame, tainted: m_screenEmission.Tainted);
@@ -91,6 +94,8 @@ public sealed partial class SdfWorldTables {
         public EnvironmentPublication Publication { get; }
         // Whether the latest observation read a source with unfilled external content.
         public bool Tainted => m_watch.Tainted;
+        // The label of what the latest observation read into the openings' slots.
+        public DeliveryLabel OpeningLabel => m_watch.OpeningLabel;
 
         public ulong? Observe(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
             m_watch.Clear();

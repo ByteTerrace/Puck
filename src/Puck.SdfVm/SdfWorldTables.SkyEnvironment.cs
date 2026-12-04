@@ -78,6 +78,10 @@ public sealed partial class SdfWorldTables {
     private bool m_screenEmissionBound;
     private bool m_skyEnvironmentBound;
 
+    // The latch the latest settle checked the frame's lighting against, which the frame's pack reads for what it keeps
+    // across frames (SdfMeshIrradiance.Stage).
+    internal DeliveryLatch SettledLatch { get; private set; }
+
     // Settles the shared lighting publications against the frame's latch, once a frame on the frame thread before any view
     // records (SdfWorldResidency.BeginPack). A submission whose sources' label the latch refuses (a screen it reduced was
     // withdrawn from the viewer) is forgotten, with the screen means read back from it, so the next recording reduces
@@ -86,11 +90,17 @@ public sealed partial class SdfWorldTables {
     // Invariant: no view binds a screen emission, sky environment map or coefficient table reduced from a source whose span
     // has ended. LightingBuffer is the one binder of those buffers into the World set, and it binds a publication's buffer
     // only while this settle found a submission the latch allows.
+    //
+    // The openings' means are checked by their own label too: a copy read back lags the reduction it copied, so the means
+    // can come from an earlier reduction than the one that stands. The irradiance volume lights from the means
+    // (OpeningLightsLabel) and settles its own light against the latch this settle saw (SettledLatch).
     internal void SettleLightingPublications(in DeliveryLatch latch) {
+        SettledLatch = latch;
         if ((m_screenEmission.Publication.Submitted is not null) && !m_screenEmission.Publication.Allows(latch: in latch)) {
             m_screenEmission.Forget();
-            Array.Clear(array: m_screenMeans);
+            ForgetScreenMeans();
         }
+        if (!m_screenMeansLabel.Allows(latch: in latch)) { ForgetScreenMeans(); }
         if ((m_skyEnvironment.Publication.Submitted is not null) && !m_skyEnvironment.Publication.Allows(latch: in latch)) {
             m_skyEnvironment.Forget();
         }
@@ -107,6 +117,22 @@ public sealed partial class SdfWorldTables {
     // The one binder of a shared lighting publication's buffer into a view's World set: the buffer while its publication
     // stands, else the neutral buffer, zeros sized for the largest of them, which shading reads as no light.
     private IGpuBuffer LightingBuffer(IGpuBuffer published, bool bound) => (bound ? published : m_neutralLighting);
+    /// <summary>Describes, for <c>world.residency</c>, which buffer each shared lighting publication binds into the
+    /// views' World set as the latest settle wrote it (<c>published</c> or <c>neutral</c>, the zeros a withdrawn or
+    /// not-yet-submitted reduction leaves), the generation the published buffer holds (its latest submission's sequence,
+    /// <c>none</c> while none stands), that submission's label (<see cref="DeliveryLabel.ToString"/>) and whether the
+    /// settle's latch allows it.</summary>
+    /// <returns>One line, beginning <c>lighting-bind</c>.</returns>
+    public string DescribeLightingBind() {
+        var latch = SettledLatch;
+
+        return $"lighting-bind {Part(name: "screen-emission", bound: m_screenEmissionBound, publication: m_screenEmission.Publication, latch: in latch)} {Part(name: "sky-environment", bound: m_skyEnvironmentBound, publication: m_skyEnvironment.Publication, latch: in latch)}";
+
+        static string Part(string name, bool bound, EnvironmentPublication publication, in DeliveryLatch latch) => ((publication.Submitted is { } submitted)
+            ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $"{name}={(bound ? "published" : "neutral")} generation={submitted.Sequence} label={publication.Label} allowed={(publication.Allows(latch: in latch) ? "yes" : "no")}")
+            : $"{name}={(bound ? "published" : "neutral")} generation=none");
+    }
     // A lighting pass's signature with whether its buffer is bound folded in. A submission is first bound by the settle of
     // the frame after it (the World set changes only as a frame packs, never under a submitted upload), so the pass records
     // once more that frame and the views that read it record again against the bound buffer rather than stand on neutral.

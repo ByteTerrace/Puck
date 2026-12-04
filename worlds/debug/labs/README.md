@@ -14,7 +14,8 @@ at present: the gallery is an isolated world while it tests composition, its
 level 3's twelve portals are mirrors, and a lab has no way back to the gallery.
 A lab is booted alone and references no other world, except where crossing
 between worlds is its subject: the avatar lab is two worlds with a door
-between them, and neither reaches the gallery or the debug world; the
+between them, and the session cut lab a room whose screen shows a second world
+through a session. None of these reaches the gallery or the debug world; the
 world-link lab links the moon package, whose home is the debug world. The next
 architecture pass routes the gallery's portals to the labs through their
 panels, gives each lab its way back and gives the portal lab its library of
@@ -164,6 +165,18 @@ reaches another's:
 Places: `hero` on the plaza and `light-<room>` 3 m before each doorway. The
 night room and the haze hall settle only once the irradiance volume has
 converged; read `world.exposure`'s `camera=` there before judging.
+
+### Session cut
+
+[session-cut.puck](session-cut.puck): a closed room on the stage whose only
+light is a screen showing a second world,
+[session-cut-shown.puck](session-cut-shown.puck), through a session that world
+admits. A camera films the screen for a probe. When the second world stops
+letting the session see, the picture, its light on the walls, the probe's
+frames and a frame comparison held before the cut all go;
+[session-cut.md](session-cut.md) holds the console recipe for each check and
+the names it needs. Place: `hero`, in the room facing the screen. The light is
+read settled, once the lighting has converged.
 
 ### Lights
 
