@@ -71,7 +71,6 @@ if (!fs.existsSync(mainMjs)) {
     try {
       const report = await engine.costs(compiled.handle);
       assert.equal(report.modelId, 'puck.cost.portable-model.v1');
-      assert.match(report.evidenceDigest, /^[a-f0-9]{64}$/i);
       assert.equal(typeof report.stepAllowanceCycles, 'bigint');
       assert.equal(report.totalBound.kind, 'Unmodeled');
       assert.equal(report.totalBound.cycles, null);

@@ -703,12 +703,14 @@ its readers bind the stand-in. An output of another instance that stands for
 the released instance's output (a pass that drew nothing, below) goes with it:
 that frame is scheduled again with the standing output's instance named in
 `RenderGraphFrame.Rerender`, so a shown reader renders over the stand-in in the
-same frame and the display is never handed a released image. A host withdraws
-an instance whose pictures its viewer may no longer see
-(`IRenderGraphInstances.Withdraw`): before the next frame schedules, that
-instance and every instance that read it lose their completed outputs, their
-published images and their packages' history, readers bind the stand-in, and
-each renders again before anything shows it. An instance that is named but not shown this
+same frame and the display is never handed a released image. A host narrows
+what an instance may show by changing its route
+(`IRenderGraphInstances.SetRoute`). At the next frame's latch, before anything
+schedules, every instance whose retained content carries a span that has ended
+(the instance itself and, through the labels its inputs carry, every instance
+that read it) loses its completed outputs, its published image, its stored
+history and its packages' state of that generation, readers bind the
+stand-in, and each renders again before anything shows it. An instance that is named but not shown this
 frame, such as a screen out of view, is unread and keeps everything, so it shows
 its last image the moment it is shown again; so does one a frame only skips,
 because its refresh is not due, the budget defers it or every consumer that
@@ -3085,8 +3087,7 @@ validation message fails it. Its discriminating leg arms the seventh image,
 which the edit never reaches. The suite also compiles every canary
 document; the broken edit fails in its middle pass. A missing GPU or compiler
 is reported as unsupported, not passed. CPU tests alone do not establish GPU
-correctness. `puck parity` checks its authored
-rendering cases; it is not blanket coverage of arbitrary graph documents.
+correctness, and no automated check compares rendering across backends.
 
 `ShaderPackageLawTests` hold the source closure and packages over the fixtures
 in `tests/Puck.Shaders.Tests/Assets/ShaderPackages`. They check that a

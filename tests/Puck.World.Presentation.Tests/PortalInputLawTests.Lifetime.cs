@@ -153,11 +153,8 @@ public sealed partial class PortalInputLawTests {
         var name = session.InstanceName!;
         var observation = session.Observation!;
 
-        Assert.True(condition: scene.Host.TryWindowEndpoint(
-            endpoint: out _,
-            name: name,
-            observation: observation
-        ));
+        _ = scene.Host.ShareOf(name: name, observation: observation, window: out var window);
+        Assert.NotNull(window);
         Assert.True(
             condition: scene.Host.TryRetire(
                 name: name,
@@ -191,11 +188,8 @@ public sealed partial class PortalInputLawTests {
             endpoint: out _,
             name: name
         ));
-        Assert.False(condition: scene.Host.TryWindowEndpoint(
-            endpoint: out _,
-            name: name,
-            observation: observation
-        ));
+        Assert.Null(scene.Host.ShareOf(name: name, observation: observation, window: out var replaced));
+        Assert.Null(replaced);
     }
     [Fact]
     public void SessionScreensBootOneDestinationEach_AndARepointStopsTheOneLeftBehind() {

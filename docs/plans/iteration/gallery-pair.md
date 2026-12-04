@@ -104,10 +104,3 @@ Measured on the gallery root, warm, with `world.watch on` (`world.iteration` per
 - **Duplicated look values defeat edits.** The display screen's colour was written twice (the plinth kit and the
   screen overlay in `shapes.puck`), so editing the kit changed nothing on screen. The overlay now reads the kit's
   material.
-
-Found in the grid and toybox session:
-
-- **Window size needed a restart**: fixed during the session; `world.window` sizes, centres and moves the live window.
-
-Fixed during the session: `view.override camera <name>` now takes the seat's own view in the play layout, so
-`gallery.shot` and `gallery.station` work.

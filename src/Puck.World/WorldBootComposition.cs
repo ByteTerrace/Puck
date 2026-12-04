@@ -575,7 +575,7 @@ public static class WorldBootComposition {
                 // A camera is an input device seated like a pad — the binder resolves a seat to its bound device
                 // through the SAME roster every other device-aware seam reads.
                 roster: sp.GetRequiredService<PlayerRoster>(),
-                // An offscreen host serves captures and puck parity, so every frame it produces fills external images.
+                // An offscreen host serves captures, so every frame it produces fills external images.
                 alwaysFillsCaptures: sp.GetRequiredService<WorldHostSettings>().Offscreen,
                 // Image producers the host registers beside the four the engine ships.
                 producers: [.. sp.GetServices<IWorldImageProducer>()],

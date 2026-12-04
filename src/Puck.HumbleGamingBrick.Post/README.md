@@ -10,8 +10,8 @@ dotnet run --project src/Puck.HumbleGamingBrick.Post -c Release -- --fetch-corpo
 dotnet run --project src/Puck.HumbleGamingBrick.Post -c Release -- --filter <stage-text>
 ```
 
-The first command fills the local corpus cache from the archives pinned in
-[corpora.json](corpora.json); it is needed once per version bump. The second
+The first command fills [the corpus cache](../Puck.Machines.Post/README.md#the-corpus-cache)
+from [corpora.json](corpora.json). The second
 iterates on the stages whose names contain the text; a plain run with no
 `--filter` or `--tier` runs every stage over every case. No file records what a
 case is expected to do: each ROM's own result is the run's result, and a ROM

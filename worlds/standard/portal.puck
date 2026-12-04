@@ -126,14 +126,17 @@ function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, ti
 
 // A library entry: the destination `destination` names, opening the world document `document` (named from the root
 // document's directory) and setting a traveller down out of the face `arrival` there, with what a panel shows of it.
-// `fallback` is the colour its glass shows past the deepest window inside a window.
-function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf) = {
+// `fallback` is the colour its glass shows past the deepest window inside a window. A door starts its world; the
+// world's standing reads of it (a followed row, a sky view, a seam) start it too only with `starts` (the destinations
+// row's own `starts`), and otherwise read it while something else runs it.
+function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf, starts = false) = {
   destination: destination
   document: document
   counterpart: arrival
   fallback: fallback
   title: title
   note: note
+  starts: starts
 }
 // The way back: an entry leading each traveller out of the door it last came through, in the world it left (the engine's
 // `$origin`, the way back a traveller carries from world to world). Its glass is the mirror, since one window cannot show
@@ -466,7 +469,7 @@ function portalReferences(library) = map(
 )
 function portalDestinations(library) = map(
   distinct(flatMap(library, portalTargets)),
-  entry => { durability: persisted, name: $"{entry.destination}", reference: $"{entry.destination}", scope: global }
+  entry => { durability: persisted, name: $"{entry.destination}", reference: $"{entry.destination}", scope: global, starts: (entry.starts == true) }
 )
 
 // Where a routed portal's panel stands, facing +Z from the portal's foot: right of the frame, a step before its glass.

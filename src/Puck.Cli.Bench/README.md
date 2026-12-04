@@ -1,6 +1,6 @@
 # Puck.Cli.Bench
 
-Puck.Cli.Bench holds `puck bench`: the Puck.Maths and State kernel benchmarks, State evidence, and the startup, windowed frames and World lanes.
+Puck.Cli.Bench holds `puck bench`: the Puck.Maths and State kernel benchmarks, rule-cost calibration, and the startup, edit-loop, windowed frames and World lanes. It also holds `puck benchmark`, the route benchmark.
 
 ## Documentation
 

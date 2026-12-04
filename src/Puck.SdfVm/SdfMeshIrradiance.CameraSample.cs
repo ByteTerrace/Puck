@@ -57,7 +57,8 @@ public sealed partial class SdfMeshIrradiance {
             }
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
             // replaces it (m_sceneUnplaced) rather than queueing behind the cancelled head.
-            if (GpuTrace is not { } client || m_disposed || !m_windowValid || m_gpuVolume is null || m_sceneUnplaced) { return; }
+            // Nor does a capture a withdrawal refused: the sample waits for the withdrawal's own capture.
+            if (GpuTrace is not { } client || m_disposed || !m_windowValid || m_gpuVolume is null || m_sceneUnplaced || m_withdrawOwed) { return; }
             // A fault is Stage's to report, once, as the worker's is.
             if (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }) { return; }
             if (frame.ConvergesLighting && (m_owed || m_worker is { IsCompleted: false })) { return; }
@@ -126,6 +127,11 @@ public sealed partial class SdfMeshIrradiance {
             // stands for its positions even when the window has moved on since.
             lock (m_gate) {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
+                // A sample lit under a capture a withdrawal has since refused is discarded, and asked again.
+                if (snapshot.Withdrawals != m_withdrawals) {
+                    m_gpuCameraSampleAskedOf = null;
+                    return;
+                }
                 // Every camera reader holds this gate. After the exchange, no reader can reach the former answer.
                 m_gpuCameraSampleWritable = m_gpuCameraSample?.Words ?? [];
                 m_gpuCameraSample = new GpuCameraSampleReading(gpu, result, positions, rows, cuts);

@@ -32,7 +32,6 @@ public sealed class BrowserCostReportLawTests {
         var independent = WorldCostReport.Generate(definition);
 
         Assert.Equal(independent.TotalBound, report.TotalBound);
-        Assert.Equal(independent.EvidenceDigest, report.EvidenceDigest);
         Assert.Equal(independent.WorkBudget, report.WorkBudget);
         var wire = BrowserCostReport.From(report: report);
 

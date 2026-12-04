@@ -161,6 +161,11 @@ public static class SdfMeshProbeRelight {
     /// beside the last two axis totals, and whose fourth carries the count of emitting patches the rows hold after the
     /// lights (<see cref="EmitterRows"/>).</summary>
     public const int EpochRow = 10;
+    /// <summary>The header row holding the finest level's spacing, whose fourth lane carries the volume's floor (a lighting
+    /// epoch, <see cref="SdfMeshIrradianceProbe.EpochMask"/>, plus one; zero for none) where the views' pass block carries
+    /// it, the fourth lane of the finest level's spacing: the epoch below which a read of a written probe refuses
+    /// it.</summary>
+    public const int FloorRow = 4;
     /// <summary>The first of the float4 rows holding the sky's radiance about each hit texel's ray, gain applied, zero when
     /// the sky source is off: one row a texel.</summary>
     public const int SkyRow = 11;

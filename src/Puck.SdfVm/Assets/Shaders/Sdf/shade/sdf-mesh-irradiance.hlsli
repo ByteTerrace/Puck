@@ -10,18 +10,33 @@
 #include "../field/sdf-octahedral.hlsli"
 #include "Shared/component.hlsli"
 
-// Whether a slot holds a written probe of `cell`, whatever lighting epoch it was relit under: what every reader of the
-// published light takes (the views, the glass and the camera sample's corners), so a lighting jump keeps showing the
-// light a probe last measured until its relight lands rather than a stand-in for it.
+// The volume's floor (SdfMeshIrradianceParameters.Floor): the lighting epoch its latest withdrawal of light started, plus
+// one, or zero for none. Carried in the fourth lane of the finest level's spacing, in the views' pass block
+// (SdfFrameBlock.WriteMeshIrradiance) and in the probe kernels' lighting rows (SdfMeshProbeRelight.FloorRow) alike.
+uint sdfMeshIrradianceFloor() {
+    return (uint)passGroup.meshIrradianceSpacings[0].w;
+}
+// Whether a probe relit under the epoch its key word carries stands at or past the floor: within half the epoch's range
+// after it. KEEP IN SYNC with SdfMeshIrradiance.AtOrPastFloor.
+bool sdfMeshIrradianceShown(uint flags) {
+    uint floorWord = sdfMeshIrradianceFloor();
+    return (floorWord == 0u) ||
+        ((((flags & SDF_MESH_IRRADIANCE_EPOCH_MASK) - (floorWord - 1u)) & SDF_MESH_IRRADIANCE_EPOCH_MASK) < ((SDF_MESH_IRRADIANCE_EPOCH_MASK + 1u) >> 1));
+}
+// Whether a slot holds a written probe of `cell` relit at or past the volume's floor, whatever lighting epoch since: what
+// every reader of the published light takes (the views, the glass and the camera sample's corners), so a lighting jump
+// keeps showing the light a probe last measured until its relight lands rather than a stand-in for it, while light made
+// before a withdrawal (SdfMeshIrradiance.Withdraw) reads as no probe at all.
 bool sdfMeshIrradianceWritten(uint address, uint flags, int3 cell) {
     uint at = address + SDF_MESH_IRRADIANCE_CELL_WORD;
-    return (flags & SDF_MESH_IRRADIANCE_WRITTEN) != 0u &&
+    return (flags & SDF_MESH_IRRADIANCE_WRITTEN) != 0u && sdfMeshIrradianceShown(flags) &&
         all(uint3(sdfMeshIrradiance[at], sdfMeshIrradiance[at + 1], sdfMeshIrradiance[at + 2]) == asuint(cell));
 }
 // Whether a slot holds a written probe of `cell` a reading may take. A reader that defines SDF_MESH_IRRADIANCE_EPOCH (the
 // relight's bounce and the light a camera sample's own trace reflects, sdf-probe-lighting.hlsli) takes only a probe relit
 // under that lighting epoch, so no light from before a jump reaches a probe relit after it; every other reader takes
-// every written probe (sdfMeshIrradianceWritten). KEEP IN SYNC with SdfMeshIrradiance.Holds and Current.
+// every written probe at or past the floor (sdfMeshIrradianceWritten). KEEP IN SYNC with SdfMeshIrradiance.Holds and
+// Current.
 bool sdfMeshIrradianceHolds(uint address, uint flags, int3 cell) {
     return sdfMeshIrradianceWritten(address, flags, cell)
 #if defined(SDF_MESH_IRRADIANCE_EPOCH)

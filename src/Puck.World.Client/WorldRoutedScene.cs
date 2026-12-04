@@ -116,7 +116,11 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             emitters: [m_emitter],
             storage: SdfCompositionFrameSource.ProcessStorage
         ) { BuildsInBackground = buildsInBackground };
+        m_stamper = new WorldFrameStamper(read: () => (mirror.Span, mirror.Tick), source: FrameSource);
     }
+
+    // Names the deliveries of the mirror each of the scene's frames was composed from.
+    private readonly WorldFrameStamper m_stamper;
 
     /// <summary>Gets what the presentation keys the scene by: its endpoint, or the mirror a shared scene draws.</summary>
     public object Key { get; }
@@ -266,7 +270,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             m_diagnosticSource = version;
         }
         // The scene's one frame, written again for each capture from the emitter's, which the emitter writes again too.
-        _ = m_frameWriter.Write(content: in content, settings: (Interest(settings: frame.Settings) with { DiagnosticSource = m_diagnosticSource }));
+        _ = m_frameWriter.Write(content: in content, settings: (Interest(settings: frame.Settings) with { DiagnosticSource = m_diagnosticSource, Delivery = m_stamper.Dress() }));
 
         var dressed = m_emitter.TakeLevers(frame: m_frameWriter, height: height, host: host, views: m_frameViews, width: width);
 
@@ -309,6 +313,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         Film?.Invoke(obj: m_frameViews);
         FitSkyViews?.Invoke(m_frameViews, held.Sky, width, height);
         settings = Interest(settings: held.Settings);
+        // Nothing the held frame's content reads has moved, so it is what a dress now would compose.
+        m_stamper.Refit(held: held.Settings.Delivery);
         return true;
     }
 
@@ -332,6 +338,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// The composition's packers can follow the mirror on a worker, so the state they read is published here. Called on the
     /// frame thread, from the residency's film gate, once a frame.</summary>
     public void Follow() {
+        m_stamper.Follow();
         _ = Mirror.FollowState();
         m_followDocument = Mirror.Document;
         m_followRecord = RecordOf();

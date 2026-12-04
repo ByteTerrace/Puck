@@ -137,7 +137,7 @@ public sealed partial class ShaderPipelineRenderNode {
         Pipelines: request.Pipelines,
         Services: request.Gpu,
         Width: extent.Width
-    );
+    ) { Generation = request.Generation };
     // Creates a built package pass's recorder once the graph's pool exists. The recorder owns the built objects from
     // here, so a factory that throws releases them itself; the ones it never received are released here.
     // Each output's owned image instances a package can draw into, one per instance and empty for an external or buffer

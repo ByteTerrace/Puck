@@ -171,9 +171,8 @@ floor at a spawn, and a world that wants the sector it left lays the depths with
 `experimental/debug-world/valley.puck`). The engine supplies the pose operation, never a
 catch-all floor.
 
-**No world runs inside another.** Worlds link by federation; modules nest at
-compile time; a link (`border`, `door`) is one declaration generating both
-halves; each world has its own budget. A world on a screen inside another is a
+**No world runs inside another.** How worlds link and modules nest is
+[the language's decision](state-and-language.md#the-language). A world on a screen inside another is a
 linked world rendered through a screen source, and a live capture of the
 containing window is the weaker self-reference case, bounded by a structural
 rule. A desktop representation, an explicit field proxy, and a

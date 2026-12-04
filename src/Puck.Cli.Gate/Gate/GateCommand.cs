@@ -42,7 +42,7 @@ public static class GateCommand {
         var mergeBaseOption = AffectedCommand.MergeBase(description: "Required. The branch the change lands on, such as origin/main or the integration branch your brief names; the change is read against its merge base with HEAD.");
         var gpuOption = AffectedCommand.Gpu();
 
-        gpuOption.Description = "Add affected canaries (side by side, up to --gpu-jobs legs on the GPU) and parity, then device suites and docs citations, one step after another.";
+        gpuOption.Description = "Add affected canaries (side by side, up to --gpu-jobs legs on the GPU), then device suites and docs citations, one step after another.";
         var gpuJobsOption = Canary.CanaryGpuJobs.Create();
         var suiteJobsOption = AffectedSuites.Jobs();
         var command = new Command(
@@ -55,7 +55,7 @@ public static class GateCommand {
 
             Baseline steps run only when affected reaches their owning project or declared data inputs.
             The affected step runs its suites side by side up to --suite-jobs. The chosen canaries, side by
-            side up to --gpu-jobs legs on the GPU, and parity follow the baseline checks, only with --gpu.
+            side up to --gpu-jobs legs on the GPU, follow the baseline checks, only with --gpu.
             Checks write nothing.
             Before each heavy step, admission waits for memory and disk headroom by host load's default thresholds.
             CPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.

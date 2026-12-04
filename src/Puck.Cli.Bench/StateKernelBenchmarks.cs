@@ -44,7 +44,7 @@ public enum KernelShape {
     /// <summary>Independent operand pairs, folded only at the end.</summary>
     IndependentEvaluations,
 }
-// The isolated arithmetic entry points the reference schedule prices: one call per element, so the measurement
+// The isolated arithmetic entry points of the expression evaluator: one call per element, so the measurement
 // carries the entry point's own dispatch, stack traffic, checks and refusal path and nothing else. Operand arrays
 // are filled from a seeded generator so no operand folds at compile time.
 [MemoryDiagnoser]

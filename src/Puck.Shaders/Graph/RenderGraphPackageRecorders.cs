@@ -410,14 +410,16 @@ public interface IRenderGraphPackageFactory {
     /// <summary>Releases whatever the factory holds on the device after the device was lost, without waiting for any
     /// submission. The runtime calls it once its nodes have released theirs.</summary>
     void OnDeviceLost() { }
-    /// <summary>Discards presentation history for an instance whose completed outputs the runtime forgot: its unnamed
-    /// graph was released, or its host withdrew what it published (<see cref="IRenderGraphInstances.Withdraw"/>). The
-    /// runtime calls each registered factory on the frame thread after those outputs are gone and before the instance
-    /// renders again, so nothing the instance retained from them (a temporal history, a pick) reaches its next render or
-    /// a reader. A factory that has no state for this instance does nothing; other instances and shared residency state
-    /// stay intact.</summary>
-    /// <param name="instance">The instance whose outputs were forgotten.</param>
-    void OnOutputsForgotten(string instance) { }
+    /// <summary>Drops everything the factory keeps for an instance under <paramref name="generation"/> or an earlier
+    /// generation (<see cref="RenderGraphPackageRecorderContext.Generation"/>): the instance's node reset its retained
+    /// state because a span it was made under ended, or its unnamed graph was released. The runtime calls each registered
+    /// factory on the frame thread, at the frame's latch, before the instance renders again. State a factory keeps per
+    /// instance is also stamped with the generation it was made under and refused at use when the instance's generation
+    /// has moved, so this call frees memory early and a factory that misses it still fails closed. A factory that has no
+    /// state for this instance does nothing; other instances and shared residency state stay intact.</summary>
+    /// <param name="instance">The instance whose retained state ended.</param>
+    /// <param name="generation">The latest generation whose state is dropped.</param>
+    void DropGeneration(string instance, long generation) { }
     /// <summary>Starts a produced frame. The runtime calls it on the frame thread once a frame, before it asks any package
     /// whether an instance is unchanged and before any instance renders.</summary>
     /// <param name="context">The host's frame context of the frame being produced.</param>
@@ -509,7 +511,12 @@ public readonly record struct RenderGraphPackageRegion(string Name, int ByteCoun
 /// <see langword="null"/> for a package that runs as one pass.</param>
 /// <param name="Dispatch">The pass's dispatch shape, or <see langword="null"/> for one invocation per pixel of its
 /// extent.</param>
-public sealed record RenderGraphPackageRecorderContext(string Instance, string Pass, string Package, IGpuDeviceContext Device, GpuDeviceServices Services, GpuPassPipelineCache Pipelines, bool HostsOnDirectX, int InFlightFrames, uint Width, uint Height, IReadOnlyList<ShaderPipelineResource> Inputs, IReadOnlyList<ShaderPipelineResource> Outputs, ShaderPipelineParameterLayout Parameters, string? Part = null, ShaderPipelineDispatch? Dispatch = null);
+public sealed record RenderGraphPackageRecorderContext(string Instance, string Pass, string Package, IGpuDeviceContext Device, GpuDeviceServices Services, GpuPassPipelineCache Pipelines, bool HostsOnDirectX, int InFlightFrames, uint Width, uint Height, IReadOnlyList<ShaderPipelineResource> Inputs, IReadOnlyList<ShaderPipelineResource> Outputs, ShaderPipelineParameterLayout Parameters, string? Part = null, ShaderPipelineDispatch? Dispatch = null) {
+    /// <summary>Gets the generation of the instance's retained state, which its node advances at each withdrawal reset;
+    /// a result the recorder completes after its frame is recorded against it (<see cref="RenderGraphSlotResults{T}"/>).
+    /// A context no node created holds a generation of its own that never advances.</summary>
+    public RenderGraphGeneration Generation { get; init; } = new();
+}
 /// <summary>What an external producer is created for: one external instance, on one device.</summary>
 /// <param name="Instance">The instance's name.</param>
 /// <param name="Package">The package id the instance names.</param>

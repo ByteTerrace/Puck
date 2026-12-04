@@ -20,7 +20,7 @@ public static class HostPromises {
     /// mark.</summary>
     /// <param name="root">The shared lease directory.</param>
     /// <param name="processId">The World's process id.</param>
-    /// <param name="startTicks">The World's start ticks (<see cref="ProcessInspection.StartTicks"/>).</param>
+    /// <param name="startTicks">The World's start ticks (<see cref="Puck.Hosting.ProcessInspection.StartTicks(int)"/>).</param>
     /// <param name="bytes">The host bytes the World has promised and not yet allocated, zero or more.</param>
     public static void Mark(string root, int processId, long startTicks, long bytes) =>
         ProcessMarks.Write(directory: Directory(root: root), processId: processId, startTicks: startTicks, contents: bytes.ToString(provider: CultureInfo.InvariantCulture));

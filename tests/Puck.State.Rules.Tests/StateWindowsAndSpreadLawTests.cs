@@ -443,14 +443,14 @@ public sealed class StateWindowsAndSpreadLawTests {
             }
         }
 
-        // 2. Stratified dealer shuffle over a 16-card deck ordered in 4 suits of 4 cards.
+        // 2. Stratified dealer shuffle over a 16-card keyed deck whose cells carry 4 suits of 4 cards.
         var deckCells = Enumerable.Range(0, 16)
             .Select(i => TransformFixture.Cell($"c{i}", (i / 4L)))
             .ToArray();
         var section = new StateSection(
             Rows: [
                 new StateRow(Name: TransformFixture.Name("tokens"), Kind: CellKind.Int, Capacity: 16, Domain: StateDomain.Keys.Instance, Cells: deckCells),
-                new StateRow(Name: TransformFixture.Name("deck"), Kind: CellKind.Int, Capacity: 16, Domain: new StateDomain.KeysOf(TransformFixture.Name("tokens"), Ordered: true), Cells: deckCells),
+                new StateRow(Name: TransformFixture.Name("deck"), Kind: CellKind.Int, Capacity: 16, Domain: new StateDomain.KeysOf(TransformFixture.Name("tokens")), Cells: deckCells),
                 new StateRow(Name: TransformFixture.Name("stratRng"), Kind: CellKind.Int, Draw: new Draw(Source: TransformFixture.Name("stratStream"), Timing: DrawTiming.Event)),
                 new StateRow(Name: TransformFixture.Name("ldRng"), Kind: CellKind.Int, Draw: new Draw(Source: TransformFixture.Name("ldStream"), Timing: DrawTiming.Event)),
                 new StateRow(Name: TransformFixture.Name("uniRng"), Kind: CellKind.Int, Draw: new Draw(Source: TransformFixture.Name("uniformStream"), Timing: DrawTiming.Event)),

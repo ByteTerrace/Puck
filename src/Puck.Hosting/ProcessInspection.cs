@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace Puck.Cli;
+namespace Puck.Hosting;
 
 /// <summary>Reads another process's parent and command line through the operating system's cheap queries (ntdll on Windows,
 /// <c>/proc</c> on Linux), and judges ancestry from them. It starts no process, so inspecting is never itself heavy work.
-/// Its private residency is <see cref="Puck.Hosting.HostMemory.PrivateResidentBytes"/>.</summary>
+/// It lives beside the hosts rather than the CLI because a World judges its own ancestry too: whether it runs beneath the
+/// quiet reservation a measurement start took (<see cref="QuietReservation"/>). Its private residency is
+/// <see cref="HostMemory.PrivateResidentBytes"/>.</summary>
 public static partial class ProcessInspection {
     private const uint ProcessBasicInformation = 0;
     private const uint ProcessCommandLineInformation = 60;
@@ -86,6 +88,17 @@ public static partial class ProcessInspection {
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)) { }
         return false;
     }
+    /// <summary>Whether the named process, with the given start ticks, is this process or a live ancestor of it: the test a
+    /// reading uses to learn whether it runs under a reservation its own process or a parent holds.</summary>
+    /// <param name="pid">The candidate's process id.</param>
+    /// <param name="ticks">The candidate's start ticks (<see cref="StartTicks(int)"/>), which guard against a recycled id.</param>
+    /// <returns>Whether the candidate is this process or reached by walking its parents.</returns>
+    public static bool IsSelfOrAncestor(int pid, long ticks) {
+        if (pid == Environment.ProcessId) {
+            try { return (StartTicks(processId: pid) == ticks); } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)) { return false; }
+        }
+        return IsAncestor(pid: pid, ticks: ticks);
+    }
     /// <summary>Reads the identity a process keeps for its whole life: with its id it names the process, and a recycled id never
     /// repeats it. Every holder file, mark and ancestry check compares this one reading across processes, so none may read
     /// the start time another way: on Linux <see cref="System.Diagnostics.Process.StartTime"/> is the wall clock less the
@@ -112,6 +125,15 @@ public static partial class ProcessInspection {
 
         return process.StartTime.ToUniversalTime().Ticks;
     }
+    /// <summary>Reads the same identity as <see cref="StartTicks(int)"/> from a process object a caller already holds, which
+    /// spares the process lookup a walk over every process would otherwise repeat for each one.</summary>
+    /// <param name="process">The process to read.</param>
+    /// <returns>The process's start ticks, as <see cref="StartTicks(int)"/> returns them.</returns>
+    /// <exception cref="ArgumentException">The process is not running (Linux).</exception>
+    /// <exception cref="InvalidOperationException">The platform cannot read the process's start, or it has exited.</exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">The system will not let this process read it.</exception>
+    public static long StartTicks(System.Diagnostics.Process process) =>
+        (OperatingSystem.IsLinux() ? StartTicks(processId: process.Id) : process.StartTime.ToUniversalTime().Ticks);
     // The fields of /proc/<pid>/stat after the command name, which may hold spaces and parentheses, so they are read after its
     // last ')': index 0 is the state (field 3), 1 the parent id (field 4), 19 the start (field 22).
     private static string[] StatFields(int processId) {

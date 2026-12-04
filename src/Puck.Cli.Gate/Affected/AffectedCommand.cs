@@ -97,8 +97,7 @@ public static class AffectedCommand {
                 .Concat(second: manifest.Fixtures)
                 .OfType<string>()
                 .Select(selector: path => Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: repositoryRoot))],
-            Id: manifest.Id,
-            RequiresGpu: manifest.Requirements.Contains(value: "gpu", comparer: StringComparer.Ordinal)
+            Id: manifest.Id
         ))];
 
         return true;
@@ -296,18 +295,13 @@ public static class AffectedCommand {
         }
 
         // The canaries boot real Worlds, so they run only when asked for, after every CPU check, their legs side by side
-        // up to --gpu-jobs on the GPU. Parity takes the parity world it compares, and no live world is one, so a run
-        // that chooses parity names it without running it.
+        // up to --gpu-jobs on the GPU.
         if (
             gpu &&
             (plan.Canaries.Count > 0) &&
             (CliRoot.Invoke(args: ["canary", "--gpu-jobs", gpuJobs.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), .. plan.Canaries], root: root) != 0)
         ) {
             failed.Add(item: "canaries");
-        }
-
-        if (gpu && plan.Parity) {
-            Console.Error.WriteLine(value: "affected: parity is chosen but not run: no live world is a parity world; run `puck parity --world <file>` against one.");
         }
 
         if (failed.Count > 0) {
@@ -320,7 +314,7 @@ public static class AffectedCommand {
     }
 
     /// <summary>Writes a plan as the verb prints it: one line per chosen suite (<c>suite</c>), world (<c>test</c>, run with
-    /// <c>puck test</c>) and canary (<c>canary</c>), then the manifest and documentation checks, parity and baselines.</summary>
+    /// <c>puck test</c>) and canary (<c>canary</c>), then the manifest and documentation checks and baselines.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="into">The writer.</param>
     /// <exception cref="ArgumentNullException"><paramref name="plan"/> or <paramref name="into"/> is <see langword="null"/>.</exception>
@@ -352,10 +346,6 @@ public static class AffectedCommand {
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsLinksArguments)}");
         }
 
-        if (plan.Parity) {
-            into.WriteLine(value: "parity");
-        }
-
         foreach (var baseline in plan.Baselines) {
             into.WriteLine(value: $"baseline {baseline.Name}");
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: baseline.CheckArguments())}");
@@ -364,7 +354,7 @@ public static class AffectedCommand {
     }
 
     /// <summary>Writes a plan as <c>puck affected --json</c> does: one record of what was compared, then one per chosen item
-    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-links, parity,
+    /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-links,
     /// baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="changed">The changed files the plan was read from.</param>
@@ -383,7 +373,6 @@ public static class AffectedCommand {
         foreach (var canary in plan.Canaries) { output.Write(record: Item(kind: "canary", name: canary)); }
         foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(ids: plan.CanaryChecks))); }
         if (plan.DocsLinks) { output.Write(record: Item(kind: "docs-links", name: null, command: DocsLinksArguments)); }
-        if (plan.Parity) { output.Write(record: Item(kind: "parity", name: null)); }
         foreach (var baseline in plan.Baselines) { output.Write(record: Item(kind: "baseline", name: baseline.Name, command: baseline.CheckArguments())); }
     }
     private static int Run(string? since, string? mergeBase, bool run, bool gpu, int gpuJobs, int suiteJobs, bool json, RootCommand root) {
@@ -395,7 +384,7 @@ public static class AffectedCommand {
             gpu &&
             !run
         ) {
-            return CliExit.Refuse(verb: Verb, what: "--gpu", why: "adds the canaries and parity to what --run runs, so it needs --run.");
+            return CliExit.Refuse(verb: Verb, what: "--gpu", why: "adds the canaries to what --run runs, so it needs --run.");
         }
 
 
@@ -470,7 +459,7 @@ public static class AffectedCommand {
               graph document declares with their includes. A file deleted since --since is reached by
               the canaries whose documents named it in the base's tree. Every canary is chosen when a
               changed file belongs to a project the World executable is built from, since each canary
-              boots that build. Parity is chosen with any GPU canary.
+              boots that build.
               A restore lock reaches its own project's suite alone, and every canary
               only when its project is one the World is built from. Build infrastructure (build/,
               Directory.Build.*, Directory.Packages.props, global.json, Puck.slnx, NuGet.config)
@@ -504,8 +493,7 @@ public static class AffectedCommand {
               tests of up to --suite-jobs of them at once; a heavy suite starts first and waits on the
               machine-wide heavy-suite admission before its run. Each suite prints its verdict and wall
               time as it ends. It then runs the worlds. --run --gpu then runs the chosen canaries, up to
-              --gpu-jobs legs on the GPU at once, and names parity when it is chosen without running it:
-              puck parity takes the parity world it compares. Baseline checks run only through puck gate.
+              --gpu-jobs legs on the GPU at once. Baseline checks run only through puck gate.
 
               Exit codes: 0 planned or every chosen check passed, 1 a chosen check failed, 2 refused.
             """);

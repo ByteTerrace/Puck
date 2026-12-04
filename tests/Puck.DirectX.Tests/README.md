@@ -29,8 +29,8 @@ naming `ID3D12Resource`, and a teardown that leaks nothing must print no
 `[d3d12-debug]` line at all. The spike's plan-built root signatures and a film
 grain set create with no `[d3d12-debug]` line. These run alone, because
 turning the debug layer on removes every device the process already holds.
-Beyond that the suite says nothing about driver behavior; cross-backend
-rendering is checked by `puck parity`.
+Beyond that the suite says nothing about driver behavior, and no automated
+check compares rendering across backends.
 
 ## Verification
 

@@ -27,13 +27,15 @@ public sealed partial class WorldRuleHost {
     private sealed class GrowthAdmission(StateArena arena, WorldRuleHost host) {
         private readonly WeakReference<WorldRuleHost> m_host = new(target: host);
 
-        public string? Admit(ArenaLayout proposed) => (m_host.TryGetTarget(target: out var target) ? target.AdmitGrowth(arena: arena, proposed: proposed) : null);
+        public string? Admit(ArenaReservation proposed) => (m_host.TryGetTarget(target: out var target) ? target.AdmitGrowth(arena: arena, proposed: proposed) : null);
     }
-    private string? AdmitGrowth(StateArena arena, ArenaLayout proposed) {
+    // A reservation is priced by the rows it changes (ArenaReservation.Work), so growing one row costs what that row
+    // adds however large the arena is.
+    private string? AdmitGrowth(StateArena arena, ArenaReservation proposed) {
         BeginGrowthTick(engineTick: Host.CompletedEngineTicks);
         var spent = (arena.ReservationWorkCharged - m_growthWorkStart);
 
         // Earlier growth in an open scope may also need rolling back after this proposal.
-        return m_growthCompilation?.RefuseReservation(growthWork: (2L * (spent + StateArena.ReservationWork(layout: proposed))));
+        return m_growthCompilation?.RefuseReservation(growthWork: (2L * (spent + proposed.Work)));
     }
 }

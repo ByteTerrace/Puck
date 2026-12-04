@@ -307,12 +307,13 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
         set => Volatile.Write(location: ref m_machines, value: value);
     }
 
-    private WorldRelayedSession[]? m_sessions;
+    private WorldRelayedSessionTable? m_sessions;
 
-    /// <summary>Gets what each screen of this authority's world observes, as its observation stream last relayed it
-    /// (<see cref="WorldSessionRelay"/>), or <see langword="null"/> before the stream relayed any. Each table replaces the
-    /// last whole. Safe from any thread.</summary>
-    public IReadOnlyList<WorldRelayedSession>? Sessions => Volatile.Read(location: ref m_sessions);
+    /// <summary>Gets what each screen of this authority's world observes, as its observation stream last relayed it in
+    /// the span it holds now (<see cref="WorldSessionRelay"/>), with the stamp it came under; <see langword="null"/>
+    /// before the stream relayed one in that span. Each table replaces the last whole, and every move of the stream's
+    /// span drops the one it held. Safe from any thread.</summary>
+    public WorldRelayedSessionTable? Sessions => Volatile.Read(location: ref m_sessions);
     /// <summary>Gets the number of deliveries recorded while the host's boundary window was closed and not yet replayed.</summary>
     public int PendingDeliveries => m_outbox.PendingRecords;
 
@@ -849,6 +850,8 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             bodies = new WorldSnapshotReceiver();
             replica = null;
             replicaVersion = default;
+            // What the ended span's screens observed says nothing of the next span's: its stream relays the table again.
+            Volatile.Write(location: ref m_sessions, value: null);
         });
 
         observed.Session = ingress;
@@ -1125,7 +1128,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                         break;
                     }
                 case WorldFederationResponse.Sessions: {
-                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out _, body: out var sessionBody, failure: out var sessionFailure)) {
+                        if (!Admits(opens: false, record: frame.Body.Span, stamp: out var sessionStamp, body: out var sessionBody, failure: out var sessionFailure)) {
                             if (m_narrationHub is { HasNarrationSink: true }) {
                                 m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' refused a session table ({sessionFailure})]");
                             }
@@ -1133,7 +1136,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
                             return false;
                         }
                         if (WorldSessionRelay.TryDecode(body: sessionBody, failure: out var unread, sessions: out var sessions)) {
-                            Volatile.Write(location: ref m_sessions, value: sessions);
+                            Volatile.Write(location: ref m_sessions, value: new WorldRelayedSessionTable(Sessions: sessions!, Stamp: sessionStamp));
                             WorldProjectionWork.Count(kind: WorldProjectionWork.SessionTablesAdopted);
                         } else if (m_narrationHub is { HasNarrationSink: true }) {
                             m_narrationHub.Narrate(channel: "world.projection", text: $"[world.projection: remote observer '{Endpoint}' could not read a session table ({unread})]");

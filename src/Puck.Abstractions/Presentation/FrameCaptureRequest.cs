@@ -27,6 +27,10 @@ public sealed record FrameCaptureResult(string Path, Exception? Error, ulong? Ti
     /// <summary>Gets a presented burst's per-pixel luma range over its frames, or <see langword="null"/> for a capture of
     /// fewer than two frames, a settled capture and one that failed.</summary>
     public PresentedFrameRange? Range { get; init; }
+    /// <summary>Gets the label of the frame the image was rendered under, which a reader that keeps the image checks
+    /// against its latch each time it reads it; <see cref="DeliveryLabel.Unclassified"/> when the server names none, which
+    /// such a reader refuses.</summary>
+    public DeliveryLabel Label { get; init; }
 }
 /// <summary>One process-local capture request, forwarded unchanged through a render chain. Arming and serving
 /// happen on the render host's pump. Workers may await <see cref="Completion"/>; cancelling that wait does not
@@ -300,12 +304,14 @@ public sealed class FrameCaptureRequest {
     /// served; <see langword="null"/> when the server names none.</param>
     /// <param name="frame">The serving node's ordinal of the frame that rendered that image
     /// (<see cref="FrameCaptureResult.Frame"/>); <see langword="null"/> when the server counts none.</param>
+    /// <param name="label">The label of the frame that rendered that image (<see cref="FrameCaptureResult.Label"/>);
+    /// unclassified when the server names none.</param>
     /// <returns>The terminal result, including any writer exception.</returns>
     /// <exception cref="InvalidOperationException">Another owner already claimed or refused this request, or the request
     /// is presented.</exception>
     /// <exception cref="DeviceLostException">Readback lost the graphics device. Completion contains the same
     /// failure before this signal is rethrown for host recovery.</exception>
-    public FrameCaptureResult Write(Action<string> writer, ulong? tick = null, ulong? frame = null) {
+    public FrameCaptureResult Write(Action<string> writer, ulong? tick = null, ulong? frame = null, DeliveryLabel label = default) {
         ArgumentNullException.ThrowIfNull(writer);
         if (Mode != FrameCaptureMode.Settled) {
             throw new InvalidOperationException(message: "A presented capture is served by the render-graph runtime, one presented frame at a time.");
@@ -332,7 +338,7 @@ public sealed class FrameCaptureRequest {
                 exception,
                 tick,
                 frame
-            ) { MeasurementStamp = MeasurementStamp });
+            ) { Label = label, MeasurementStamp = MeasurementStamp });
             throw;
         } catch (Exception exception) {
             error = exception;
@@ -343,7 +349,7 @@ public sealed class FrameCaptureRequest {
             error,
             tick,
             frame
-        ) { MeasurementStamp = MeasurementStamp };
+        ) { Label = label, MeasurementStamp = MeasurementStamp };
 
         m_completion.SetResult(result: result);
         return result;

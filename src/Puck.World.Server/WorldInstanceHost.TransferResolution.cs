@@ -1169,66 +1169,83 @@ public sealed partial class WorldInstanceHost {
         }
     }
 
-    /// <summary>Resolves a shared presentation consumer from one running source instance through the same scoped
-    /// session identity portal entry uses. Presentation currently has no viewer identity, so only global
-    /// destinations are admissible. Persisted destinations adopt an unambiguous running instance with the same
-    /// document origin before minting, preserving the "return means home" rule for a view as well as a traveler. A
-    /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
-    /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, keeping the
-    /// generation it resolved for the next ask, and one it starts answers as a new generation.</summary>
-    public bool TryResolveObservedDestination(WorldInstance source, string destinationName, out WorldInstance? target, out WorldSessionResolver.Resolved resolved, out bool pending, out string reason) {
-        ArgumentNullException.ThrowIfNull(argument: source);
-        ArgumentException.ThrowIfNullOrWhiteSpace(argument: destinationName);
+    // Whether a standing read (a followed row, a sky view, an adjacency's neighbour) of a destination finds no world to
+    // read and must start none: the destination does not start for reads (WorldDestination.Starts), and no generation
+    // this host resolved for it answers with a running instance or a held remote authority. The invariant is that a
+    // standing read never mints a generation or admits a document, so starting one world never starts every world its
+    // links reach; this is its one door, which both observed resolutions ask after adopting a running instance by origin
+    // and before the resolver can mint. A wait it answers holds until an instance starts or stops (StandingReadHeld), so
+    // a follower or a seam whose destination nothing runs costs a lookup a boundary, not a scan of the host's instances.
+    private bool StandingReadWaits(WorldDestination destination, string canonicalDocument, out string reason) {
+        if (destination.Starts ||
+            (m_resolver.TryGetActive(
+                destinationName: destination.Name.Value,
+                durability: destination.Durability,
+                referencedDocument: canonicalDocument,
+                resolved: out var active,
+                scopeKey: WorldSessionResolver.GlobalScopeKey
+            ) && (m_instances.ContainsKey(key: active.InstanceName) || m_remoteAuthorities.ContainsKey(key: active.InstanceName)))) {
+            reason = string.Empty;
+            return false;
+        }
+        reason = $"destination '{destination.Name.Value}' is not running, and a standing read starts nothing (its destinations row's starts)";
+        m_standingWaits[(destination.Name.Value, canonicalDocument)] = (m_runningRevision, reason);
+        return true;
+    }
+    // Whether a standing read of the destination already waited since the last instance started or stopped.
+    private bool StandingReadHeld(WorldDestination destination, string canonicalDocument, out string reason) {
+        if (!destination.Starts && m_standingWaits.TryGetValue(key: (destination.Name.Value, canonicalDocument), value: out var wait) && (wait.Revision == m_runningRevision)) {
+            reason = wait.Reason;
+            return true;
+        }
+        reason = string.Empty;
+        return false;
+    }
+    // The running revision at which a standing read of each destination, by name and document, last found it not
+    // running, and why.
+    private readonly Dictionary<(string Destination, string Document), (long Revision, string Reason)> m_standingWaits = [];
 
-        target = null;
+    // The session an observation of a global destination reads, both observed resolutions' one path to it: the
+    // destination row and its reference, an unambiguous running instance of the document adopted before the resolver can
+    // mint a parallel generation (the boot authority reached on a quilt's closing edge, or a world a traveller started,
+    // so terrain, ghosts, a followed value and a later transfer converge on one identity), and, for a standing read, the
+    // wait in place of a start (StandingReadWaits). On success the generation may name no running instance yet, which the
+    // caller starts or connects.
+    private bool TryResolveObservedSession(WorldInstance source, string destinationName, bool standing, out WorldDestination destination, out string referencedDocument, out WorldSessionResolver.Resolved resolved, out bool waiting, out string reason) {
         resolved = default;
-        pending = false;
+        referencedDocument = string.Empty;
+        waiting = false;
 
-        if (WorldDefinitionRows.FindDestination(
-            destinations: source.Server.Definition.Destinations,
-            name: destinationName
-        ) is not { } destination) {
+        if (WorldDefinitionRows.FindDestination(destinations: source.Server.Definition.Destinations, name: destinationName) is not { } found) {
+            destination = null!;
             reason = $"destination '{destinationName}' names no destinations row";
-
             return false;
         }
-
+        destination = found;
         if (destination.Scope != WorldDestinationScope.Global) {
-            reason = "viewer-scoped destination on a shared screen surface awaits per-viewport binding work";
-
+            reason = $"destination '{destinationName}' is not global: an observation shared by every viewer reads one global destination";
             return false;
         }
-
-        if (WorldDefinitionRows.FindReference(
-            references: source.Server.Definition.References,
-            name: destination.Reference
-        ) is not { } reference) {
+        if (WorldDefinitionRows.FindReference(references: source.Server.Definition.References, name: destination.Reference) is not { } reference) {
             reason = $"destination '{destinationName}' names references row '{destination.Reference}', which does not exist";
-
             return false;
         }
 
-        var referencedDocument = ResolveReferenceDocument(
-            source: source,
-            neighbourKey: reference.NeighbourKey
-        );
+        referencedDocument = ResolveReferenceDocument(neighbourKey: reference.NeighbourKey, source: source);
         var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
 
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            !m_resolver.TryGetActive(
+        if (standing && StandingReadHeld(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
+            waiting = true;
+            return false;
+        }
+        if ((destination.Durability == WorldDestinationDurability.Persisted) && !m_resolver.TryGetActive(
             destinationName: destination.Name.Value,
             durability: destination.Durability,
-            scopeKey: WorldSessionResolver.GlobalScopeKey,
             referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
+            resolved: out _,
+            scopeKey: WorldSessionResolver.GlobalScopeKey
+        )) {
+            if (TryFindRunningInstanceByOrigin(ambiguous: out var ambiguousNames, documentPath: referencedDocument, matchedName: out var matchedName)) {
                 if (!m_resolver.TryAdopt(
                     destination: destination,
                     instanceName: matchedName,
@@ -1240,22 +1257,59 @@ public sealed partial class WorldInstanceHost {
                     return false;
                 }
             } else if (ambiguousNames is { Count: > 1 }) {
-                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching {ambiguousNames.Count} running instances [{string.Join(
-                    separator: ",",
-                    values: ambiguousNames
-                )}] by origin — ambiguous, refused rather than adopting one arbitrarily";
-
+                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching {ambiguousNames.Count} running instances [{string.Join(separator: ",", values: ambiguousNames)}] by origin — ambiguous, refused rather than adopting one arbitrarily";
                 return false;
             }
         }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            referencedDocument: canonicalDocument,
+        if (standing && StandingReadWaits(canonicalDocument: canonicalDocument, destination: destination, reason: out reason)) {
+            waiting = true;
+            return false;
+        }
+        return m_resolver.TryResolve(
             cohort: [],
+            destination: destination,
+            reason: out reason,
+            referencedDocument: canonicalDocument,
             resolved: out resolved,
-            reason: out reason
+            sourceDefinition: source.Server.Definition
+        );
+    }
+
+    /// <summary>Resolves a shared presentation consumer from one running source instance through the same scoped
+    /// session identity portal entry uses. Presentation currently has no viewer identity, so only global
+    /// destinations are admissible. Persisted destinations adopt an unambiguous running instance with the same
+    /// document origin before minting, preserving the "return means home" rule for a view as well as a traveler. A
+    /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
+    /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, keeping the
+    /// generation it resolved for the next ask, and one it starts answers as a new generation. A standing read (a sky
+    /// view) starts no destination whose row does not start for reads (<see cref="WorldDestination.Starts"/>): it
+    /// answers <see langword="false"/> with <paramref name="waiting"/> set until something else runs it.</summary>
+    /// <param name="source">The observing instance.</param>
+    /// <param name="destinationName">The observing document's destinations row.</param>
+    /// <param name="standing">Whether the read is a standing one, which a world holds for as long as it runs, rather than
+    /// a window that opens and closes.</param>
+    /// <param name="target">The running destination, on success.</param>
+    /// <param name="resolved">The session identity it resolved to, on success.</param>
+    /// <param name="pending">Whether the destination's document is still being admitted.</param>
+    /// <param name="waiting">Whether a standing read found the destination not running and started nothing.</param>
+    /// <param name="reason">The refusal, or why the read waits.</param>
+    /// <returns><see langword="true"/> when a running destination answers.</returns>
+    public bool TryResolveObservedDestination(WorldInstance source, string destinationName, bool standing, out WorldInstance? target, out WorldSessionResolver.Resolved resolved, out bool pending, out bool waiting, out string reason) {
+        ArgumentNullException.ThrowIfNull(argument: source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: destinationName);
+
+        target = null;
+        pending = false;
+
+        if (!TryResolveObservedSession(
+            destination: out var destination,
+            destinationName: destinationName,
+            reason: out reason,
+            referencedDocument: out var referencedDocument,
+            resolved: out resolved,
+            source: source,
+            standing: standing,
+            waiting: out waiting
         )) {
             return false;
         }
@@ -1308,11 +1362,13 @@ public sealed partial class WorldInstanceHost {
 
         return false;
     }
-    /// <summary>Remote-capable form of <see cref="TryResolveObservedDestination"/>. It resolves the same global
-    /// session but returns its projection contract instead of requiring a local <see cref="WorldInstance"/>. A
-    /// destination that is not running is admitted off the pump (<see cref="WorldDocumentAdmissions"/>): until its
-    /// admission answers, this answers <see langword="false"/> with <paramref name="pending"/> set, and the caller asks
-    /// again at a later boundary.</summary>
+    /// <summary>Remote-capable form of <see cref="TryResolveObservedDestination"/> for a standing read, an adjacency's
+    /// neighbour or a followed row's leader. It resolves the same global session but returns its projection contract
+    /// instead of requiring a local <see cref="WorldInstance"/>. A destination that is not running is started only when
+    /// its row starts for reads (<see cref="WorldDestination.Starts"/>); otherwise this answers <see langword="false"/>
+    /// until something else runs it, and the caller asks again at a later boundary. A destination it starts is admitted
+    /// off the pump (<see cref="WorldDocumentAdmissions"/>): until its admission answers, this answers
+    /// <see langword="false"/> with <paramref name="pending"/> set.</summary>
     public bool TryResolveObservedProjection(WorldInstance source, string destinationName, out string instanceName, out ulong generationId, out WorldDefinition? definition, out Func<IClientSink, IDisposable>? attach, out bool pending, out string reason) {
         instanceName = string.Empty;
         generationId = 0;
@@ -1320,76 +1376,15 @@ public sealed partial class WorldInstanceHost {
         attach = null;
         pending = false;
 
-        if (
-            (WorldDefinitionRows.FindDestination(
-            destinations: source.Server.Definition.Destinations,
-            name: destinationName
-        ) is not { } destination) ||
-            (destination.Scope != WorldDestinationScope.Global) ||
-            (WorldDefinitionRows.FindReference(
-            references: source.Server.Definition.References,
-            name: destination.Reference
-        ) is not { } reference)
-        ) {
-            reason = $"destination '{destinationName}' is absent, non-global, or names no reference";
-            return false;
-        }
-
-        var referencedDocument = ResolveReferenceDocument(
-            source: source,
-            neighbourKey: reference.NeighbourKey
-        );
-        var canonicalDocument = CanonicalDocumentIdentity(documentPath: referencedDocument);
-
-        // Observation is a first caller of the same persisted global session handoff uses. Adopt a matching
-        // already-running authority BEFORE TryResolve can mint a parallel generation—especially the boot authority
-        // reached on a quilt's closing edge. Terrain, ghosts, and later transfer must all converge on one identity.
-        if (
-            (destination.Durability == WorldDestinationDurability.Persisted) &&
-            m_resolver.TryDeriveScopeKey(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            cohort: [],
-            scopeKey: out var scopeKey,
-            reason: out _
-        ) &&
-            !m_resolver.TryGetActive(
-            destinationName: destination.Name.Value,
-            durability: destination.Durability,
-            scopeKey: scopeKey,
-            referencedDocument: canonicalDocument,
-            resolved: out _
-        )
-        ) {
-            if (TryFindRunningInstanceByOrigin(
-                ambiguous: out var ambiguousNames,
-                documentPath: referencedDocument,
-                matchedName: out var matchedName
-            )) {
-                m_resolver.TryAdopt(
-                    destination: destination,
-                    instanceName: matchedName,
-                    reason: out _,
-                    referencedDocument: canonicalDocument,
-                    resolved: out _,
-                    scopeKey: scopeKey
-                );
-            } else if (ambiguousNames is { Count: > 1 }) {
-                reason = $"destination '{destinationName}' resolves document '{reference.NeighbourKey}', matching several running authorities [{string.Join(
-                    separator: ",",
-                    values: ambiguousNames
-                )}]";
-                return false;
-            }
-        }
-
-        if (!m_resolver.TryResolve(
-            sourceDefinition: source.Server.Definition,
-            destination: destination,
-            referencedDocument: canonicalDocument,
-            cohort: [],
+        if (!TryResolveObservedSession(
+            destination: out var destination,
+            destinationName: destinationName,
+            reason: out reason,
+            referencedDocument: out var referencedDocument,
             resolved: out var resolved,
-            reason: out reason
+            source: source,
+            standing: true,
+            waiting: out _
         )) {
             return false;
         }

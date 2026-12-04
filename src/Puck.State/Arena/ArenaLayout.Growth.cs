@@ -1,55 +1,274 @@
 namespace Puck.State;
 
+/// <summary>Where one row's cells sit, and where the cell and vector sections end, at one moment: what a change of the
+/// row's room starts from and what a rewind of that change puts back exactly.</summary>
+/// <param name="Row">The row's catalog ordinal.</param>
+/// <param name="CellStart">The row's first cell slot.</param>
+/// <param name="CellCapacity">The cells the row reserves.</param>
+/// <param name="Extent">The slots the row holds from <paramref name="CellStart"/>, at least
+/// <paramref name="CellCapacity"/>.</param>
+/// <param name="VectorByteStart">A vector row's first component byte.</param>
+/// <param name="CellSlotCount">Where the cell section ends.</param>
+/// <param name="VectorByteCount">Where the vector section ends.</param>
+internal sealed record ArenaRowPlacement(int Row, int CellStart, int CellCapacity, int Extent, int VectorByteStart, int CellSlotCount, int VectorByteCount);
+/// <summary>One row's change of room: the placement it leaves and the one it takes.</summary>
+/// <param name="From">The placement before the change.</param>
+/// <param name="To">The placement after it.</param>
+internal readonly record struct ArenaPlacementStep(ArenaRowPlacement From, ArenaRowPlacement To) {
+    /// <summary>Gets the row the step changes.</summary>
+    public int Row => To.Row;
+    /// <summary>Gets a value indicating whether the row's cells change slots, which every position recorded against
+    /// the row follows.</summary>
+    public bool Moves => (From.CellStart != To.CellStart);
+}
+
 public sealed partial class ArenaLayout {
-    internal ArenaLayout WithCellCapacity(int rowOrdinal, int capacity) {
-        if ((capacity < 0) || (capacity > StateCapacity.MaxCellsPerRow) || !HasColumn(row: rowOrdinal, column: ArenaColumn.CellCapacity)) {
+    /// <summary>Gets a value indicating whether any stored row can change its room (a keyed or ordered row with no
+    /// authored capacity).</summary>
+    internal bool Grows { get; private set; }
+    /// <summary>Gets a value indicating whether every row sits where <see cref="Compact"/> would place it: true for a
+    /// built layout until a row's room first changes.</summary>
+    internal bool IsCompact { get; private set; }
+
+    /// <summary>Binds the layout to the one arena that stores it, which alone changes its placements.</summary>
+    /// <param name="owner">The arena.</param>
+    /// <param name="from">The arena the layout passes from, when an arena adopts another's storage whole.</param>
+    /// <exception cref="InvalidOperationException">Another arena stores the layout.</exception>
+    internal void Claim(object owner, object? from = null) {
+        if (!TryClaim(owner: owner, from: from)) {
+            throw new InvalidOperationException(message: "An arena layout belongs to the one arena that stores it; build a layout for each arena.");
+        }
+    }
+    /// <summary>Binds the layout to an arena unless another arena already stores it.</summary>
+    /// <param name="owner">The arena.</param>
+    /// <param name="from">The arena the layout passes from, when an arena adopts another's storage whole.</param>
+    /// <returns><see langword="true"/> when <paramref name="owner"/> now stores the layout.</returns>
+    internal bool TryClaim(object owner, object? from = null) {
+        if ((m_owner is not null) && !ReferenceEquals(objA: m_owner, objB: owner) && !ReferenceEquals(objA: m_owner, objB: from)) { return false; }
+        m_owner = owner;
+        return true;
+    }
+
+    /// <summary>Returns a row's current placement.</summary>
+    /// <param name="row">The row's catalog ordinal.</param>
+    internal ArenaRowPlacement PlacementOf(int row) {
+        ref readonly var layout = ref m_rows[row];
+
+        return new ArenaRowPlacement(Row: row, CellStart: layout.CellStart, CellCapacity: layout.CellCapacity, Extent: m_extents[row],
+            VectorByteStart: layout.VectorByteStart, CellSlotCount: CellSlotCount, VectorByteCount: VectorByteCount);
+    }
+
+    /// <summary>Plans a change of one row's room from a placement whose section ends already count the changes a
+    /// reservation planned before it. A row grows in place into its own room, or past it when its cells (and a vector
+    /// row's components) end where the sections end; otherwise it moves to the ends of both sections and its old slots
+    /// become a gap. A shrink keeps the row's room, so a later growth reuses it.</summary>
+    /// <param name="current">The row's placement as the step starts.</param>
+    /// <param name="capacity">The cells the row reserves after the step.</param>
+    /// <returns>The step.</returns>
+    /// <exception cref="InvalidOperationException">The row cannot change its room, or the capacity is outside a row's
+    /// cell ceiling.</exception>
+    internal ArenaPlacementStep Plan(ArenaRowPlacement current, int capacity) {
+        if ((capacity < 0) || (capacity > StateCapacity.MaxCellsPerRow) || !HasColumn(row: current.Row, column: ArenaColumn.CellCapacity) || !m_rows[current.Row].IsStored) {
             throw new InvalidOperationException(message: "Only a growable row can change its reserved cell room.");
         }
+        var dimensions = m_rows[current.Row].Dimensions;
+
+        if (capacity <= current.Extent) { return new(From: current, To: current with { CellCapacity = capacity }); }
+        if (((current.CellStart + current.Extent) == current.CellSlotCount) && ((dimensions == 0) || ((current.VectorByteStart + (current.Extent * dimensions)) == current.VectorByteCount))) {
+            return new(From: current, To: current with {
+                CellCapacity = capacity,
+                Extent = capacity,
+                CellSlotCount = checked(current.CellStart + capacity),
+                VectorByteCount = ((dimensions == 0) ? current.VectorByteCount : checked(current.VectorByteStart + (capacity * dimensions))),
+            });
+        }
+        return new(From: current, To: current with {
+            CellStart = current.CellSlotCount,
+            CellCapacity = capacity,
+            Extent = capacity,
+            VectorByteStart = ((dimensions == 0) ? current.VectorByteStart : current.VectorByteCount),
+            CellSlotCount = checked(current.CellSlotCount + capacity),
+            VectorByteCount = checked(current.VectorByteCount + (capacity * dimensions)),
+        });
+    }
+
+    /// <summary>Measures <see cref="Bytes"/> as it would stand after a run of planned steps, refusing a run that passes
+    /// <see cref="ArenaCapacity.MaxBytes"/>.</summary>
+    /// <param name="steps">The steps, in the order they apply.</param>
+    /// <returns>The bytes.</returns>
+    /// <exception cref="InvalidOperationException">The steps bring the arena past its byte ceiling.</exception>
+    internal long BytesAfter(ReadOnlySpan<ArenaPlacementStep> steps) {
+        if (steps.IsEmpty) { return Bytes; }
+        var positions = (long[])m_declaredPositions.Clone();
+        var cells = m_reservedCells;
+        var vectors = m_reservedVectorBytes;
+        var text = m_textSlots;
+
+        foreach (var step in steps) {
+            Account(cells: ref cells, positions: positions, row: step.Row, text: ref text, vectors: ref vectors, delta: (step.To.CellCapacity - step.From.CellCapacity));
+        }
+        var bytes = Measure(cellSlots: cells, declaredPositions: positions, textSlots: text, vectorBytes: vectors);
+
+        RequireFits(bytes: bytes, what: $"State row '{steps[^1].Row}' growth");
+        return bytes;
+    }
+
+    /// <summary>Moves one row to a planned placement: the one writer of a row's placement after the layout is built.
+    /// It changes that row's record, room and slot ownership and the section ends, and no other row's.</summary>
+    /// <param name="step">The step, whose <see cref="ArenaPlacementStep.From"/> is the row's current placement.</param>
+    /// <exception cref="InvalidOperationException">The step does not start where the row stands.</exception>
+    internal void Place(in ArenaPlacementStep step) {
+        var (from, to) = (step.From, step.To);
+        var row = to.Row;
+        ref var layout = ref m_rows[row];
+
+        if ((layout.CellStart != from.CellStart) || (layout.CellCapacity != from.CellCapacity) || (m_extents[row] != from.Extent)) {
+            throw new InvalidOperationException(message: $"A placement step for row {row} does not start where the row stands.");
+        }
+        if (m_rowOfCellSlot.Length < to.CellSlotCount) {
+            var owners = new int[Math.Max(val1: to.CellSlotCount, val2: (2 * m_rowOfCellSlot.Length))];
+
+            m_rowOfCellSlot.AsSpan(start: 0, length: CellSlotCount).CopyTo(destination: owners);
+            owners.AsSpan(start: CellSlotCount).Fill(value: -1);
+            m_rowOfCellSlot = owners;
+        }
+        if (step.Moves) {
+            m_rowOfCellSlot.AsSpan(start: from.CellStart, length: from.CellCapacity).Fill(value: -1);
+            m_rowOfCellSlot.AsSpan(start: to.CellStart, length: to.CellCapacity).Fill(value: row);
+        } else if (to.CellCapacity > from.CellCapacity) {
+            m_rowOfCellSlot.AsSpan(start: (to.CellStart + from.CellCapacity), length: (to.CellCapacity - from.CellCapacity)).Fill(value: row);
+        } else {
+            m_rowOfCellSlot.AsSpan(start: (to.CellStart + to.CellCapacity), length: (from.CellCapacity - to.CellCapacity)).Fill(value: -1);
+        }
+        layout = layout with { CellStart = to.CellStart, CellCapacity = to.CellCapacity, VectorByteStart = to.VectorByteStart };
+        m_extents[row] = to.Extent;
+        CellSlotCount = to.CellSlotCount;
+        VectorByteCount = to.VectorByteCount;
+        Account(cells: ref m_reservedCells, positions: m_declaredPositions, row: row, text: ref m_textSlots, vectors: ref m_reservedVectorBytes, delta: (to.CellCapacity - from.CellCapacity));
+        Bytes = Measure(cellSlots: m_reservedCells, declaredPositions: m_declaredPositions, textSlots: m_textSlots, vectorBytes: m_reservedVectorBytes);
+        IsCompact = false;
+    }
+
+    // What Bytes measures moves with a row's capacity: the cell slots, the row's cell-indexed optional columns, its text
+    // slots and its vector components.
+    private void Account(ref long cells, long[] positions, int row, ref long text, ref long vectors, int delta) {
+        ref readonly var layout = ref m_rows[row];
+
+        cells += delta;
+        vectors += ((long)delta * layout.Dimensions);
+        if (layout.Kind == CellKind.Text) { text += delta; }
+        foreach (var column in ArenaColumns.All) {
+            if (IsOptional(column: column) && (ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell) && HasColumn(row: row, column: column)) {
+                positions[(int)column] += delta;
+            }
+        }
+    }
+
+    /// <summary>Builds the layout a fresh build would give these rows at the given capacities: every column one
+    /// contiguous run, no gap and no room past a row's capacity.</summary>
+    /// <param name="capacities">One capacity per row ordinal, or <see langword="null"/> for each row's current one.</param>
+    /// <returns>A new layout no arena stores yet.</returns>
+    /// <exception cref="InvalidOperationException">The capacities bring the arena past its byte ceiling.</exception>
+    internal ArenaLayout Compact(IReadOnlyList<int>? capacities = null) {
         var rows = (ArenaRowLayout[])m_rows.Clone();
-        rows[rowOrdinal] = rows[rowOrdinal] with { CellCapacity = capacity };
-        var columns = new ArenaColumnRange[m_columns.Length];
         var cells = 0;
         var vectors = 0;
-        for (var index = 0; index < columns.Length; index++) {
-            var column = m_columns[index];
-            var first = cells;
-            for (var member = column.FirstRow; member < column.FirstRow + column.RowCount; member++) {
-                var ordinal = m_columnRows[member];
-                var row = rows[ordinal];
-                if (!row.IsStored) { continue; }
-                rows[ordinal] = row with { CellStart = cells, VectorByteStart = vectors };
-                cells = checked(cells + row.CellCapacity);
-                vectors = checked(vectors + row.CellCapacity * row.Dimensions);
-            }
-            columns[index] = column with { FirstCell = first, CellCount = cells - first };
+
+        foreach (var ordinal in m_columnRows) {
+            var row = rows[ordinal];
+
+            if (!row.IsStored) { continue; }
+            var capacity = (capacities?[ordinal] ?? row.CellCapacity);
+
+            rows[ordinal] = row with { CellStart = cells, CellCapacity = capacity, VectorByteStart = ((row.Dimensions > 0) ? vectors : 0) };
+            cells = checked(cells + capacity);
+            vectors = checked(vectors + (capacity * row.Dimensions));
         }
-        var positions = new long[ArenaColumns.All.Length];
-        var arrayBytes = 0L;
-        var textSlots = 0L;
-        foreach (var row in rows) {
-            if (row.Kind == CellKind.Text) { textSlots += row.CellCapacity; }
-            foreach (var column in ArenaColumns.All) {
-                if (IsOptional(column: column) && row.HasColumn(column: column)) {
-                    positions[(int)column] += ArenaColumns.Space(column: column) == ArenaIndexSpace.Cell ? row.CellCapacity : 1;
-                    arrayBytes += 3L * ArrayOverheadBytes;
-                }
-            }
-        }
-        RequireFits(declaredPositions: positions, columnArrayBytes: arrayBytes, what: $"State row '{rowOrdinal}' growth", cellSlots: cells, textSlots: textSlots, rowCount: RowCount,
-            maskWords: MaskWordCount, laneSlots: LaneSlotCount, laneRoster: LaneRosterCount, poolCount: m_poolCount, poolWords: m_poolWordCount, vectorBytes: vectors);
         var owners = new int[cells];
+
         foreach (var row in rows) {
             if (row.IsStored) { owners.AsSpan(start: row.CellStart, length: row.CellCapacity).Fill(value: row.Ordinal); }
         }
-        return new ArenaLayout(rows: rows, rowColumns: m_rowColumns, columns: columns, columnRows: m_columnRows, rowOfCellSlot: owners,
+        var compact = new ArenaLayout(rows: rows, rowColumns: m_rowColumns, columns: m_columns, columnRows: m_columnRows, rowOfCellSlot: owners,
             rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase, dependents: m_dependents, codeDependents: m_codeDependents,
             cellSlotCount: cells, vectorByteCount: vectors, laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount,
             poolCount: m_poolCount, poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
+
+        RequireFits(bytes: compact.Bytes, what: "The restored reservations");
+        return compact;
     }
 
-    internal ArenaJournalEntry Remap(ArenaJournalEntry entry, ArenaLayout next) {
-        if (ArenaColumns.Space(column: entry.Column) != ArenaIndexSpace.Cell) { return entry; }
-        var row = RowOf(column: entry.Column, index: entry.Index);
-        return entry with { Index = next[row].CellStart + entry.Index - m_rows[row].CellStart };
+    /// <summary>Copies the layout, placements and room included, for a caller that plans and checks a reservation
+    /// before the arena that owns this layout applies it.</summary>
+    /// <returns>A new layout no arena stores.</returns>
+    internal ArenaLayout Detach() {
+        var copy = new ArenaLayout(rows: (ArenaRowLayout[])m_rows.Clone(), rowColumns: m_rowColumns, columns: m_columns, columnRows: m_columnRows,
+            rowOfCellSlot: (int[])m_rowOfCellSlot.Clone(), rowOfLaneSlot: m_rowOfLaneSlot, rowOfMaskWord: m_rowOfMaskWord, laneRosterBase: m_laneRosterBase,
+            dependents: m_dependents, codeDependents: m_codeDependents, cellSlotCount: CellSlotCount, vectorByteCount: VectorByteCount,
+            laneSlotCount: LaneSlotCount, laneRosterCount: LaneRosterCount, maskWordCount: MaskWordCount, poolCount: m_poolCount,
+            poolWordCount: m_poolWordCount, spaces: m_spaces, options: Options);
+
+        m_extents.CopyTo(array: copy.m_extents, index: 0);
+        copy.IsCompact = IsCompact;
+        return copy;
+    }
+
+    /// <summary>Returns where a position of one layout stands in another over the same rows: a cell slot keeps its
+    /// offset in its row, and every other position is unchanged.</summary>
+    /// <param name="column">The position's column.</param>
+    /// <param name="index">The position in this layout.</param>
+    /// <param name="next">The layout to read it in.</param>
+    /// <returns>The position in <paramref name="next"/>.</returns>
+    internal int Translate(ArenaColumn column, int index, ArenaLayout next) {
+        if (ArenaColumns.Space(column: column) != ArenaIndexSpace.Cell) { return index; }
+        var row = RowOf(column: column, index: index);
+
+        return ((next[row].CellStart + index) - m_rows[row].CellStart);
+    }
+}
+
+/// <summary>Re-addresses a recorded position for a change of placement: the one rule every holder of recorded
+/// positions (the journal, the change window, a retained undo turn) follows, including what each does with a position
+/// the change drops. A struct, so a holder's loop over its entries inlines it.</summary>
+internal interface IArenaEntryMap {
+    /// <summary>Returns where a recorded entry stands in the new placement.</summary>
+    /// <param name="entry">The entry as recorded.</param>
+    /// <param name="mapped">The entry with its position moved, or unchanged when its position did not move.</param>
+    /// <returns><see langword="false"/> when the change drops the entry's position: a cell at or past its row's new
+    /// capacity, which no row holds afterwards.</returns>
+    bool TryMap(ArenaJournalEntry entry, out ArenaJournalEntry mapped);
+}
+/// <summary>A whole layout replaced by another over the same rows: every cell keeps its offset in its row, and a cell
+/// past its row's capacity in <paramref name="next"/> is dropped.</summary>
+/// <param name="previous">The layout the entries were recorded in.</param>
+/// <param name="next">The layout they are read in.</param>
+internal readonly struct ArenaLayoutMap(ArenaLayout previous, ArenaLayout next) : IArenaEntryMap {
+    /// <inheritdoc/>
+    public bool TryMap(ArenaJournalEntry entry, out ArenaJournalEntry mapped) {
+        mapped = entry;
+        if (ArenaColumns.Space(column: entry.Column) != ArenaIndexSpace.Cell) { return true; }
+        var row = previous.RowOf(column: entry.Column, index: entry.Index);
+
+        if ((row < 0) || ((entry.Index - previous[row].CellStart) >= next[row].CellCapacity)) { return false; }
+        mapped = (entry with { Index = previous.Translate(column: entry.Column, index: entry.Index, next: next) });
+        return true;
+    }
+}
+/// <summary>One row's change of room: a cell in its old slots [<paramref name="from"/>, <paramref name="from"/> +
+/// <paramref name="length"/>) keeps its offset from <paramref name="to"/> while that offset is below
+/// <paramref name="kept"/>, and is dropped past it; every other position stays.</summary>
+/// <param name="from">The row's old first cell slot.</param>
+/// <param name="length">The cells the row held there.</param>
+/// <param name="to">The row's new first cell slot.</param>
+/// <param name="kept">The cells the row keeps: the lesser of its old and new capacities.</param>
+internal readonly struct ArenaRowStepMap(int from, int length, int to, int kept) : IArenaEntryMap {
+    /// <inheritdoc/>
+    public bool TryMap(ArenaJournalEntry entry, out ArenaJournalEntry mapped) {
+        var offset = (entry.Index - from);
+
+        mapped = entry;
+        if ((ArenaColumns.Space(column: entry.Column) != ArenaIndexSpace.Cell) || (((uint)offset) >= ((uint)length))) { return true; }
+        mapped = (entry with { Index = (to + offset) });
+        return (offset < kept);
     }
 }

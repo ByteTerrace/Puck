@@ -62,18 +62,23 @@ public readonly record struct SettledEnds(bool Applies, string? Opening, string?
 /// <summary>
 /// The provenance every reading carries, so a reading says plainly what it was taken from and whether it can be trusted:
 /// the build its binaries came from (<see cref="BuildStamp"/>), where the checkout stands, the machine and device, the
-/// foreign load over the window (<see cref="ForeignLoad"/>), and whether its subject was settled at both ends. A reading over
-/// the foreign-load limit, with an unknown load, or not settled at both ends is partial (<see cref="Usable"/> is false): it
-/// prints <c>PARTIAL</c> first and is never a verdict. A comparison refuses two readings whose provenance differs on
+/// foreign load over the window (<see cref="ForeignLoad"/>), whether its subject was settled at both ends, and for a timing
+/// reading whether its whole window was quiet (<see cref="QuietWindow"/>). A reading over the foreign-load limit, with an
+/// unknown load, a timing reading whose window was not quiet, or one not settled at both ends is partial
+/// (<see cref="Usable"/> is false): it prints <c>PARTIAL, no verdict:</c> first and is never a verdict. Every way to stamp a
+/// reading (<see cref="Since"/>, <see cref="Of"/>, <see cref="ReadingWindow.Close"/>) asks whether it is a timing, so no
+/// instrument can stamp a timing without the quiet test. A comparison refuses two readings whose provenance differs on
 /// anything but the change under test (<see cref="Differences"/>).
 /// </summary>
 /// <param name="Build">The build the reading's binaries came from.</param>
 /// <param name="Checkout">Where the checkout the reading ran in stands, or <see langword="null"/> outside one.</param>
 /// <param name="Machine">The machine: its name, operating system and logical processors.</param>
 /// <param name="Device">The device profile the reading ran under, or <see langword="null"/> when none applies or is known.</param>
-/// <param name="Load">The foreign load over the window.</param>
+/// <param name="Load">The foreign load over the window, judged above the quiet reservation's baseline for a timing.</param>
 /// <param name="Settled">Whether the reading's subject was settled at both ends.</param>
-public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Checkout, string Machine, string? Device, ForeignLoad Load, SettledEnds Settled) {
+/// <param name="Quiet">Whether a timing reading's whole window was quiet, or <see langword="null"/> for a reading that is not
+/// a timing (a count, a capture), which the quiet test does not apply to.</param>
+public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Checkout, string Machine, string? Device, ForeignLoad Load, SettledEnds Settled, QuietWindow? Quiet = null) {
     /// <summary>The prefix every partial reading's provenance line starts with.</summary>
     public const string PartialMark = "PARTIAL";
 
@@ -93,26 +98,52 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
     /// process's <see cref="ReadingHistory"/>.</summary>
     /// <param name="from">The window's opening, as <see cref="Stopwatch.GetTimestamp"/> returned it.</param>
     /// <param name="settled">Whether the subject was settled at both ends.</param>
+    /// <param name="timing">Whether the reading is a timing, which counts as a verdict only when its whole window was quiet
+    /// (<see cref="QuietWindow.Since"/>).</param>
     /// <param name="device">The device profile, or <see langword="null"/>.</param>
     /// <returns>The provenance; the load is unknown when no history runs or it holds no sample that old.</returns>
-    public static ReadingProvenance Since(long from, SettledEnds settled, string? device = null) =>
-        Of(device: device, load: (ReadingHistory.Current?.LoadBetween(from: from) ?? ForeignLoad.Unknown), settled: settled);
+    public static ReadingProvenance Since(long from, SettledEnds settled, bool timing, string? device = null) {
+        if (timing) {
+            var window = QuietWindow.Since(from: from);
+
+            return Stamped(build: null, device: device, load: window.Load, quiet: window, settled: settled);
+        }
+        return Stamped(build: null, device: device, load: (ReadingHistory.Current?.LoadBetween(from: from) ?? ForeignLoad.Unknown), quiet: null, settled: settled);
+    }
     /// <summary>Stamps a reading of this process with a load measured another way (a CLI's competition recorder).</summary>
-    /// <param name="load">The foreign load over the window.</param>
+    /// <param name="load">The foreign load over the window, which ended now.</param>
     /// <param name="settled">Whether the subject was settled at both ends.</param>
+    /// <param name="timing">Whether the reading is a timing, which counts as a verdict only when its whole window was quiet
+    /// (<see cref="QuietWindow.Of"/>).</param>
     /// <param name="device">The device profile, or <see langword="null"/>.</param>
     /// <param name="build">The build the reading ran, or <see langword="null"/> for this process's own.</param>
+    /// <param name="competitors">The programs that competed over the window, named when a timing's window was not quiet;
+    /// <see langword="null"/> names none.</param>
     /// <returns>The provenance.</returns>
-    public static ReadingProvenance Of(ForeignLoad load, SettledEnds settled, string? device = null, BuildStamp? build = null) =>
-        new(Build: (build ?? BuildStamp.Running), Checkout: CheckoutPosition.OfWorkingDirectory, Device: (device ?? HostDevice), Load: load, Machine: ThisMachine, Settled: settled);
+    public static ReadingProvenance Of(ForeignLoad load, SettledEnds settled, bool timing, string? device = null, BuildStamp? build = null, IReadOnlyList<HostCompetitor>? competitors = null) {
+        if (!timing) { return Stamped(build: build, device: device, load: load, quiet: null, settled: settled); }
 
-    /// <summary>Gets why the reading is partial; empty when it is usable.</summary>
+        // A load of unknown length covers no window, so the window opens now and only a known load can make it quiet.
+        var from = (Stopwatch.GetTimestamp() - (load.Known ? ((long)(load.WallSeconds * Stopwatch.Frequency)) : 0L));
+        var window = QuietWindow.Of(competitors: ((competitors is null) ? null : () => competitors), from: from, load: load);
+
+        return Stamped(build: build, device: device, load: window.Load, quiet: window, settled: settled);
+    }
+    private static ReadingProvenance Stamped(ForeignLoad load, SettledEnds settled, QuietWindow? quiet, string? device, BuildStamp? build) =>
+        new(Build: (build ?? BuildStamp.Running), Checkout: CheckoutPosition.OfWorkingDirectory, Device: (device ?? HostDevice), Load: load, Machine: ThisMachine, Quiet: quiet, Settled: settled);
+
+    /// <summary>Gets why the reading is partial; empty when it is usable. A timing whose window was not quiet names that
+    /// first, as one reason that carries its load.</summary>
     public IReadOnlyList<string> PartialReasons {
         get {
             var reasons = new List<string>();
 
-            if (!Load.Known) { reasons.Add(item: "foreign load unknown"); }
-            if (Load.DisturbedReason() is { } disturbed) { reasons.Add(item: disturbed); }
+            if (Quiet is { } quiet) {
+                if (quiet.SharedReason is { } shared) { reasons.Add(item: shared); }
+            } else {
+                if (!Load.Known) { reasons.Add(item: "foreign load unknown"); }
+                if (Load.DisturbedReason() is { } disturbed) { reasons.Add(item: disturbed); }
+            }
             reasons.AddRange(collection: UnsettledReasons);
 
             return reasons;
@@ -148,27 +179,29 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
         return parts;
     }
 
-    /// <summary>Returns the provenance as one line: <c>PARTIAL (not a verdict): reasons |</c> first when partial, then the
-    /// build, checkout, machine, device, foreign load and settled ends.</summary>
+    /// <summary>Returns the provenance as one line: <c>PARTIAL, no verdict: reasons |</c> first when partial, then the
+    /// build, checkout, machine, device, foreign load, settled ends and, for a timing, whether its window was quiet.</summary>
     /// <returns>The line.</returns>
     public override string ToString() {
         var text = new StringBuilder();
         var reasons = PartialReasons;
 
-        if (reasons.Count > 0) { _ = text.Append(value: PartialMark).Append(value: " (not a verdict): ").AppendJoin(separator: "; ", values: reasons).Append(value: " | "); }
+        if (reasons.Count > 0) { _ = text.Append(value: PartialMark).Append(value: ", ").Append(value: QuietWindow.NoVerdict).Append(value: ": ").AppendJoin(separator: "; ", values: reasons).Append(value: " | "); }
         _ = text.Append(value: "build=").Append(value: Build.ToString())
             .Append(value: " checkout=").Append(value: (Checkout?.ToString() ?? "none"))
             .Append(value: " machine=").Append(value: Machine)
             .Append(value: " device=").Append(value: (Device ?? "none"))
             .Append(value: " foreign=").Append(value: Load.ToString())
-            .Append(value: " settled=").Append(value: (Settled.Applies ? (Settled.Settled ? "both-ends" : "no") : "n/a"));
+            .Append(value: " settled=").Append(value: (Settled.Applies ? (Settled.Settled ? "both-ends" : "no") : "n/a"))
+            .Append(value: " quiet=").Append(value: ((Quiet is { } quiet) ? (quiet.Quiet ? "yes" : "no") : "n/a"));
 
         return text.ToString();
     }
 
     /// <summary>Writes the provenance as JSON.</summary>
     /// <returns>The object: <c>usable</c>, <c>partial</c> (the reasons), <c>build</c>, <c>checkout</c>, <c>machine</c>,
-    /// <c>device</c>, <c>foreignLoad</c> and <c>settled</c>.</returns>
+    /// <c>device</c>, <c>foreignLoad</c>, <c>settled</c> and <c>quiet</c> (<see cref="QuietWindow.ToJson"/>, or
+    /// <see langword="null"/> for a reading that is not a timing).</returns>
     public JsonObject ToJson() => new() {
         ["usable"] = Usable,
         ["partial"] = new JsonArray([.. PartialReasons.Select(selector: static reason => (JsonNode)reason)]),
@@ -178,6 +211,7 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
         ["device"] = Device,
         ["foreignLoad"] = Load.ToJson(),
         ["settled"] = (Settled.Applies ? new JsonObject { ["opening"] = (Settled.Opening ?? "settled"), ["closing"] = (Settled.Closing ?? "settled") } : null),
+        ["quiet"] = Quiet?.ToJson(),
     };
 
     /// <summary>Reads provenance a report wrote with <see cref="ToJson"/>.</summary>
@@ -186,15 +220,7 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
     public static ReadingProvenance? FromJson(JsonNode? json) {
         if ((json is not JsonObject root) || (root["build"] is not JsonObject build) || (root["machine"]?.GetValue<string>() is not { } machine)) { return null; }
 
-        var load = ((root["foreignLoad"] is JsonObject foreign) && (foreign["known"]?.GetValue<bool>() == true)
-            ? new ForeignLoad(
-                OthersCores: (foreign["othersCores"]?.GetValue<double>() ?? double.NaN),
-                OthersCpuSeconds: (foreign["othersCpuSeconds"]?.GetValue<double>() ?? double.NaN),
-                OthersShare: (foreign["othersShare"]?.GetValue<double>() ?? double.NaN),
-                Processors: (foreign["processors"]?.GetValue<int>() ?? 0),
-                WallSeconds: (foreign["wallSeconds"]?.GetValue<double>() ?? 0)
-            )
-            : ForeignLoad.Unknown);
+        var load = ForeignLoad.FromJson(json: root["foreignLoad"]);
         static string? End(JsonNode? end) => ((end?.GetValue<string>() is { } text) && !string.Equals(a: text, b: "settled", comparisonType: StringComparison.Ordinal) ? text : null);
         var settled = ((root["settled"] is JsonObject ends) ? new SettledEnds(Applies: true, Closing: End(end: ends["closing"]), Opening: End(end: ends["opening"])) : SettledEnds.NotApplicable);
         var checkout = ((root["checkout"] is JsonObject position) && (position["head"]?.GetValue<string>() is { } head)
@@ -207,6 +233,7 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
             Device: root["device"]?.GetValue<string>(),
             Load: load,
             Machine: machine,
+            Quiet: QuietWindow.FromJson(json: root["quiet"], load: load),
             Settled: settled
         );
     }
@@ -238,14 +265,16 @@ public sealed class ReadingWindow {
 
     /// <summary>Stamps a reading over this window, or over its later part from <paramref name="from"/>.</summary>
     /// <param name="state">The host's measurement state, or <see langword="null"/>.</param>
+    /// <param name="timing">Whether the reading is a timing, which counts as a verdict only when its whole window was quiet.</param>
     /// <param name="device">The device profile, or <see langword="null"/>.</param>
     /// <param name="from">A later opening the reading actually covers (its first sample's timestamp), or
     /// <see langword="null"/> for the window's own.</param>
     /// <returns>The provenance.</returns>
-    public ReadingProvenance Close(IMeasurementState? state, string? device = null, long? from = null) =>
+    public ReadingProvenance Close(IMeasurementState? state, bool timing, string? device = null, long? from = null) =>
         ReadingProvenance.Since(
             device: device,
             from: Math.Max(val1: Opened, val2: (from ?? Opened)),
-            settled: new SettledEnds(Applies: true, Closing: SettledEnds.Moving(state: state), Opening: OpeningMoving)
+            settled: new SettledEnds(Applies: true, Closing: SettledEnds.Moving(state: state), Opening: OpeningMoving),
+            timing: timing
         );
 }

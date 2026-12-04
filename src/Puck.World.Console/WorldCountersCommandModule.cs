@@ -399,7 +399,8 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
 
         var gone = (includeGpu ? m_markTransfers.Where(predicate: entry => !seen.Contains(item: entry.Key)).Select(selector: static entry => entry.Value.Node).ToArray() : []);
 
-        var provenance = (m_markReading ?? Puck.Hosting.ReadingWindow.AtStart()).Close(state: measurement?.Invoke());
+        // Counts since the mark are load-independent, so they are not judged by the quiet stamp.
+        var provenance = (m_markReading ?? Puck.Hosting.ReadingWindow.AtStart()).Close(state: measurement?.Invoke(), timing: false);
 
         return new CommandResult(Output: (json
             ? WriteSinceJson(gone: gone, lifetimes: lifetimes, moves: moves, provenance: provenance, transfers: transfers)

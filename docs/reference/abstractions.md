@@ -147,6 +147,19 @@ The composition root—`Puck.Launcher` or `Puck.World`—is the one place that
 chooses the concrete `ISurfacePresenter`, `INativeWindowFactory`, and machine
 implementations and hands them to the code that only knows the contracts.
 
+## GPU object names
+
+Every object a GPU backend creates carries a debug name taken from its creator,
+a `GpuObjectName` passed to the creating member of `GpuDeviceServices`. The
+name joins the owner (an SDF engine, a graph instance, a package), the part of
+it the object is (a table, a pipeline, a pass), an optional detail within that
+part, and an index for one of several alike, usually a frame slot:
+`sdf.world/program[1]`, `overlay/pass`, or `sdf.world/region-copies` for a
+pool. A name holds no handle, counter or clock, so an object has the same name
+on every run. How each backend applies names, and when, is on its page:
+[Direct3D 12](../rendering/directx.md#debug-names) and
+[Vulkan](../rendering/vulkan.md#debug-names).
+
 ## Where the implementations live
 
 - **GPU backends**—`Puck.Vulkan`, `Puck.DirectX` and their `*.Presentation`

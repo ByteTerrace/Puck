@@ -1,7 +1,9 @@
 using System.CommandLine;
 using System.Formats.Tar;
 using System.IO.Compression;
+using Puck.Abstractions;
 using Puck.Assets;
+using Puck.World;
 
 namespace Puck.Cli.Automation;
 
@@ -27,7 +29,7 @@ public static class WorldHostCommand {
         var output = CliOptions.Output(description: "The host release folder; it must be missing or empty.", required: true);
         var extensions = new Option<string[]>(name: "--extension") { AllowMultipleArgumentsPerToken = true, Description = "A world extension project installed into extensions/<name>/, such as src/Puck.World.Azure for a deployment's store, sign-in and telemetry. Repeatable." };
         var tlsFront = new Option<bool>(name: "--tls-front") { Description = "Carry the TLS front (Caddy, pinned by its archive's digest) at tls/caddy, for a deployment that exposes the hosted MCP front." };
-        var command = new Command(name: "build", description: "Assemble a host release folder for this machine's runtime: the CLI (which carries the silo) published self-contained, its launcher, the composed hosted worlds and the named world extensions. `puck publish --channel server` turns it into a release.") {
+        var command = new Command(name: "build", description: "Assemble a host release folder for this machine's runtime: the CLI (which carries the silo) published self-contained, its launcher, the packages the primary world reads with its composed hosted documents, and the named world extensions. `puck publish --channel server` turns it into a release.") {
             package, output, extensions, tlsFront,
         };
 
@@ -48,8 +50,24 @@ public static class WorldHostCommand {
         if (tlsFront && (System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier != "linux-x64")) {
             return CliExit.Refuse(verb: Verb, what: "--tls-front", why: "carries the linux-x64 front, and this machine's runtime is another.");
         }
+        if (!WorldPrepareCommand.TryResolvePrimary(primary: package, entry: out var entry, reason: out var refusal)) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: refusal);
+        }
+        // The hosted documents land in the primary package's directory (WorldHostLayout.DocumentDirectory), so the
+        // entry sits at that package's root, and the packages stand side by side in the directory that is the tree.
+        if (!WorldPackageManifest.TryFindRoot(manifest: out _, path: entry, root: out var packageRoot) ||
+            !PuckPaths.Comparer.Equals(x: Path.TrimEndingDirectorySeparator(path: PuckPaths.Normalize(path: packageRoot)), y: Path.TrimEndingDirectorySeparator(path: PuckPaths.Normalize(path: Path.GetDirectoryName(path: entry)!)))) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: "is not an asset package whose entry stands at its root, which a host release ships its documents beside.");
+        }
+
+        var tree = Path.GetDirectoryName(path: Path.TrimEndingDirectorySeparator(path: packageRoot))!;
+
         _ = Directory.CreateDirectory(path: output);
         try {
+            // The composition names what the release ships, as it does for a player build.
+            var composed = WorldPrepareCommand.Compose(primary: entry);
+            var shipment = WorldShipment.Of(composed: composed, tree: tree);
+
             Console.WriteLine(value: $"{Verb}: publishing the CLI self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
             _ = CliProcess.RunCheckedAsync(
                 arguments: [.. CliProjectBuild.Arguments(project: Path.Combine(path1: repository, path2: "src/Puck.Cli/Puck.Cli.csproj"), publish: true),
@@ -61,14 +79,13 @@ public static class WorldHostCommand {
             WorldPlayerCommand.PublishLauncher(output: output, repository: repository, verb: Verb);
             foreach (var extension in extensions) { _ = WorldPlayerCommand.PublishExtension(output: output, project: extension, repository: repository, verb: Verb); }
 
-            // The asset package is the directory the composed worlds join: machine content paths resolve beside it.
-            var worlds = Path.Combine(path1: output, path2: WorldHostLayout.WorldsDirectory);
-
-            Console.WriteLine(value: $"{Verb}: copying {CliPaths.ToDisplay(fullPath: package)} into {WorldHostLayout.WorldsDirectory}/ and composing its hosted worlds there.");
-            _ = CliFiles.CopyDirectory(destination: worlds, intoEmpty: true, source: package);
-            if (WorldPrepareCommand.Create().Parse(args: [package, "--output", worlds]).Invoke() != 0) {
-                throw new InvalidOperationException(message: "composing the hosted worlds failed; its errors are above.");
-            }
+            // The packages the composition read stand in their authored layout, and the hosted documents join the primary
+            // package's directory: the documents' machine content paths resolve beside it, as they do in the repository.
+            shipment.Lay(destination: Path.Combine(path1: output, path2: WorldHostLayout.WorldsDirectory), tree: tree, verb: Verb);
+            WorldPrepareCommand.WriteDocuments(composed: composed, output: Path.Combine(path1: output, path2: WorldHostLayout.DocumentDirectory(primary: package)));
+            // The silo reads its prewarmed products from the shipping directory beside the executable.
+            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
+            WorldPrepareCommand.PrepareShading(output: output, sets: composed.ShadeSets);
             if (tlsFront && OperatingSystem.IsLinux()) { FetchTlsFront(output: output); }
         } catch (Exception exception) when (exception is InvalidOperationException or IOException or HttpRequestException or InvalidDataException) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");

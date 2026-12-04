@@ -48,6 +48,7 @@ public sealed partial class ShaderPipelineRenderNode {
         var publishedName = PublishSelectedOutput(selected: selected, slot: slot);
         if (selected.Spec.IsExternal && m_externalImages.TryGetValue(key: publishedName, value: out var bound)) {
             m_publishedLabel = (m_publishedLabel.IsClassified ? m_publishedLabel.Union(other: bound.Image.Label) : bound.Image.Label);
+            Retain(label: bound.Image.Label);
         }
         m_outputRefreshRequested = false;
     }

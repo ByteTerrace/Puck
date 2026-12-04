@@ -230,7 +230,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// (<see cref="SdfWorldTables.DescribeRegionFlushes"/>), what the raster passes selected of it
     /// (<see cref="SdfWorldTables.DescribeSelection"/>), the motion scopes its passes sign with and why each last moved
     /// (<see cref="SdfWorldTables.DescribeMotion"/>), its presentation's selector
-    /// (<see cref="SdfResidencySelector.Describe"/>) with the background work's one budget, the tables' fixed cost (<see cref="SdfWorldTables.DescribeFixedCost"/>), the lighting's reservation (<see cref="SdfLightingHold.Describe"/>), its parking and its captures (<see cref="DescribeCaptures"/>), the background GPU work's buffers
+    /// (<see cref="SdfResidencySelector.Describe"/>) with the background work's one budget, the tables' fixed cost (<see cref="SdfWorldTables.DescribeFixedCost"/>), the lighting's reservation (<see cref="SdfLightingHold.Describe"/>), which buffer each shared lighting publication binds (<see cref="SdfWorldTables.DescribeLightingBind"/>), its parking and its captures (<see cref="DescribeCaptures"/>), the background GPU work's buffers
     /// (<see cref="SdfGpuWork.DescribeBytes"/>), the frame's sampled table (<see cref="SdfWorldTables.DescribeFrameSampled"/>),
     /// the latest program's emission, build and size, and the irradiance
     /// volume's probe cache.</summary>
@@ -255,6 +255,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             (m_tables?.DescribeFixedCost() ?? "fixed-cost=none"),
             (m_tables?.DescribePosedVertices() ?? "posed=none"),
             (m_tables?.Lighting.Describe() ?? "lighting=none"),
+            (m_tables?.DescribeLightingBind() ?? "lighting-bind=none"),
             DescribeParking(),
             DescribeCaptures(),
             $"{(m_tables?.GpuWork.DescribeBytes() ?? "gpu-work=none")} late-stagings={LateStagings}{(m_tables?.GpuWork.Describe() ?? string.Empty)}",
@@ -307,6 +308,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/> before the first. The residency writes its frames again at later captures, so a reader keeps
     /// no reference past the frame it read it in.</summary>
     public SdfFrame? Frame => m_frame;
+    /// <summary>Gets the frame the tables last packed, which the views render in place of <see cref="Frame"/> while a
+    /// pipeline a newer frame records with still builds; <see langword="null"/> before the first pack. A reader that must
+    /// know every frame the views may draw this frame reads both. Read on the frame thread.</summary>
+    public SdfFrame? PackedFrame => m_packedFrame;
     /// <summary>Gets the screens the residency binds, or <see langword="null"/> for none.</summary>
     public ISdfScreenSources? ScreenSources => m_screenSources;
 
@@ -743,6 +748,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_packFrame = frame;
         m_packContext = context;
         m_tables!.Jobs = jobs;
+        // Before any view of the frame binds the World set: shared lighting reduced from a withdrawn source binds neutral.
+        m_tables.SettleLightingPublications(latch: (context.Latch.IsLatched ? context.Latch : DeliveryLatch.Capture()));
         m_pack = PackStage.Begun;
         return true;
     }

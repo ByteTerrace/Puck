@@ -41,6 +41,6 @@ public sealed class GateNonExecutingEditsLawTests : GateRunLaws {
         Assert.Equal(expected: gpu, actual: runner.Steps.Any(predicate: step => step.SequenceEqual(other: ["docs", "citations"])));
         Assert.Equal(expected: !prose, actual: runner.Steps.Any(predicate: step => ((step[0] == "format") && (step[1] == "--check"))));
         if (!prose) { Assert.Equal(expected: [Source], actual: runner.FormatSources); }
-        Assert.DoesNotContain(collection: runner.Steps, filter: step => (step[0] is "canary" or "parity"));
+        Assert.DoesNotContain(collection: runner.Steps, filter: step => (step[0] == "canary"));
     }
 }

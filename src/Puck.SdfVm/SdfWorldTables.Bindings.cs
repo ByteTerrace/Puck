@@ -122,7 +122,7 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_previousMeshTransforms.Buffer!, member: SdfWorldPackage.PreviousMeshTransforms, set: set);
         WriteWorldBuffer(buffer: m_screenSurfaceRegion.Buffer(slot: slot), member: SdfWorldPackage.ScreenSurfaces, set: set);
         WriteWorldBuffer(buffer: m_screenMappingRegion.Buffer(slot: slot), member: SdfWorldPackage.ScreenMappings, set: set);
-        WriteWorldBuffer(buffer: ScreenEmission, member: SdfWorldPackage.ScreenLights, set: set);
+        WriteWorldBuffer(buffer: LightingBuffer(bound: m_screenEmissionBound, published: ScreenEmission), member: SdfWorldPackage.ScreenLights, set: set);
         WriteWorldBuffer(buffer: m_decalRegion.Buffer(slot: slot), member: SdfWorldPackage.DecalCells, set: set);
         WriteWorldBuffer(buffer: m_volumeRegion.Buffer(slot: slot), member: SdfWorldPackage.Volumes, set: set);
         WriteWorldBuffer(buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);

@@ -50,7 +50,7 @@ public sealed class AffectedDocumentsLawTests {
     [Fact]
     public void AFileACanarysDocumentsReachChoosesItAndIsMapped() {
         var plan = AffectedSelection.Select(
-            canaries: [new AffectedCanary(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink", RequiresGpu: true)],
+            canaries: [new AffectedCanary(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink")],
             canariesReaching: static path => ((path == "src/World/Assets/ink.hlsl") ? new HashSet<string>(collection: ["ink"]) : new HashSet<string>()),
             changed: ["src/World/Assets/ink.hlsl"],
             consumersOf: static _ => [],

@@ -59,11 +59,8 @@ must carry:
 
 ## Codex lanes
 
-A Codex coding lane is native `codex exec`, never the companion's `task` helper, whose sandbox cannot
-write Git ([review-passes](../../review-passes/SKILL.md#before-launching) holds the companion's use for a
-review-and-fix pass). Its models are [in the models reference](models.md#codex-models).
-
-The launch command, permissions and capacity handling are in
+What a Codex coding lane runs (native `codex exec`, and why not the companion's `task` helper), its
+launch command, permissions and capacity handling are in
 [the partner launch reference](partner-launch.md#codex-lanes); the rules a brief must carry:
 
 - Launch `codex exec --cd <worktree> -m <model> -c model_reasoning_effort='"<effort>"' … < /dev/null`

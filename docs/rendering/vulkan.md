@@ -158,7 +158,13 @@ with its memory before the failure propagates, and so is an imported writable im
 (`VulkanImportedWritableImage`), whose imported semaphore is destroyed too. A `VulkanGpuRenderPass` is a `VkRenderPass` over the colors and the
 optional depth attachment of a `GpuRenderPassDescription`: an attachment that loads
 begins in its attachment layout, one that clears or discards begins undefined, and a
-color attachment ends in its declared final layout. `VulkanGpuFramebuffer` binds one to
+color attachment ends in its declared final layout. An attachment that begins undefined
+loses its whole image, not only the render area, so a pass with a clearing attachment
+keeps a compatible twin whose clearing attachments begin in their attachment layout, and
+the recorder begins the twin whenever the area is less than the framebuffer
+(`VulkanGpuRenderPass.Begun`): a clear then covers the area alone, as `ClearDepthStencilView`
+with a rectangle does on Direct3D 12, and a shadow entry's rectangle redraw keeps the rest
+of its layer. `VulkanGpuFramebuffer` binds one to
 its images' views, and the recorder begins it with one clear value per attachment:
 opaque black for a color, the declared `GpuDepthAttachment.ClearDepth` for the depth.
 A transition into or out of the depth-attachment layout covers the image's depth aspect.
@@ -671,16 +677,8 @@ read: a frame of the debug world is tens to hundreds of MB.
 
 ## Debug names
 
-Every object the backend creates carries a debug name taken from its creator,
-a `GpuObjectName` passed to the creating member of `GpuDeviceServices`. The
-name joins the owner (an SDF engine, a graph instance, a package), the part of
-it the object is (a table, a pipeline, a pass), an optional detail within that
-part, and an index for one of several alike, usually a frame slot:
-`sdf.world/program[1]`, `overlay/pass`, or `sdf.world/region-copies` for a
-pool. A name holds no handle, counter or clock, so an object has the same name
-on every run.
-
-`VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT`,
+Objects carry the names [the GPU seam](../reference/abstractions.md#gpu-object-names)
+defines. `VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT`,
 and only when the renderer names objects (`VulkanRendererOptions.NameObjects`,
 which any `--debug-layers` level and any `--capture-tool` turn on) and the instance has
 `VK_EXT_debug_utils`. Otherwise naming returns before it formats anything, so a

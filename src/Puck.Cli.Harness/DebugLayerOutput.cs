@@ -2,7 +2,7 @@ namespace Puck.Cli;
 
 /// <summary>
 /// How a verb boots a World under its backend's validation layer (<c>--debug-layers</c>) and what the World's standard
-/// error then says, both the same for every verb that boots one with it (<c>puck canary</c>, <c>puck parity</c>,
+/// error then says, both the same for every verb that boots one with it (<c>puck canary</c>,
 /// <c>puck qualify</c>). A validation message is a
 /// <c>[vulkan-debug] validation</c> line or any <c>[d3d12-debug]</c> line, a live-object report included; the Vulkan
 /// loader's general and performance notices are not. A device asked for the layer says whether it is live: a Vulkan

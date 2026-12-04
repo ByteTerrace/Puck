@@ -97,6 +97,34 @@ public static class WorldConsoleAuthorityExtensions {
 
         return true;
     }
+    /// <summary>Resolves the row an invocation addresses: the running row a trailing <c>instance:&lt;name&gt;</c> token
+    /// names, else this invocation's row. Every verb that takes the trailing token resolves through this one member.</summary>
+    /// <param name="authority">The authority to resolve against.</param>
+    /// <param name="context">The invocation's context.</param>
+    /// <param name="args">The invocation's wire arguments, a trailing instance token included.</param>
+    /// <param name="verb">The calling verb's name, for the refusal echo.</param>
+    /// <param name="count">The arguments before any instance token.</param>
+    /// <param name="instance">The resolved row, on success.</param>
+    /// <param name="error">The inline refusal echo, on failure.</param>
+    /// <returns><see langword="true"/> when a row was resolved.</returns>
+    public static bool TryResolveInstance(this IWorldConsoleAuthority authority, CommandContext context, in WireArgs args, string verb, out int count, out WorldInstance instance, out CommandResult error) {
+        count = args.Count;
+        if ((count == 0) || !WorldArgs.IsInstanceToken(token: args[(count - 1)])) {
+            return authority.TryResolveInstance(context: context, error: out error, instance: out instance, verb: verb);
+        }
+        count--;
+        instance = null!;
+        if (!WorldArgs.TryParseInstanceName(error: out var parseError, name: out var name, token: args[count], verb: verb)) {
+            error = parseError!.Value;
+            return false;
+        }
+        if (!authority.TryResolveNamed(context: context, instance: out instance, name: name, refusal: out var refusal)) {
+            error = CommandResult.Error(output: $"[{verb}: {refusal}]");
+            return false;
+        }
+        error = default;
+        return true;
+    }
     /// <summary>Resolves this invocation's row and hands back the link a console submits to it through
     /// (<see cref="WorldInstance.SubmissionLink"/>) — the shape every handler that submits without reading the row first
     /// opens with, so a submission never reaches another row than the one addressed.</summary>
@@ -129,22 +157,11 @@ public static class WorldConsoleAuthorityExtensions {
     /// <param name="error">The inline refusal echo, on failure.</param>
     /// <returns><see langword="true"/> when a row was resolved.</returns>
     public static bool TryResolveReadView(this IWorldConsoleAuthority authority, CommandContext context, in WireArgs args, string verb, out int count, out WorldStateReadView view, out CommandResult error) {
-        count = args.Count;
-        if ((count == 0) || !WorldArgs.IsInstanceToken(token: args[(count - 1)])) {
-            return authority.TryResolveReadView(context: context, error: out error, verb: verb, view: out view);
-        }
-        count--;
-        view = null!;
-        if (!WorldArgs.TryParseInstanceName(error: out var parseError, name: out var name, token: args[count], verb: verb)) {
-            error = parseError!.Value;
-            return false;
-        }
-        if (!authority.TryResolveNamed(context: context, instance: out var instance, name: name, refusal: out var refusal)) {
-            error = CommandResult.Error(output: $"[{verb}: {refusal}]");
+        if (!authority.TryResolveInstance(args: in args, context: context, count: out count, error: out error, instance: out var instance, verb: verb)) {
+            view = null!;
             return false;
         }
         view = authority.ReadView(context: context, instance: instance);
-        error = default;
         return true;
     }
     /// <summary>Resolves this invocation's row and hands back the view its acting principal reads that row's state

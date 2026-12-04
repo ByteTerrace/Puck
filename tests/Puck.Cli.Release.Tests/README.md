@@ -16,7 +16,7 @@ each leg without starting a process. `WorldReleaseReceiptProofTests` covers comp
 retries, unchanged roots, and new receipts after continuation. An installed host release's own legs are exercised by
 CI's `host-release` job (`puck azure test-world-host` and `puck world release rehearse --install`), not by this suite.
 Official package and bootstrap tests include unfilled boot draws and exact-byte retry checks.
-Shared fixtures (`ConsoleCapture`, `GitScratchCheckout`, the thread-pool floor and kin) live in [`tests/Shared/Cli`](../Shared/Cli/README.md) and are linked into each suite that uses them.
+The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
 
