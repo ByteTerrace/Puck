@@ -3110,8 +3110,9 @@ Federation and transfers:
      its named custodian; `ConfirmHops` answers from the row. The host's drain
      (`WorldInstanceHost.Companions.cs`) and the custody codec
      (`WorldFederationCodec.Custody.cs`) carry them.
-  5. `carries` on `WorldAdmissionEntry` (`any`, `minted`, `confirmed`),
-     through the schema, its validator and the `.puck` vocabulary.
+  5. `carries` on `WorldAdmissionEntry` (`minted` by default, `any`,
+     `confirmed`), through the schema, its validator and the `.puck`
+     vocabulary; the moon and world-link labs keep landing under the default.
   6. The server README's transfer section, the puck-world skill's authority
      map, the custody plan's vocabulary and a hazards row for the door.
 

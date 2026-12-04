@@ -389,12 +389,12 @@ incarnation and epoch:
   no row and no epoch, so it cannot fence the real traveller out. The
   high-water epoch an arrival is compared against is the row's, never the
   largest epoch any sender claimed (`TryKnownMobilityEpoch` is deleted).
-- At a world that did not mint the traveller and has no row, under the
-  neutral `carries`, it can land a body under that name while it is admitted
+- At a world that did not mint the traveller and has no row, under
+  `carries: any`, it can land a body under that name while it is admitted
   there. The real traveller is refused entry to that one world while the
   impostor stands; afterwards the world's row names the impostor's sender, so
   the real arrival asks the minting authority and replaces the row.
-  `carries: minted` or `confirmed` closes this.
+  The default, `carries: minted`, and `confirmed` close this.
 - A former custodian can do the same at a world that did not mint the
   traveller and whose own row still names it; `carries: confirmed` closes it.
   At the minting authority it loses its word when its report is recorded.
@@ -450,26 +450,24 @@ replay refusal.
 worth for a traveller neither it nor this world minted. It is `carries` on the
 admission row (`WorldAdmissionEntry`):
 
-- `any`, the neutral default: the traveller lands unless this world's own row
-  names another custodian. An arrival lands unless an authored option refuses
-  it, and a world with no admission rows already admits no one.
-- `minted`: with no row of this world's, only an incarnation the peer's own
-  namespace minted lands, the rule a closed rewind group already applies to
-  its guests (`WorldTransferBoundary.GuestReservationRefusal`).
+- `minted`, the default: with no row of this world's, only an incarnation the
+  peer's own namespace minted lands, the rule a closed rewind group already
+  applies to its guests (`WorldTransferBoundary.GuestReservationRefusal`).
+- `any`: the traveller lands unless this world's own row names another
+  custodian.
 - `confirmed`: the traveller lands only when its minting authority confirms
   the peer holds it, whatever this world's own row says.
 
-Why `any` is the default, and what it costs. An admission row is already the
-author's statement that this world trusts that peer, and a world with no rows
-admits no one, so `any` extends a trust the author granted rather than one the
-engine assumes. It is also the only value that keeps every traveller today's
-linked worlds carry landing: `minted` refuses a traveller that reaches a world
-through a peer that did not mint it and that the world holds no row for (the
-third hop of A to B to C), and `confirmed` makes every such arrival wait on the
-minting authority. The cost is the two residuals above, which `any` leaves
-open. Whether the engine's default should instead be `minted`, the safe value
-for every direct link, with `any` opted into for chains, is open until the
-cross-family review rules on it; the build takes whichever it settles.
+Why `minted` is the default. A peer's word about a traveller it did not mint is
+the one claim no record here can check, so the engine's default takes only the
+word a peer can be held to: about its own incarnations. Every direct link lands
+under it, the moon and the world-link lab among them, and it closes the first
+residual above. What it refuses is the traveller that reaches a world through a
+peer that did not mint it and that the world holds no row for, the third hop
+of A to B to C; an author who wants such chains opts into `any`, which also
+reopens the first residual, or into `confirmed`, which closes both residuals
+and makes each such arrival wait on the minting authority. The cross-family
+review weighs this default with the rest of the design.
 
 The recall margin and a door's `fallback` and `onRefused` are authored
 already.
