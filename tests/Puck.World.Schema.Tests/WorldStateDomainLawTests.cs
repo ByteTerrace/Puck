@@ -289,11 +289,11 @@ public sealed class WorldStateDomainLawTests {
 
         var badKind = Document(
             cards,
-            zone with { Kind = CellKind.Int }
+            zone with { Cells = [new(CellName.Parse(candidate: "t1"), CellValue.Int(value: 1L))], Kind = CellKind.Int }
         );
 
         Assert.Contains(
-            expectedSubstring: "its membership cells must be kind Bool",
+            expectedSubstring: "membership cells must be kind Bool",
             actualString: Validate(definition: badKind)
         );
     }

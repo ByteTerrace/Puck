@@ -51,7 +51,7 @@ internal static class TopologyArenaFixture {
             ),
             new(
                 Name: Name(value: "pile"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 16,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,

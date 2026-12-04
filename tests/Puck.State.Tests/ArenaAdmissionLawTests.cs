@@ -149,7 +149,7 @@ public sealed class ArenaAdmissionLawTests {
                 name: ArenaFixture.Name(value: "a"),
                 reason: out var reason,
                 rowOrdinal: ArenaFixture.Hand,
-                value: CellValue.Int(value: 33L)
+                value: CellValue.Bool(value: true)
             ),
             userMessage: reason
         );
@@ -173,14 +173,14 @@ public sealed class ArenaAdmissionLawTests {
             actual: arena.CellCount(rowOrdinal: ArenaFixture.Hand)
         );
         Assert.Equal(
-            expected: CellValue.Int(value: 1L),
+            expected: CellValue.Bool(value: true),
             actual: arena.Read(
                 key: a,
                 rowOrdinal: ArenaFixture.Deck
             )
         );
         Assert.Equal(
-            expected: CellValue.Int(value: 33L),
+            expected: CellValue.Bool(value: true),
             actual: arena.Read(
                 key: a,
                 rowOrdinal: ArenaFixture.Hand
@@ -195,41 +195,41 @@ public sealed class ArenaAdmissionLawTests {
             value: "a"
         );
 
-        // The vault admits 0 through 5, and a seeded pile holds only membership, so the member is first written past it.
+        // The purse admits 0 through 10, and the bag admits any integer, so the member is first minted past the purse's envelope.
         Assert.True(
-            condition: arena.TryWrite(
-                key: a,
-                operand: 11L,
+            condition: arena.TryMint(
+                key: out _,
+                name: ArenaFixture.Name(value: "a"),
                 reason: out var reason,
-                rowOrdinal: ArenaFixture.Deck,
-                write: StateWriteKind.Set
+                rowOrdinal: ArenaFixture.Bag,
+                value: CellValue.Int(value: 11L)
             ),
             userMessage: reason
         );
         Assert.False(condition: arena.TryTransfer(
-            fromOrdinal: ArenaFixture.Deck,
+            fromOrdinal: ArenaFixture.Bag,
             insertFirst: false,
             key: a,
             reason: out reason,
-            toOrdinal: ArenaFixture.Vault
+            toOrdinal: ArenaFixture.Purse
         ));
         Assert.Contains(
             actualString: reason,
-            expectedSubstring: "vault"
+            expectedSubstring: "purse"
         );
         Assert.Equal(
-            expected: 2,
-            actual: arena.CellCount(rowOrdinal: ArenaFixture.Deck)
+            expected: 1,
+            actual: arena.CellCount(rowOrdinal: ArenaFixture.Bag)
         );
         Assert.Equal(
             expected: 0,
-            actual: arena.CellCount(rowOrdinal: ArenaFixture.Vault)
+            actual: arena.CellCount(rowOrdinal: ArenaFixture.Purse)
         );
         Assert.Equal(
             expected: CellValue.Int(value: 11L),
             actual: arena.Read(
                 key: a,
-                rowOrdinal: ArenaFixture.Deck
+                rowOrdinal: ArenaFixture.Bag
             )
         );
     }
@@ -242,21 +242,11 @@ public sealed class ArenaAdmissionLawTests {
         );
 
         Assert.True(
-            condition: arena.TryWrite(
-                key: b,
-                operand: 4L,
-                reason: out var reason,
-                rowOrdinal: ArenaFixture.Deck,
-                write: StateWriteKind.Set
-            ),
-            userMessage: reason
-        );
-        Assert.True(
             condition: arena.TryWriteClock(
                 epochEngineTick: 4L,
                 epochTick: 3L,
                 key: b,
-                reason: out reason,
+                reason: out var reason,
                 rowOrdinal: ArenaFixture.Deck,
                 substepTicks: 7L,
                 v0: 6L,
@@ -288,7 +278,7 @@ public sealed class ArenaAdmissionLawTests {
                 insertFirst: false,
                 key: b,
                 reason: out reason,
-                toOrdinal: ArenaFixture.Vault
+                toOrdinal: ArenaFixture.Hand
             ),
             userMessage: reason
         );
@@ -297,10 +287,10 @@ public sealed class ArenaAdmissionLawTests {
             actual: arena.CellCount(rowOrdinal: ArenaFixture.Deck)
         );
         Assert.Equal(
-            expected: CellValue.Int(value: 4L),
+            expected: CellValue.Bool(value: true),
             actual: arena.Read(
                 key: b,
-                rowOrdinal: ArenaFixture.Vault
+                rowOrdinal: ArenaFixture.Hand
             )
         );
 
@@ -309,7 +299,7 @@ public sealed class ArenaAdmissionLawTests {
             epochEngineTick: out var epochEngineTick,
             epochTick: out var epochTick,
             key: b,
-            rowOrdinal: ArenaFixture.Vault,
+            rowOrdinal: ArenaFixture.Hand,
             set: out _,
             substepTicks: out var substepTicks,
             v0: out var v0,
@@ -322,17 +312,17 @@ public sealed class ArenaAdmissionLawTests {
         Assert.Equal(
             actual: arena.Behavior(
                 key: b,
-                rowOrdinal: ArenaFixture.Vault
+                rowOrdinal: ArenaFixture.Hand
             ),
             expected: StateCellBehavior.Inherit
         );
         Assert.Null(@object: arena.Observation(
             key: b,
-            rowOrdinal: ArenaFixture.Vault
+            rowOrdinal: ArenaFixture.Hand
         ));
         Assert.Null(@object: arena.Visibility(
             key: b,
-            rowOrdinal: ArenaFixture.Vault
+            rowOrdinal: ArenaFixture.Hand
         ));
     }
     [Fact]

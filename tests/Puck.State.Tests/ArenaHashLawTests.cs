@@ -330,7 +330,7 @@ public sealed class ArenaHashLawTests {
                     name: ArenaFixture.Name(value: "minted"),
                     reason: out _,
                     rowOrdinal: ArenaFixture.Hand,
-                    value: CellValue.Int(value: 3L)
+                    value: CellValue.Bool(value: true)
                 ));
 
                 break;

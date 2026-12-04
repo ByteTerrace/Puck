@@ -84,7 +84,7 @@ public static class RulesFixture {
             ),
             new StateRow(
                 Name: Name(value: "deck"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 4,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,
@@ -92,12 +92,12 @@ public static class RulesFixture {
                 ),
                 Cells: [new StateCell(
                         Key: Name(value: "a"),
-                        Value: CellValue.Int(value: 11L)
+                        Value: CellValue.Bool(value: true)
                     )]
             ),
             new StateRow(
                 Name: Name(value: "hand"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 4,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,
@@ -106,7 +106,7 @@ public static class RulesFixture {
             ),
             new StateRow(
                 Name: Name(value: "pile"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 4,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,

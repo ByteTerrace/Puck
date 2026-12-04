@@ -19,7 +19,7 @@ A **state arena** is a columnar store: instead of keeping one object per row, it
 keeps one column for every combination of lane, row shape, and cell kind, and
 gives each row a run of **cell slots** inside the column that matches it. A
 freshly built arena lays each column out as one contiguous run. `coins` sits in the Int slot column, `pieceCell` in the Int keyed column,
-`hand` in the Int ordered column, and `board` in the Int lattice column. Beside
+`hand` in the Bool ordered column, and `board` in the Int lattice column. Beside
 those value columns, the arena keeps a column for every piece of runtime state a
 cell can carry: a presence bit, the key that occupies a slot, clock epochs,
 a visibility restriction, and so on. `ArenaColumn` names each of

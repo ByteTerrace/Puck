@@ -21,8 +21,8 @@ public sealed partial class StateArena {
                     return false;
                 }
                 if (!BitWords.Contains(index: slot, words: m_presence)) { continue; }
-                // An ordered zone of text or vectors carries its payload in the cell; only a numeric zone's cell is membership.
-                if ((layout.Shape == RowShape.Ordered) && (layout.Kind is not (CellKind.Text or CellKind.Vector)) && (ValueAt(layout: in layout, slot: slot).Raw is var held) && (held != 1L)) {
+                // The catalog admits an ordered zone only as Bool, so its cell is membership and false is the one way to break it.
+                if ((layout.Shape == RowShape.Ordered) && (ValueAt(layout: in layout, slot: slot).Raw is var held) && (held != 1L)) {
                     reason = $"state row '{m_rows[ordinal].Name}': an ordered zone's membership must be true, but key '{m_keys[key]}' holds {held}";
                     return false;
                 }

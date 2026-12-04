@@ -6,18 +6,24 @@ namespace Puck.State.Tests;
 /// admits (an ordered zone's membership is true, a keyed row's keys lie in its token domain) are judged on seeded
 /// state at creation through the same check, and a snapshot that breaks one is refused with the arena unchanged.</summary>
 public sealed class ArenaSeedRelationLawTests {
-    private static StateSection DeckSection(long membership) => new(Rows: [
+    private static StateSection DeckSection(bool membership, CellKind kind = CellKind.Bool) => new(Rows: [
         new StateRow(Name: CellName.Parse(candidate: "tokens"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance, Cells: [
             new StateCell(Key: CellName.Parse(candidate: "a"), Value: CellValue.Int(value: 1L)),
         ]),
-        new StateRow(Name: CellName.Parse(candidate: "deck"), Kind: CellKind.Int, Capacity: 4, Domain: new StateDomain.KeysOf(Ordered: true, Row: CellName.Parse(candidate: "tokens")), Cells: [
-            new StateCell(Key: CellName.Parse(candidate: "a"), Value: CellValue.Int(value: membership)),
+        new StateRow(Name: CellName.Parse(candidate: "deck"), Kind: kind, Capacity: 4, Domain: new StateDomain.KeysOf(Ordered: true, Row: CellName.Parse(candidate: "tokens")), Cells: [
+            new StateCell(Key: CellName.Parse(candidate: "a"), Value: ((kind == CellKind.Bool) ? CellValue.Bool(value: membership) : CellValue.Int(value: (membership ? 1L : 0L)))),
         ]),
     ]);
 
     [Fact]
+    public void AnOrderedZoneThatIsNotBoolIsRefusedAtTheCatalog() {
+        var exception = Assert.Throws<InvalidOperationException>(testCode: () => StateCatalog.Compile(section: DeckSection(membership: true, kind: CellKind.Int)));
+
+        Assert.Contains(expectedSubstring: "must be kind Bool", actualString: exception.Message);
+    }
+    [Fact]
     public void ASeedThatNoCheckpointCouldRestoreIsRefusedAtCreation() {
-        var section = DeckSection(membership: 11L);
+        var section = DeckSection(membership: false);
         var catalog = StateCatalog.Compile(section: section);
 
         Assert.False(condition: StateArena.TryCreate(catalog: catalog, section: section, options: null, time: ArenaTime.Origin, arena: out var arena, reason: out var reason));
@@ -28,7 +34,7 @@ public sealed class ArenaSeedRelationLawTests {
     }
     [Fact]
     public void AValidSeedCreatesAndRoundTripsThroughACheckpoint() {
-        var section = DeckSection(membership: 1L);
+        var section = DeckSection(membership: true);
         var catalog = StateCatalog.Compile(section: section);
         var arena = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
         var fresh = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
@@ -38,7 +44,7 @@ public sealed class ArenaSeedRelationLawTests {
     }
     [Fact]
     public void ASnapshotThatBreaksARelationIsRefusedAndTheArenaIsUnchanged() {
-        var section = DeckSection(membership: 1L);
+        var section = DeckSection(membership: true);
         var catalog = StateCatalog.Compile(section: section);
         var arena = new StateArena(catalog: catalog, section: section, time: ArenaTime.Origin);
         var snapshot = arena.CaptureSnapshot();
@@ -55,7 +61,7 @@ public sealed class ArenaSeedRelationLawTests {
         var numbers = snapshot.Numbers.Select(selector: entry => {
             if ((entry.Column != ArenaColumn.Number) || (entry.Index < start) || (entry.Index >= end) || (entry.Value != 1L)) { return entry; }
             broken++;
-            return (entry with { Value = 5L });
+            return (entry with { Value = 0L });
         }).ToArray();
 
         Assert.True(condition: (broken > 0));
@@ -65,6 +71,6 @@ public sealed class ArenaSeedRelationLawTests {
         Assert.Contains(expectedSubstring: "membership must be true", actualString: error.Message);
         Assert.Equal(expected: hash, actual: arena.ComputeHash());
         Assert.Equal(expected: CellValue.Int(value: 9L), actual: arena.Read(key: key, rowOrdinal: tokens.Ordinal));
-        Assert.Equal(expected: CellValue.Int(value: 1L), actual: arena.Read(key: key, rowOrdinal: deck.Ordinal));
+        Assert.Equal(expected: CellValue.Bool(value: true), actual: arena.Read(key: key, rowOrdinal: deck.Ordinal));
     }
 }

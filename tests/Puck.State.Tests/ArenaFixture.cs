@@ -6,7 +6,7 @@ namespace Puck.State.Tests;
 
 /// <summary>The one section the arena law suites store: a slot, a token and code pair feeding a derived board, two
 /// ordered piles, a ring, a text slot, a vector slot, a host-owned lattice, an evicting table, a draw site, an
-/// envelope-bounded table, a symbolic table, a symbolic ring, a bounded third pile, an accumulating slot, a phase
+/// envelope-bounded table, a symbolic table, a symbolic ring, an accumulating slot, a phase
 /// row, and two participant slot lanes.</summary>
 public static class ArenaFixture {
     /// <summary>The catalog ordinal of the evicting keyed table.</summary>
@@ -14,11 +14,11 @@ public static class ArenaFixture {
     /// <summary>The catalog ordinal of the derived board.</summary>
     public const int Board = 3;
     /// <summary>The catalog ordinal of the accumulating slot.</summary>
-    public const int Clock = 16;
+    public const int Clock = 15;
     /// <summary>The catalog ordinal of the codes row.</summary>
     public const int Codes = 2;
     /// <summary>The catalog ordinal of the participant counter slot.</summary>
-    public const int Coins = 18;
+    public const int Coins = 17;
     /// <summary>The catalog ordinal of the draw site.</summary>
     public const int Deal = 11;
     /// <summary>The catalog ordinal of the first ordered pile.</summary>
@@ -42,13 +42,11 @@ public static class ArenaFixture {
     /// <summary>The catalog ordinal of the symbolic keyed table.</summary>
     public const int Suits = 13;
     /// <summary>The catalog ordinal of the participant timer slot.</summary>
-    public const int Timer = 19;
+    public const int Timer = 18;
     /// <summary>The catalog ordinal of the tokens row.</summary>
     public const int Tokens = 1;
     /// <summary>The catalog ordinal of the phase row.</summary>
-    public const int Turn = 17;
-    /// <summary>The catalog ordinal of the envelope-bounded ordered pile.</summary>
-    public const int Vault = 15;
+    public const int Turn = 16;
 
     /// <summary>Builds an admissible unit vector pointing along one axis.</summary>
     /// <param name="axis">Which component carries the whole length.</param>
@@ -136,7 +134,7 @@ public static class ArenaFixture {
             ),
             new StateRow(
                 Name: Name(value: "deck"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 4,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,
@@ -145,11 +143,11 @@ public static class ArenaFixture {
                 Cells: [
                     new StateCell(
                         Key: Name(value: "a"),
-                        Value: CellValue.Int(value: 1L)
+                        Value: CellValue.Bool(value: true)
                     ),
                     new StateCell(
                         Key: Name(value: "b"),
-                        Value: CellValue.Int(value: 1L),
+                        Value: CellValue.Bool(value: true),
                         Clock: new StateCellClock(),
                         Behavior: StateCellBehavior.None,
                         Visibility: new StateVisibility(Readers: []),
@@ -159,7 +157,7 @@ public static class ArenaFixture {
             ),
             new StateRow(
                 Name: Name(value: "hand"),
-                Kind: CellKind.Int,
+                Kind: CellKind.Bool,
                 Capacity: 4,
                 Domain: new StateDomain.KeysOf(
                     Ordered: true,
@@ -230,17 +228,6 @@ public static class ArenaFixture {
                     Empty: -1L
                 ),
                 Enum: Name(value: "suit")
-            ),
-            new StateRow(
-                Name: Name(value: "vault"),
-                Kind: CellKind.Int,
-                Capacity: 4,
-                Domain: new StateDomain.KeysOf(
-                    Ordered: true,
-                    Row: Name(value: "tokens")
-                ),
-                Max: 5L,
-                Min: 0L
             ),
             new StateRow(
                 Name: Name(value: "clock"),

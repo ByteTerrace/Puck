@@ -37,16 +37,13 @@ public sealed class ArrangementRankLawTests {
         ),
         new StateRow(
             Name: TransformFixture.Name(value: "pile"),
-            Kind: CellKind.Int,
+            Kind: CellKind.Bool,
             Capacity: Domain.Length,
             Domain: new StateDomain.KeysOf(
                 Ordered: true,
                 Row: TransformFixture.Name(value: "tokens")
             ),
-            Cells: [.. zone.Select(selector: key => TransformFixture.Cell(
-                    key: key,
-                    value: 0L
-                ))]
+            Cells: [.. zone.Select(selector: key => TransformFixture.Member(key: key))]
         ),
     ]);
     private static (long Document, long Arena) Ranks(StateSection section) {
@@ -113,18 +110,5 @@ public sealed class ArrangementRankLawTests {
                 }
             }
         }
-    }
-    [Fact]
-    public void AZoneHoldingATokenItsDomainDoesNotDeclareRanksMinusOneBothWays() {
-        var (document, arena) = Ranks(section: Section(zone: ["a", "z"]));
-
-        Assert.Equal(
-            actual: document,
-            expected: -1L
-        );
-        Assert.Equal(
-            actual: arena,
-            expected: -1L
-        );
     }
 }
