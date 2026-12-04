@@ -394,6 +394,24 @@ public static class WireRecordSupport {
         T.Write(writer: writer, value: in value);
         return writer.ToArray();
     }
+    /// <summary>Decodes a record that fills its bytes exactly (<see cref="Encode{T}"/>'s inverse): a malformed record, a
+    /// truncated one or bytes after it refuse.</summary>
+    /// <typeparam name="T">The record type.</typeparam>
+    /// <param name="bytes">The encoding.</param>
+    /// <param name="value">The record when the bytes decode exactly; default otherwise.</param>
+    /// <param name="failure">What refused the bytes; default on success.</param>
+    /// <returns><see langword="true"/> when the bytes decode exactly.</returns>
+    public static bool TryDecode<T>(ReadOnlySpan<byte> bytes, out T value, out WireFailure failure) where T : IWireRecord<T> {
+        var reader = new WireReader(bytes: bytes);
+        var decoded = T.Read(reader: ref reader);
+
+        if (!reader.TryFinish(failure: out failure)) {
+            value = default!;
+            return false;
+        }
+        value = decoded;
+        return true;
+    }
     [ThreadStatic] private static WireWriter? MeasureScratch;
     /// <summary>Returns the exact bytes a hand-written leaf writer writes for a value, by writing it into a reused
     /// scratch writer: the sizer of a leaf whose layout has no closed form (a nested codec with its own tables). It
