@@ -859,6 +859,54 @@ Keying the fields by caster was weighed and refused: it unrolls every rule over
 every player's body and meets the rule compiler's expression and local
 ceilings at a few dozen players.
 
+## Play expressions
+
+A play expression is a way of playing defined first by what the avatar's hands
+and body do, and only afterwards by what that does to a number. The owner named
+three, each chosen for the engine systems it loads: the bard (a worn wind
+instrument and dance fighting on the world's beat,
+[instrument and dance play](../plans/instrument-play.md)), play by solving and
+play by calculating. The last two are handles for ideas, not a literal healer or
+a literal spreadsheet; which one harms, protects or heals is not asked, and the
+picture of the avatar doing it comes before the gameplay. An ideation round put
+four questions to the owner.
+
+**What the owner chose** (the owner's rulings):
+
+1. **Both, mixing first.** Action alchemy is built first, on the ground and the
+   Alchemy table; fitting (something broken as a shape, a piece turned until it
+   fits and pressed in) follows as a second expression, and its design
+   (geometry that changes on a body during a fight, with contact reading the
+   change) opens as a design lane once the bard's first wave is under way.
+2. **The player does the sum.** The player watches, reads the pattern and
+   commits a position, and may be wrong. Forecasting moving bodies is not
+   required of the engine for this expression.
+3. **The middle ground on the beat.** Every tool may answer the world's beat;
+   only the bard must. The bard is the group's hub without being required.
+4. **Table play leaves the table.** Cards and boards enter the fight, so hidden
+   information among many moving players is a forcing function: the dealer
+   expression joins the build order after fitting and alchemy, and the
+   [withdrawal chokepoint](../plans/disclosure/withdrawal-chokepoint.md)'s build
+   is a dependency.
+
+**What to build first, and why.** The order is by what each concept forces the
+engine to become, weighed against what it waits on. The table was drawn before
+the owner answered; by answer 1, alchemy goes ahead of fitting.
+
+| Order | Concept | What it forces |
+|---|---|---|
+| 1 | The bard, with a dance step that truly strikes | Rig layers masked by body part, a hand that reaches a point on its own body, a press that moves a finger before the authority's answer is shown, a rule's sound that crosses the wire, a limb whose sweep the simulation knows |
+| 2 | Fitting, on a structure first and then on a body | Geometry that changes during a fight at a cost that follows the size of the change, contact that reads the change, a hand that reaches a body chosen a moment ago, a measure of fit between two fields. A structure first (a gate hinge, a breach in a wall) is one instance the existing cutter may draw, though contact would not yet feel the fit; forty bodies with forty different wounds need the new design |
+| 2, beside it | Action alchemy on the ground | Lattices under many moving bodies at fight pace, per-player state in pools, the hand-off. It shares no gap with fitting, is nearly all authored data, and is the first test of slots and calls on something other than the bard |
+| 3 | The dealer, table play leaving the table | Views that differ by recipient for forty moving players, a picture drawn for one viewer only, a hand-off of something hidden; it waits on [disclosure](../plans/disclosure.md)'s open work |
+| 4 | Calculating by the player | Little new: mostly authored rules and a test of feel, playable early to learn whether calculating in a fight feels like being perceptive |
+| Later | An echo, a body partly through a portal, worlds at two rates sharing music, geometry some viewers do not have | Each waits on a design that does not exist, and is that design's forcing function when the lead opens it |
+
+The first tools may meet at one place, a moving gate a newcomer watches,
+crosses and then helps the next person through. The design for geometry that
+changes on a body is the longest piece of work here; it opens as a design lane
+without waiting for the bard to finish.
+
 ## Decided here
 
 `replay.verify` claims only what it ran; the Group wire tag and mutation

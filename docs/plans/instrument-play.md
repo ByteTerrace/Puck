@@ -22,13 +22,11 @@ An active bard play style in `worlds/standard/` and `worlds/debug`: playing a wo
 - **Stage 6 — The places:** build gallery call-and-response exhibit (no HUD tutorial text), valley stage, benchmark route chapter, and full D3D12/Vulkan capture review.
 - **Stage 7 — A crowd:** measure 8, 32 and 128 performers at 2560×1440 on RTX 4070 (and 32 remote) checking per-performer draws, vertices, field queries, rule work and voices scale linearly.
 
-## Play expressions family (folded from retired play-expressions plan)
+## The play expressions
 
-Instrument/dance is the first of a wider family of physical play expressions (fishing, grappling/swinging, gliding/surfing, instrument ensemble, expressive emotes/gestures) sharing pose clips, delivered cues and sub-tick input patterns. Four open owner choices before starting a second expression:
-1. Which second play expression to build after instrument/dance.
-2. Whether ensemble sync stays implicit via the shared world `MusicClock` or adds an explicit join-band lead/follow state.
-3. Whether failed phrases degrade power softly (current standard default) or break cleanly on a miss in competitive modes.
-4. How close-camera framing behaves when players perform in crowded social spaces (automatic push-in vs opt-in camera toggle).
+The bard is the first of [the play expressions](../decisions/play.md#play-expressions):
+the owner's answers and the order the rest are built in live there. The
+pose-clip and delivered-cue designs above are written for the whole family.
 
 ---
 
