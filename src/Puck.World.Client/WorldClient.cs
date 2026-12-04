@@ -418,8 +418,15 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// with a snapshot, so every frame read in it reads that snapshot's poses; read it before <see cref="Tick"/>.</summary>
     public WorldStreamSpan Span => new(Closed: false, Generation: Volatile.Read(location: ref m_spanGeneration), Ordinal: 0L, Stream: m_spanStream);
 
+    /// <summary>Gets the client's image revision: the ordinal of the record that carried the latest snapshot applied, in
+    /// <see cref="Span"/>; zero for the authority's own fan-out, which numbers no records, and from the moment a span
+    /// ends until the next span's first snapshot is applied. Read it after <see cref="Span"/>
+    /// (<see cref="WorldFrameDelivery.Revision"/>).</summary>
+    public long Revision => Interlocked.Read(location: ref m_revision);
+
     private ulong m_spanStream;
     private long m_spanGeneration;
+    private long m_revision;
     // The client's one door: every record passes it on its stamp before anything the record carries is applied, so a
     // record of a replaced timeline never moves the client, and the first record of the next one runs WithdrawSpan
     // before it is applied.
@@ -1468,6 +1475,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // Frames read until that snapshot keep the old poses under the old span (Span moves with the snapshot), so no
     // frame pairs a pose of one timeline with the other.
     private void WithdrawSpan() {
+        _ = Interlocked.Exchange(location1: ref m_revision, value: 0L);
         m_poses.Restart();
         m_solidScales.Restart();
         m_nets.Restart();
@@ -1643,6 +1651,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             // Published after the tick, so a reader that sees the new span sees the span's own tick.
             Volatile.Write(location: ref m_spanGeneration, value: stream.Generation);
         }
+        // After the span, so a reader that sees this snapshot's revision sees its span.
+        _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
         m_engineTick = snapshot.EngineTick;
         StepTicks = snapshot.StepTicks;
         m_arrivalTimestamp = WorldDeliveryClock.Arrival;

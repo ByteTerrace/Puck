@@ -714,7 +714,7 @@ same way.
 | A package's per-instance state ends with its generation | A type: the cell is issued per generation | Gets an empty cell |
 | A late completion cannot publish | One door: the runtime compares the completion's generation | Is dropped |
 | Shared lighting is read through its label | One door: the tables' accessor is the only binder of those buffers | Has no buffer to bind |
-| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), span, timeline and ticks, and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
+| Sharing needs a proof | One door: the binder's frame check (`WorldScreenBinder.FramesShared`) compares the proof the collect copied (`WorldSceneShare`) with the stamp of every frame the shared residency may draw (`WorldFrameDelivery`), span, timeline, ticks and image revision, and every resolution of a session view reads it through availability | Is paused, and shows its fallback |
 | The display replaces a cut frame | One door: the presenter's owed replacement | Is not asked |
 
 ## What stays review-only

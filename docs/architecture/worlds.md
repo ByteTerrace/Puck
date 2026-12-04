@@ -1056,10 +1056,17 @@ not, the window stays paused and the residency owes a preparation on every frame
 (`SdfWorldResidency.RefusePackedFrame`), so a window that is the residency's only reader is not left paused.
 
 A world presented from another authority's delivery learns what its screens observe from a relayed table
-(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the first tick of the unbroken run
-over which its authority found it so (`WorldRelayedSession.Since`), and the proof the presentation copies covers only that
-stream's generation from that tick. The authority relays the table ahead of every other record of a tick, so the table that
-withholds a session reaches the reader before any content of the tick that ended the run.
+(`WorldSessionRelay`). A screen whose session is disclosed exactly what the stream is carries the ordinal of the table
+record that opened the unbroken run over which its authority found it so (`WorldRelayedSession.Since`), and the proof the
+presentation copies (`WorldRelayedSession.Proof`) covers only images of that stream's generation read at a later
+revision: a frame carries the ordinal of the latest record whose content its mirror had applied
+(`WorldFrameDelivery.Revision`), so an image delivered before the run opened is refused even at the same tick, as a
+paused world's edit delivers again at the tick it stands at. The authority relays the table ahead of every other record
+of a tick, so the table that withholds a session reaches the reader before any content of the tick that ended the run,
+and sends a snapshot after a table that opens a run whatever its cadence, so the run's first covered image follows at
+once. A cut forgets the table sent, so no run goes on across generations, and the generation's table goes between the
+record that opens it and the snapshot that completes it on every path that opens one, a restored checkpoint's primer
+included.
 
 A world's authority owns the sessions its screens and named infinity layers observe through.
 `WorldInstanceHost` opens one for every screen or placement face whose source is a session and every
