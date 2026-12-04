@@ -1032,7 +1032,11 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    then. An export records the label of the frame each completed write copied
    (`IShaderPipelineOutputExport.EndWrite`); a probe's read of it
    (`WorldScreenBinder.TryGetViewExport`) is refused when the latch refuses
-   that label. A probe's output ring carries the union of the labels of every
+   that label. The export keeps, for each probe reading it, the union of the
+   labels of every frame written since that probe last read it, and the read
+   that consumes the union (`ViewExportFeed.ReadBy`) is the only way a probe
+   learns them, so two writes between two services never hide the first
+   frame's label. A probe's output ring carries the union of the labels of every
    export frame and every other probe's output its run could have sampled since
    the ring was provisioned, with its current sources' labels added when it is
    read (`IWorldImportFeed.ContentLabel`), and the one acquisition of a probe's
@@ -1067,7 +1071,21 @@ for the display. The second and third kinds are GPU legs the lead schedules.
    [session cut lab](../../../worlds/debug/labs/session-cut.md) stages them,
    cutting and restoring the session from the console with `world.revoke` and
    `world.grant` addressed `instance:<name>`, since the session's rows live in
-   the observed world.
+   the observed world. The room's light is read, not judged from pixels:
+   `world.residency`'s `lighting-bind` line names the buffer each shared
+   lighting publication binds (`published` or `neutral`), its generation, its
+   label and whether the latch allows it
+   (`SdfWorldTables.DescribeLightingBind`), and `world.probe`'s
+   `[sdf.mesh-gi]` line gives the volume's `floor=` and `withdrawals=`. The
+   lab's screen is a display, whose light is direct only, so it exercises the
+   neutral bind and not the volume's withdrawal. The withdrawal needs an
+   opening (`SdfScreenFace.Opening`), and only a window session
+   (`projection: window`) on a placement face whose portal facet is mapped
+   with a counterpart in the shown world is one. A window ignores the
+   session's camera and refuses a resolution, so making the lab's screen an
+   opening replaces its display with a portal onto the shown world (whose
+   crossing a `gate` can refuse); the indirect half of the residency check
+   waits on that decision.
 4. **The mirror per span and the holder per route, switched together, one route
    kind at a time.** First session screens, then infinity layers and their
    children. For each kind the mirror's scene, its new pose table and the

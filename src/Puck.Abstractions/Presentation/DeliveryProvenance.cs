@@ -392,6 +392,15 @@ public readonly struct DeliveryLabel : IEquatable<DeliveryLabel> {
         _ => new DeliveryLabel(external: external, kind: KindSpans, more: [.. CollectionsMarshal.AsSpan(list: spans)[2..]], span0: spans[0], span1: spans[1]),
     });
 
+    /// <summary>Returns the label as a diagnostic reads it: <c>unclassified</c>, <c>public</c>, or <c>spans:N</c> for a
+    /// label gated on N spans, followed by <c>+external</c> when it carries unfilled external pixels. Spans have no
+    /// identity to print; ask a latch (<see cref="Allows"/>) whether they are still open.</summary>
+    /// <returns>The label's text.</returns>
+    public override string ToString() => (m_kind switch {
+        KindUnclassified => "unclassified",
+        KindPublic => "public",
+        _ => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"spans:{SpanCount}"),
+    } + (External ? "+external" : string.Empty));
     /// <inheritdoc/>
     public bool Equals(DeliveryLabel other) => (
         (m_kind == other.m_kind) &&

@@ -47,16 +47,30 @@ that row. Revoking it is the cut; granting it again is the return.
 Each check starts from a settled lab (the bake's done line printed and the
 lighting converged, `world.exposure` steady).
 
-1. **The room's light.** Read it settled: `world.exposure` (its `camera=` is
-   the metered exposure, which the walls' light sets) and a presented burst,
-   `world.screenshot <path.png> presented 8`. The walls take the columns'
-   colours.
-2. **The cut and the return.** Cut, then read again at once and after a
-   second: `world.exposure` and a presented burst. The screen shows the
-   stand-in and the walls lose its light (neutral, not the last picture's
-   colour), even while the old reduction is still in flight. Grant again: the
-   light returns only once the screen has shown new content and its light has
-   been reduced from it.
+1. **The room's light.** Read which buffer lights the room, not its pixels.
+   `world.residency` prints a `lighting-bind` line for the boot residency
+   (`SdfWorldTables.DescribeLightingBind`): `screen-emission=` names the
+   buffer the views bind for the screen's direct light, `published` (the
+   reduction of the screen's picture) or `neutral` (zeros, no light), with the
+   reduction's `generation=`, its `label=` and whether the frame's latch
+   `allowed=` it. `world.probe 0 0.05 -1` ends with the irradiance volume's
+   `[sdf.mesh-gi]` line, whose `floor=` and `withdrawals=` say whether the
+   volume has withdrawn light it was relit under. Settled before the cut:
+   `screen-emission=published`, a generation, `label=spans:<n>` (the spans of
+   the session's route: its access and its mirror's ingress) and `allowed=yes`. The screen is a display, whose light is direct
+   only, so the volume holds none of it: `floor=0 withdrawals=0`.
+2. **The cut and the return.** Cut, then read check 1 again at once and after
+   a second. The frame after the cut reads `screen-emission=neutral
+   generation=none`, even while the old reduction is still in flight: the
+   settle forgot the reduction whose span ended. A later reduction made from
+   what the screen shows now (the stand-in) may bind again, at a higher
+   generation, with a label naming no ended span (`public`). `floor=` and
+   `withdrawals=` do not move, since the volume held none of the display's
+   light. Grant again: the picture's light returns only once a reduction made
+   from new content has been submitted, at a higher generation again, with
+   `label=spans:<n> allowed=yes`. A presented burst
+   (`world.screenshot <path.png> presented 8`) shows the stand-in and walls
+   without the last picture's colour; judge it only beside the readout.
 3. **The probe.** `probe.status screen-meter` reads a run with readings before
    the cut. After the cut it reports the run ended with "view export withheld",
    and after the return a new run.
