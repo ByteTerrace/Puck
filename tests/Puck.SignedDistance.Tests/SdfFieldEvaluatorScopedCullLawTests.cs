@@ -259,7 +259,7 @@ public sealed class SdfFieldEvaluatorScopedCullLawTests {
                     );
 
                     if ((samples++ % 4) == 0) {
-                        Assert.Equal(expected: reference.TryExactGradient(gradient: out var referenceGradient, position: position), actual: culled.TryExactGradient(gradient: out var culledGradient, position: position));
+                        Assert.Equal(expected: reference.TryGradient(gradient: out var referenceGradient, position: position), actual: culled.TryGradient(gradient: out var culledGradient, position: position));
                         Assert.True(condition: (culledGradient == referenceGradient), userMessage: $"{at}: the culled slope {culledGradient}, the reference {referenceGradient}");
 
                         foreach (var half in (ReadOnlySpan<double>)[0.2, 1.1]) {

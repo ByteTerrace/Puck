@@ -53,7 +53,7 @@ public sealed class BlendCellLawTests {
 
                     Assert.True(condition: field.TryDistance(distance: out var distance, material: out var material, position: At(a: a, b: b)), userMessage: at);
                     var f = distance.Value;
-                    var sloped = field.TryExactGradient(gradient: out var gradient, position: At(a: a, b: b));
+                    var sloped = field.TryGradient(gradient: out var gradient, position: At(a: a, b: b));
 
                     if (Guarded(blend: blend, r: r, a: a, b: b)) {
                         Assert.True(condition: ((f == a) && (material == subject)), userMessage: $"{at}: the guard holds, yet it reads {f} in material {material}");
