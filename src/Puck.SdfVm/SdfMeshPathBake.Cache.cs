@@ -26,8 +26,13 @@ namespace Puck.SdfVm;
 // asks, under the budget, as they do any group drawing finer than it asks. Where it stops: a rung another residency's
 // bake landed is found only at the group's own plan, and a group already sampling keeps its own bake.
 public sealed partial class SdfMeshPathBake {
-    // The far distance of the latest prepared frame, which a rung planned outside a frame's own call is clamped by.
-    private float m_farDistance;
+    // The plan distance of the latest prepared frame (SdfFrame.PlanDistance), which every group the bake holds was planned
+    // at (PrepareFrame restarts the bake when it moves) and a rung planned outside a frame's own call is clamped by.
+    private float m_planDistance;
+
+    /// <summary>Gets the far distance, in world units, every group the bake holds is planned at: the latest prepared
+    /// frame's <see cref="SdfFrame.PlanDistance"/>. Read on the frame's thread.</summary>
+    internal float PlanDistance => m_planDistance;
 
     // The rungs landed since TakeLandedRungs last ran, by shape and tier (Draw queues them, under the gate, on whichever
     // thread finished the group), and each shape's tiers among them, one bit a tier, while a scan reads them.
@@ -249,8 +254,8 @@ public sealed partial class SdfMeshPathBake {
         }
         var readsSampled = (planned.SampledSnapshots.Length > 0);
 
-        if (!m_rungKeys.TryGetValue(key: planned.Shape, value: out var keys) || (keys.Far != m_farDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
-            m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_farDistance, sampled: (readsSampled ? m_sampled : null));
+        if (!m_rungKeys.TryGetValue(key: planned.Shape, value: out var keys) || (keys.Far != m_planDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
+            m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_planDistance, sampled: (readsSampled ? m_sampled : null));
         }
         ref var key = ref keys.Keys[tier];
         if (!key.Known) {
@@ -273,7 +278,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = SdfMeshBakeGroup.Refresh(
             create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-            farDistance: m_farDistance,
+            farDistance: m_planDistance,
             groups: plans,
             program: program,
             sampled: m_sampled,

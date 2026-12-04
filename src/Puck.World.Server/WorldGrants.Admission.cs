@@ -6,8 +6,8 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldGrants {
     /// <summary>Commits an autonomous traveler into the entity-table index reserved by destination escrow. Its
-    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route or Drive
-    /// grant and remains server-authored.</summary>
+    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route and no grant
+    /// row at all, and remains server-authored.</summary>
     internal SessionReply AdmitTransferredEntity(int slot, IntentSource source, WorldIdentity? identity, WorldTransferredOccupant occupant) {
         if (source.IsLive) {
             return new SessionReply(
@@ -208,7 +208,8 @@ public sealed partial class WorldGrants {
         }
     }
     /// <summary>Removes a peer admitted by a transfer whose multi-member commit is rolling back, including every
-    /// generation-scoped grant minted with it.</summary>
+    /// generation-scoped grant minted with it. Its admission, should it not have applied yet, finds the generation gone
+    /// and mints nothing (<see cref="WorldPopulation.Stands"/>).</summary>
     internal void RollbackTransferredEntity(int slot) {
         if (Host.Population.TryCaptureTransferredEntity(
             index: slot,
@@ -418,17 +419,8 @@ public sealed partial class WorldGrants {
     // recorded cause a replay re-executes; WorldTick.DispatchServerEvent states the rule.
     internal void ApplyLifecycleEvents(IReadOnlyList<WorldPeerEventEntry> admitted, IReadOnlyList<WorldPeerEventEntry> disconnected, bool ordered, bool input, IReadOnlyList<WorldGrant>? mintedGrants = null) {
         if (disconnected.Count > 0) {
-            var revoked = new List<WorldGrant>();
-
-            foreach (var peer in disconnected) {
-                revoked.AddRange(collection: Rows(principal: peer.Identity));
-            }
-
             Host.DispatchServerEvent(
-                serverEvent: new WorldServerEvent.PeerDisconnected(
-                    Entries: [.. disconnected],
-                    RevokedGrants: revoked
-                ),
+                serverEvent: new WorldServerEvent.PeerDisconnected(Entries: [.. disconnected]),
                 ordered: ordered,
                 input: input
             );
@@ -440,16 +432,15 @@ public sealed partial class WorldGrants {
             // the one choke point every admission path in this file funnels an admitted list through.
             Host.Population.SyncBodyCells(definition: Host.Definition);
 
-            // mintedGrants is supplied only by TryAdmitVerifiedParticipant, built from the door's verdict. Every
-            // other admitted-list caller (boot inhabitant reconciliation, world.population's SetSimulatedCount, a
-            // definition swap's post-Rebuild reconciliation) activates a locally-simulated body with no connecting
-            // identity to verify, and mints the census Control/all seed instead.
-            var minted = (mintedGrants ?? BuildDefaultPeerControlGrants(admitted: admitted));
-
+            // Only a door's verdict mints: mintedGrants comes from TryAdmitVerifiedParticipant or a resume of what a
+            // verdict minted. Every other admitted list (a placement's inhabitants at boot, install or count
+            // reconciliation, world.population's census, an autonomous traveller) activates a locally simulated body,
+            // which mints nothing: the world authorises what its own programs do (docs/architecture/worlds.md), and a
+            // row no reader exercises for such a body is only attack surface.
             Host.DispatchServerEvent(
                 serverEvent: new WorldServerEvent.PeerAdmitted(
                     Entries: [.. admitted],
-                    MintedGrants: minted
+                    MintedGrants: (mintedGrants ?? [])
                 ),
                 ordered: ordered,
                 input: input
@@ -467,20 +458,6 @@ public sealed partial class WorldGrants {
             if ((named is not { } wanted) || ((template.Subject is not null) == wanted)) {
                 minted.Add(item: template.MintFor(grantee: grantee, bodyIndex: bodyIndex));
             }
-        }
-
-        return minted;
-    }
-    private static List<WorldGrant> BuildDefaultPeerControlGrants(IReadOnlyList<WorldPeerEventEntry> admitted) {
-        var minted = new List<WorldGrant>(capacity: admitted.Count);
-
-        foreach (var peer in admitted) {
-            minted.Add(item: new WorldGrant(
-                Grantee: peer.Identity,
-                Capability: WorldCapability.Control,
-                Subject: GrantSubject.All,
-                Exclusive: false
-            ));
         }
 
         return minted;
@@ -521,21 +498,21 @@ public sealed partial class WorldGrants {
         var removes = new List<WorldGrant>();
 
         foreach (var (index, rows) in peerRows) {
-            if (Reauthorized(candidate: candidate, index: index) is not { } current) {
-                removes.AddRange(collection: rows);
-                continue;
-            }
-            var principal = Host.Population.PeerPrincipal(index: index);
-            var minted = MintGrants(bodyIndex: index, grantee: principal, templates: current.Templates).ToHashSet();
+            var current = Reauthorized(candidate: candidate, index: index);
             var baseline = Host.Population.PeerAdmissionInstalledGrantTemplates(bodyIndex: index)
                 .Select(selector: template => (template.Capability, template.SubjectFor(bodyIndex: index))).ToHashSet();
 
-            foreach (var row in rows) {
-                if (baseline.Contains(item: (row.Capability, row.Subject)) && !minted.Contains(item: row)) { removes.Add(item: row); }
-            }
+            removes.AddRange(collection: AdmissionRowsTaken(held: rows, priorKeys: baseline,
+                next: ((current?.Templates is { } templates) ? MintGrants(bodyIndex: index, grantee: Host.Population.PeerPrincipal(index: index), templates: templates).ToHashSet() : null)));
         }
         return removes;
     }
+    // The rows a re-decided admission takes from what one grantee holds: every row, when no admission row admits it any
+    // longer (next is null); otherwise each row its prior admission minted (priorKeys) that the admitting row no longer
+    // mints with the same terms. Peers (PeerAdmissionRemovals) and sessions (SessionAdmissionChanges) are re-decided
+    // through this one rule.
+    private static IEnumerable<WorldGrant> AdmissionRowsTaken(IReadOnlyList<WorldGrant> held, HashSet<(WorldCapability Capability, GrantSubject Subject)> priorKeys, HashSet<WorldGrant>? next) =>
+        ((next is null) ? held : held.Where(predicate: row => (priorKeys.Contains(item: (row.Capability, row.Subject)) && !next.Contains(item: row))));
 
     // Re-establishes admission grants for every peer connection an authority transition captured (CapturePeerRows),
     // once the transition has installed: after a reset wiped the whole runtime grant table (a peer is a CONNECTION, not a

@@ -91,7 +91,7 @@ public static class WorldEditorGeometry {
             Flags = state.Flags | GridOverlayFlags.Object,
             ObjectFrame = captured.Frame,
             ObjectOrigin = captured.Origin,
-            ObjectPatchRadius = ((MathF.Max(x: half.X, y: MathF.Max(x: half.Y, y: half.Z)) * snap.ObjectPatchRadius) + (2f * MathF.Max(x: pitch.X, y: pitch.Z))),
+            ObjectPatchRadius = ((VectorFunctions.MaxComponent(value: half) * snap.ObjectPatchRadius) + (2f * MathF.Max(x: pitch.X, y: pitch.Z))),
             ObjectPitch = captured.Pitch,
         });
     }

@@ -12,12 +12,9 @@ public sealed partial class WorldPersistence {
         var candidate = WorldStateReader.Restore(definition: definition, snapshot: server.Arena, time: in time);
 
         candidate.ConfigureUndo(plans: compilation.Groups.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Undo!).ToArray());
-        if (!candidate.TryRestoreKeys(names: server.Arena.Keys, reason: out var reason) ||
-            !candidate.ValidateUndoSnapshot((server.Undo ?? new ArenaUndoSnapshot(Groups: [])), out reason)) {
+        // The restore above judged and wrote the checkpoint's whole key ledger (StateArena.RestoreSnapshot).
+        if (!candidate.ValidateUndoSnapshot((server.Undo ?? new ArenaUndoSnapshot(Groups: [])), out var reason)) {
             throw new InvalidOperationException(message: $"the checkpoint's retained turns do not validate: {reason}");
-        }
-        if (candidate.Keys.Count != server.Arena.Keys.Length) {
-            throw new InvalidOperationException(message: "the checkpoint's key ledger omits an authored key");
         }
         foreach (var group in (server.Undo?.Groups ?? [])) {
             var progress = server.RuleGroups.FirstOrDefault(predicate: item => (item.Group == group.Name));

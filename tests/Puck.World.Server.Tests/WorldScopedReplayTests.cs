@@ -111,6 +111,45 @@ public sealed partial class WorldScopedReplayTests {
         Assert.Equal(3, Read(fixture, "control", "status"));
     }
 
+    [Fact]
+    public void AScopeRestoreLeavesPlayTheSameGrowthInARecordingAndItsReplay() {
+        // The drive's first tick mints into the empty counter, so the restore and that growth share a tick.
+        var document = GrowingInventory();
+        document = document with { ReplaysRaw = [document.ReplaysRaw![0] with {
+            Inputs = [new WorldScopedReplayInput(0, Principal.Seat(0), [new WorldScopedReplayCell(Key: "card", Row: "counter", Value: 7)])]
+        }] };
+        using var fixture = Fixtures.FreshServer(document);
+        var arena = fixture.Server.Arena;
+        var proposed = new List<ArenaReservation>();
+        var (budget, tick, start) = (long.MaxValue, ulong.MaxValue, 0L);
+
+        // A host that holds play to a budget a tick, as WorldRuleHost does, and admits every restore.
+        arena.GrowthAdmission = reservation => {
+            proposed.Add(item: reservation);
+            if (reservation.Account != ArenaAccount.Play) { return null; }
+            if (fixture.Server.CompletedEngineTicks != tick) { (tick, start) = (fixture.Server.CompletedEngineTicks, arena.PriceCharged(account: ArenaAccount.Play)); }
+            return ((((arena.PriceCharged(account: ArenaAccount.Play) - start) + reservation.Price) > budget) ? "the tick has no growth left" : null);
+        };
+        Request(fixture, 4);
+        // The recording's restore finds the empty start and changes no room; its first tick grows the counter.
+        Request(fixture, 1);
+        for (var step = 0; (step < 6); step++) { fixture.Step(); }
+        Assert.Equal(3, Read(fixture, "control", "status"));
+        Assert.DoesNotContain(proposed, reservation => (reservation.Account == ArenaAccount.Administrative));
+        // Play is held to exactly what the recording's dearest tick spent.
+        budget = proposed.Where(reservation => (reservation.Account == ArenaAccount.Play)).Max(reservation => reservation.Price);
+        proposed.Clear();
+
+        // The replay's restore shrinks the grown counter in the same tick as the growth, on the administrative account,
+        // so the growth is admitted as it was recorded and the scope matches.
+        Request(fixture, 1);
+        for (var step = 0; (step < 6); step++) { fixture.Step(); }
+        Assert.Contains(proposed, reservation => ((reservation.Account == ArenaAccount.Administrative) && (reservation.Price > 0L)));
+        Assert.Equal(4, Read(fixture, "control", "status"));
+        Assert.Equal(7, Read(fixture, "counter", "card"));
+        arena.GrowthAdmission = null;
+    }
+
     private static WorldDefinition GrowingInventory() {
         var document = Document();
         return document with {

@@ -48,11 +48,14 @@ public sealed partial class WorldServer {
             body: body,
             submission: in submission
         );
-    /// <summary>Re-applies a recorded server event, an authority input, through the population and grant doors.</summary>
+    /// <summary>Re-applies a recorded server event, an authority input, through the population and grant doors. A
+    /// recorded admission is one that applied, so it applies as recorded, activating its body when the replay reaches it
+    /// before its effect.</summary>
     /// <param name="serverEvent">The recorded event.</param>
     /// <exception cref="ArgumentNullException"><paramref name="serverEvent"/> is <see langword="null"/>.</exception>
     public void ApplyServerEvent(WorldServerEvent serverEvent) => m_tick.ApplyServerEvent(
         input: true,
+        replayed: true,
         serverEvent: serverEvent
     );
     /// <inheritdoc cref="WorldTick.CheckEngagePolicy"/>
