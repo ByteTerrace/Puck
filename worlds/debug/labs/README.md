@@ -605,10 +605,16 @@ The lab and the moon may run on two hosts: the lab declares its own namespace
 the address the moon's own admission rows vouch for the lab at (the `endpoint`
 of the pin naming `lab-world-link`, which `puck world federate` writes),
 through the same reservation a door to another host takes. A lab no row
-vouches for, or one that does not answer, sends it through the frame's
-fallback. One that came
-by no door (a seat booted on the moon, a body that climbed through
-the sky seam) takes the frame's fallback, the debug world. The moon's day,
+vouches for, or one that does not answer, sends it to the frame's fallback,
+the debug world. One that came by no door (a seat booted on the moon, a body
+that climbed through the sky seam) is offered there too. The debug world
+lands a body it minted itself and one the moon minted. It is designed to
+refuse a body this lab minted, which reaches it through the moon and not from
+its own world
+([the arrival door](../../../docs/decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door)):
+the frame then turns the body back as a mirror and it stays on the moon, the
+refusal named on `world.portal`. The same holds at the moon's seam. Until
+that door is built the debug world lands such a body. The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read
 starts no world: booting the lab starts the moon, through its door and sky, but
 not the debug world. On the moon the day runs from its authored start, the

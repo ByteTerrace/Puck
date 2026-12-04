@@ -428,18 +428,25 @@ the door it sets the traveller down out of as that face's frame
 (`WorldTransferReservationReply.CounterpartFrame`), so the returning host
 needs no copy of its document. An origin no row vouches for, one that refuses
 the return for good, or one that cannot be reached sends the traveller through
-the door's `fallback`, narrating why, so a gone or unknown origin never
-strands it and a forged record steers no host into dialling anywhere.
+the door's `fallback`, narrating why, so a forged record steers no host into
+dialling anywhere.
 
-Whether the world a return reaches lands it is custody's question, decided in
+Whether the world a return or a fallback reaches lands the traveller is
+custody's question, decided in
 [every arrival is decided by custody records](worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door).
-The way back is only as honest as the last authority that sent the traveller,
-so a return reservation says it is one
-(`WorldTransferReservationRequest.ReturnsToOrigin`) and the world it reaches
-refuses a traveller it holds no record of sending. What is built checks only
-that: the escrow's departure table (`WorldTransferEscrow.Departed`) records
-that an incarnation left and at what epoch, binds the return to no custodian,
-and is replaced by that decision's door.
+A world lands a traveller it minted only from the custodian its own record
+names, and a traveller it did not mint only from the world that minted it. So
+a fallback lands a traveller the fallback's world minted, or one the sending
+world minted, and refuses any other: a traveller from a third world is a
+chain, which no world lands until custody is signed. A refused fallback
+leaves the traveller where it stands, the door does what its `onRefused` says
+(the standard's door turns the traveller back as a mirror), and the refusal is
+narrated. The moon's frame shows it: a traveller from the world-link lab
+whose lab has stopped is offered to the debug world, refused there, and stays
+on the moon. That door is designed and not built. What is built is the
+escrow's departure table (`WorldTransferEscrow.Departed`), which records that
+an incarnation left and at what epoch, binds the return to no custodian, and
+lands any traveller that does not call itself a return.
 
 Designed, not built (the engine lacks each piece named here):
 

@@ -47,8 +47,15 @@ From the world-link lab (`--world worlds/debug/labs/world-link.puck`),
 brings it back to the lab. The lab and the moon may run on two hosts: the way
 back records the address the lab listens at, and the frame returns the body
 there through the same reservation a door to another host takes. A lab that no
-longer answers, or refuses the body, sends it through the frame's fallback to
-the planet.
+longer answers, or refuses the body, sends it to the frame's fallback, the
+planet. Whether the planet lands it is
+[custody's question](../../docs/decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door):
+a world lands a traveller only from the world that minted it, or back from the
+world it sent it to. The planet takes back a body of its own and takes a body
+the moon minted. A body the lab minted is neither, so under that rule the
+planet refuses it, the frame turns it back as a mirror, and it stays on the
+moon with the refusal named on `world.portal`. The rule is designed and not
+built: today the planet lands such a body.
 
 The north pole faces away from the planet: the arrival stands where a body's up
 is the world's up, since a crossing turns a body about up only. Walk south from
