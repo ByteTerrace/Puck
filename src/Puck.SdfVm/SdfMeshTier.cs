@@ -115,21 +115,41 @@ public static class SdfMeshTier {
     /// <see cref="CoarsestCells"/> cells.</summary>
     public const int CoarsestSamples = (CoarsestCells + 1);
 
-    /// <summary>Returns the whole rungs a lattice's units move the spacings the bake states in metres by
-    /// (<see cref="SdfMeshPathBake.FineCell"/>, <see cref="SdfMeshPathBake.MinimumCell"/>): the nearest whole power of
-    /// two of a dynamic group's slot scale (<see cref="SdfMeshGeometryBuilder.UnitsOf"/>). A body twice its size takes one
-    /// rung, so those spacings are half as long in its own units and as long in the world as at its own size, and the
-    /// demand can ask it a tier finer than its own size's finest; a body within a square root of two of its size takes
-    /// none. Zero for units that are not a positive finite number.</summary>
+    /// <summary>The steps a doubling of a slot's scale takes (<see cref="ScaleSteps"/>): sixteen, so a body's metre
+    /// spacings land within two and a fifth percent of its drawn size along each axis.</summary>
+    public const int StepsPerRung = 16;
+
+    /// <summary>Returns the steps a lattice's units move the spacings the bake states in metres by
+    /// (<see cref="SdfMeshPathBake.FineCell"/>, <see cref="SdfMeshPathBake.MinimumCell"/>): a dynamic group's slot scale
+    /// (<see cref="SdfMeshGeometryBuilder.UnitsOf"/>) as its base-two logarithm in sixteenths (<see cref="StepsPerRung"/>),
+    /// to the nearest. A body twice its size takes sixteen steps, so those spacings are half as long in its own units and
+    /// as long in the world as at its own size, and the demand can ask it a tier finer than its own size's finest. The
+    /// steps are part of the group's geometry, so the scale is rounded to a step rather than read exactly: bodies within a
+    /// step of one another share a mesh, and a scale that wavers keys a new one only as it crosses a step. Zero for units
+    /// that are not a positive finite number.</summary>
     /// <param name="units">The units the group's lattice is in: its slot's scale for a dynamic group, one for any other.</param>
-    /// <returns>The rungs, from minus <see cref="Last"/> to <see cref="Last"/>.</returns>
-    public static int ScaleRungs(float units) =>
-        ((float.IsFinite(f: units) && (units > 0f)) ? Math.Clamp(value: ((int)MathF.Round(x: MathF.Log2(x: units))), min: -Last, max: Last) : 0);
-    /// <summary>Returns the length, in a lattice's units, of a metre the bake states a spacing in, at a scale's rungs
-    /// (<see cref="ScaleRungs"/>): two to the minus rungs, exactly.</summary>
-    /// <param name="scaleRungs">The rungs.</param>
+    /// <returns>The steps, from minus <see cref="Last"/> rungs' to <see cref="Last"/> rungs'.</returns>
+    public static int ScaleSteps(float units) =>
+        ((float.IsFinite(f: units) && (units > 0f)) ? Math.Clamp(value: ((int)MathF.Round(x: (MathF.Log2(x: units) * StepsPerRung))), min: -(Last * StepsPerRung), max: (Last * StepsPerRung)) : 0);
+    /// <summary>Returns the length, in a lattice's units, of a metre the bake states a spacing in, at a scale's steps
+    /// (<see cref="ScaleSteps"/>): two to the minus steps over <see cref="StepsPerRung"/>, the same float on every
+    /// machine.</summary>
+    /// <param name="scaleSteps">The steps.</param>
     /// <returns>The length.</returns>
-    public static float Metre(int scaleRungs) => MathF.ScaleB(x: 1f, n: -Math.Clamp(value: scaleRungs, min: -Last, max: Last));
+    public static float Metre(int scaleSteps) {
+        var steps = Math.Clamp(value: scaleSteps, min: -(Last * StepsPerRung), max: (Last * StepsPerRung));
+        var (rungs, step) = Math.DivRem(left: steps, right: StepsPerRung);
+
+        // A negative remainder borrows a rung, so the step indexes the table from 0 to 15.
+        if (step < 0) { (rungs, step) = ((rungs - 1), (step + StepsPerRung)); }
+
+        return MathF.ScaleB(x: StepFractions[step], n: -rungs);
+    }
+    // Two to the minus k sixteenths for k from 0 to 15, as literals so Metre is the same float on every machine.
+    private static ReadOnlySpan<float> StepFractions => [
+        1f, 0.95760328f, 0.91700404f, 0.87812608f, 0.84089642f, 0.80524910f, 0.77110541f, 0.73841307f,
+        0.70710678f, 0.67712434f, 0.64841977f, 0.62092350f, 0.59460356f, 0.56939227f, 0.54525387f, 0.52213689f,
+    ];
     /// <summary>Returns a group's floor tier: the first rung at or past its unrefined final lattice's own cell, where
     /// every refinement factor is one. A group arriving with nothing to draw plans it first and keeps it beside a finer
     /// one (<see cref="SdfMeshPathBake"/>'s floor). It is the last rung the group's refinement decides: past it a tier

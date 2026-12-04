@@ -2597,7 +2597,10 @@ public sealed partial class SdfMeshPathBake {
     // lattice costs only the cells that box spans. Its glyphs (SdfMeshBakeGroup.Glyphs, or a fitted text group's own box)
     // are a region of their own at their own detail, in which every cell the surface can enter refines, since a glyph's
     // field is a bound past its atlas band (SdfLatticeRegion.Bound); the rest of the group refines toward its own detail,
-    // so lettering engraved in a large creation refines that creation's surface no finer than the creation asks.
+    // so lettering engraved in a large creation refines that creation's surface no finer than the creation asks. An air gap
+    // narrower than a cell between its flat boxes' faces (AddGapRegions) refines as a union's does: one instance of many
+    // panes, a stained-glass window, is a group of one member, and a gap its lattice steps over is capped inside the
+    // solid where the contour sees it and lost where it does not, and those caps fold and flip.
     private static FinalLattice OwnFinal(Group group) {
         // A fitted group holding glyphs is text alone: its glyphs' box is its own (a dynamic one's included), at its detail.
         var text = (group.Fitted && group.Geometry.ContainsGlyph);
@@ -2637,6 +2640,11 @@ public sealed partial class SdfMeshPathBake {
                 regions.Add(item: new SdfLatticeRegion(Bound: true, Factor: RegionFactor(coarse: coarse, most: MaxDetailRefinement, spacing: glyphDetail), High: glyphHigh, Low: glyphLow));
             }
         }
+        // The gap regions ask their own split of the refinement (SdfLatticeRegion.Gap), so the lattice's factor is its
+        // detail's alone.
+        var detailed = regions.Count;
+
+        AddGapRegions(group: group, cell: lattice.Cell, regions: regions, tierCell: tierCell);
         if (regions.Count == 0) {
             return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
                 FineCell = (FineCell * group.Metre),
@@ -2647,7 +2655,7 @@ public sealed partial class SdfMeshPathBake {
         }
 
         return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
-            Factor = regions.Max(selector: static region => region.Factor),
+            Factor = ((detailed > 0) ? regions[..detailed].Max(selector: static region => region.Factor) : 0),
             FineCell = (FineCell * group.Metre),
             MostRefinement = MostRefinementOf(group: group),
             Regions = [.. regions],
@@ -2655,12 +2663,12 @@ public sealed partial class SdfMeshPathBake {
             TierCell = tierCell,
         };
     }
-    // The most fine cells a coarse cell splits into by the FineCell rule: MaxRefinement at a group's own size, doubled for
-    // each rung its slot scales it up by (SdfMeshBakeGroup.ScaleRungs), to MaxDetailRefinement. A final lattice's samples
+    // The most fine cells a coarse cell splits into by the FineCell rule: MaxRefinement at a group's own size, times the
+    // scale its slot scales it up by (one over SdfMeshBakeGroup.Metre), to MaxDetailRefinement. A final lattice's samples
     // are a share of the group's own extent, so a body scaled up reaches the world spacing it bakes at its own size only by
     // splitting each cell further; one scaled down splits as at its own size, its coarser metre already asking less.
     private static int MostRefinementOf(Group group) =>
-        Math.Min(val1: (MaxRefinement << Math.Clamp(value: group.ScaleRungs, min: 0, max: 3)), val2: MaxDetailRefinement);
+        Math.Clamp(value: ((int)MathF.Ceiling(x: (MaxRefinement / group.Metre))), min: MaxRefinement, max: MaxDetailRefinement);
     // The samples a group's final lattice takes along the longest axis of its box as it stands: FinalSamples at or under
     // its floor tier, and past it the corners of the cells its tier's cell fits there (SdfMeshTier.LatticeSamples).
     private static int FinalLongest(Group group) {
@@ -2721,7 +2729,7 @@ public sealed partial class SdfMeshPathBake {
             factor = Math.Max(val1: factor, val2: ownFactor);
         }
 
-        AddGapRegions(group, spacing, regions, tierCell);
+        AddGapRegions(group: group, cell: spacing, regions: regions, tierCell: tierCell);
 
         return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
             Factor = factor,

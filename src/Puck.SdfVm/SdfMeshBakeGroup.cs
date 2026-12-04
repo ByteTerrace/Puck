@@ -197,28 +197,28 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// Part of the sealed geometry.</summary>
     public int Tier { get; private set; }
     /// <summary>Gets the finest tier that changes the group's mesh as sealed: the rung at or under the finest spacing any
-    /// member asks (<see cref="SdfMeshTier.Finest"/>), at the group's <see cref="ScaleRungs"/>
+    /// member asks (<see cref="SdfMeshTier.Finest"/>), at the group's <see cref="ScaleSteps"/>
     /// (<see cref="FinestTierAt"/>).</summary>
     public int FinestTier { get; private set; }
-    /// <summary>Gets the rungs the group's slot scale moved the bake's metre spacings by when it was sealed
-    /// (<see cref="SdfMeshTier.ScaleRungs"/>): a dynamic group's slot's, zero for any other. Part of the sealed geometry
+    /// <summary>Gets the steps the group's slot scale moved the bake's metre spacings by when it was sealed
+    /// (<see cref="SdfMeshTier.ScaleSteps"/>): a dynamic group's slot's, zero for any other. Part of the sealed geometry
     /// and form where it is not zero.</summary>
-    public int ScaleRungs { get; private set; }
+    public int ScaleSteps { get; private set; }
     /// <summary>Gets the length, in the group's lattice units, of a metre the bake states a spacing in, at its
-    /// <see cref="ScaleRungs"/> (<see cref="SdfMeshTier.Metre"/>).</summary>
-    public float Metre => SdfMeshTier.Metre(scaleRungs: ScaleRungs);
+    /// <see cref="ScaleSteps"/> (<see cref="SdfMeshTier.Metre"/>).</summary>
+    public float Metre => SdfMeshTier.Metre(scaleSteps: ScaleSteps);
     // The finest spacing the group's instances declare (Detail, a member's detail, its glyphs'), in its lattice units;
     // infinity for none. Set when sealed.
     private float m_declaredFinest = float.PositiveInfinity;
 
-    /// <summary>Returns the finest tier that would change the group's mesh were it sealed at a scale's rungs: the rung at
-    /// or under the finer of the spacing its instances declare and <see cref="SdfMeshPathBake.FineCell"/> at those rungs'
-    /// metre. The demand asks it at the rungs the group's slot stands at now, so a body scaled up can be asked a tier
+    /// <summary>Returns the finest tier that would change the group's mesh were it sealed at a scale's steps: the rung at
+    /// or under the finer of the spacing its instances declare and <see cref="SdfMeshPathBake.FineCell"/> at those steps'
+    /// metre. The demand asks it at the steps the group's slot stands at now, so a body scaled up can be asked a tier
     /// finer than the one it was sealed with.</summary>
-    /// <param name="scaleRungs">The rungs (<see cref="SdfMeshTier.ScaleRungs"/>).</param>
+    /// <param name="scaleSteps">The steps (<see cref="SdfMeshTier.ScaleSteps"/>).</param>
     /// <returns>The tier.</returns>
-    public int FinestTierAt(int scaleRungs) =>
-        SdfMeshTier.Finest(spacing: MathF.Min(x: (SdfMeshPathBake.FineCell * SdfMeshTier.Metre(scaleRungs: scaleRungs)), y: m_declaredFinest));
+    public int FinestTierAt(int scaleSteps) =>
+        SdfMeshTier.Finest(spacing: MathF.Min(x: (SdfMeshPathBake.FineCell * SdfMeshTier.Metre(scaleSteps: scaleSteps)), y: m_declaredFinest));
     /// <summary>Gets the coarsest tier that changes the group's mesh: the last rung whose cell still fits a few times
     /// along its planned box (<see cref="SdfMeshTier.Coarsest"/>), at or past <see cref="FloorTier"/>.</summary>
     public int CoarsestTier { get; private set; }
@@ -791,11 +791,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         var longest = MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z));
 
         m_declaredFinest = declared;
-        ScaleRungs = ((Dynamic && (Slot >= 0) && (Slot < transforms.Count)) ? SdfMeshTier.ScaleRungs(units: SdfMeshGeometryBuilder.UnitsOf(transform: transforms[Slot])) : 0);
-        // The rungs change what every spacing stated in metres is in the group's units, so the lattice and the ladder
-        // with them: a group of another scale's rungs is another shape.
-        if (ScaleRungs != 0) { Geometry.AppendScaleRungs(rungs: ScaleRungs); }
-        FinestTier = FinestTierAt(scaleRungs: ScaleRungs);
+        ScaleSteps = ((Dynamic && (Slot >= 0) && (Slot < transforms.Count)) ? SdfMeshTier.ScaleSteps(units: SdfMeshGeometryBuilder.UnitsOf(transform: transforms[Slot])) : 0);
+        // The steps change what every spacing stated in metres is in the group's units, so the lattice and the ladder
+        // with them: a group of another scale's steps is another shape.
+        if (ScaleSteps != 0) { Geometry.AppendScaleSteps(steps: ScaleSteps); }
+        FinestTier = FinestTierAt(scaleSteps: ScaleSteps);
         FloorTier = SdfMeshTier.Floor(longestExtent: longest, metre: Metre);
         CoarsestTier = SdfMeshTier.Coarsest(longestExtent: longest, metre: Metre);
         // Read before the tier is asked: the planner decides a group's first tier by whether its shape is new.
