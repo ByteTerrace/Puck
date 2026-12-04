@@ -50,22 +50,43 @@ A finding that serves none of these is fixed at its cause if it is a flaw
 
 At the restart, every machine first takes a quiet reading on its own
 hardware (owner): the same worlds, the same route, the same window, after
-the defects that could skew a reading are fixed (the tip crash first). Those
-readings are the baseline every leap is judged against.
+the defects that could skew a reading are fixed. Those readings are the
+baseline every leap is judged against.
 
-Every lead starts these from the rows below without waiting to be briefed,
-and reports at the first landing window. Only the lead merges into
-`lead/winter`; a partner pushes its branch and says so.
+The baseline so far, before the benchmark legs:
+- **Cold bake of the fresh debug world from an empty store:**
+  - RTX 4070, D3D12: 111 s (shared machine, no verdict);
+  - Steam Machine, RADV: 134 s, of which 107 s is admission wait;
+  - RTX 2060, D3D12: 319 s.
 
-- **Lead machine:** read the Azure release run on the final tip, fix what is
-  red, and deploy. Then the menu-rules fix, the moon package and the
-  language rule, with at least one Codex and one Antigravity lane whenever
-  there is coding work.
-- **Steam Machine:** the withdrawal reset, then a remote seat joined to the
-  lead's gallery authority, then the admission-facts follow-ups.
-- **RTX 2060:** check `p2060/release-shipment-ci` against the release item
-  and push it for landing, then the official world's clean player install
-  against the hosted authority.
+  The GPU is busy for 7–13 % of each bake.
+- **Gallery spawn, GPU-bound on both bar devices:**
+  - Steam Machine: 18.4 ms GPU and 20.8 ms frames (partial: the relight falls behind under the moving sun);
+  - RTX 2060, settled: 19.5–20.4 ms GPU and 20.3 ms frames, at a 75 % grid.
+
+  On both, the views pass (about 7 ms) and resolve (2–3 ms) lead.
+
+The restart runs in this order (owner):
+1. **The benchmark instrument settles honestly, then every machine takes the
+   benchmark legs.** `steam/bench-warmup` is the fix in flight. It warms up at
+   the route's first pose, keeps one settledness test with the clock in it, and
+   runs a leg the device itself cannot settle stamped partial with the reason.
+2. **Two tracks in parallel:**
+   - the partners take the GPU frame leap (views and resolve, with lighting
+     headroom for the relight), keeping headroom for construction's load;
+   - the lead machine takes construction's research pass and then its lab on
+     the stock path, measuring an edit's cost end to end.
+3. **The cold bake, designed for edits** from what construction found:
+   admission and its estimates, pacing, then the per-axis lattice and the
+   sparse index. One early fix needs nothing from construction: while no
+   gameplay frame is presented, background work takes the whole GPU.
+4. **The RTX 2060's clean player install,** so its readings become bar
+   verdicts.
+5. **The sharing reshape:** the two disclosure defects, then the
+   viewer-relative windows.
+
+Only the lead merges into `lead/winter`; a partner pushes its branch and says
+so.
 
 ## Landing
 
