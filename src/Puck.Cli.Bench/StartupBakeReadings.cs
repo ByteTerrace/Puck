@@ -10,7 +10,7 @@ namespace Puck.Cli.Bench;
 /// <param name="AdmissionWaitSeconds">The time the bakes' workers waited for admission, summed over every done line.</param>
 /// <param name="Deferrals">The bake work admission deferred, summed over every done line.</param>
 /// <param name="AllocatorCommittedBytes">The native allocator's committed bytes as its own statistics count them: a
-/// commit figure, which on Linux keeps what it gave back resident-free.</param>
+/// commit figure, which on Linux counts every arena whole whatever it holds resident.</param>
 /// <param name="AllocatorCommittedPeakBytes">The most the native allocator held committed at once.</param>
 /// <param name="PrivateResidentBytes">The process's private resident bytes, which the host bar reads.</param>
 /// <param name="PrivateResidentPeakBytes">The most private resident bytes the account sampled over the bake.</param>
