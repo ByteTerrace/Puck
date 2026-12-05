@@ -50,9 +50,15 @@ for the current hardware matrix.
   optimizes the module itself; DXC's SPIR-V optimizer hoists and duplicates
   code across `mapCore`'s walk until the driver must spill, which on RADV
   doubled the gradient bake kernel's register demand (`StepsOf` says the
-  same). A build at `-p:PuckDxilOptimization=0` tells a Direct3D 12 defect
-  DXC's optimizer exposes from one in the source
-  ([a known case](../../../../docs/upstream/dxc-waterfall-loop.md)).
+  same). A build at `-p:PuckDxilOptimization=0` changes the shape of the
+  code the Direct3D 12 driver compiles and nothing the kernel means, unless
+  DXC's optimizer changed the meaning
+  ([a known case](../../../../docs/upstream/dxc-waterfall-loop.md)). A defect
+  that comes and goes with the level is therefore found in the two DXIL
+  listings first. Where they mean the same, the WARP device
+  (`--software-gpu`) runs the same DXIL with no hardware driver and no
+  hardware timing, which separates a defect in the kernel from one in the
+  driver.
 - **`-enable-16bit-types`**: inert today (no kernel spells `min16float` /
   `half` / `float16_t`); it exists purely so the four GPUs' 2×-rate fp16 (all
   four support it—Turing and RDNA2/RDNA3 both double-pump half-precision) is

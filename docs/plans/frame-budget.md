@@ -243,8 +243,32 @@ output pixels:
    rounding; an axis whose reads would pass 12 keeps the fixed tile. The
    tangent plane and reactivity load only in a temporal dispatch.
 4. *A group near no glass claims nothing.* The window's reset rides the tile's
-   barrier, and a group whose pixels are near no glass skips the claim and its
-   barrier: one barrier where there were three.
+   barrier, and lane 0 claims for the group only when a pixel is near glass,
+   so a group near none claims nothing. No barrier waits under a branch on
+   group memory.
+
+**Open: the Direct3D 12 crawl.** On the RTX 2060 under Direct3D 12, the
+change crawls at the gallery spawn's static edges: about 7,200 pixels in a
+16-frame burst, against about 100 for the kernel before it. Vulkan is clean,
+and so is a DXIL build at `-O0`. A variant that means the same as the earlier
+kernel still crawls. Its DXIL differs from the earlier kernel's only in the
+order of the tile fill's instructions.
+
+Reading the code rules out a missing barrier from a producer:
+
+- Every input of the resolve is written by compute.
+- The plan records a barrier on each written input between its writer and
+  its first reader (`ShaderPipelineBarrier.Between`), with `SyncBefore`
+  compute. Such a barrier waits for all earlier compute work in the
+  `ExecuteCommandLists` scope, on whichever of the frame's lists that work
+  was recorded, and the lists reach the queue in pass order.
+- No invocation of the resolve reads a word another invocation writes,
+  except through the glass pool's compare-exchange.
+
+The next readings are a GPU-validated run (`--debug-layers full`) and the
+same burst on the WARP device (`--software-gpu`). WARP runs the same DXIL
+with no hardware driver: a crawl there is in the kernel, and none there
+points at the driver's compile of that code shape.
 
 **Invariants.** The resolve reads a survey word only on a frame whose surface
 pass wrote it: both test `sdfViewsRateDecides` on pass blocks written from
