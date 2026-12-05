@@ -153,7 +153,7 @@ internal sealed class LinuxHidDevice : IHidDevice {
     public void Dispose() {
         if (Interlocked.Exchange(location1: ref m_disposed, value: 1) == 0) {
             m_readiness.Abort();
-            _ = Hidraw.Close(descriptor: m_descriptor);
+            _ = Libc.Close(descriptor: m_descriptor);
             m_readTimeoutSource?.Dispose();
             m_readTimeoutSource = null;
         }
@@ -191,7 +191,7 @@ internal sealed class LinuxHidDevice : IHidDevice {
         fixed (byte* pointer = buffer) {
             do {
                 read = Hidraw.Read(descriptor: m_descriptor, buffer: (pointer + offset), count: (nuint)(buffer.Length - offset));
-            } while ((read < 0) && (Marshal.GetLastPInvokeError() == Hidraw.ErrorInterrupted));
+            } while ((read < 0) && (Marshal.GetLastPInvokeError() == Libc.Interrupted));
         }
 
         if (read < 0) {
@@ -231,7 +231,7 @@ internal sealed class LinuxHidDevice : IHidDevice {
 
             do {
                 written = Hidraw.Write(descriptor: m_descriptor, buffer: pointer, count: (nuint)buffer.Length);
-            } while ((written < 0) && (Marshal.GetLastPInvokeError() == Hidraw.ErrorInterrupted));
+            } while ((written < 0) && (Marshal.GetLastPInvokeError() == Libc.Interrupted));
 
             return written;
         }

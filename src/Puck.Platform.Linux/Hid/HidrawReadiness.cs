@@ -56,7 +56,7 @@ internal sealed class HidrawPollLoop {
         _ = Hidraw.Write(descriptor: m_wakeDescriptor, buffer: (byte*)&one, count: sizeof(ulong));
     }
     private unsafe void Run() {
-        var descriptors = new Hidraw.PollDescriptor[8];
+        var descriptors = new Libc.PollDescriptor[8];
         var waiting = new List<HidrawReadiness>();
 
         while (true) {
@@ -68,20 +68,20 @@ internal sealed class HidrawPollLoop {
                 count = (1 + waiting.Count);
 
                 if (descriptors.Length < count) {
-                    descriptors = new Hidraw.PollDescriptor[count * 2];
+                    descriptors = new Libc.PollDescriptor[count * 2];
                 }
 
-                descriptors[0] = new Hidraw.PollDescriptor { Descriptor = m_wakeDescriptor, Events = Hidraw.PollIn };
+                descriptors[0] = new Libc.PollDescriptor { Descriptor = m_wakeDescriptor, Events = Libc.PollIn };
 
                 for (var index = 0; index < waiting.Count; ++index) {
-                    descriptors[index + 1] = new Hidraw.PollDescriptor { Descriptor = waiting[index].Descriptor, Events = Hidraw.PollIn };
+                    descriptors[index + 1] = new Libc.PollDescriptor { Descriptor = waiting[index].Descriptor, Events = Libc.PollIn };
                 }
             }
 
             int ready;
 
-            fixed (Hidraw.PollDescriptor* pointer = descriptors) {
-                ready = Hidraw.Poll(descriptors: pointer, count: (nuint)count, timeoutMilliseconds: -1);
+            fixed (Libc.PollDescriptor* pointer = descriptors) {
+                ready = Libc.Poll(descriptors: pointer, count: (nuint)count, timeoutMilliseconds: -1);
             }
 
             if (ready <= 0) {

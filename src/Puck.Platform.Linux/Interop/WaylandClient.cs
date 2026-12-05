@@ -2,15 +2,17 @@ using System.Runtime.InteropServices;
 
 namespace Puck.Platform.Linux.Interop;
 
-/// <summary>libwayland-client bindings plus the minimal xdg-shell protocol glue needed to
-/// open a toplevel window for a Vulkan surface.</summary>
+/// <summary>libwayland-client bindings plus the protocol glue the Wayland window needs: an xdg-shell toplevel for a
+/// Vulkan surface, the seat's pointer, keyboard and touch, and the pointer extensions for relative motion, pointer
+/// lock and cursor shapes.</summary>
 /// <remarks>The core <c>wl_*</c> protocol marshalling tables (<c>wl_registry_interface</c>,
-/// <c>wl_compositor_interface</c>, <c>wl_surface_interface</c>) are exported data symbols of
-/// libwayland-client and are resolved with <see cref="NativeLibrary"/> — so they are correct
-/// by construction. Only the xdg-shell tables (not part of libwayland) are hand-built here,
-/// limited to the version-1 messages this backend actually sends and receives. Requests are
-/// issued through <c>wl_proxy_marshal_array_flags</c>; the parent proxy's own interface drives
-/// argument serialization. This code only runs on Linux; the declarations compile everywhere.</remarks>
+/// <c>wl_compositor_interface</c>, <c>wl_pointer_interface</c> and the rest) are exported data symbols of
+/// libwayland-client and are resolved with <see cref="NativeLibrary"/>, so they are correct by construction. The
+/// tables of protocols libwayland does not ship (xdg-shell, <c>zwp_relative_pointer_v1</c>,
+/// <c>zwp_pointer_constraints_v1</c> and <c>wp_cursor_shape_v1</c>) are hand-built here at version 1, each listing
+/// every event its protocol XML declares at that version and its requests up to the last one sent, in the XML's order.
+/// Requests are issued through <c>wl_proxy_marshal_array_flags</c>; the parent proxy's own interface drives argument
+/// serialization. This code only runs on Linux; the declarations compile everywhere.</remarks>
 internal static unsafe partial class WaylandClient {
     public const uint WlMarshalFlagDestroy = 1;
 
@@ -20,11 +22,29 @@ internal static unsafe partial class WaylandClient {
     private const uint WlRegistryBindOpcode = 0;
     private const uint WlSurfaceCommitOpcode = 6;
     private const uint WlSurfaceDestroyOpcode = 0;
-    // wl_seat requests: get_pointer 0, get_keyboard 1, get_touch 2, release 3 (since 5); wl_touch requests: release 0
-    // (since 3). Order from the core protocol's wayland.xml.
+    // wl_seat requests: get_pointer 0, get_keyboard 1, get_touch 2, release 3 (since 5); wl_pointer requests:
+    // set_cursor 0, release 1 (since 3); wl_keyboard and wl_touch requests: release 0 (since 3). Order from the core
+    // protocol's wayland.xml.
+    private const uint WlSeatGetPointerOpcode = 0;
+    private const uint WlSeatGetKeyboardOpcode = 1;
     private const uint WlSeatGetTouchOpcode = 2;
     private const uint WlSeatReleaseOpcode = 3;
+    private const uint WlPointerSetCursorOpcode = 0;
+    private const uint WlPointerReleaseOpcode = 1;
+    private const uint WlKeyboardReleaseOpcode = 0;
     private const uint WlTouchReleaseOpcode = 0;
+    // Every interface below has its destructor at opcode 0. zwp_relative_pointer_manager_v1: get_relative_pointer 1
+    // (unstable/relative-pointer/relative-pointer-unstable-v1.xml); zwp_pointer_constraints_v1: lock_pointer 1,
+    // confine_pointer 2 (unstable/pointer-constraints/pointer-constraints-unstable-v1.xml); wp_cursor_shape_manager_v1:
+    // get_pointer 1, get_tablet_tool_v2 2; wp_cursor_shape_device_v1: set_shape 1 (staging/cursor-shape/cursor-shape-v1.xml),
+    // all in the wayland-protocols repository (gitlab.freedesktop.org/wayland/wayland-protocols).
+    private const uint DestructorOpcode = 0;
+    private const uint RelativePointerManagerGetRelativePointerOpcode = 1;
+    private const uint PointerConstraintsLockPointerOpcode = 1;
+    private const uint CursorShapeManagerGetPointerOpcode = 1;
+    private const uint CursorShapeDeviceSetShapeOpcode = 1;
+    // zwp_pointer_constraints_v1.lifetime's oneshot: a lock the compositor ends is dead and never reactivates.
+    private const uint PointerConstraintsLifetimeOneshot = 1;
     // xdg-shell opcodes (stable v1).
     private const uint XdgWmBaseDestroyOpcode = 0;
     private const uint XdgSurfaceAckConfigureOpcode = 4;
@@ -43,7 +63,16 @@ internal static unsafe partial class WaylandClient {
     private static nint CompositorInterfaceHandle;
     private static nint SurfaceInterfaceHandle;
     private static nint SeatInterfaceHandle;
+    private static nint PointerInterfaceHandle;
+    private static nint KeyboardInterfaceHandle;
     private static nint TouchInterfaceHandle;
+    private static nint RegionInterfaceHandle;
+    private static nint RelativePointerManagerInterfaceHandle;
+    private static nint RelativePointerInterfaceHandle;
+    private static nint PointerConstraintsInterfaceHandle;
+    private static nint LockedPointerInterfaceHandle;
+    private static nint CursorShapeManagerInterfaceHandle;
+    private static nint CursorShapeDeviceInterfaceHandle;
     private static nint XdgWmBaseInterfaceHandle;
     private static nint XdgSurfaceInterfaceHandle;
     private static nint XdgToplevelInterfaceHandle;
@@ -59,6 +88,14 @@ internal static unsafe partial class WaylandClient {
     public static partial int wl_display_roundtrip(nint display);
     [LibraryImport("libwayland-client.so.0")]
     public static partial int wl_display_flush(nint display);
+    [LibraryImport("libwayland-client.so.0")]
+    public static partial int wl_display_get_fd(nint display);
+    [LibraryImport("libwayland-client.so.0")]
+    public static partial int wl_display_prepare_read(nint display);
+    [LibraryImport("libwayland-client.so.0")]
+    public static partial int wl_display_read_events(nint display);
+    [LibraryImport("libwayland-client.so.0")]
+    public static partial void wl_display_cancel_read(nint display);
     [LibraryImport("libwayland-client.so.0")]
     public static partial uint wl_proxy_get_version(nint proxy);
     [LibraryImport("libwayland-client.so.0")]
@@ -205,12 +242,107 @@ internal static unsafe partial class WaylandClient {
             return TouchInterfaceHandle;
         }
     }
+    public static nint PointerInterface {
+        get {
+            EnsureInitialized();
+            return PointerInterfaceHandle;
+        }
+    }
+    public static nint KeyboardInterface {
+        get {
+            EnsureInitialized();
+            return KeyboardInterfaceHandle;
+        }
+    }
+    public static nint RelativePointerManagerInterface {
+        get {
+            EnsureInitialized();
+            return RelativePointerManagerInterfaceHandle;
+        }
+    }
+    public static nint RelativePointerInterface {
+        get {
+            EnsureInitialized();
+            return RelativePointerInterfaceHandle;
+        }
+    }
+    public static nint PointerConstraintsInterface {
+        get {
+            EnsureInitialized();
+            return PointerConstraintsInterfaceHandle;
+        }
+    }
+    public static nint LockedPointerInterface {
+        get {
+            EnsureInitialized();
+            return LockedPointerInterfaceHandle;
+        }
+    }
+    public static nint CursorShapeManagerInterface {
+        get {
+            EnsureInitialized();
+            return CursorShapeManagerInterfaceHandle;
+        }
+    }
+    public static nint CursorShapeDeviceInterface {
+        get {
+            EnsureInitialized();
+            return CursorShapeDeviceInterfaceHandle;
+        }
+    }
     // wl_seat.get_touch: the seat's touch device, a new wl_touch proxy.
     public static nint GetTouch(nint seat) => Create(@interface: TouchInterface, opcode: WlSeatGetTouchOpcode, parent: seat);
     // wl_touch.release, a destructor since version 3.
     public static void ReleaseTouch(nint touch) => Release(opcode: WlTouchReleaseOpcode, proxy: touch, since: 3);
     // wl_seat.release, a destructor since version 5.
     public static void ReleaseSeat(nint seat) => Release(opcode: WlSeatReleaseOpcode, proxy: seat, since: 5);
+    // wl_seat.get_pointer and get_keyboard: the seat's pointer and keyboard, new proxies at the seat's version.
+    public static nint GetPointer(nint seat) => Create(@interface: PointerInterface, opcode: WlSeatGetPointerOpcode, parent: seat);
+    public static nint GetKeyboard(nint seat) => Create(@interface: KeyboardInterface, opcode: WlSeatGetKeyboardOpcode, parent: seat);
+    // wl_pointer.release and wl_keyboard.release, destructors since version 3.
+    public static void ReleasePointer(nint pointer) => Release(opcode: WlPointerReleaseOpcode, proxy: pointer, since: 3);
+    public static void ReleaseKeyboard(nint keyboard) => Release(opcode: WlKeyboardReleaseOpcode, proxy: keyboard, since: 3);
+    // wl_pointer.set_cursor (u?oii): the cursor surface for the enter whose serial it names, or none (a null surface)
+    // to hide the cursor.
+    public static void HideCursor(nint pointer, uint serial) => Request(proxy: pointer, opcode: WlPointerSetCursorOpcode, (nint)serial, 0, 0, 0);
+    // zwp_relative_pointer_manager_v1.get_relative_pointer (no): the relative motion of a wl_pointer.
+    public static nint GetRelativePointer(nint manager, nint pointer) => Send(
+        proxy: manager,
+        opcode: RelativePointerManagerGetRelativePointerOpcode,
+        @interface: RelativePointerInterface,
+        version: wl_proxy_get_version(proxy: manager),
+        flags: 0,
+        0,
+        pointer
+    );
+    // zwp_pointer_constraints_v1.lock_pointer (noo?ou): a oneshot lock of the pointer on the surface, over the whole
+    // surface (a null region).
+    public static nint LockPointer(nint constraints, nint surface, nint pointer) => Send(
+        proxy: constraints,
+        opcode: PointerConstraintsLockPointerOpcode,
+        @interface: LockedPointerInterface,
+        version: wl_proxy_get_version(proxy: constraints),
+        flags: 0,
+        0,
+        surface,
+        pointer,
+        0,
+        (nint)PointerConstraintsLifetimeOneshot
+    );
+    // wp_cursor_shape_manager_v1.get_pointer (no): the shape device of a wl_pointer.
+    public static nint GetCursorShapeDevice(nint manager, nint pointer) => Send(
+        proxy: manager,
+        opcode: CursorShapeManagerGetPointerOpcode,
+        @interface: CursorShapeDeviceInterface,
+        version: wl_proxy_get_version(proxy: manager),
+        flags: 0,
+        0,
+        pointer
+    );
+    // wp_cursor_shape_device_v1.set_shape (uu): the cursor shape for the enter whose serial it names.
+    public static void SetCursorShape(nint device, uint serial, uint shape) => Request(proxy: device, opcode: CursorShapeDeviceSetShapeOpcode, (nint)serial, (nint)shape);
+    // The destructor request, opcode 0, of the extension interfaces this file builds (each one's first request).
+    public static void DestroyExtension(nint proxy) => Destroy(opcode: DestructorOpcode, proxy: proxy);
 
     // A release request that became a destructor at a protocol version: sent to a proxy bound at or above it, while an
     // older proxy, whose interface has no such request, is only destroyed client-side.
@@ -269,6 +401,96 @@ internal static unsafe partial class WaylandClient {
             TouchInterfaceHandle = NativeLibrary.GetExport(
                 handle: LibraryHandle,
                 name: "wl_touch_interface"
+            );
+            PointerInterfaceHandle = NativeLibrary.GetExport(
+                handle: LibraryHandle,
+                name: "wl_pointer_interface"
+            );
+            KeyboardInterfaceHandle = NativeLibrary.GetExport(
+                handle: LibraryHandle,
+                name: "wl_keyboard_interface"
+            );
+            RegionInterfaceHandle = NativeLibrary.GetExport(
+                handle: LibraryHandle,
+                name: "wl_region_interface"
+            );
+
+            // The version-1 pointer extensions. A types entry stands for every argument, null for one that names no
+            // interface, since libwayland indexes it by argument when it checks an object or creates a new one.
+            RelativePointerInterfaceHandle = BuildInterface(
+                eventCount: 1,
+                events: BuildMessages(messages: [
+                    ("relative_motion", "uuffff", null)
+                ]),
+                methodCount: 1,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null)
+                ]),
+                name: "zwp_relative_pointer_v1",
+                version: 1
+            );
+            RelativePointerManagerInterfaceHandle = BuildInterface(
+                eventCount: 0,
+                events: 0,
+                methodCount: 2,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null),
+                    ("get_relative_pointer", "no", [RelativePointerInterfaceHandle, PointerInterfaceHandle])
+                ]),
+                name: "zwp_relative_pointer_manager_v1",
+                version: 1
+            );
+            LockedPointerInterfaceHandle = BuildInterface(
+                eventCount: 2,
+                events: BuildMessages(messages: [
+                    ("locked", "", null),
+                    ("unlocked", "", null)
+                ]),
+                methodCount: 3,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null),
+                    ("set_cursor_position_hint", "ff", null),
+                    ("set_region", "?o", [RegionInterfaceHandle])
+                ]),
+                name: "zwp_locked_pointer_v1",
+                version: 1
+            );
+            // confine_pointer is never sent, so its new object's interface (zwp_confined_pointer_v1) is not built.
+            PointerConstraintsInterfaceHandle = BuildInterface(
+                eventCount: 0,
+                events: 0,
+                methodCount: 3,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null),
+                    ("lock_pointer", "noo?ou", [LockedPointerInterfaceHandle, SurfaceInterfaceHandle, PointerInterfaceHandle, RegionInterfaceHandle, 0]),
+                    ("confine_pointer", "noo?ou", [0, SurfaceInterfaceHandle, PointerInterfaceHandle, RegionInterfaceHandle, 0])
+                ]),
+                name: "zwp_pointer_constraints_v1",
+                version: 1
+            );
+            CursorShapeDeviceInterfaceHandle = BuildInterface(
+                eventCount: 0,
+                events: 0,
+                methodCount: 2,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null),
+                    ("set_shape", "uu", null)
+                ]),
+                name: "wp_cursor_shape_device_v1",
+                version: 1
+            );
+            // get_tablet_tool_v2 is never sent, so its tablet tool interface (zwp_tablet_tool_v2) is not built.
+            CursorShapeManagerInterfaceHandle = BuildInterface(
+                eventCount: 0,
+                events: 0,
+                methodCount: 3,
+                methods: BuildMessages(messages: [
+                    ("destroy", "", null),
+                    ("get_pointer", "no", [CursorShapeDeviceInterfaceHandle, PointerInterfaceHandle]),
+                    ("get_tablet_tool_v2", "no", [CursorShapeDeviceInterfaceHandle, 0])
+                ]),
+                name: "wp_cursor_shape_manager_v1",
+                version: 1
             );
 
             // Build order respects cross-references: toplevel <- surface <- wm_base.
