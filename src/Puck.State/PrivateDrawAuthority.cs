@@ -79,26 +79,38 @@ public abstract class PrivateDrawAuthority : IJournalParticipant {
     /// <summary>Opens an isolated sampler under a caller-owned key.</summary>
     protected static PrivateDrawSample FromKey(ClosedBitset256 key) => (seed, stream, cursor) => PrivateDrawStream.Word(key, seed, stream, cursor);
 
+    private sealed record TimelineKey(long Generation, ClosedBitset256 Key);
+    private TimelineKey? m_timelineKey;
+    // The key every site samples under in the current timeline, derived from the seed and the generation alone and
+    // published whole, so a reader sees one generation's key or the next one's, never a torn pair.
+    private ClosedBitset256 KeyOfTimeline() {
+        var current = m_timelineKey;
+
+        if ((current is null) || (current.Generation != Generation)) {
+            Span<byte> address = stackalloc byte[8];
+            BinaryPrimitives.WriteInt64LittleEndian(address, Generation);
+            var digest = HMACSHA256.HashData(m_seed, address);
+            current = new(Generation, new(BinaryPrimitives.ReadUInt64LittleEndian(digest), BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(8)),
+                BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(16)), BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(24))));
+            m_timelineKey = current;
+        }
+        return current.Key;
+    }
+
     /// <summary>Binds a private declaration at the allocated ordinal.</summary>
+    /// <remarks>A site's words are a function of the authority's seed, the timeline (<see cref="Generation"/>) and the
+    /// site's own seed and stream, which the draw seed ladder derives from the site's descriptor; the installation
+    /// ordinal is only the nonsecret address recorded words are filed under. So a composition that installs another
+    /// private site moves no site's words, and a fresh stream for a replaced declaration comes from a new timeline
+    /// (<see cref="AdvanceGeneration"/>), never from its ordinal.</remarks>
     protected Draw InstallStream(Draw draw, long installation) {
         if (!CanInstall) { throw new InvalidDataException("PrivateDrawSeedMissing: a private draw requires an authority seed."); }
         if (!draw.PrivateStream || installation <= 0) { throw new ArgumentException("Invalid private draw installation."); }
-        long keyGeneration = -1;
-        ClosedBitset256 key = default;
         uint Sample(ulong seed, ulong stream, long cursor) {
-            if (keyGeneration != Generation) {
-                Span<byte> address = stackalloc byte[16];
-                BinaryPrimitives.WriteInt64LittleEndian(address, Generation);
-                BinaryPrimitives.WriteInt64LittleEndian(address[8..], installation);
-                var digest = HMACSHA256.HashData(m_seed, address);
-                key = new(BinaryPrimitives.ReadUInt64LittleEndian(digest), BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(8)),
-                    BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(16)), BinaryPrimitives.ReadUInt64LittleEndian(digest.AsSpan(24)));
-                keyGeneration = Generation;
-            }
             var replay = m_recorded ?? m_scopedReplay.GetValueOrDefault(installation);
             var word = replay?.Invoke(installation, seed, stream, cursor) ??
                 (RecordedOnly ? throw new InvalidDataException("MissingPrivateDraw: no recording is active.") :
-                PrivateDrawStream.Word(key, seed, stream, cursor));
+                PrivateDrawStream.Word(KeyOfTimeline(), seed, stream, cursor));
             Reads++;
             m_observer?.Invoke(new(installation, seed, stream, cursor, word));
             return word;

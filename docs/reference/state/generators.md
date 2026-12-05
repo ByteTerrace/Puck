@@ -405,17 +405,17 @@ draw of the same source may run while its stream is open.
 ## Keep draws private
 
 Declare `privateStream: true` on an `Int` site over a `StreamDraw` source
-drawn `WithReplacement`. The authority installs the site's 256-bit key before
+drawn `WithReplacement`. The authority installs the site's stream before
 its first fill. An ordinary row edit preserves it. Changing the draw
-declaration derives a key for the new declaration. The authored schema
+declaration installs a fresh stream for the new declaration. The authored schema
 refuses `draw.secret`, including on operator row writes. Observers see the
 declaration and can price its work.
 
-A world receives a random 256-bit seed at authority installation. Each new private site takes the next installation ordinal. Removing a site and declaring it again allocates a fresh ordinal. A matching row edit retains the live cursor and masks. A file reload restores the positions in the saved document under a fresh generation.
+A world receives a random 256-bit seed at authority installation. Each new private site takes the next installation ordinal, the nonsecret address its recorded words are filed under; the ordinal never enters the words, so composing another private draw moves no site. A stream installed into a running document (a changed declaration, or a site removed and declared again) takes a fresh ordinal and starts a new generation, so it never replays the words its site already spent. A matching row edit retains the live cursor and masks. A file reload restores the positions in the saved document under a fresh generation.
 
 Each local boot and fenced hosted activation creates its seed in memory. A saved document owns the current cells, masks and cursors. Opening it on another machine installs a fresh stream at those positions. When saving into an existing private-draw `.puck` source, `world.save` writes authored edits into the source tree, keeps its authored initial state, and replaces one adjacent `.puck.save.world.json` snapshot containing the deck and hands together. Open that snapshot explicitly to resume. A new `.puck` target refers directly to its snapshot as a basis.
 
-Each private word is an HMAC-SHA256 sample addressed by the public seed ladder and cursor under the site's generation-specific key. A rewind retires the previous generation. Hosted journal recovery, whole-session replay and scoped replay use the words captured at the original addresses. An exhausting generator's mask or a deck's remaining tokens exclude previously dealt entries. A with-replacement stream may emit the same numeric value again.
+Each private word is an HMAC-SHA256 sample addressed by the site's public seed and stream (the seed ladder, keyed by the site's descriptor) and its cursor, under the generation's key. A rewind retires the previous generation. Hosted journal recovery, whole-session replay and scoped replay use the words captured at the original addresses. An exhausting generator's mask or a deck's remaining tokens exclude previously dealt entries. A with-replacement stream may emit the same numeric value again.
 
 Search treats private samples as unknown. Only explicit authoring previews use the deterministic preview sampler. Private sites support neither skip nor an extended table.
 
