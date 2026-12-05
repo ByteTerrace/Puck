@@ -55,13 +55,20 @@ public sealed class HostMemoryRefusedException(string owner, long bytes)
         return first;
     }
 }
+/// <summary>An allocator's address-space readings as its own statistics count them, in bytes, its metadata and slack
+/// included (<see cref="IAllocatorStatistics.ReadStatistics"/>).</summary>
+/// <param name="Committed">The bytes it holds committed now.</param>
+/// <param name="CommittedPeak">The most it has held committed at once over the process's life.</param>
+/// <param name="Reserved">The address space it holds reserved now.</param>
+public readonly record struct AllocatorStatistics(long Committed, long CommittedPeak, long Reserved);
 /// <summary>Optional physical allocator readings; these include allocator slack and are not payload counts.</summary>
 public interface IAllocatorStatistics {
     /// <summary>Reads the allocator's committed and reserved address-space bytes as its own statistics count them.</summary>
-    /// <returns>The committed and reserved byte readings, including allocator metadata and slack. An allocator that keeps
-    /// statistics per thread (mimalloc) can trail what its arenas hold; a walk of the address space reads them by their
-    /// pages through <see cref="Owns"/>.</returns>
-    (long Committed, long Reserved) ReadStatistics();
+    /// <returns>The readings, including allocator metadata and slack. What an allocator counts as committed is its own
+    /// word: mimalloc on Linux gives freed memory back with <c>MADV_DONTNEED</c> and counts it committed still, so the
+    /// figure bounds the process's commit, never its resident memory, which a walk of the address space reads by its pages
+    /// through <see cref="Owns"/>.</returns>
+    AllocatorStatistics ReadStatistics();
     /// <summary>Returns whether an address lies in memory the allocator manages (its arenas), so a walk of the process's
     /// address space can name the allocator's regions by their own pages rather than by its statistics.</summary>
     /// <param name="address">The address.</param>

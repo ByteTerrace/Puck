@@ -90,15 +90,21 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
     private static unsafe partial byte* mi_stats_get_json(nuint size, byte* buffer);
 
     /// <inheritdoc/>
-    public unsafe (long Committed, long Reserved) ReadStatistics() {
-        // v3's process-wide JSON avoids pinning the versioned mi_stats_t ABI. The returned block belongs to mimalloc.
+    public unsafe AllocatorStatistics ReadStatistics() {
+        // v3's process-wide JSON avoids pinning the versioned mi_stats_t ABI. The returned block belongs to mimalloc. Its
+        // committed and reserved counts are the subprocess's, which every thread adds to atomically as it commits.
         var json = mi_stats_get_json(buffer: null, size: 0);
 
         if (json is null) { return default; }
         try {
             using var document = JsonDocument.Parse(Marshal.PtrToStringUTF8(ptr: ((nint)json))!);
+            var committed = document.RootElement.GetProperty(propertyName: "committed");
 
-            return (document.RootElement.GetProperty(propertyName: "committed").GetProperty(propertyName: "current").GetInt64(), document.RootElement.GetProperty(propertyName: "reserved").GetProperty(propertyName: "current").GetInt64());
+            return new(
+                Committed: committed.GetProperty(propertyName: "current").GetInt64(),
+                CommittedPeak: committed.GetProperty(propertyName: "peak").GetInt64(),
+                Reserved: document.RootElement.GetProperty(propertyName: "reserved").GetProperty(propertyName: "current").GetInt64()
+            );
         } finally { mi_free(p: json); }
     }
     /// <inheritdoc/>

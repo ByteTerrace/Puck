@@ -4,6 +4,7 @@ using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Shaders;
+using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
@@ -159,7 +160,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         }
         if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
         estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
+        lock (m_taken) { m_taken[job] = new Taken(Field: field, PricedFromPrior: !m_rate.Measured); }
         return true;
+    }
+    // Each job taken and not yet answered or handed back: the program it samples and whether its estimate came from the
+    // rate's prior, no job of the kind having been measured yet, which its job line reports (SdfMeshBakeReport.Job).
+    private readonly Dictionary<object, Taken> m_taken = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly record struct Taken(SdfProgram Field, bool PricedFromPrior);
+
+    // The job's take, which leaves the jobs in hand.
+    private Taken? Forget(object job) {
+        lock (m_taken) { return (m_taken.Remove(key: job, value: out var taken) ? taken : null); }
     }
     /// <inheritdoc/>
     /// <remarks>Writes the slot's pass block and point table, binds them with the tables' current World set, and records
@@ -301,7 +312,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             m_bake.NoteGpu(seconds: seconds);
             NoteKernels(batch: DispatchOf(job), readback: readback);
         }
-        Readers.Enqueue(item: () => Read(job, readback));
+
+        var taken = Forget(job: job);
+
+        Readers.Enqueue(item: () => {
+            // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
+            // since the line walks the job's fields for their operations.
+            if (taken is { } note) {
+                SdfMeshBakeReport.Job(batch: DispatchOf(job), estimate: readback.EstimatedSeconds, gpu: (readback.Measured ? readback.GpuSeconds : null), pricedFromPrior: note.PricedFromPrior, program: note.Field, residencyId: m_bake.ResidencyId);
+            }
+            Read(job, readback);
+        });
     }
 
     /// <summary>Gets the price the next take charges each kind of sample (<see cref="SdfMeshPathBake.BakePrice"/>): the
@@ -495,6 +516,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     }
     /// <inheritdoc/>
     public void Abandon(object job) {
+        _ = Forget(job: job);
         var batch = DispatchOf(job);
         AbandonCapture(batch: batch);
         if (job is BakeWindow window) { window.Owner.Return(m_bake, window); }

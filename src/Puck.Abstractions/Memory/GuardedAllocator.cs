@@ -110,7 +110,7 @@ public sealed unsafe class GuardedAllocator(IAllocator inner, long quarantineByt
     }
     /// <inheritdoc/>
     /// <remarks>Reads the inner allocator's statistics, quarantine and guard bytes included; zero when it keeps none.</remarks>
-    public (long Committed, long Reserved) ReadStatistics() => ((inner as IAllocatorStatistics)?.ReadStatistics() ?? default);
+    public AllocatorStatistics ReadStatistics() => ((inner as IAllocatorStatistics)?.ReadStatistics() ?? default);
     /// <inheritdoc/>
     public bool Owns(nint address) => ((inner as IAllocatorStatistics)?.Owns(address: address) ?? false);
     /// <inheritdoc/>
