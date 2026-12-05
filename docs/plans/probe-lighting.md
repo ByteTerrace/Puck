@@ -1,0 +1,305 @@
+# Probe lighting: one scheduler, one publication door, one readiness
+
+The probe lighting system (`SdfMeshIrradiance`, its partial files and
+`SdfMeshProbeGpuWork`) is the mesh path's indirect light. It hit a hard wall:
+about 130 commits to one file in three weeks, and an independent audit found its
+mechanisms overriding each other. This plan replaces the parts that fight. It
+keeps the parts the audit found sound.
+
+The plan is a design first and a build after it. Each step below names what it
+deletes and the check that closes it.
+
+## What stays
+
+These parts answer their questions once and correctly. The replacement keeps
+them as they are:
+
+- **The trace scene and its traversal.** `SdfMeshIrradianceScene` builds the
+  static triangles' hierarchy. `Intersect` and `Unblocked` share one walk, which
+  the device's software and ray-query stages mirror.
+- **Placement and coverage.** `PlaceBatch` moves a probe's origin off geometry.
+  `Select`, `Gather` and `sdfMeshProbesAt` choose and weigh the probes a
+  receiver reads, sheet-aware and signed.
+- **The relight kernels and the record format.** The cubes, the fixed hits, the
+  jittered correction, the light lists and the masks, as
+  `sdf-probe-relight-stage.hlsli` and `SdfMeshIrradianceProbe` define them.
+- **Withdrawal and eras.** `SettleLight`, `Withdraw` and `StartEra` keep a cut
+  synchronous to the frame and keep epoch comparisons exact.
+- **The toroidal windows** (`WindowLow`), the camera and medium sample, the CPU
+  reference and the bounded readback.
+
+What is replaced is the layer in between: how work is chosen and priced, how a
+finished job becomes the published record, and how the volume says whether it is
+ready.
+
+## The inventory
+
+Each mechanism, the question it answers, and whether it fights another.
+
+| Mechanism | Question | Fights |
+|---|---|---|
+| Listing (`List`, `ListGpu`) | Which cells owe work, in what order? | Yes: the GPU listing calls a cell a trace before it knows, and the pricing pays for that guess |
+| Credits (`Grant`, `WorkList`) | How much work may run this frame? | Yes: trace credits pay for relights `SelectBatch` makes of them |
+| Device selection (`SelectBatch`) | Do a moved scene's changes reach this probe's hits? | Yes, with the credits (above) |
+| Hit ownership (`m_hitOwners`, `AdoptGpuHits`) | Which hit slot holds a cell's fixed hits? | Yes: `BeginRelightGpu` adopts a trace's slot and frees the old one before the snapshot check |
+| Landing (`LandBatch`, `StoreLanded`) | Which results become the published record? | Yes: it drops a batch whole when the window moved, while the device has already committed the cells both windows share |
+| Device commit (`RecordCommit`) | Write records, lists and history to the device | Yes, with landing (above) |
+| Settledness (`Measure`, `m_behind`, `m_cycleStart`, `AtRestUnder`) | Is the light within its age bound? | Yes: the verdict is taken at listing and stands until the next listing, while the probes it judged age or land |
+| Geometry debt age (`m_geometryClearAt`) | How old is the geometry work owed? | Rot: it measures a busy interval, not the oldest debt |
+| `Converged` and `MeasurementPending` | Is the volume lit for the edit clock, and settled for a reading? | Two goals that call themselves one answer |
+| Scene identity (`StaticKey`, `m_sceneKey`) | Which scene do the draws need? | Yes: emitter eligibility is part of what a scene holds but not of its key |
+| Lighting capture (`RefreshLighting`, `Lighting.Capture`) | What lights the probes? | Partly: a face light's reach changes the masks but not the key |
+| Drain (`Drain`, `OwesRelight`) | Lockstep: light as a function of scene, lighting and window | Yes: a current cell with bounce off is never listed, so it keeps a correction a cold run clears |
+| Centre lights (`SelectProbeLights`) | Which traced lights does a probe's centre test? | Yes: on overflow the nearest win, even ones that reach no receiver, and a dropped light reads visible |
+| Refill (`RefillRound`) | Which window slots lack their cell? | Yes: a landing during the scan is subtracted twice |
+| Change tree (`ChangedBoxes`, `m_changes`) | What did a scene change reach? | Duplicate of the change record's box door |
+| Reader cameras (`CaptureViewCameras`, `CoversReaders`, `HasReceiver`) | Which probes can a viewer read? | Duplicate of `SdfMeshDemand` |
+| Light scan (`Lighting.Capture`, `SelectProbeLights`) | Which lights reach a place? | Duplicate of `SdfLightGrid` |
+| Probe visibility for directionals | Is a directional light seen from here? | Overlaps the shadow cascades on the near receivers |
+| Reservation (`Reserve`, `TraceEstimate`) | Will the work fit in memory? | Partly: its own trace roster, and keyed light-mask buffers are left out |
+
+## One model
+
+### A probe has a record, a dependency and a deadline
+
+A probe is addressed by its level and world cell, as today. Three things are
+kept apart:
+
+- **The record:** what readers see (the device's feedback slot, and on the host
+  the cache entry and the slot key).
+- **The dependency:** the geometry serial, the hit slot and its token that the
+  record's fixed hits were traced under.
+- **The deadline:** when the light it shows stops being within its level's age
+  bound under the current lighting.
+
+A change to the inputs (geometry, lighting, windows, era) changes what is owed.
+It never rewrites a record by itself. Only an accepted job does.
+
+### One work list
+
+The worker lists the cells that owe work and **classifies each before anything
+is charged**:
+
+- **Trace:** no hits it can use (no owner, or a change meets its placement
+  region).
+- **Relight:** its hits stand (no remembered change reaches their recorded
+  reach), or only its lighting is stale.
+- **Check:** a change reaches its rays' reach but not its placement. Only the
+  device's selection (`sdf-probe-select`) can say whether a ray meets it.
+
+A trace is priced as one trace unit, which includes the relight that makes its
+record. A relight and a check are priced as one relight unit. When the device
+turns a check into a trace, the difference is charged against the trace bank.
+A bank may go into debt by at most one batch, and later grants repay it.
+
+The list carries each entry's deadline, the time its light leaves its bound, so
+the readiness below reads what is still owed without listing again.
+
+Bounds:
+
+- One listing visits each window cell once.
+- One batch holds at most `DrainBatchProbes` probes.
+- At most `RelightsAhead` batches wait on the device.
+- A device job is cut to the live frame allowance at the kind's measured rate.
+
+### One publication door
+
+`Accept` is the only place a job's result becomes the published record. It runs
+under the gate once the device has answered. It decides per cell:
+
+- **The job's era, layout and device attachment must stand.** Each of these
+  replaces the feedback table, so a result made under an old one is gone on the
+  device too. Otherwise the whole job is refused.
+- **A cell still inside its level's window is accepted** whether or not the
+  window moved or the geometry advanced since the snapshot. The device committed
+  it (admission checked the snapshot, and the commit scatter is unconditional
+  after that), so the host now says what the device holds. The result keeps the
+  geometry serial it was traced under. The next listing measures it against the
+  changes since, as it would any older probe.
+- **A cell outside its window is refused.** Its slot belongs to another cell,
+  which readers find by the cell tag.
+
+Accepting a trace is the one place its hit slot becomes the cell's owner.
+`BeginRelightGpu` gives the trace a token but changes no ownership. `Accept`
+frees the slot the cell owned before. A refused trace's fresh slot is freed
+there too. A superseded or refused result therefore leaves the published record
+and its hits as they stood.
+
+Invariant: the host's record of a cell (cache entry, slot key, hit owner) and
+the device's feedback slot for that cell change together, at `Accept`. What
+enforces it: `m_hitOwners` is written only by `Accept` and by
+`ForgetPublication`, which runs only with the worker stopped, and the cache and
+key are written only by `Accept` and by the refill. Where it stops: a job that
+faults after the device committed leaves the host one batch behind, and its
+cells are listed again.
+
+### One readiness, published through residency's record
+
+The residency plan (`docs/plans/residency.md`, on `lane/residency` until it lands)
+owns the readiness record: one ticket per content key, with milestones through
+ready, empty, refused or failed. Probe lighting builds no record of its own. It
+computes one verdict for its volume and publishes it as the milestones of its
+ticket. Until that record lands, the verdict reaches its readers through one
+adapter, `SdfMeshIrradiance.Readiness` (an `SdfProbeReadiness` value). Moving
+it onto the record is then one change.
+
+What lighting needs from the record:
+
+- A ticket per residency's lighting product, whose content key changes with the
+  volume's layout and era.
+- Three milestones besides the record's outcomes:
+  - **lit**, which the edit clock waits for;
+  - **settled**, which a reading waits for;
+  - **behind**, a standing device shortfall, reported apart from refused and
+    failed because waiting does not end it.
+- Milestones that can move backward. A light that starts moving takes a settled
+  volume back to lit.
+
+The verdict has three parts:
+
+- **Lit** is what the edit clock waits for. No settling term holds, or something
+  moves and the owed work is within its bound.
+- **Settled** is what a reading waits for. Lit, and at rest no history fill runs
+  or is owed.
+- **Behind** is the device's own shortfall. Something moves and owed work is past
+  its bound.
+
+The relight's verdict is read live. It comes from the earliest deadline among:
+
+- the listed entries not yet landed, held as a suffix minimum over the list's
+  order and read at the worker's cursors;
+- the probes the listing deferred by phase;
+- the first capture newer than the list, at its capture time plus the finest
+  bound.
+
+The verdict therefore turns at the deadline, not at the next listing. A probe
+that lands takes its deadline with it.
+
+The geometry's verdict is read the same way. Each geometry event (a window
+move, a scene install, a layout change) is stamped with its time in a short
+ring. A listing whose traces have all landed, with no refill owed, pays every
+event up to the one it was listed under. The geometry debt's age is the age of
+the oldest unpaid event. A chain of quick moves each paid promptly is therefore
+never behind.
+
+### Viewers come from residency's demand snapshot
+
+The residency plan also owns the display demand snapshot: what each seat,
+portal, sky view and camera needs. The windows, the reader cameras and the
+first-light test read their viewers from it, and the volume keeps only its own
+support margins (a receiver's reach and the bounce's reach). Until the snapshot
+lands, every viewer read goes through one adapter, `ProbeViewers`, which today
+fills from the frame's shown views (`CaptureViewCameras`).
+
+What lighting needs from the snapshot:
+
+- For each viewer: its eye, its frustum (as `CameraSnapshot.MaySee` reads it)
+  and its far distance.
+- Which viewers are shown now, and which are anticipated (a camera easing toward
+  a wall, a portal about to open). The windows prefetch for anticipated viewers.
+- A revision that moves only when a viewer's camera moves, so a still frame
+  reads it without walking it.
+- A priority among viewers, so the finest window does not lean on the first
+  view by list order.
+
+### Identity: what a scene holds
+
+A scene's identity is its draws' key and the emitter eligibility of its
+materials under the frame's appearance (`SdfMeshIrradianceScene.Emits`). A
+material that comes to emit, or stops, makes the next scene build due with the
+same draws. The build reuses every geometry, and the empty change tree leaves
+every hit standing, so the edit costs a relight and no retrace.
+
+### Lockstep
+
+A drain lists every probe of the windows. Its first pass relights each from no
+correction, history or draw count, whatever the bounce setting. A lockstep
+frame's light is then a function of its scene, lighting and window alone.
+
+### Lights a probe's centre tests
+
+A traced light is a candidate for a probe's centre only where its reach covers
+a receiver the probe answers. Among the candidates the nearest win, ties broken
+by light index. Overflow counts only candidates dropped. A face light's reach
+joins the local key, since the masks read it.
+
+## What each system becomes
+
+| System | Becomes | Step |
+|---|---|---|
+| `List`, `ListGpu`, `WorkList`, credits | One classified, priced list (above) | 3 |
+| `SelectBatch` | Kept as the device's half of classification, for check entries only | 3 |
+| `AdoptGpuHits`, `FreeUnadoptedGpuHits` | Moved into `Accept`; the pre-check adoption is deleted | 1 |
+| `LandBatch`'s whole-batch `Stands` drop | Deleted; `Accept` decides per cell | 1 |
+| `Measure`, `m_behind`, `m_cycleStart`, `m_ageMedian`, `m_ageMax`, `m_listAgeMax`, `m_listAgeCount` | Deleted; `Readiness` reads deadlines live. Age figures come from `DescribeLevelAges` at the read | 2 |
+| `m_geometryClearAt`, `NoteGeometry` | Deleted; the geometry event ring | 2 |
+| `Converged`, `MeasurementPending` | Read the one verdict's lit and settled, named apart, through the `Readiness` adapter until residency's record carries them | 2 |
+| `StaticKey` alone as scene identity | Joined by the eligibility digest | 4 |
+| `OwesRelight`'s drain path | Every probe for a drain | 5 |
+| `SelectProbeLights` | Reach first, then distance | 6 |
+| Refill's count | Exact, one door | 7 |
+| `ChangedBoxes` | Read from the change record's box door once the trace scene builds incrementally ([change record](change-record.md#steps), step 1) | 8 |
+| `CaptureViewCameras`, `CoversReaders`, `HasReceiver`'s cameras | One `ProbeViewers` adapter now, residency's display demand snapshot once it lands, keeping the volume's own support margins ([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)) | 9 |
+| The light scans | A query of `SdfLightGrid`'s conservative bounds for a probe's hit extent, with emitting patches and openings entered at their range | 10 |
+| Directional visibility | Stays in both systems: the cascades answer near on-screen receivers, the probes answer offscreen hits and bounce. Shared: caster identity and light roles | none |
+| Reservation | Charges the keyed light-mask buffers and the camera cache at their real size; the trace roster comes from the scene's own | 11 |
+
+## The bounds
+
+| Cost | Bound |
+|---|---|
+| One listing | The window's cells, once each, plus each cell's change walk (depth 12, 16 changes) |
+| One batch | `DrainBatchProbes` probes; a relight job is cut to the frame allowance by its predicted rays |
+| Batches waiting | `RelightsAhead` |
+| A check charge past the bank | One batch's probes of debt |
+| Camera and medium sample | One job a volume in flight; the job is cut by origins to the frame allowance |
+| Retained cache tables | One successor chain a level; growth waits for upkeep to drain the chain |
+| Geometry event ring | 64 events; the oldest two merge, keeping the older time |
+| Scene snapshot on the frame thread | One copy of the static rows a build, and builds are paced by `PendingSceneInterval` and the trace's progress |
+| Lighting capture on the frame thread | The lights and the sky's fixed texels, at most once per `LightingInterval` unless a converging frame asks |
+
+The last two are bounded by content, not by a fixed figure. Bounding them by a
+figure needs the incremental trace scene (step 8), which keeps its snapshot as
+the row journal changes.
+
+## Steps
+
+Each step deletes what it replaces and builds the projects it changes.
+
+1. **The publication door.** `Accept` decides per cell and owns hit adoption.
+   *Check:* a window move during a trace batch leaves `sdf.mesh-gi.traced` for
+   the shared cells at one, not two (read across two `world.budget` listings).
+2. **Readiness.** Live deadlines, the geometry event ring, Lit and Settled
+   named apart. *Check:* in the light lab with a day-driven light and a small
+   relight grant, the settled stamp first turns partial at the first stale
+   probe's deadline, not at the next listing.
+3. **The priced list.** Classification before charging, and check entries
+   charged as relights. *Check:* after a local scene edit, the trace counter
+   rises only by the cells the edit's boxes reach.
+4. **Emitter identity.** *Check:* in the light lab's night room, a material
+   edited from no emission to emission lights a nearby surface on the edit
+   alone (`world.probe` at the receiver).
+5. **Lockstep lists every probe.**
+6. **Centre lights by reach, and face reach in the key.**
+7. **An exact refill count.**
+8. **The light reads the change record** (with the incremental trace scene).
+9. **The windows read residency's demand snapshot** through `ProbeViewers`.
+10. **The light grid answers which lights reach a probe.**
+11. **The reservation charges what jobs allocate.**
+
+Steps 8 to 11 merge this system into others. Each needs the other system's
+owner to agree its query, so each is built when its owner's area is ready.
+
+## The readings that decide it
+
+- The audit's two lab checks (steps 2 and 4) on the light lab.
+- The gallery exhibits probe lighting reaches, read as their plaques say.
+- On the debug world's benchmark route:
+  - frame time, with `sdf.mesh-gi.gpu-*-nanoseconds`;
+  - `sdf.mesh-gi.traced` and `relit`;
+  - the readiness verdict per chapter.
+- A Vulkan boot of the light lab.
+
+---
+
+[Plans](README.md) · [Illumination](illumination.md) · [System map](system-map.md) · [Change record](change-record.md)
