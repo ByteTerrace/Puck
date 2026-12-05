@@ -125,18 +125,18 @@ public sealed class SdfMeshStoreLawTests {
 
         Assert.True(condition: store.Write(geometry: Geometry, identity: Identity, materials: [4, 9], mesh: Mesh()));
 
-        // The host pool has no room and another job holds the forced allowance: the read reserves nothing, so it
-        // allocates nothing, misses and says why, and the sound entry stays where it was.
+        // The host pool has no room and another job was admitted alone: the read reserves nothing, so it allocates
+        // nothing, misses and says why, and the sound entry stays where it was.
         account.SetBudget(bytes: account.Headroom);
 
-        using (var forced = account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace, name: "bake")) {
-            Assert.True(condition: forced.TryReserveForced(peak: (1L << 20)));
+        using (var other = account.CreateOwner(memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace, name: "bake")) {
+            Assert.True(condition: other.TryReserveWithin(patience: TimeSpan.Zero, peak: (1L << 20), reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room")));
             Assert.False(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out _, refusal: out var refusal));
             Assert.EndsWith(actualString: refusal, expectedEndString: SdfMeshStore.WorkspaceRefusal);
             Assert.Equal(expected: ((1L << 20), 0L), actual: (account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Promised, account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Held));
             Assert.True(condition: File.Exists(path: Entry(geometry: Geometry, store: store)));
         }
-        // With the forced job gone the same read is admitted, as the forced job, and takes the mesh.
+        // With the other job gone the same read is admitted alone and takes the mesh.
         Assert.True(condition: store.TryRead(geometry: Geometry, identity: Identity, materials: out _, mesh: out var mesh, refusal: out _));
         Assert.Equal(expected: Mesh().Positions.ToArray(), actual: mesh!.Positions.ToArray());
         Assert.Equal(expected: 0L, actual: account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Promised);

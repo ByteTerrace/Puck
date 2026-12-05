@@ -23,7 +23,7 @@ public sealed class HostAdmissionLawTests {
     // Another lane's heavy hold: `puck lease heavy` PID 41, whose tree holds `privateGb` of commit (resident alike) and has
     // used `cpuSeconds` of CPU, with the given members beside the holder.
     private static HostLeaseHold HeavyHold(double privateGb, double cpuSeconds = 0, HostStartKind kind = HostStartKind.HeavySuite, params int[] members) =>
-        new(CpuSeconds: cpuSeconds, Device: false, Holder: "other-lane run", Id: 41, Kind: kind, Lease: "heavy", Members: [41, .. members], PrivateGb: privateGb, ResidentGb: privateGb, StartTicks: 41);
+        new(CpuSeconds: cpuSeconds, Device: false, Holder: "other-lane run", Id: 41, Kind: kind, Lease: "heavy", Members: [41, .. members], PrivateGb: privateGb, ResidentGb: privateGb, StartTicks: 41, WorkingSetGb: privateGb);
     // A ready heavy suite holding 20 GB of commit and 1 GB resident, in a kind no law here observes: it adds no growth, and
     // headroom would be larger without it, so a start asked beside it is one a wait for it to exit could admit.
     private static readonly HostRunningStart Company = new(Id: 900, Kind: HostStartKind.HeavySuite, PrivateGb: 20, PrivateResidentGb: 1, Ready: true, StartTicks: 900);
@@ -688,7 +688,8 @@ public sealed class HostAdmissionLawTests {
         Assert.Equal(actual: crowded.ToString().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Select(selector: static line => line.TrimEnd()).ToArray(), expected: [
             "gate: waiting for host capacity before lease heavy b (at most 120 minutes): no CPU headroom: cpu=95% with 1 other heavy holder(s) running (other-lane run PID 41); a further heavy start needs cpu under 50%.",
             "gate: still waiting before lease heavy b after 10 minutes: no CPU headroom: cpu=95% with 1 other heavy holder(s) running (other-lane run PID 41); a further heavy start needs cpu under 50%.",
-            "gate: admitted lease heavy b: free memory 64.0GB covers 7.0GB (7.0GB expected private working set plus 0.0GB growth in 0 start(s)), and no commit limit is enforced; this machine has not measured a heavy suite, so this start teaches it.",
+            // The other lane's hold is an observation of its heavy suite: the start is judged by the 10 GB it reached.
+            "gate: admitted lease heavy b: free memory 64.0GB covers 10.0GB (10.0GB expected private working set plus 0.0GB growth in 0 start(s)), and no commit limit is enforced.",
             "gate: capacity returned for lease heavy b.",
         ]);
         Assert.Equal(expected: TimeSpan.FromMinutes(minutes: 15), actual: clock.GetElapsedTime(startingTimestamp: started));

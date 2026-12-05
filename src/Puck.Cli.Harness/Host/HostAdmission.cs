@@ -182,8 +182,7 @@ public static class HostAdmission {
                         ? string.Create(CultureInfo.InvariantCulture, $"commit headroom {demand.HeadroomGb:0.0}GB covers {demand.NeedGb:0.0}GB ({demand.OwnGb:0.0}GB expected peak plus {demand.GrowthGb:0.0}GB growth in {demand.Growing} start(s))")
                         : string.Create(CultureInfo.InvariantCulture, $"free memory {demand.FreeRamGb:0.0}GB covers {demand.ResidentNeedGb:0.0}GB ({demand.ResidentOwnGb:0.0}GB expected private working set plus {demand.ResidentGrowthGb:0.0}GB growth in {demand.Growing} start(s)), and no commit limit is enforced"));
 
-                    // An offline bake runs under a lease hold, which no window observes, so it never teaches its profile.
-                    error.WriteLine(value: $"gate: admitted {step}: {covered}{((demand.Measured || (peak.Kind == HostStartKind.OfflineBake)) ? string.Empty : $"; this machine has not measured a {KindName(profile: peak)}, so this start teaches it")}.");
+                    error.WriteLine(value: $"gate: admitted {step}: {covered}{(demand.Measured ? string.Empty : $"; this machine has not measured a {KindName(profile: peak)}, so this start teaches it")}.");
                 }
                 if (reason is not null) { error.WriteLine(value: $"gate: capacity returned for {step}."); }
                 if (reserve && (reading.CpuPercent >= (thresholds.CapacityCpuPercent ?? 100))) {

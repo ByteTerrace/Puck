@@ -206,7 +206,7 @@ public sealed partial class SdfMeshPathBake {
 
     // Compiles the group's admitted-subtree projection (SdfMeshAudit.Field) into an evaluator once for the bake's
     // current field version and holds it only across the group's active CPU stages (Bound and DecideMaterials),
-    // releasing it once DecideMaterials finishes or the group finishes/readmits/retires. Null when the evaluator refuses
+    // releasing it once DecideMaterials finishes or the group finishes or retires. Null when the evaluator refuses
     // the projection. Only a group Boundable admits reaches here, so the projection reads every input the kernel does.
     // On the pool, holding the group.
     private static SdfFieldEvaluator? ProjectFieldEvaluator(Group group, SdfProgram program, long field) {

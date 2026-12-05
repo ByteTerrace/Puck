@@ -39,10 +39,10 @@ public readonly record struct HostSample(DateTimeOffset At, double CpuPercent, d
 /// another process.</param>
 /// <param name="WorkingSetGb">The process's working set, in gigabytes: every page it holds resident now, the clean shareable
 /// pages of mapped files and images included; NaN when the reading does not report it.</param>
-/// <param name="PrivateResidentGb">The process's private working set, in gigabytes
-/// (<see cref="Puck.Hosting.HostMemory.PrivateResidentBytes"/>): the resident pages of its private regions, a graphics driver's
-/// write-combined host views included, without the mapped files and images the system shares and reclaims; NaN when the
-/// reading does not report it.</param>
+/// <param name="PrivateResidentGb">The physical memory the process holds as its own, in gigabytes, the reading its own memory
+/// account reads (<see cref="Puck.Hosting.HostMemory.HeldBytes"/>): its private working set and the resident pages of the
+/// paging-file sections it maps (a graphics driver's host views on some drivers), without the mapped files and images the
+/// system shares and reclaims; NaN when the reading does not report it.</param>
 /// <param name="CpuSeconds">The CPU time the process has used in total, in seconds; NaN when the reading does not report it,
 /// which never counts the process as idle.</param>
 /// <param name="IdleSince">When the process was last seen using CPU, from the idle mark another observer recorded
@@ -82,8 +82,11 @@ public readonly record struct HostRunningStart(int Id, HostStartKind Kind, doubl
 /// <param name="Kind">The expected peak class of the work the hold covers.</param>
 /// <param name="Device">Whether the work opens a GPU device.</param>
 /// <param name="PrivateGb">The private bytes of the holder and its descendants together, in gigabytes.</param>
-/// <param name="ResidentGb">The private working set of the holder and its descendants together, in gigabytes (each process's
-/// whole working set, or its private bytes, where the platform does not split it).</param>
+/// <param name="ResidentGb">The physical memory the holder and its descendants hold as their own, together, in gigabytes
+/// (each process's <see cref="Puck.Hosting.HostMemory.HeldBytes"/>, or its whole working set or private bytes where the
+/// platform does not report it).</param>
+/// <param name="WorkingSetGb">The working sets of the holder and its descendants together, in gigabytes; NaN when none of
+/// them reports one.</param>
 /// <param name="CpuSeconds">The CPU time the holder and its live descendants have used, in seconds; NaN when none of them
 /// reports it.</param>
 /// <param name="Members">The ids of the holder and every descendant process.</param>
@@ -91,7 +94,7 @@ public readonly record struct HostRunningStart(int Id, HostStartKind Kind, doubl
 /// <paramref name="Kind"/> alone.</param>
 /// <param name="IdleSince">When the holder's tree was last seen using CPU, from the idle mark an observer recorded
 /// (<see cref="StartIdleness"/>), or <see langword="null"/> when none marks it idle; an idle hold gives its device back.</param>
-public readonly record struct HostLeaseHold(string Lease, string Holder, int Id, long StartTicks, HostStartKind Kind, bool Device, double PrivateGb, double ResidentGb, double CpuSeconds, IReadOnlyList<int> Members, HostStartProfile? Marked = null, DateTimeOffset? IdleSince = null) {
+public readonly record struct HostLeaseHold(string Lease, string Holder, int Id, long StartTicks, HostStartKind Kind, bool Device, double PrivateGb, double ResidentGb, double WorkingSetGb, double CpuSeconds, IReadOnlyList<int> Members, HostStartProfile? Marked = null, DateTimeOffset? IdleSince = null) {
     /// <summary>Gets the profile the hold is judged by: the one recorded at its grant, else its kind alone.</summary>
     public HostStartProfile Profile => (Marked ?? Kind);
 }
@@ -264,8 +267,9 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
 
     /// <summary>Returns the thresholds for a machine of a given size. The memory threshold is a fraction of the installed
     /// memory, rounded up to whole gigabytes because firmware reservations make the reported size slightly less than
-    /// the nominal one: PRESSURE begins when free memory is below one eighth of it, and a start must leave that much
-    /// free (<see cref="PhysicalCovers"/>). The CPU threshold leaves idle logical processors for the work being
+    /// the nominal one: PRESSURE begins when free memory is below the margin a process's memory account leaves for
+    /// authoring work (<see cref="Puck.Hosting.Jobs.MemoryAccount.AuthoringMarginOf"/>, an eighth of it), and a start must
+    /// leave that much free (<see cref="PhysicalCovers"/>). The CPU threshold leaves idle logical processors for the work being
     /// admitted: three, but never fewer than 40% of the machine nor more than half of it. Free disk under
     /// <see cref="DiskPressureGb"/> is pressure on every machine. A 16 GB, six-thread machine gets CPU below 50% and
     /// pressure under 2 GB; a 32 GB, 16-thread machine gets CPU below 60% and pressure under 4 GB. Every machine keeps
@@ -291,7 +295,8 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
             DeviceFullPercent: DefaultDeviceFullPercent,
             InstalledRamGb: installed,
             PressureDiskGb: DiskPressureGb,
-            PressureRamGb: (installed / 8.0)
+            // The one margin every admission on the machine leaves, the account's authoring margin.
+            PressureRamGb: (Puck.Hosting.Jobs.MemoryAccount.AuthoringMarginOf(installedPhysicalBytes: (long)(installed * 1073741824.0)) / 1073741824.0)
         );
     }
 }

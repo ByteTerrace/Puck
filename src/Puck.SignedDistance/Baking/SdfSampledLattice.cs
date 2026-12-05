@@ -998,6 +998,24 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <summary>Gets the most fine samples the lattice holds once every round is named: those named so far, or while a
     /// second round is still to choose, the plan's bound of both rounds together (<see cref="Plan"/>).</summary>
     public long MostFineSamples => (m_nearPending ? Math.Max(val1: m_planFine, val2: m_fineKeys.Length) : m_fineKeys.Length);
+    /// <summary>Gets the lattice's distinct sign-changing edges once its crossings are prepared (<see cref="SurfaceRows"/>),
+    /// each of which the contour turns into one quad; zero before.</summary>
+    public int CrossingEdgeCount => m_crossingKeys.Length;
+    /// <summary>Gets the workspace bytes <see cref="Contour"/> holds at once beyond what the lattice already holds,
+    /// estimated from its crossings (<see cref="CrossingEdgeCount"/>) once they are prepared: a quad a crossing and about a
+    /// vertex a crossing, each vertex's placement planes (positions, normals, anchors, patches and its crossings' planes,
+    /// in doubles, with a quarter more for the vertices a crossed cell adds), the fine cells' map, the quads, their corners
+    /// and axes as extracted, merged and freed of specks, the surface's float planes, and the diagonal choice's edge set
+    /// (<see cref="ContourBytesPerCrossing"/>).</summary>
+    public long ContourWorkspaceBytes => checked(((long)CrossingEdgeCount) * ContourBytesPerCrossing);
+    /// <summary>The workspace bytes the contour holds a crossing edge (<see cref="ContourWorkspaceBytes"/>). The sum of
+    /// what it names comes to about 520 bytes (a vertex's 207 bytes of planes times 1.25, the fine cells' map and the
+    /// vertex cells, a quad's 25 bytes three times over and its material, the surface's float planes and the diagonal
+    /// choice's edge set); measured, the Moth lab's 332 groups held a mean of 711 bytes a crossing and at most 812, and the
+    /// moon's largest group (1.76 million crossings) 930, the buffers that still grow by doubling making up the rest, more
+    /// of it the larger the surface. A bake's done line prints the measured figure beside this one
+    /// (<c>contour-held</c>).</summary>
+    public const long ContourBytesPerCrossing = 960;
     /// <summary>Gets the spacing the contour's finest cells have along each axis, in world units.</summary>
     public Vector3 ContourCell => (m_cell / new Vector3(m_factors.X, m_factors.Y, m_factors.Z));
     /// <summary>Returns the narrowest spacing, in world units, of the contour cell that holds <paramref name="point"/>:
