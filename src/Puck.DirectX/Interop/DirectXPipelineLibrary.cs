@@ -174,11 +174,10 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                 return ((nint)pipeline);
             }
 
-            DirectXPipelineCompiles.CreateCompute(
-                description: pointer,
-                device: device,
-                iid: &iid,
-                pipeline: &pipeline
+            device->CreateComputePipelineState(
+                pDesc: pointer,
+                ppPipelineState: &pipeline,
+                riid: &iid
             );
             Store(
                 name: pName,
@@ -214,11 +213,10 @@ public sealed unsafe class DirectXPipelineLibrary : IDisposable {
                 return ((nint)pipeline);
             }
 
-            DirectXPipelineCompiles.CreateGraphics(
-                description: pointer,
-                device: device,
-                iid: &iid,
-                pipeline: &pipeline
+            device->CreateGraphicsPipelineState(
+                pDesc: pointer,
+                ppPipelineState: &pipeline,
+                riid: &iid
             );
             Store(
                 name: pName,

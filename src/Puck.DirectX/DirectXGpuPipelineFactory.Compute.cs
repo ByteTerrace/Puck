@@ -22,9 +22,12 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
     public IGpuComputePipeline Create(IGpuShaderModule computeShaderModule, GpuComputePipelineDescription description, in GpuObjectName name) =>
         Named(
             name: in name,
-            pipeline: CreateCompute(
-                computeShaderModule: computeShaderModule,
-                description: description
+            pipeline: OnCompilerStack(
+                state: (Factory: this, Module: computeShaderModule, Description: description),
+                work: static state => state.Factory.CreateCompute(
+                    computeShaderModule: state.Module,
+                    description: state.Description
+                )
             )
         );
 
@@ -238,14 +241,9 @@ public sealed unsafe partial class DirectXGpuPipelineFactory {
             );
         }
 
-        var iid = ID3D12PipelineState.IID_Guid;
-        void* pso = null;
-
-        DirectXPipelineCompiles.CreateCompute(
-            description: &psoDesc,
-            device: device,
-            iid: &iid,
-            pipeline: &pso
+        device->CreateComputePipelineState(
+            pDesc: in psoDesc,
+            ppPipelineState: out ID3D12PipelineState* pso
         );
 
         return ((nint)pso);

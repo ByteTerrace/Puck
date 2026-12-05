@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions.Jobs;
 using Puck.DirectX.Interop;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D12;
@@ -12,9 +13,19 @@ namespace Puck.DirectX;
 /// signature <c>DirectXRootSignatures.CreateLayout</c> creates from its description's groups, with their samplers in
 /// sampler tables, and an opaque PSO over <c>POSITIONn</c> vertex attributes and the render pass's formats and depth
 /// test.
+/// <para>
+/// Every pipeline is created on a thread of its own whose stack reserves <see cref="CompilerStackBytes"/>, and the
+/// calling thread waits for it. The driver translates a pipeline's shaders on the thread that creates or loads it, with
+/// recursion that grows with the shader, and WARP recompiles even a pipeline its library holds: its compiler takes about
+/// 1.9 MB of stack for the <c>sdf-glass</c> kernel, past the 1.5 MB of a .NET thread-pool thread, and a stack overflow
+/// ends the process.
+/// </para>
 /// </summary>
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContext deviceContext) : IGpuPipelineFactory {
+    /// <summary>The bytes of address space a pipeline creation's thread reserves for its stack; the host commits only the
+    /// pages the driver's compiler touches.</summary>
+    public const int CompilerStackBytes = (64 << 20);
     private const byte ColorWriteEnableAll = 15;
 
     /// <inheritdoc/>
@@ -27,14 +38,25 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
     ) =>
         Named(
             name: in name,
-            pipeline: CreateGraphics(
-                description: description,
-                fragmentShaderModule: fragmentShaderModule,
-                renderPass: renderPass,
-                vertexShaderModule: vertexShaderModule
+            pipeline: OnCompilerStack(
+                state: (Factory: this, RenderPass: renderPass, Vertex: vertexShaderModule, Fragment: fragmentShaderModule, Description: description),
+                work: static state => state.Factory.CreateGraphics(
+                    description: state.Description,
+                    fragmentShaderModule: state.Fragment,
+                    renderPass: state.RenderPass,
+                    vertexShaderModule: state.Vertex
+                )
             )
         );
 
+    // Runs a creation on a thread whose stack the driver's compiler cannot overflow, and waits for it.
+    private static DirectXGpuPipeline OnCompilerStack<TState>(TState state, Func<TState, DirectXGpuPipeline> work) =>
+        HostThreads.RunOnStack(
+            name: "Puck D3D12 Pipeline Creation",
+            stackBytes: CompilerStackBytes,
+            state: state,
+            work: work
+        );
     // Names a created pipeline's state object.
     private DirectXGpuPipeline Named(DirectXGpuPipeline pipeline, in GpuObjectName name) {
         deviceContext.Services.Naming.Name(
@@ -256,14 +278,9 @@ public sealed unsafe partial class DirectXGpuPipelineFactory(DirectXDeviceContex
             );
         }
 
-        var iid = ID3D12PipelineState.IID_Guid;
-        void* pso = null;
-
-        DirectXPipelineCompiles.CreateGraphics(
-            description: &psoDesc,
-            device: device,
-            iid: &iid,
-            pipeline: &pso
+        device->CreateGraphicsPipelineState(
+            pDesc: in psoDesc,
+            ppPipelineState: out ID3D12PipelineState* pso
         );
 
         return ((nint)pso);

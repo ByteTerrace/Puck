@@ -487,13 +487,14 @@ error as `[pipeline-cache] discarded <path>: <reason>`, and the library starts
 empty. A device without `ID3D12Device1`, or a library the runtime cannot create
 at all, creates its pipelines uncached. A hit is a successful library load.
 
-A creation the library cannot answer reaches the driver, which compiles the
-pipeline's shaders on the calling thread with recursion that grows with the
-shader. WARP's compiler takes about 1.9 MB of stack for `sdf-glass`, more than
-a .NET thread-pool thread's 1.5 MB, and a stack overflow ends the process. So
-every such creation runs on a thread of its own that reserves 64 MB of stack
-(`DirectXPipelineCompiles`, through `HostThreads.RunOnStack`), and the
-creating thread waits for it. A library hit runs no thread.
+The driver translates a pipeline's shaders on the thread that creates or loads
+it, with recursion that grows with the shader, and WARP recompiles even a
+pipeline its library holds. WARP's compiler takes about 1.9 MB of stack for
+`sdf-glass`, more than a .NET thread-pool thread's 1.5 MB, and a stack
+overflow ends the process. So `DirectXGpuPipelineFactory` creates every
+pipeline on a thread of its own that reserves 64 MB of stack
+(`CompilerStackBytes`, through `HostThreads.RunOnStack`), and the calling
+thread waits for it.
 
 The file's location, the shared-root write, and the per-backend counts are the
 same as on Vulkan, and so is retention: Direct3D 12 keeps its eight most
