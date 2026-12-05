@@ -165,11 +165,8 @@ public static partial class DocumentLowering {
                     var elements = new List<WrittenElement>(capacity: items.Count);
 
                     for (var index = 0; (index < items.Count); index++) {
-                        var applied = ((lambda.Parameters.Count == 1)
-                            ? scope.WithLocal(name: lambda.Parameters[0], value: items[index])
-                            : scope.WithLocals(first: lambda.Parameters[0], firstValue: items[index], second: lambda.Parameters[1], secondValue: JsonValue.Create(value: ((long)index))));
-
-                        elements.Add(item: new WrittenElement(Expression: lambda.Body, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: applied));
+                        elements.Add(item: new WrittenElement(Expression: lambda.Body, Key: index.ToString(provider: CultureInfo.InvariantCulture),
+                            Scope: DocumentBuiltins.AppliedIndexed(first: items[index], index: index, lambda: lambda, scope: scope)));
                     }
                     return (true, elements);
                 }
