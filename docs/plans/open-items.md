@@ -2932,9 +2932,12 @@ lead's presented striped-neck check is listed under
 - [medium] The binding-bar overlay sits over the Moth's legs in third person.
 - [medium] The Humble Gaming Brick's orange shell reads deep red: it is a solid
   prism crossing 13 mm of tint; a `depth` sized to 4 mm walls.
-- [medium] Sunlight leaks along the top of Wonderland's west wall
-  (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`);
-  gone with `world.shadows off`, so the cascades' test at the junction.
+- [medium · unverified] Sunlight along the top of Wonderland's west wall
+  (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`),
+  gone with `world.shadows off`: the same cause as the session cut lab's
+  streaks, a receiver's plane and clearance carried through the ceiling over
+  it, which `sdfMeshShadowBuildReceiver` withholds from a receiver under a
+  separate surface. Confirm both views settled on D3D12 and Vulkan.
 - [high] The lawn's trees read as inflatable toys (smooth lobes, tube trunks,
   one green, one species): a research round on tree structure through the SDF
   bake, then trees authored in `worlds/standard/foliage.puck`.
