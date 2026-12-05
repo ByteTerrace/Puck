@@ -72,6 +72,14 @@ public static class SdfMeshCollapse {
     // follow.
     private const int MaxPasses = 48;
     private const int TailShare = 512;
+    // A level's passes each remove a shrinking share of what the pass before removed. The stop (Collapser.Short) projects
+    // what the rest of a level removes from the last two passes, never shrinking slower than ShortRatio a pass, and stops
+    // the level only when ShortMargin times that projection, plus ShortSlack triangles, still leaves it above KeptShare.
+    // The values stop no level that went on to be kept in pass traces of the official world's meshes; a level stopped
+    // wrongly costs the chain that level, never a bound, since every kept level measures its own error.
+    private const double ShortRatio = 0.75;
+    private const double ShortMargin = 2.0;
+    private const double ShortSlack = 32.0;
     /// <summary>The angle, in degrees, by which the normals at a crease's copies or at an edge's two ends must part for the
     /// surface to turn sharply there: a vertex nearer such a turn, along the mesh, than a level's error keeps that level's
     /// distance bound but not its normal bound (<see cref="SdfMeshCollapse"/>).</summary>
@@ -84,9 +92,13 @@ public static class SdfMeshCollapse {
     /// <summary>Counts the collapse's passes, each of which prices every place that may move.</summary>
     public static readonly WorkKind Passes = new(name: "sdf.collapse.passes", unit: "passes", workClass: WorkClass.Pacing);
     /// <summary>Counts the passes of the levels a mesh did not keep (<see cref="KeptShare"/>), a part of
-    /// <see cref="Passes"/>: a level runs every pass before its kept share is known. Its collapses stand for the next
-    /// level, which continues from them.</summary>
+    /// <see cref="Passes"/>: those a level ran before it was stopped (<see cref="Stopped"/>) or ended above its kept
+    /// share. Its collapses stand for the next level, which continues from them.</summary>
     public static readonly WorkKind DroppedPasses = new(name: "sdf.collapse.dropped-passes", unit: "passes", workClass: WorkClass.Pacing);
+    /// <summary>Counts the levels stopped after a pass whose projection showed they would end above their kept share
+    /// (<see cref="KeptShare"/>), a part of the levels not kept: each pays no further pass, and the next level continues
+    /// from where it stopped.</summary>
+    public static readonly WorkKind Stopped = new(name: "sdf.collapse.stopped", unit: "levels", workClass: WorkClass.Pacing);
     /// <summary>Counts the places those passes priced.</summary>
     public static readonly WorkKind Priced = new(name: "sdf.collapse.priced", unit: "places", workClass: WorkClass.Pacing);
     /// <summary>Counts the collapses tried: an edge measured against every bound a level holds, refused or taken.</summary>
@@ -101,7 +113,7 @@ public static class SdfMeshCollapse {
     /// <summary>Counts the surface samples the collapses tried measured against their laid-out triangles.</summary>
     public static readonly WorkKind Measured = new(name: "sdf.collapse.measured", unit: "samples", workClass: WorkClass.Pacing);
     /// <summary>Gets the collapse's work, process-wide: what building every baked mesh's levels costs, counted, never timed.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Passes, DroppedPasses, Priced, Quiet, Tried, Taken, Listed, Measured]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.collapse", kinds: [Runs, Kept, Stopped, Passes, DroppedPasses, Priced, Quiet, Tried, Taken, Listed, Measured]);
 
     /// <summary>Returns a mesh with its coarser levels of detail.</summary>
     /// <param name="mesh">The merged mesh.</param>
@@ -991,14 +1003,19 @@ public static class SdfMeshCollapse {
         // Whether two normals part by more than the angle whose cosine is sharp.
         private static bool Parts(Vector3 a, Vector3 b, double sharp) => (Vector3.Dot(vector1: a, vector2: b) < (sharp * a.Length() * b.Length()));
 
-        // Collapses until no pass takes enough within the level's bounds, then returns the level the alive triangles make,
-        // or null, with no plane laid out, when they are more than KeptShare of `kept`, the triangles of the level before.
-        // Levels run in order, each from the state the finer one left: the budget a refusal is keyed by is the level plus one.
         // The passes run so far, every level's.
         public int PassesRun => m_pass;
+
+        // Collapses until no pass takes enough within the level's bounds, then returns the level the alive triangles make,
+        // or null, with no plane laid out, when they are more than KeptShare of `kept`, the triangles of the level before,
+        // or when a pass shows they will be (Short), which stops the level there.
+        // Levels run in order, each from the state the finer one left: the budget a refusal is keyed by is the level plus one.
         public SdfMeshLevel? Run(int kept, int level) {
             var error = m_errors[level];
             var cosine = m_cosines[level];
+            var target = (KeptShare * kept);
+            var before = m_aliveTriangles;
+            var removed = 0;
 
             // A refusal of the shape or the link reads no budget and stands into the next level while its revisions do;
             // a measured refusal stands through the budgets its measure showed cannot take it.
@@ -1016,9 +1033,17 @@ public static class SdfMeshCollapse {
                 var taken = Pass(cosine: cosine, error: error);
 
                 if ((taken == 0) || (taken < (m_aliveTriangles / (2 * TailShare)))) { break; }
+
+                var removedNow = (before - m_aliveTriangles);
+
+                if (Short(alive: m_aliveTriangles, previous: removed, removed: removedNow, target: target)) {
+                    ProcessWork.Count(kind: Stopped);
+                    return null;
+                }
+                (removed, before) = (removedNow, m_aliveTriangles);
             }
 
-            if (m_aliveTriangles > (KeptShare * kept)) { return null; }
+            if (m_aliveTriangles > target) { return null; }
 
             var indices = RentedScope.Allocate<uint>(m_products, 3 * m_aliveTriangles);
             var materials = RentedScope.Allocate<uint>(m_products, m_carriesMaterials ? m_aliveTriangles : 0);
@@ -1047,6 +1072,19 @@ public static class SdfMeshCollapse {
             }
 
             return new SdfMeshLevel(Error: ((float)largest), Indices: indices, TriangleMaterials: materials);
+        }
+
+        // Whether a level still above its kept share (`target` triangles) after a pass will end above it. The passes still
+        // to run are projected as a geometric tail of the triangles this pass removed (`removed`), each pass removing the
+        // share of the one before that this pass removed of the pass before it (`previous`, zero for a level's first pass),
+        // or ShortRatio where that is larger or unknown; the tail counts ShortMargin times over, plus ShortSlack triangles
+        // for the few collapses a small mesh's last passes take one or two at a time.
+        private static bool Short(int alive, int removed, int previous, double target) {
+            if (alive <= target) { return false; }
+
+            var ratio = ((previous > 0) ? Math.Min(val1: ((double)removed / previous), val2: ShortRatio) : ShortRatio);
+
+            return ((alive - ((ShortMargin * removed * (ratio / (1.0 - ratio))) + ShortSlack)) > target);
         }
 
         private int Pass(double error, double cosine) {

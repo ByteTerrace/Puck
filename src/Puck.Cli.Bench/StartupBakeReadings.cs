@@ -366,8 +366,8 @@ public sealed record StartupBakeCensus(int Taken, double ElapsedMilliseconds, lo
 
 /// <summary>The collapse's work counters (<c>sdf.collapse</c>) over the process's life, which holds the bake, read from the
 /// World's <c>world.counters sdf.collapse</c> answer once the bakes settled. The World counts them; this parses them.</summary>
-/// <param name="Counts">Each counter's total by its short name (<c>runs</c>, <c>kept</c>, <c>passes</c>, <c>priced</c>,
-/// <c>quiet</c>, <c>tried</c>, <c>taken</c>, <c>listed</c>, <c>measured</c>).</param>
+/// <param name="Counts">Each counter's total by its short name (<c>runs</c>, <c>kept</c>, <c>stopped</c>, <c>passes</c>,
+/// <c>dropped-passes</c>, <c>priced</c>, <c>quiet</c>, <c>tried</c>, <c>taken</c>, <c>listed</c>, <c>measured</c>).</param>
 public sealed record StartupBakeCollapse(IReadOnlyDictionary<string, long> Counts) {
     private const string Prefix = "sdf.collapse.";
 
