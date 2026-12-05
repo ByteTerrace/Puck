@@ -28,18 +28,26 @@ public sealed partial class WorldInputRuntime {
         // a client keeps each edge it has seen answered, so an answer a restore or a cut drops revives no guess.
         public WorldInputAnswer Answer;
         public WorldInputControllerOrigin? Controller;
-        public WorldInputProducer? Producer;
-        public WorldChannelTable? SnapshotChannels;
-        public WorldInputCatalog? SnapshotCatalog;
-        public int[] SnapshotAddresses = [];
-        // Whether the last snapshot observed a relative channel off zero: a delta, which the same image adds again.
-        public bool SnapshotRelative;
+        // A controller's snapshot producer, publishing its profile stream.
+        public readonly SnapshotStream Snapshot = new();
+        // The authority's producer of the owner's own scripted presses, publishing its script stream.
+        public readonly SnapshotStream Script = new();
         // What a world's own producer's last admission read and answered, or null for any other owner.
         public ProgramStanding? Program;
         // Whether the owner has left the runtime: a record kept by body index must not be read through it.
         public bool Removed;
 
         public readonly Dictionary<string, string> SeatStates = new(comparer: StringComparer.Ordinal);
+    }
+    // What the authority publishes one of an owner's streams through from a complete image: a producer resumed from the
+    // stream's accepted state, and the address each of the stream's sources reads in the observed body's channel table.
+    private sealed class SnapshotStream {
+        public WorldInputProducer? Producer;
+        public WorldChannelTable? Channels;
+        public WorldInputCatalog? Catalog;
+        public int[] Addresses = [];
+        // Whether the last snapshot observed a relative channel off zero: a delta, which the same image adds again.
+        public bool Relative;
     }
 
     private readonly WorldServer m_host;
@@ -199,7 +207,7 @@ public sealed partial class WorldInputRuntime {
             Principal = principal,
             Definition = m_host.Document.Definition,
             Input = new WorldInputOwner(catalog, catalog.DefaultMapping, (m_host.Document.Definition.InputHistory ?? new()), sources,
-                revision: revision, patterns: m_host.Document.Definition.InputPatterns),
+                revision: revision, patterns: m_host.Document.Definition.InputPatterns, scripts: AdmitsScripts(principal: principal, controller: controller)),
             Body = bodyIndex,
             Generation = ((bodyIndex >= 0) ? m_host.Population.Generation(index: bodyIndex) : 0),
             Selection = new ushort[catalog.Families.Length],
@@ -215,6 +223,10 @@ public sealed partial class WorldInputRuntime {
         if (mapping!.Id != owner.Input.Mapping.Id) { owner.Input.Switch(mapping, Interval, reset: true); }
         return owner;
     }
+    // Whether an owner admits its own scripted input beside its producer's: a seat or peer, the identities that script
+    // a body as themselves. A controller session is itself a script's, and a portal or console session scripts nothing.
+    private static bool AdmitsScripts(Principal principal, WorldInputControllerOrigin? controller) =>
+        ((controller is null) && (principal.Kind is PrincipalKind.Seat or PrincipalKind.Peer));
     private void InstallOwner(Owner owner, WorldInputMapping? previous = null, bool reset = true, bool recompiled = false) {
         owner.KitName = ((owner.Body >= 0) ? m_host.Population.CandidateKitName(bodyIndex: owner.Body, definition: owner.Definition) : null);
         m_owners.Add(key: owner.Principal, value: owner);
@@ -369,7 +381,7 @@ public sealed partial class WorldInputRuntime {
         return TryAdmitSynchronized(batch: in batch, owner: owner, reason: out reason, retime: retime);
     }
 
-    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, bool retime = false, bool alreadyPermitted = false) {
+    private bool TryAdmitSynchronized(Owner owner, in WorldInputBatch batch, out string reason, bool retime = false, bool alreadyPermitted = false, bool script = false) {
         WorldChannelSelection? reach = null;
 
         if (!alreadyPermitted && !Permitted(owner: owner, reach: out reach)) { reason = "input.permission: the owner no longer holds Drive over its route"; return false; }
@@ -400,7 +412,7 @@ public sealed partial class WorldInputRuntime {
                     m_host.Population.TryCandidateInputState(bodyIndex: owner.Body, definition: owner.Definition, name: state, value: out var value)) ? Math.Sign(value: value.Value) : 0);
             }
         }
-        var admitted = owner.Input.TryAdmit(batch, Interval, m_intervals.AsSpan(length: m_intervalCount, start: 0), out reason, owner.Facing, retime);
+        var admitted = owner.Input.TryAdmit(batch, Interval, m_intervals.AsSpan(length: m_intervalCount, start: 0), out reason, owner.Facing, retime, script);
 
         if (owner.Input.Epoch != priorEpoch) {
             InstallBodyMapping(owner, priorMapping, reset: true);
@@ -669,7 +681,7 @@ public sealed partial class WorldInputRuntime {
             !IsAuthoredProducer(actor: program.Actor, body: owner.Body, source: program.Source) && m_host.GrantTable.IsLiveSession(principal: owner.Principal)) {
             Reset(owner.Principal);
             m_host.GrantTable.MarkObserverEnded(session: owner.Principal);
-            owner.Producer = null;
+            owner.Snapshot.Producer = null;
             return;
         }
         var permitted = Permitted(owner: owner, reach: out var reach);
@@ -677,10 +689,12 @@ public sealed partial class WorldInputRuntime {
         if (permitted && (reach is null)) { return; }
         var channels = m_host.Population.InputCatalog.Channels;
 
-        foreach (var source in owner.Input.Sources) {
-            if ((source.RawValue != 0) && (!permitted || !reach!.Value.Contains(name: channels[source.Source.Channel].Name))) {
-                Reset(owner.Principal);
-                return;
+        for (var stream = 0; (stream < 2); stream++) {
+            foreach (var source in ((stream == 0) ? owner.Input.Sources : owner.Input.ScriptSources)) {
+                if ((source.RawValue != 0) && (!permitted || !reach!.Value.Contains(name: channels[source.Source.Channel].Name))) {
+                    Reset(owner.Principal);
+                    return;
+                }
             }
         }
         for (var index = 0; (index < owner.Input.Count); index++) {

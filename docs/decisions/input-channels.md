@@ -581,6 +581,20 @@ cannot bypass history, epoch checks, or release rules. Pure snapshot producers
 synthesize transitions at the interval boundary. Repeated reads of one device
 sample cannot create repeated presses.
 
+Whose history a scripted press enters follows the forging rule below. A body's
+timed presses and tape keep their durations on the body, and each step the
+authority admits their current image as a snapshot per actor. When the actor is
+the body's own input owner (a seat's `body.press` on its own body), the image is
+that owner's script stream: a second stream of the same owner, beside the one
+its producer sends, with its own script sources (`$script:<channel>`), image and
+event order, so the host's producer never has to know of it. The owner's history
+and holds follow the two streams' images composed by the channel's shape, so a
+scripted press is the same press event, release, edge and pattern a key gives,
+and a press the other stream already holds adds no edge. Any other actor (the
+console, the world, an addon, another seat) scripts through a controller session
+of its own, whose history no rule reading the owner sees. A body reads a scripted
+level only as its admission accepted it.
+
 The current leaf uses the selected mapping's numeric extent and the packed
 button word, alongside required provenance and timed events as listed above.
 Compiled addresses 0–31 select numeric

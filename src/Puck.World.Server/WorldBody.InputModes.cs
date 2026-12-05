@@ -57,6 +57,9 @@ public sealed partial class WorldBody {
         recencySources.Fill(value: -1);
         Array.Clear(array: m_inputScriptActorScratch);
         var carried = next.Channels.RemapTo(target: previous.Channels);
+        // What a continuing timed press last admitted, carried to its new ordinal: the body reads it through the barrier,
+        // as its step overlays it, so a rule that switched modes on that press does not see it drop for the rest of the tick.
+        var scripted = default(PlayerIntent);
 
         foreach (var logical in next.Live) {
             var destination = next.Address(logicalId: logical);
@@ -73,6 +76,7 @@ public sealed partial class WorldBody {
             continuing[destination] = true;
             timers[destination] = Action.TimerTicks[source];
             timerValues[destination] = Action.TimerValues[source];
+            if (Action.TimerTicks[source] > 0) { scripted = scripted.WithChannel(ordinal: destination, value: m_scriptAccepted[source]); }
             m_inputScriptActorScratch[destination] = ScriptActors.Timers[source];
             previousBits[destination] = (Action.PreviousBit[source] || (accepted[destination] != FixedQ4816.Zero));
             action.LaneLatch[destination] = Action.LaneLatch[source];
@@ -93,12 +97,17 @@ public sealed partial class WorldBody {
             if (address < 0) { continue; }
             if (next.Channels.IsRole(ordinal: address)) { submitted = submitted.WithChannel(ordinal: address, value: accepted[address]); } else { held = held.WithChannel(ordinal: address, value: accepted[address]); }
         }
+        var composed = accepted;
+
+        for (var ordinal = 0; (ordinal < ActionLaneCount); ordinal++) {
+            if (timers[ordinal] > 0) { composed = composed.WithChannel(ordinal: ordinal, value: scripted[ordinal]); }
+        }
         InputImagesEdit.Submitted = submitted;
         InputImagesEdit.Held = held;
-        InputReadbacksEdit.ReadComposed = accepted;
+        InputReadbacksEdit.ReadComposed = composed;
         InputReadbacksEdit.ReadHeld = held;
-        InputReadbacksEdit.ReadScalar = accepted;
-        InputReadbacksEdit.EngagedIntent = accepted;
+        InputReadbacksEdit.ReadScalar = composed;
+        InputReadbacksEdit.EngagedIntent = composed;
         InputImagesEdit.TransferHeld = default;
         InputImagesEdit.HasTransferHeld = false;
         for (var offset = 0; (offset < m_tapeCount); offset++) {
