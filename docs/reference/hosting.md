@@ -496,6 +496,31 @@ capture armed at the loss is refused by name rather than left unserved.
 After recovery the offscreen host retries the completed step's frame with the
 same frame context before it takes another step.
 
+Only the operating system or the driver declares a device lost, never the time
+a wait took. Every synchronous wait on a GPU fence (Direct3D 12, Vulkan, and a
+Direct3D 11 producer's completion) goes through `GpuFenceWait.Until`, which
+blocks a second at a time and then reads the device's removed state and the
+fence: a removed Direct3D device's fence reads `UINT64_MAX` and
+`GetDeviceRemovedReason` names the cause, and Vulkan answers
+`VK_ERROR_DEVICE_LOST`. Windows' timeout detection removes a device whose work
+stops making progress, so a device that is only slow (WARP under
+`--software-gpu`, GPU-based validation under `--debug-layers full`, a long
+bake) is waited for however long it takes. Each 30 seconds a wait is still
+going, it writes one line:
+
+```text
+[gpu: thread 'Puck frame' has waited 30 s on d3d12 fence 0x… for value 412; it reads 411, unmoved for 30 s. The device reports no removal, so the wait goes on]
+```
+
+A queue waiting on a value nothing will signal (a deadlock in Puck's own
+synchronization) leaves its fence unmoved just as one long submission does, and
+the operating system removes the device for neither, so the line repeats until
+someone stops the process; a fence whose reading stays unmoved across many
+lines is the place to look. The synchronous job doors that wait on CPU work
+(`JobPool.Fork`, `JobPool.Join`, `JobLane.Collect`) follow the same rule: they
+return only once the work has finished, writing a `[jobs: …; waiting on]` line
+each 30 seconds they wait.
+
 On Direct3D 12 both hosts follow one retry rule, in
 `DirectXDeviceContext.Recreate`: a rebuild that fails in Direct3D 12 itself,
 the device's creation or the windowed host's new swap chain, has not got its

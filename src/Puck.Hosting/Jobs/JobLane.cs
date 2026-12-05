@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
 
@@ -15,7 +16,8 @@ public interface IJobLaneUnit {
 
 /// <summary>
 /// A thread that runs one unit at a time for one owner: the owner posts a unit (<see cref="Post"/>), the lane's thread
-/// runs it, and the owner collects it (<see cref="Collect"/>) before it posts the next. Nothing queues: a lane holds
+/// runs it, and the owner collects it (<see cref="Collect(in WaitReason, WaitDeadline)"/>, or
+/// <see cref="Collect(in WaitReason)"/> when it cannot go on without it) before it posts the next. Nothing queues: a lane holds
 /// at most one unit, so what the unit reads and writes is the owner's to arrange around that one hand-off.
 /// <para>
 /// The unit runs in the execution context its owner posted it from, so every ambient value that flows with a logical
@@ -71,7 +73,7 @@ public sealed class JobLane : IDisposable {
     }
 
     /// <summary>Gets whether the lane holds a unit its owner has not collected: posted, running, or finished and
-    /// waiting for <see cref="Collect"/>.</summary>
+    /// waiting for <see cref="Collect(in WaitReason, WaitDeadline)"/>.</summary>
     public bool InFlight {
         get {
             lock (m_gate) {
@@ -79,7 +81,7 @@ public sealed class JobLane : IDisposable {
             }
         }
     }
-    /// <summary>Gets whether the unit in flight has finished and waits to be collected, so a <see cref="Collect"/> made
+    /// <summary>Gets whether the unit in flight has finished and waits to be collected, so a <see cref="Collect(in WaitReason, WaitDeadline)"/> made
     /// now returns without blocking.</summary>
     public bool Ready {
         get {
@@ -99,7 +101,7 @@ public sealed class JobLane : IDisposable {
     private Action? m_finished;
 
     /// <summary>Hands <paramref name="unit"/> to the lane's thread and returns at once. The unit is in flight until
-    /// <see cref="Collect"/> answers <see cref="WaitOutcome.Completed"/> or rethrows what the unit threw.</summary>
+    /// <see cref="Collect(in WaitReason, WaitDeadline)"/> answers <see cref="WaitOutcome.Completed"/> or rethrows what the unit threw.</summary>
     /// <param name="unit">The unit to run.</param>
     /// <exception cref="ArgumentNullException"><paramref name="unit"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The lane already holds a unit.</exception>
@@ -171,6 +173,19 @@ public sealed class JobLane : IDisposable {
         fault?.Throw();
 
         return WaitOutcome.Completed;
+    }
+    /// <summary>Waits for the unit in flight to finish, however long it runs, and takes it from the lane: the synchronous
+    /// door of an owner whose unit works on the owner's own state, which a unit cannot be stopped from, so an owner that
+    /// went on would change that state under it. Each <see cref="WaitDeadline.SynchronousBudget"/> the wait outlasts is
+    /// written to the diagnostics, naming the lane and the reason, and the wait goes on.</summary>
+    /// <param name="reason">Why the owner waits.</param>
+    /// <exception cref="InvalidOperationException">The lane holds no unit.</exception>
+    /// <remarks>What the unit threw is rethrown here, on the owner's thread, with its original stack; the lane is free
+    /// for the next unit either way.</remarks>
+    public void Collect(in WaitReason reason) {
+        while (Collect(reason: in reason, deadline: WaitDeadline.Synchronous()) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: "Puck.Hosting")?.WriteLine(value: $"[jobs: the lane '{m_name}' has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for its unit ({reason}); waiting on]");
+        }
     }
     /// <summary>Stops the lane: it accepts no further unit, its thread finishes the unit it holds and ends, and the
     /// call waits for that.</summary>
