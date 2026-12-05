@@ -357,6 +357,17 @@ Add-Case opaque-command 'cmd /c $x' deny deny
 Add-Case opaque-command 'bash -c "$SCRIPT"' deny deny posix
 Add-Case opaque-command 'echo $P compile' pass pass posix
 Add-Case opaque-command 'puck compile --validate $WORLD' pass pass posix
+Add-Case opaque-command 'for p in a b; do cmd "$p"; done' pass pass posix
+Add-Case opaque-command 'for p in a b; do [[ "$p" == a && "$p" != b ]] && cmd "$p"; done' pass pass posix
+Add-Case opaque-command 'for p in a b; do [[ "$p" > a ]] && cmd "$p"; done' pass pass posix
+Add-Case opaque-command 'if [[ "$x" == a ]]; then echo ok; fi' pass pass posix
+Add-Case opaque-command 'for p in a b; do FOO+="$p"; arr[0]="$p"; arr=("$p" x); arr+=("$p"); done' pass pass posix
+Add-Case opaque-command 'for ((i=3; i>0; i--)); do (( $n > 0 )) && echo "$i"; done' pass pass posix
+Add-Case opaque-command 'for p in a b; do "$CMD" "$p"; done' deny deny posix
+Add-Case git-safety 'for p in a b; do [[ "$(git stash)" == x ]] && echo "$p"; done' pass deny posix
+Add-Case git-safety 'for p in a b; do arr=("don''t $(git stash)"); done' pass deny posix
+Add-Case git-safety 'for ((i=0; i<$(git stash); i++)); do echo "$i"; done' pass deny posix
+Add-Case no-tracked-write 'for p in a b; do [[ -f "$p" ]] > a.txt; done' deny deny posix
 # no-tracked-write: a shell write to a tracked or new, non-ignored file is refused with the edit tool as the passing form; git-ignored and out-of-tree paths pass.
 Add-Case no-tracked-write 'echo hi > a.txt' deny deny
 Add-Case no-tracked-write 'echo hi >> docs/plan.md' deny deny
