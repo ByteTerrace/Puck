@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Concurrent;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text;
@@ -27,15 +28,17 @@ public sealed class CodeIdentity {
     private readonly IReadOnlyList<(string Assembly, string Type, string? Method)> m_roots;
     private readonly IReadOnlySet<string> m_stopTypes;
     private readonly IReadOnlyDictionary<string, string>? m_neutralHidden;
+    private readonly bool m_reportUnlisted;
     private readonly Lazy<CodeClosure> m_closure;
     private readonly Lazy<UInt128> m_hash;
 
     private CodeIdentity(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string> stopTypes,
-        IReadOnlyDictionary<string, string>? neutralHidden) {
+        IReadOnlyDictionary<string, string>? neutralHidden, bool reportUnlisted) {
         m_directory = Path.GetFullPath(path: directory);
         m_roots = roots;
         m_stopTypes = stopTypes;
         m_neutralHidden = neutralHidden;
+        m_reportUnlisted = reportUnlisted;
         m_closure = new Lazy<CodeClosure>(valueFactory: Walk);
         m_hash = new Lazy<UInt128>(valueFactory: Remembered);
     }
@@ -46,16 +49,18 @@ public sealed class CodeIdentity {
     /// <param name="roots">Assembly, full type name and method name (all overloads), or null for the whole type.</param>
     /// <param name="stopTypes">Full names of the types whose called bodies are transport or cache boundaries
     /// (<see cref="CodeClosure.Of"/>).</param>
-    /// <param name="neutralHidden">Exact hidden member names and the reason each is neutral for these roots.</param>
+    /// <param name="neutralHidden">The neutrality reasons keyed as in <see cref="CodeClosure.Of"/>.</param>
+    /// <param name="reportUnlisted">Whether to report folded hidden members through engine diagnostics. Inspection tools
+    /// can print the same findings from <see cref="Closure"/>.</param>
     /// <returns>The identity.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="directory"/> or <paramref name="roots"/> is
     /// <see langword="null"/>.</exception>
     public static CodeIdentity Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, IReadOnlySet<string>? stopTypes = null,
-        IReadOnlyDictionary<string, string>? neutralHidden = null) {
+        IReadOnlyDictionary<string, string>? neutralHidden = null, bool reportUnlisted = true) {
         ArgumentNullException.ThrowIfNull(argument: directory);
         ArgumentNullException.ThrowIfNull(argument: roots);
 
-        return new CodeIdentity(directory: directory, roots: roots, stopTypes: (stopTypes ?? new HashSet<string>(comparer: StringComparer.Ordinal)), neutralHidden: neutralHidden);
+        return new CodeIdentity(directory: directory, roots: roots, stopTypes: (stopTypes ?? new HashSet<string>(comparer: StringComparer.Ordinal)), neutralHidden: neutralHidden, reportUnlisted: reportUnlisted);
     }
 
     /// <summary>Gets the identity of the reachable code and layouts (<see cref="CodeClosure.Hash"/>), remembered for the
@@ -113,10 +118,13 @@ public sealed class CodeIdentity {
         }
 
         var closure = Closure;
+        var unlisted = closure.Hidden.Where(static entry => entry.Value.Reason is null)
+            .Select(static entry => $"{entry.Key}\t{entry.Value.Chain}").ToArray();
+        ReportUnlisted(unlisted);
 
         if (store is not null) {
             try {
-                var walked = Record(closure: closure);
+                var walked = Record(closure, unlisted);
                 var kept = string.Join(separator: RecordSeparator, values: records.Where(predicate: record => !string.Equals(a: record, b: walked, comparisonType: StringComparison.Ordinal)).Prepend(element: walked).Take(count: KeptRecords));
 
                 store.SetDerived(inputHash: input, kind: Kind, outputHash: store.Put(content: Encoding.UTF8.GetBytes(s: kept)));
@@ -154,14 +162,15 @@ public sealed class CodeIdentity {
     // Records are separated by a blank line; a record's own lines are never empty.
     private const string RecordSeparator = "\n\n";
 
-    // A record: the hash, then each assembly the walk read and its module version, one a line.
-    private static string Record(CodeClosure closure) {
+    // A record: the hash, each assembly and its version, then tab-separated unlisted members and their chains.
+    private static string Record(CodeClosure closure, string[] unlisted) {
         var text = new StringBuilder();
 
         _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{closure.Hash:x32}");
         foreach (var (assembly, version) in closure.Assemblies) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{assembly} {version:N}");
         }
+        foreach (var line in unlisted) { _ = text.Append('\n').Append(line); }
         return text.ToString();
     }
 
@@ -173,13 +182,30 @@ public sealed class CodeIdentity {
         var lines = record.Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
 
         if ((lines.Length == 0) || !UInt128.TryParse(s: lines[0], style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture, result: out var held)) { return false; }
-        for (var index = 1; (index < lines.Length); index++) {
+        var index = 1;
+        for (; (index < lines.Length) && !lines[index].Contains('\t'); index++) {
             var parts = lines[index].Split(separator: ' ');
 
             if ((parts.Length != 2) || !Guid.TryParseExact(input: parts[1], format: "N", result: out var version) || (VersionOf(assembly: parts[0]) != version)) { return false; }
         }
+        ReportUnlisted(lines.AsSpan(index));
         hash = held;
         return true;
+    }
+
+    // A member can be hidden in several identities. Report the first chain once per process, even on a warm start.
+    private static readonly ConcurrentDictionary<string, byte> Reported = new(StringComparer.Ordinal);
+
+    private void ReportUnlisted(ReadOnlySpan<string> lines) {
+        if (lines.IsEmpty || !m_reportUnlisted || EngineDiagnostics.For(source: "Puck.Assets") is not { } diagnostics) { return; }
+        foreach (var line in lines) {
+            var tab = line.IndexOf('\t');
+            if (tab <= 0) { continue; }
+            var member = line[..tab];
+            if (Reported.TryAdd(member, 0)) {
+                diagnostics.WriteLine($"[code identity] Unlisted hidden member folded into the identity. {CodeClosure.UnlistedGuidance}\n  {member} <- {line[(tab + 1)..]}");
+            }
+        }
     }
 
     // An assembly's module version identity in the build, or the empty identity when the build holds no such assembly.
