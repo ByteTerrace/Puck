@@ -26,7 +26,9 @@ WARP's IR grows with loop nesting as well as with instruction count. Across the 
 count is about 2 to 3.7 times the sum, over the kernel's DXIL instructions, of 2 raised to the
 instruction's loop depth. Two loop nests side by side cost more than the sum of each alone. The
 JIT times were taken on a busy machine, so they show order of magnitude only. The use count does
-not depend on load.
+not depend on load. `puck shaders loop-weight <kernel.dxil>` prints that sum, the instruction count
+and the deepest loop for any kernel, from the DXIL alone; it counts a `switch` once, so its counts
+run a few instructions above the hand counts in the table.
 
 | Cut of `sdf-mesh-bake` (no part programs, no rigid plan) | DXIL instructions | Σ 2^depth | Uses | JIT |
 |---|---|---|---|---|
@@ -69,17 +71,26 @@ compile in under a second, because their IR stays too small for the quadratic te
 3. The mask kernel (`sdf-mesh-bake-mask`) signals at once. The value kernel does not signal within
    15 minutes, while one core stays in `CProgram::Optimize`.
 
-**What Puck does about it.** `mapCore` advances its instance cursor from one place, the top of the
-merge walk, rather than inlining the cursor's three loops at three or four sites. This cuts the
-value kernel from 17,050 to 16,332 DXIL instructions, and a cut's use count by two thirds. The whole
-kernel still has about 94,000 of the depth-weighted size, so that change does not bring WARP's
-compile to a practical time. Two structural changes would together halve or quarter it:
+**What Puck does about it.** The field walk's shape is the cure, and every backend runs the same
+one. `mapCore` is one loop: each step merges the next segment, opens a scope, composes a rigid or
+part leaf, or interprets one instruction, so no op case sits inside a second loop. Every shape the
+walk reaches, generic, rigid or part, is evaluated at one site after the step, so the scalar walk
+inlines `evaluateShape` once rather than three times. The instance cursor moves at one place, the
+top of a merge step, and the cell searches visit their cells in one loop rather than three nested
+ones. As `puck shaders loop-weight` counts them:
 
-- one walk loop in place of the merge loop and the per-segment interpreter loop, which moves every
-  op case one loop level up;
-- one shape-evaluation site in the scalar walk, as the gradient walk already has, which removes two
-  of the three inlined copies of `evaluateShape` (about 7,000 instructions at depth 2).
+| Kernel | Before: instructions, deepest loop, Σ 2^depth | After |
+|---|---|---|
+| `sdf-mesh-bake` (value) | 16,349, 5, 93,975 | 9,278, 3, 24,563 |
+| `sdf-mesh-bake-gradient` | 17,492, 6, 220,702 | 17,425, 4, 107,182 |
+| `sdf-mesh-bake-surface` | 18,904, 6, 225,783 | 18,837, 4, 110,887 |
+| `sdf-world-field` | 16,350, 7, 355,586 | 9,859, 5, 92,106 |
 
-These are open in [open items](../plans/open-items.md).
+The value kernel is now near a quarter of its old size; whether WARP compiles it in practical time
+is a run on WARP, not yet taken. The other three call `mapCore` inside loops of their own: the
+gradient kernel's stencil taps (the surface kernel's root search around those), and the field
+view's loop over a tile's entries inside its loop over a pixel's queries, so their walk sits one or two levels down and they stay four times the value kernel
+or more. Folding those sample loops into the walk, as phases that restart it at the next point,
+would lift them the same way; it is open in [open items](../plans/open-items.md).
 
 **Report.** Not filed yet. The draft is this page's reproduction and profile.

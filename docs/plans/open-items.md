@@ -2469,15 +2469,17 @@ and the pixel-pass gap at locked clocks.
 - [high] **WARP cannot compile the field walk's kernels in practical time**,
   so a `--software-gpu` World never finishes its first mesh bake
   ([upstream](../upstream/warp-jit-quadratic.md)). WARP's JIT is quadratic in
-  its IR, and its IR grows with loop depth. The value kernel's depth-weighted
-  size is about 94,000. Two changes would cut it to a half to a quarter:
-  one walk loop in place of `mapCore`'s merge loop and per-segment
-  interpreter loop, which lifts every op case one loop level, and one
-  shape-evaluation site in the scalar walk (the gradient walk has one
-  already, and RADV's register pressure wants the same). Each changes the
-  bake's hardware cost, so measure the bake on the 4070 before keeping it.
-  Before either, try WARP 1.0.23 from the `Microsoft.Direct3D.WARP` package
-  on the repro, since a newer WARP may not be quadratic. Done when the far
+  its IR, and its IR grows with loop depth (`puck shaders loop-weight`
+  measures it). `mapCore` is now one walk loop with one shape site, which
+  took the value kernel's depth-weighted size from about 94,000 to 24,563;
+  the bake's hardware cost moved with it, so measure the bake on the 4070
+  against the build before. The gradient, surface and field-view kernels
+  call `mapCore` inside loops of their own (stencil taps, the root search,
+  a tile's entries per query) and still weigh 92,000 to 111,000. The next
+  structural step folds those sample loops into the walk, as phases that
+  restart it at the caller's next point, so every kernel's walk sits at
+  depth one. Try WARP 1.0.23 from the `Microsoft.Direct3D.WARP` package on
+  the repro too, since a newer WARP may not be quadratic. Done when the far
   disclosure lab bakes and draws a first frame under `--software-gpu`.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint

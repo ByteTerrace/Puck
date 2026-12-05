@@ -35,7 +35,7 @@ Build with `dotnet build src/Puck.SdfVm -c Release -nodeReuse:false`, which runs
 Driver hazards every kernel edit respects:
 
 - One `mapCore` call site per kernel; more samples go through the rolled `[loop]`. Never `[noinline]`: a real SPIR-V call loses the device on NVIDIA Vulkan.
-- One walk in `mapCore`: NVIDIA D3D12 on Turing takes a second walk for instanced programs too.
+- One walk in `mapCore`: NVIDIA D3D12 on Turing takes a second walk for instanced programs too. The walk is one loop with one shape site; a phase that loops on its own, or a second shape site, multiplies WARP's compile time ([WARP's quadratic JIT](../../../docs/upstream/warp-jit-quadratic.md)). Read a kernel's loop-weighted size with `puck shaders loop-weight <kernel>.dxil` before and after a change to the walk.
 - No signed `%` of a value that can be negative: `OpSRem` is wrong on NVIDIA Vulkan. Lift to non-negative and wrap as `uint`, as `sdfMeshIrradianceSlot` does.
 - Index local arrays by constants only; a dynamic index spills to local memory on NVIDIA Vulkan.
 - A fragment stage addresses per-pixel storage only under `!IsHelperLane()`. Check `sdfScreenSurfaceShades` before a screen-table read. Read a hit through `sdfMeshResolveHit`. An out-of-range read returns zero on D3D12 and loses the Vulkan device.
