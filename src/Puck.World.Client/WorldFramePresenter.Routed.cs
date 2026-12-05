@@ -234,7 +234,6 @@ public sealed partial class WorldFramePresenter {
     // clock, and it follows the presentation's shadow slots, sky audition and render levers.
     private WorldRoutedScene NewScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name) => new(
         authority: authority,
-        buildsInBackground: true,
         domains: m_domains,
         endpoint: endpoint,
         hostFrame: () => m_dressedFrame,

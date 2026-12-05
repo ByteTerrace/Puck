@@ -138,7 +138,7 @@ public sealed class RestScene {
             text: text
         );
         var dresser = new KeptFrame();
-        var frames = new SdfCompositionFrameSource(dresser: dresser, emitters: [emitter]);
+        using var frames = new SdfCompositionFrameSource(dresser: dresser, emitters: [emitter]);
         var looks = definition.Looks;
         var entries = new List<EntitySnapshot>();
         // Each body's register file as a server births it, so a stamp scale the world keeps in a register
@@ -185,7 +185,7 @@ public sealed class RestScene {
         // Two frames: the first registers the bodies' stamps, the second packs their poses.
         for (var frame = 0; (frame < 2); frame++) {
             emitter.Tick(deltaSeconds: 0f);
-            captured = (frames.CaptureFrame(deltaSeconds: 0f, height: 64, interpolationAlpha: 1f, width: 64) ?? throw new InvalidOperationException(message: $"the rest scene's composition filmed nothing: {frames.Waiting}"));
+            captured = (frames.CaptureOfflineFrame(deltaSeconds: 0f, height: 64, interpolationAlpha: 1f, width: 64) ?? throw new InvalidOperationException(message: $"the rest scene's composition filmed nothing: {frames.Waiting}"));
             picks = captured.PickMap;
         }
 

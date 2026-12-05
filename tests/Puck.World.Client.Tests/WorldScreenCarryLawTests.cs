@@ -343,7 +343,7 @@ public sealed class WorldScreenCarryLawTests {
                 Client.UpdateRenderPoses(alpha: 1f);
                 m_emitter.Tick(deltaSeconds: FrameSeconds);
                 Pool.Tick(deltaSeconds: FrameSeconds);
-                frame = m_frames.CaptureFrame(
+                frame = m_frames.CaptureOfflineFrame(
                     deltaSeconds: FrameSeconds,
                     height: 64,
                     interpolationAlpha: 0f,

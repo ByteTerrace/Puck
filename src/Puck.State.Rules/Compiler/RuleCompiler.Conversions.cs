@@ -14,6 +14,9 @@ public static partial class RuleCompiler {
         );
     }
 
+    private static CompiledExpressionToken ConversionToken(ExpressionOp operation, CellKind input) =>
+        new(operation, CarrierKind: input) { PreservesAbsence = true };
+
     /// <summary>Compiles a typed operand copy through the expression stack's assignment conversion.</summary>
     /// <param name="operand">The resolved source.</param>
     /// <param name="required">The destination kind.</param>
@@ -28,7 +31,7 @@ public static partial class RuleCompiler {
         var tokens = new List<CompiledExpressionToken>();
         RuleExpressions.AppendFeeds(operand: operand, into: tokens);
         tokens.Add(new CompiledExpressionToken(ExpressionOp.Operand, Operand: operand, CarrierKind: operand.ValueKind));
-        tokens.Add(new CompiledExpressionToken(conversion, CarrierKind: operand.ValueKind));
+        tokens.Add(ConversionToken(operation: conversion, input: operand.ValueKind));
         return CompiledValueSource.FromExpression(FoldConstants(tokens.ToArray(), required), required);
     }
 

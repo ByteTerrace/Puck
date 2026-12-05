@@ -152,15 +152,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     private DynamicTransform[] m_builtTransforms = [];
 
-    /// <summary>Gets whether every program builds on the thread pool, so no frame waits for a build: the frame that finds
-    /// the content moved emits the program, and every frame until the build finishes renders the program held before it,
-    /// with its transforms, mesh draws and dress live; the first frame after the build finishes adopts it. A frame with no
-    /// program it can pack under (the first, or one after a change of the slot layout) films nothing
-    /// (<see cref="CaptureFrame"/> returns <see langword="null"/>), and a converging capture (<see cref="BeginConvergence"/>)
-    /// or tick-locked dresser carries the held program while a build stands; both name the build in
-    /// <see cref="Waiting"/>. <see langword="false"/>, the default, builds every program in the frame that finds the
-    /// content moved.</summary>
-    public bool BuildsInBackground { get; init; }
     /// <summary>Gets why the latest <see cref="CaptureFrame"/> filmed nothing or a frame that does not yet show what its
     /// content calls for: one of <see cref="FirstProgramWaiting"/>, <see cref="LayoutWaiting"/> or
     /// <see cref="LockedWaiting"/>; <see langword="null"/> when the frame shows the program its content calls for, or
@@ -175,10 +166,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <summary>The <see cref="Waiting"/> reason of a tick-locked or converging frame that carries the held program
     /// while the program its content calls for builds.</summary>
     public const string LockedWaiting = "the composition's program is building, and a tick-locked or converging frame shows only the program its content calls for";
-    /// <summary>Gets whether a background build is in flight (<see cref="BuildsInBackground"/>). False from a capture's
+    /// <summary>Gets whether a program build is in flight. False from a capture's
     /// preparation to its dress means <see cref="Program"/> was emitted from the revision components that capture read:
-    /// none moved since its emission, or the capture emitted and built it itself. A dresser that stamps a frame's content
-    /// relies on it (<c>WorldFrameStamper</c>).</summary>
+    /// none moved since its emission. A dresser that stamps a frame's content relies on it
+    /// (<c>WorldFrameStamper</c>).</summary>
     public bool Building => (m_building is not null);
     /// <summary>Gets how many frames <see cref="CaptureFrame"/> has captured. A frame captured after a reading of it has
     /// read every emitter's content as it stood then, so once <see cref="Building"/> is false after such a frame,
@@ -268,7 +259,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_convergence = request;
     }
     /// <inheritdoc/>
-    /// <remarks>A program built in the frame that emitted it is never handed over.</remarks>
     public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) {
         ArgumentNullException.ThrowIfNull(argument: built);
         Volatile.Write(location: ref m_built, value: built);
@@ -379,43 +369,20 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         return builder;
     }
-    // A build packs, validates and analyses the emitted builder, which owns everything it reads, so it runs on any thread.
-    // Handed the program it replaces, it derives no field the builder holds unchanged: an emission whose field stands
-    // takes that program's derivation with its own appearance, or is that program (SdfProgram.Of).
-    // Every program a frame carries comes through here, so its GPU words are packed here, on the build's thread: the
-    // residency that uploads them (FieldWords, ShadingWords, WordCount) reads them on the frame thread, which must never
-    // pack a whole world's program nor wait on the pack lock behind a build.
-    private SdfProgram Build(SdfProgramBuilder builder, SdfProgram? replaces) {
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var program = builder.Build(replaces: replaces, storage: m_storage);
-
-        try {
-            program.Pack();
-        } catch {
-            program.Release();
-            throw;
-        }
-
-        Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-        return program;
-    }
-
     private double m_emitMilliseconds;
     private double m_buildMilliseconds;
 
     /// <summary>Gets how long, in milliseconds, the latest program's emission took on the frame's thread: every emitter
     /// writing its instructions into the builder.</summary>
     public double EmitMilliseconds => Volatile.Read(location: ref m_emitMilliseconds);
-    /// <summary>Gets how long, in milliseconds, the latest program build took on whatever thread ran it: packing,
+    /// <summary>Gets how long, in milliseconds, the latest background program build took: packing,
     /// validating and analysing the emitted builder.</summary>
     public double BuildMilliseconds => Volatile.Read(location: ref m_buildMilliseconds);
 
-    // Adopts the program a background build finished; a build still running is never waited for. The adopted program was
-    // built from m_buildingRevisions under m_buildingLayout, which become the built record; whether this frame's revisions
-    // moved is judged against them afresh. A build that threw throws here and leaves the built record describing the
-    // program still held, so the next frame emits again.
-    private bool AdoptBuild(ref bool moved) {
-        if ((m_building is { } building) && building.IsCompleted) {
+    // Takes the completed build's claim and records the inputs it was emitted from. A failed build leaves the
+    // record of the held program in place so the next capture retries. Only offline captures can wait here.
+    private bool AdoptBuild(bool waitForBuild) {
+        if ((m_building is { } building) && (waitForBuild || building.IsCompleted)) {
             m_building = null;
             var held = m_program;
             var (built, delta) = building.GetAwaiter().GetResult();
@@ -430,8 +397,6 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 destinationArray: m_builtRevisions,
                 length: m_builtRevisions.Length
             );
-            moved = !m_pendingRevisions.AsSpan().SequenceEqual(other: m_builtRevisions);
-
             return true;
         }
 
@@ -824,6 +789,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var emittedUnder = m_builtTransforms;
 
         if (observer is not null) {
+            // Before any program is held, give the observer the boot poses.
+            if ((held is null) && !m_transformsPacked) {
+                PackTransforms(rebuilt: false);
+            }
             if (emittedUnder.Length != m_transforms.Length) {
                 emittedUnder = new DynamicTransform[m_transforms.Length];
                 m_builtTransforms = emittedUnder;
@@ -832,27 +801,41 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_transforms.AsSpan().CopyTo(destination: emittedUnder);
         }
 
-        // The build also finds the words its program differs in from the one held, so the tables that hold
-        // that program upload the new one without comparing it on the frame thread, and hands the program to its
-        // observer before the frame that adopts it.
-        // A program sharing the held one's field has the plans the held one's observers made already, so only a new field
-        // is observed.
+        // Only this worker packs a composition's program. Captures adopt completed builds and read published words.
+        // The worker holds the maker's claim until packing, delta creation and the observer all succeed.
         m_building = Task.Run(function: () => {
-            var built = Build(builder: builder, replaces: held);
-            var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(from: held, to: built)));
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var built = builder.Build(replaces: held, storage: m_storage);
 
-            if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder); }
+            try {
+                built.Pack();
+                Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
+                var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(from: held, to: built)));
 
-            return (built, delta);
+                // A program sharing the held field already has the plans the observer made for it.
+                if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder); }
+                return (built, delta);
+            } catch {
+                built.Release();
+                throw;
+            }
         });
     }
 
     /// <inheritdoc/>
-    /// <remarks>Never waits for a build (<see cref="BuildsInBackground"/>): a frame with no program emitted under the
+    /// <remarks>Never waits for a build. A frame with no program emitted under the
     /// current slot layout films nothing and packs nothing, so the frame a residency holds keeps its transforms and the
     /// moved set loses no row; <see cref="Waiting"/> names why.</remarks>
-    public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
-        if (!PrepareCapture(interpolationAlpha: interpolationAlpha, rebuilt: out var rebuilt)) { return null; }
+    public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) =>
+        Capture(width: width, height: height, deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha, waitForBuild: false);
+
+    /// <inheritdoc cref="CaptureFrame"/>
+    /// <remarks>For offline composition. Waits for the emitted program to finish before dressing the frame.</remarks>
+    public SdfFrame? CaptureOfflineFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) =>
+        Capture(width: width, height: height, deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha, waitForBuild: true);
+
+    private SdfFrame? Capture(uint width, uint height, float deltaSeconds, float interpolationAlpha, bool waitForBuild) {
+        if (!PrepareCapture(interpolationAlpha: interpolationAlpha, rebuilt: out var rebuilt, waitForBuild: waitForBuild)) { return null; }
         PackCapture(rebuilt: rebuilt);
         return FinishCapture(width: width, height: height, deltaSeconds: deltaSeconds, interpolationAlpha: interpolationAlpha);
     }
@@ -898,7 +881,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     }
 
     // Program adoption and emitter preparation run before a fork. The host may latch shared presentation inputs here.
-    internal bool PrepareCapture(float interpolationAlpha, out bool rebuilt) {
+    internal bool PrepareCapture(float interpolationAlpha, out bool rebuilt) =>
+        PrepareCapture(interpolationAlpha: interpolationAlpha, rebuilt: out rebuilt, waitForBuild: false);
+
+    private bool PrepareCapture(float interpolationAlpha, out bool rebuilt, bool waitForBuild) {
         // A disposed composition builds nothing again, whose claim nothing would release, and films nothing.
         if (m_disposed) {
             rebuilt = false;
@@ -916,7 +902,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         //   Into PENDING — because a build can THROW. Writing the built record up front would leave it claiming the
         //   held program was built from revisions no program was ever built from, and since the compare then sees no
         //   movement, the stale program is held indefinitely: one failed build turns into permanently frozen geometry.
-        //   Promotion happens only once a build has returned (here, or in AdoptBuild for a background build), so a
+        //   Promotion happens only once AdoptBuild has a successful result, so a
         //   throw leaves the record describing the program actually held and the next frame retries the rebuild.
         //
         // A frame holding the previous program while its successor builds packs only the moved transforms: a slot's owner
@@ -942,8 +928,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             Array.Resize(array: ref m_transforms, newSize: (slots + roots));
             m_transformsPacked = false;
         }
+        rebuilt = AdoptBuild(waitForBuild: waitForBuild);
         var moved = CaptureRevisions();
-        rebuilt = AdoptBuild(moved: ref moved);
         var fits = ((m_program is not null) && (m_programLayout == m_layout));
 
         if ((m_building is null) && (!fits || moved)) {
@@ -968,28 +954,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_templateLayoutChanged = !TemplateLayoutFits();
             m_buildingEmission = ++Emissions;
 
-            if (!BuildsInBackground) {
-                var held = m_program;
-
-                Adopt(built: Build(builder: builder, replaces: held));
-                ProgramEmission = m_buildingEmission;
-                CountBuild(built: m_program!, held: held);
-                m_programDelta = null;
-                m_programLayout = m_buildingLayout;
-                Array.Copy(
-                    sourceArray: m_buildingRevisions,
-                    destinationArray: m_builtRevisions,
-                    length: m_builtRevisions.Length
-                );
-                rebuilt = true;
+            StartBuild(builder: builder);
+            if (waitForBuild) {
+                rebuilt |= AdoptBuild(waitForBuild: true);
                 fits = true;
-            } else {
-                // Before any program is held, pack the emitters' initial slots once so the build observer plans the
-                // bake against the world's real boot poses instead of default zero transforms.
-                if ((m_program is null) && !m_transformsPacked) {
-                    PackTransforms(rebuilt: false);
-                }
-                StartBuild(builder: builder);
             }
         }
 

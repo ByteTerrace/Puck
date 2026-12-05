@@ -85,7 +85,7 @@ public sealed partial class WorldRoutedPresentationLawTests {
             YawDegrees: 0f
         )],
     });
-    private static SdfFrame Capture(ISdfFrameSource source) => source.CaptureFrame(
+    private static SdfFrame Capture(SdfCompositionFrameSource source) => source.CaptureOfflineFrame(
         deltaSeconds: 0f,
         height: 36U,
         interpolationAlpha: 0f,
