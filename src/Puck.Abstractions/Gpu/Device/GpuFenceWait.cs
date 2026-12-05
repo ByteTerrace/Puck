@@ -1,0 +1,91 @@
+using System.Diagnostics;
+using Puck.Abstractions.Waiting;
+
+namespace Puck.Abstractions.Gpu;
+
+/// <summary>One blocking wait on a GPU fence as its backend answers it, a slice at a time
+/// (<see cref="GpuFenceWait.Until"/>).</summary>
+public interface IGpuFenceSlices {
+    /// <summary>Gets the fence's completed value now, or <see langword="null"/> for a fence that counts no values (a Vulkan
+    /// binary fence).</summary>
+    ulong? Completed { get; }
+
+    /// <summary>Names the fence in a stall report: its backend, its native handle and, for a fence that counts values,
+    /// the value waited for.</summary>
+    /// <returns>The fence's name.</returns>
+    string Describe();
+    /// <summary>Blocks for at most <paramref name="slice"/> until the fence reaches what is waited for, then asks the
+    /// device whether the operating system or the driver removed it. A slice that passes is never a loss on its own.</summary>
+    /// <param name="slice">The longest the call may block.</param>
+    /// <returns>Whether the wait ended: the fence reached its value, or the device was lost and the backend reports it
+    /// (by throwing its loss, or by keeping the result its caller reads).</returns>
+    bool WaitSlice(TimeSpan slice);
+}
+
+/// <summary>
+/// The one rule every synchronous wait on a GPU fence follows, on every backend: only the operating system or the driver
+/// declares a device lost, never the time a wait took. Windows' timeout detection removes a device whose work stops
+/// making progress, and the device then reports it (a Direct3D fence reads <c>UINT64_MAX</c> and
+/// <c>GetDeviceRemovedReason</c> names the cause; Vulkan answers <c>VK_ERROR_DEVICE_LOST</c>). A device that is merely
+/// slow (WARP, GPU-based validation, a long bake) finishes its work, however long that takes.
+/// <para>The wait blocks a slice (<see cref="Slice"/>) at a time and, after each, the backend reads the device's removed
+/// state and the fence. While the device is not removed the wait goes on, and each <see cref="ReportEvery"/> it writes
+/// one stall line naming the fence, the waiting thread, how long it has waited and, for a fence that counts values,
+/// its completed value and how long that has stood still.</para>
+/// <para>The host cannot tell one long submission from a queue waiting on a value nothing will signal (a deadlock in
+/// Puck's own synchronization): both leave the fence unmoved, and neither is a loss the operating system resets. The
+/// stall line says which fence and since when, and the wait goes on; whoever reads the log decides.</para>
+/// </summary>
+public static class GpuFenceWait {
+    /// <summary>The longest one slice blocks before the device's removed state is read again: one second, within the
+    /// two seconds Windows' timeout detection allows a device before removing it.</summary>
+    public static readonly TimeSpan Slice = TimeSpan.FromSeconds(seconds: 1);
+
+    /// <summary>How often a wait still going writes its stall line: the synchronous budget
+    /// (<see cref="WaitDeadline.SynchronousBudget"/>) every synchronous door reports a stall at.</summary>
+    public static TimeSpan ReportEvery => WaitDeadline.SynchronousBudget;
+
+    /// <summary>Blocks until <paramref name="fence"/>'s wait ends, slice by slice, writing a stall line to
+    /// <paramref name="source"/>'s diagnostics each <see cref="ReportEvery"/> it goes on.</summary>
+    /// <typeparam name="TFence">The backend's slices.</typeparam>
+    /// <param name="fence">The wait; the backend may keep its result in it.</param>
+    /// <param name="source">The diagnostics source the stall lines go to: the backend's library.</param>
+    public static void Until<TFence>(ref TFence fence, string source) where TFence : struct, IGpuFenceSlices {
+        var began = Stopwatch.GetTimestamp();
+
+        if (fence.WaitSlice(slice: Slice)) {
+            return;
+        }
+
+        var completed = fence.Completed;
+        var movedAt = began;
+        var reportedAt = began;
+
+        while (!fence.WaitSlice(slice: Slice)) {
+            var now = Stopwatch.GetTimestamp();
+            var reading = fence.Completed;
+
+            if (reading != completed) {
+                completed = reading;
+                movedAt = now;
+            }
+            if (Stopwatch.GetElapsedTime(startingTimestamp: reportedAt, endingTimestamp: now) >= ReportEvery) {
+                reportedAt = now;
+                EngineDiagnostics.For(source: source)?.WriteLine(value: StallLine(
+                    completed: completed,
+                    fence: fence.Describe(),
+                    stillFor: Stopwatch.GetElapsedTime(startingTimestamp: movedAt, endingTimestamp: now),
+                    waited: Stopwatch.GetElapsedTime(startingTimestamp: began, endingTimestamp: now)
+                ));
+            }
+        }
+    }
+
+    private static string StallLine(string fence, ulong? completed, TimeSpan waited, TimeSpan stillFor) {
+        var progress = ((completed is { } value)
+            ? $"; it reads {value}, unmoved for {stillFor.TotalSeconds:0} s"
+            : string.Empty);
+
+        return $"[gpu: thread '{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}' has waited {waited.TotalSeconds:0} s on {fence}{progress}. The device reports no removal, so the wait goes on]";
+    }
+}
