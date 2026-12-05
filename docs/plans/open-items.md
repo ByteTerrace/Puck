@@ -2478,9 +2478,25 @@ and the pixel-pass gap at locked clocks.
   a tile's entries per query) and still weigh 92,000 to 111,000. The next
   structural step folds those sample loops into the walk, as phases that
   restart it at the caller's next point, so every kernel's walk sits at
-  depth one. Try WARP 1.0.23 from the `Microsoft.Direct3D.WARP` package on
-  the repro too, since a newer WARP may not be quadratic. Done when the far
-  disclosure lab bakes and draws a first frame under `--software-gpu`.
+  depth one. A newer WARP, which may not be quadratic, needs the Agility SDK
+  (the next item). Done when the far disclosure lab bakes and draws a first
+  frame under `--software-gpu`.
+- [medium] **Load the D3D12 Agility SDK.** Puck creates its D3D12 device on
+  the operating system's runtime, which refuses a redistributed WARP: NuGet
+  `Microsoft.Direct3D.WARP` 1.0.23 and 1.65535.23-preview, placed beside the
+  executable, both fail `D3D12CreateDevice` with `0x887A0004`
+  (`DXGI_ERROR_UNSUPPORTED`). A redistributed WARP loads only under an Agility
+  SDK `D3D12Core`. Create the device through
+  `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` and
+  `ID3D12SDKConfiguration1::CreateDeviceFactory(version, path)` in
+  `DirectXDeviceContext`; that needs no executable exports, which a .NET
+  apphost cannot carry. Ship the binaries as a vendor package under
+  [vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries). It
+  buys a current WARP for software and CI runs, and newer D3D12 features on
+  every machine. The system's WARP never finishes compiling the mesh bake's
+  value kernel (its JIT's dead-code pass is quadratic in loop-nested size);
+  if that still holds once the field walk is one loop, this is how WARP is
+  unblocked.
 - [medium] One undiagnosed `DXGI_ERROR_DEVICE_HUNG` on the 2060 in a route's
   garden painting chapter: if it recurs, keep the stderr log and checkpoint
   and read the last recorded passes before changing anything.

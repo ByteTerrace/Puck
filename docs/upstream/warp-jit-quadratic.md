@@ -53,7 +53,9 @@ compile in under a second, because their IR stays too small for the quadratic te
 **Where.** `d3d10warp.dll` 10.0.26100.9818, Windows 11 build 26300, x64. Shaders from DXC 1.9.2609
 (`dxcompiler.dll` 1.9.0.5512, `01b62ad47`), `cs_6_6`, at the build's options:
 `-Wno-ignored-attributes -enable-16bit-types -O3`. Microsoft publishes newer WARP builds as the
-`Microsoft.Direct3D.WARP` NuGet package (1.0.23 is the newest release). None has been tried.
+`Microsoft.Direct3D.WARP` NuGet package (1.0.23 is the newest release). Puck cannot load one yet:
+a redistributed WARP loads only under the Agility SDK's `D3D12Core`, which Puck does not ship
+([open items](../plans/open-items.md)).
 
 **Reproduction.** No World is needed.
 
