@@ -32,9 +32,10 @@ internal static class PuckSymbolResolver {
     internal sealed record DefinitionTarget(string Uri, SourceSpan Span, string? SourceText);
 
     /// <summary>A state row or enum discovered directly from the parsed AST.</summary>
-    /// <param name="Kind">The row's declared or inferred kind, or <c>"enum"</c> for an enum.</param>
+    /// <param name="Kind">The kind the declaration writes, <c>"enum"</c> for an enum, or <see langword="null"/> for a
+    /// row whose kind the compiler infers.</param>
     /// <param name="Keys">The row's authored cell keys or enum members.</param>
-    internal sealed record AstStateRow(string Kind, IReadOnlyList<string> Keys);
+    internal sealed record AstStateRow(string? Kind, IReadOnlyList<string> Keys);
 
     /// <summary>Collects every <c>let</c> and <c>template</c> declaration <paramref name="document"/>'s library
     /// <c>import</c>s hand it, under the names its compile gives them
@@ -341,12 +342,12 @@ internal static class PuckSymbolResolver {
                 case StateTableDeclarationNode table when (table.Name == rowName):
                     return new AstStateRow(
                         Keys: [.. table.Cells.OfType<StateCellEntryNode>().Where(predicate: static cell => (cell.KeyExpression is null)).Select(selector: static cell => cell.Key)],
-                        Kind: (string.IsNullOrEmpty(value: table.Kind) ? InferKind(value: table.Cells.OfType<StateCellEntryNode>().FirstOrDefault()?.Value) : table.Kind)
+                        Kind: Written(kind: table.Kind)
                     );
                 case StateSlotDeclarationNode slot when (slot.Name == rowName):
                     return new AstStateRow(
                         Keys: [],
-                        Kind: (string.IsNullOrEmpty(value: slot.Kind) ? InferKind(value: slot.Value) : slot.Kind)
+                        Kind: Written(kind: slot.Kind)
                     );
                 case StatePileDeclarationNode pile when (pile.Name == rowName):
                     return new AstStateRow(
@@ -356,7 +357,7 @@ internal static class PuckSymbolResolver {
                 case StateGridDeclarationNode grid when (grid.Name == rowName):
                     return new AstStateRow(
                         Keys: [.. grid.Cells.OfType<StateCellEntryNode>().Where(predicate: static cell => (cell.KeyExpression is null)).Select(selector: static cell => cell.Key)],
-                        Kind: (string.IsNullOrEmpty(value: grid.Kind) ? InferKind(value: grid.Cells.OfType<StateCellEntryNode>().FirstOrDefault()?.Value) : grid.Kind)
+                        Kind: Written(kind: grid.Kind)
                     );
                 case BlockNode { Identifier: "row" } rowBlock: {
                         if (TryExtractRowObject(properties: rowBlock.Statements.OfType<PropertyNode>(), rowName: rowName) is { } extracted) {
@@ -401,7 +402,7 @@ internal static class PuckSymbolResolver {
             }
         }
 
-        return ((name == rowName) ? new AstStateRow(Keys: keys, Kind: (kind ?? "?")) : null);
+        return ((name == rowName) ? new AstStateRow(Keys: keys, Kind: kind) : null);
     }
 
     private static void ExtractCellKeys(ArrayExpressionNode cells, List<string> keys) {
@@ -416,13 +417,9 @@ internal static class PuckSymbolResolver {
         }
     }
 
-    private static string InferKind(ExpressionNode? value) => (value switch {
-        LiteralExpressionNode { Value: bool } => "Bool",
-        LiteralExpressionNode { Value: string } => "Text",
-        LiteralExpressionNode { Value: double or decimal } => "Fixed",
-        LiteralExpressionNode { Value: long or int } => "Int",
-        _ => "?",
-    });
+    // The kind a declaration writes. One it leaves out is the compiler's inference (WorldDocumentEmitter's row kinds),
+    // which the hover reads from a compile rather than guessing again here.
+    private static string? Written(string kind) => (string.IsNullOrEmpty(value: kind) ? null : kind);
 
     private static SyntaxNode? FindNamedDeclarationInStatements(IReadOnlyList<StatementNode> statements, string name) {
         foreach (var statement in statements) {

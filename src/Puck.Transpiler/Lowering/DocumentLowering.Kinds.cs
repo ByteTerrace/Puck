@@ -239,8 +239,9 @@ public static partial class DocumentLowering {
     /// <param name="kind">The place's kind, Int or Fixed.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
     /// <returns>The owned value: an Int as a whole number, a Fixed value as the exact decimal its Q48.16 bits
-    /// encode. After a refusal reported into the scope, the placeholder <see cref="IsRefusedRead"/> recognises, so the
-    /// place writes its kind's zero without refusing the value a second time.</returns>
+    /// encode. After a refusal reported into the scope, a zero placeholder whose source is marked
+    /// (<see cref="DiagnosticBag.MarkRefused"/>), so the place writes its kind's zero without refusing the value a
+    /// second time.</returns>
     public static JsonNode? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null) {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
@@ -249,7 +250,9 @@ public static partial class DocumentLowering {
         if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
             return LowerValue(expr: expr, fieldKey: fieldKey, scope: scope);
         }
-        return (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) ?? RefusedRead());
+        if (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) is { } folded) { return folded; }
+        scope.Diagnostics.MarkRefused(span: expr.Span);
+        return RefusedRead();
     }
     /// <summary>Returns whether an Int place holds the whole number a value is: true unless the value's expression is
     /// arithmetic whose Int fold differs from it or has none (<c>floor(-7 / 2)</c> is -4 as a real and -3 in Int,

@@ -423,13 +423,16 @@ arm. This warning covers that common trap, not every possible domain or overflow
 fault. Use an `if`/`else` effect or `and`/`or` short-circuiting to guard an operation.
 Work budgets price the program after folding.
 
-This folder is the only one whose answer depends on a destination's kind: an Int
-destination rounds each literal to even before the arithmetic, so `0.5 + 0.5` is
-0 there and 1 in a Fixed one, and `5 / 2` is 2 and 2.5. The `.puck` compiler
-substitutes a value before lowering only where every kind agrees on it
-(`RuleCompiler.FoldKindFree` folds a program of whole literals in an Int and a
-Fixed carrier and keeps the value only when both readings match), so a source
-and a JSON document spelling the same expression compile to the same rule.
+This folder is the only one whose answer depends on a destination's kind: `5 / 2`
+is 2 in an Int destination and 2.5 in a Fixed one, and an Int destination refuses
+a Fixed value such as `0.5 + 0.5`. The `.puck` compiler substitutes a constant
+before lowering only where no destination could read it otherwise
+(`RuleCompiler.TryFoldContextFree`): a whole number its Int and Fixed readings
+agree on, or the Fixed fold of arithmetic that is Fixed wherever it is read
+(`4.5 * 1 + 0.05` is `4.55`, written as the shortest literal of its Q48.16 bits,
+and a whole Fixed result as `toFixed(n)`). A source and a JSON document spelling
+the same expression therefore compile to the same rule, and a constant costs what
+its literal costs however it is spelled.
 
 A value source that is a program (`CompiledValueSource.FromExpression`) is
 canonical: a program the folder reduced to one constant is that literal, a lone

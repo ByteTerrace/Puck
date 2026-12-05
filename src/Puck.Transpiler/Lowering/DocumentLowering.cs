@@ -18,14 +18,11 @@ public static partial class DocumentLowering {
     [SideTable(reason: "marks the placeholder nodes refused reads lowered to")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsonNode, object> RefusedReads = new();
 
-    /// <summary>Returns whether <paramref name="value"/> is the placeholder a refused read lowered to: a name whose
-    /// value no read may take (<see cref="DocumentScope.BindRefused"/>) was reported where it was read, or a value with
-    /// no value in the kind of its place where it landed (<see cref="LowerInKind"/>), and the placeholder stands in its
-    /// place. A check downstream skips it rather than report the same mistake again as a
-    /// value of the wrong kind.</summary>
-    /// <param name="value">The lowered value.</param>
-    /// <returns><see langword="true"/> when the value answers for a refused read.</returns>
-    public static bool IsRefusedRead(JsonNode? value) => (
+    // Whether a value is the placeholder a refused read lowered to: a name whose value no read may take
+    // (DocumentScope.BindRefused), or a let whose arithmetic has none, was reported where it was read, and the
+    // placeholder stands in its place. Evaluate marks the source of every such value (DiagnosticBag.MarkRefused), so
+    // what judges it downstream is dropped rather than reporting the same mistake again as a value of the wrong kind.
+    private static bool IsRefusedRead(JsonNode? value) => (
         (value is not null) &&
         RefusedReads.TryGetValue(
             key: value,
@@ -99,7 +96,12 @@ public static partial class DocumentLowering {
         (EvaluatingField, EvaluatedField) = (true, fieldKey);
 
         try {
-            return EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
+            var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
+
+            // Every vocabulary read passes here, so whatever judges this value later is known to judge a refusal's
+            // placeholder (DiagnosticBag.MarkRefused) without any vocabulary checking for one.
+            if (IsRefusedRead(value: value)) { scope.Diagnostics.MarkRefused(span: expr.Span); }
+            return value;
         } finally {
             (EvaluatingField, EvaluatedField) = (outerInField, outerField);
         }
