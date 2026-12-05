@@ -118,7 +118,6 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) => throw new NotSupportedException();
     }
     private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
         public bool Lost;

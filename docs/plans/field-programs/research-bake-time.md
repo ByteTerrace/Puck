@@ -84,7 +84,7 @@ two-second lines stop for 5 to 17 seconds at the start of every busy span
 threads climb from under ten to between 17 and 36 (`tp-threads` in the lines). In these runs the bake's sixteen workers were
 thread-pool items that held their threads for the whole bake, so other
 thread-pool work waited for the pool to inject threads; they now run on threads
-of the pool's own (`SdfMeshPathBake.StartWorkers`). The group-seconds stay whole across those gaps (each
+of the pool's own (`BakeWorkers.StartWorkers`). The group-seconds stay whole across those gaps (each
 sample adds the time since the previous one), but they are attributed to the
 state at the sample that ends the gap.
 
@@ -171,7 +171,7 @@ once each (`[sdf.mesh-bake] deferred`), with 75 to 402 groups admitted at
 those moments. Waiting for the GPU itself is 2 to 5 % of the waiting.
 
 What the workers do, from run A's thread-time samples of the pool's workers
-(`SdfMeshPathBake.Work`) between the first dispatch and the last mesh, each
+(`BakeWorkers.Work`) between the first dispatch and the last mesh, each
 sample put under the outermost bake stage on its stack:
 
 | Stage | Samples | Share |

@@ -49,7 +49,7 @@ public sealed partial class SdfMeshPathBake {
             SchedulePark(group: group, room: room, work: work);
         }
     }
-    private void SchedulePark(Group group, MemoryAccount.Owner room, Action work) => Schedule(group: group, work: () => {
+    private void SchedulePark(Group group, MemoryAccount.Owner room, Action work) => BakeWorkers.Schedule(owner: this, group: group, work: () => {
         room.Dispose();
         work();
     });

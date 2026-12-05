@@ -94,8 +94,6 @@ public sealed unsafe class VulkanSurfaceTransferLawTests {
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) =>
             throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) =>
-            VkResult.Success;
     }
     // Creates every image at the same handles and records each destroy.
     private sealed class RecordingExternalMemoryApi : IVulkanExternalMemoryApi {

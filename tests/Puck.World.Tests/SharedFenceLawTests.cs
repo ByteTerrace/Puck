@@ -220,7 +220,7 @@ public sealed unsafe class SharedFenceLawTests {
                         expected: 1UL
                     );
                 } finally {
-                    _ = commands.DeviceWaitIdle(commands.Handle);
+                    device.TryWaitIdle();
                     commands.Destroy(
                         destroy: commands.DestroyFence,
                         handle: submitted
