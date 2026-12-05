@@ -66,7 +66,7 @@ public static class LeaseCommand {
             }
 
             var tokens = parse.GetValue(argument: arguments)!;
-            var run = await CliProcess.RunAsync(fileName: tokens[0], arguments: tokens.Skip(count: 1), capture: false, clock: clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var run = await CliProcess.RunAsync(fileName: Program(token: tokens[0]), arguments: tokens.Skip(count: 1), capture: false, clock: clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
             return run.ExitCode;
         } finally {
@@ -75,6 +75,12 @@ public static class LeaseCommand {
             }
         }
     }
+
+    // A program named by a path resolves against the working directory, as a shell resolves it. Windows cannot start a
+    // relative path spelled with forward slashes and no leading "./" (".claude/scratch/x.exe"), so the lease names it in
+    // full; a bare name stays for the PATH search.
+    private static string Program(string token) =>
+        (!Path.IsPathRooted(path: token) && (token.Contains(value: '/') || token.Contains(value: '\\'))) ? Path.GetFullPath(path: token) : token;
 
     /// <summary>Renders every lease's holder and queue, as <c>puck lease list</c> prints them.</summary>
     /// <param name="clock">The clock hold and wait times are measured against.</param>
