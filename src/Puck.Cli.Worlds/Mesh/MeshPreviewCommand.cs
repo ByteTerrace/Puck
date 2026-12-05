@@ -78,7 +78,7 @@ public static class MeshPreviewCommand {
         }
 
         var clock = Stopwatch.StartNew();
-        var scene = RestScene.Compose(definition: definition, sourcePath: fullPath);
+        var scene = RestScene.Compose(definition: definition, prototypes: [prototype], sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var groups = scene.Plan(farDistance: farDistance);
         var named = groups.Where(predicate: group => string.Equals(a: scene.Prototype(group), b: prototype, comparisonType: StringComparison.Ordinal)).ToArray();
