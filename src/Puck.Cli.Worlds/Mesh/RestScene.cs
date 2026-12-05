@@ -117,8 +117,14 @@ public sealed class RestScene {
     /// <summary>Composes a world's rest scene.</summary>
     /// <param name="definition">The world.</param>
     /// <param name="sourcePath">The path the world was read from, which its text resolves beside.</param>
+    /// <param name="prototypes">The prototypes whose groups the caller reads, or <see langword="null"/> (or empty) for
+    /// the whole world. A named set is composed alone: a body for each look that wears one of them or keeps one resident
+    /// beside it, and the placements that show one of them with the placements they hang from (<see cref="Only"/>); the
+    /// rest of the world is never emitted, so its groups are never planned.</param>
     /// <returns>The scene.</returns>
-    public static RestScene Compose(WorldDefinition definition, string sourcePath) {
+    public static RestScene Compose(WorldDefinition definition, string sourcePath, IReadOnlyCollection<string>? prototypes = null) {
+        if (prototypes is { Count: > 0 }) { definition = Only(definition: definition, prototypes: prototypes); }
+
         var routes = new WorldSeatAuthorityRouter();
         var inert = new Inert();
         var client = new WorldClient(
@@ -153,8 +159,20 @@ public sealed class RestScene {
         // it is not stood again: each creation's groups are planned once.
         var resident = new HashSet<string>(comparer: StringComparer.Ordinal);
 
+        // A named set stands only the looks that wear one of its prototypes or keep one resident beside them.
+        bool Stands(WorldLook look) {
+            if ((prototypes is not { Count: > 0 }) || ((look.Source is WorldLookSource.Creation worn) && prototypes.Contains(value: worn.PrototypeId.Value))) { return true; }
+            foreach (var kept in definition.LookAssignment.ResidentBeside(look: look.Name.Value)) {
+                if (looks.FirstOrDefault(predicate: row => (row.Name.Reference is null) && string.Equals(a: row.Name.Value, b: kept, comparisonType: StringComparison.Ordinal)) is { Source: WorldLookSource.Creation beside } &&
+                    prototypes.Contains(value: beside.PrototypeId.Value)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         for (var look = 0; ((look < looks.Count) && (look < WorldDefinitionRows.MaxLookRows)); look++) {
-            if ((looks[look].Source is not WorldLookSource.Creation) || ((looks[look].Name.Reference is null) && resident.Contains(item: looks[look].Name.Value))) { continue; }
+            if ((looks[look].Source is not WorldLookSource.Creation) || ((looks[look].Name.Reference is null) && resident.Contains(item: looks[look].Name.Value)) || !Stands(look: looks[look])) { continue; }
             if (WorldCreationInstances.FormCreation(creations: definition.Creations, look: looks[look]) is not null) {
                 foreach (var kept in definition.LookAssignment.ResidentBeside(look: looks[look].Name.Value)) {
                     if (looks.FirstOrDefault(predicate: row => (row.Name.Reference is null) && string.Equals(a: row.Name.Value, b: kept, comparisonType: StringComparison.Ordinal)) is { } row &&
@@ -208,6 +226,39 @@ public sealed class RestScene {
         }
 
         return new RestScene(bodies: bodies, picks: picks, program: dresser.Program!, transforms: dresser.Transforms, copies: captured!.MeshInstances, registrations: registrations) { GlyphAtlas = text.Catalog?.ImageData };
+    }
+    /// <summary>Returns a world with only the placements that can show one of a set of prototypes (as authored, by a
+    /// response, or as a scatter variant) and the placements they hang from (<see cref="WorldPlacement.Parent"/>,
+    /// <see cref="WorldPlacement.PresentationFrame"/>), so a rest scene of it emits no other placement. A placement's
+    /// geometry is its own creation's, posed by its own frame, so each kept placement is planned and keyed as in the whole
+    /// world.</summary>
+    /// <param name="definition">The world.</param>
+    /// <param name="prototypes">The prototypes to keep.</param>
+    /// <returns>The world with those placements alone.</returns>
+    public static WorldDefinition Only(WorldDefinition definition, IReadOnlyCollection<string> prototypes) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: prototypes);
+
+        var placements = definition.Placements;
+        var byId = new Dictionary<string, WorldPlacement>(comparer: StringComparer.Ordinal);
+
+        foreach (var placement in placements) { _ = byId.TryAdd(key: placement.Id, value: placement); }
+
+        var kept = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var pending = new Stack<WorldPlacement>(collection: placements.Where(predicate: placement =>
+            prototypes.Contains(value: placement.PrototypeId) ||
+            prototypes.Contains(value: placement.ShownPrototypeId) ||
+            (placement.Respond?.Any(predicate: response => prototypes.Contains(value: response.PrototypeId)) ?? false) ||
+            (placement.Scatter?.Variants?.Any(predicate: variant => prototypes.Contains(value: variant.PrototypeId)) ?? false)));
+
+        while (pending.TryPop(result: out var placement)) {
+            if (!kept.Add(item: placement.Id)) { continue; }
+            foreach (var above in (ReadOnlySpan<string?>)[placement.Parent, placement.PresentationFrame]) {
+                if ((above is not null) && byId.TryGetValue(key: above, value: out var hung)) { pending.Push(item: hung); }
+            }
+        }
+
+        return (definition with { PlacementRowsRaw = [.. placements.Where(predicate: placement => kept.Contains(item: placement.Id))] });
     }
     /// <summary>Plans the scene's bake groups as a World's first frame plans them.</summary>
     /// <param name="farDistance">The far distance the world renders to (<see cref="WorldRenderFarDistance.Resolve"/>).</param>
