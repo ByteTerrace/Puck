@@ -36,6 +36,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private const uint WmKeyDown = 0x0100;
     private const uint WmKeyUp = 0x0101;
     private const uint WmKillFocus = 0x0008;
+    private const uint WmSetFocus = 0x0007;
     private const uint WmLButtonDown = 0x0201;
     private const uint WmLButtonUp = 0x0202;
     private const uint WmMButtonDown = 0x0207;
@@ -627,6 +628,14 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 );
             case WmInput:
                 return HandleRawInput(
+                    lParam: lParam,
+                    message: message,
+                    wParam: wParam,
+                    windowHandle: windowHandle
+                );
+            case WmSetFocus:
+                m_pendingInput.Enqueue(item: WindowInputEvent.FocusGained());
+                return User32.DefWindowProc(
                     lParam: lParam,
                     message: message,
                     wParam: wParam,

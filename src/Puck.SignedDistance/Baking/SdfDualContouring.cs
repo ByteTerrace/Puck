@@ -519,9 +519,13 @@ internal static class SdfDualContouring {
             return ((fineCells.TryGetValue(key: key, value: out var fine) && (PatchCount[fine.Topology] == 1)) ? fine.Vertex : -1);
         }
 
-        using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, observer: grid.Workspace);
+        // A quad a crossing edge, so the lists start at their final size: grown by doubling from empty, a large surface's
+        // lists would hold up to twice their quads, and the old and new arrays both at each step, which the contour's
+        // reservation (SdfSampledLattice.ContourWorkspaceBytes) would have to cover.
+        var quadEstimate = (grid.CrossingKeys.Length + 64);
+        using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, capacity: (4 * quadEstimate), observer: grid.Workspace);
+        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
+        using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
         Span<int> ring = stackalloc int[4];
         Span<int> at = stackalloc int[3];
         Span<int> cell = stackalloc int[3];

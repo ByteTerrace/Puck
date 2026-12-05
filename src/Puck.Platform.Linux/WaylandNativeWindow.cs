@@ -7,30 +7,48 @@ using Puck.Platform.Linux.Interop;
 
 namespace Puck.Platform.Linux;
 
-/// <summary>A Wayland toplevel window (the native Steam Deck / Gamescope path) backed by
-/// libwayland-client + xdg-shell. Handles the lifecycle, the xdg-shell configure/close
-/// handshake, surface resize and touch: the first <c>wl_seat</c> advertising the touch
-/// capability gives its <c>wl_touch</c>, whose contacts enter the shared
-/// <see cref="WindowInputQueue"/>. Keyboard and pointer input would require <c>wl_keyboard</c>
-/// + xkb and <c>wl_pointer</c> and are out of scope; Vulkan WSI owns the buffers, so this
-/// backend otherwise only drives the surface role and event pump.</summary>
-/// <remarks>Unverified off-device — the protocol glue (hand-built xdg-shell tables, the
-/// non-blocking dispatch in <see cref="PollEvents"/>, the seat and touch listeners) is expected
-/// to need on-device iteration. The touch events follow the core protocol's <c>wl_touch</c>:
-/// <c>down</c>, <c>up</c>, <c>motion</c>, <c>frame</c>, <c>cancel</c>, then <c>shape</c> and
-/// <c>orientation</c> since version 6, with surface-local <c>wl_fixed</c> (24.8) coordinates in
-/// the same logical space the toplevel's configured size is in; a <c>cancel</c> ends every live
-/// contact.</remarks>
-internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindowInputSource {
+/// <summary>A Wayland toplevel window backed by libwayland-client and xdg-shell, the native window of every Wayland
+/// session (a desktop compositor such as KDE Plasma's, or Gamescope on the Steam Deck). It drives the surface role, the
+/// xdg-shell configure and close handshake and resizes, and reads the first <c>wl_seat</c>'s devices as they come and
+/// go: the keyboard, through the compositor's xkb keymap, as named keys, letters, typed text and focus; the pointer as
+/// position, relative motion, buttons and wheel, with pointer lock and cursor hiding; and touch contacts. Vulkan WSI
+/// owns the buffers.</summary>
+/// <remarks>
+/// <para>Every event lands in the shared <see cref="WindowInputQueue"/> in the shapes the X11 and Win32 windows use,
+/// under <see cref="EvdevInput"/>'s collapsed keyboard and mouse ids. Key codes are evdev codes, named by
+/// <see cref="EvdevInput"/>, except that a key whose layout gives a Latin letter is that letter. A held key repeats at
+/// the compositor's <c>repeat_info</c> rate, synthesized here as Wayland asks of its clients, each repeat another down
+/// and its text. Keyboard <c>enter</c> and <c>leave</c> are <see cref="WindowInputKind.FocusGained"/> and
+/// <see cref="WindowInputKind.FocusLost"/>; a leave also cancels touch contacts and held pointer buttons and ends a
+/// pointer lock, so no key or button stays held past it.</para>
+/// <para>Pointer events gather into the <c>wl_pointer.frame</c> that ends them. Motion arrives as
+/// unaccelerated relative motion from <c>zwp_relative_pointer_v1</c>, or as the difference of positions where the
+/// compositor lacks it; the wheel arrives in notches from <c>axis_value120</c>. <see cref="LocksPointer"/> takes a
+/// <c>zwp_pointer_constraints_v1</c> lock, and needs both extensions: without them the lock stays off and the pointer
+/// keeps reporting its position, as an X11 window, which has no lock, does.</para>
+/// <para>Touch follows the core protocol's <c>wl_touch</c>: <c>down</c>, <c>up</c>, <c>motion</c>, <c>frame</c>,
+/// <c>cancel</c>, then <c>shape</c> and <c>orientation</c> since version 6, with surface-local <c>wl_fixed</c> (24.8)
+/// coordinates in the logical space the toplevel's configured size is in; a <c>cancel</c> ends every live contact.</para>
+/// </remarks>
+internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativeWindowCursor, IWindowInputSource {
     private const uint WlCompositorMaxVersion = 4;
-    private const uint WlSeatMaxVersion = 7;
+    // Version 8 brings wl_pointer.axis_value120; version 9 would add axis_relative_direction and version 10 the
+    // keyboard's repeated key state, neither of which this window's listeners take.
+    private const uint WlSeatMaxVersion = 8;
+    private const uint WlSeatCapabilityPointer = 1;
+    private const uint WlSeatCapabilityKeyboard = 2;
     private const uint WlSeatCapabilityTouch = 4;
     private const uint XdgWmBaseMaxVersion = 1;
+    private const uint ExtensionMaxVersion = 1;
 
     private static readonly Lock ListenerLock = new();
 
     private static bool ListenersBuilt;
+    private static nint KeyboardListener;
+    private static nint LockedPointerListener;
+    private static nint PointerListener;
     private static nint RegistryListener;
+    private static nint RelativePointerListener;
     private static nint SeatListener;
     private static nint ToplevelListener;
     private static nint TouchListener;
@@ -75,16 +93,10 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
             throw new InvalidOperationException(message: "wl_display_connect failed to connect to a Wayland compositor.");
         }
 
-        var dataPointer = GCHandle.ToIntPtr(value: m_selfHandle);
-
         m_registry = WaylandClient.GetRegistry(display: m_display);
-        _ = WaylandClient.wl_proxy_add_listener(
-            data: dataPointer,
-            implementation: RegistryListener,
-            proxy: m_registry
-        );
+        AddListener(listener: RegistryListener, proxy: m_registry);
 
-        // Round-trips run the registry callbacks, which bind the compositor + xdg_wm_base.
+        // Round-trips run the registry callbacks, which bind the compositor, xdg_wm_base, the seat and the extensions.
         _ = WaylandClient.wl_display_roundtrip(display: m_display);
 
         if (
@@ -95,29 +107,17 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
             throw new InvalidOperationException(message: "The Wayland compositor does not expose wl_compositor and xdg_wm_base.");
         }
 
-        _ = WaylandClient.wl_proxy_add_listener(
-            data: dataPointer,
-            implementation: WmBaseListener,
-            proxy: m_wmBase
-        );
+        AddListener(listener: WmBaseListener, proxy: m_wmBase);
 
         m_surface = WaylandClient.CreateSurface(compositor: m_compositor);
         m_xdgSurface = WaylandClient.GetXdgSurface(
             surface: m_surface,
             wmBase: m_wmBase
         );
-        _ = WaylandClient.wl_proxy_add_listener(
-            data: dataPointer,
-            implementation: XdgSurfaceListener,
-            proxy: m_xdgSurface
-        );
+        AddListener(listener: XdgSurfaceListener, proxy: m_xdgSurface);
 
         m_toplevel = WaylandClient.GetToplevel(xdgSurface: m_xdgSurface);
-        _ = WaylandClient.wl_proxy_add_listener(
-            data: dataPointer,
-            implementation: ToplevelListener,
-            proxy: m_toplevel
-        );
+        AddListener(listener: ToplevelListener, proxy: m_toplevel);
 
         ApplyTitleAndAppId();
 
@@ -134,6 +134,14 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
     public string Title => m_options.Title;
     public uint Width { get; private set; }
 
+    // wl_fixed_t is a signed 24.8 fixed-point number.
+    private static float FromFixed(int value) => (value / 256f);
+
+    private void AddListener(nint proxy, nint listener) => _ = WaylandClient.wl_proxy_add_listener(
+        data: GCHandle.ToIntPtr(value: m_selfHandle),
+        implementation: listener,
+        proxy: proxy
+    );
     private void ApplyTitleAndAppId() {
         var titlePointer = Marshal.StringToCoTaskMemUTF8(s: m_options.Title);
         var appIdPointer = Marshal.StringToCoTaskMemUTF8(s: m_options.Title);
@@ -166,10 +174,11 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
         return block;
     }
     private void DisposeInternal() {
-        if (m_touch != 0) {
-            WaylandClient.ReleaseTouch(touch: m_touch);
-            m_touch = 0;
-        }
+        // Each device goes as its capability would: the pointer's lock and extension objects with it, the keyboard's
+        // keymap with it.
+        ApplyCapabilities(capabilities: 0);
+        ReleaseExtensions();
+        ReleaseKeyboardContext();
 
         if (m_seat != 0) {
             WaylandClient.ReleaseSeat(seat: m_seat);
@@ -210,6 +219,8 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
         m_isOpen = false;
         m_isVisible = false;
     }
+    // Each listener lists one function per event its interface declares at the version bound, in the protocol XML's
+    // order: libwayland calls the entry whose index is the event's opcode.
     private static void EnsureListenersBuilt() {
         lock (ListenerLock) {
             if (ListenersBuilt) {
@@ -243,6 +254,38 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
                 ((nint)((delegate* unmanaged[Cdecl]<nint, nint, int, int, int, void>)&TouchShape)),
                 ((nint)((delegate* unmanaged[Cdecl]<nint, nint, int, int, void>)&TouchOrientation))
             ]);
+            // wl_pointer through version 8: enter, leave, motion, button, axis, frame, axis_source, axis_stop,
+            // axis_discrete, axis_value120.
+            PointerListener = BuildListener(functionPointers: [
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, nint, int, int, void>)&PointerEnter)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&PointerLeave)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, void>)&PointerMotion)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&PointerButton)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, void>)&PointerAxis)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&PointerFrame)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&PointerAxisSource)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, void>)&PointerAxisStop)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, int, void>)&PointerAxisDiscrete)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, int, void>)&PointerAxisValue120))
+            ]);
+            // wl_keyboard through version 8: keymap, enter, leave, key, modifiers, repeat_info.
+            KeyboardListener = BuildListener(functionPointers: [
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, int, uint, void>)&KeyboardKeymap)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, nint, nint, void>)&KeyboardEnter)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, nint, void>)&KeyboardLeave)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, void>)&KeyboardKey)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, uint, uint, void>)&KeyboardModifiers)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, int, int, void>)&KeyboardRepeatInfo))
+            ]);
+            // zwp_relative_pointer_v1: relative_motion.
+            RelativePointerListener = BuildListener(functionPointers: [
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, int, int, int, void>)&RelativeMotion))
+            ]);
+            // zwp_locked_pointer_v1: locked, unlocked.
+            LockedPointerListener = BuildListener(functionPointers: [
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&PointerLocked)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&PointerUnlocked))
+            ]);
             ListenersBuilt = true;
         }
     }
@@ -258,66 +301,68 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
 
         return (GCHandle.FromIntPtr(value: data).Target as WaylandNativeWindow);
     }
+    private nint BindGlobal(uint name, nint interfacePointer, uint offered, uint supported) => WaylandClient.Bind(
+        interfacePointer: interfacePointer,
+        name: name,
+        registry: m_registry,
+        version: Math.Min(
+            val1: offered,
+            val2: supported
+        )
+    );
     private void OnRegistryGlobal(uint name, nint interfaceName, uint version) {
         var interfaceText = Marshal.PtrToStringUTF8(ptr: interfaceName);
 
-        if (interfaceText == "wl_compositor") {
-            m_compositor = WaylandClient.Bind(
-                interfacePointer: WaylandClient.CompositorInterface,
-                name: name,
-                registry: m_registry,
-                version: Math.Min(
-                    val1: version,
-                    val2: WlCompositorMaxVersion
-                )
-            );
-            return;
-        }
-
-        if (interfaceText == "xdg_wm_base") {
-            m_wmBase = WaylandClient.Bind(
-                interfacePointer: WaylandClient.XdgWmBaseInterface,
-                name: name,
-                registry: m_registry,
-                version: Math.Min(
-                    val1: version,
-                    val2: XdgWmBaseMaxVersion
-                )
-            );
-            return;
-        }
-
-        // The first seat is the one whose touch the window reads; a second seat's touchscreen is not this window's.
-        if ((interfaceText == "wl_seat") && (m_seat == 0)) {
-            m_seat = WaylandClient.Bind(
-                interfacePointer: WaylandClient.SeatInterface,
-                name: name,
-                registry: m_registry,
-                version: Math.Min(
-                    val1: version,
-                    val2: WlSeatMaxVersion
-                )
-            );
-            m_seatName = name;
-            _ = WaylandClient.wl_proxy_add_listener(
-                data: GCHandle.ToIntPtr(value: m_selfHandle),
-                implementation: SeatListener,
-                proxy: m_seat
-            );
+        switch (interfaceText) {
+            case "wl_compositor":
+                m_compositor = BindGlobal(interfacePointer: WaylandClient.CompositorInterface, name: name, offered: version, supported: WlCompositorMaxVersion);
+                return;
+            case "xdg_wm_base":
+                m_wmBase = BindGlobal(interfacePointer: WaylandClient.XdgWmBaseInterface, name: name, offered: version, supported: XdgWmBaseMaxVersion);
+                return;
+            // The first seat is the one whose devices the window reads; a second seat's devices are not this window's.
+            case "wl_seat" when (m_seat == 0):
+                m_seat = BindGlobal(interfacePointer: WaylandClient.SeatInterface, name: name, offered: version, supported: WlSeatMaxVersion);
+                m_seatName = name;
+                AddListener(listener: SeatListener, proxy: m_seat);
+                return;
+            case "zwp_relative_pointer_manager_v1" when (m_relativePointerManager == 0):
+                m_relativePointerManager = BindGlobal(interfacePointer: WaylandClient.RelativePointerManagerInterface, name: name, offered: version, supported: ExtensionMaxVersion);
+                AttachPointerExtensions();
+                return;
+            case "zwp_pointer_constraints_v1" when (m_pointerConstraints == 0):
+                m_pointerConstraints = BindGlobal(interfacePointer: WaylandClient.PointerConstraintsInterface, name: name, offered: version, supported: ExtensionMaxVersion);
+                return;
+            case "wp_cursor_shape_manager_v1" when (m_cursorShapeManager == 0):
+                m_cursorShapeManager = BindGlobal(interfacePointer: WaylandClient.CursorShapeManagerInterface, name: name, offered: version, supported: ExtensionMaxVersion);
+                AttachPointerExtensions();
+                return;
+            default:
+                return;
         }
     }
-    private void OnSeatCapabilities(uint capabilities) {
-        var hasTouch = ((capabilities & WlSeatCapabilityTouch) != 0);
+    private void OnRegistryGlobalRemove(uint name) {
+        if ((m_seat == 0) || (name != m_seatName)) {
+            return;
+        }
 
-        if (hasTouch && (m_touch == 0)) {
+        // The seat went away with its devices: each ends as its capability would.
+        ApplyCapabilities(capabilities: 0);
+        WaylandClient.ReleaseSeat(seat: m_seat);
+        m_seat = 0;
+    }
+    // A capability appearing takes its device; one disappearing releases it, ending whatever it held.
+    private void ApplyCapabilities(uint capabilities) {
+        ApplyPointerCapability(present: ((capabilities & WlSeatCapabilityPointer) != 0));
+        ApplyKeyboardCapability(present: ((capabilities & WlSeatCapabilityKeyboard) != 0));
+        ApplyTouchCapability(present: ((capabilities & WlSeatCapabilityTouch) != 0));
+    }
+    private void ApplyTouchCapability(bool present) {
+        if (present && (m_touch == 0) && (m_seat != 0)) {
             m_touch = WaylandClient.GetTouch(seat: m_seat);
             m_touchDevice = InputDeviceId.FromConnectionKey(key: $"wayland-touch-{m_seatName}");
-            _ = WaylandClient.wl_proxy_add_listener(
-                data: GCHandle.ToIntPtr(value: m_selfHandle),
-                implementation: TouchListener,
-                proxy: m_touch
-            );
-        } else if (!hasTouch && (m_touch != 0)) {
+            AddListener(listener: TouchListener, proxy: m_touch);
+        } else if (!present && (m_touch != 0)) {
             // The touchscreen went away: every contact it held ends.
             _ = m_pendingInput.CancelContacts();
             WaylandClient.ReleaseTouch(touch: m_touch);
@@ -337,11 +382,9 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
         deviceId: m_touchDevice,
         osId: unchecked((uint)id),
         phase: phase,
-        position: new System.Numerics.Vector2(x: (x / WlFixedScale), y: (y / WlFixedScale)),
+        position: new System.Numerics.Vector2(x: FromFixed(value: x), y: FromFixed(value: y)),
         pressure: float.NaN
     );
-    // wl_fixed_t is a signed 24.8 fixed-point number.
-    private const float WlFixedScale = 256f;
     private void OnToplevelClose() {
         m_isOpen = false;
         m_isVisible = false;
@@ -378,6 +421,41 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
         m_isVisible = true;
         WaylandClient.Commit(surface: m_surface);
     }
+    // Reads whatever the compositor has sent without blocking and dispatches it. Another thread's Vulkan WSI may read
+    // the same socket for its own queue; libwayland's prepare_read/read_events protocol lets both read safely, routing
+    // each event to its proxy's queue.
+    private bool ReadAndDispatch() {
+        while (WaylandClient.wl_display_prepare_read(display: m_display) != 0) {
+            if (WaylandClient.wl_display_dispatch_pending(display: m_display) < 0) {
+                return false;
+            }
+        }
+
+        _ = WaylandClient.wl_display_flush(display: m_display);
+
+        var descriptor = new Libc.PollDescriptor {
+            Descriptor = WaylandClient.wl_display_get_fd(display: m_display),
+            Events = Libc.PollIn,
+        };
+
+        if (
+            (Libc.Poll(count: 1, descriptors: &descriptor, timeoutMilliseconds: 0) > 0) &&
+            ((descriptor.ReturnedEvents & Libc.PollIn) != 0)
+        ) {
+            if (WaylandClient.wl_display_read_events(display: m_display) < 0) {
+                return false;
+            }
+        } else {
+            WaylandClient.wl_display_cancel_read(display: m_display);
+        }
+
+        if (WaylandClient.wl_display_dispatch_pending(display: m_display) < 0) {
+            return false;
+        }
+
+        _ = WaylandClient.wl_display_flush(display: m_display);
+        return true;
+    }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void RegistryGlobal(nint data, nint registry, uint name, nint interfaceName, uint version) {
         FromData(data: data)?.OnRegistryGlobal(
@@ -388,10 +466,11 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void RegistryGlobalRemove(nint data, nint registry, uint name) {
+        FromData(data: data)?.OnRegistryGlobalRemove(name: name);
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void SeatCapabilities(nint data, nint seat, uint capabilities) {
-        FromData(data: data)?.OnSeatCapabilities(capabilities: capabilities);
+        FromData(data: data)?.ApplyCapabilities(capabilities: capabilities);
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void SeatName(nint data, nint seat, nint name) {
@@ -483,8 +562,13 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, IWindo
             return;
         }
 
-        _ = WaylandClient.wl_display_dispatch_pending(display: m_display);
-        _ = WaylandClient.wl_display_flush(display: m_display);
+        // A connection error ends the window: the compositor has dropped it and sends nothing more.
+        if (!ReadAndDispatch()) {
+            OnToplevelClose();
+            return;
+        }
+
+        RepeatHeldKey();
     }
     public void Show() {
         ObjectDisposedException.ThrowIf(

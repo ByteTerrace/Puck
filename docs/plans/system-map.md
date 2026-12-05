@@ -102,9 +102,16 @@ list what looked like a duplicate and is not worth merging.
     (`SdfMeshPathBake.Classify` over `ProjectFieldEvaluator`, reused through
     `DecideMaterials` and released right after).
   - **Price.** Each lattice's price in GPU work (`TakeLimit.PerSample`).
-  - **The memory door.** Admission of a group's final lattice against the host
-    memory account (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
-    deciding which residency gets the room).
+  - **The memory door.** A group's sampling job takes a slot of the host
+    memory account's authoring pool for its final lattice
+    (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
+    deciding which residency gets the slot), and its finishing job takes one
+    at the refinement queue's door (`TryReserve` with `finishing: true`). The
+    pool is the one answer to how much room authoring has: the readback
+    window, the store's sample reads and every bake share it, and the CLI's
+    start admission leaves the same margin
+    (`MemoryAccount.AuthoringMarginOf`) and reads the same held bytes
+    (`HostMemory.HeldBytes`).
   - **After the GPU.** The contour and landing.
 - **Keeps it in:** each group (`SdfMeshPathBake`'s group list), and the mesh
   store.
@@ -612,8 +619,8 @@ CPU stages read an admitted-subtree projection (`SdfFieldProjection`, with
   lookups.
 - `SdfMeshPathBake` holds a group's compiled projected evaluator only across
   `Bound` and `DecideMaterials`, releasing it immediately after
-  `DecideMaterials` in `Split` (and on empty bounds, `EndEmptyFinal`,
-  `Readmit`, and `Group.TryRelease`).
+  `DecideMaterials` in `Split` (and on empty bounds, `EndEmptyFinal` and
+  `Group.TryRelease`).
 
 **Lazy GPU packing.** Code inspection confirmed that no production CPU reader
 depends on the side-table `Data0.X` offsets packing writes for

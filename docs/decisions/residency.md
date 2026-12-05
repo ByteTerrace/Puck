@@ -162,10 +162,10 @@ demand and priority rather than creating executors.
   (`MemoryAccount.SetDeviceBar`), as the host's does, so storage admitted
   past the limit still lands under the bar while the elastic owners give
   its room back.
-- **Authoring's refusals never trim play.** A bake the machine's room refuses
-  makes the process give back its own garbage (`MemoryAccount.Reclaims`) and
-  waits, or runs as the forced job; it marks no pressure, since play's caches
-  during a bake hold the bake's own output, which the next read restores. Only
+- **Authoring's waits never trim play.** A bake job with no slot of the
+  authoring pool free waits for one (`MemoryAdmissionReading.AuthoringWaits`,
+  never a refusal); it marks no pressure, since play's caches during a bake
+  hold the bake's own output, which the next read restores. Only
   play refused under its bar, storage past a limit, a pool's growing excess, the
   system's low-memory signal and a device refusal mark pressure, each counted
   (`MemoryAdmissionReading.PressureMarks`). A trim never shortens a published
@@ -208,49 +208,53 @@ demand and priority rather than creating executors.
   reservations standing below their finest rung (`stepped`).
 - **A bake's answers hold their room before its groups do.** A mesh bake's
   readback (`SdfMeshPathBake.ReadbackOwner`) reserves its whole window
-  (`SdfMeshPathBake.ReadbackBytes`) within the room, or as the process's one
-  forced job, at the take that first promises an answer. It keeps the window
+  (`SdfMeshPathBake.ReadbackBytes`) as a slot of the authoring pool at the take
+  that first promises an answer. It keeps the window
   while any of the bake's groups holds an admission or any answer is in flight,
   and lets it go exactly when neither remains. The bake's group tally keeps the
   window beside the admissions under one lock and settles it at every change
-  of either. A group counts from its admission until it is done, retired,
-  readmitted or parked, whether or not it is listed, so a restart that unlists
+  of either. A group counts from its admission until it is done, retired or
+  parked, whether or not it is listed, so a restart that unlists
   every group never reads as none. A parked copy's answers are behind it, so
-  its group lets go of its reservation and the window gives way to the copy's
+  its group gives its slot back and the window gives way to the copy's
   room. A take asks for the window before it admits any group, so a group's
-  admission never takes the room its answers need, and a take the account
+  admission never takes the room its answers need, and a take the pool
   refuses admits nothing and waits for the room epoch to move. A readback
   asked for only as its answers grew either deadlocked against the admitted
-  groups, which held the room, or had to be granted past the room. Whether the
-  room is the play bar's (a player's build,
-  `MemoryAccount.SetAuthoringOnPlayBar`) or the machine's less the authoring
-  margin (a developer's), the readback stays within it.
-- **The forced allowance is never kept by a holder that waits on another
-  forced step.** One owner in the process holds the forced allowance
-  (`MemoryAccount.Owner.TryReserveForced`) and hands it on when its step holds
-  what it needs (`PassForced`). The part past the room of the reservations
-  that handed it on (the passed total) is capped at the largest forced grant
-  among them, and a holder whose pass would cross the cap keeps the allowance
-  until passed reservations narrow, end, or the room comes back. The account
-  runs the pass again on every room signal. A holder kept that way must be one
-  whose remaining work asks the allowance for nothing, or the queue of forced
-  steps deadlocks. A bake's readback window, forced and then passed under the
-  cap, pinned the allowance while the refinements its own groups needed waited
-  for it. Three answers were weighed: exempting only the window (two bakes'
-  forced first admissions still pinned it against each other's refinements),
-  re-running the pass whenever room changes (no room may come back), and
-  letting the door start a holder's refinement out of order (it fixes the
-  queue but leaves a pinned window in place). The answer taken is that a
-  forced step whose caller holds one of it at a time passes uncapped
-  (`PassForced(finishes: true)`). A bake's window and the one group it admits
-  with nothing else of it admitted are such steps. Their part past the room
-  joins a total of its own, counted wherever the pool's standing past its room
-  is read, and is bounded by the forced job's own limits, the host bar and the
-  machine's floor. Only a refinement passes under the cap, and a refinement
-  kept past it is past its refinement: its rounds, contour and landing ask the
-  allowance for nothing, and a park lets it go, so it ends whatever waits. An
-  owner forced again takes back the part its earlier step handed on, so no
-  byte stands in both its forced peak and a passed total.
+  groups, which held the room, or had to be granted past the room.
+- **Nothing admitted is refused.** Authoring work (a bake) is admitted once,
+  for a peak that covers every allocation it makes, into a slot of the
+  authoring pool, and from then on the account grants every charge it makes:
+  a charge past its slot is an estimate error, counted
+  (`MemoryAdmissionReading.Overrun`) and never refused
+  (`MemoryAccount.Owner.TryAcquire`). The pool is carved when no slot is
+  held: the machine's free memory, after the process gave back its own
+  garbage, less the authoring margin and what the host pool holds and has
+  promised (`MemoryAccount.CarveIfIdle`). It is carved, holding that budget
+  and no more, into whole slots of five size classes, 4 MiB to 1 GiB, each
+  four times the last, and one 1 GiB progress slot only finishing work takes
+  (`TryReserve` with `finishing: true`). While slots are held the pool follows
+  the machine without taking a slot back: a refused job that finds the free
+  memory come back grows it, and memory that falls retires slots only as they
+  come back free. A job takes the smallest free slot that holds its peak or
+  waits; it moves down to a smaller free slot as its peak narrows, and up only
+  by taking a free slot. A bake is two jobs: a group's sampling job holds a
+  slot for its final lattice, which it allocates before its first slab is
+  submitted, and its finishing job (the refinement, sized by its plan, through
+  the contour and the landing) takes a slot at the refinement queue's door,
+  giving the sampling slot back in the same step. The progress slot makes the
+  queue always move: while a finishing job holds a slot it will end, and while
+  none does, the progress slot is free for the head. A finishing job past
+  1 GiB grows the progress slot by free slots and waits for the rest, which
+  the jobs still running give back; a job larger than the whole pool runs once
+  every other holder waits on it, past the pool and counted
+  (`MemoryAdmissionReading.PastPool`). The account's forced allowance and its passed total, the bake's
+  forced first admissions and its readmission of a group whose stage was
+  refused were each the answer to a refusal of admitted work; with no such
+  refusal, none remains. In a player's build (authoring on the play bar,
+  `MemoryAccount.SetAuthoringOnPlayBar`) authoring reserves within play's
+  room as play does, and a charge past it marks pressure and is still
+  granted.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a

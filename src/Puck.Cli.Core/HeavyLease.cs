@@ -30,10 +30,13 @@ public static class HeavyLease {
     /// <exception cref="HostAdmissionRefusedException">The machine had no headroom within <paramref name="wait"/>, or the run
     /// can never fit on it.</exception>
     /// <exception cref="TimeoutException">The lease stayed held or queued past <paramref name="wait"/>.</exception>
-    public static IDisposable Acquire(string repositoryRoot, string holder, TimeProvider clock, HostAdmit admit, CancellationToken cancellationToken = default, bool device = false, HostStartKind kind = HostStartKind.HeavySuite, TimeSpan? wait = null) {
+    public static IDisposable Acquire(string repositoryRoot, string holder, TimeProvider clock, HostAdmit admit, CancellationToken cancellationToken = default, bool device = false, HostStartKind kind = HostStartKind.HeavySuite, TimeSpan? wait = null) =>
+        AcquireProfile(admit: admit, cancellationToken: cancellationToken, clock: clock, device: device, holder: holder, profile: kind, repositoryRoot: repositoryRoot, wait: wait);
+    // Acquire for a profile finer than its kind (an offline bake of one document).
+    private static IDisposable AcquireProfile(string repositoryRoot, string holder, TimeProvider clock, HostAdmit admit, HostStartProfile profile, CancellationToken cancellationToken, bool device, TimeSpan? wait) {
         var root = CliLease.RootAsync(cancellationToken: cancellationToken, checkout: repositoryRoot).GetAwaiter().GetResult();
         var lease = LeasedAdmission.AcquireAsync(root, "heavy", holder, CliLease.LaneOf(repositoryRoot), admit, repositoryRoot,
-            holder, device, true, kind, clock, (wait ?? CliLease.DefaultWait), Console.Error, null, cancellationToken).GetAwaiter().GetResult();
+            holder, device, true, profile, clock, (wait ?? CliLease.DefaultWait), Console.Error, null, cancellationToken).GetAwaiter().GetResult();
 
         _ = Interlocked.Increment(location: ref HeldCount);
         return new Held(lease: lease);
@@ -44,14 +47,16 @@ public static class HeavyLease {
     /// the ancestor's hold out, so it never waits on itself.</summary>
     /// <param name="repositoryRoot">The checkout whose common Git directory owns the lease.</param>
     /// <param name="verb">The verb, which names the holder.</param>
-    /// <param name="kind">The verb's expected peak class, from its own estimate of the work.</param>
+    /// <param name="profile">The verb's expected peak class, from its own estimate of the work, with the document a
+    /// whole-world offline bake reads (<see cref="HostStartProfile.Class"/>).</param>
     /// <param name="wait">The longest the verb waits for the lease and for headroom (its <see cref="WaitOption"/>).</param>
     /// <param name="admit">The shared host admission.</param>
     /// <param name="clock">The acquisition clock.</param>
     /// <param name="cancellationToken">Cancels acquisition.</param>
-    /// <returns>The hold to dispose when the verb's work ends.</returns>
-    public static IDisposable Hold(string repositoryRoot, string verb, HostStartKind kind, TimeSpan wait, HostAdmit admit, TimeProvider clock, CancellationToken cancellationToken = default) =>
-        ((Volatile.Read(location: ref HeldCount) > 0) ? Unheld : Acquire(admit: admit, cancellationToken: cancellationToken, clock: clock, holder: verb, kind: kind, repositoryRoot: repositoryRoot, wait: wait));
+    /// <returns>The hold to dispose when the verb's work ends, or <see cref="Unheld"/> when this process already holds the
+    /// lease.</returns>
+    public static IDisposable Hold(string repositoryRoot, string verb, HostStartProfile profile, TimeSpan wait, HostAdmit admit, TimeProvider clock, CancellationToken cancellationToken = default) =>
+        ((Volatile.Read(location: ref HeldCount) > 0) ? Unheld : AcquireProfile(admit: admit, cancellationToken: cancellationToken, clock: clock, device: false, holder: verb, profile: profile, repositoryRoot: repositoryRoot, wait: wait));
     /// <summary>Creates a heavy verb's <c>--wait</c> option: the seconds it waits for the heavy lease and host headroom
     /// before it refuses (exit 2), <see cref="CliLease.DefaultWait"/> by default; zero refuses at once when the lease is
     /// held exclusively or the machine has no headroom, as <c>puck lease heavy --wait 0</c> does.</summary>

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
-using Puck.Abstractions.Memory;
 
 namespace Puck.SdfVm;
 
@@ -25,13 +24,12 @@ public sealed partial class SdfMeshPathBake {
                 release?.Invoke();
                 if (urgent || !group.Retired) { work(); }
             } catch (Exception exception) {
-                if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
-                    Readmit(group: group, refused: refused);
-                } else {
-                    Fail(exception: exception, group: group);
-                }
+                Fail(exception: exception, group: group);
             } finally {
                 group.EndWork();
+                // What the stage freed sits in this thread's heap until the thread returns it: a saturated pool never
+                // goes idle, so each stage gives its freed pages back as it ends (at most every ThreadReturnInterval).
+                HostAccount.ReturnThreadMemory();
                 Offer();
                 Refinement.Start();
             }
