@@ -104,10 +104,5 @@ public sealed class SdfMeshProbeLightTables {
     /// <summary>Returns a level's first slot and its slot count.</summary>
     /// <param name="level">The level, finest first.</param>
     /// <returns>The level's slots.</returns>
-    public (int First, int Count) SlotsOf(int level) {
-        var first = 0;
-
-        for (var finer = 0; (finer < level); finer++) { first += m_counts[finer]; }
-        return (first, m_counts[level]);
-    }
+    public (int First, int Count) SlotsOf(int level) => ((int)Words[SdfMeshProbeLightMasks.LevelWord + (level * SdfMeshProbeLightMasks.LevelWords) + SdfMeshProbeLightMasks.SlotBaseField], m_counts[level]);
 }
