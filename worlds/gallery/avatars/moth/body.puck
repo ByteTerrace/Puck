@@ -1283,9 +1283,9 @@ prototypes {
         }
         // Her worn screens' arm raise and covers.
         for driver in wornScreenDrivers { driver }
-        // The pull over a ledge, keyed over the mantle's progress (moth.puck's `mantlePose` and its mantle curves).
-        progressLayer(name: "mantle", row: "mantlePose")
-        progressLayer(name: "turn", row: "turnPose", mode: "add")
+        // The pull over a ledge and the turn-around, each keyed over its move (moth.puck's mantle and turn curves).
+        moveLayer(name: "mantle", timer: "mantling", seconds: mothMantleSeconds)
+        moveLayer(name: "turn", timer: "turning", seconds: mothTurnSeconds, mode: "add")
       ]
 
       effectors [
@@ -1346,7 +1346,7 @@ prototypes {
             name: $"mantle-hand-{side}",
             chain: [$"upperArm-{side}", $"forearm-{side}"],
             tip: $"palm-{side}",
-            row: "mantlePose",
+            timer: "mantling",
             driver: "mantle",
             weight: "mantle-plant",
             window: [0.5, 5.03],

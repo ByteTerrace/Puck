@@ -1738,6 +1738,11 @@
                     "null"
                   ],
                   "default": null
+                },
+                "range": {
+                  "$ref": "./common.schema.json#/$defs/DocumentVector2",
+                  "description": "The signal\u0027s values [from, to] that read as zero and one, before its cadence (null = the signal as it is): the reading is (signal \u2212 from) / (to \u2212 from), after Limit, held at zero and one beyond them. A move\u0027s countdown, state.bodyState.\u003Ctimer\u003E read over [its seconds, 0], reads the share of the move gone, so a progress layer plays from the move\u0027s start to its end at whatever moment a frame presents. Two finite, different numbers, literal; refused on an integrating signal and on a SignalDriverPrefix signal.",
+                  "default": null
                 }
               },
               "required": [

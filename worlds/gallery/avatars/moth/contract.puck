@@ -51,13 +51,13 @@ let mothBodyScreenShape = {
 }
 let mothBodyWornScreen = wornScreenMount(mount: mothBodyWristMount, screens: { left: 27, right: 28 })
 
-// How long every form's mantle takes, seconds: the move's own length, and the span her mantle pose (moth.puck's
-// `mantlePose`) plays its catch, pull, tuck and step out over.
+// How long every form's mantle takes, seconds: the move's own length, and the span her rigs' mantle move layer plays
+// its catch, pull, tuck and step out over.
 let mothMantleSeconds = 0.3
 
 // Every form's turn-around: a tenth of a second's skid, then a spin onto the push in a little more, so she reverses on
-// the spot. `mothTurnSeconds` is the whole move, the span her turn pose (moth.puck's `turnPose`) plays its plant, spin
-// and push away over.
+// the spot. `mothTurnSeconds` is the whole move, the span her rigs' turn move layer plays its plant, spin and push away
+// over.
 let mothTurnSkid = 0.1
 let mothTurnSpin = 0.13
 let mothTurnSeconds = mothTurnSkid + mothTurnSpin

@@ -10,33 +10,36 @@ function swing(driver, axis, amplitude, pivot) = {
   pivot: pivot
 }
 
-// A driver that plays a move keyed over its progress: the body's `row` cell runs 0 to 1 over the move and rests at 0,
-// and the driver reads it as one turn, so a swing whose wave is `curve:<row>` plays that curve end to end over the move.
-// While the cell is above zero it takes the joints its swings pose from every driver declared before it (a replacing
-// layer), easing in over `blendIn` seconds and handing them back over `blendOut`; declare it after the layers it
-// replaces. With `mode: "add"` it lays its swings over theirs instead, so a move that colours a gait (a turn-around's
-// brace and spin) keeps the stride under it. Written in a creation's `drivers` list.
-function progressLayer(name, row, blendIn = 0.03, blendOut = 0.12, mode = "replace") = {
+// A driver that plays a move keyed over its progress: the move's action counts the body's `timer` down from `seconds`
+// (the length the action sets it to) to rest at zero, and the driver reads the share of the move gone as one turn, so a
+// swing whose wave is `curve:<name>` plays that curve end to end over the move. The client runs a timer down between
+// ticks, so the move plays smoothly at any simulation and frame rate. While the timer runs the layer takes the joints
+// its swings pose from every driver declared before it (a replacing layer), easing in over `blendIn` seconds and handing
+// them back over `blendOut`; declare it after the layers it replaces. With `mode: "add"` it lays its swings over theirs
+// instead, so a move that colours a gait (a turn-around's brace and spin) keeps the stride under it. Written in a
+// creation's `drivers` list.
+function moveLayer(name, timer, seconds, blendIn = 0.03, blendOut = 0.12, mode = "replace") = {
   name: name
-  signal: $"state.{row}.$body"
+  signal: $"state.bodyState.{timer}"
+  range: [seconds, 0]
   cadence: 2 * pi
   mode: mode
   blendInSeconds: blendIn
   blendOutSeconds: blendOut
-  when [$"state.{row}.$body"]
+  when [$"state.bodyState.{timer}"]
 }
 
-// A hand that plants on a ledge's top through a move a progress layer plays (`progressLayer`): an effector over `chain`
-// to its `tip`, gated on the body's `row` cell, that probes `direction` (forward and down from the hand, in the creation
+// A hand that plants on a ledge's top through a move a move layer plays (`moveLayer`): an effector over `chain` to its
+// `tip`, gated on the body's move `timer`, that probes `direction` (forward and down from the hand, in the creation
 // frame) up to `reach` for the top, latches the spot it finds for the plant `window` of `driver`'s phase and holds the
 // hand there while the body carries on past it, its weight `driver`'s phase read on the `weight` curve. Owned by
 // `driver`, so the layer that takes the arm from every other driver leaves this one on.
-function ledgeHand(name, chain, tip, row, driver, weight, window, reach = 1.2, direction = [0, -0.8, -0.6], standoff = 0.04) = {
+function ledgeHand(name, chain, tip, timer, driver, weight, window, reach = 1.2, direction = [0, -0.8, -0.6], standoff = 0.04) = {
   name: name
   chain: chain
   tip: tip
   align: 0
-  when [$"state.{row}.$body"]
+  when [$"state.bodyState.{timer}"]
   weightBy { driver: driver, curve: weight }
   blendInSeconds: 0.03
   blendOutSeconds: 0.08

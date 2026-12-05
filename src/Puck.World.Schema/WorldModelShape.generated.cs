@@ -1912,6 +1912,7 @@ public static partial class WorldModelShape {
                 M("lead", typeof(global::System.String), typeof(global::Puck.World.Authoring.CreationDriverDocument), "Lead", Read | Write, static value => ((global::Puck.World.Authoring.CreationDriverDocument)value).Lead),
                 M("leadSeconds", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.CreationDriverDocument), "LeadSeconds", Read | Write, static value => ((global::Puck.World.Authoring.CreationDriverDocument)value).LeadSeconds),
                 M("limit", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.Authoring.CreationDriverDocument), "Limit", Read | Write, static value => ((global::Puck.World.Authoring.CreationDriverDocument)value).Limit),
+                M("range", typeof(global::Puck.Assets.Documents.DocumentVector2), typeof(global::Puck.World.Authoring.CreationDriverDocument), "Range", Read | Write, static value => ((global::Puck.World.Authoring.CreationDriverDocument)value).Range, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
             ],
             []),
         T(typeof(global::Puck.World.Authoring.CreationEffectorDocument), true, JsonTypeInfoKind.Object, null,

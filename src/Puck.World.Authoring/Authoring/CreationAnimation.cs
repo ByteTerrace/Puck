@@ -75,6 +75,13 @@ namespace Puck.World.Authoring;
 /// cadence and <see cref="Dynamics"/> (null = unlimited): a hip that trails an ordinary turn but must not wind itself
 /// round a pivot reads its turn rate through a limit, as a body's own reach bounds how far it leans. Finite and positive;
 /// refused on an integrating signal and on a <see cref="SignalDriverPrefix"/> signal.</param>
+/// <param name="Range">The signal's values <c>[from, to]</c> that read as zero and one, before its cadence (null =
+/// the signal as it is): the reading is <c>(signal − from) / (to − from)</c>, after <see cref="Limit"/>, held at zero
+/// and one beyond them. A move's
+/// countdown, <c>state.bodyState.&lt;timer&gt;</c> read over <c>[its seconds, 0]</c>, reads the share of the move
+/// gone, so a progress layer plays from the move's start to its end at whatever moment a frame presents. Two finite,
+/// different numbers, literal; refused on an integrating signal and on a <see cref="SignalDriverPrefix"/>
+/// signal.</param>
 public sealed record CreationDriverDocument(
     string Name,
     string Signal,
@@ -89,13 +96,21 @@ public sealed record CreationDriverDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lead = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LeadSeconds = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Limit = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Limit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector2? Range = null
 ) {
-    /// <summary>Returns a signal's reading under <see cref="Limit"/>: the signal itself when none is authored, else the
-    /// signal clamped to plus or minus the limit.</summary>
+    /// <summary>Returns what a signal reads as before the driver's cadence: clamped to plus or minus
+    /// <see cref="Limit"/> when one is authored, then mapped through <see cref="Range"/> onto <c>[0, 1]</c> when one
+    /// is.</summary>
     /// <param name="signal">The signal's value, in its own units.</param>
-    /// <returns>The limited value.</returns>
-    public float Limited(float signal) => ((Limit is { } limit) ? Math.Clamp(value: signal, min: -limit, max: limit) : signal);
+    /// <returns>The reading.</returns>
+    public float Reading(float signal) {
+        var limited = ((Limit is { } limit) ? Math.Clamp(value: signal, min: -limit, max: limit) : signal);
+
+        return ((Range is { Reference: null, Value: var range })
+            ? Math.Clamp(value: ((limited - range.X) / (range.Y - range.X)), min: 0f, max: 1f)
+            : limited);
+    }
     /// <summary>The seconds an unanswered guess may show when <see cref="LeadSeconds"/> is not authored.</summary>
     public const float DefaultLeadSeconds = 0.25f;
     /// <summary>The layering mode that adds a driver's motion to the drivers before it, the default.</summary>

@@ -425,7 +425,9 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
 
         Delivered?.Invoke();
     }
-    /// <summary>Presents every moving slot at the frame's position between the previous tick and the current one.</summary>
+    /// <summary>Presents every moving slot at the frame's position between the previous tick and the current one: a
+    /// slot whose sample names its exact rate (<see cref="WorldStateSample.PerSecond"/>) run back from its current value
+    /// at that rate, any other blended from its previous value to its current one.</summary>
     /// <param name="fraction">The frame's interpolation fraction in <c>[0, 1]</c>; an offscreen capture passes 1.</param>
     public void Apply(float fraction) {
         var clamped = Math.Clamp(
@@ -433,13 +435,18 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
             min: 0f,
             value: fraction
         );
+        // The seconds from the frame's moment to the current tick's.
+        var remaining = (((m_engineTick - m_previousEngineTick) * (1d - clamped)) / FixedTickConversion.TicksPerSecond);
 
         m_appliedFraction = clamped;
 
         for (var index = 0; (index < m_movingCount); index++) {
             ref var slot = ref m_slots[m_moving[index]];
 
-            slot.Presented = (slot.Previous + ((slot.Current - slot.Previous) * clamped));
+            slot.Presented = ((slot.Sample.PerSecond != 0d)
+                ? (slot.Current - (slot.Sample.PerSecond * remaining))
+                : (slot.Previous + ((slot.Current - slot.Previous) * clamped))
+            );
         }
     }
     /// <summary>Returns the engine tick a frame presents at a fraction between the previous refresh and the latest one,
