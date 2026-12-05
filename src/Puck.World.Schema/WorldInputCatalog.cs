@@ -85,17 +85,8 @@ public sealed class WorldInputCatalog {
     /// is its logical channel. They are compiled apart from the owner's profile and never addressed by a wire handle, so
     /// no profile handle can meet one.</summary>
     /// <returns>The sources, in logical channel order.</returns>
-    public WorldInputSource[] ScriptSources() {
-        var sources = new List<WorldInputSource>();
-
-        for (var channel = 0; (channel < Channels.Length); channel++) {
-            var declaration = Channels[channel];
-
-            if (declaration.Shape is not (ChannelShape.Binary or ChannelShape.Unipolar or ChannelShape.Bipolar)) { continue; }
-            sources.Add(item: new(((ushort)channel), ((ushort)channel), WorldInputContributionKind.Level, (ScriptSourcePrefix + declaration.Name)));
-        }
-        return sources.ToArray();
-    }
+    public WorldInputSource[] ScriptSources() => SnapshotSources(prefix: ScriptSourcePrefix)
+        .Where(predicate: source => (source.Kind == WorldInputContributionKind.Level)).ToArray();
     /// <summary>Returns whether a source is one of an owner's scripted-press sources (<see cref="ScriptSources"/>).</summary>
     /// <param name="source">The source.</param>
     /// <returns><see langword="true"/> when its name carries <see cref="ScriptSourcePrefix"/>.</returns>

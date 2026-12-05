@@ -692,7 +692,7 @@ public sealed partial class WorldInputOwner {
                     eventImage = eventImage.WithChannel(ordinal: address, value: sample);
                     break;
                 case WorldInputEventKind.Text:
-                    if ((shape != ChannelShape.Text) || (input.RawValue < 0) || (input.RawValue > 0x10ffff) || (input.RawValue is >= 0xd800 and <= 0xdfff)) {
+                    if ((shape != ChannelShape.Text) || (input.RawValue != ((int)input.RawValue)) || !System.Text.Rune.IsValid(value: ((int)input.RawValue))) {
                         reason = "input.text: expected one Unicode scalar on a live text channel";
                         return false;
                     }
