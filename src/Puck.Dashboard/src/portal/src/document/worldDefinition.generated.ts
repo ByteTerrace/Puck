@@ -16337,7 +16337,7 @@ export type WorldScreenSourceSession = {
    */
   resolution?: WorldScreenResolution | null;
   /**
-   * The colour the face shows, as #RRGGBB, when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it; or null for black. Omitted from the wire when null.
+   * The colour the face shows, as #RRGGBB, whenever it has no view of its destination to draw: when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it, and while the destination refuses the session (world.screens names why); or null for black. Omitted from the wire when null.
    */
   fallback?: string | null;
   /**

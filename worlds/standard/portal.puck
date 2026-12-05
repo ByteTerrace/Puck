@@ -77,7 +77,9 @@ let portalBlackRow = { color: "#15171B", roughness: 0.45, specular: 0.2 }
 let portalBoardRow = { color: "#F2EEE4", roughness: 0.6 }
 let portalInkRow = { color: "#3A3F47", roughness: 0.6 }
 
-// What a glass shows past the deepest level of windows inside windows when it leads into its own world.
+// What a glass shows when it has nothing to draw: past the deepest level of windows inside windows, and while its
+// destination refuses it a window session and its own world refuses it the mirror too (`world.screens` and the overlay
+// name why). The entries take it unless they name their own.
 let portalFallbackSelf = "#10141B"
 
 // How far a glass's attention reaches, in metres from it to the nearest player in the world that stands it: within the
@@ -126,7 +128,7 @@ function portalStanding(color, roughness = 0.45, specular = 0.2, post = 0.08, ti
 
 // A library entry: the destination `destination` names, opening the world document `document` (named from the root
 // document's directory) and setting a traveller down out of the face `arrival` there, with what a panel shows of it.
-// `fallback` is the colour its glass shows past the deepest window inside a window. A door starts its world; the
+// `fallback` is the colour its glass shows when it has nothing to draw (`portalFallbackSelf`). A door starts its world; the
 // world's standing reads of it (a followed row, a sky view, a seam) start it too only with `starts` (the destinations
 // row's own `starts`), and otherwise read it while something else runs it.
 function portalEntry(destination, document, title, note = "", arrival = "arrival/glass", fallback = portalFallbackSelf, starts = false) = {
@@ -427,7 +429,7 @@ function portalRoutes(portal) = ({ entries: map(portal.library, portalRouteEntry
   key: portal.id
 } : { state: $"portalRoute-{portal.id}" }))
 // One library entry as a route: where its door leads and the face a traveller steps out of there, and the colour its
-// window shows past the deepest window inside a window. The way back names no face: each traveller's own is its own.
+// window shows when it has nothing to draw. The way back names no face: each traveller's own is its own.
 function portalRouteEntry(entry) = (portalReturns(entry) ? { destination: entry.destination, fallback: entry.fallback } :
   { destination: entry.destination, counterpart: entry.counterpart, fallback: entry.fallback })
 // Where the way back in a portal's library sends a traveller with none: its `otherwise`, or null.

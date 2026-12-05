@@ -48,7 +48,8 @@ public sealed class WorldScreenMappingSet {
     // The source instances the rows show, before the routed worlds' are joined to them (Sources), and those routed
     // worlds' instances as ReconcileRouted last set them.
     private WorldSourceInstances m_rowSources;
-    private bool m_sessionsPastDepth;
+    // Whether each row's session shows its fallback colour (WorldPortalFallback) in place of its view, by position.
+    private bool[] m_fallsBack = [];
 
     private IReadOnlyList<RenderGraphInstance> m_routedSources = [];
 
@@ -90,7 +91,7 @@ public sealed class WorldScreenMappingSet {
     private const string AwaitsSession = "the session awaits its authority";
 
     // The row a screen's source names: its handle and document extent, or why it names none.
-    private static Row RowOf(WorldScreen screen, int position, WorldSourceInstances sources, IReadOnlyList<WorldCamera> cameras, Func<WorldCamera, string> cameraView, Func<int, string?> sessionView, bool sessionsPastDepth) {
+    private static Row RowOf(WorldScreen screen, int position, WorldSourceInstances sources, IReadOnlyList<WorldCamera> cameras, Func<WorldCamera, string> cameraView, Func<int, string?> sessionView, bool fallsBack) {
         switch (screen.Source) {
             case WorldScreenSource.View view:
                 foreach (var camera in cameras) {
@@ -114,9 +115,9 @@ public sealed class WorldScreenMappingSet {
                     refusal: $"camera '{view.CameraName}' not declared",
                     screen: screen
                 );
-            case WorldScreenSource.Session session when sessionsPastDepth:
+            case WorldScreenSource.Session session when fallsBack:
                 // The fallback colour's source instance, drawn as the session would be, so a face draws alike whatever
-                // level shows it.
+                // level shows it and whatever kept its view from it.
                 return new Row(
                     extent: ((session.Resolution is { } fallbackResolution)
                         ? (fallbackResolution.Width, fallbackResolution.Height)
@@ -258,12 +259,15 @@ public sealed class WorldScreenMappingSet {
     /// <param name="sessionsPastDepth">Whether the screens' world is as many screens deep as the presentation nests, so
     /// every session screen shows its fallback colour's source instance (<see cref="WorldPortalFallback"/>) instead of a
     /// view.</param>
+    /// <param name="fallbacks">The screens whose session shows nothing (its authority refused it), each of which shows
+    /// its fallback colour's source instance too, as one past the depth does; <see langword="null"/> for none. The set
+    /// reads it only while it reconciles.</param>
     /// <param name="cameraView">Names the view a camera a view screen names renders under, or <see langword="null"/>
     /// for the boot world's (<see cref="WorldSeatAnchors.RegistrationName"/> for seat 1). The set reads it only while it
     /// reconciles.</param>
     /// <exception cref="ArgumentNullException"><paramref name="screens"/> or <paramref name="cameras"/> is
     /// <see langword="null"/>.</exception>
-    public void Reconcile(IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldCamera> cameras, IReadOnlyDictionary<int, WorldScreenSource>? live = null, Func<int, string?>? sessionView = null, bool sessionsPastDepth = false, Func<WorldCamera, string>? cameraView = null) {
+    public void Reconcile(IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldCamera> cameras, IReadOnlyDictionary<int, WorldScreenSource>? live = null, Func<int, string?>? sessionView = null, bool sessionsPastDepth = false, Func<WorldCamera, string>? cameraView = null, IReadOnlySet<int>? fallbacks = null) {
         ArgumentNullException.ThrowIfNull(argument: screens);
         ArgumentNullException.ThrowIfNull(argument: cameras);
 
@@ -282,12 +286,16 @@ public sealed class WorldScreenMappingSet {
 
         // The sampling plane can move without changing any producer. Preserve the source table (and
         // the graph keyed on it) while the effective sources at its ordered positions still stand.
-        var sourcesChanged = sessionsPastDepth != m_sessionsPastDepth || shown.Length != m_rows.Length;
+        var fallsBack = new bool[shown.Length];
+        for (var position = 0; position < shown.Length; position++) {
+            fallsBack[position] = sessionsPastDepth || (fallbacks?.Contains(item: shown[position].Index) == true);
+        }
+        var sourcesChanged = !fallsBack.AsSpan().SequenceEqual(other: m_fallsBack) || shown.Length != m_rows.Length;
         for (var position = 0; !sourcesChanged && position < shown.Length; position++) {
             sourcesChanged = !Equals(m_rows[position].Screen.Source, shown[position].Source);
         }
         var sources = sourcesChanged ? WorldSourceInstances.Of(
-            shown: [.. shown.Select(screen => sessionsPastDepth && screen.Source is WorldScreenSource.Session session
+            shown: [.. shown.Select((screen, position) => fallsBack[position] && screen.Source is WorldScreenSource.Session session
                 ? WorldPortalFallback.SourceOf(session: session)
                 : screen.Source)],
             world: World
@@ -304,7 +312,7 @@ public sealed class WorldScreenMappingSet {
                 position: position,
                 screen: shown[position],
                 sessionView: (sessionView ?? (static screen => WorldViewNames.Session(screen: screen))),
-                sessionsPastDepth: sessionsPastDepth,
+                fallsBack: fallsBack[position],
                 sources: sources
             );
         }
@@ -335,7 +343,7 @@ public sealed class WorldScreenMappingSet {
         m_published.Clear();
         Screens = screens;
         if (sourcesChanged) {
-            m_sessionsPastDepth = sessionsPastDepth;
+            m_fallsBack = fallsBack;
             m_rowSources = sources;
             Sources = sources.Including(others: m_routedSources);
         }
