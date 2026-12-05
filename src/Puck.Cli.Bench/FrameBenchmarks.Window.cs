@@ -49,7 +49,7 @@ public static partial class FrameBenchmarks {
     ];
 
     // Everything a window needs of the run that owns it.
-    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
+    private sealed record WindowRun(SweepWorld World, SweepTour Tour, string Root, string Directory, bool Headless, string[] Passes, bool AllPasses, Func<string, bool, string> Ask, Action<string, double> Add, List<KeyValuePair<string, string>> Rows, Action<string> Print);
 
     private static IEnumerable<string> WindowMetricNames(string stop) =>
         [.. FrameFields.Select(field => $"{stop}.window.frames.{field}"), $"{stop}.window.frames.over", $"{stop}.window.frames.missed", $"{stop}.window.steps.shed"];
@@ -122,7 +122,7 @@ public static partial class FrameBenchmarks {
             steps.Add(new SweepStep(end, read.Close));
             _ = reads.Add(read.Close);
         }
-        if (run.Passes.Length > 0) {
+        if (run.AllPasses || (run.Passes.Length > 0)) {
             steps.Add(new SweepStep(end, "world.gpu-timing all"));
             _ = reads.Add("world.gpu-timing all");
             _ = run.Ask("world.gpu-timing off\nworld.gpu-timing on", false);
@@ -198,10 +198,11 @@ public static partial class FrameBenchmarks {
         } else {
             text.AppendLine("  frames: unmeasured: the window's host.frames has no answer");
         }
-        if (run.Passes.Length > 0) {
-            var gpu = ReadGpu(Answer("world.gpu-timing all") ?? string.Empty, run.Passes);
+        if (run.AllPasses || (run.Passes.Length > 0)) {
+            var timing = (Answer("world.gpu-timing all") ?? string.Empty);
+            var gpu = (run.AllPasses ? ReadAllGpu(timing, run.Passes) : ReadGpu(timing, run.Passes));
             if (gpu is null) {
-                text.AppendLine($"  gpu passes {string.Join(", ", run.Passes)}: unmeasured: no complete timestamp window");
+                text.AppendLine($"  gpu passes {(run.AllPasses ? "(all)" : string.Join(", ", run.Passes))}: unmeasured: no complete timestamp window");
             } else {
                 foreach (var (pass, value) in gpu) {
                     run.Add($"{stop.Name}.gpu.{pass}", value);

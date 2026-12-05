@@ -98,6 +98,37 @@ public sealed class StartupBenchmarkTests {
         Assert.Null(@object: StartupBenchmarks.Summarize(expected: 1, headless: false, rows: [sample]));
     }
     [Fact]
+    public void BakeStagesAndAllocationParseFromDoneAndHostMemoryLines() {
+        var transcript = Transcript(extra: [
+            BakeLine(100, "[sdf.mesh-bake] start residency=world residency-id=a groups=2"),
+            BakeLine(200, "[sdf.mesh-bake] done residency=world residency-id=a groups=2 stages=[bound:wall=1.25s/cpu=1.20s/alloc=1.0MB/runs=2,crossings:wall=42.50s/cpu=40.00s/alloc=5.0MB/runs=2,merge:wall=12.00s/cpu=11.00s/alloc=2.0MB/runs=2] host-refusals=[deferred:3,admission-wait:2.5s] managed=[allocated:4.50GB,gc-pause:1.25s,collections:10/2/1,full-blocking:[index:1,pause:0.500s],latest-load:2.00/8.00GB]"),
+            BakeLine(210, "[sdf.mesh-bake] start residency=moon residency-id=b groups=1"),
+            BakeLine(350, "[sdf.mesh-bake] done residency=moon residency-id=b groups=1 stages=[bound:wall=0.75s/cpu=0.70s/alloc=0.5MB/runs=1,crossings:wall=7.50s/cpu=7.00s/alloc=1.0MB/runs=1] host-refusals=[deferred:0,admission-wait:0.5s] managed=[allocated:5.25GB,gc-pause:1.50s]"),
+            BakeLine(400, "[bakes: settled at tick 0]"),
+            BakeLine(410, "[world.residency: residency=world residency-id=a groups=2", true),
+            BakeLine(411, "residency=moon residency-id=b groups=1]", true),
+            BakeLine(420, "[host.memory: process ws=512 peak-ws=1024 private=400 MiB | managed heap=200 committed=250 fragmented=10 MiB pinned-objects=0 allocated-bytes=5368709120 | account bytes allocator-stats-committed=104857600 allocator-stats-committed-peak=209715200 process-private-resident=419430400 | pool host physical=419430400 private-resident-peak=838860800 refusals=4 forced-jobs=1]", true),
+        ]);
+        var sample = StartupBake.Assess(StartupBenchmarks.Assess("world", 1, transcript, true, "unused"), transcript) with {
+            BakeMemory = StartupBakeMemory.Read(lines: transcript.OutputLines),
+            BakeStages = StartupBakeStages.Read(lines: transcript.OutputLines),
+        };
+        var metrics = StartupBenchmarks.BakeMetrics([sample]).ToDictionary(pair => pair.Key, pair => pair.Value.Median, StringComparer.Ordinal);
+
+        Assert.Equal(2.0, metrics["bake.stage.bound"], precision: 6);
+        Assert.Equal(50.0, metrics["bake.stage.crossings"], precision: 6);
+        Assert.Equal(12.0, metrics["bake.stage.merge"], precision: 6);
+        Assert.Equal(5120.0, metrics["bake.allocated"], precision: 6);
+        Assert.Equal(1.5, metrics["bake.gc-pause"], precision: 6);
+        Assert.Equal(800.0, metrics["bake.private-resident-peak"], precision: 6);
+        Assert.Equal(3.0, metrics["bake.admission-wait"], precision: 6);
+        Assert.True(StartupBenchmarks.IsBakeMetricName("cold-bake"));
+        Assert.True(StartupBenchmarks.IsBakeMetricName("bake.allocated"));
+        Assert.True(StartupBenchmarks.IsBakeMetricName("bake.stage.crossings"));
+        Assert.False(StartupBenchmarks.IsBakeMetricName("startup"));
+    }
+
+    [Fact]
     public void ChildOutputCarriesObservedProcessElapsedTime() {
         var result = CliProcess.RunCaptured("dotnet", ["--version"], "", Timeout.InfiniteTimeSpan,
             cancellationToken: TestContext.Current.CancellationToken);

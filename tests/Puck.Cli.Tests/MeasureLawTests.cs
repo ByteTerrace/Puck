@@ -167,6 +167,123 @@ public sealed class MeasureLawTests {
         var measured = Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/glass"]);
         Assert.Equal(0.125, measured!["world/glass"]);
         Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu("[world.gpu-timing: on window=32 settled\nworld: refused timestamps unavailable]", ["world/glass"]));
+
+        const string TwoPasses = "[world.gpu-timing: on window=32 settled\nworld/views: per-submission=5.000 ms per-presented-frame=5.000 ms samples=32 frames=32 submission=42 lastSubmission=42 present max-submission=6.000 ms maxFrame=40\nworld/surface: per-submission=1.500 ms per-presented-frame=1.500 ms samples=32 frames=32 submission=42 lastSubmission=42 present max-submission=2.000 ms maxFrame=40]";
+        var all = Puck.Cli.Bench.FrameBenchmarks.ReadAllGpu(TwoPasses);
+        Assert.NotNull(all);
+        Assert.Equal(2, all!.Count);
+        Assert.Equal(5.0, all["world/views"]);
+        Assert.Equal(1.5, all["world/surface"]);
+        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadAllGpu(TwoPasses.Replace("frames=32 submission=42 lastSubmission=42 present max-submission=2.000", "frames=31 submission=42 lastSubmission=42 present max-submission=2.000", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task JointVerdictJudgesVectorOfFiguresNamesCarriersAndRefusesTooFewUnitsWithoutGuessing() {
+        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-joint-");
+        var request = new MeasurementRequest("j", "gpu passes", temporary.RootPath, DateTimeOffset.UnixEpoch, new("a", "tree-a", null), new("b", "tree-b", null),
+            ["bench", "frames", "--all-gpu-passes", "--samples", "1"], [], "views faster without surface regression", null, Figures: MeasureFigures.GpuPasses);
+        var path = temporary.PathOf("j/request.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
+
+        // 1. Two usable pairs: reports medians/intervals, refuses to guess a joint verdict.
+        var (exitTwo, outputTwo, _) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(path, request)], 2, (item, side, round, directory, token) =>
+            Task.FromResult(Stamped(new MeasurementSample(side, round, new Dictionary<string, double> {
+                ["/metrics/boot.gpu.world~1views/median"] = (side == "before" ? 8.0 + (0.1 * round) : 6.0 + (0.1 * round)),
+                ["/metrics/boot.gpu.world~1surface/median"] = (side == "before" ? 2.0 : 2.01),
+            }, "fixture"))), CancellationToken.None, deadline));
+        Assert.Equal(CliExit.Success, exitTwo);
+        Assert.Contains("NO VERDICT (insufficient-units)", outputTwo);
+
+        // 2. Four usable pairs with clear drop in views and noise in surface and resolve: CHANGED, carried by views.
+        var requestFour = request with { Id = "j4", Report = null };
+        var pathFour = temporary.PathOf("j4/request.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(pathFour)!);
+        double[] viewsNoise = [-0.08, 0.05, -0.04, 0.07];
+        double[] surfaceNoise = [0.04, -0.06, 0.05, -0.03];
+        double[] resolveNoise = [-0.02, 0.03, -0.03, 0.02];
+        var (exitFour, outputFour, _) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(pathFour, requestFour)], 4, (item, side, round, directory, token) => {
+            var readings = new Dictionary<string, double> {
+                ["/metrics/boot.gpu.world~1views/median"] = ((side == "before") ? 8.0 : (6.0 + viewsNoise[round])),
+                ["/metrics/boot.gpu.world~1surface/median"] = ((side == "before") ? 2.0 : (2.0 + surfaceNoise[round])),
+                ["/metrics/boot.gpu.world~1resolve/median"] = ((side == "before") ? 1.5 : (1.5 + resolveNoise[round])),
+            };
+            if (side == "after") { readings["/metrics/boot.gpu.world~1newpass/median"] = 0.25; }
+            return Task.FromResult(Stamped(new MeasurementSample(side, round, readings, "fixture")));
+        }, CancellationToken.None, deadline));
+        Assert.Equal(CliExit.Success, exitFour);
+        Assert.Contains("joint: CHANGED", outputFour);
+        Assert.Contains("carried by: /metrics/boot.gpu.world~1views/median", outputFour);
+        Assert.Contains("unmatched after-only figures", outputFour);
+
+        var reportJson = Directory.GetFiles(temporary.PathOf("j4/answers"), "report.json", SearchOption.AllDirectories).Single();
+        using var reportDoc = JsonDocument.Parse(File.ReadAllText(reportJson));
+        var joint = reportDoc.RootElement.GetProperty("Joint");
+        Assert.Equal("decided", joint.GetProperty("Status").GetString());
+        Assert.True(joint.GetProperty("Changed").GetBoolean());
+        Assert.Contains("/metrics/boot.gpu.world~1views/median", joint.GetProperty("Carriers").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public async Task ChapterUnitAndBakeFigureValidationWorkEndToEnd() {
+        // Bake metric validation and preset normalization.
+        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/cold-bake/median");
+        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.stage.crossings/median");
+        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.allocated/median");
+        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.private-resident-peak/median");
+        Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "startup"], "/metrics/bake.allocated/median"));
+        Assert.Equal(["bench", "frames", "--all-gpu-passes"], MeasureFigures.NormalizeCommand(["bench", "frames"], MeasureFigures.GpuPasses));
+        Assert.Throws<ArgumentException>(() => MeasureFigures.Validate(["bench", "startup"], MeasureFigures.Bake));
+        Assert.Throws<ArgumentException>(() => MeasureFigures.Validate(["bench", "frames", "--headless", "--window"], MeasureFigures.GpuPasses));
+
+        // Benchmark chapter extraction preserves route order and supports --unit chapter.
+        using var benchJson = JsonDocument.Parse("""
+        {
+          "schema": "puck.bench.v1",
+          "benchmark": {
+            "runs": [{
+              "leg": "gallery-quick",
+              "backend": "directx",
+              "loops": [{
+                "kind": "cold",
+                "chapters": [{ "name": "Spawn" }, { "name": "Arcade" }]
+              }]
+            }]
+          },
+          "metrics": {
+            "gallery-quick.directx.cold.arcade.gpu.world:views.mean": { "median": 12.0 },
+            "gallery-quick.directx.cold.arcade.gpu.world:surface.mean": { "median": 2.5 },
+            "gallery-quick.directx.cold.spawn.gpu.world:views.mean": { "median": 6.0 },
+            "gallery-quick.directx.cold.spawn.gpu.world:surface.mean": { "median": 1.8 }
+          }
+        }
+        """);
+        var flat = MeasureFigures.Read(["benchmark"], MeasureFigures.GpuPasses, benchJson.RootElement, out var chapters);
+        Assert.Equal(4, flat.Count);
+        Assert.NotNull(chapters);
+        Assert.Equal(["gallery-quick.directx.cold.spawn", "gallery-quick.directx.cold.arcade"], chapters!.Select(c => c.Name));
+
+        // --unit chapter over 2 pairs x 2 chapters = 4 chapter units decides cleanly.
+        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-chapter-");
+        var request = new MeasurementRequest("c", "chapters", temporary.RootPath, DateTimeOffset.UnixEpoch, new("a", "tree-a", null), new("b", "tree-b", null),
+            ["benchmark", "--route", "gallery-quick"], [], "views faster", null, Figures: MeasureFigures.GpuPasses);
+        var path = temporary.PathOf("c/request.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
+        var analysis = new MeasurementAnalysisOptions(Puck.Maths.JointComparisonOptions.Default, MeasurementUnit.Chapter);
+        var (exit, output, _) = await ConsoleCapture.RunSplitAsync(() => MeasureCommand.DrainAsync([(path, request)], 2, (item, side, round, directory, token) => {
+            var shift = (side == "after" ? -2.0 : 0.0);
+            var jitter = (round == 0 ? 0.05 : -0.05);
+            MeasurementChapter[] sampleChapters = [
+                new("spawn", new Dictionary<string, double> { ["gpu.world:views.mean"] = 6.0 + shift + jitter, ["gpu.world:surface.mean"] = 1.8 + (side == "after" ? jitter : 0.0) }),
+                new("arcade", new Dictionary<string, double> { ["gpu.world:views.mean"] = 12.0 + shift - jitter, ["gpu.world:surface.mean"] = 2.5 + (side == "after" ? -jitter : 0.0) }),
+            ];
+            return Task.FromResult(Stamped(new MeasurementSample(side, round, new Dictionary<string, double>(), "fixture", Chapters: sampleChapters)));
+        }, CancellationToken.None, deadline, analysis: analysis));
+        Assert.Equal(CliExit.Success, exit);
+        Assert.Contains("joint: CHANGED", output);
+        Assert.Contains("unit=chapter", output);
+        Assert.Contains("gpu.world:views.mean", output);
     }
 
     [Fact]

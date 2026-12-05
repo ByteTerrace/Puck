@@ -86,6 +86,23 @@ public static partial class BenchmarkCommand {
         };
     }
 
+    /// <summary>Names a route leg or chapter in a benchmark metric key: lower-cased ASCII alphanumeric runs joined by
+    /// single hyphens.</summary>
+    /// <param name="name">The display name.</param>
+    /// <returns>The slug.</returns>
+    public static string ChapterSlug(string name) {
+        var slug = new System.Text.StringBuilder();
+
+        foreach (var character in name) {
+            if (char.IsAsciiLetterOrDigit(c: character)) {
+                _ = slug.Append(value: char.ToLowerInvariant(c: character));
+            } else if ((slug.Length > 0) && (slug[^1] != '-')) {
+                _ = slug.Append(value: '-');
+            }
+        }
+        return slug.ToString().TrimEnd(trimChar: '-');
+    }
+
     /// <summary>Creates the <c>benchmark</c> verb.</summary>
     /// <param name="sampleHost">The host sampler a run records the machine's load with, or <see langword="null"/> to record none.</param>
     /// <returns>The verb.</returns>

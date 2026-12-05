@@ -115,6 +115,7 @@ public static class StartupBenchmarks {
                         row = StartupBake.Assess(row, result) with {
                             BakeEstimates = StartupBakeEstimates.Read(lines: result.OutputLines),
                             BakeMemory = StartupBakeMemory.Read(lines: result.OutputLines),
+                            BakeStages = StartupBakeStages.Read(lines: result.OutputLines),
                             BakeSurface = StartupBakeSurface.Read(lines: result.OutputLines),
                             BakeCensus = StartupBakeCensus.Read(lines: result.OutputLines),
                             BakeCollapse = StartupBakeCollapse.Read(lines: result.OutputLines),
@@ -125,7 +126,7 @@ public static class StartupBenchmarks {
                 }
                 rows.Add(item: row);
                 progress.WriteLine(value: ((row.Error is null)
-                    ? (bake ? $"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: cold bake {row.BakeMilliseconds:F1} ms; {row.BakeMemory?.Describe() ?? "no host.memory answer"}; {row.BakeEstimates?.Describe() ?? "no job lines"}; {row.BakeCensus?.Describe() ?? "no owner census"}; {row.BakeCollapse?.Describe() ?? "no collapse counters"}" :$"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: console {row.ConsoleMilliseconds:F1} ms, capture {row.CaptureMilliseconds:F1} ms")
+                    ? (bake ? $"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: cold bake {row.BakeMilliseconds:F1} ms; {row.BakeMemory?.Describe() ?? "no host.memory answer"}; {row.BakeStages?.Describe() ?? "no stage walls"}; {row.BakeEstimates?.Describe() ?? "no job lines"}; {row.BakeCensus?.Describe() ?? "no owner census"}; {row.BakeCollapse?.Describe() ?? "no collapse counters"}" :$"{CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: console {row.ConsoleMilliseconds:F1} ms, capture {row.CaptureMilliseconds:F1} ms")
                     : $"FAIL {CliPaths.ToDisplay(fullPath: worlds[index])} #{sample}: {row.Error}"));
                 if (row.BakeSurface is { } surfaces) {
                     foreach (var line in surfaces.Describe()) { progress.WriteLine(line); }
@@ -169,43 +170,73 @@ public static class StartupBenchmarks {
         line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[capture] ") &&
         Puck.Abstractions.PuckPaths.Slashed(path: line.Line).EndsWith($" -> {Puck.Abstractions.PuckPaths.Slashed(path: capture)}", StringComparison.Ordinal));
 
-    // The bake's host memory and estimate figures as metrics, each over the samples that read it: what puck measure
-    // compares across builds beside the bake's time.
-    private static IEnumerable<KeyValuePair<string, BenchMetric>> BakeMetrics(IReadOnlyList<StartupSample> rows) {
-        static double? Count(StartupBakeCollapse? collapse, string name) => ((collapse is not null) && collapse.Counts.TryGetValue(key: name, value: out var value) ? value : null);
-        static double? Mebibytes(long? bytes) => ((bytes is { } value) ? (value / (double)(1L << 20)) : null);
-        (string Name, string Unit, Func<StartupSample, double?> Read)[] figures = [
-            ("bake.admission-wait", "s", static row => row.BakeMemory?.AdmissionWaitSeconds),
-            ("bake.host-refusals", "count", static row => row.BakeMemory?.Refusals),
-            ("bake.forced-jobs", "count", static row => row.BakeMemory?.ForcedJobs),
-            ("bake.allocator-committed", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedBytes)),
-            ("bake.allocator-committed-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedPeakBytes)),
-            ("bake.private-resident", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentBytes)),
-            ("bake.private-resident-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentPeakBytes)),
-            ("bake.census-committed", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AllocatorCommittedBytes)),
-            ("bake.census-owned", "MiB", static row => Mebibytes(bytes: (row.BakeCensus is { } census) ? (census.HostOwnedBytes + census.OmittedOwnedBytes) : null)),
-            ("bake.census-residual", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.ResidualBytes)),
-            ("bake.census-account", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AccountBytes)),
-            ("bake.collapse-runs", "levels", static row => Count(row.BakeCollapse, "runs")),
-            ("bake.collapse-kept", "levels", static row => Count(row.BakeCollapse, "kept")),
-            ("bake.collapse-dropped", "levels", static row => row.BakeCollapse?.Dropped),
-            ("bake.collapse-passes", "passes", static row => Count(row.BakeCollapse, "passes")),
-            ("bake.collapse-priced", "places", static row => Count(row.BakeCollapse, "priced")),
-            ("bake.collapse-quiet", "places", static row => Count(row.BakeCollapse, "quiet")),
-            ("bake.collapse-tried", "edges", static row => Count(row.BakeCollapse, "tried")),
-            ("bake.collapse-taken", "edges", static row => Count(row.BakeCollapse, "taken")),
-            ("bake.collapse-listed", "samples", static row => Count(row.BakeCollapse, "listed")),
-            ("bake.collapse-measured", "samples", static row => Count(row.BakeCollapse, "measured")),
-            ("bake.estimate-ratio.p50", "ratio", static row => row.BakeEstimates?.P50),
-            ("bake.estimate-ratio.p90", "ratio", static row => row.BakeEstimates?.P90),
-            ("bake.estimate-ratio.p99", "ratio", static row => row.BakeEstimates?.P99),
-            ("bake.estimate-ratio.max", "ratio", static row => row.BakeEstimates?.Max),
-        ];
+    private static readonly (string Name, string Unit, Func<StartupSample, double?> Read)[] BakeFigureSpecs = [
+        ("bake.admission-wait", "s", static row => row.BakeMemory?.AdmissionWaitSeconds),
+        ("bake.host-refusals", "count", static row => row.BakeMemory?.Refusals),
+        ("bake.forced-jobs", "count", static row => row.BakeMemory?.ForcedJobs),
+        ("bake.allocated", "MiB", static row => ((row.BakeMemory?.ManagedAllocatedBytes is { } bytes)
+            ? (bytes / (double)(1L << 20))
+            : ((row.BakeStages?.ManagedAllocatedGigabytes is { } gb) ? ((gb * 1e9) / (1L << 20)) : null))),
+        ("bake.gc-pause", "s", static row => row.BakeStages?.GcPauseSeconds),
+        ("bake.allocator-committed", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedBytes)),
+        ("bake.allocator-committed-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.AllocatorCommittedPeakBytes)),
+        ("bake.private-resident", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentBytes)),
+        ("bake.private-resident-peak", "MiB", static row => Mebibytes(bytes: row.BakeMemory?.PrivateResidentPeakBytes)),
+        ("bake.census-committed", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AllocatorCommittedBytes)),
+        ("bake.census-owned", "MiB", static row => Mebibytes(bytes: (row.BakeCensus is { } census) ? (census.HostOwnedBytes + census.OmittedOwnedBytes) : null)),
+        ("bake.census-residual", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.ResidualBytes)),
+        ("bake.census-account", "MiB", static row => Mebibytes(bytes: row.BakeCensus?.AccountBytes)),
+        ("bake.collapse-runs", "levels", static row => CollapseCount(row.BakeCollapse, "runs")),
+        ("bake.collapse-kept", "levels", static row => CollapseCount(row.BakeCollapse, "kept")),
+        ("bake.collapse-dropped", "levels", static row => row.BakeCollapse?.Dropped),
+        ("bake.collapse-passes", "passes", static row => CollapseCount(row.BakeCollapse, "passes")),
+        ("bake.collapse-priced", "places", static row => CollapseCount(row.BakeCollapse, "priced")),
+        ("bake.collapse-quiet", "places", static row => CollapseCount(row.BakeCollapse, "quiet")),
+        ("bake.collapse-tried", "edges", static row => CollapseCount(row.BakeCollapse, "tried")),
+        ("bake.collapse-taken", "edges", static row => CollapseCount(row.BakeCollapse, "taken")),
+        ("bake.collapse-listed", "samples", static row => CollapseCount(row.BakeCollapse, "listed")),
+        ("bake.collapse-measured", "samples", static row => CollapseCount(row.BakeCollapse, "measured")),
+        ("bake.estimate-ratio.p50", "ratio", static row => row.BakeEstimates?.P50),
+        ("bake.estimate-ratio.p90", "ratio", static row => row.BakeEstimates?.P90),
+        ("bake.estimate-ratio.p99", "ratio", static row => row.BakeEstimates?.P99),
+        ("bake.estimate-ratio.max", "ratio", static row => row.BakeEstimates?.Max),
+    ];
 
-        foreach (var (name, unit, read) in figures) {
+    /// <summary>The prefix of per-stage worker wall-time metrics a <c>--bake</c> report emits.</summary>
+    public const string BakeStageMetricPrefix = "bake.stage.";
+
+    /// <summary>Returns whether <paramref name="name"/> is a metric key emitted by <c>bench startup --bake</c>.</summary>
+    /// <param name="name">The metric key under <c>/metrics/</c>.</param>
+    /// <returns><see langword="true"/> for <c>cold-bake</c>, every <c>bake.*</c> summary figure and any
+    /// <c>bake.stage.&lt;stage&gt;</c> wall time.</returns>
+    public static bool IsBakeMetricName(string name) =>
+        (name == "cold-bake") ||
+        ((name.Length > BakeStageMetricPrefix.Length) && name.StartsWith(value: BakeStageMetricPrefix, comparisonType: StringComparison.Ordinal)) ||
+        BakeFigureSpecs.Any(predicate: spec => (spec.Name == name));
+
+    private static double? CollapseCount(StartupBakeCollapse? collapse, string name) => ((collapse is not null) && collapse.Counts.TryGetValue(key: name, value: out var value) ? value : null);
+    private static double? Mebibytes(long? bytes) => ((bytes is { } value) ? (value / (double)(1L << 20)) : null);
+
+    // The bake's host memory, stage wall, allocation and estimate figures as metrics, each over the samples that read it:
+    // what puck measure compares across builds beside the bake's time.
+    public static IEnumerable<KeyValuePair<string, BenchMetric>> BakeMetrics(IReadOnlyList<StartupSample> rows) {
+        foreach (var (name, unit, read) in BakeFigureSpecs) {
             var values = rows.Select(selector: read).OfType<double>().Where(predicate: double.IsFinite).ToArray();
 
             if (values.Length > 0) { yield return new(key: name, value: BenchMetric.Of(samples: values, unit: unit)); }
+        }
+
+        var stages = new SortedSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var row in rows) {
+            if (row.BakeStages is null) { continue; }
+            foreach (var stage in row.BakeStages.StageWallSeconds.Keys) { _ = stages.Add(item: stage); }
+        }
+        foreach (var stage in stages) {
+            var values = rows.Select(selector: row => ((row.BakeStages is not null) && row.BakeStages.StageWallSeconds.TryGetValue(key: stage, value: out var seconds) ? (double?)seconds : null))
+                .OfType<double>().Where(predicate: double.IsFinite).ToArray();
+
+            if (values.Length > 0) { yield return new(key: $"{BakeStageMetricPrefix}{stage}", value: BenchMetric.Of(samples: values, unit: "s")); }
         }
     }
     // Every sample of every world, or null until all of them passed.
@@ -226,6 +257,9 @@ public sealed record StartupSample(string World, int Sample, double? ConsoleMill
     /// <summary>Gets the host memory the bake left and the most it held, or <see langword="null"/> without a bake or
     /// without the World's <c>host.memory</c> answer.</summary>
     public StartupBakeMemory? BakeMemory { get; init; }
+    /// <summary>Gets each CPU stage's summed worker wall time and managed allocation/GC pause from
+    /// <c>[sdf.mesh-bake] done</c> lines, or <see langword="null"/> when absent.</summary>
+    public StartupBakeStages? BakeStages { get; init; }
     /// <summary>Gets how far the bake's GPU job estimates landed from what the jobs measured, or <see langword="null"/>
     /// when no job line was written.</summary>
     public StartupBakeEstimates? BakeEstimates { get; init; }
