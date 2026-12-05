@@ -158,8 +158,6 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, nint, nint, void> DestroyShaderModule;
     /// <summary>The <c>vkDestroySwapchainKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_swapchain</c> is enabled.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, nint, nint, void> DestroySwapchainKhr;
-    /// <summary>The <c>vkDeviceWaitIdle</c> entry point.</summary>
-    public readonly delegate* unmanaged[Cdecl]<nint, VkResult> DeviceWaitIdle;
     /// <summary>The <c>vkEndCommandBuffer</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, VkResult> EndCommandBuffer;
     /// <summary>The <c>vkFreeMemory</c> entry point.</summary>
@@ -196,8 +194,6 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in VkSubmitInfo, nint, VkResult> QueueSubmit;
     /// <summary>The optional <c>vkQueueBindSparse</c> entry point, used only on a sparse-enabled device.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in VkBindSparseInfo, nint, VkResult> QueueBindSparse;
-    /// <summary>The <c>vkQueueWaitIdle</c> entry point.</summary>
-    public readonly delegate* unmanaged[Cdecl]<nint, VkResult> QueueWaitIdle;
     /// <summary>The <c>vkResetFences</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in nint, VkResult> ResetFences;
     /// <summary>The <c>vkSetDebugUtilsObjectNameEXT</c> entry point; <see langword="null"/> unless <c>VK_EXT_debug_utils</c> is enabled.</summary>
@@ -524,10 +520,6 @@ public sealed unsafe class VulkanDeviceCommands {
             deviceHandle: deviceHandle,
             functionName: "vkDestroySwapchainKHR"u8
         ));
-        DeviceWaitIdle = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
-            deviceHandle: deviceHandle,
-            functionName: "vkDeviceWaitIdle"u8
-        ));
         EndCommandBuffer = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkEndCommandBuffer"u8
@@ -599,10 +591,6 @@ public sealed unsafe class VulkanDeviceCommands {
         QueueBindSparse = ((delegate* unmanaged[Cdecl]<nint, uint, in VkBindSparseInfo, nint, VkResult>)procedures.ResolveOptionalDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkQueueBindSparse"u8
-        ));
-        QueueWaitIdle = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
-            deviceHandle: deviceHandle,
-            functionName: "vkQueueWaitIdle"u8
         ));
         ResetFences = ((delegate* unmanaged[Cdecl]<nint, uint, in nint, VkResult>)procedures.ResolveDeviceProc(
             deviceHandle: deviceHandle,

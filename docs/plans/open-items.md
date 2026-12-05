@@ -764,10 +764,11 @@ item below, and fixing one closes that item too.
     It belongs to the bake lane that owns the walkthrough tour's mesh audits,
     read against a stored device audit;
   - a windowed Vulkan World outlived the stop's 30 s grace where Direct3D 12
-    quits cleanly. Candidates: four unbounded `vkDeviceWaitIdle` waits in
-    `WindowHostPresentation`'s `RunTeardown` and `RetiredBuilds.Drain`
-    waiting out a pipeline creation inside the driver. Read the hung process's
-    stacks before changing the teardown.
+    quits cleanly. Candidates: the drains in `WindowHostPresentation`'s
+    `RunTeardown` and `RetiredBuilds.Drain` waiting out a pipeline creation
+    inside the driver (a Vulkan drain is now a sliced fence wait that writes a
+    stall line every 30 s). Read the hung process's stacks before changing the
+    teardown.
 - **Reflection streaks in motion** off the arcade cabinet's stripes onto the
   floor; they settle when the camera stops and vanish with
   `world.reflections off`. Item 22's streaks; the history half is item 24's.
