@@ -117,8 +117,7 @@ Choose what is best for Puck in the long term and keep the build pleasant; where
 
 - `InternalsVisibleTo` is forbidden; [widen members](docs/development/contributing.md#internalsvisibleto-is-forbidden).
 - Use forward slashes for paths, and the [file-path convention](docs/development/contributing.md#file-paths) at boundaries.
-- Write every shell command's program name literally, never computed at run time (`$P compile`, `cmd /c $x`), and wait with `Monitor` or `run_in_background`, never `bash -c "until …"`: the command policy cannot see inside a computed name and sends each to the owner. Variables in arguments are fine.
-- Change tracked files with the edit tool, never shell writes (`sed -i`, redirects): auto mode holds those for approval.
+- Write a command so the permission checks pass it, not the owner: [the table of refused command classes and their passing forms](.claude/skills/delegate/SKILL.md#commands-that-pass-the-permission-checks) (literal program names, the edit tool for tracked files, `Monitor` or `run_in_background` for waits).
 - Load [verification](.claude/skills/verification/SKILL.md) before claiming a change verified, and [orchestration](.claude/skills/orchestration/SKILL.md) for branches, delegation and long runs.
 - Preserve unrelated work; stage explicit paths and inspect the index. No `Co-Authored-By` trailer. Merge, never rebase.
 - Every worktree, a lead's, a partner's or a Codex or Antigravity lane's, lives under the checkout's git-ignored `.claude/worktrees/<name>`, never beside the checkout or at a drive root (owner).

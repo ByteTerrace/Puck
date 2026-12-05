@@ -259,7 +259,7 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 
 **Shells and sandboxes**
 
-- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes; use `Stop-Process -Id <pid>`. Never search from `/`, which walks every drive.
+- In Git Bash on Windows, `python` can resolve to the Microsoft Store alias, which waits on stdin until it times out. `kill` and `pkill` don't reach native Windows processes, and the permission checks refuse a process kill from a shell ([what passes](../../.claude/skills/delegate/SKILL.md#commands-that-pass-the-permission-checks)). Never search from `/`, which walks every drive.
 - PowerShell can hold a native process's redirected output until it exits; `Puck.World` flushes stderr per line, so late lines come from the harness.
 - The Codex Windows sandbox reads profile folders through an inherited `CodexSandboxUsers` grant. A folder with inheritance disabled (`%LOCALAPPDATA%/Microsoft SDKs`, `%APPDATA%/NuGet`) fails MSBuild with MSB4184 or NuGet with "unauthorized access"; re-enable inheritance or grant read and execute. A folder a sandboxed run created can end up owned by a `CodexSandbox*` account, failing every job with `helper_unknown_error`: recreate it as the user.
 - A sandbox can refuse the .NET SDK's telemetry registry read (`DeviceIdGetter.GetCachedDeviceId`, `SecurityException`); that is an environment block, not a compile failure.
