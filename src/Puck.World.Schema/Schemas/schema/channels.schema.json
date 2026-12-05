@@ -90,9 +90,9 @@
         "default": "World",
         "title": "ChannelFrame",
         "x-enumDescriptions": {
-          "World": "Raw world axes \u2014 what the sim reads; the kit\u0027s own MoveFrame/FacingSnap decide the rest.",
-          "Camera": "Relative to the seat\u0027s camera yaw \u2014 latched the tick movement begins, so the camera may orbit mid-run without steering \u2014 and the body\u0027s HEADING turns to the way it moves (the seat composes the direction into the FaceX/FaceZ roles) \u2014 the third-person scheme.",
-          "Heading": "Relative to the body\u0027s own heading, which the Turn role steers and movement never turns \u2014 the keyboard scheme: strafe sidesteps (the drawn attitude angling toward the travel under the kit\u0027s facing snap, the heading intact), turn turns, the camera is its own control."
+          "World": "Raw world axes \u2014 what the sim reads; the kit\u0027s own MoveFrame/Facing decide the rest.",
+          "Camera": "Relative to the seat\u0027s camera yaw \u2014 latched the tick movement begins, so the camera may orbit mid-run without steering \u2014 the third-person scheme: a kit with a WorldFacing turns the body to the way it moves.",
+          "Heading": "Relative to the body\u0027s own heading, which the Turn role steers \u2014 the keyboard scheme: strafe sidesteps, turn turns, the camera is its own control. A kit that turns to its travel (WorldFacing) would chase its own sidestep round a circle under it, so such a kit walks under another frame."
         }
       },
       "relative": {

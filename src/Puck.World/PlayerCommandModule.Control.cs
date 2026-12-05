@@ -653,11 +653,11 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: MoveCommand,
             forms: PlayerMoveForms,
-            description: $"{PlayerMoveForms.Spelling} — The left stick's movement pair (Axis2D, +Y forward / +X strafe right), CAMERA-framed and facing the way it moves — the seat rotates it by the rendered camera yaw and writes its direction to the FaceX/FaceZ roles before it reaches the wire, whatever frame the world declared on its channel rows (channels[].frame). Routed to the owning device's player each frame. A typed player.move <x> <y> goes through this same router for automation and accessibility surfaces and is held on the seat's lane, as a typed pointer ray is, until player.move 0 0 releases it, so a scripted walk is player.move 0 1, a world.wait and player.move 0 0.",
+            description: $"{PlayerMoveForms.Spelling} — The left stick's movement pair (Axis2D, +Y forward / +X strafe right), camera-framed: the seat rotates it by the camera yaw it latched when the push began, whatever frame the world declared on its channel rows (channels[].frame), so a chase camera swinging behind a turning body does not bend the push. It writes no facing: a kit whose motion faces its travel (motion.facing) turns the body toward the push, and an aim or a lock outranks that. Routed to the owning device's player each frame. A typed player.move <x> <y> goes through this same router for automation and accessibility surfaces and is held on the seat's lane, as a typed pointer ray is, until player.move 0 0 releases it, so a scripted walk is player.move 0 1, a world.wait and player.move 0 0.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => MoveRouter(
                 args: args,
-                behavior: SeatMoveBehavior.FaceTravel,
+                behavior: SeatMoveBehavior.LatchedCamera,
                 context: context,
                 forms: PlayerMoveForms
             )
@@ -667,11 +667,11 @@ internal sealed partial class PlayerCommandModule {
             bindability: CommandBindability.Bindable,
             name: MoveStrafeCommand,
             forms: PlayerMoveStrafeForms,
-            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) that preserves body heading and follows live camera yaw every tick, so lateral input is a true strafe and holding forward while looking turns the trajectory. A world's binding profile binds the left gamepad stick here; player.move remains available for movement-facing control. A typed pair is held until 0 0, as player.move's is.",
+            description: $"{PlayerMoveStrafeForms.Spelling} — An action movement pair (Axis2D, +Y forward / +X strafe right) framed by the live camera yaw every tick, so holding forward while the look turns bends the path with it; paired with player.look.steer, which faces the body along the look, lateral input is a true strafe. Like player.move it writes no facing itself. A typed pair is held until 0 0, as player.move's is.",
             valueKind: CommandValueKind.Axis2D,
             handler: (context, args) => MoveRouter(
                 args: args,
-                behavior: SeatMoveBehavior.Strafe,
+                behavior: SeatMoveBehavior.LiveCamera,
                 context: context,
                 forms: PlayerMoveStrafeForms
             )

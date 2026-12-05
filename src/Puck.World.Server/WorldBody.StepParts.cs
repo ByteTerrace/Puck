@@ -354,11 +354,12 @@ public sealed partial class WorldBody {
     private bool m_kitLocalStale = true;
 
     private void MarkKitLocalStale() => m_kitLocalStale = true;
-    // A local kit has no coupling facet, action, hold resource write or fact-driven timer reset.
+    // A local kit has no coupling facet, action, hold resource write, fact-driven timer reset or turn-around (whose
+    // start writes its timer).
     private bool KitIsLocal {
         get {
             if (!m_kitLocalStale) { return m_kitLocal; }
-            var local = ((m_rigid is null) && (m_carry is null) && (m_tetherFacet is null));
+            var local = ((m_rigid is null) && (m_carry is null) && (m_tetherFacet is null) && (m_tuning.Facing?.TurnAround is null));
 
             foreach (var binding in m_laneBindings) { local &= (binding is null); }
             foreach (ref readonly var names in m_holds.AllNames) { local &= !names.WritesState; }

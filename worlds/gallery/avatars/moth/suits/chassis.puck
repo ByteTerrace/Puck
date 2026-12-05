@@ -57,6 +57,17 @@ let grpHoodShell = 13 // the hood's shell and every cut into it, riding the helm
 let grpArmorShell = 11 // sculpted rear upper-back carapace riding torso
 let grpBackArmor = 11 // sculpted rear upper-back carapace riding torso
 let grpPelvisArmor = 12 // sculpted V-pelvis & rear hip shell riding pelvis
+// The suited leg's joints on her left side, in her body's coordinates: the hip, the knee and the ankle. The knee stands on
+// the lower leg's line, so the greave, its collar and the boot hang straight under the thigh's end. Every leg piece is
+// placed from these, and a piece riding the thigh from its axis at its height (`suitThighAt`) and its lean in degrees
+// (`suitThighLean`), so moving a joint carries its armour.
+let suitHip = [-0.122, 1.045, 0]
+let suitLegLine = -0.21
+let suitKnee = [suitLegLine, 0.675, -0.006]
+let suitAnkle = [suitLegLine, 0.155, -0.004]
+function suitThighAt(y) = suitHip[0] + (suitKnee[0] - suitHip[0]) * (suitHip[1] - y) / (suitHip[1] - suitKnee[1])
+let suitThighLean = atan2(suitHip[0] - suitKnee[0], suitHip[1] - suitKnee[1]) * (180 / pi)
+
 function grpUpperArm(isRight) = 40 + isRight * 10
 function grpForearm(isRight) = 41 + isRight * 10
 function grpThigh(isRight) = 42 + isRight * 10
@@ -381,46 +392,61 @@ function buildSuitPalette(colors, headScale, p) = [
 ]
 
 // ---- Canonical bone swings & slides ----
-let suitPelvisSwings = [
-  swing("gait", [0, 1, 0], 0.08, [0, 1.11, 0]) with { wave: "sine", phase: 0 }
-  swing("cruise", [-1, 0, 0], 0.6, [0, 1, 0]) with { wave: "constant", phase: 0 }
-  swing("gait", [0, 0, -1], 0.05, [0, 1.11, 0]) with { wave: "sine", phase: 0 }
-  swing("heading", [0, 1, 0], 0.7, [0, 1.11, 0]) with { wave: "sine" }
-  swing("trail", [0, 1, 0], -0.12, [0, 1.11, 0]) with { wave: "linear" }
-  swing("lean", [0, 0, -1], -0.016, [0, 0, 0]) with { wave: "linear" }
-  swing("surge", [-1, 0, 0], 0.006, [0, 0, 0]) with { wave: "linear" }
-  swing("land", [-1, 0, 0], -0.02, [0, 0, 0]) with { wave: "linear" }
-  swing("mantle", [-1, 0, 0], 0.25, [0, 1, 0]) with { wave: "curve:mantle-chest" }
-]
+// The hips turn toward the leg swinging forward, the way she travels, and drop toward it every stride. In a turn they
+// lag her heading by only 0.03 s of the turn (17 degrees at her 10 rad/s facing turn): any more swings the trailing leg
+// across the planted one. In a turn-around they brace back against the skid and pitch forward out of the spin.
+let suitPelvisSwings = concat(
+  travelSwings("gait", [0, 1, 0], 0.08, [0, 1.11, 0], sideways: 0),
+  [
+    swing("cruise", [-1, 0, 0], 0.6, [0, 1, 0]) with { wave: "constant", phase: 0 }
+    swing("gait", [0, 0, -1], 0.05, [0, 1.11, 0]) with { wave: "sine", phase: 0 }
+    swing("trail", [0, 1, 0], -0.03, [0, 1.11, 0]) with { wave: "linear" }
+    swing("lean", [0, 0, -1], -0.016, [0, 0, 0]) with { wave: "linear" }
+    swing("surge", [-1, 0, 0], 0.006, [0, 0, 0]) with { wave: "linear" }
+    swing("land", [-1, 0, 0], -0.02, [0, 0, 0]) with { wave: "linear" }
+    swing("mantle", [-1, 0, 0], 0.25, [0, 1, 0]) with { wave: "curve:mantle-chest" }
+    swing("turn", [-1, 0, 0], 0.15, [0, 1, 0]) with { wave: "curve:turn-brace" }
+  ]
+)
 
+// Her weight shifts over the planted foot, once a stride each way, furthest at mid-stance (the left foot's at the
+// stride's phase 0).
 let suitPelvisSlides = [
+  { driver: "gait", axis [-1, 0, 0], amplitude: 0.03, phase: 1.5707963, wave: "sine" }
   { driver: "bob", axis [0, 1, 0], amplitude: 0.022, phase: -1.5708, wave: "sine" }
   { driver: "land", axis [0, 1, 0], amplitude: 0.025, wave: "linear" }
   { driver: "mantle", axis [0, 1, 0], amplitude: -0.5, wave: "curve:mantle-fold" }
+  { driver: "turn", axis [0, 1, 0], amplitude: -0.08, wave: "curve:turn-crouch" }
 ]
 
-let suitTorsoSwings = [
-  swing("dash", [-1, 0, 0], 0.4, [0, 1.14, 0]) with { wave: "linear" }
-  swing("mantle", [-1, 0, 0], 0.55, [0, 1.14, 0]) with { wave: "curve:mantle-chest" }
-  swing("gait", [0, 1, 0], -0.16, [0, 1.14, 0]) with { wave: "sine", phase: 0 }
-  swing("bob", [-1, 0, 0], -0.025, [0, 1.14, 0]) with { wave: "sine", phase: -1.0708 }
-  swing("heading", [0, 1, 0], -0.4, [0, 1.14, 0]) with { wave: "sine" }
-  swing("trail", [0, 1, 0], 0.08, [0, 1.14, 0]) with { wave: "linear" }
-  swing("bank", [0, 0, -1], -0.2, [0, 1.14, 0]) with { wave: "linear", phase: 0 }
-  swing("run", [-1, 0, 0], 0.1, [0, 1.14, 0]) with { wave: "constant", phase: 0 }
-]
+let suitTorsoSwings = concat(
+  [
+    swing("dash", [-1, 0, 0], 0.4, [0, 1.14, 0]) with { wave: "linear" }
+    swing("mantle", [-1, 0, 0], 0.55, [0, 1.14, 0]) with { wave: "curve:mantle-chest" }
+    swing("turn", [-1, 0, 0], 0.25, [0, 1.14, 0]) with { wave: "curve:turn-brace" }
+  ],
+  // The chest counter-turns the hips' twist.
+  travelSwings("gait", [0, 1, 0], -0.16, [0, 1.14, 0], sideways: 0),
+  [
+    swing("bob", [-1, 0, 0], -0.025, [0, 1.14, 0]) with { wave: "sine", phase: -1.0708 }
+    swing("trail", [0, 1, 0], 0.05, [0, 1.14, 0]) with { wave: "linear" }
+    swing("bank", [0, 0, -1], -0.2, [0, 1.14, 0]) with { wave: "linear", phase: 0 }
+    swing("run", [-1, 0, 0], 0.1, [0, 1.14, 0]) with { wave: "constant", phase: 0 }
+  ]
+)
 
 let suitTorsoSlides = [
   { driver: "breath", axis [0, 1, 0], amplitude: 0.003, phase: 0, wave: "sine" }
 ]
 
-let suitHelmetSwings = [
-  swing("gait", [0, 1, 0], 0.08, [0, 1.6, 0]) with { wave: "sine", phase: 0.3 }
-  swing("heading", [0, 1, 0], -0.3, [0, 1.6, 0]) with { wave: "sine" }
-  swing("trail", [0, 1, 0], 0.07, [0, 1.6, 0]) with { wave: "linear" }
-  swing("cruise", [-1, 0, 0], -0.4, [0, 1.6, 0]) with { wave: "constant", phase: 0 }
-  swing("mantle", [-1, 0, 0], -0.35, [0, 1.6, 0]) with { wave: "curve:mantle-look" }
-]
+let suitHelmetSwings = concat(
+  travelSwings("gait", [0, 1, 0], 0.08, [0, 1.6, 0], phase: 0.3, sideways: 0),
+  [
+    swing("trail", [0, 1, 0], 0.04, [0, 1.6, 0]) with { wave: "linear" }
+    swing("cruise", [-1, 0, 0], -0.4, [0, 1.6, 0]) with { wave: "constant", phase: 0 }
+    swing("mantle", [-1, 0, 0], -0.35, [0, 1.6, 0]) with { wave: "curve:mantle-look" }
+  ]
+)
 
 function suitUpperArmSwings(side, isRight) = concat(
   [
@@ -433,10 +459,17 @@ function suitUpperArmSwings(side, isRight) = concat(
       wave: "constant"
       phase: 0
     }
-    swing("gait", signed(isRight, [-0.987688, -0.156434, 0], [1, -1, 1]), 0.42, mirrorX(isRight, [-0.228, 1.455, 0])) with {
-      wave: "sine"
-      phase: bySide(isRight, pi, 2 * pi)
-    }
+  ],
+  // The arms swing against the legs going forward or back, and hang through a sidestep.
+  travelSwings(
+    "gait",
+    signed(isRight, [-0.987688, -0.156434, 0], [1, -1, 1]),
+    0.42,
+    mirrorX(isRight, [-0.228, 1.455, 0]),
+    phase: bySide(isRight, pi, 2 * pi),
+    sideways: 0
+  ),
+  [
     swing("flight", [0, 0, -1], flip(isRight, -0.1), mirrorX(isRight, [-0.228, 1.455, 0])) with {
       wave: "linear"
       phase: 0
@@ -451,6 +484,8 @@ function suitUpperArmSwings(side, isRight) = concat(
     }
     swing("cling", [-1, 0, 0], -2.2, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "constant" }
     swing("mantle", [-1, 0, 0], -2.4, mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:mantle-reach" }
+    // A turn-around throws the arms out from her sides for balance.
+    swing("turn", [0, 0, -1], flip(isRight, -0.55), mirrorX(isRight, [-0.228, 1.455, 0])) with { wave: "curve:turn-arms" }
   ],
   wornScreenSwings("upper", mothWristMount, side, isRight)
 )
@@ -522,51 +557,56 @@ function suitForearmSwings(side, isRight) = concat(
   wornScreenSwings("fore", mothWristMount, side, isRight)
 )
 
-function suitThighSwings(isRight) = [
-  swing("heading", [0, 1, 0], 0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "sine" }
-  swing("heading", [0, 1, 0], -0.5, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
-  swing("gait", [-1, 0, 0], 0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with {
-    wave: "sine"
-    phase: bySide(isRight, 0, pi)
-  }
-  swing("heading", [0, 1, 0], 0.5, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
-  swing("heading", [0, 1, 0], -0.7, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "sine" }
-  swing("flight", [-1, 0, 0], 0.898, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear", phase: 0 }
-  swing("air", [-1, 0, 0], -0.06, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear", phase: 13.3 }
-  swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, [-0.122, 1.045, 0])) with { wave: "linear" }
-  swing("mantle", [-1, 0, 0], -1.5, mirrorX(isRight, [-0.122, 1.045, 0])) with {
-    wave: bySide(isRight, "curve:mantle-tuck-lead", "curve:mantle-tuck-trail")
-  }
-]
+// The thigh sweeps along her travel: forward, back, or out and in for a sidestep. A sidestep also opens her stance by
+// as much as its sweep (0.35 × 0.7 rad), so the closing leg comes back only to straight under its hip, never across.
+function suitThighSwings(isRight) = concat(
+  travelSwings("gait", [-1, 0, 0], 0.7, mirrorX(isRight, suitHip), phase: bySide(isRight, 0, pi), sideways: 0.35),
+  flatMap(["left", "right"], s => [
+    swing($"gait-{s}", [0, 0, -1], flip(isRight, 0.245), mirrorX(isRight, suitHip)) with { wave: "constant" }
+    // The hip lifts the knee as it bends, so the stepping foot rises under her rather than kicking out behind.
+    swing($"gait-{s}", [-1, 0, 0], -0.45, mirrorX(isRight, suitHip)) with {
+      wave: "halfSine"
+      phase: bySide(isRight, 5.184, 2.0424)
+    }
+  ]),
+  [
+    swing("flight", [-1, 0, 0], 0.898, mirrorX(isRight, suitHip)) with { wave: "linear", phase: 0 }
+    swing("air", [-1, 0, 0], -0.06, mirrorX(isRight, suitHip)) with { wave: "linear", phase: 13.3 }
+    swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, suitHip)) with { wave: "linear" }
+    swing("mantle", [-1, 0, 0], -1.5, mirrorX(isRight, suitHip)) with {
+      wave: bySide(isRight, "curve:mantle-tuck-lead", "curve:mantle-tuck-trail")
+    }
+  ]
+)
 
 function suitShinSwings(isRight) = [
-  swing("swim", [-1, 0, 0], 0.45, mirrorX(isRight, [-0.168, 0.675, -0.006])) with {
+  swing("swim", [-1, 0, 0], 0.45, mirrorX(isRight, suitKnee)) with {
     wave: "sine"
     phase: bySide(isRight, 0, pi)
   }
-  swing("gait", [-1, 0, 0], 1.25, mirrorX(isRight, [-0.168, 0.675, -0.006])) with {
+  swing("gait", [-1, 0, 0], 1.25, mirrorX(isRight, suitKnee)) with {
     wave: "halfSine"
     phase: bySide(isRight, 5.184, 2.0424)
   }
-  swing("flight", [-1, 0, 0], -1, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear", phase: 0 }
-  swing("air", [-1, 0, 0], 0.05, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear", phase: 24 }
-  swing("land", [-1, 0, 0], -0.2, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "linear" }
-  swing("mantle", [-1, 0, 0], 1.8, mirrorX(isRight, [-0.168, 0.675, -0.006])) with { wave: "curve:mantle-fold" }
+  swing("flight", [-1, 0, 0], -1, mirrorX(isRight, suitKnee)) with { wave: "linear", phase: 0 }
+  swing("air", [-1, 0, 0], 0.05, mirrorX(isRight, suitKnee)) with { wave: "linear", phase: 24 }
+  swing("land", [-1, 0, 0], -0.2, mirrorX(isRight, suitKnee)) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 1.8, mirrorX(isRight, suitKnee)) with { wave: "curve:mantle-fold" }
 ]
 
 function suitBootSwings(isRight) = [
-  swing("gait", [-1, 0, 0], 0.2, mirrorX(isRight, [-0.21, 0.155, -0.004])) with {
+  swing("gait", [-1, 0, 0], 0.2, mirrorX(isRight, suitAnkle)) with {
     wave: "sine"
     phase: bySide(isRight, 0, 3.1416)
   }
-  swing("gait", [-1, 0, 0], -0.25, mirrorX(isRight, [-0.21, 0.155, -0.004])) with {
+  swing("gait", [-1, 0, 0], -0.25, mirrorX(isRight, suitAnkle)) with {
     wave: "halfSine"
     phase: bySide(isRight, 5.184, 2.0424)
   }
-  swing("flight", [-1, 0, 0], 0.12, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear", phase: 0 }
-  swing("air", [-1, 0, 0], 0.02, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear", phase: 12.5 }
-  swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "linear" }
-  swing("mantle", [-1, 0, 0], 0.3, mirrorX(isRight, [-0.21, 0.155, -0.004])) with { wave: "curve:mantle-fold" }
+  swing("flight", [-1, 0, 0], 0.12, mirrorX(isRight, suitAnkle)) with { wave: "linear", phase: 0 }
+  swing("air", [-1, 0, 0], 0.02, mirrorX(isRight, suitAnkle)) with { wave: "linear", phase: 12.5 }
+  swing("land", [-1, 0, 0], 0.1, mirrorX(isRight, suitAnkle)) with { wave: "linear" }
+  swing("mantle", [-1, 0, 0], 0.3, mirrorX(isRight, suitAnkle)) with { wave: "curve:mantle-fold" }
 ]
 
 function suitPodSwings(isRight) = [
@@ -599,19 +639,40 @@ let suitDrivers = concat(
   wornScreenDrivers,
   [
     { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
+    // Her travel's angle from her facing, positive to her left, which shortens her stride for a sidestep and weights
+    // the directional strides below.
+    { name: "heading", cadence: 1, signal: "travelDirection", when ["Grounded", "moving"] }
     {
       name: "stride"
       cadence: 1
       signal: "planarTravel"
-      cadenceBy { driver: "pace", curve: "moth-stride" }
+      cadenceBy [
+        { driver: "pace", curve: "moth-stride" }
+        { driver: "heading", curve: "moth-sidestep" }
+      ]
       when ["Grounded", "moving"]
     }
+    // What every stride shares whichever way she travels: the knee's lift, the ankle's roll, the hips' drop and sway.
     {
       name: "gait"
       cadence: 1
       signal: "driver.stride"
       weightBy { driver: "pace", curve: "moth-gait" }
       when ["Grounded", "moving"]
+    }
+    // One cycle per direction, each weighted by her pace and by the travel's component along it, so a diagonal plays
+    // half a forward stride and half a sidestep, summing to one stride along her travel.
+    for direction in ["forward", "back", "left", "right"] {
+      {
+        name: $"gait-{direction}"
+        cadence: 1
+        signal: "driver.stride"
+        weightBy [
+          { driver: "pace", curve: "moth-gait" }
+          { driver: "heading", curve: $"travel-{direction}" }
+        ]
+        when ["Grounded", "moving"]
+      }
     }
     {
       name: "run"
@@ -632,15 +693,9 @@ let suitDrivers = concat(
     { name: "wings", cadence: 1, signal: "state.airWings.$body", when ["always"] }
     { name: "bank", cadence: 0.26, signal: "turnRate", when ["state.airPose.$body", "Airborne"] }
     { name: "cruise", cadence: 0.18, signal: "speed", when ["state.airPose.$body", "Airborne", "moving"] }
-    {
-      name: "heading"
-      cadence: 2
-      signal: "travelDirection"
-      blendInSeconds: 0.12
-      blendOutSeconds: 0.3
-      when ["Grounded", "moving"]
-    }
-    { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", when ["always"] }
+    // Her hips trail her turns up to 6 rad/s of them: a turn-around's 30 rad/s spin would otherwise wind them a third of
+    // a turn behind her.
+    { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", limit: 6, when ["always"] }
     { name: "lean", cadence: 1, signal: "lateralAcceleration", dynamics: "body-lean", when ["Grounded"] }
     { name: "surge", cadence: 1, signal: "forwardAcceleration", dynamics: "body-lean", when ["Grounded"] }
     {
@@ -662,6 +717,7 @@ let suitDrivers = concat(
       when ["Grounded"]
     }
     progressLayer(name: "mantle", row: "mantlePose")
+    progressLayer(name: "turn", row: "turnPose", mode: "add")
   ]
 )
 
@@ -674,11 +730,15 @@ let suitEffectors = concat(
       align: 1
       when ["Grounded"]
       target { kind: "surface", direction [0, -1, 0], reach: 0.42, standoff: 0.072 }
+      // A foot lands as its thigh reaches furthest along her travel (the thigh's sweep peaks a quarter cycle before
+      // and after a half cycle) and lifts as it trails furthest behind, so it is planted ahead of her, passes under
+      // her hip at mid-stance and pushes off behind; the knee's lift falls in the swing between. A stance whose ground
+      // point drifts 25 cm (she turned over the foot, or reversed) steps there at once rather than crossing her legs.
       plant {
         driver: "stride"
         swingWeight: 0
-        window [0, 3.1415925]
-        replant { distance: 0.09, seconds: 0.2, height: 0.07 }
+        window [4.712389, 1.5707963]
+        replant { distance: 0.09, seconds: 0.2, height: 0.07, stride: 0.25 }
       }
     }
     {
@@ -691,8 +751,8 @@ let suitEffectors = concat(
       plant {
         driver: "stride"
         swingWeight: 0
-        window [3.1415925, 6.28]
-        replant { distance: 0.09, seconds: 0.2, height: 0.07 }
+        window [1.5707963, 4.712389]
+        replant { distance: 0.09, seconds: 0.2, height: 0.07, stride: 0.25 }
       }
     }
   ],

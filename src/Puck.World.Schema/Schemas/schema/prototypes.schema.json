@@ -1672,13 +1672,25 @@
                   "default": null
                 },
                 "cadenceBy": {
-                  "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument",
-                  "description": "Scales Cadence each frame by a curve of an earlier driver\u0027s phase, or null to keep it fixed. A stride on planar travel that takes its radians per metre from a curve of the body\u0027s speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does.",
+                  "description": "Scales Cadence each frame by the product of one or more curves, each of an earlier driver\u0027s phase, or null to keep it fixed; authored as one curve or an array of them, as WeightBy is. A stride on planar travel that takes its radians per metre from a curve of the body\u0027s speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does; a second curve of the travel direction shortens it for a sidestep.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument"
+                  },
                   "default": null
                 },
                 "weightBy": {
-                  "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument",
-                  "description": "Sets the level the weight eases toward while the gate holds, from a curve of an earlier driver\u0027s phase clamped to [0, 1], or null for 1. Two drivers reading one stride\u0027s phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step.",
+                  "description": "Sets the level the weight eases toward while the gate holds: the product of one or more curves, each of an earlier driver\u0027s phase and clamped to [0, 1], or null for 1. Authored as one curve or an array of them; a single curve canonicalizes to the array form. Two drivers reading one stride\u0027s phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step; a second curve of the travel direction blends a forward stride with a sidestep and a backpedal the same way, so a cycle authored for each direction plays where the body travels.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument"
+                  },
                   "default": null
                 },
                 "parts": {
@@ -1713,6 +1725,14 @@
                 },
                 "leadSeconds": {
                   "description": "How long, in seconds, an unanswered guess may show (null = DefaultLeadSeconds). Finite and positive; meaningful only with Lead.",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "limit": {
+                  "description": "The largest magnitude an instantaneous signal reads, in the signal\u0027s own units, before its cadence and Dynamics (null = unlimited): a hip that trails an ordinary turn but must not wind itself round a pivot reads its turn rate through a limit, as a body\u0027s own reach bounds how far it leans. Finite and positive; refused on an integrating signal and on a SignalDriverPrefix signal.",
                   "type": [
                     "number",
                     "null"
@@ -1888,6 +1908,14 @@
                         "height": {
                           "description": "The arc\u0027s peak lift, in creation units as Distance is, in [0, MaxHeight].",
                           "type": "number"
+                        },
+                        "stride": {
+                          "description": "The drift that starts a step while the driver runs, in creation units as Distance is, in (0, MaxDistance]; longer than the slip an ordinary stride leaves. Omitted (null), a moving stance holds its point for its whole window.",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "default": null
                         }
                       },
                       "required": [

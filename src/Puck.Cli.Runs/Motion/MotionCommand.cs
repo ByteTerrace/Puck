@@ -1,6 +1,7 @@
 using Puck.World;
 using System.CommandLine;
 using System.Globalization;
+using System.Text.Json;
 
 namespace Puck.Cli.Motion;
 
@@ -85,6 +86,32 @@ public static partial class MotionCommand {
         );
     }
 
+    // Draws and measures a body.bones trace, booting nothing.
+    private static int DrawTrace(string trace, string? output) {
+        var path = Path.GetFullPath(path: trace);
+
+        if (!File.Exists(path: path)) {
+            return CliExit.Refuse(verb: Verb, what: "--trace", why: $"{CliPaths.ToDisplay(fullPath: path)} does not exist");
+        }
+
+        var directory = Path.GetFullPath(path: (output ?? Path.GetDirectoryName(path: path)!));
+
+        try {
+            Directory.CreateDirectory(path: directory);
+
+            var image = Path.Combine(path1: directory, path2: "trace.png");
+            var figures = MotionTrace.Write(imagePath: image, samples: MotionTrace.Read(path: path), title: Path.GetFileName(path: path));
+
+            File.WriteAllText(path: Path.Combine(path1: directory, path2: "trace.txt"), contents: (figures + "\n"));
+            Console.Out.WriteLine(value: figures);
+            Console.Out.WriteLine(value: $"wrote {CliPaths.ToDisplay(fullPath: image)}");
+
+            return CliExit.Success;
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException)) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: path), why: exception.Message.ReplaceLineEndings(replacementText: " "));
+        }
+    }
+
     /// <summary>Creates the <c>motion</c> verb.</summary>
     /// <returns>The command.</returns>
     public static Command Create() {
@@ -95,7 +122,8 @@ public static partial class MotionCommand {
         var listOption = new Option<bool>(name: "--list") { Description = "Print each selected scenario's name, form, stills and note, and boot nothing." };
         var reproduceOption = new Option<bool>(name: "--reproduce") { Description = $"Run everything twice in fresh Worlds; exits 1 for unequal pose or capture hashes, missing camera images, or pixels beyond {MotionReport.MaximumResiduePixels} changed pixels per still and {MotionReport.MaximumResidueLevel} channel level." };
         var outputOption = CliOptions.Output(description: "The directory the stills, sheets, logs and manifest are written to; a kept run directory under the temporary root when omitted.");
-        var worldOption = new Option<string>(name: "--world") { Required = true, Description = "The world to boot: the one whose layout the scenarios (or the route) are written for." };
+        var worldOption = new Option<string>(name: "--world") { Description = "The world to boot: the one whose layout the scenarios (or the route) are written for (required unless --trace is given)." };
+        var traceOption = new Option<string>(name: "--trace") { Description = "Draw and measure a body.bones trace file (one puck.body.bones.v1 line per tick) instead of booting a World: writes trace.png and trace.txt to --output, or beside the trace." };
         var artifactOption = new Option<string>(name: "--world-artifact") { Description = "Run this Puck.World entry assembly instead of the build of the checkout's sources. Never builds." };
         var backendOption = WorldLaunch.BackendOption(description: "The graphics backend the World boots on: auto, directx or vulkan; the document's when omitted.");
         var cacheOption = new Option<string>(name: "--cache-dir") { Description = "The World's device-cache root, shared by both fresh Worlds; its per-user default when omitted. Use a writable lane directory in a sandbox." };
@@ -105,7 +133,7 @@ public static partial class MotionCommand {
         var command = new Command(
             description: "Judge how the Moth moves: run tick-pinned scenarios in a real World and write stills, contact sheets and a manifest.",
             name: Verb
-        ) { routeOption, againstOption, scenariosOption, scenarioOption, listOption, reproduceOption, outputOption, worldOption, artifactOption, backendOption, cacheOption, columnsOption, cellWidthOption, timeoutOption };
+        ) { traceOption, routeOption, againstOption, scenariosOption, scenarioOption, listOption, reproduceOption, outputOption, worldOption, artifactOption, backendOption, cacheOption, columnsOption, cellWidthOption, timeoutOption };
 
         command.Detail(detail: $"""
             Boots the real Puck.World on --world (windowed, always with no physical device, with its own
@@ -144,12 +172,18 @@ public static partial class MotionCommand {
 
         int Invoke(System.CommandLine.ParseResult parseResult, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
+            if (parseResult.GetValue(option: traceOption) is { } trace) {
+                return DrawTrace(output: parseResult.GetValue(option: outputOption), trace: trace);
+            }
+            if (parseResult.GetValue(option: worldOption) is not { } world) {
+                return CliExit.Refuse(verb: Verb, what: "--world", why: "name the world to boot (the one whose layout the scenarios or the route are written for), or pass --trace to draw a trace");
+            }
             if (parseResult.GetValue(option: routeOption) is { } route) {
                 if (parseResult.GetValue(option: listOption) || parseResult.GetValue(option: reproduceOption) ||
                     (parseResult.GetValue(option: scenariosOption) is not null) || ((parseResult.GetValue(option: scenarioOption)?.Length ?? 0) != 0)) {
                     return CliExit.Refuse(verb: Verb, what: "the route selection", why: "--route is separate from still scenarios, --list and --reproduce; it always checks two fresh replay legs.");
                 }
-                return RunRoute(route, parseResult.GetValue(option: outputOption), parseResult.GetRequiredValue(option: worldOption),
+                return RunRoute(route, parseResult.GetValue(option: outputOption), world,
                     parseResult.GetValue(option: artifactOption), parseResult.GetValue(option: againstOption), parseResult.GetValue(option: backendOption),
                     parseResult.GetValue(option: cacheOption), parseResult.GetValue(option: timeoutOption), cancellationToken);
             }
@@ -167,7 +201,7 @@ public static partial class MotionCommand {
             scenariosPath: parseResult.GetValue(option: scenariosOption),
             timeoutSeconds: parseResult.GetValue(option: timeoutOption),
             worldArtifact: parseResult.GetValue(option: artifactOption),
-            worldPath: parseResult.GetRequiredValue(option: worldOption)
+            worldPath: world
             );
         }
     }

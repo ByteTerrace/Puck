@@ -157,7 +157,6 @@ template shipFlight(kit = "ship", cruise = 60, boost = 4, taxi = 4, approach = 2
         obstruction: contactLatch
         embedEscape: embeddedEscape
         groundSnap: 0.3
-        facingSnap: false
         holds [
           {
             name: "landed"
@@ -237,7 +236,6 @@ template shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn 
         obstruction: contactLatch
         embedEscape: embeddedEscape
         groundSnap: 0.3
-        facingSnap: false
         holds [
           {
             name: "space"

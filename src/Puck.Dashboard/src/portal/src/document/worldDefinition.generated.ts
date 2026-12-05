@@ -1721,13 +1721,13 @@ export type CreationDriverDocument = {
    */
   dynamics?: string | null;
   /**
-   * Scales Cadence each frame by a curve of an earlier driver's phase, or null to keep it fixed. A stride on planar travel that takes its radians per metre from a curve of the body's speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does.
+   * Scales Cadence each frame by the product of one or more curves, each of an earlier driver's phase, or null to keep it fixed; authored as one curve or an array of them, as WeightBy is. A stride on planar travel that takes its radians per metre from a curve of the body's speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does; a second curve of the travel direction shortens it for a sidestep.
    */
-  cadenceBy?: CreationDriverCurveDocument | null;
+  cadenceBy?: (CreationDriverCurveDocument | null)[] | null;
   /**
-   * Sets the level the weight eases toward while the gate holds, from a curve of an earlier driver's phase clamped to [0, 1], or null for 1. Two drivers reading one stride's phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step.
+   * Sets the level the weight eases toward while the gate holds: the product of one or more curves, each of an earlier driver's phase and clamped to [0, 1], or null for 1. Authored as one curve or an array of them; a single curve canonicalizes to the array form. Two drivers reading one stride's phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step; a second curve of the travel direction blends a forward stride with a sidestep and a backpedal the same way, so a cycle authored for each direction plays where the body travels.
    */
-  weightBy?: CreationDriverCurveDocument | null;
+  weightBy?: (CreationDriverCurveDocument | null)[] | null;
   /**
    * The driver's mask: ids of the creation's parts (CreationPartDocument). The driver's swings, slides and clip poses play only on shapes those parts cover, and a replacing driver reduces earlier drivers only there. Null is the shapes the driver itself poses.
    */
@@ -1744,6 +1744,10 @@ export type CreationDriverDocument = {
    * How long, in seconds, an unanswered guess may show (null = DefaultLeadSeconds). Finite and positive; meaningful only with Lead.
    */
   leadSeconds?: number | null;
+  /**
+   * The largest magnitude an instantaneous signal reads, in the signal's own units, before its cadence and Dynamics (null = unlimited): a hip that trails an ordinary turn but must not wind itself round a pivot reads its turn rate through a limit, as a body's own reach bounds how far it leans. Finite and positive; refused on an integrating signal and on a SignalDriverPrefix signal.
+   */
+  limit?: number | null;
 };
 
 export type CreationEffectorDocument = {
@@ -1952,6 +1956,10 @@ export type CreationReplantDocument = {
    * The arc's peak lift, in creation units as Distance is, in [0, MaxHeight].
    */
   height: number;
+  /**
+   * The drift that starts a step while the driver runs, in creation units as Distance is, in (0, MaxDistance]; longer than the slip an ordinary stride leaves. Omitted (null), a moving stance holds its point for its whole window.
+   */
+  stride?: number | null;
 };
 
 export type CreationSoundDocument = {
@@ -9127,6 +9135,21 @@ export type WorldFaceRoutes = {
   closes?: boolean;
 };
 
+export type WorldFacing = {
+  /**
+   * How fast the heading turns toward the travel, radians per second; zero turns it at once.
+   */
+  rate?: number;
+  /**
+   * The planar speed, world units per second, below which the heading turns at once whatever Rate says, as a body starting from standing faces its push before its first step. Zero (the default) never does.
+   */
+  atOnceBelow?: number;
+  /**
+   * How the body turns round when pushed back against its heading at speed, or null (the default) to turn at Rate whatever the angle.
+   */
+  turnAround?: WorldTurnAround | null;
+};
+
 export type WorldFarProduct = {
   /**
    * The side, in metres, of the cells the product gathers its vertices into, so its finest level holds about two triangles a cell of surface; its coarser levels, which a far view's draws choose between by the pixels they cover, stay within multiples of it. Within [0.01, 1024]. Absent is one metre.
@@ -11553,9 +11576,9 @@ export type WorldMotion = {
    */
   moveFrame?: MotionMoveFrame;
   /**
-   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.
+   * Under a frame that submits world axes only (SubmitsWorldAxes): how the body's heading turns toward the way it is pushed while nothing else faces it — see WorldFacing. Omitted (null), only the Turn and Face roles and a faced point turn it.
    */
-  facingSnap?: boolean;
+  facing?: WorldFacing | null;
   /**
    * The ordered list of what may hold this body — see WorldHold — read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.
    */
@@ -18156,6 +18179,29 @@ export type WorldTurn = {
    * The drive pitch clamp (radians): how far the flying variant's facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.
    */
   maxPitch?: number | null;
+};
+
+export type WorldTurnAround = {
+  /**
+   * The body timer register the move runs on; the body declares it.
+   */
+  timer: string;
+  /**
+   * The angle, radians in (0, π], between the push and the heading past which a push turns the body round.
+   */
+  beyond: number;
+  /**
+   * The planar speed, world units per second and scaled with the body as its speed is, at or above which the body turns round rather than turning at the facing's rate. Zero turns round from standing too.
+   */
+  above?: number;
+  /**
+   * How long the body brakes holding its heading before it pivots, seconds; zero pivots at once.
+   */
+  skid?: number;
+  /**
+   * How long the pivot takes, seconds; positive. A step that ends inside it turns the heading through its share of the remaining angle, so the last step lands it on the push.
+   */
+  spin?: number;
 };
 
 export type WorldUpTurnRates = {
