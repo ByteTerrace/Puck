@@ -95,6 +95,7 @@ The owner's priorities, in order, are velocity, code quality and feature expansi
 ### Builds and deploys
 
 - Every project stays in the build.
+- Dependencies are bumped regularly (owner): each landing window merges the open dependency-update branches (Dependabot's and the `Update dependencies` workflow's) whose build passes, and a bump that breaks something is fixed in that window, not left open.
 - Hosted machines install and update their World through Puck's own launcher and updater on a signed channel and run it as a host service; no containers. The provider's token and storage access live in its provider project, never in scripts on the machine.
 - Every push to `main` deploys. Every deploy is development until the owner says otherwise. Production deploys the official world (`worlds/official`, importing `worlds/gallery`).
 
