@@ -600,7 +600,10 @@ internal static class SdfMeshBakeReport {
     /// ran (its estimate, <see cref="SdfGpuWorkReadback"/>), the time its timestamps measured, whether the estimate came
     /// from the rate's prior because no job of the kind had been measured yet, and the operations its lattices' fields
     /// walk, each by its share of the job's walks (an operation's instructions times the walks the lattices take: a sample
-    /// each, more for a gradient or a search). <c>puck bench startup --bake</c> reads these lines.</summary>
+    /// each, more for a gradient or a search), and the instructions its lattices' instance masks leave visible:
+    /// <c>masked-instructions</c> sums each lattice's selected instances' and world segments' instructions, and
+    /// <c>masked-work</c> weights each by the lattice's samples and taps. <c>puck bench startup --bake</c> reads these
+    /// lines.</summary>
     /// <param name="residencyId">The bake's own identifier.</param>
     /// <param name="batch">The job's lattices.</param>
     /// <param name="program">The program the job sampled.</param>
@@ -612,16 +615,17 @@ internal static class SdfMeshBakeReport {
         if (Output is not { } output) { return; }
 
         var ratio = (((gpu is { } measured) && (estimate > 0.0)) ? (measured / estimate) : (double?)null);
+        var mix = OperationMix(batch: batch, program: program);
 
-        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] job residency-id={residencyId} lattices={batch.Lattices.Length} samples={batch.Samples} work={batch.GpuWork} estimate-ms={(estimate * 1e3):0.0000} gpu-ms={((gpu is { } seconds) ? (seconds * 1e3).ToString(format: "0.0000", provider: CultureInfo.InvariantCulture) : "none")} priced={(pricedFromPrior ? "prior" : "measured")} ratio={((ratio is { } value) ? value.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "none")} ops=[{OperationMix(batch: batch, program: program)}]"));
+        Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] job residency-id={residencyId} lattices={batch.Lattices.Length} samples={batch.Samples} work={batch.GpuWork} estimate-ms={(estimate * 1e3):0.0000} gpu-ms={((gpu is { } seconds) ? (seconds * 1e3).ToString(format: "0.0000", provider: CultureInfo.InvariantCulture) : "none")} priced={(pricedFromPrior ? "prior" : "measured")} ratio={((ratio is { } value) ? value.ToString(format: "G4", provider: CultureInfo.InvariantCulture) : "none")} masked-instructions={mix.Instructions} masked-work={mix.Work} ops=[{mix.Text}]"));
     }
 
     // The operations a job's lattices walk, most walks first: each operation's share of the job's walks, the first
     // MixedMost named and the rest summed as other. A shape names its type, since one shape's distance costs many
     // another's.
-    private static string OperationMix(SdfMeshBakeBatch batch, SignedDistance.SdfProgram program) {
+    private static (string Text, long Instructions, long Work) OperationMix(SdfMeshBakeBatch batch, SignedDistance.SdfProgram program) {
         var walks = new Dictionary<(SignedDistance.SdfOp Op, int Shape), long>();
-        var total = 0L;
+        var (total, masked) = (0L, 0L);
 
         foreach (var lattice in batch.Lattices) {
             var weight = (((long)lattice.Samples) * lattice.GpuTapsPerSample);
@@ -629,15 +633,16 @@ internal static class SdfMeshBakeReport {
             foreach (var (operation, count) in OperationsOf(program: program, lattice: in lattice)) {
                 walks[operation] = (walks.GetValueOrDefault(key: operation) + (count * weight));
                 total += (count * weight);
+                masked += count;
             }
         }
-        if (total == 0L) { return string.Empty; }
+        if (total == 0L) { return (string.Empty, masked, total); }
 
         var ordered = walks.OrderByDescending(keySelector: static entry => entry.Value).ToArray();
         var named = ordered.Take(count: MixedMost).Select(selector: entry => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{OperationName(operation: entry.Key)}:{((100.0 * entry.Value) / total):0.0}"));
         var rest = ordered.Skip(count: MixedMost).Sum(selector: static entry => entry.Value);
 
-        return string.Join(separator: ',', values: ((rest > 0L) ? named.Append(element: string.Create(provider: CultureInfo.InvariantCulture, handler: $"other:{((100.0 * rest) / total):0.0}")) : named));
+        return (string.Join(separator: ',', values: ((rest > 0L) ? named.Append(element: string.Create(provider: CultureInfo.InvariantCulture, handler: $"other:{((100.0 * rest) / total):0.0}")) : named)), masked, total);
     }
 
     // The operations a job line names before it sums the rest.
