@@ -427,8 +427,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind CacheSlots = Registry.Declare(name: "sdf.mesh-gi.cache-slots", unit: "slots", workClass: WorkClass.Pacing);
     /// <summary>Counts the holds of the gate the probe caches' upkeep took, each visiting a bounded run of slots.</summary>
     public static readonly WorkKind CacheSteps = Registry.Declare(name: "sdf.mesh-gi.cache-steps", unit: "holds", workClass: WorkClass.Pacing);
-    /// <summary>Counts the probe cache tables a write had to allocate under the gate because none was reserved ahead of
-    /// it: zero while the upkeep reserves each growth before a landing needs it.</summary>
+    /// <summary>Counts the probe cache writes refused because the table they needed was not reserved ahead of them, or
+    /// because a growth would have lengthened a chain still draining: each leaves its cell owed and the upkeep reserving
+    /// the table, and stays zero while the upkeep reserves each growth before a landing needs it.</summary>
     public static readonly WorkKind CacheTablesUnreserved = Registry.Declare(name: "sdf.mesh-gi.cache-tables-unreserved", unit: "tables", workClass: WorkClass.Pacing);
     /// <summary>Gets the most top-level entries one scene build made since the peaks were last cleared.</summary>
     public static readonly WorkKind PeakEntries = Registry.DeclarePeak(name: "sdf.mesh-gi.peak.entries", unit: "entries", workClass: WorkClass.Pacing);
