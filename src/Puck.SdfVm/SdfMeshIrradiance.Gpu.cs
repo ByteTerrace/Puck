@@ -73,7 +73,7 @@ public sealed partial class SdfMeshIrradiance {
     // once the worker has stopped (ReleaseScene), so no client's retirement frees a buffer the worker reads.
     private SdfMeshProbeGpuWork.Answers GpuAnswer => (m_gpuAnswer ??= new SdfMeshProbeGpuWork.Answers(allocator: m_allocator));
     private uint[] m_gpuFresh = [];
-    // The candidate each row of a selection answers for (ListGpu).
+    // The candidate each row of a selection answers for (List).
     private int[] m_gpuSelectRows = [];
     // The selection's header and change rows (SelectionRows), rewritten in place while their length holds.
     private Vector4[] m_gpuSelectionRows = [];
@@ -154,86 +154,6 @@ public sealed partial class SdfMeshIrradiance {
         }
     }
     private const uint NoGpuHits = uint.MaxValue;
-
-    private bool ListGpu(in Snapshot snapshot, bool all, List<Candidate> candidates, bool interleave) {
-        var layout = snapshot.Layout;
-        using var hold = m_blocks.Enter();
-        VolumeWords records;
-        lock (m_gate) {
-            if (!Stands(in snapshot)) { throw new OperationCanceledException(); }
-            records = m_volume;
-        }
-        FitGpuHits(layout: layout);
-        TrimGpuHits(layout: layout, lows: snapshot.Lows);
-        var now = Time.GetTimestamp();
-        candidates.Clear();
-        var deferred = false;
-        var placements = 0;
-        var untouched = 0;
-        // Only a probe published into the current slot can carry its hits into a relight.
-        for (var level = layout.Finest; level < m_levels.Length; level++) {
-            var low = snapshot.Lows[level];
-            var dims = layout.DimsOf(level);
-            var spacing = layout.SpacingOf(level);
-            for (var z = low.Z; z < low.Z + dims.Z; z++) {
-                for (var y = low.Y; y < low.Y + dims.Y; y++) {
-                    for (var x = low.X; x < low.X + dims.X; x++) {
-                        var present = m_levels[level].Cache.TryGetValue((x, y, z), out var probe, hold: in hold);
-                        var center = new Vector3(x + .5f, y + .5f, z + .5f) * spacing;
-                        var slot = layout.OffsetOf(level) + SlotOf(x, y, z, dims);
-                        var written = records.Holds(slot, (x, y, z));
-                        var phase = ProbePhase(x, y, z);
-                        var token = written && m_hitOwners.TryGetValue((level, (x, y, z)), out var owner) && owner.Token == probe.GpuToken ? probe.GpuToken : 0;
-                        var change = ChangeOf(in probe, snapshot.Lighting, spacing, center, snapshot.Scene, m_inputChanges);
-                        var age = !present || change == InputChange.None ? 0 : (float)Time.GetElapsedTime(StaleSince(probe.Lighting, in snapshot), now).TotalSeconds;
-                        var bound = SdfMeshProbeRelight.AgeBoundOf(level, snapshot.AgeTarget);
-                        var (visible, read) = Readable(cell: (x, y, z), center: center, level: level, snapshot: in snapshot, spacing: spacing);
-                        var deadline = (read ? DeadlineOf(changed: (change != InputChange.None), level: level, lighting: probe.Lighting, present: present, snapshot: in snapshot) : long.MaxValue);
-                        var required = !written || token == 0 || probe.Geometry != snapshot.Geometry;
-                        var owed = !all && OwedAfterJump(in probe, present, center, spacing, in snapshot);
-                        if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, phase, now, ref deferred)) {
-                            NoteDeferred(deadline: deadline);
-                            continue;
-                        }
-                        if (DefersUnread(all: all, read: read)) { continue; }
-                        var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
-                        var (trace, check) = ClassifyHits(center: center, placements: ref placements, present: present, probe: in probe, snapshot: in snapshot, spacing: spacing, token: token, untouched: ref untouched);
-                        candidates.Add(new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: present ? probe.LitAt : 0, Trace: trace, ValidateHits: check,
-                            Overdue: bound > 0 && age >= bound, Stale: present && change != InputChange.None, Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible,
-                            Seen: owed, Unread: !read, Deadline: deadline));
-                    }
-                }
-            }
-        }
-        Counters.Add(kind: ChangedPlacements, amount: placements);
-        Counters.Add(kind: UnchangedReach, amount: untouched);
-        OrderCandidates(candidates, all);
-        return deferred;
-    }
-    // Classifies a listed cell's hits before anything is charged for it (the device half of Affected): a trace where it has
-    // no hits it can use (no probe, or no owned hit slot) or a change since its geometry meets the region its placement
-    // searches; a relight where its hits are current, or no change since reaches their recorded reach; otherwise a check,
-    // which a relight batch's device selection answers (SelectBatch) and which is priced as a relight until it answers.
-    private static (bool Trace, bool Check) ClassifyHits(bool present, ulong token, in ProbeData probe, Vector3 center, Vector3 spacing, in Snapshot snapshot, ref int placements, ref int untouched) {
-        if (!present || (token == 0UL)) { return (true, false); }
-        if (probe.Geometry == snapshot.Geometry) { return (false, false); }
-
-        var placement = ((1.5f * spacing) + new Vector3(value: SdfMeshIrradianceProbe.Clearance));
-
-        if (MeetsChange(changes: snapshot.Changes, high: (center + placement), low: (center - placement), since: probe.Geometry)) {
-            placements++;
-            return (true, false);
-        }
-
-        var origin = (center + probe.Offset);
-        var reach = new Vector3(value: Extended(reach: probe.Reach));
-
-        if (!MeetsChange(changes: snapshot.Changes, high: (origin + reach), low: (origin - reach), since: probe.Geometry)) {
-            untouched++;
-            return (false, false);
-        }
-        return (false, true);
-    }
 
     // Asks the device whether a batch's check entries (ClassifyHits) keep their hits, for the batch granted time to land,
     // and answers how many it turned into traces, which the caller charges to the trace bank (ChargeTraces).

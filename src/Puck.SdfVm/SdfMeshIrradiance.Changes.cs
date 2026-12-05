@@ -70,32 +70,25 @@ public sealed partial class SdfMeshIrradiance {
     }
     private readonly record struct ChangeNode(Vector3 Low, Vector3 High, int Escape, bool Leaf);
 
-    // Whether a probe traced against an earlier geometry may have other hits or another placement under the current
-    // one: some draw a change since added or removed lies in the region its placement searches, or meets one of its
-    // rays before the hit the ray recorded. A probe no change can reach keeps its hits, which a trace would reproduce.
+    // Answers a listing's check (ClassifyHits) on the CPU: whether a change since the probe's geometry meets one of its
+    // rays before the hit the ray recorded, so the probe may have other hits under the current geometry. The check comes
+    // only after ClassifyHits proved its placement clear of every change and found its geometry within the remembered
+    // ones, none of which reaches every probe. A probe no change's leaf meets keeps its hits, which a trace would reproduce.
     // KEEP IN SYNC with sdf-probe-select, which answers the same on the GPU from the rows SelectionRows packs.
     private static bool Affected(in ProbeData probe, (int X, int Y, int Z) cell, Vector3 spacing, Layout layout, in Snapshot snapshot) {
-        var changes = snapshot.Changes;
-
-        if ((changes.Length == 0) || (probe.Geometry < (changes[0].Geometry - 1))) { return true; }
-
-        var centre = (new Vector3(x: (cell.X + 0.5f), y: (cell.Y + 0.5f), z: (cell.Z + 0.5f)) * spacing);
-        var placement = ((1.5f * spacing) + new Vector3(value: SdfMeshIrradianceProbe.Clearance));
-        var origin = (centre + probe.Offset);
+        var origin = ((new Vector3(x: (cell.X + 0.5f), y: (cell.Y + 0.5f), z: (cell.Z + 0.5f)) * spacing) + probe.Offset);
         var hits = probe.HitWords;
         var reach = Extended(probe.Reach);
 
-        foreach (var (geometry, tree) in changes) {
+        foreach (var (geometry, tree) in snapshot.Changes) {
             if (geometry <= probe.Geometry) { continue; }
-            if (tree is null) { return true; }
 
-            var nodes = tree.Nodes;
+            var nodes = tree!.Nodes;
 
             for (var at = 0; (at < nodes.Length);) {
                 ref readonly var node = ref nodes[at];
-                var placed = SdfBoundAlgebra.BoxesMeet(high: node.High, low: node.Low, otherHigh: (centre + placement), otherLow: (centre - placement));
 
-                if (!placed && !Near(high: node.High, low: node.Low, origin: origin, radius: reach)) {
+                if (!Near(high: node.High, low: node.Low, origin: origin, radius: reach)) {
                     at = node.Escape;
                     continue;
                 }
@@ -103,7 +96,7 @@ public sealed partial class SdfMeshIrradiance {
                     at++;
                     continue;
                 }
-                if (placed || RaysMeet(high: node.High, hits: hits, limit: layout.Reach, low: node.Low, origin: origin)) { return true; }
+                if (RaysMeet(high: node.High, hits: hits, limit: layout.Reach, low: node.Low, origin: origin)) { return true; }
                 at = node.Escape;
             }
         }

@@ -189,7 +189,7 @@ change advances the geometry version (`AdvanceGeometry`), and then:
 - `Batch` drops the batch's results under the gate when `Stands` fails, after both its trace and its relight have
   run (the `if (!Stands(snapshot: in snapshot))` before landing);
 - `RelightGpu` drops the batch before handing its relight over, when the trace landed but the scene moved;
-- `ListGpu` throws on a moved scene, ending the listing;
+- `List` throws on a moved scene, ending the listing;
 - `SdfMeshProbeGpuWork.TryTake` cancels a queued query whose scene or publication the volume no longer keeps
   (`KeepsGpuScene`, `KeepsGpuCommit`) *(code)*.
 
@@ -282,7 +282,7 @@ the floor-to-detail swap every boot pays at about 45 to 60 s, a whole-window ret
    near the hall retraces the hall's probes and not the valley's.
 2. **A probe's own geometry version decides, not the volume's.** A batch traced under geometry *n* that lands under
    *n + 1* is still a correct measurement of *n*; landing it with its version and letting the next selection's
-   change test decide whether it retraces keeps the work instead of dropping it (`Batch`, `RelightGpu`, `ListGpu`,
+   change test decide whether it retraces keeps the work instead of dropping it (`Batch`, `RelightGpu`, `List`,
    the query cancellation in `TryTake`).
 3. **Local cubes kept across changes they do not reach.** A point light's shadow segments from a probe's hits are
    tested against the change boxes as the rays are (`Affected` already extends rays by the sheet thickness); a probe

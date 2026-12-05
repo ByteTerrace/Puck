@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 //
 // Invariant: no hold of the gate either task takes spans a scan of a window or a table, so a frame's staging, which
 // takes the same gate, never waits on one. Enforced here and in ProbeCache: a refill lists its cells outside the gate,
-// reading the volume's words under a hold of the reader epochs as the worker's listing does (ListGpu), and writes what
+// reading the volume's words under a hold of the reader epochs as the worker's listing does (List), and writes what
 // it composed RefillStepCells cells a hold; a cache's upkeep visits ProbeCache.StepSlots slots a hold and allocates its
 // tables outside the gate (ProbeCache.Upkeep).
 public sealed partial class SdfMeshIrradiance {

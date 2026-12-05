@@ -3247,10 +3247,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         m_listDeferred = 0;
         BeginDebt();
-        if (GpuTrace is not null) { return ListGpu(all: all, candidates: candidates, interleave: interleave, snapshot: in snapshot); }
         var stale = false;
         var layout = snapshot.Layout;
         var lighting = snapshot.Lighting;
+        // On the device a probe's hits live in the hit cache, usable only while it owns its slot, and a check is answered
+        // by the batch's device selection (SelectBatch); on the CPU they live in the probe's block and a check is answered
+        // here (Affected).
+        var device = (GpuTrace is not null);
         // The hold opens before the words are taken, so a replacement cannot free them while this list reads them.
         using var hold = m_blocks.Enter();
         VolumeWords records;
@@ -3258,7 +3261,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (!Stands(snapshot)) { throw new OperationCanceledException(); }
             records = m_volume;
         }
+        if (device) {
+            FitGpuHits(layout: layout);
+            TrimGpuHits(layout: layout, lows: snapshot.Lows);
+        }
         var now = Time.GetTimestamp();
+        var placements = 0;
+        var untouched = 0;
 
         candidates.Clear();
         for (var level = layout.Finest; (level < m_levels.Length); level++) {
@@ -3266,38 +3275,71 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var low = snapshot.Lows[level];
             var dims = layout.DimsOf(level: level);
             var spacing = layout.SpacingOf(level: level);
+            var bound = SdfMeshProbeRelight.AgeBoundOf(level: level, target: snapshot.AgeTarget);
 
             for (var z = low.Z; (z < (low.Z + dims.Z)); z++) {
                 for (var y = low.Y; (y < (low.Y + dims.Y)); y++) {
                     for (var x = low.X; (x < (low.X + dims.X)); x++) {
                         var present = cache.TryGetValue(key: (x, y, z), value: out var probe, hold: in hold);
-                        var trace = (!present || ((probe.Geometry != snapshot.Geometry) && Affected(cell: (x, y, z), layout: layout, probe: in probe, snapshot: in snapshot, spacing: spacing)));
-                        var rebase = (present && !trace && (probe.Geometry != snapshot.Geometry));
+                        var written = records.Holds(slot: (layout.OffsetOf(level) + SlotOf(x, y, z, dims)), cell: (x, y, z));
+                        // On the device only a probe published into the current slot can carry its hits into a relight; on
+                        // the CPU its block holds them whether or not its record is written.
+                        var usable = (present && (!device || (written && m_hitOwners.TryGetValue(key: (level, (x, y, z)), value: out var owner) && (owner.Token == probe.GpuToken))));
                         var center = (new Vector3(x: (x + 0.5f), y: (y + 0.5f), z: (z + 0.5f)) * spacing);
                         var change = ChangeOf(in probe, lighting, spacing, center, snapshot.Scene, m_inputChanges);
-                        var current = change == InputChange.None;
-                        var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
+                        var current = (change == InputChange.None);
                         var age = ((!present || current) ? 0 : (float)Time.GetElapsedTime(StaleSince(lighting: probe.Lighting, snapshot: in snapshot), now).TotalSeconds);
-                        var bound = SdfMeshProbeRelight.AgeBoundOf(level: level, target: snapshot.AgeTarget);
                         var (visible, read) = Readable(cell: (x, y, z), center: center, level: level, snapshot: in snapshot, spacing: spacing);
                         var deadline = (read ? DeadlineOf(changed: !current, level: level, lighting: probe.Lighting, present: present, snapshot: in snapshot) : long.MaxValue);
-                        var slot = layout.OffsetOf(level) + SlotOf(x, y, z, dims);
-                        var required = trace || rebase || !Holds(records.Words[(slot * SdfMeshIrradianceProbe.ProbeWords)..], (x, y, z));
+                        var required = (!usable || !written || (probe.Geometry != snapshot.Geometry));
                         var owed = (!all && OwedAfterJump(center: center, present: present, probe: in probe, snapshot: in snapshot, spacing: spacing));
                         if (!required && !owed && !OwesRelight(in probe, change, in snapshot, all, interleave, level, age, bound, ProbePhase(x, y, z), now, ref stale)) {
                             NoteDeferred(deadline: deadline);
                             continue;
                         }
                         if (DefersUnread(all: all, read: read)) { continue; }
+                        var (trace, check) = ClassifyHits(center: center, placements: ref placements, probe: in probe, snapshot: in snapshot, spacing: spacing, untouched: ref untouched, usable: usable);
+                        if (check && !device) {
+                            trace = Affected(cell: (x, y, z), layout: layout, probe: in probe, snapshot: in snapshot, spacing: spacing);
+                            check = false;
+                        }
+                        var priority = ProbePriority((x, y, z), low, center, snapshot.Camera, spacing);
                         candidates.Add(item: new Candidate(Cell: (x, y, z), Band: priority.Band, Morton: priority.Morton, Level: level, LitAt: (present ? probe.LitAt : 0L), Trace: trace,
-                            Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved), Visible: visible, Seen: owed,
-                            Unread: !read, Deadline: deadline));
+                            ValidateHits: check, Overdue: ((bound > 0) && (age >= bound)), Stale: (present && !current), Urgency: AgePriority(age, bound, visible, probe.Moved),
+                            Visible: visible, Seen: owed, Unread: !read, Deadline: deadline));
                     }
                 }
             }
         }
+        Counters.Add(kind: ChangedPlacements, amount: placements);
+        Counters.Add(kind: UnchangedReach, amount: untouched);
         OrderCandidates(all: all, candidates: candidates);
         return stale;
+    }
+    // Classifies a listed cell's hits before anything is charged for it: a trace where it has no hits it can use, or a
+    // change since its geometry meets the region its placement searches; a relight where its hits are current, or no
+    // change since reaches their recorded reach; otherwise a check, which asks whether a change meets one of its rays
+    // before its recorded hit (Affected on the CPU, the batch's device selection on the device, priced as a relight until
+    // it answers).
+    private static (bool Trace, bool Check) ClassifyHits(bool usable, in ProbeData probe, Vector3 center, Vector3 spacing, in Snapshot snapshot, ref int placements, ref int untouched) {
+        if (!usable) { return (true, false); }
+        if (probe.Geometry == snapshot.Geometry) { return (false, false); }
+
+        var placement = ((1.5f * spacing) + new Vector3(value: SdfMeshIrradianceProbe.Clearance));
+
+        if (MeetsChange(changes: snapshot.Changes, high: (center + placement), low: (center - placement), since: probe.Geometry)) {
+            placements++;
+            return (true, false);
+        }
+
+        var origin = (center + probe.Offset);
+        var reach = new Vector3(value: Extended(reach: probe.Reach));
+
+        if (!MeetsChange(changes: snapshot.Changes, high: (origin + reach), low: (origin - reach), since: probe.Geometry)) {
+            untouched++;
+            return (false, false);
+        }
+        return (false, true);
     }
     private void OrderCandidates(List<Candidate> candidates, bool all) {
         Counters.Add(kind: UnreadDeferred, amount: m_listDeferred);
@@ -3334,7 +3376,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     // Invariant: the readiness verdict judges exactly the probes the worker relights outside a drain: a listing gives a
     // deadline (DeadlineOf) only to a probe a reader can read, since it relights no other (DefersUnread), whose age grows
     // with the wall clock until a reader comes and would call the volume behind while every probe a view reads is within
-    // its bound. Both listings (List, ListGpu) decide readability here.
+    // its bound. The listing (List) decides readability here.
     private static (bool Visible, bool Read) Readable(in Snapshot snapshot, int level, (int X, int Y, int Z) cell, Vector3 center, Vector3 spacing) {
         var visible = InAnyView(center: center, reach: 0f, snapshot: in snapshot, spacing: spacing);
 
