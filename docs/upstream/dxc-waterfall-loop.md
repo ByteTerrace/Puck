@@ -40,7 +40,9 @@ with no side effect, which the optimizer assumes terminates, so it takes the tes
 
 **What Puck does about it.** Such a loop keeps every lane in it and exits on a wave-uniform value: the
 least pending value (`WaveActiveMin`), with each lane's own match folded into the wave operations
-(`puckCountDetail` in `ShaderWorkCounters`, `sampleScreenSource` in `sdf-environment.hlsli`). The
+(`puckCountDetail` in `ShaderWorkCounters`, `sampleScreenSource` in `sdf-environment.hlsli`). Each
+iteration retires at least one lane, so the loop is also bounded by `WaveGetLaneCount()` iterations
+and ends on any device even if its wave operations misbehave. The
 [rendering skill](../../.claude/skills/rendering/SKILL.md#editing-kernels) lists the form as a
 driver hazard. The uniform form costs one more wave operation an iteration, so Puck keeps it after an
 upstream fix too, and this page goes when the fix ships.

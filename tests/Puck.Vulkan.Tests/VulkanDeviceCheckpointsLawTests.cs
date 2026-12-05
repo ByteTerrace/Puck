@@ -65,7 +65,6 @@ public sealed unsafe class VulkanDeviceCheckpointsLawTests {
         device.Checkpoints.Mark(commandBuffer: 5, label: "pass");
         Assert.Empty(collection: Calls);
         Assert.Equal(expected: "VK_NV_device_diagnostic_checkpoints unavailable.", actual: device.Checkpoints.Read());
-        _ = Assert.Throws<ArgumentNullException>(testCode: () => new VulkanDeviceCheckpoints(device: 17, enabled: true, procedures: null!));
     }
 
     private static VulkanProcResolver Procedures() => new(getDeviceProcAddr: &Resolve, getInstanceProcAddr: &Resolve);

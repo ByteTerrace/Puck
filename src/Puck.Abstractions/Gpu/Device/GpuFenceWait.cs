@@ -32,11 +32,21 @@ public interface IGpuFenceSlices {
 /// state and the fence. While the device is not removed the wait goes on, and each <see cref="ReportEvery"/> it writes
 /// one stall line naming the fence, the waiting thread, how long it has waited and, for a fence that counts values,
 /// its completed value and how long that has stood still.</para>
-/// <para>The host cannot tell one long submission from a queue waiting on a value nothing will signal (a deadlock in
-/// Puck's own synchronization): both leave the fence unmoved, and neither is a loss the operating system resets. The
-/// stall line says which fence and since when, and the wait goes on; whoever reads the log decides.</para>
+/// <para>The fence alone cannot tell one long submission from a queue waiting on a value nothing will signal (a deadlock
+/// in Puck's own synchronization): both leave it unmoved, and neither is a loss the operating system resets. So after
+/// each stall line the waiting thread asks its witnesses (<see cref="Witness"/>), the owners of work it put on the queue,
+/// to name what they still have in flight there and whether each piece has finished: a piece submitted ahead of the
+/// waited value that has not finished is a long submission, and a queue whose earlier work has all finished while the
+/// value stays unmoved is waiting on something else. The wait goes on either way.</para>
 /// </summary>
 public static class GpuFenceWait {
+    // The witnesses of every thread, each with the thread that registered it, which alone asks it, or EveryThread for one
+    // every thread's stalled wait asks (Witness).
+    private static readonly List<(int Thread, Action Report)> Witnesses = [];
+    private static readonly Lock WitnessGate = new();
+    // The thread a witness every thread asks is registered under: no managed thread's id, which starts at one.
+    private const int EveryThread = 0;
+
     /// <summary>The longest one slice blocks before the device's removed state is read again: one second, within the
     /// two seconds Windows' timeout detection allows a device before removing it.</summary>
     public static readonly TimeSpan Slice = TimeSpan.FromSeconds(seconds: 1);
@@ -77,7 +87,51 @@ public static class GpuFenceWait {
                     stillFor: Stopwatch.GetElapsedTime(startingTimestamp: movedAt, endingTimestamp: now),
                     waited: Stopwatch.GetElapsedTime(startingTimestamp: began, endingTimestamp: now)
                 ));
+                AskWitnesses();
             }
+        }
+    }
+    /// <summary>Registers a report a stalled wait runs after each of its stall lines: the work the reporter has in flight
+    /// on the device's queue and how far it has got. By default the report is the calling thread's: it runs on that
+    /// thread alone, inside its wait, so it may read what only that thread writes. A report every thread's stalled wait
+    /// runs (<paramref name="everyThread"/>), such as a device's queue breadcrumbs (<see cref="GpuQueueBreadcrumbs"/>),
+    /// runs on whichever thread waits, so it reads only what any thread may read. A report that throws is
+    /// skipped.</summary>
+    /// <param name="report">Writes the reporter's lines to the engine's diagnostics.</param>
+    /// <param name="everyThread">Whether every thread's stalled wait runs the report, rather than only the calling
+    /// thread's.</param>
+    /// <returns>The registration, which disposing withdraws; any thread may dispose it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="report"/> is <see langword="null"/>.</exception>
+    public static IDisposable Witness(Action report, bool everyThread = false) {
+        ArgumentNullException.ThrowIfNull(argument: report);
+
+        var entry = (Thread: (everyThread ? EveryThread : Environment.CurrentManagedThreadId), Report: report);
+
+        lock (WitnessGate) { Witnesses.Add(item: entry); }
+
+        return new Withdrawal(entry: entry);
+    }
+
+    // Runs the witnesses every thread asks and the calling thread's own, in the order they registered, from a copy taken
+    // under the gate, so one may withdraw itself as it reports.
+    private static void AskWitnesses() {
+        var thread = Environment.CurrentManagedThreadId;
+        Action[] reports;
+
+        lock (WitnessGate) { reports = [.. Witnesses.Where(predicate: entry => ((entry.Thread == thread) || (entry.Thread == EveryThread))).Select(selector: entry => entry.Report)]; }
+        foreach (var report in reports) {
+            try { report(); } catch (Exception) {
+                // A witness only describes; the wait it reports on goes on whatever it met.
+            }
+        }
+    }
+
+    private sealed class Withdrawal((int Thread, Action Report) entry) : IDisposable {
+        private int m_withdrawn;
+
+        public void Dispose() {
+            if (Interlocked.Exchange(location1: ref m_withdrawn, value: 1) != 0) { return; }
+            lock (WitnessGate) { _ = Witnesses.Remove(item: entry); }
         }
     }
 
