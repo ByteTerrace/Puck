@@ -298,10 +298,19 @@ public static class MeasureCommand {
     }
 
     internal static async Task<string> QueueAsync(string checkout, CancellationToken token) => Path.Combine(path1: Path.GetDirectoryName(path: await CliLease.RootAsync(cancellationToken: token, checkout: checkout).ConfigureAwait(continueOnCapturedContext: false))!, path2: "scratch/measure");
-    private static IEnumerable<(string Path, MeasurementRequest Item)> ReadQueue(string queue) => (!Directory.Exists(path: queue) ? [] :
-        Directory.EnumerateDirectories(path: queue).Select(selector: directory => Path.Combine(path1: directory, path2: "request.json")).Where(predicate: File.Exists)
-            .Select(path => (Path: path, Item: (JsonSerializer.Deserialize(File.ReadAllText(path: path), MeasureJsonContext.Default.MeasurementRequest) ?? throw new InvalidDataException(message: $"Empty request: {path}"))))
-            .OrderBy(row => row.Item.Created).ThenBy(row => row.Item.Id, StringComparer.Ordinal));
+    private static IEnumerable<(string Path, MeasurementRequest Item)> ReadQueue(string queue) =>
+        ReadManifestQueue(directory: queue, fileName: "request.json", type: MeasureJsonContext.Default.MeasurementRequest, created: static item => item.Created, id: static item => item.Id);
+
+    internal static IEnumerable<(string Path, T Item)> ReadManifestQueue<T>(
+        string directory,
+        string fileName,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type,
+        Func<T, DateTimeOffset> created,
+        Func<T, string> id
+    ) => (!Directory.Exists(path: directory) ? [] :
+        Directory.EnumerateDirectories(path: directory).Select(selector: subdir => Path.Combine(path1: subdir, path2: fileName)).Where(predicate: File.Exists)
+            .Select(path => (Path: path, Item: (JsonSerializer.Deserialize(File.ReadAllText(path: path), type) ?? throw new InvalidDataException(message: $"Empty manifest: {path}"))))
+            .OrderBy(row => created(row.Item)).ThenBy(row => id(row.Item), StringComparer.Ordinal));
     internal static MeasurementSide Freeze(string checkout, string directory, string side, string? artifact, string? commit, string? inputTree, string? buildStoreRoot = null, string? optionPrefix = null) {
         var prefix = (optionPrefix ?? $"{side}-");
         var verb = ((prefix.Length == 0) ? "measure experiment request" : "measure request");
@@ -774,34 +783,19 @@ public static class MeasureCommand {
         MeasurementRequest request,
         (MeasurementSample Before, MeasurementSample After)[] pairs
     ) {
-        var names = new List<string>(collection: request.Metrics);
-        var seen = new HashSet<string>(collection: request.Metrics, comparer: StringComparer.Ordinal);
-        string[]? unmatchedBefore = null;
-        string[]? unmatchedAfter = null;
+        var (names, _) = MeasureFigures.CommonFigures(
+            explicitMetrics: request.Metrics,
+            includeFigures: (request.Figures is not null),
+            metricMaps: pairs.SelectMany(selector: static pair => new IReadOnlyDictionary<string, double>[] { pair.Before.Metrics, pair.After.Metrics })
+        );
 
-        if (request.Figures is not null) {
-            var allBefore = new HashSet<string>(comparer: StringComparer.Ordinal);
-            var allAfter = new HashSet<string>(comparer: StringComparer.Ordinal);
-            HashSet<string>? common = null;
-
-            foreach (var (before, after) in pairs) {
-                allBefore.UnionWith(other: before.Metrics.Keys);
-                allAfter.UnionWith(other: after.Metrics.Keys);
-                if (common is null) { common = new HashSet<string>(collection: before.Metrics.Keys, comparer: StringComparer.Ordinal); }
-                else { common.IntersectWith(other: before.Metrics.Keys); }
-                common.IntersectWith(other: after.Metrics.Keys);
-            }
-            common ??= [];
-            foreach (var key in common.Order(comparer: StringComparer.Ordinal)) {
-                if (seen.Add(item: key)) { names.Add(item: key); }
-            }
-            unmatchedBefore = allBefore.Where(predicate: key => !common.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-            unmatchedAfter = allAfter.Where(predicate: key => !common.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-        }
-        if (names.Count == 0) {
+        if (names.Length == 0) {
             throw new InvalidDataException(message: "No common figures were present across every usable before and after sample.");
         }
 
+        var common = names.ToHashSet(comparer: StringComparer.Ordinal);
+        var unmatchedBefore = ((request.Figures is not null) ? pairs.SelectMany(selector: static p => p.Before.Metrics.Keys).Where(predicate: key => !common.Contains(item: key)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray() : (string[]?)null);
+        var unmatchedAfter = ((request.Figures is not null) ? pairs.SelectMany(selector: static p => p.After.Metrics.Keys).Where(predicate: key => !common.Contains(item: key)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray() : (string[]?)null);
         var beforeVectors = new double[pairs.Length][];
         var afterVectors = new double[pairs.Length][];
 
@@ -809,52 +803,23 @@ public static class MeasureCommand {
             beforeVectors[r] = names.Select(selector: name => pairs[r].Before.Metrics[name]).ToArray();
             afterVectors[r] = names.Select(selector: name => pairs[r].After.Metrics[name]).ToArray();
         }
-        return ([.. names], beforeVectors, afterVectors, unmatchedBefore, unmatchedAfter);
+        return (names, beforeVectors, afterVectors, unmatchedBefore, unmatchedAfter);
     }
 
     private static (string[] Figures, double[][] Before, double[][] After, string[]? UnmatchedBefore, string[]? UnmatchedAfter) ExtractChapterUnits(
         (MeasurementSample Before, MeasurementSample After)[] pairs
     ) {
-        if (pairs.Any(predicate: static pair => ((pair.Before.Chapters is null or { Length: 0 }) || (pair.After.Chapters is null or { Length: 0 })))) {
-            throw new InvalidDataException(message: "--unit chapter requires a benchmark or multi-stop bench frames measurement with per-chapter figures (pass --figures gpu-passes).");
-        }
-
-        var chapterNames = pairs[0].Before.Chapters!.Select(selector: static chapter => chapter.Name).ToList();
-
-        foreach (var (before, after) in pairs) {
-            var beforeSet = before.Chapters!.Select(selector: static chapter => chapter.Name).ToHashSet(comparer: StringComparer.Ordinal);
-            var afterSet = after.Chapters!.Select(selector: static chapter => chapter.Name).ToHashSet(comparer: StringComparer.Ordinal);
-
-            chapterNames = chapterNames.Where(predicate: name => (beforeSet.Contains(item: name) && afterSet.Contains(item: name))).ToList();
-        }
-        if (chapterNames.Count == 0) {
-            throw new InvalidDataException(message: "No common chapters were present across every usable before and after sample.");
-        }
-
-        var allBefore = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var allAfter = new HashSet<string>(comparer: StringComparer.Ordinal);
-        HashSet<string>? commonMetrics = null;
-
-        foreach (var (before, after) in pairs) {
-            var beforeMap = before.Chapters!.ToDictionary(keySelector: static c => c.Name, elementSelector: static c => c.Metrics, comparer: StringComparer.Ordinal);
-            var afterMap = after.Chapters!.ToDictionary(keySelector: static c => c.Name, elementSelector: static c => c.Metrics, comparer: StringComparer.Ordinal);
-
-            foreach (var chapter in chapterNames) {
-                allBefore.UnionWith(other: beforeMap[chapter].Keys);
-                allAfter.UnionWith(other: afterMap[chapter].Keys);
-                if (commonMetrics is null) { commonMetrics = new HashSet<string>(collection: beforeMap[chapter].Keys, comparer: StringComparer.Ordinal); }
-                else { commonMetrics.IntersectWith(other: beforeMap[chapter].Keys); }
-                commonMetrics.IntersectWith(other: afterMap[chapter].Keys);
-            }
-        }
-        commonMetrics ??= [];
-        var names = commonMetrics.Order(comparer: StringComparer.Ordinal).ToArray();
-
-        if (names.Length == 0) {
-            throw new InvalidDataException(message: "No common pass figures were present across every aligned chapter.");
-        }
-
-        var totalUnits = (pairs.Length * chapterNames.Count);
+        var (chapterNames, names, _) = MeasureFigures.CommonChapters(
+            sampleChapters: pairs.SelectMany(selector: static pair => new[] { pair.Before.Chapters, pair.After.Chapters }).ToArray(),
+            missingMessage: "--unit chapter requires a benchmark or multi-stop bench frames measurement with per-chapter figures (pass --figures gpu-passes)."
+        );
+        var common = names.ToHashSet(comparer: StringComparer.Ordinal);
+        var chapterSet = chapterNames.ToHashSet(comparer: StringComparer.Ordinal);
+        var allBefore = pairs.SelectMany(selector: static p => p.Before.Chapters!).Where(predicate: c => chapterSet.Contains(item: c.Name)).SelectMany(selector: static c => c.Metrics.Keys);
+        var allAfter = pairs.SelectMany(selector: static p => p.After.Chapters!).Where(predicate: c => chapterSet.Contains(item: c.Name)).SelectMany(selector: static c => c.Metrics.Keys);
+        var unmatchedBefore = allBefore.Where(predicate: key => !common.Contains(item: key)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray();
+        var unmatchedAfter = allAfter.Where(predicate: key => !common.Contains(item: key)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray();
+        var totalUnits = (pairs.Length * chapterNames.Length);
         var beforeVectors = new double[totalUnits][];
         var afterVectors = new double[totalUnits][];
         var index = 0;
@@ -869,10 +834,6 @@ public static class MeasureCommand {
                 index++;
             }
         }
-
-        var unmatchedBefore = allBefore.Where(predicate: key => !commonMetrics.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-        var unmatchedAfter = allAfter.Where(predicate: key => !commonMetrics.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-
         return (names, beforeVectors, afterVectors, unmatchedBefore, unmatchedAfter);
     }
 

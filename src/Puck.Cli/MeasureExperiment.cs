@@ -774,33 +774,18 @@ public static class MeasureExperiment {
         ExperimentSample[][] replicates,
         int runCount
     ) {
-        var names = new List<string>(collection: request.Metrics);
-        var seen = new HashSet<string>(collection: request.Metrics, comparer: StringComparer.Ordinal);
-        string[]? unmatched = null;
+        var (names, unmatched) = MeasureFigures.CommonFigures(
+            explicitMetrics: request.Metrics,
+            includeFigures: (request.Figures is not null),
+            metricMaps: replicates.SelectMany(selector: static r => r.Select(selector: static s => (IReadOnlyDictionary<string, double>)s.Metrics))
+        );
 
-        if (request.Figures is not null) {
-            var all = new HashSet<string>(comparer: StringComparer.Ordinal);
-            HashSet<string>? common = null;
-
-            foreach (var replicate in replicates) {
-                foreach (var sample in replicate) {
-                    all.UnionWith(other: sample.Metrics.Keys);
-                    if (common is null) { common = new HashSet<string>(collection: sample.Metrics.Keys, comparer: StringComparer.Ordinal); }
-                    else { common.IntersectWith(other: sample.Metrics.Keys); }
-                }
-            }
-            common ??= [];
-            foreach (var key in common.Order(comparer: StringComparer.Ordinal)) {
-                if (seen.Add(item: key)) { names.Add(item: key); }
-            }
-            unmatched = all.Where(predicate: key => !common.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-        }
-        if (names.Count == 0) {
+        if (names.Length == 0) {
             throw new InvalidDataException(message: "No common figures were present across every usable treatment run.");
         }
 
         var blockCount = replicates.Length;
-        var figureCount = names.Count;
+        var figureCount = names.Length;
         var tensor = new double[blockCount * runCount * figureCount];
 
         for (var r = 0; (r < blockCount); r++) {
@@ -812,62 +797,26 @@ public static class MeasureExperiment {
                 }
             }
         }
-        return ([.. names], tensor, blockCount, unmatched);
+        return (names, tensor, blockCount, ((unmatched.Length > 0) ? unmatched : null));
     }
 
     private static (string[] Figures, double[] Responses, int BlockCount, string[]? Unmatched) ExtractChapterTensor(
         ExperimentSample[][] replicates,
         int runCount
     ) {
-        foreach (var replicate in replicates) {
-            if (replicate.Any(predicate: static sample => (sample.Chapters is null or { Length: 0 }))) {
-                throw new InvalidDataException(message: "--unit chapter requires a benchmark or multi-stop bench frames experiment with per-chapter figures (pass --figures gpu-passes).");
-            }
-        }
-
-        var chapterNames = replicates[0][0].Chapters!.Select(selector: static c => c.Name).ToList();
-
-        foreach (var replicate in replicates) {
-            foreach (var sample in replicate) {
-                var set = sample.Chapters!.Select(selector: static c => c.Name).ToHashSet(comparer: StringComparer.Ordinal);
-
-                chapterNames = chapterNames.Where(predicate: name => set.Contains(item: name)).ToList();
-            }
-        }
-        if (chapterNames.Count == 0) {
-            throw new InvalidDataException(message: "No common chapters were present across every usable treatment run.");
-        }
-
-        var allMetrics = new HashSet<string>(comparer: StringComparer.Ordinal);
-        HashSet<string>? commonMetrics = null;
-
-        foreach (var replicate in replicates) {
-            foreach (var sample in replicate) {
-                var map = sample.Chapters!.ToDictionary(keySelector: static c => c.Name, elementSelector: static c => c.Metrics, comparer: StringComparer.Ordinal);
-
-                foreach (var chapter in chapterNames) {
-                    allMetrics.UnionWith(other: map[chapter].Keys);
-                    if (commonMetrics is null) { commonMetrics = new HashSet<string>(collection: map[chapter].Keys, comparer: StringComparer.Ordinal); }
-                    else { commonMetrics.IntersectWith(other: map[chapter].Keys); }
-                }
-            }
-        }
-        commonMetrics ??= [];
-        var names = commonMetrics.Order(comparer: StringComparer.Ordinal).ToArray();
-
-        if (names.Length == 0) {
-            throw new InvalidDataException(message: "No common pass figures were present across every aligned chapter.");
-        }
-
-        var blockCount = (replicates.Length * chapterNames.Count);
+        var (chapterNames, names, unmatched) = MeasureFigures.CommonChapters(
+            sampleChapters: replicates.SelectMany(selector: static r => r.Select(selector: static s => s.Chapters)).ToArray(),
+            missingMessage: "--unit chapter requires a benchmark or multi-stop bench frames experiment with per-chapter figures (pass --figures gpu-passes)."
+        );
+        var blockCount = (replicates.Length * chapterNames.Length);
         var figureCount = names.Length;
         var tensor = new double[blockCount * runCount * figureCount];
 
         for (var r = 0; (r < replicates.Length); r++) {
             var maps = replicates[r].Select(selector: static s => s.Chapters!.ToDictionary(keySelector: static c => c.Name, elementSelector: static c => c.Metrics, comparer: StringComparer.Ordinal)).ToArray();
 
-            for (var c = 0; (c < chapterNames.Count); c++) {
-                var block = ((r * chapterNames.Count) + c);
+            for (var c = 0; (c < chapterNames.Length); c++) {
+                var block = ((r * chapterNames.Length) + c);
                 var chapter = chapterNames[c];
 
                 for (var t = 0; (t < runCount); t++) {
@@ -879,10 +828,7 @@ public static class MeasureExperiment {
                 }
             }
         }
-
-        var unmatched = allMetrics.Where(predicate: key => !commonMetrics.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
-
-        return (names, tensor, blockCount, unmatched);
+        return (names, tensor, blockCount, ((unmatched.Length > 0) ? unmatched : null));
     }
 
     private static IEnumerable<string> FormatVerdictLines(ExperimentReport report, FractionalFactorialDesign design, int usableReplicates) {
@@ -909,10 +855,8 @@ public static class MeasureExperiment {
         }
     }
 
-    private static IEnumerable<(string Path, ExperimentRequest Item)> ReadQueue(string experiments) => (!Directory.Exists(path: experiments) ? [] :
-        Directory.EnumerateDirectories(path: experiments).Select(selector: directory => Path.Combine(path1: directory, path2: "experiment.json")).Where(predicate: File.Exists)
-            .Select(path => (Path: path, Item: (JsonSerializer.Deserialize(File.ReadAllText(path: path), MeasureJsonContext.Default.ExperimentRequest) ?? throw new InvalidDataException(message: $"Empty experiment: {path}"))))
-            .OrderBy(row => row.Item.Created).ThenBy(row => row.Item.Id, StringComparer.Ordinal));
+    private static IEnumerable<(string Path, ExperimentRequest Item)> ReadQueue(string experiments) =>
+        MeasureCommand.ReadManifestQueue(directory: experiments, fileName: "experiment.json", type: MeasureJsonContext.Default.ExperimentRequest, created: static item => item.Created, id: static item => item.Id);
 
     private static string SummarizeAnswer(string reportPath) {
         try {

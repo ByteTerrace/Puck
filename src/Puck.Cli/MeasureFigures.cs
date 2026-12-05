@@ -91,8 +91,83 @@ public static class MeasureFigures {
             return ReadBake(metrics: metrics);
         }
         return ((command[0] == "benchmark")
-            ? ReadBenchmarkGpuPasses(metrics: metrics, root: root, chapters: out chapters)
-            : ReadFrameGpuPasses(metrics: metrics, root: root, chapters: out chapters));
+            ? ReadGpuPasses(metrics: metrics, order: BenchmarkChapterOrder(root: root), requireMeanSuffix: true, emptyMessage: "No GPU pass mean metrics (*.gpu.*.mean) were found in benchmark report /metrics.", chapters: out chapters)
+            : ReadGpuPasses(metrics: metrics, order: FrameStopOrder(root: root), requireMeanSuffix: false, emptyMessage: "No GPU pass metrics (*.gpu.*) were found in bench frames report /metrics.", chapters: out chapters));
+    }
+
+    /// <summary>Computes the common metric keys across <paramref name="metricMaps"/> beside explicit
+    /// <paramref name="explicitMetrics"/>, returning the ordered common figure names and any keys present in at least
+    /// one map but absent from another.</summary>
+    internal static (string[] Figures, string[] Unmatched) CommonFigures(
+        string[] explicitMetrics,
+        bool includeFigures,
+        IEnumerable<IReadOnlyDictionary<string, double>> metricMaps
+    ) {
+        var names = new List<string>(collection: explicitMetrics);
+        var seen = new HashSet<string>(collection: explicitMetrics, comparer: StringComparer.Ordinal);
+        string[] unmatched = [];
+
+        if (includeFigures) {
+            var all = new HashSet<string>(comparer: StringComparer.Ordinal);
+            HashSet<string>? common = null;
+
+            foreach (var map in metricMaps) {
+                all.UnionWith(other: map.Keys);
+                if (common is null) { common = new HashSet<string>(collection: map.Keys, comparer: StringComparer.Ordinal); }
+                else { common.IntersectWith(other: map.Keys); }
+            }
+            common ??= [];
+            foreach (var key in common.Order(comparer: StringComparer.Ordinal)) {
+                if (seen.Add(item: key)) { names.Add(item: key); }
+            }
+            unmatched = all.Where(predicate: key => !common.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
+        }
+        return ([.. names], unmatched);
+    }
+
+    /// <summary>Aligns common chapter names (preserving declaration order from the first sample) and common pass
+    /// metric keys across every sample's chapter table.</summary>
+    internal static (string[] Chapters, string[] Figures, string[] Unmatched) CommonChapters(
+        IReadOnlyList<MeasurementChapter[]?> sampleChapters,
+        string missingMessage
+    ) {
+        if ((sampleChapters.Count == 0) || sampleChapters.Any(predicate: static chapters => (chapters is null or { Length: 0 }))) {
+            throw new InvalidDataException(message: missingMessage);
+        }
+
+        var chapterNames = sampleChapters[0]!.Select(selector: static c => c.Name).ToList();
+
+        foreach (var chapters in sampleChapters) {
+            var set = chapters!.Select(selector: static c => c.Name).ToHashSet(comparer: StringComparer.Ordinal);
+
+            chapterNames = chapterNames.Where(predicate: name => set.Contains(item: name)).ToList();
+        }
+        if (chapterNames.Count == 0) {
+            throw new InvalidDataException(message: "No common chapters were present across every usable sample.");
+        }
+
+        var allMetrics = new HashSet<string>(comparer: StringComparer.Ordinal);
+        HashSet<string>? commonMetrics = null;
+
+        foreach (var chapters in sampleChapters) {
+            var map = chapters!.ToDictionary(keySelector: static c => c.Name, elementSelector: static c => c.Metrics, comparer: StringComparer.Ordinal);
+
+            foreach (var chapter in chapterNames) {
+                allMetrics.UnionWith(other: map[chapter].Keys);
+                if (commonMetrics is null) { commonMetrics = new HashSet<string>(collection: map[chapter].Keys, comparer: StringComparer.Ordinal); }
+                else { commonMetrics.IntersectWith(other: map[chapter].Keys); }
+            }
+        }
+        commonMetrics ??= [];
+        var names = commonMetrics.Order(comparer: StringComparer.Ordinal).ToArray();
+
+        if (names.Length == 0) {
+            throw new InvalidDataException(message: "No common pass figures were present across every aligned chapter.");
+        }
+
+        var unmatched = allMetrics.Where(predicate: key => !commonMetrics.Contains(item: key)).Order(comparer: StringComparer.Ordinal).ToArray();
+
+        return ([.. chapterNames], names, unmatched);
     }
 
     /// <summary>Formats a metric pointer for display.</summary>
@@ -130,81 +205,44 @@ public static class MeasureFigures {
         return values;
     }
 
-    private static Dictionary<string, double> ReadBenchmarkGpuPasses(JsonElement metrics, JsonElement root, out MeasurementChapter[]? chapters) {
+    private static Dictionary<string, double> ReadGpuPasses(
+        JsonElement metrics,
+        IReadOnlyList<string> order,
+        bool requireMeanSuffix,
+        string emptyMessage,
+        out MeasurementChapter[]? chapters
+    ) {
         var values = new Dictionary<string, double>(comparer: StringComparer.Ordinal);
-        var byChapter = new Dictionary<string, Dictionary<string, double>>(comparer: StringComparer.Ordinal);
+        var bySection = new Dictionary<string, Dictionary<string, double>>(comparer: StringComparer.Ordinal);
 
         foreach (var entry in metrics.EnumerateObject()) {
             var split = entry.Name.IndexOf(value: ".gpu.", comparisonType: StringComparison.Ordinal);
 
-            if ((split <= 0) || !entry.Name.EndsWith(value: ".mean", comparisonType: StringComparison.Ordinal)) { continue; }
+            if ((split <= 0) || (requireMeanSuffix && !entry.Name.EndsWith(value: ".mean", comparisonType: StringComparison.Ordinal))) { continue; }
             if (!TryReadMedian(metric: entry.Value, value: out var median)) { continue; }
 
-            var chapterKey = entry.Name[..split];
-            var passKey = entry.Name[(split + 1)..]; // "gpu.<pass>.mean"
+            var section = entry.Name[..split];
+            var passKey = entry.Name[(split + 1)..];
 
             values[PointerOf(metricKey: entry.Name)] = median;
-            if (!byChapter.TryGetValue(key: chapterKey, value: out var map)) {
-                byChapter[chapterKey] = (map = new Dictionary<string, double>(comparer: StringComparer.Ordinal));
+            if (!bySection.TryGetValue(key: section, value: out var map)) {
+                bySection[section] = (map = new Dictionary<string, double>(comparer: StringComparer.Ordinal));
             }
             map[passKey] = median;
         }
-        if (values.Count == 0) {
-            throw new InvalidDataException(message: "No GPU pass mean metrics (*.gpu.*.mean) were found in benchmark report /metrics.");
-        }
+        if (values.Count == 0) { throw new InvalidDataException(message: emptyMessage); }
 
-        // Preserve route declaration order from benchmark.runs[*].loops[*].chapters so block resampling respects
-        // chapter adjacency along the route rather than sorting alphabetically.
-        var order = BenchmarkChapterOrder(root: root);
-        var ordered = new List<MeasurementChapter>(capacity: byChapter.Count);
+        // Preserve route/stop declaration order so block resampling respects adjacency rather than sorting alphabetically.
+        var ordered = new List<MeasurementChapter>(capacity: bySection.Count);
         var emitted = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var key in order) {
-            if (byChapter.TryGetValue(key: key, value: out var map) && emitted.Add(item: key)) {
+            if (bySection.TryGetValue(key: key, value: out var map) && emitted.Add(item: key)) {
                 ordered.Add(item: new MeasurementChapter(Name: key, Metrics: map));
             }
         }
-        foreach (var key in byChapter.Keys.Order(comparer: StringComparer.Ordinal)) {
-            if (emitted.Add(item: key)) { ordered.Add(item: new MeasurementChapter(Name: key, Metrics: byChapter[key])); }
-        }
-        chapters = [.. ordered];
-        return values;
-    }
-
-    private static Dictionary<string, double> ReadFrameGpuPasses(JsonElement metrics, JsonElement root, out MeasurementChapter[]? chapters) {
-        var values = new Dictionary<string, double>(comparer: StringComparer.Ordinal);
-        var byStop = new Dictionary<string, Dictionary<string, double>>(comparer: StringComparer.Ordinal);
-
-        foreach (var entry in metrics.EnumerateObject()) {
-            var split = entry.Name.IndexOf(value: ".gpu.", comparisonType: StringComparison.Ordinal);
-
-            if (split <= 0) { continue; }
-            if (!TryReadMedian(metric: entry.Value, value: out var median)) { continue; }
-
-            var stop = entry.Name[..split];
-            var passKey = entry.Name[(split + 1)..]; // "gpu.<pass>"
-
-            values[PointerOf(metricKey: entry.Name)] = median;
-            if (!byStop.TryGetValue(key: stop, value: out var map)) {
-                byStop[stop] = (map = new Dictionary<string, double>(comparer: StringComparer.Ordinal));
-            }
-            map[passKey] = median;
-        }
-        if (values.Count == 0) {
-            throw new InvalidDataException(message: "No GPU pass metrics (*.gpu.*) were found in bench frames report /metrics.");
-        }
-
-        var order = FrameStopOrder(root: root);
-        var ordered = new List<MeasurementChapter>(capacity: byStop.Count);
-        var emitted = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-        foreach (var key in order) {
-            if (byStop.TryGetValue(key: key, value: out var map) && emitted.Add(item: key)) {
-                ordered.Add(item: new MeasurementChapter(Name: key, Metrics: map));
-            }
-        }
-        foreach (var key in byStop.Keys.Order(comparer: StringComparer.Ordinal)) {
-            if (emitted.Add(item: key)) { ordered.Add(item: new MeasurementChapter(Name: key, Metrics: byStop[key])); }
+        foreach (var key in bySection.Keys.Order(comparer: StringComparer.Ordinal)) {
+            if (emitted.Add(item: key)) { ordered.Add(item: new MeasurementChapter(Name: key, Metrics: bySection[key])); }
         }
         chapters = [.. ordered];
         return values;

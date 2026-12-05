@@ -27,8 +27,29 @@ session; select GPU passes explicitly with `--gpu-pass` (exact
 the required sample count from that console answer, and every stop rearms
 timing so the previous view cannot supply its samples. Filing uses the same
 stop and pass selection as execution and refuses unsupported pointers before
-freezing. See the
+freezing. `bench startup --bake` defaults `--timeout-seconds` to 3600 s (120 s
+for warm starts) and drives its census loop dynamically until `world.wait bakes`
+settles, so cold-bake requests need no explicit `--timeout-seconds` to avoid
+warm-start cutoffs; frozen measurement trees inside a checkout resolve the
+enclosing checkout's `.claude/leases` directory so child bench and World runs
+share `puck measure`'s quiet verdict rather than stamping `quiet=no`, and
+`puck measure` preserves any non-quiet child verdict. See the
 [measurement reference](../../../../docs/reference/cli.md#puck-measurequeued-measurement-windows).
+
+For multi-knob variation on one build (quality settings, leap toggles), file a
+designed experiment with `puck measure experiment request` instead of one A/B
+pair per knob: pass `--commit` (or `--world-artifact` and `--input-tree`),
+repeatable `--factor <name>=<low>|<high>` (console setting lines forwarded via
+`benchmark` / `bench frames` `--setting`, CLI options starting with `--`, or
+empty for the baseline level), optional `--fraction <p>` or explicit
+`--generator <gen>=<a*b>` (resolution III or higher, `Puck.Maths.FractionalFactorial`),
+`--figures` or `--metric`, and `--decides`. `puck measure experiment run` takes
+the quiet lease once, runs randomized replicate blocks (`--repeats`, default 3;
+`--seed`, default 1), excludes any replicate block containing a partial run whole
+to preserve balance and orthogonality, refuses provenance mismatches across runs,
+and reports grand means plus each estimable effect's alias chain, regularized
+Hotelling joint verdict, carriers and per-figure bootstrap intervals at run or
+chapter granularity ([designed experiments](../../../../docs/reference/cli.md#designed-experiments-puck-measure-experiment)).
 
 Choose a metric that tracks the change. `bench frames`' boot window is fixed in
 ticks, so a change that makes a tick cheaper finishes it in fewer frames, and
