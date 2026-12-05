@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
+using Puck.SignedDistance.Queries;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
@@ -3357,7 +3358,16 @@ public sealed partial class SdfMeshPathBake {
 
         try {
             var points = cut.Points(into: group.Points);
-            var (decided, walks) = ((points > 0) ? DecideMaterials(group: group, points: points) : (0, 0));
+            int decided;
+            int walks;
+
+            try {
+                (decided, walks) = ((points > 0) ? DecideMaterials(group: group, points: points) : (0, 0));
+            } finally {
+                // DecideMaterials is the last CPU stage that reads the group's field projection; release it immediately
+                // so finished and post-split groups retain no compiled evaluator or regional index.
+                group.ReleaseProjectedField();
+            }
 
             points -= decided;
             // A first round its CPU field decided whole is answered now, and the cut goes on to the round after it.
@@ -3431,10 +3441,10 @@ public sealed partial class SdfMeshPathBake {
     //
     // Invariant: a decided point's material is the one the field's own walk answers there, so the cut reads the round as
     // the fully sampled one. Enforced by TryUniformMaterial alone, the only source of a decided material, whose walk keeps
-    // every shape that can win at a point of the box. Where it stops: the CPU field is the render reading the bounds use,
-    // so a group whose GPU field the CPU cannot see (CpuField refuses it) samples every point.
+    // every shape that can win at a point of the box. Where it stops: the CPU field is the render reading of the group's
+    // admitted-subtree projection used by the bounds, so a group whose GPU field the CPU cannot see samples every point.
     private (int Decided, int Walks) DecideMaterials(Group group, int points) {
-        if ((group.BoundField?.Evaluator is not { } evaluator) || (group.BoundFieldVersion != Volatile.Read(location: ref m_field))) { return (0, 0); }
+        if (!group.TryGetProjectedEvaluator(field: Volatile.Read(location: ref m_field), evaluator: out var evaluator) || (evaluator is null)) { return (0, 0); }
 
         var cell = group.DiagnosticCell;
         var side = (MaterialBoxCells * VectorFunctions.MinComponent(value: cell));
@@ -4210,9 +4220,38 @@ public sealed partial class SdfMeshPathBake {
 
         private SdfMeshBakeRequest? m_next;
         public int Refinements { get; set; }
-        // The CPU field the group's bounds read, for the bake's field version it was built under (CpuField).
-        public CpuFieldHold? BoundField { get; set; }
-        public long BoundFieldVersion { get; set; }
+        // Stage-scoped evaluator compiled from the group's admitted-subtree projection (ProjectFieldEvaluator): reused
+        // across Bound lattices and DecideMaterials for one field version, then released immediately after
+        // DecideMaterials (and on empty bounds, readmission, completion or retirement).
+        private long m_projectedFieldVersion;
+        private SdfFieldEvaluator? m_projectedEvaluator;
+        private bool m_hasProjectedField;
+
+        public bool TryGetProjectedEvaluator(long field, out SdfFieldEvaluator? evaluator) {
+            lock (m_lifecycle) {
+                if (m_hasProjectedField && (m_projectedFieldVersion == field)) {
+                    evaluator = m_projectedEvaluator;
+                    return true;
+                }
+            }
+
+            evaluator = null;
+            return false;
+        }
+        public void SetProjectedEvaluator(long field, SdfFieldEvaluator? evaluator) {
+            lock (m_lifecycle) {
+                m_projectedFieldVersion = field;
+                m_projectedEvaluator = evaluator;
+                m_hasProjectedField = true;
+            }
+        }
+        public void ReleaseProjectedField() {
+            lock (m_lifecycle) {
+                m_projectedFieldVersion = 0L;
+                m_projectedEvaluator = null;
+                m_hasProjectedField = false;
+            }
+        }
         // The affine walks the group's bounds took across its lattices and the boxes they settled past the interval
         // reading (Classify), which decide whether its next lattice asks the affine reading at all.
         public (long Walks, long Settled) AffineTrial { get; set; }
@@ -4430,6 +4469,7 @@ public sealed partial class SdfMeshPathBake {
                     m_pointMaterials?.Dispose();
                     m_pointDecided?.Dispose();
                     Contour = null; Cut = null; Creases = null; Projection?.Dispose(); Projection = null;
+                    m_projectedFieldVersion = 0L; m_projectedEvaluator = null; m_hasProjectedField = false;
                     Next = null; Deferred = null;
                     ReleaseContourProducts(); ReleaseMeshProducts();
                     Memory.Dispose();

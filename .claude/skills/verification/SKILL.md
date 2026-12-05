@@ -67,6 +67,8 @@ A look is verified against [the visual bar](../../../docs/game/art/README.md#the
 4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
 5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks.
 
+A change to anything temporal (the resolve, its history, jitter, reprojection, a rate or reuse decision) is also judged by a presented burst held still after settle (`puck_capture_frame` `mode: presented`, `frames` 30), compared per backend by changed pixels and the per-pixel luma range. A settled still converges its history and so hides a resolve that drops it.
+
 The lead judges; the builder shows geometry with `puck mesh preview` and requests the captures it wants. A second judge (the `look-critic` agent or a fresh `reviewer`, given captures, picks and reference, never the builder's account) is for a milestone or a real doubt. A look change that misses the bar does not land on relative improvement alone, except under the probe rule, and then its verdict stays a fail.
 
 ## Run verbs from your own CLI copy

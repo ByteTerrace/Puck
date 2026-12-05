@@ -75,12 +75,6 @@ public sealed partial class SdfProgram {
             throw;
         }
 
-        try {
-            appearance.Pack(materialVector: ((int)program.PackedWords[ProgramMaterialOffsetLane]), section: program.NewAppearanceSection());
-        } catch {
-            program.Release();
-            throw;
-        }
         program.m_appearance = appearance;
         program.FieldKey = field.Root;
         program.Admission = field.Counts;
@@ -90,9 +84,8 @@ public sealed partial class SdfProgram {
     }
 
     /// <summary>Gets the program's appearance: its materials, paints and screen surfaces.</summary>
-    /// <exception cref="InvalidOperationException">The field derivation reads it, which it never may, or the program is an
-    /// <see cref="Excerpt"/>, which is a field alone.</exception>
-    public SdfAppearance Appearance => (m_appearance ?? throw new InvalidOperationException(message: "A program's field is derived without its appearance, and an excerpt carries none; only SdfProgram.Of attaches it, after the field constructor returns."));
+    /// <exception cref="InvalidOperationException">The field derivation reads it, which it never may.</exception>
+    public SdfAppearance Appearance => (m_appearance ?? throw new InvalidOperationException(message: "A program's field is derived without its appearance; only SdfProgram.Of attaches it, after the field constructor returns."));
     /// <summary>Gets whether any drawn shape of the program carries a glass material (<see cref="SdfMaterial.IsGlass"/>):
     /// a view of such a program runs the glass passes (<c>SdfWorldPackage.WithGlass</c>), and a view of any other pays
     /// nothing for them. Measured once, on first read.</summary>

@@ -30,16 +30,12 @@ public sealed partial class SdfFieldEvaluator {
     // One compiled path edge, pre-converted once, with the stroke's radius at each end.
     private readonly record struct PathEdgeFixed(FixedVector2 A, FixedVector2 B, FixedQ4816 RadiusA, FixedQ4816 RadiusB);
 
-    private static PathEdgeFixed[] CompilePathEdges(IReadOnlyList<SdfCompiledPath> paths, int instructionIndex) {
-        foreach (var path in paths) {
-            if (path.InstructionIndex != instructionIndex) {
-                continue;
-            }
-
-            var edges = new PathEdgeFixed[path.Edges.Count];
+    private static PathEdgeFixed[] CompilePathEdges(ISdfFieldSource source, int instructionIndex) {
+        if (source.TryPathEdges(instructionIndex: instructionIndex, edges: out var sourceEdges)) {
+            var edges = new PathEdgeFixed[sourceEdges.Count];
 
             for (var index = 0; (index < edges.Length); index++) {
-                var edge = path.Edges[index];
+                var edge = sourceEdges[index];
 
                 edges[index] = new PathEdgeFixed(
                     A: new FixedVector2(X: FixedQ4816.FromDouble(value: edge.A.X), Y: FixedQ4816.FromDouble(value: edge.A.Y)),
@@ -54,20 +50,18 @@ public sealed partial class SdfFieldEvaluator {
 
         throw new ArgumentException(
             message: $"Instruction {instructionIndex} is a Path shape with no matching edge table on the program.",
-            paramName: nameof(paths)
+            paramName: nameof(source)
         );
     }
     // Whether a path's edge table holds a float off the raw grid (TableSides).
-    private static bool PathTableOffGrid(IReadOnlyList<SdfCompiledPath> paths, int instructionIndex) {
-        foreach (var path in paths) {
-            if (path.InstructionIndex != instructionIndex) {
-                continue;
-            }
+    private static bool PathTableOffGrid(ISdfFieldSource source, int instructionIndex) {
+        if (!source.TryPathEdges(instructionIndex: instructionIndex, edges: out var edges)) {
+            return false;
+        }
 
-            foreach (var edge in path.Edges) {
-                if (OffGrid(value: edge.A.X) || OffGrid(value: edge.A.Y) || OffGrid(value: edge.B.X) || OffGrid(value: edge.B.Y) || OffGrid(value: edge.RadiusA) || OffGrid(value: edge.RadiusB)) {
-                    return true;
-                }
+        foreach (var edge in edges) {
+            if (OffGrid(value: edge.A.X) || OffGrid(value: edge.A.Y) || OffGrid(value: edge.B.X) || OffGrid(value: edge.B.Y) || OffGrid(value: edge.RadiusA) || OffGrid(value: edge.RadiusB)) {
+                return true;
             }
         }
 

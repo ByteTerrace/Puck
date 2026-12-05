@@ -201,7 +201,7 @@ public sealed partial class WorldDocument {
             _ => default(WorldProductPlan),
         };
 
-        return TryStageInstall(
+        if (!TryStageInstall(
             request: new InstallRequest(Candidate: candidate, Current: current, Kind: kind, Principal: mutation.Principal, Products: products) {
                 Admission = admission,
                 Arena = arena,
@@ -211,7 +211,36 @@ public sealed partial class WorldDocument {
             },
             reason: out reason,
             stage: out prepared
-        );
+        )) {
+            return false;
+        }
+        if (!TryKeepClear(candidate: candidate, edits: [(mutation, true)], reason: out reason)) {
+            prepared.Dispose();
+            prepared = null;
+
+            return false;
+        }
+        return true;
+    }
+    /// <summary>Refuses construction edits that would close material onto a live body, where their authored target
+    /// asks for it (<see cref="WorldConstructionClearance"/>): the one judgement a fresh edit, an undo and a redo
+    /// share, run after the install is staged and before anything live changes.</summary>
+    /// <param name="candidate">The document the edits' material is read from.</param>
+    /// <param name="edits">Each edit, and whether it is applied rather than taken back.</param>
+    /// <param name="reason">The refusal, naming the body; empty when the edits meet none.</param>
+    /// <returns><see langword="true"/> when no edit closes material onto a body.</returns>
+    internal bool TryKeepClear(WorldDefinition candidate, IEnumerable<(WorldMutation? Mutation, bool Applying)> edits, out string reason) {
+        List<Puck.Physics.FixedOrientedBox>? material = null;
+
+        foreach (var (edit, applying) in edits) {
+            WorldConstructionClearance.Collect(applying: applying, definition: candidate, material: ref material, mutation: edit);
+        }
+        if (material is null) {
+            reason = string.Empty;
+
+            return true;
+        }
+        return WorldConstructionClearance.TryClear(material: material, population: Host.Population, reason: out reason);
     }
 
     // Journals and echoes a mutation whose state transaction or staged install just committed, then finishes what the

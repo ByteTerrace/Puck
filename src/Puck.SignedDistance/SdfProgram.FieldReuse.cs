@@ -19,10 +19,9 @@ namespace Puck.SignedDistance;
 // the constructor would derive differently. A new constructor input is a new field of the graph and of its root.
 public sealed partial class SdfProgram {
     /// <summary>Gets the key of the field this program was derived from (<see cref="SdfFieldGraph.Root"/>): equal keys name
-    /// one canonical field, however it was spelled. Zero for an <see cref="Excerpt"/>, which is never reused.</summary>
+    /// one canonical field, however it was spelled.</summary>
     public UInt128 FieldKey { get; private set; }
-    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>); empty for an
-    /// <see cref="Excerpt"/>.</summary>
+    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>).</summary>
     public SdfFieldGraphCounts Admission { get; private set; }
 
     /// <summary>Returns whether another program shares this program's field derivation: one derived it and the other took
@@ -51,21 +50,15 @@ public sealed partial class SdfProgram {
     }
 
     // Returns a program sharing this one's field derivation and field words with another appearance of the same outline,
-    // packed into a section of its own as Of packs a fresh program's. The copy holds its first claim and a claim of its own
-    // on the field's storage; the caller holds a claim on this program throughout.
+    // whose appearance section packs lazily on first GPU read. The copy holds its first claim and a claim of its own on
+    // the field's storage; the caller holds a claim on this program throughout.
     private SdfProgram WithAppearance(SdfAppearance appearance) {
         var program = (SdfProgram)MemberwiseClone();
 
         program.m_claims = new ClaimCount(claims: 1);
-        program.m_appearanceWords = null;
-        program.m_ownedAppearance = null;
+        program.m_packedAppearance = null;
+        program.m_appearanceLock = null;
         m_storage.Acquire();
-        try {
-            appearance.Pack(materialVector: ((int)PackedWords[ProgramMaterialOffsetLane]), section: program.NewAppearanceSection());
-        } catch {
-            program.Release();
-            throw;
-        }
         program.m_appearance = appearance;
         program.MeasureAppearance();
 

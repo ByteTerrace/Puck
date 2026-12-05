@@ -23,8 +23,8 @@ public sealed class SdfLaneContractLawTests {
         return builder;
     }
     // The same program with one instruction replaced, its side tables kept.
-    private static SdfProgram With(SdfProgram program, int index, SdfInstruction replacement) => program.Excerpt(
-        indices: [.. Enumerable.Range(start: 0, count: program.Instructions.Count)],
+    private static SdfProgram With(SdfProgram program, int index, SdfInstruction replacement) => TestPrograms.Rewrite(
+        program: program,
         rewrite: (source, instruction) => [((source == index) ? replacement : instruction)]
     );
     private static SdfInstruction Set(SdfInstruction instruction, SdfOperandLanes lane, Func<float, float> data, uint header) => lane switch {

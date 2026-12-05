@@ -612,7 +612,15 @@ a reset changes every part; a presentation install fits the envelope alone. The
 `[world.products]` line names the changed parts, each rebuilt product with the
 parts that moved it, and the products kept; `world.boot.product-plans`,
 `envelope-fits`, `solid-builds`, `addon-prepares`, `machine-prepares` and
-`population-rebuilds` count them.
+`population-rebuilds` count them. The line ends with the wall time each step of
+a full or presentation install took, in microseconds (`took us envelope …
+solids … addons … machines … install …`: the solid field is what contact reads,
+and `install` swaps the definition in and rebuilds the rules and the
+population), and `world.boot.envelope-microseconds`, `solid-microseconds`,
+`addon-microseconds`, `machine-microseconds` and `install-microseconds` sum
+them, so `world.counters world.boot` read before and after an edit splits its
+authority-side cost by consumer. The presentation's own share (the bake, the
+mesh upload, the first frame that shows the edit) is the `sdf.mesh-*` sources'.
 
 The invariant is that no product reads a part it does not declare. It holds by
 construction for every read made through a `WorldDefinition` property on the
@@ -1123,7 +1131,7 @@ grid's slack—and the grid's corner bound beyond it, so a contact sample,
 sphere cast, ground probe, or sight line in open air reads one corner instead
 of marching every solid. The grid covers every finite instance bound padded by
 `WorldSolidField.GridPadding`; the census's `SolidBakeHash` folds the program's
-packed words, the cell size, and the contact reach, a `SetCollision` edit that
+field key, the cell size, and the contact reach, a `SetCollision` edit that
 keeps the cell size keeps the grid, and kit and bodies-row edits rebuild the
 field because the band derives from them (a whole-row upsert of the scale row
 itself takes effect at the next solid rebuild). `world.collision.status` echoes the
