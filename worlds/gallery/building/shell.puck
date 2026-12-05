@@ -206,8 +206,14 @@ function shellBayYaw(face) = (((face == "south") or (face == "wing")) ? 0 : (fac
 // The faces the sun reaches carry fan shades: the south, the projecting wing's and the east.
 let shellShaded = filter(shellBays, bay => ((bay.face != "north") and (bay.face != "west")))
 
-// The entrance's opening in the west wall, across the nave's middle.
-let entranceDoorway = { a0: entranceSouth, a1: entranceNorth, y0: 0, y1: entranceTop }
+// The entrance's opening in the west wall, across the nave's middle. The wall is cut half a reveal wider and taller than
+// the clear doorway, so the cut's faces lie inside the jambs and lintel (shellEntrance) rather than in their faces.
+let entranceDoorway = {
+  a0: (entranceSouth - (entranceReveal / 2))
+  a1: (entranceNorth + (entranceReveal / 2))
+  y0: 0
+  y1: (entranceTop + (entranceReveal / 2))
+}
 
 // A wall's two skins: ochre cladding outside and the hall's cream inside, `skin` of the wall's thickness the cladding.
 let shellSkin = 0.12
@@ -223,6 +229,10 @@ function shellSouthWall(level) = {
   x0: ((level == 3) ? (terraceEast - galleryWall) : galleryWestOut)
   x1: ((level >= wingLevel) ? wingWest : galleryWidth)
 }
+function shellSouthRuns(level) = ((level == (wingLevel - 1)) ? [
+  { id: "hall", x0: shellSouthWall(level).x0, x1: wingWest, top: (galleryStorey * (level + 1)) }
+  { id: "wing", x0: wingWest, x1: shellSouthWall(level).x1, top: galleryCeiling[level] }
+] : [{ id: "hall", x0: shellSouthWall(level).x0, x1: shellSouthWall(level).x1, top: (galleryStorey * (level + 1)) }])
 let shaftTop = galleryCeiling[3]
 function shaftOpening(car, level) = let box = liftShaftBox(car) in
 {
@@ -233,17 +243,21 @@ template shellWalls(level, has) {
     { name: "out", near: 0, far: shellSkin, slot: shellOchre }
     { name: "in", near: shellSkin, far: galleryWall, slot: shellWall }
   ] {
-    wallAlongX(
-      label: $"south-{skin.name}",
-      x0: shellSouthWall(level).x0,
-      x1: shellSouthWall(level).x1,
-      y0: (galleryStorey * level),
-      y1: (galleryStorey * (level + 1)),
-      z0: skin.near,
-      z1: skin.far,
-      openings: map(shellFaceBays(level, "south"), at => bayOpening(at)),
-      slot: skin.slot
-    )
+    // Under the wing the storey below it stops at the wing's slab, which reaches south over this wall to the wing's
+    // face; elsewhere the wall runs up to the next storey.
+    for run in shellSouthRuns(level) {
+      wallAlongX(
+        label: $"south-{run.id}-{skin.name}",
+        x0: run.x0,
+        x1: run.x1,
+        y0: (galleryStorey * level),
+        y1: run.top,
+        z0: skin.near,
+        z1: skin.far,
+        openings: map(filter(shellFaceBays(level, "south"), at => ((at > run.x0) and (at < run.x1))), at => bayOpening(at)),
+        slot: skin.slot
+      )
+    }
     wallAlongX(
       label: $"north-{skin.name}",
       x0: galleryWestOut,
@@ -272,43 +286,61 @@ template shellWalls(level, has) {
       ) : map(shellFaceBays(level, "west"), at => bayOpening(at))),
       slot: skin.slot
     )
+    let eastOpenings = concat(
+      map(filter(shellFaceBays(level, "east"), at => (at < naveSouth)), at => bayOpening(at)),
+      (has.lifts ? [shaftOpening(galleryLifts[1], level)] : []),
+      map(tallBayZs, at => tallOpening(level, at)),
+      (has.lifts ? [shaftOpening(galleryLifts[0], level)] : []),
+      map(filter(shellFaceBays(level, "east"), at => (at > naveNorth)), at => bayOpening(at))
+    )
+    // The hall's stretch of the east wall; on the wing's storeys its stretch along the wing stands with the wing's walls
+    // below.
     wallAlongZ(
       label: $"east-{skin.name}",
       x0: (galleryWidth - skin.far),
       x1: (galleryWidth - skin.near),
       y0: (galleryStorey * level),
       y1: (galleryStorey * (level + 1)),
-      z0: ((level >= wingLevel) ? (wingSouth + galleryWall) : galleryWall),
+      z0: galleryWall,
       z1: galleryNorth,
-      openings: concat(
-        map(filter(shellFaceBays(level, "east"), at => (at < naveSouth)), at => bayOpening(at)),
-        (has.lifts ? [shaftOpening(galleryLifts[1], level)] : []),
-        map(tallBayZs, at => tallOpening(level, at)),
-        (has.lifts ? [shaftOpening(galleryLifts[0], level)] : []),
-        map(filter(shellFaceBays(level, "east"), at => (at > naveNorth)), at => bayOpening(at))
-      ),
+      openings: filter(eastOpenings, open => (open.a0 >= galleryWall)),
       slot: skin.slot
     )
+    // The wing's slabs reach out over its walls to their outer faces, so its walls stand between them, from the slab
+    // below to the one above, rather than through their edges; the openings keep their height above the storey's base.
     for wing in ((level >= wingLevel) ? [1] : []) {
+      let wingBase = galleryFloor[level]
+      let wingRise = (wingBase - (galleryStorey * level))
       wallAlongX(
         label: $"wing-{skin.name}",
         x0: wingWest,
         x1: galleryWidth,
-        y0: (galleryStorey * level),
-        y1: (galleryStorey * (level + 1)),
+        y0: wingBase,
+        y1: galleryCeiling[level],
         z0: (wingSouth + skin.near),
         z1: (wingSouth + skin.far),
-        openings: map(shellFaceBays(level, "wing"), at => bayOpening(at)),
+        openings: map(shellFaceBays(level, "wing"), at => (bayOpening(at) with { y0: (bayOpening(at).y0 - wingRise), y1: (bayOpening(at).y1 - wingRise) })),
         slot: skin.slot
       )
       boundsBox(
         label: $"wing-west-{skin.name}",
         x0: (wingWest + skin.near),
         x1: (wingWest + skin.far),
-        y0: (galleryStorey * level),
-        y1: (galleryStorey * (level + 1)),
+        y0: wingBase,
+        y1: galleryCeiling[level],
         z0: (wingSouth + galleryWall),
         z1: 0,
+        slot: skin.slot
+      )
+      wallAlongZ(
+        label: $"wing-east-{skin.name}",
+        x0: (galleryWidth - skin.far),
+        x1: (galleryWidth - skin.near),
+        y0: wingBase,
+        y1: galleryCeiling[level],
+        z0: (wingSouth + galleryWall),
+        z1: galleryWall,
+        openings: map(filter(eastOpenings, open => (open.a1 <= galleryWall)), open => (open with { y0: (open.y0 - wingRise), y1: (open.y1 - wingRise) })),
         slot: skin.slot
       )
     }
@@ -390,6 +422,9 @@ let skylights = map(
 let skylightSouth = (naveSouth + 2.5)
 let skylightNorth = (naveNorth - 2.5)
 let skylightHalf = ((skylightNorth - skylightSouth) / 2)
+// How far a skylight's frame lines the roof's opening inside its edge, in metres, so the frame's inner faces stand
+// clear of the opening's faces.
+let skylightLip = 0.06
 let shellRoofPieces = concat(
   [
     { id: "north", x0: galleryWestIn, x1: galleryEast, z0: naveNorth, z1: galleryNorth }
@@ -829,7 +864,9 @@ let shellRings = concat(
     }
   ]
 )
-let shellBand = 0.16
+// How far a band stands proud of the facade, in metres: a depth no window bay's surround shares (windowSurround's
+// head stands 0.16 proud), so where a band crosses a bay's head their faces stay apart.
+let shellBand = 0.13
 template shellBands(has) {
   // The shaft beams cross the facade at the storeys. Stop the cream bands at the posts so they never cover a pane.
   let liftCuts = map(
@@ -1425,7 +1462,7 @@ template shellPrototypes(frame, has) {
         y0: 0,
         y1: 0.3,
         z0: (0 - (skylightHalf + 0.2)),
-        z1: (0 - skylightHalf),
+        z1: (0 - (skylightHalf - skylightLip)),
         slot: shellTrim
       )
       boundsBox(
@@ -1434,14 +1471,14 @@ template shellPrototypes(frame, has) {
         x1: 5.2,
         y0: 0,
         y1: 0.3,
-        z0: skylightHalf,
+        z0: (skylightHalf - skylightLip),
         z1: (skylightHalf + 0.2),
         slot: shellTrim
       )
       boundsBox(
         label: "frame-west",
         x0: -5.2,
-        x1: -5,
+        x1: (-5 + skylightLip),
         y0: 0,
         y1: 0.3,
         z0: (0 - (skylightHalf + 0.2)),
@@ -1450,7 +1487,7 @@ template shellPrototypes(frame, has) {
       )
       boundsBox(
         label: "frame-east",
-        x0: 5,
+        x0: (5 - skylightLip),
         x1: 5.2,
         y0: 0,
         y1: 0.3,
@@ -1496,12 +1533,15 @@ template shellPrototypes(frame, has) {
         name: $"gallery-spiral-{k}"
         schema: "puck.creation.v2"
         palette: shellKit
+        // The stair's rim is its well's edge, so its landing step meets the floor there with no reach into the slab,
+        // whose top and underside it would otherwise lie in.
         spiralStair(
           base: 0,
           radius: spiralRadius,
           newel: spiralNewel,
           rise: galleryStorey,
           risers: stairRisers,
+          reach: 0,
           size0: shellLevelSize(k),
           size1: shellLevelSize((k + 1))
         )
